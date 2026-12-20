@@ -274,6 +274,8 @@ The user separately approved only the standalone item menu inputs and lifecycle 
 
 After distinguishing these from inventory, the user also approved standalone world, portrait, keyboard and non-item quickbar menu connections to the same RadialService. Supply the actual menu kind, target, gameplay slots and child menus, activation callbacks and session lifetime. CX retains navigation, pins and drawing. No dummy inventory items or changes to original-game behavior.
 
+The user separately approved only the standalone SelfActions connection on that branch. Give CX's existing “Everywhere (as self)” pins the actual player identity, allowed action IDs, target validity and server-checked callbacks. Retain CX's handler allowlist, pin storage and selection rules. Preserve original startup and never fabricate original game objects or addresses.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

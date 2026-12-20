@@ -74,6 +74,13 @@ var level_up
 var level_owner
 var level_rules_waiting:=false
 var radial
+var alloy_menu
+enum MenuRoot { PLAIN=1, CREATURE=2, TRAP=5, ITEM=6, PLACEABLE=7, DOOR=8, QUICKBAR=9 }
+var _menu_request:=0
+var _menu_view:=0
+var _menu_root: Array=[]
+var _menu_callbacks: Dictionary={}
+var _menu_waits_for_classes:=false
 var target: Dictionary={}
 var target_prompt: Label
 var script_pointer:=RefCounted.new()
@@ -194,19 +201,26 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	buff_frame=preload("res://systems/native_effect_bar.gd").new(); add_child(buff_frame); buff_frame.configure(buffs,art,catalog,cache_path,ui.inventory.item_tooltips)
 	buffs.effect_selected.connect(func(id):command({"kind":"native-panel","panel":"effect","open":true,"effectId":id}))
 	action_queue=preload("res://systems/server_action_queue.gd").new(); ui.controls.add_child(action_queue); action_queue.setup(self); action_queue.cancel_requested.connect(func(id,group): command({"kind":"native-cancel-action","actionId":id,"groupId":group,"requestId":action_queue.cancel_request_serial}))
-	radial=preload("res://systems/server_radial.gd").new(); add_child(radial); radial.request.connect(input_request)
-	radial.key_bindings=ui.key_bindings
-	radial.preview_provider=radial_preview
-	radial.configure_art(art)
-	radial.configure_text(ui.inventory.frame_skin.fonts)
-	radial.configure_count_font(ui.popup_options,ui.popup_fonts)
+	if ui.alloy_party:
+		alloy_menu=preload("res://tools/alloy/cx_item_menu.gd").new()
+		add_child(alloy_menu)
+		alloy_menu.setup(self,ui.inventory.alloy_inventory)
+		quickbar.suppress_chords=ui.inventory.alloy_inventory.suppress_chords
+		ui.inventory.item_context.opened.connect(cancel)
+	else:
+		radial=preload("res://systems/server_radial.gd").new(); add_child(radial); radial.request.connect(input_request)
+		radial.key_bindings=ui.key_bindings
+		radial.preview_provider=radial_preview
+		radial.configure_art(art)
+		radial.configure_text(ui.inventory.frame_skin.fonts)
+		radial.configure_count_font(ui.popup_options,ui.popup_fonts)
+		ui.inventory.item_context.opened.connect(radial.reset)
+		quickbar.radial_valid=func(data): return owner_ui.inventory.item_context.can_shortcut(data) if data.get("kind","")=="item-radial-entry" else can_radial_shortcut(data)
 	quickbar.record_valid=sheet.can_drag; quickbar.inventory_valid=func(data): return owner_ui.inventory.ui.can_shortcut(data)
-	quickbar.radial_valid=func(data): return owner_ui.inventory.item_context.can_shortcut(data) if data.get("kind","")=="item-radial-entry" else can_radial_shortcut(data)
 	owner_ui.inventory.ability_requested.connect(use_inventory_item)
 	if not quickbar.alloy_quickbar:
 		if owner_ui.inventory.retained_item_icons:owner_ui.inventory.icons.prepared.connect(item_icon_prepared)
 		else:owner_ui.inventory.icons.completed.connect(item_icon_ready)
-	owner_ui.inventory.item_context.opened.connect(radial.reset)
 	var quick_chat_layer := CanvasLayer.new()
 	quick_chat_layer.layer = ui.layer.layer + 1
 	add_child(quick_chat_layer)
@@ -288,7 +302,8 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
 		sheet_context.clear()
-		for view in [party,quickbar,sheet,book,journal,area_map,players,buffs,radial,level_up,action_queue]: view.reset()
+		for view in [party,quickbar,sheet,book,journal,area_map,players,buffs,radial,level_up,action_queue]:
+			if is_instance_valid(view): view.reset()
 		Timing.finish("snapshot_ui_desktop_views_ms",began); began=Timing.begin()
 		if is_instance_valid(quickcast): quickcast.retire()
 		book_search_source.clear(); book_search_rows.clear(); book_search_presented = ""
@@ -305,7 +320,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	if is_instance_valid(dm_chooser): dm_chooser.observe_scope()
 	refresh_dm_scene_capture()
 	if is_instance_valid(level_owner):level_owner.observe_received()
-	if not world_context.is_empty() and not world_scope_valid():retire_current_radial(radial.request_id)
+	if not world_context.is_empty() and not world_scope_valid():cancel()
 	if not sheet_context.is_empty() and not sheet_scope_valid():retire_sheet_target()
 	var roster: Array=[controlled]
 	for member in header.get("party",[]):
@@ -483,7 +498,7 @@ func _process(_delta: float) -> void:
 	startup_notice.hide()
 	if level_rules_waiting and not level_owner.draft.is_empty() and class_tables_ready(int(level_owner.draft.classId)):
 		level_rules_waiting=false; level_owner.render()
-	if not theme_ready and owner_ui.skin_owner.announced:
+	if is_instance_valid(radial) and not theme_ready and owner_ui.skin_owner.announced:
 		theme_ready=true; radial.stage.theme=owner_ui.skin_owner.theme()
 	if not party.alloy_party: pump_map_art()
 	if (not preparation.pending.is_empty() or book.loadouts.active()) and (dirty or Time.get_ticks_msec()>=preparation_check_at):
@@ -1241,6 +1256,7 @@ func world_click(hit: Dictionary) -> bool:
 	cast_target(int(hit.get("id",-1)),hit.get("position",Vector3.ZERO)); return true
 func input_request(message: Dictionary) -> void:
 	var kind:=str(message.kind)
+	if is_instance_valid(alloy_menu) and (kind.begins_with("radial-") or kind=="item-radial-shortcut"): return
 	if kind.begins_with("quickbar-") and not owner_ui.tables_ready: return
 	match kind:
 		"sheet-open","sheet-page":
@@ -1500,11 +1516,12 @@ func world_scope_valid() -> bool:
 	var admission:=AssociateCreatureRadial.admission(actor(),objects[radial_target],{"dmPermission":permission.permission if permission.available else null})
 	return admission.available and admission.owned
 func can_radial_shortcut(data: Dictionary) -> bool:
+	if not is_instance_valid(radial): return false
 	if not world_context.is_empty() and not world_scope_valid():retire_current_radial(radial.request_id);return false
 	var value: Variant=radial_entries.get(int(data.get("slot",-1)))
 	if value is Dictionary and not QuickbarAssociates.entry_valid(self,value):retire_current_radial(radial.request_id);return false
 	return radial.can_shortcut(data)
-func owned_associate_creature(object:Dictionary,portrait:String,origin:String) -> bool:
+func owned_associate_creature(object:Dictionary,portrait:String,origin:String,point:Vector2) -> bool:
 	var permission:=PlayerIdentity.permission(state.get("gameMasterPermission"))
 	if permission.available and permission.permission:return false # DM contexts remain separate.
 	var master:Variant=object.get("replicated",{}).get("master")
@@ -1519,13 +1536,13 @@ func owned_associate_creature(object:Dictionary,portrait:String,origin:String) -
 	for key in model.missing:
 		if not missing.has(key):missing.append(key)
 	if not missing.is_empty() or not model.available:
-		world_radial_coverage={"coverage":"owned-associate-context-unavailable","origin":origin,"missing":missing,"pending":model.pending};retire_current_radial(radial.request_id);return true
+		world_radial_coverage={"coverage":"owned-associate-context-unavailable","origin":origin,"missing":missing,"pending":model.pending};cancel();return true
 	scope.ownedAssociate=true
 	world_context=scope
 	world_radial_coverage={"coverage":model.coverage,"origin":origin,"missing":[],"pending":[],"permissionSource":permission.source}
-	show_radial({"title":owner_ui.text.name(null,radial_target),"entries":model.entries,"center":portrait,"portraitCenter":true},true)
+	_open_root({"title":owner_ui.text.name(null,radial_target),"entries":model.entries,"center":portrait,"portraitCenter":true},point,MenuRoot.CREATURE)
 	return true
-func normal_other_creature(object: Dictionary,portrait: String) -> bool:
+func normal_other_creature(object: Dictionary,portrait: String,point: Vector2) -> bool:
 	# Only the proved world-origin normal993790 path is specialized here.
 	# Portraits, owned associates and DM roots retain separate source owners.
 	var permission: Dictionary=PlayerIdentity.permission(state.get("gameMasterPermission"))
@@ -1543,22 +1560,21 @@ func normal_other_creature(object: Dictionary,portrait: String) -> bool:
 	var scope: Dictionary=capture_world_scope(radial_target)
 	if scope.is_empty():missing.append("current-creature-disclosure-lifetime")
 	if not missing.is_empty():
-		world_radial_coverage={"coverage":"normal-other-context-unavailable","missing":missing,"pending":[]};retire_current_radial(radial.request_id);return true
+		world_radial_coverage={"coverage":"normal-other-context-unavailable","missing":missing,"pending":[]};cancel();return true
 	context.skills={"0":rules.skill_admission(actor(),0),"13":rules.skill_admission(actor(),13)}
 	other_creature_radial.rules=rules
 	var model: Dictionary=other_creature_radial.project(actor(),object,context)
 	world_context=scope
 	world_radial_coverage={"coverage":model.coverage,"missing":model.missing.duplicate(),"pending":model.pending.duplicate(),"permissionSource":permission.source,"playerSource":context.playerLookup.source}
 	var center: String=portrait if model.portrait and not portrait.is_empty() else "ir_examine"
-	show_radial({"title":owner_ui.text.name(null,radial_target),"entries":model.entries,"center":center,"portraitCenter":model.portrait and not portrait.is_empty()},true)
+	_open_root({"title":owner_ui.text.name(null,radial_target),"entries":model.entries,"center":center,"portraitCenter":model.portrait and not portrait.is_empty()},point,MenuRoot.CREATURE)
 	return true
 func open_keyboard_self_radial() -> void:
 	if not owner_ui.presentation_admitted or actor().is_empty() or not target.is_empty(): return
 	if is_instance_valid(owner_ui.modal_order) and owner_ui.modal_order.has_live_top(): return
-	if owner_ui.inventory.item_context.active(): return
+	if radial_active() or owner_ui.inventory.item_context.active(): return
 	var chat_wheel=owner_ui.chat_skin.context if is_instance_valid(owner_ui.chat_skin) else null
-	for wheel in [radial,chat_wheel]:
-		if is_instance_valid(wheel) and wheel.active: return
+	if is_instance_valid(chat_wheel) and chat_wheel.active: return
 	# Action62 establishes the logical center before invoking the creature menu.
 	var viewport:=get_viewport()
 	var point:=(viewport.get_visible_rect().size*0.5).floor()
@@ -1590,48 +1606,51 @@ func open_radial(hit: Dictionary,point: Vector2) -> void:
 	pending_shortcuts.clear()
 	var object: Dictionary = objects.get(radial_target, {})
 	var kind := int(object.get("objectType", 0))
-	var drawer_context := "%s:%d" % [origin, kind]
-	if radial_target == actor_id:
-		drawer_context = "self"
-	elif radial_target < 0:
-		drawer_context = "world:ground"
-	radial.set_drawer_context(drawer_context)
-	radial.open_at(point, radial_target, radial_position, false, origin == "keyboard")
+	if is_instance_valid(radial):
+		var drawer_context := "%s:%d" % [origin, kind]
+		if radial_target == actor_id:
+			drawer_context = "self"
+		elif radial_target < 0:
+			drawer_context = "world:ground"
+		radial.set_drawer_context(drawer_context)
+		radial.open_at(point, radial_target, radial_position, false, origin == "keyboard")
 	var entries: Array = []
-	var portrait:=rules.portrait(object) if kind==5 else ""
+	var portrait:=rules.portrait(object) if is_instance_valid(radial) and kind==5 else ""
 	if origin=="portrait" and kind!=5:
 		var permission:=PlayerIdentity.permission(state.get("gameMasterPermission"))
 		if not permission.available or not permission.permission:
-			world_radial_coverage={"coverage":"portrait-canonical-creature-unavailable","missing":["clicked.canonical-creature"],"pending":[]};retire_current_radial(radial.request_id);return
-	if origin in ["world","portrait"] and kind==5 and radial_target!=actor_id and owned_associate_creature(object,portrait,origin):return
-	if origin=="world" and kind==5 and radial_target!=actor_id and normal_other_creature(object,portrait):return
+			world_radial_coverage={"coverage":"portrait-canonical-creature-unavailable","missing":["clicked.canonical-creature"],"pending":[]};cancel();return
+	if origin in ["world","portrait"] and kind==5 and radial_target!=actor_id and owned_associate_creature(object,portrait,origin,point):return
+	if origin=="world" and kind==5 and radial_target!=actor_id and normal_other_creature(object,portrait,point):return
 	var action_actor:=world_action_target(actor_id)
 	var action_target:=world_action_target(radial_target)
 	if action_actor.get("type")!=5 or action_target.is_empty():
-		retire_current_radial(radial.request_id);return
+		cancel();return
 	world_context={"owner":get_instance_id(),"generation":generation,"area":area_id,"actor":actor_id,"target":radial_target,"actionActor":action_actor,"actionTarget":action_target}
 	if radial_target==actor_id:
 		creature_radial.rules=rules
 		var model:=creature_radial.normal_self(actor(),{"partyOwnerPresent":is_instance_valid(party)})
 		world_radial_coverage={"coverage":model.coverage,"origin":origin,"missing":model.missing,"pending":model.pending}
-		show_radial({"title":owner_ui.text.name(null,radial_target),"entries":model.entries,"center":portrait if not portrait.is_empty() else "ir_examine","portraitCenter":not portrait.is_empty()},true)
+		_open_root({"title":owner_ui.text.name(null,radial_target),"entries":model.entries,"center":portrait if not portrait.is_empty() else "ir_examine","portraitCenter":not portrait.is_empty()},point,MenuRoot.CREATURE,origin=="keyboard")
 		return
-	if kind==5: entries.append(entry(3,"Special attacks","branch","ir_xattack",{"children":special_attacks()}))
+	if kind==5: entries.append(entry(3,"Special attacks","branch","ir_xattack",{"menu":{"kind":"world-attacks"}} if is_instance_valid(alloy_menu) else {"children":special_attacks()}))
 	if radial_target<0:
-		entries.append(entry(1,"Cast spell","branch","ir_cast",{"children":spell_branches()})); entries.append(entry(6,"Special abilities","branch","ir_xability",{"menu":{"kind":"abilities"}}))
+		entries.append(entry(1,"Cast spell","branch","ir_cast",{"menu":{"kind":"spell-root"}} if is_instance_valid(alloy_menu) else {"children":spell_branches()})); entries.append(entry(6,"Special abilities","branch","ir_xability",{"menu":{"kind":"abilities"}}))
 		entries.append(entry(2,"Move to","move","ir_moveto"))
 	else:
 		entries.append(entry(0,"Examine","examine","ir_examine"))
 		if kind==5:
 			entries.append(entry(7,owner_ui.text.raw({"strRef":0x107}),"barter","ir_barter") if player_target(radial_target) else entry(7,"Talk","interact","ir_dialog",{"interaction":"conversation.start"})); entries.append(entry(2,"Attack","interact","ir_attack",{"interaction":"combat.attack"}))
-			if int(object.get("replicated",{}).get("master",-1))==actor_id: entries.append(entry(5,"Companion commands","branch","IR_COMMAND",{"children":party_commands(radial_target)}))
+			if int(object.get("replicated",{}).get("master",-1))==actor_id: entries.append(entry(5,"Companion commands","branch","IR_COMMAND",{"menu":{"kind":"party-commands"}} if is_instance_valid(alloy_menu) else {"children":party_commands(radial_target)}))
 		elif kind==10:
 			var open:=radial_door_open(object)
 			entries.append(entry(2,"Close" if open else "Open","interact","ir_use",{"interaction":"door.close" if open else "door.open"}))
 		elif kind==9: entries.append(entry(2,"Use","interact","ir_use",{"interaction":"object.use"}))
 		elif kind==6: entries.append(entry(2,"Pick up","pickup","ir_pickup"))
-		entries.append(entry(1,"Cast spell","branch","ir_cast",{"children":spell_branches()})); entries.append(entry(6,"Special abilities","branch","ir_xability",{"menu":{"kind":"abilities"}}))
-	show_radial({"title":owner_ui.text.name(null,radial_target) if radial_target>=0 else "Ground","entries":entries,"center":portrait if not portrait.is_empty() else "ir_examine","portraitCenter":not portrait.is_empty()},true)
+		entries.append(entry(1,"Cast spell","branch","ir_cast",{"menu":{"kind":"spell-root"}} if is_instance_valid(alloy_menu) else {"children":spell_branches()})); entries.append(entry(6,"Special abilities","branch","ir_xability",{"menu":{"kind":"abilities"}}))
+	var root_kind: int={5:MenuRoot.CREATURE,6:MenuRoot.ITEM,9:MenuRoot.PLACEABLE,10:MenuRoot.DOOR}.get(kind,MenuRoot.PLAIN)
+	if kind==7 and object.get("replicated",{}).get("isTrap",false): root_kind=MenuRoot.TRAP
+	_open_root({"title":owner_ui.text.name(null,radial_target) if radial_target>=0 else "Ground","entries":entries,"center":portrait if not portrait.is_empty() else "ir_examine","portraitCenter":not portrait.is_empty()},point,root_kind)
 func party_commands(id: int=-1) -> Array:
 	var result: Array=[]
 	for row in PARTY_COMMANDS: result.append(entry(result.size(),str(row[1]),"power",str(row[2]),{"binding":{"type":42,"intParam":int(row[0])}}))
@@ -1655,9 +1674,12 @@ func spell_entries(menu: Dictionary,target_mask: int=0) -> Array:
 func spell_radial(binding: Dictionary,path: Array,target_mask: int=0,uses: Variant=null) -> Dictionary:
 	var id:=int(binding.intParam); var children: Array=[]
 	if path.size()<16:
-		for child in rules.spell_children(id,path):
+		var slots: Dictionary=rules.spell_child_slots(id,path)
+		for child in slots:
 			var next:=binding.duplicate(); next.intParam=child; var value:=spell_radial(next,path+[id],target_mask,uses)
-			if not value.is_empty(): children.append(value)
+			if not value.is_empty():
+				value.slot=slots[child]
+				children.append(value)
 	if target_mask and children.is_empty() and (Rules.number(Rules.cell(rules.row("spells",id),"TargetType"),0)&target_mask)==0: return {}
 	var disabled: bool=not pending_shortcuts.has("index") and (not radial_spell_allowed(id) or uses!=null and int(uses)<1)
 	var extra: Dictionary={"children":children} if not children.is_empty() else {"binding":binding}
@@ -1686,9 +1708,12 @@ func ensure_ability_tables() -> bool:
 		if request_id>=0: owner_ui.table_jobs[request_id]=name
 	return ability_tables_pending.is_empty()
 func ability_table_ready() -> void:
+	# Retire only a menu that borrowed the pending class row. CX caches
+	# materialized children until their root closes.
+	if _menu_waits_for_classes and ensure_ability_tables(): cancel()
 	dirty=true
 	prime_entry_spellbook_icons()
-	if radial.active and not radial_stack.is_empty() and (str(radial_stack[-1].get("kind","")).begins_with("spell-") or str(radial_stack[-1].get("kind","")) in ["abilities","class-abilities","ability-classes"]):
+	if is_instance_valid(radial) and radial.active and not radial_stack.is_empty() and (str(radial_stack[-1].get("kind","")).begins_with("spell-") or str(radial_stack[-1].get("kind","")) in ["abilities","class-abilities","ability-classes"]):
 		show_radial(radial_stack[-1])
 func class_ability_entry(descriptor: Dictionary,slot: int) -> Dictionary:
 	var index:=int(descriptor.classIndex); var cls: Dictionary=ability_rules.class_row(actor(),index)
@@ -1698,6 +1723,7 @@ func class_ability_entry(descriptor: Dictionary,slot: int) -> Dictionary:
 	if value.is_empty(): return {}
 	value.slot=slot; value.label=str(value.label)+" ("+label+")"; return value
 func ability_entries(menu: Dictionary) -> Array:
+	if menu.get("kind")=="party-commands": return party_commands(radial_target)
 	if str(menu.get("kind","")).begins_with("spell-"): return spell_entries(menu)
 	var quick_kind:=str(menu.get("kind",""))
 	if quick_kind=="associate-actions":
@@ -1726,7 +1752,10 @@ func ability_entries(menu: Dictionary) -> Array:
 			for activity_id in [0,1]:
 				var activity: Dictionary=ability_rules.activity(actor(),activity_id)
 				result.append(entry(2 if activity_id==0 else 6,owner_ui.text.raw({"strRef":int(activity.labelRef)}),"activity",str(activity.icon),{"activityId":activity_id,"binding":{"type":10,"intParam":activity_id},"disabled":not ctx.assignment and not ctx.self}))
-		if not ensure_ability_tables(): result.append(entry(4,"Preparing class abilities…","none","IR_MORE_SP_AB",{"disabled":true})); return result
+		if not ensure_ability_tables():
+			if _menu_request>0: _menu_waits_for_classes=true
+			result.append(entry(4,"Preparing class abilities…","none","IR_MORE_SP_AB",{"disabled":true}))
+			return result
 		var descriptors:=ability_rules.descriptors(ctx)
 		if kind=="ability-classes":
 			for descriptor in descriptors: result.append(class_ability_entry(descriptor,int(descriptor.classIndex)))
@@ -1824,7 +1853,83 @@ func item_icon_ready(key: String,texture: Texture2D,error: String) -> void:
 		for job in item_art.get(key,[]):
 			if int(job.view)==quickbar.quickbar_id and quickbar.buttons.has(int(job.index)): quickbar.buttons[int(job.index)].image.texture=texture
 	if not quickbar_binding_art and is_instance_valid(quickbar_frame): quickbar_frame.try_admit()
+func radial_active() -> bool:
+	if is_instance_valid(alloy_menu): return alloy_menu.active
+	return is_instance_valid(radial) and radial.active
+
+func radial_request_id() -> int:
+	# The gameplay admission outlives CX's dismissal until its leaf is delivered.
+	if is_instance_valid(alloy_menu): return _menu_request
+	return radial.request_id if is_instance_valid(radial) and radial.active else 0
+
+func cancel() -> void:
+	_menu_request=0
+	_menu_view=0
+	_menu_root=[]
+	_menu_callbacks.clear()
+	_menu_waits_for_classes=false
+	if is_instance_valid(alloy_menu): alloy_menu.cancel()
+	if is_instance_valid(radial): radial.reset()
+	radial_stack.clear(); radial_entries.clear(); pending_shortcuts.clear()
+	shortcut_context.clear(); world_context.clear()
+
+func is_current() -> bool:
+	if closed or not is_instance_valid(alloy_menu) or _menu_request==0: return false
+	var player=owner_ui.inventory.alloy_inventory
+	if not is_instance_valid(player) or not player._current() or player.view!=_menu_view or player.player!=actor_id or player.generation!=generation: return false
+	if not shortcut_context.is_empty():
+		if not shortcut_scope_valid(shortcut_context): return false
+		# CX retains each requested branch. A party member can leave while
+		# the shortcut itself is still empty and otherwise unchanged.
+		for action: Dictionary in _menu_callbacks.values():
+			if action.has("associateScope") and not action.disabled and not QuickbarAssociates.entry_valid(self,action):
+				return false
+		return true
+	return not world_context.is_empty() and world_scope_valid()
+
+func _open_root(menu: Dictionary,point: Vector2,kind: int,keyboard: bool=false) -> void:
+	if is_instance_valid(radial):
+		show_radial(menu,true)
+		return
+	radial_serial+=1
+	_menu_request=radial_serial
+	_menu_view=owner_ui.inventory.alloy_inventory.view
+	if not is_current(): cancel(); return
+	# CX borrows the root on admission and asks for each creator's children on demand.
+	_menu_root=menu.entries
+	var target_id:=0 if radial_target<0 or kind==MenuRoot.QUICKBAR else radial_target
+	alloy_menu.open_target(point,target_id,kind,str(menu.title),keyboard)
+	_menu_root=[]
+
+func get_slots(parent_id: int) -> Array:
+	if not is_current(): return []
+	var actions: Array=_menu_root
+	if parent_id!=0:
+		var parent: Dictionary=_menu_callbacks.get(parent_id,{})
+		if parent.is_empty() or not QuickbarAssociates.entry_valid(self,parent): return []
+		actions=ability_entries(parent.menu) if parent.has("menu") else parent.get("children",[])
+	var slots: Array=[]
+	for item in actions:
+		radial_serial+=1
+		_menu_callbacks[radial_serial]=item
+		var count: Variant=item.get("uses")
+		var param: int=int(item.get("command",item.get("binding",{}).get("intParam",0)))
+		slots.append([int(item.slot),str(item.label),str(item.icon),"" if count==null else str(count),
+			int(item.get("disabled",false)),str(item.action),param,int(item.has("menu") or item.has("children")),radial_serial])
+	return slots
+
+func dispatch_leaf(id: int) -> bool:
+	if not _menu_callbacks.has(id): return false
+	var item: Dictionary=_menu_callbacks[id]
+	if not is_current():
+		cancel()
+		return true
+	if item.get("disabled",false) or item.has("menu") or item.has("children"): return false
+	_dispatch_radial(item)
+	return true
+
 func show_radial(menu: Dictionary,push: bool=false) -> void:
+	if not is_instance_valid(radial): return
 	if push: radial_stack.append(menu)
 	radial_entries.clear(); radial_serial+=1; var entries: Array=[]; var source: Array=ability_entries(menu) if menu.has("kind") else menu.entries
 	var physical:=source.size()<=8; var slots: Dictionary={}
@@ -1844,7 +1949,7 @@ func show_radial(menu: Dictionary,push: bool=false) -> void:
 	radial.set_center(str(menu.get("center","ir_use")),bool(menu.get("portraitCenter",false)))
 	for slot in radial_entries: radial.bind_action_icon(int(slot),str(radial_entries[slot].icon))
 func radial_preview(slot: int,request_id: int,menu_id: int) -> Array:
-	if not radial.active or request_id!=radial.request_id or menu_id!=radial.menu_id or not radial_entries.has(slot): return []
+	if not is_instance_valid(radial) or not radial.active or request_id!=radial.request_id or menu_id!=radial.menu_id or not radial_entries.has(slot): return []
 	var parent: Dictionary=radial_entries[slot]; var values: Array=ability_entries(parent.menu) if parent.has("menu") else parent.get("children",[])
 	var result: Array=[]; var slots: Dictionary={}; var physical:=values.size()<=8
 	for value in values:
@@ -1856,7 +1961,7 @@ func radial_preview(slot: int,request_id: int,menu_id: int) -> Array:
 	if values.size()>8: result.append(entry(7,"More…","branch","IR_MORE_SP_AB",{"children":values.slice(7)}))
 	return result
 func radial_select(message: Dictionary) -> void:
-	if not radial.active or int(message.requestId)!=radial.request_id or int(message.menuId)!=radial.menu_id or not radial_entries.has(int(message.slot)): return
+	if not is_instance_valid(radial) or not radial.active or int(message.requestId)!=radial.request_id or int(message.menuId)!=radial.menu_id or not radial_entries.has(int(message.slot)): return
 	if not world_context.is_empty() and not world_scope_valid():retire_current_radial(radial.request_id);return
 	if not shortcut_context.is_empty() and not shortcut_scope_valid(shortcut_context):retire_shortcut_context();return
 	var item: Dictionary=radial_entries[int(message.slot)]
@@ -1864,6 +1969,8 @@ func radial_select(message: Dictionary) -> void:
 	if item.get("disabled",false): return
 	if item.has("menu"): show_radial(item.menu,true); return
 	if item.has("children"): show_radial({"title":item.label,"entries":item.children,"center":item.icon},true); return
+	_dispatch_radial(item)
+func _dispatch_radial(item: Dictionary) -> void:
 	if pending_shortcuts.has("index") and item.has("binding"): assign(int(pending_shortcuts.index),item.binding)
 	else:
 		match str(item.action):
@@ -1911,12 +2018,12 @@ func radial_select(message: Dictionary) -> void:
 			"clear":
 				if pending_shortcuts.has("index"): assign(int(pending_shortcuts.index),{"type":0})
 			"move": command({"kind":"walk","position":[radial_position.x,-radial_position.z,radial_position.y]})
-	radial.reset(); radial_stack.clear(); pending_shortcuts.clear();shortcut_context.clear();world_context.clear()
+	cancel()
 func barter_item_menu(id: int,point: Vector2,removable: bool) -> void:
 	owner_ui.inventory.item_context.open_trade(owner_ui.barter,id,point)
 func shortcut_menu(index: int,point: Vector2) -> void:
 	if not owner_ui.tables_ready or index<0 or index>=mini(36,quick_bindings.size()): return
-	var began:=Time.get_ticks_usec();retire_shortcut_context()
+	var began:=Time.get_ticks_usec() if is_instance_valid(radial) else 0;retire_shortcut_context()
 	owner_ui.inventory.item_context.cancel()
 	shortcut_context={"generation":generation,"area":area_id,"actor":actor_id,"index":index,"binding":quick_bindings[index].duplicate(true)}
 	var binding: Dictionary=shortcut_context.binding;var type:=int(binding.get("type",0));shortcut_rules.rules=rules
@@ -1924,13 +2031,16 @@ func shortcut_menu(index: int,point: Vector2) -> void:
 		var identity:=shortcut_context.duplicate(true)
 		var texture: Texture2D=quickbar.buttons[index].image.texture if is_instance_valid(quickbar) and not quickbar.alloy_quickbar and quickbar.buttons.has(index) else null
 		owner_ui.inventory.item_context.open_quickbar(int(binding.get("itemId",INVALID)),point,func():return shortcut_scope_valid(identity),func():if shortcut_scope_valid(identity):assign(index,{"type":0}),binding,texture)
-		finish_shortcut_timing(index,type,began,owner_ui.inventory.item_context.entries.size())
+		if is_instance_valid(radial): finish_shortcut_timing(index,type,began,owner_ui.inventory.item_context.entries.size())
 		return
-	radial.set_drawer_context("quickbar:%d" % type)
-	radial.open_at(point,actor_id,Vector3.ZERO,false); radial_stack.clear(); pending_shortcuts={"index":index} if type==0 else {}
+	if is_instance_valid(radial):
+		radial.set_drawer_context("quickbar:%d" % type)
+		radial.open_at(point,actor_id,Vector3.ZERO,false)
+		radial_stack.clear()
+	pending_shortcuts={"index":index} if type==0 else {}
 	radial_target=actor_id; radial_position=Vector3.ZERO
-	var row:=shortcut_row(binding);show_radial({"title":str(row.label),"entries":shortcut_rules.empty() if type==0 else shortcut_rules.bound(binding,bool(row.enabled),str(row.icon),str(row.label)),"center":"" if type==0 else str(row.icon)},true)
-	finish_shortcut_timing(index,type,began,radial_entries.size())
+	var row:=shortcut_row(binding);_open_root({"title":str(row.label),"entries":shortcut_rules.empty() if type==0 else shortcut_rules.bound(binding,bool(row.enabled),str(row.icon),str(row.label)),"center":"" if type==0 else str(row.icon)},point,MenuRoot.QUICKBAR)
+	if is_instance_valid(radial): finish_shortcut_timing(index,type,began,radial_entries.size())
 func finish_shortcut_timing(index: int,type: int,began: int,count: int) -> void:
 	var elapsed:=Time.get_ticks_usec()-began;shortcut_timings.append({"index":index,"type":type,"build_usec":elapsed,"entries":count});if shortcut_timings.size()>64:shortcut_timings.pop_front()
 	Timing.finish("ui_shortcut_root_ms",began)
@@ -1938,12 +2048,15 @@ func shortcut_scope_valid(value: Dictionary) -> bool:
 	var index:=int(value.get("index",-1))
 	return not closed and value.get("generation") == generation and value.get("area")==area_id and value.get("actor")==actor_id and objects.has(actor_id) and index>=0 and index<mini(36,quick_bindings.size()) and quick_bindings[index]==value.get("binding")
 func retire_current_radial(expected_request_id: int) -> bool:
-	if closed or not is_instance_valid(radial) or not radial.active or radial.request_id!=expected_request_id: return false
-	radial_stack.clear(); radial_entries.clear(); pending_shortcuts.clear(); shortcut_context.clear(); world_context.clear()
-	radial.reset(); return true
+	if closed or expected_request_id<=0 or expected_request_id!=radial_request_id(): return false
+	cancel()
+	return true
 func retire_shortcut_context(reset_wheel: bool=true) -> void:
-	shortcut_context.clear();pending_shortcuts.clear();world_context.clear()
-	if reset_wheel and is_instance_valid(radial):radial.reset();radial_stack.clear();radial_entries.clear()
+	if is_instance_valid(alloy_menu):
+		cancel()
+	else:
+		shortcut_context.clear();pending_shortcuts.clear();world_context.clear()
+		if reset_wheel and is_instance_valid(radial):radial.reset();radial_stack.clear();radial_entries.clear()
 	if is_instance_valid(shortcut_dialogs):shortcut_dialogs.clear()
 # The quickbar needs coverage by other windows. Omit only its own CX hit
 # while asking the live desktop for the current pointer owner.
@@ -1985,7 +2098,7 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 		if (book.enhancement_tools.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, book.enhancement_tools.size)).has_point(point): return true
 	if is_instance_valid(book_frame) and book_frame.layout_ready and book_frame.blocks_pointer(point): return true
 	if is_instance_valid(journal_frame) and journal_frame.blocks_pointer(point): return true
-	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or radial.blocks_pointer(point): return true
+	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or (alloy_menu.blocks_pointer(point) if is_instance_valid(alloy_menu) else radial.blocks_pointer(point)): return true
 	if not for_cx_bar and quickbar.blocks_pointer(point): return true
 	for view in [sheet,book,journal,area_map,players,level_up]:
 		if view.visible and view.get_global_rect().has_point(point): return true
@@ -2103,11 +2216,11 @@ func radial_diagnostic() -> Dictionary:
 	for index in ability_rules.classes(current).size():
 		var name:=ability_rules.class_table(current,index)
 		tables.append({"class_index":index,"resource":name,"loaded":owner_ui.text.tables.has(name),"rows":owner_ui.text.tables.get(name,{}).get("orderedRows",[]).size()})
-	return {"actor_id":actor_id,"area_id":area_id,"generation":generation,"classes":ability_rules.classes(current).duplicate(true),"feats":rules.feats(current).slice(0,512),"innate":current.get("playerState",{}).get("specialAbilities",[]).slice(0,512),"class_tables":tables,"pending_class_tables":ability_tables_pending.duplicate(),"errors":ability_rules.errors+spell_rules.errors,"active":radial.active,"path":radial_stack.map(func(menu):return str(menu.get("title",menu.get("kind","Menu")))),"history":radial_history.duplicate(true),"worldContext":world_radial_coverage.duplicate(true)}
+	return {"actor_id":actor_id,"area_id":area_id,"generation":generation,"classes":ability_rules.classes(current).duplicate(true),"feats":rules.feats(current).slice(0,512),"innate":current.get("playerState",{}).get("specialAbilities",[]).slice(0,512),"class_tables":tables,"pending_class_tables":ability_tables_pending.duplicate(),"errors":ability_rules.errors+spell_rules.errors,"active":radial_active(),"path":radial_stack.map(func(menu):return str(menu.get("title",menu.get("kind","Menu")))),"history":radial_history.duplicate(true),"worldContext":world_radial_coverage.duplicate(true)}
 func snapshot() -> Dictionary:
 	var menus: Dictionary={}
 	for pair in [["character",sheet],["spells",book],["journal",journal],["map",area_map],["players",players],["level_up",level_up]]: menus[pair[0]]=is_instance_valid(pair[1]) and pair[1].visible
-	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial.active,"targeting":not target.is_empty(),"map_art":area_map.board.art.size(),"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"radial_skin":radial.skin_snapshot(),"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
+	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_art":area_map.board.art.size(),"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"radial_skin":radial.skin_snapshot() if is_instance_valid(radial) else {},"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
 func close() -> void:
 	if closed: return
 	if is_instance_valid(dm_creator): dm_creator.dismiss()
@@ -2119,6 +2232,7 @@ func close() -> void:
 		dm_scene_capture_changed.emit(false)
 	if is_instance_valid(quick_chat): quick_chat.close()
 	if level_owner!=null:level_owner.close()
+	if is_instance_valid(alloy_menu): cancel()
 	closed=true; cancel_target(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear()
 	rules.party_indicators.reset()
 	party_details.reset()

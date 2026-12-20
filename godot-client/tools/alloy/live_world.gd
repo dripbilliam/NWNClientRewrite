@@ -84,7 +84,7 @@ func configure(viewport: Window) -> String:
 			&"cx_inv_add", &"cx_inv_barter", &"cx_inv_loot", &"cx_inv_key",
 			&"cx_inv_hit", &"cx_inv_flags", &"cx_inv_state", &"cx_inv_target",
 			&"cx_inv_event", &"cx_inv_toggle", &"cx_inv_pointer",
-			&"cx_item_menu_open", &"cx_item_menu_event", &"cx_item_menu_close", &"cx_item_menu_hit",
+			&"cx_menu_open", &"cx_menu_event", &"cx_menu_close", &"cx_menu_hit",
 			&"cx_chat_begin", &"cx_chat_state", &"cx_chat_roster", &"cx_chat_line", &"cx_chat_key",
 			&"cx_chat_pointer", &"cx_chat_hit", &"cx_chat_tell", &"cx_chat_event", &"cx_chat_close",
 			&"quickbar_open", &"quickbar_origin", &"quickbar_button", &"quickbar_icon",

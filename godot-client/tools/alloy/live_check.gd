@@ -1174,8 +1174,17 @@ func _process(_delta: float) -> void:
 				evidence.cleared = true
 				_restore_input()
 				_examines = int(ui.stats.examines)
+				if result.functional_only and result.endpoint == "127.0.0.1:5135" \
+						and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
+					_advance("action menus", 25)
+					var issue: String = await preload("res://tools/alloy/hud_tooltip_check.gd").action_menus(self, world, result.visits[0], _target)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
+				else:
+					session.hud.inspect_entity(_target)
 				_advance("examine", 15)
-				session.hud.inspect_entity(_target)
 				return
 			if int(ui.stats.examines) <= _examines or not ui.examine.is_visible_in_tree(): return
 			var examined := int(ui.examine.state.get("targetId", -1))
@@ -1183,6 +1192,9 @@ func _process(_delta: float) -> void:
 				_fail("The examine response was for a different object")
 				return
 			if step == "examine":
+				if result.visits[0].has("actionMenus") and (ui.desktop.radial_active() or renderer.stats().inventory.menu != null):
+					_fail("CX retained the menu after Examine")
+					return
 				result.visits[0].interaction = {"picked": _target, "examined": examined, "resident": true}
 				_ready_at = Time.get_ticks_msec()
 				_advance("examine visible", 10)

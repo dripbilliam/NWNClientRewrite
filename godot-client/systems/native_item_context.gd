@@ -57,8 +57,12 @@ func _membership(id: int) -> Array:
 	var location: Dictionary=raw.duplicate() if raw is Dictionary else {}
 	var channel: String=location.get("channel","")
 	if quickbar_owned:
-		# Worn equipment can be disclosed before the first inventory reply.
-		if source.get("equipmentOwnerId")!=inventory.controlled_id and not (channel in ["I","R"] and location.get("ownerId")==inventory.controlled_id): return []
+		# applyQuickbar can disclose an item before any repository reply.
+		# Only the matching live shortcut can use that disclosure. A ground
+		# update, withdrawal or a different owner cannot borrow it.
+		if quickbar_binding.get("type")!=1 or (id!=quickbar_binding.get("itemId") and id!=quickbar_binding.get("secondaryItemId")): return []
+		var shortcut_only: bool=raw==null and source.get("equipmentOwnerId")==null and source.get("inventoryLocationStatus")==null and source.get("areaId")==2130706432
+		if not shortcut_only and source.get("equipmentOwnerId")!=inventory.controlled_id and not (channel in ["I","R"] and location.get("ownerId")==inventory.controlled_id): return []
 	elif channel.is_empty(): return []
 	if channel in ["I","R","C","A","B"]:
 		if source.get("inventoryAdmission")==null: return []

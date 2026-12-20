@@ -135,13 +135,13 @@ internal sealed class InventoryConnection
         {
             Menu = null;
             // An external store item can have an icon but no repository membership.
-            if (!Input.Items.ContainsKey(menu.Item)) Icons.Remove(menu.Item);
+            if (menu.InventoryItem && !Input.Items.ContainsKey(menu.Target)) Icons.Remove(menu.Target);
         }
     }
 
     internal void RemoveItem(uint item)
     {
-        if (Menu?.Item == item) RadialService.CloseStandalone();
+        if (Menu is { InventoryItem: true } menu && menu.Target == item) RadialService.CloseStandalone();
         Window.WithdrawStandaloneItem(item);
         Input.Items.Remove(item);
         Icons.Remove(item);
@@ -468,7 +468,11 @@ public static unsafe partial class LiveClient
             if (RadialService.StandaloneOpen)
             {
                 int modifiers = CX.Services.Quickbar.QuickbarService.StandaloneModifiers(InputBit(shift), InputBit(ctrl), InputBit(alt));
-                *value = CX.Ui.UiHost.DispatchKey(checked((uint)key), modifiers) ? 1 : 0;
+                // CX's naming editor consumes a printable key. Keep the real
+                // window codes for navigation, Escape and the other controls.
+                string entered = Text(text);
+                uint code = entered is [>= ' ' and <= '~'] ? entered[0] : checked((uint)key);
+                *value = CX.Ui.UiHost.DispatchKey(code, modifiers) ? 1 : 0;
                 return 0;
             }
             bool search = InventoryService.StandaloneSearchFocused;
@@ -500,7 +504,8 @@ public static unsafe partial class LiveClient
         try
         {
             var window = ActiveInventory(generation, owner, view).Window;
-            *value = (window.Open ? 1 : 0) | (InventoryService.StandaloneKeyboard ? 2 : 0) | (window.Dragging ? 4 : 0);
+            *value = (window.Open ? 1 : 0) | (InventoryService.StandaloneKeyboard ? 2 : 0) | (window.Dragging ? 4 : 0) |
+                (CX.Ui.UiHost.AnySuppressChords ? 8 : 0);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

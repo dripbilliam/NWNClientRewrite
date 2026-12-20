@@ -1,7 +1,7 @@
 extends Node
 
-# The gameplay owner supplies the actual item slots to CX. Keep only the
-# owning inventory lifetime here. Selection and all submenu state live in CX.
+# The gameplay owner supplies the actual action slots to CX. Both sources use
+# the current player session. Selection and all submenu state live in CX.
 const BACKEND := &"NwnAlloy"
 const Icons := preload("res://tools/alloy/quickbar_icons.gd")
 var active := false
@@ -9,9 +9,9 @@ var _commands
 var _cx
 var _failure := ""
 
-func setup(commands) -> void:
+func setup(commands, player_view = null) -> void:
 	_commands = commands
-	_cx = commands.inventory.alloy_inventory
+	_cx = player_view if player_view != null else commands.inventory.alloy_inventory
 
 func open_at(point: Vector2, item_id: int) -> void:
 	if active or not _commands.is_current():
@@ -24,22 +24,31 @@ func open_at(point: Vector2, item_id: int) -> void:
 		_failure = Icons.publish_item(_cx.ui, _cx.generation, _cx.player, _cx.view,
 				item_id, _commands.item(), gender, true)
 		if not _failure.is_empty(): return
+	_open(point, item_id, 6, true, _commands.item_title())
+
+func open_target(point: Vector2, target_id: int, kind: int, title: String, _keyboard: bool) -> void:
+	if active or not _commands.is_current():
+		_failure = "Stale or duplicate CX action menu request"
+		return
+	_open(point, target_id, kind, false, title)
+
+func _open(point: Vector2, target_id: int, kind: int, inventory_item: bool, title: String) -> void:
 	var at: Vector2i = _cx._pixel(point)
-	_failure = ClassDB.class_call_static(BACKEND, &"cx_item_menu_open", _cx.generation, _cx.player, _cx.view,
-			item_id, _commands, at.x, at.y, _commands.item_title(), _cx.server_address)
+	_failure = ClassDB.class_call_static(BACKEND, &"cx_menu_open", _cx.generation, _cx.player, _cx.view,
+			target_id, _commands, at.x, at.y, title, _cx.server_address, kind, int(inventory_item))
 	active = _failure.is_empty()
 
 func cancel() -> void:
 	if not active: return
 	active = false
-	var error: String = ClassDB.class_call_static(BACKEND, &"cx_item_menu_close",
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_menu_close",
 			_cx.generation, _cx.player, _cx.view, _commands)
 	if not error.is_empty(): _failure = error
 
 func blocks_pointer(point: Vector2) -> bool:
 	if not active: return false
 	var at: Vector2i = _cx._pixel(point)
-	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_item_menu_hit",
+	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_menu_hit",
 			_cx.generation, _cx.player, _cx.view, _commands, at.x, at.y)
 	if hit is int: return hit != 0
 	_failure = str(hit)
@@ -50,7 +59,7 @@ func receive() -> String:
 	if not _commands.is_current():
 		_commands.cancel()
 		return _failure
-	var action: Variant = ClassDB.class_call_static(BACKEND, &"cx_item_menu_event",
+	var action: Variant = ClassDB.class_call_static(BACKEND, &"cx_menu_event",
 			_cx.generation, _cx.player, _cx.view, _commands)
 	if not action is int: return str(action)
 	if action < 0:
@@ -58,5 +67,5 @@ func receive() -> String:
 	elif action > 0:
 		cancel()
 		if _failure.is_empty() and not _commands.dispatch_leaf(action):
-			return "CX returned an unavailable item action"
+			return "CX returned an unavailable menu action"
 	return _failure

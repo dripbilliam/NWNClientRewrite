@@ -229,10 +229,72 @@ static func cleric(check, world, visit: Dictionary) -> String:
 	bar.set_quickbar_extras(false, 2.0, false, false, false)
 	var issue := await _custom(check, world, visit, 1, false)
 	if issue.is_empty(): issue = await _item_buttons(check, world, visit)
+	if issue.is_empty() and check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only \
+			and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
+		issue = await _item_menus(check, world, visit)
 	if check._same_visit(world, visit):
 		bar.set_quickbar_layout.callv(saved)
 		bar.set_quickbar_extras.callv(extras)
 	return issue
+
+# The original Cleric has a sword and shield and two spell items. Use only
+# right-click and Escape. Never activate, rearrange or clear a binding.
+static func _item_menus(check, world, visit: Dictionary) -> String:
+	var ui = check.session.gameplay_ui
+	var desktop = ui.desktop
+	var bar = desktop.quickbar
+	var menu_owner = ui.inventory.item_context
+	var window: Window = check.session.root
+	var actions = preload("res://tools/alloy/hud_tooltip_check.gd")
+	var keyboard = preload("res://tools/alloy/chat_check.gd")
+	var receipts := []
+	visit.cleric.menus = receipts
+	for index in [4, 5, 6]:
+		var button: Button = bar.buttons[index]
+		var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
+		var binding: Dictionary = desktop.quick_bindings[index].duplicate(true)
+		if not button.call(&"_has_point", button.size * 0.5) or menu_owner.wheel != null \
+				or desktop.radial != null or menu_owner.active() or desktop.radial_active():
+			return "Missing CX quickbar slot or competing menu at " + str(index)
+		var disclosure := []
+		for field in ["itemId","secondaryItemId"]:
+			var oid := int(binding.get(field, -1))
+			var object: Dictionary = ui.inventory.objects.get(oid, {})
+			if object.is_empty(): continue
+			disclosure.append({"item":oid, "area":object.get("areaId"), "owner":object.get("equipmentOwnerId"),
+				"location":object.get("inventoryLocation"), "status":object.get("inventoryLocationStatus"),
+				"lifetime":object.get("clientKnownLifetime"), "admission":object.get("inventoryAdmission"),
+				"same":object == desktop.objects.get(oid)})
+		var pressed := []
+		var receipt := func(slot: int, _at: Vector2): pressed.append(slot)
+		bar.assignment_requested.connect(receipt)
+		TooltipCheck._move(window, point)
+		actions._button(window, point, true, MOUSE_BUTTON_RIGHT)
+		actions._button(window, point, false, MOUSE_BUTTON_RIGHT)
+		bar.assignment_requested.disconnect(receipt)
+		if pressed != [index] or not menu_owner.active() or not menu_owner.is_current() or not menu_owner.quickbar_owned:
+			return "Missing CX item menu at %d, pressed %s, current %s, active %s, inventory %s, source %s" % [
+				index, pressed, menu_owner.is_current(), menu_owner.active(), ui.inventory.alloy_inventory._current(), disclosure]
+		for frame in 80:
+			await RenderingServer.frame_post_draw
+			if not check._same_visit(world, visit): return "Cleric menu lost session"
+			var menu: Variant = check.session._alloy_renderer.stats().inventory.menu
+			if menu == null or menu.vertices <= 0:
+				if frame == 79: return "No recorded CX menu for item shortcut " + str(index)
+				continue
+			if menu.kind != "Item" or menu.item != binding.itemId or menu.target != binding.itemId \
+					or not menu.headerIcon or menu.actionIcons <= 0 or not bar.suppress_chords.call() \
+					or menu.labels[0] != menu_owner.item_title():
+				return "Wrong CX shortcut menu at %d: %s" % [index, menu]
+			receipts.append({"slot":index,"disclosure":disclosure,"menu":menu})
+			break
+		keyboard._key(window, KEY_ESCAPE)
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or desktop.quick_bindings[index] != binding \
+				or menu_owner.active() or desktop.radial_active() or bar.suppress_chords.call() \
+				or check.session._alloy_renderer.stats().inventory.menu != null:
+			return "Cleric item menu retained ownership or changed a binding"
+	return ""
 
 static func _item_buttons(check, world, visit: Dictionary) -> String:
 	var desktop = check.session.gameplay_ui.desktop

@@ -24,9 +24,10 @@ func set_drawer_customization(enabled: bool, hover_expand: bool, profile: String
 	drawer_customization_enabled = enabled
 	drawer_hover_enabled = hover_expand
 	drawer_profile = profile
+	if alloy_party: return
 	if is_instance_valid(desktop):
 		apply_drawer_customization(desktop.radial)
-	if not alloy_party and is_instance_valid(inventory) and is_instance_valid(inventory.item_context):
+	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context):
 		apply_drawer_customization(inventory.item_context.wheel)
 	if is_instance_valid(chat_skin):
 		apply_drawer_customization(chat_skin.context)
@@ -39,8 +40,9 @@ func apply_drawer_customization(wheel) -> void:
 
 func set_context_drawer_enabled(enabled: bool) -> void:
 	context_drawer_enabled=enabled
+	if alloy_party: return
 	if is_instance_valid(desktop) and is_instance_valid(desktop.radial): desktop.radial.set_drawer_style(enabled)
-	if not alloy_party and is_instance_valid(inventory) and is_instance_valid(inventory.item_context): inventory.item_context.wheel.set_drawer_style(enabled)
+	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context): inventory.item_context.wheel.set_drawer_style(enabled)
 	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context): chat_skin.context.set_drawer_style(enabled)
 
 func set_radial_preferences(value: Dictionary) -> void:
@@ -53,10 +55,8 @@ func set_radial_preferences(value: Dictionary) -> void:
 	radial_preferences=value.duplicate()
 	desktop.ability_rules.always_subradial=bool(value.get("group_abilities",false)); desktop.spell_rules.always_subradial=bool(value.get("group_spells",false))
 	# The shipped constructors read these two choices on the next open.
-	if grouping_only:return
-	var wheels: Array=[desktop.radial]
-	if not alloy_party: wheels.append(inventory.item_context.wheel)
-	for wheel in wheels:
+	if alloy_party or grouping_only:return
+	for wheel in [desktop.radial,inventory.item_context.wheel]:
 		wheel.submenu_previews=bool(value.get("submenu_previews",true)); wheel.submenu_preview_mode=clampi(int(value.get("submenu_mode",int(wheel.submenu_previews))),0,2); wheel.text_preview_mode=clampi(int(value.get("text_mode",1)),0,2)
 		wheel.hide_icons=bool(value.get("hide_icons",false)); wheel.text_in_center=bool(value.get("text_in_center",false)); wheel.center_align_text=bool(value.get("center_align_text",false)); wheel.use_screen_center=bool(value.get("screen_center",false)); wheel.left_mirrors_right=bool(value.get("left_mirror",true)); wheel.reset()
 	desktop.radial_stack.clear(); desktop.radial_entries.clear(); desktop.pending_shortcuts.clear()
@@ -363,8 +363,11 @@ func apply_gameplay_visibility() -> void:
 	# Catalog/font/art owners remain live for the independent pregame chooser,
 	# creator and loading screen. Hide only the gameplay canvases; CanvasLayer
 	# children (including NUI windows) do not inherit a Control's visibility.
-	var canvases: Array=[layer,desktop.radial]
-	if not alloy_party: canvases.append(inventory.item_context.wheel)
+	var canvases: Array=[layer]
+	if alloy_party:
+		if not value and desktop.radial_active(): desktop.cancel()
+	else:
+		canvases.append_array([desktop.radial,inventory.item_context.wheel])
 	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
 		canvases.append(chat_skin.context)
 		if not presentation_admitted: chat_skin.context.reset()
@@ -452,7 +455,8 @@ func toggle_inventory() -> void:
 	else:
 		inventory.ui.open()
 func bind_modal_radials() -> void:
-	if closed: return
+	# A Godot modal lease would prevent input from reaching CX's UiHost.
+	if closed or alloy_party: return
 	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
 		chat_skin.context.set_drawer_style(context_drawer_enabled)
 		apply_drawer_customization(chat_skin.context)
@@ -465,10 +469,9 @@ func bind_modal_radials() -> void:
 	# Repeated completion/bind calls must not retire or promote an existing lease.
 	var count:=0
 	if is_instance_valid(desktop) and bind_modal_radial(desktop.radial,desktop.retire_current_radial): count+=1
-	# CX routes its item menu and chat through UiHost. A Godot modal lease would block that input.
-	if not alloy_party and is_instance_valid(inventory) and is_instance_valid(inventory.item_context) and bind_modal_radial(inventory.item_context.wheel,retire_item_radial): count+=1
+	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context) and bind_modal_radial(inventory.item_context.wheel,retire_item_radial): count+=1
 	if is_instance_valid(chat_skin) and bind_modal_radial(chat_skin.context,retire_chat_radial): count+=1
-	modal_radials_bound=count==(1 if alloy_party else 3)
+	modal_radials_bound=count==3
 func bind_modal_radial(wheel,retire: Callable) -> bool:
 	if not is_instance_valid(wheel): return false
 	wheel.key_bindings=key_bindings
@@ -523,7 +526,7 @@ func startup_snapshot() -> Dictionary:
 	result.merge({"gameplay_visible":presentation_enabled,"gameplay_canvas_visible":layer.visible if is_instance_valid(layer) else false,"chat_visible_in_tree":is_instance_valid(chat) and (chat.active() if alloy_party else chat.is_visible_in_tree())})
 	result.merge({"configured_ticks_ms":startup_at,"elapsed_ms":Time.get_ticks_msec()-startup_at,"hud_ready":hud_ready,"tables_ready":tables_ready,"pending_tables":table_jobs.values(),"pending_custom_text":tlk_jobs.size(),"completed_tables":startup_finished.size(),"slowest_tables":slow})
 	if is_instance_valid(desktop): result.merge({"party_visible":desktop.party.visible,"quickbar_visible":desktop.quickbar.visible,"party_layout_ready":desktop.party_frame.layout_ready,"quickbar_layout_ready":desktop.quickbar_frame.layout_ready})
-	if is_instance_valid(desktop) and desktop.radial.active: result.radial=desktop.radial_diagnostic()
+	if is_instance_valid(desktop) and desktop.radial_active(): result.radial=desktop.radial_diagnostic()
 	return result
 func set_inventory_backdrop_opacity(opacity: float) -> void:
 	inventory.frame_skin.set_backdrop_opacity(opacity)

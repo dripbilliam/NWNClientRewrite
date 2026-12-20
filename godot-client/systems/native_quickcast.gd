@@ -100,6 +100,7 @@ func session_ready() -> bool:
 		and desktop.owner_ui.tables_ready and not desktop.owner_ui.playing_options_active and not desktop.actor().is_empty()
 
 func modal_ready() -> bool:
+	if desktop.owner_ui.alloy_party and (desktop.radial_active() or desktop.owner_ui.inventory.item_context.active()): return false
 	var order = desktop.action_pointer_order()
 	return not is_instance_valid(order) or not order.has_live_top()
 
@@ -317,7 +318,7 @@ func _input(event: InputEvent) -> void:
 	paint()
 
 func open_wheel() -> bool:
-	if not session_ready() or not modal_ready() or not desktop.target.is_empty() or desktop.radial.active: return false
+	if not session_ready() or not modal_ready() or not desktop.target.is_empty() or desktop.radial_active(): return false
 	refresh()
 	var choices: Array = ready_rows.map(Model.slot) if layout_name==ALL_READY else layout_slots
 	if choices.is_empty():

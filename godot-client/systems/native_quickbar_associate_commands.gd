@@ -20,19 +20,21 @@ static func member_lifetime(owner,id: int) -> Variant:
 	var lifetime: Variant=value.get("clientKnownLifetime")
 	return int(lifetime) if Model.integer(lifetime,9007199254740991) and lifetime>0 else null
 static func actor_scope(owner) -> Dictionary:
-	if not normal_player(owner) or not object_valid(owner.radial) or not owner.radial.active or owner.shortcut_context.is_empty() or not owner.pending_shortcuts.has("index"):return {}
-	if not owner.shortcut_scope_valid(owner.shortcut_context):return {}
+	if not normal_player(owner) or owner.shortcut_context.is_empty() or not owner.pending_shortcuts.has("index"):return {}
+	var request: int=owner.radial_request_id()
+	if request<=0 or not owner.shortcut_scope_valid(owner.shortcut_context):return {}
 	var lifetime: Variant=owner.world_member_lifetime(owner.actor_id)
 	if lifetime==null:return {}
-	return {"owner":owner.get_instance_id(),"request":owner.radial.request_id,"origin":owner.shortcut_context.duplicate(true),"actorLifetime":lifetime}
+	return {"owner":owner.get_instance_id(),"request":request,"origin":owner.shortcut_context.duplicate(true),"actorLifetime":lifetime}
 static func member_scope(owner,origin: Dictionary,value: Dictionary) -> Dictionary:
 	var index:=int(value.partyIndex);var id:=int(value.objectId)
 	var lifetime: Variant=member_lifetime(owner,id)
 	if origin.is_empty() or index<0 or index>32767 or lifetime==null or id==Model.INVALID:return {}
 	return origin.merged({"objectId":id,"partyIndex":index,"memberLifetime":lifetime},true)
 static func valid(owner,scope: Dictionary) -> bool:
-	if not normal_player(owner) or not object_valid(owner.radial) or not owner.radial.active:return false
-	if scope.is_empty() or scope.get("owner")!=owner.get_instance_id() or scope.get("request")!=owner.radial.request_id or not scope.get("origin") is Dictionary:return false
+	if not normal_player(owner):return false
+	var request: int=owner.radial_request_id()
+	if request<=0 or scope.is_empty() or scope.get("owner")!=owner.get_instance_id() or scope.get("request")!=request or not scope.get("origin") is Dictionary:return false
 	if not owner.shortcut_scope_valid(scope.origin) or owner.world_member_lifetime(owner.actor_id)!=scope.get("actorLifetime"):return false
 	if not scope.has("objectId"):return true
 	var id:=int(scope.objectId)

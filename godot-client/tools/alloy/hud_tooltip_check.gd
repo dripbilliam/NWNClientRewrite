@@ -48,7 +48,95 @@ static func _button(window: Window, at: Vector2, down: bool, button: MouseButton
 	if down: event.button_mask = MOUSE_BUTTON_MASK_RIGHT if button == MOUSE_BUTTON_RIGHT else MOUSE_BUTTON_MASK_LEFT
 	window.push_input(event, true)
 
-# Test only the server-disclosed Wizard item. Use CX's row and hit, and verify
+
+# Run on isolated DensePerf before the first inventory window is shown. Exercise
+# all non-inventory roots with real owners. Only Examine may reach the server.
+static func action_menus(check, world, visit: Dictionary, target: int) -> String:
+	var session = check.session
+	var ui = session.gameplay_ui
+	var desktop = ui.desktop
+	var party = desktop.party
+	var window: Window = session.root
+	var actor: int = world.controlled_id
+	var center := (window.get_visible_rect().size * 0.5).floor()
+	var evidence := {}
+	visit.actionMenus = evidence
+	var slot := -1
+	for index in desktop.quickbar.buttons:
+		if index < desktop.quick_bindings.size() and desktop.quickbar.buttons[index].is_visible_in_tree() \
+				and int(desktop.quick_bindings[index].get("type", 0)) != 1:
+			slot = index
+			break
+	if slot < 0: return "No non-item Wizard shortcut"
+	for source in ["portrait", "keyboard", "quickbar", "placeable"]:
+		if not check._same_visit(world, visit) or not _legacy_inventory_idle(ui) \
+				or desktop.radial != null or desktop.radial_active() or ui.inventory.item_context.active() \
+				or ui.inventory.alloy_inventory.opened or not is_instance_valid(desktop.alloy_menu):
+			return "Unexpected menu owner before " + source
+		var expected := actor
+		var kind := "Creature"
+		match source:
+			"portrait":
+				var row: Dictionary = party.rows[0]
+				var button: Button = party.cards[row.entryId].get_node("Box/Portrait")
+				var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
+				if row.id != actor or not button.call(&"_has_point", button.size * 0.5):
+					return "Not the controlled player's CX portrait"
+				Tips._move(window, point)
+				_button(window, point, true, MOUSE_BUTTON_RIGHT)
+				_button(window, point, false, MOUSE_BUTTON_RIGHT)
+			"keyboard":
+				# Do not warp the physical mouse during an unattended test.
+				if ui.mouse_cursor.hardware_enabled:
+					desktop.open_radial({"id":actor, "origin":"keyboard"}, center)
+					evidence.keyboardEntry = "Action62 handoff"
+				else:
+					desktop.open_keyboard_self_radial()
+					evidence.keyboardEntry = "open_keyboard_self_radial"
+			"quickbar":
+				kind = "Quickbar"
+				expected = 0
+				evidence.shortcut = slot
+				var button: Button = desktop.quickbar.buttons[slot]
+				var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
+				if not button.call(&"_has_point", button.size * 0.5): return "No CX quickbar hit"
+				Tips._move(window, point)
+				_button(window, point, true, MOUSE_BUTTON_RIGHT)
+				_button(window, point, false, MOUSE_BUTTON_RIGHT)
+			"placeable":
+				kind = "Placeable"
+				expected = target
+				var point: Vector2 = session.camera.unproject_position(session.registry.bounds[target].get_center())
+				var hit: Dictionary = session.registry.pick(session.camera, point)
+				if hit.get("id", -1) != target or session.hud.blocks_pointer(point):
+					return "The selected live placeable is no longer reachable"
+				session.world_input.context_action.call(hit, point)
+		if not desktop.radial_active() or not desktop.is_current():
+			return "CX did not admit the " + source + " menu"
+		var request: int = desktop.radial_request_id()
+		while check.is_processing() and not session.closing:
+			await RenderingServer.frame_post_draw
+			if not check._same_visit(world, visit) or session.closing: return "Lost " + source + " menu session"
+			if request <= 0 or request != desktop.radial_request_id() or not desktop.is_current() or not desktop.quickbar.suppress_chords.call():
+				return "Stale " + source + " menu"
+			var menu: Variant = session._alloy_renderer.stats().inventory.menu
+			if menu == null or menu.vertices <= 0: continue
+			evidence[source] = menu
+			if menu.kind != kind or menu.target != expected or menu.item != 0 or menu.headerIcon \
+					or menu.depth != 1 or menu.rows <= 0 or menu.actionIcons <= 0:
+				return "Incorrect native " + source + " menu: " + str(menu)
+			if source == "placeable":
+				return _menu_click(window, ui, menu, 0, 549, false)
+			preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
+			await RenderingServer.frame_post_draw
+			if not check._same_visit(world, visit) or session.closing: return "Lost session closing " + source
+			if desktop.radial_active() or desktop.radial_request_id() != 0 or desktop.quickbar.suppress_chords.call() \
+					or session._alloy_renderer.stats().inventory.menu != null:
+				return "Escape retained the " + source + " menu"
+			break
+	return "No action menu selection"
+
+# Use CX's row and hit, and verify
 # the localized action before pressing anything. Never choose a mutation.
 static func _menu_click(window: Window, ui, menu: Dictionary, slot: int, ref: int, child: bool) -> String:
 	var label: String = ui.text.raw({"strRef":ref})
@@ -56,14 +144,15 @@ static func _menu_click(window: Window, ui, menu: Dictionary, slot: int, ref: in
 		var hit: Dictionary = menu.points[index]
 		if hit.slot != slot: continue
 		if hit.disabled or hit.child != child or label.is_empty() or menu.labels[index] != label:
-			return "Unexpected CX item action in slot %d: %s" % [slot, menu.labels]
+			return "Unexpected CX action in slot %d: %s" % [slot, menu.labels]
 		var point := window.get_final_transform().affine_inverse() * Vector2(hit.x, hit.y)
-		if not ui.inventory.item_context.blocks_pointer(point): return "CX did not own the menu row"
+		var owner = ui.inventory.item_context if menu.item != 0 else ui.desktop.alloy_menu
+		if not owner.blocks_pointer(point): return "CX did not own the menu row"
 		Tips._move(window, point)
 		_button(window, point, true)
 		_button(window, point, false)
 		return ""
-	return "Missing CX item slot %d in %s" % [slot, menu.labels]
+	return "Missing CX slot %d in %s" % [slot, menu.labels]
 
 static func _cell(inv: Dictionary, id: int) -> Dictionary:
 	for icon in inv.icons:

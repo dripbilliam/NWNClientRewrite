@@ -24,6 +24,7 @@ class AlloySlot extends Slot:
 		return is_visible_in_tree() and native_hit.is_valid() and native_hit.call(get_global_transform_with_canvas() * at)
 
 var alloy_quickbar := false
+var suppress_chords: Callable
 var quickbar_id := -1
 var shortcut_input_admitted := false
 var page := 0
@@ -523,6 +524,8 @@ func activate(index: int) -> void:
 		request.emit({"kind": "quickbar-activate", "quickbarId": quickbar_id, "index": index})
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and suppress_chords.is_valid() and suppress_chords.call():
+		return
 	if custom_quickbar():
 		if quickbar_id >= 0 and is_instance_valid(native_skin) and native_skin.cx_bar != null:
 			native_skin.cx_bar.input_event(event)

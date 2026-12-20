@@ -270,10 +270,12 @@ func decorate_record_entries(result: Array,table: String,page: int) -> Array:
 	for index in result.size(): result[index].entryId=index
 	return result
 func spell_children(id: int,ancestors: Array=[]) -> Array:
-	var result: Array=[]; var data:=row("spells",id)
+	return spell_child_slots(id,ancestors).keys()
+func spell_child_slots(id: int,ancestors: Array=[]) -> Dictionary:
+	var result: Dictionary={}; var data:=row("spells",id)
 	for index in range(1,9):
 		var child:=number(cell(data,"SubRadSpell"+str(index)))
-		if child>=0 and child!=id and not ancestors.has(child) and not result.has(child) and not row("spells",child).is_empty(): result.append(child)
+		if child>=0 and child!=id and not ancestors.has(child) and not result.has(child) and not row("spells",child).is_empty(): result[child]=index-1
 	return result
 func spell_level(id: int,class_id: int) -> int:
 	if text is Object and text.has_method("stock_spell_level"):

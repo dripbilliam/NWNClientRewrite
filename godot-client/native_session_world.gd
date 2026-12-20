@@ -2961,8 +2961,12 @@ func probe_native_desktop() -> void:
 	var windows: bool=desktop.sheet.visible and desktop.book.visible and ui.inventory.ui.visible and desktop.area_map.visible and desktop.journal.visible and desktop.players.visible
 	var stats_ready: bool=inv.has("fields70") and desktop.sheet.state.get("model",{}).get("abilities",[]).size()==6
 	desktop.open_radial({"id":desktop.actor_id,"position":Vector3.ZERO},Vector2(600,350)); await process_frame
-	var radial_ready: bool=desktop.radial.active and desktop.radial.layer>ui.layer.layer
-	desktop.radial.reset()
+	var radial_ready: bool=desktop.radial_active()
+	if is_instance_valid(desktop.alloy_menu):
+		desktop.cancel()
+	else:
+		radial_ready=radial_ready and desktop.radial.layer>ui.layer.layer
+		desktop.radial.reset()
 	var drive_before: int=keyboard.stats.drive; var old_focus: bool=keyboard.require_focus; keyboard.require_focus=false
 	var accepted: bool=keyboard.key(KEY_W,true)
 	await create_timer(0.03).timeout

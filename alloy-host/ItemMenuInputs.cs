@@ -10,16 +10,18 @@ namespace NWNAnalog.AlloyHost;
 internal sealed unsafe class ItemMenuConnection
 {
     internal readonly long Source;
-    internal readonly uint Item;
+    internal readonly uint Target;
+    internal readonly bool InventoryItem;
     internal int Selection;
     private readonly delegate* unmanaged<long, int, nint,
         delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int>, int> _slots;
 
-    internal ItemMenuConnection(uint item, long source, delegate* unmanaged<long, int, nint,
+    internal ItemMenuConnection(uint target, bool inventoryItem, long source, delegate* unmanaged<long, int, nint,
         delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int>, int> slots)
     {
         Source = source;
-        Item = item;
+        Target = target;
+        InventoryItem = inventoryItem;
         _slots = slots;
     }
 
@@ -39,7 +41,7 @@ internal sealed unsafe class ItemMenuConnection
         {
             int count = _slots(Source, parent, GCHandle.ToIntPtr(handle), &Add);
             if (count < 0 || count != read.Rows.Count)
-                throw new InvalidDataException($"Invalid CX item slot source for {Item}, parent {parent}.");
+                throw new InvalidDataException($"Invalid CX action slot source for {Target}, parent {parent}.");
             return read.Rows.ToArray();
         }
         finally { handle.Free(); }
@@ -70,21 +72,24 @@ public static unsafe partial class LiveClient
     {
         var inv = ActivePlayerInventory(generation, owner, view);
         if (inv.Menu is not { } menu || menu.Source != source)
-            throw new InvalidOperationException("Retired CX item menu.");
+            throw new InvalidOperationException("Retired CX action menu.");
         return menu;
     }
 
     [UnmanagedCallersOnly]
-    public static int CxItemMenuOpen(int generation, uint owner, long view, uint item, long source,
-        int x, int y, byte* title, byte* server, delegate* unmanaged<long, int, nint,
+    public static int CxMenuOpen(int generation, uint owner, long view, uint target, long source,
+        int x, int y, byte* title, byte* server, int rootKind, int inventoryItem, delegate* unmanaged<long, int, nint,
         delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int>, int> slots)
     {
         try
         {
             var inv = ActivePlayerInventory(generation, owner, view);
-            if (inv.Menu != null || source == 0 || slots == null || item == InventoryModel.Invalid)
-                throw new InvalidOperationException("Invalid CX item menu admission.");
-            var menu = new ItemMenuConnection(item, source, slots);
+            bool hasItem = InputBit(inventoryItem);
+            var kind = (RootKind)rootKind;
+            if (inv.Menu != null || source == 0 || slots == null || !Enum.IsDefined(kind) || kind == RootKind.Unknown ||
+                (hasItem && (target == InventoryModel.Invalid || kind != RootKind.Item)))
+                throw new InvalidOperationException("Invalid CX menu admission.");
+            var menu = new ItemMenuConnection(target, hasItem, source, slots);
             inv.Menu = menu;
             try
             {
@@ -92,11 +97,13 @@ public static unsafe partial class LiveClient
                 if (address.Length == 0 || _chat?.LocalIngestId() is not { } local ||
                     _chat.NameOf(local) is not { Length: > 0 } character)
                     throw new InvalidOperationException("Missing CX menu server or character identity.");
-                if (!RadialIcons.StandaloneItemCells(item, out _, out _))
-                    throw new InvalidOperationException($"Missing item menu icon for {item}.");
-                RadialService.OpenStandaloneItem(item, Text(title), address + PlayerIdentity.Sep + character,
-                    x, y, menu.Slots(0));
-                if (!RadialService.StandaloneOpen) throw new InvalidOperationException("CX did not open the item menu.");
+                string identity = address + PlayerIdentity.Sep + character;
+                var root = menu.Slots(0);
+                if (hasItem)
+                    RadialService.OpenStandaloneItem(target, Text(title), identity, x, y, root);
+                else
+                    RadialService.OpenStandaloneMenu(kind, target, identity, x, y, root);
+                if (!RadialService.StandaloneOpen) throw new InvalidOperationException("CX did not open the menu.");
             }
             catch { inv.CloseMenu(); throw; }
             return 0;
@@ -105,7 +112,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxItemMenuEvent(int generation, uint owner, long view, long source, int* result)
+    public static int CxMenuEvent(int generation, uint owner, long view, long source, int* result)
     {
         try
         {
@@ -118,7 +125,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxItemMenuHit(int generation, uint owner, long view, long source, int x, int y, int* result)
+    public static int CxMenuHit(int generation, uint owner, long view, long source, int x, int y, int* result)
     {
         try
         {
@@ -130,7 +137,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxItemMenuClose(int generation, uint owner, long view, long source)
+    public static int CxMenuClose(int generation, uint owner, long view, long source)
     {
         try
         {

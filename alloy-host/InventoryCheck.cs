@@ -43,7 +43,7 @@ internal sealed partial class LiveArea
                 {
                     if (!(square.Alpha > 0f) || MathF.Abs(x - (square.X + .5f * square.Size)) > .01f ||
                         MathF.Abs(y - (square.Y + .5f * square.Size)) > .01f) continue;
-                    if (square.Handle == (IntPtr)RadialService.StandaloneItemId) headerIcon = true;
+                    if (square.Handle != IntPtr.Zero && square.Handle == (IntPtr)RadialService.StandaloneItemId) headerIcon = true;
                     else if (square.Handle == IntPtr.Zero && !string.IsNullOrEmpty(square.Resref) &&
                              cmd.Tex == (uint)RadialIcons.StandaloneTid(square.Resref)) actionIcons++;
                     else continue;
@@ -54,7 +54,8 @@ internal sealed partial class LiveArea
         }
         return new
         {
-            item = RadialService.StandaloneItemId, depth = menu.Depth, rows = level.Items.Length, vertices, icons,
+            item = RadialService.StandaloneItemId, target = RadialService.StandaloneTarget,
+            kind = RadialService.StandaloneKind.ToString(), depth = menu.Depth, rows = level.Items.Length, vertices, icons,
             headerIcon, actionIcons,
             labels = level.Items.Select(row => row.Label).ToArray(),
             points = level.Items.Select((row, index) => new
@@ -448,6 +449,7 @@ internal sealed partial class LiveArea
             CheckAssociateInventory(vk, inv);
             CheckInventoryRequests(vk, inv, log);
             CheckInventoryOverlap(vk, inv);
+            CheckItemMenuLifetime(vk, inv, log);
             int beforeWithdrawal = inv.Events.Count;
             var helm = input.Items[42];
             int slot = Array.IndexOf(input.Equipped, 42u);
