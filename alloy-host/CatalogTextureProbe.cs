@@ -2,8 +2,8 @@ namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
 {
-    // Run only with the headless catalog fixture. Consume the production worker's
-    // result at the same queue boundary as Drain, before any upload or publication.
+    // Observe the production worker's result in place before any upload.
+    // CX alone consumes and recycles it after the headless fixture retires.
     internal static void CheckCatalogTextures()
     {
         CheckCatalogQueuesIdle();
@@ -37,8 +37,6 @@ internal static unsafe partial class TexRegistry
             }
             CheckCatalogFailure();
             CheckCatalogTexture("nwa_pltprobe", malformed: false);
-            if (!Forget("nwa_pltprobe"))
-                throw new InvalidOperationException("CX item retained a palette reference after retirement.");
             CheckCatalogTexture("auditpixel", malformed: false);
             CheckCatalogTexture("auditnogrid", malformed: true);
             CheckCatalogTexture("auditrgb", malformed: true);
@@ -57,6 +55,103 @@ internal static unsafe partial class TexRegistry
         }
         CheckCatalogQueuesIdle();
         CheckCatalogMidLoadRetirement();
+    }
+
+    // Inspect the upload before CX files its receipt. The check never takes the
+    // job or receipt out of the registry.
+    internal static (uint Name, ulong Handle, long Bytes) PendingCatalogUpload(TexId expected)
+    {
+        lock (_gate)
+        {
+            if (_landed.Count != 1 || !_landed.TryPeek(out var receipt) ||
+                receipt.Id != expected || receipt.Why != null || receipt.Preview ||
+                receipt.Name == 0 || receipt.Handle == 0 || receipt.Bytes <= 0)
+                throw new InvalidOperationException("Expected one unfiled CX Vulkan upload.");
+            return (receipt.Name, receipt.Handle, receipt.Bytes);
+        }
+    }
+
+    // Detached slots are deliberately hidden from the new catalog's lookup.
+    // A held slot must stop teardown before a late result can reach it.
+    private static void CheckDetachedOwner(TexId previous)
+    {
+        var held = Acquire("auditpixel", TexKind.Plain, priority: true);
+        try
+        {
+            if (!Valid(held) || held == previous || !RequestSampler(held, !Clamps(held), null, null) ||
+                ModuleEdge().Detached != 1 || !Valid(held) || InFlight != 1)
+                throw new InvalidOperationException("Expected one detached texture with a pending decode.");
+            try
+            {
+                NWNAnalog.AlloyHost.TextureRetirement.Complete();
+                throw new InvalidOperationException("A detached owner passed retirement.");
+            }
+            catch (InvalidOperationException error) when (error.Message.Contains("Texture auditpixel still held", StringComparison.Ordinal)) { }
+            if (!Valid(held) || InFlight != 1 || StateOf(held) != TexState.Loading)
+                throw new InvalidOperationException("Teardown consumed a held texture's job.");
+        }
+        finally { Release(held); }
+        NWNAnalog.AlloyHost.TextureRetirement.Complete();
+        CheckCatalogQueuesIdle();
+        if (Valid(held)) throw new InvalidOperationException("Last owner did not retire the detached texture.");
+        lock (_lock)
+            if (_samplerQ.Count != 0 || _graveyard.Count != 0 || _dyingHandles.Count != 0)
+                throw new InvalidOperationException("CX retained retired sampler or handle work.");
+    }
+
+    // Leave both an unfiled failure and a full batch of jobs. Even a very
+    // fast worker leaves completed results charged against MaxPending.
+    private static void CheckCatalogMidLoadRetirement()
+    {
+        CheckCatalogQueuesIdle();
+        if (SessionSource == null) throw new InvalidOperationException("The catalog probe needs a source.");
+        var ids = new TexId[MaxPending + 9];
+        TexId corrupt = Acquire("auditrgb", TexKind.Plain, priority: false);
+        try
+        {
+            // Only a failed decode can go through production Drain without
+            // a GPU. Leave the real failure receipt unfiled during retirement.
+            long deadline = Environment.TickCount64 + 5000;
+            while (true)
+            {
+                lock (_gate)
+                {
+                    if (_out.TryPeek(out var failed))
+                    {
+                        if (failed.Id != corrupt || failed.Why == null)
+                            throw new InvalidOperationException("Expected a rejected catalog TGA.");
+                        break;
+                    }
+                }
+                if (Environment.TickCount64 >= deadline)
+                    throw new TimeoutException("CX did not return a rejected TGA.");
+                Thread.Sleep(1);
+            }
+            Drain();
+            for (int cell = 0; cell < ids.Length; cell++)
+                ids[cell] = Acquire("auditpixel", TexKind.Plain, cell, priority: false);
+            lock (_gate)
+                if (_pending != MaxPending || _waiting.Count != ids.Length - MaxPending || _landed.Count != 1)
+                    throw new InvalidOperationException("The catalog check did not reach the texture queue limit.");
+        }
+        finally
+        {
+            Release(corrupt);
+            foreach (TexId id in ids)
+                if (!id.IsNull) Release(id);
+            var edge = ModuleEdge();
+            NWNAnalog.AlloyHost.TextureRetirement.Complete();
+            if (edge.Detached != 0)
+                throw new InvalidOperationException("Mid-load retirement left a referenced texture.");
+        }
+        CheckCatalogQueuesIdle();
+        CheckDetachedOwner(ids[0]);
+        foreach (TexId id in ids)
+            if (Valid(id)) throw new InvalidOperationException("A retired texture retained its old ID.");
+        lock (_gate)
+            foreach (Job job in _pool)
+                if (job.CatalogBytes != null || job.Data != null || job.Pixels != null || job.Ripple != null)
+                    throw new InvalidOperationException("CX retained a retired texture payload.");
     }
 
     private sealed class BrokenSource(IResourceSource source, bool failLookup) : IResourceSource
@@ -118,25 +213,16 @@ internal static unsafe partial class TexRegistry
 
     // A reset is re-offered by Tick with CX's own priority, as are recipe
     // requests. Either queue can return a full image without a preview tail.
-    private static Job TakeCatalogResult(string name)
+    private static Job PeekCatalogResult(string name)
     {
         long deadline = Environment.TickCount64 + 5000;
         while (true)
         {
             lock (_gate)
             {
-                if (_outFast.TryDequeue(out var fast))
-                {
-                    _fastPending--;
-                    _outFastState.Bytes -= fast.Bytes;
-                    Monitor.PulseAll(_gate);
-                    return fast;
-                }
-                if (_out.TryDequeue(out var full))
-                {
-                    _pending--;
-                    return full;
-                }
+                // Only this thread can Drain. Workers append while the head is observed.
+                if (_outFast.TryPeek(out var fast)) return fast;
+                if (_out.TryPeek(out var full)) return full;
                 if (_pending == 0 && _fastPending == 0)
                     throw new InvalidOperationException($"No CX texture job queued for {name}.");
             }
@@ -150,7 +236,6 @@ internal static unsafe partial class TexRegistry
     {
         TexId id = Acquire(name, TexKind.Auto, priority: false);
         if (id.IsNull) throw new InvalidDataException($"CX refused the catalog texture {name}.");
-        Job? job = null;
         try
         {
             long deadline = Environment.TickCount64 + 5000;
@@ -178,7 +263,7 @@ internal static unsafe partial class TexRegistry
                     throw new InvalidOperationException("The stale image reached the upload receipts.");
                 Tick();
             }
-            job = TakeCatalogResult(name);
+            Job job = PeekCatalogResult(name);
             lock (_lock)
                 if (job.Id != id || job.Resref != name || !CurrentImage(id, job.Revision))
                     throw new InvalidDataException($"Stale CX texture result for {name}.");
@@ -230,8 +315,11 @@ internal static unsafe partial class TexRegistry
         }
         finally
         {
-            if (job != null) Recycle(job);
             if (!id.IsNull) Release(id);
+            if (!Forget(name))
+                throw new InvalidOperationException($"CX retained the last owner of {name}.");
+            NWNAnalog.AlloyHost.TextureRetirement.Complete();
+            CheckCatalogQueuesIdle();
         }
     }
 }

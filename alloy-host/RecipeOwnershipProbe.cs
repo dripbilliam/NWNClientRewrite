@@ -24,7 +24,6 @@ internal static unsafe partial class TexRegistry
         CheckCatalogQueuesIdle();
         Require(SceneDb.Scenes.Live == 0 && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 ModelCache.Resident == 0, "isolated database");
-        Require(Forget(bitmap), "release prior pixel fixture");
         DrawRecipe.Attach();
         PartTree.Attach(_log);
         var mesh = new MeshDef
@@ -98,16 +97,12 @@ internal static unsafe partial class TexRegistry
             Require(recipe >= 0 && recipe == SceneDb.PartRecipe[b] && DrawRecipe.Held(recipe), "shared recipe");
             TexId pixel = DrawRecipe.Tex(recipe, 0);
             Require(References(pixel) == 1 && InFlight == 1, "one recipe reference and job");
-            Job job = TakeCatalogResult(bitmap);
-            try
-            {
-                lock (_lock)
-                    Require(job.Id == pixel && job.Resref == bitmap && CurrentImage(pixel, job.Revision), "worker owner");
-                Require(job.Kind == TexKind.Plain && job.Why == null && job.Bytes == 4 && job.Data != null &&
-                        new ReadOnlySpan<byte>(job.Data, 4).SequenceEqual(new byte[] { 140, 70, 30, 255 }), "worker pixels");
-            }
-            finally { Recycle(job); }
-            CheckCatalogQueuesIdle();
+            Job job = PeekCatalogResult(bitmap);
+            lock (_lock)
+                Require(job.Id == pixel && job.Resref == bitmap && CurrentImage(pixel, job.Revision), "worker owner");
+            Require(job.Kind == TexKind.Plain && job.Why == null && job.Bytes == 4 && job.Data != null &&
+                    new ReadOnlySpan<byte>(job.Data, 4).SequenceEqual(new byte[] { 140, 70, 30, 255 }), "worker pixels");
+            Require(InFlight == 1, "CX retains the decode until eviction");
 
             Drop(ref first);
             DbFeed.TakeFrame();
@@ -136,12 +131,9 @@ internal static unsafe partial class TexRegistry
                 DbScene.Destroy(scene);
                 SceneDb.Scenes.TakeDirty();
             }
-            // An assertion may have failed between staging and receiving the job.
-            while (true)
-            {
-                lock (_gate) if (_pending == 0 && _fastPending == 0) break;
-                Recycle(TakeCatalogResult(bitmap));
-            }
+            // No GPU in this check. Retire any idle slot left by an interrupted assertion.
+            ModuleEdge();
+            NWNAnalog.AlloyHost.TextureRetirement.Complete();
         }
         Require(ModelCache.Resident == 0 && SceneDb.Scenes.Live == 0 && SceneDb.Objects.Live == 0 &&
                 SceneDb.Parts.Live == 0 && DbFeed.Retrying == 0 && DbGrid.Filed == 0, "retired owners");

@@ -513,13 +513,8 @@ public static unsafe partial class LiveClient
             }
             finally
             {
-                // Stop the texture producer and drain detached slots while the
-                // model source and its catalog callbacks are still alive.
-                try
-                {
-                    TexRegistry.EndCatalog();
-                    TexRegistry.RetireCatalogTextures();
-                }
+                // Settle CX's remaining work before releasing the catalog callbacks.
+                try { TexRegistry.EndCatalog(); }
                 finally
                 {
                     CX.Alloy.Seam.ObjectFns.ResourcePresent = ModelFeed.Present;

@@ -98,11 +98,14 @@ public static unsafe partial class LiveClient
             }
             finally
             {
-                TexRegistry.SessionSource = null;
                 try
                 {
-                    DbFeed.ModuleEdge(null);
-                    TexRegistry.RetireCatalogTextures();
+                    try
+                    {
+                        DbFeed.ModuleEdge(null);
+                        TextureRetirement.Complete();
+                    }
+                    finally { TexRegistry.SessionSource = null; }
                     if (ShaderResource.FreshLooseOverride != null || ShaderResource.ChainUp ||
                         MtrFeed.ShaderText("auditvs") != null || MtrFeed.ShaderText("auditfs") != null ||
                         MtrDef.Answered?.Invoke("auditmat") == true || MtrDef.Answered?.Invoke("oldf_head") == true)

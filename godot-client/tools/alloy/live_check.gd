@@ -1526,8 +1526,10 @@ func _process(_delta: float) -> void:
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
 			var current: Dictionary = renderer.stats()
-			if current.textures != 0 or current.textureReferences != 0:
-				_fail("Alloy texture owners survived disconnect")
+			var retired_stream: Dictionary = current.streaming
+			if current.textures != 0 or current.textureReferences != 0 or retired_stream.inFlight != 0 \
+					or retired_stream.receipts != 0 or retired_stream.residentBytes != 0 or retired_stream.idleBytes != 0:
+				_fail("CX texture owners, jobs or bytes survived disconnect " + str(retired_stream))
 				return
 			if current.get("spells") != null:
 				_fail("The retired CX spellbook is still bound")

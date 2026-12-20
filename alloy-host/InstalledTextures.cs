@@ -72,11 +72,13 @@ internal static unsafe partial class TexRegistry
 
     internal static void EndPreview()
     {
-        bool installed = SessionSource is NWNAnalog.AlloyHost.InstalledScene;
-        EndCatalog();
-        if (installed) DbFeed.ModuleEdge(null);
-        else ModuleEdge();
-        RetireCatalogTextures();
+        try
+        {
+            FrameSnapshot.ReleaseStandaloneNoise();
+            if (SessionSource is NWNAnalog.AlloyHost.InstalledScene) DbFeed.ModuleEdge(null);
+            else ModuleEdge();
+        }
+        finally { EndCatalog(); }
     }
 
     // CX files arrivals at frame start. Once a view enters PrePresent the
@@ -133,6 +135,22 @@ internal static unsafe partial class TexRegistry
         }
     }
 
+    // CountOwners reports the active scene. Retirement also has to account for
+    // detached owners and idle images that have left that scene.
+    internal static void RequireRetiredTable()
+    {
+        lock (_lock)
+        {
+            if (cxrs_tex_live(_tbl) == 0 && cxrs_tex_idle_head(_tbl) < 0) return;
+            for (int i = 1; i < _highCache; ++i)
+                if (_state[i] != TexState.Free)
+                    throw new InvalidOperationException($"Texture {_resref[i]} still held after module retirement ({cxrs_tex_slot_refs(_tbl, i)} references).");
+            throw new InvalidOperationException("CX texture slots remain after module retirement.");
+        }
+    }
+
+    internal static bool HasRemints { get { lock (_gate) return _reminted.Count != 0; } }
+
     // Cold diagnostics count actual references, independently of the number
     // of distinct names the session has read or the idle cache retains.
     internal static (int Textures, int Plts, int References) CountOwners(bool checkLayers = false)
@@ -178,8 +196,12 @@ internal static unsafe partial class TexRegistry
         CX.Framework.GameGate.InModule = false;
         // No view is submitted between catalogs. Deliver the module edge
         // to the public pass slot while its native world gate is closed.
-        if (leaving) CasterPass.OnPassSlot();
-        SessionSource = null;
+        try
+        {
+            if (leaving) CasterPass.OnPassSlot();
+            NWNAnalog.AlloyHost.TextureRetirement.Complete();
+        }
+        finally { SessionSource = null; }
         if (FrameSnapshot.StandaloneNoise is { Asked: true } or { Id.IsNull: false })
             throw new InvalidOperationException("CX retained water noise after catalog close.");
         _checkKind.Clear();
