@@ -1057,6 +1057,13 @@ func _process(_delta: float) -> void:
 						and not current.get("spellbook", {}).get("actions", {}).has("restoredSlot"):
 					_fail("No server-confirmed Wizard cast and preparation round trip")
 					return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_ACTION_QUEUE_CHECK") == "1":
+					_advance("action queue", 45)
+					var issue: String = await preload("res://tools/alloy/action_queue_check.gd").run(self, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_MEMBER_CHECK") == "1":
 					_advance("party summon", 65)
 					var issue: String = await PartyMemberCheck.run(self, session, session.world, current)

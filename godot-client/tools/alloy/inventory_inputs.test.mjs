@@ -6,7 +6,8 @@ import {compileFunction} from 'node:vm';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
-import {dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
+import {cancelActionRequest,dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
+import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 
@@ -23,7 +24,7 @@ function harness(){
  return {s,peer,sent,deliver};
 }
 
-test('actual Host spell commands cannot migrate to a replacement controlled creature in the same area',async t=>{
+function nativeActions(session,replies,report={},alloyLiveTrial=false){
  // Run the production dispatch, including the actorId it derives from the live
  // session. Calling the session methods alone would bypass this ownership gate.
  const host=readFileSync(new URL('../native-session-host.cjs',import.meta.url),'utf8');
@@ -34,10 +35,59 @@ test('actual Host spell commands cannot migrate to a replacement controlled crea
  const dispatch=compileFunction(`
   const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false,levelSourceCheck=false;
   return async message=>{${actions}};
- `,['session','send'],{filename:'actual-native-spell-dispatch.cjs'});
+ `,['session','send','report','alloyLiveTrial'],{filename:'actual-native-action-dispatch.cjs'});
+ return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial);
+}
+
+test('actual Host queue cancellation requires the same widget, disclosure and controlled actor',async t=>{
+ const {s,sent}=harness(),replies=[],report={};
+ const key='NWNANALOG_ALLOY_ACTION_QUEUE_CHECK',previous=process.env[key];
+ t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;return s.disconnect();});
+ process.env[key]='1';
+ const command=nativeActions(s,replies,report,true);
+ const actor=s.world.registry.get(PC),lifetimes=s.world.entityDisclosures;
+ const add={action:'A',type:31,group:65535,target:0x80000004};
+ actor.playerState=applyPlayerState({},{actionQueueChanges:[add]});
+ const request={kind:'native-cancel-action',connection:3,generation:s.areaGeneration,areaId:AREA,actorId:PC,
+  actionId:add.type,groupId:add.group,requestId:1,widgetSerial:0,clientKnownLifetime:lifetimes.token(actor)};
+ const packet=[...cancelActionRequest(request)];
+ async function submit(value,accepted){
+  const before=sent.length;
+  await command(value);
+  const reply=replies.shift();
+  assert.equal(reply.accepted,accepted,reply.text);
+  assert.equal(reply.requestId,value.requestId);
+  assert.equal(sent.length,before+Number(accepted));
+  if(accepted)assert.deepEqual(sent.at(-1),packet);
+ }
+ await submit(request,true);
+ assert.equal(actor.playerState.actionQueue[0].widgetSerial,0);
+ assert.deepEqual(report.alloyActionQueueSends,[{connection:3,generation:2,areaId:AREA,actorId:PC,
+  actionId:31,groupId:65535,widgetSerial:0,clientKnownLifetime:request.clientKnownLifetime,requestId:1,sent:true}]);
+ for(const change of [{widgetSerial:1},{widgetSerial:null},{clientKnownLifetime:undefined},
+  {widgetSerial:undefined},{actorId:0x80000012},{actorId:undefined},{groupId:1}]){
+  await submit({...request,...change},false);
+ }
+ actor.playerState=applyPlayerState(actor.playerState,{actionQueueChanges:[{...add,action:'D'},add]});
+ await submit(request,false);
+ const fresh={...request,widgetSerial:actor.playerState.actionQueue[0].widgetSerial};
+ lifetimes.observeAccepted([{action:'delete',id:PC}],s.world.registry);
+ await submit(fresh,false);
+ assert.equal(lifetimes.existingToken(actor),null);
+ fresh.clientKnownLifetime=lifetimes.token(actor);
+ await submit({...fresh,clientKnownLifetime:request.clientKnownLifetime},false);
+ assert.equal(report.alloyActionQueueSends.length,1);
+ delete process.env[key];
+ await submit(fresh,true);
+ // Counterspell cancels a group independently of the queue button.
+ await submit({kind:request.kind,generation:2,areaId:AREA,actorId:PC,actionId:31,groupId:65535},true);
+ assert.equal(report.alloyActionQueueSends.length,1);
+});
+
+test('actual Host spell commands cannot migrate to a replacement controlled creature in the same area',async t=>{
  const {s:session,sent:packets}=harness(),replies=[];
  t.after(()=>session.disconnect());
- const command=dispatch(session,row=>replies.push(row.message));
+ const command=nativeActions(session,replies);
  const generation=session.areaGeneration,areaId=AREA,previous=PC,current=0x80000003;
  session.world.registry.addObjectAtPos(current,{id:current,areaId,objectType:5});
  session.objectRules.spellInputInfo=id=>id===123?{targetType:4}:null;

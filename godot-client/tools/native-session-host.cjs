@@ -630,7 +630,14 @@ async function finish(reason){
      c.staleRejected&&c.unsupportedKey&&c.completion?.[0]>0&&c.completion[1]>0&&c.completion[2]>1&&c.focusEvents===2&&c.length===1&&c.textCommands>0&&c.skinCommands>0&&c.delivered>0&&c.lines>=c.delivered;
    })&&first.chatInput.channelLabels===63&&first.chatInput.settingsCancelled&&first.chatInput.travelTyping&&first.travel.chatInput.travelReleased&&first.chatInput.view===first.travel.chatInput.view&&first.chatInput.view!==visits[1].chatInput.view&&
     (!selfTellCheck||report.selfTell?.echoes>0&&visits[1].chatInput.tell?.sent===1&&visits[1].chatInput.tell?.lines>0&&visits[1].chatInput.tell.portraits>0);
-   const complete=chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const rejoined=visits?.[1],queue=rejoined?.actionQueueCheck,sends=report.alloyActionQueueSends;
+   const queueComplete=process.env.NWNANALOG_ALLOY_ACTION_QUEUE_CHECK!=='1'||(
+    functionalOnly&&queue?.success===true&&queue.pending===true&&queue.withdrawn===true&&queue.staleRejected===true&&queue.picked===0&&
+    queue.type===0&&queue.remaining>1&&queue.owner===rejoined.controlled.id&&sends?.length===1&&sends[0].sent===true&&
+    sends[0].connection===rejoined.connection&&sends[0].generation===rejoined.generation&&sends[0].areaId===rejoined.area_id&&
+    sends[0].actorId===queue.owner&&sends[0].clientKnownLifetime===queue.lifetime&&sends[0].widgetSerial===queue.serial&&
+    sends[0].actionId===queue.type&&sends[0].groupId===queue.group&&sends[0].requestId===queue.request);
+   const complete=queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -1839,7 +1846,7 @@ async function finish(reason){
 	if(actionSpecialAttackCheck&&['native-feat','native-cancel-action'].includes(message.kind)){report.specialAttackRequests??=[];report.specialAttackRequests.push({kind:message.kind,featId:message.featId,targetId:message.targetId,auxiliary:message.auxiliary,actionId:message.actionId,groupId:message.groupId});}
     if(actionFeatCheck&&['native-feat','native-quickbar-assign','native-mode','walk'].includes(message.kind)){report.featFamilyRequests??=[];if(report.featFamilyRequests.length<16)report.featFamilyRequests.push(structuredClone(message));}
    const input={...message,...scope,actorId:session.world.localObjectId};let result;
-   if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-rest','native-pause-toggle','native-quick-save'].includes(message.kind))input.actorId=message.actorId;
+   if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-cancel-action','native-rest','native-pause-toggle','native-quick-save'].includes(message.kind))input.actorId=message.actorId;
    if(message.kind==='native-script-target'&&message.cancel===true)input.actorId=message.actorId;
    if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus'].includes(message.panel))input.actorId=message.actorId;
    // Correlate transport receipts without substituting them for replicated action outcomes.
@@ -1865,6 +1872,13 @@ async function finish(reason){
     else if(message.kind==='native-activity'){const actor=session.controlledActor(scope.areaId,scope.areaGeneration);result=await(await import('./activity-input.mjs')).submitNativeActivity(session,{...scope,actor,actorId:actor.id},input);if(actionRadialCheck){report.radialActivityRequests??=[];if(report.radialActivityRequests.length<32)report.radialActivityRequests.push({activityId:message.activityId,targetId:message.targetId,sent:result.sent});}}
     else if(message.kind==='native-skill'){const actor=session.controlledActor(scope.areaId,scope.areaGeneration);result=await(await import('./skill-input.mjs')).submitNativeSkill(session,{...scope,actor,actorId:actor.id},input);}else{const method=handlers[message.kind];if(!method)throw Error('That action is not connected yet');
     result=await session[method](input);}
+    if(message.kind==='native-cancel-action'){
+     if(result?.stale&&(message.widgetSerial!==undefined||message.clientKnownLifetime!==undefined))throw Error('Queued action is no longer current');
+     if(alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ACTION_QUEUE_CHECK==='1'&&result?.sent===true)
+      (report.alloyActionQueueSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
+       actorId:input.actorId,widgetSerial:input.widgetSerial,clientKnownLifetime:input.clientKnownLifetime,
+       actionId:input.actionId,groupId:input.groupId,requestId:input.requestId,sent:true});
+    }
     if(levelSourceObservation)levelSourceHarness.result(levelSourceObservation,session,lobby.connection,result,levelReply);
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
     send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});

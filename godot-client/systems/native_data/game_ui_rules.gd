@@ -13,12 +13,14 @@ func effect_icons(state: Dictionary) -> Array:
 	# Old sealed captures without serial metadata retain a deterministic order.
 	result.sort_custom(func(a,b):return int(a.serial)>int(b.serial) if int(a.serial)!=int(b.serial) else int(a.id)>int(b.id))
 	return result
+static func action_icon(data: Dictionary) -> String:
+	var name:=str(cell(data,"ICONRESREF","")).to_lower()
+	return "" if name=="****" else name
 func queued_actions(entries: Array) -> Array:
 	var result: Array=[]
 	for source in entries:
 		var id:=int(source.type); var special:=flag(source.get("special",false)); var data:=row("actions",id)
-		var resource:=str(cell(data,"ICONRESREF","")); var spell:=int(source.get("spell",-1))
-		if resource=="****": resource=""
+		var resource:=action_icon(data); var spell:=int(source.get("spell",-1))
 		if not special and id in [4,19]:
 			var spell_data:=row("spells",spell)
 			if id==19 and spell_data.is_empty(): continue

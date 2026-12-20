@@ -208,7 +208,13 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	buffs=preload("res://systems/server_buffs.gd").new(); ui.controls.add_child(buffs); buffs.setup()
 	buff_frame=preload("res://systems/native_effect_bar.gd").new(); add_child(buff_frame); buff_frame.configure(buffs,art,catalog,cache_path,ui.inventory.item_tooltips)
 	buffs.effect_selected.connect(func(id):command({"kind":"native-panel","panel":"effect","open":true,"effectId":id}))
-	action_queue=preload("res://systems/server_action_queue.gd").new(); ui.controls.add_child(action_queue); action_queue.setup(self); action_queue.cancel_requested.connect(func(id,group): command({"kind":"native-cancel-action","actionId":id,"groupId":group,"requestId":action_queue.cancel_request_serial}))
+	if ui.alloy_party:
+		action_queue=preload("res://tools/alloy/cx_action_queue.gd").new()
+	else:
+		action_queue=load("res://systems/server_action_queue.gd").new()
+		action_queue.cancel_requested.connect(func(id,group): command({"kind":"native-cancel-action","actionId":id,"groupId":group,"requestId":action_queue.cancel_request_serial}))
+	ui.controls.add_child(action_queue)
+	action_queue.setup(self)
 	if ui.alloy_party:
 		alloy_menu=preload("res://tools/alloy/cx_item_menu.gd").new()
 		add_child(alloy_menu)
@@ -536,7 +542,7 @@ func sync() -> void:
 	var current:=actor()
 	sync_script_target()
 	var actions: Array=current.get("playerState",{}).get("actionQueue",[])
-	if changed("action-queue",[actions,rules.text.revision]): action_queue.present(rules.queued_actions(actions))
+	if changed("action-queue",[current.get("nativeLifetime"),current.get("clientKnownLifetime"),actions,rules.text.revision]): action_queue.present(rules.queued_actions(actions))
 	sync_party()
 	var shortcut_items: Array=[]
 	for binding in state.get("quickbar",[]):

@@ -441,10 +441,16 @@ export class NetworkGameSession extends EventEmitter {
   await this.peer.sendGameMessage(dmJumpToPointRequest({x,y}));
   return {sent:true,serverAcknowledged:false};
  }
- async cancelAction({areaId,areaGeneration,actorId,actionId,groupId}){
+ async cancelAction({areaId,areaGeneration,actorId,actionId,groupId,widgetSerial,clientKnownLifetime}){
   const actor=this.controlledActor(areaId,areaGeneration),packet=cancelActionRequest({actionId,groupId});
   if(actorId!==actor.id)throw new Error('Action cancellation belongs to an old controlled creature');
-  if(!actor.playerState?.actionQueue?.some(e=>e.type===actionId&&e.group===groupId))return{sent:false,stale:true};
+  // A queued button can outlive both its action and the actor's disclosure.
+  // Commands such as Counterspell cancel a received group without a button.
+  const widget=widgetSerial!==undefined||clientKnownLifetime!==undefined;
+  if(widget&&(!Number.isSafeInteger(widgetSerial)||widgetSerial<0||!Number.isSafeInteger(clientKnownLifetime)||
+   clientKnownLifetime<1||this.world.entityDisclosures.existingToken(actor)!==clientKnownLifetime))return{sent:false,stale:true};
+  if(!actor.playerState?.actionQueue?.some(e=>e.type===actionId&&e.group===groupId&&
+   (!widget||e.widgetSerial===widgetSerial)))return{sent:false,stale:true};
   await this.peer.sendGameMessage(packet);return{sent:true};
  }
  async inventoryWindow({areaId,areaGeneration,open,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt}){
