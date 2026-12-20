@@ -468,7 +468,33 @@ async function finish(reason){
      cell(drag.from)&&cell(drag.to)&&(drag.from[0]!==drag.to[0]||drag.from[1]!==drag.to[1])&&
      !report.associateCommandRejected&&wire.length<64&&!wire.some(row=>row.kind==='move-result'&&(!row.success||row.alternate||row.item!==drag.item))&&
      moved(moves[0],moves[1],drag.from,drag.to)&&moved(moves[1],command,drag.to,drag.from);
-    const complete=report.associateWireVerified&&report.playerMoveWireVerified&&report.endpoint==='127.0.0.1:5135'&&report.publicConnections===0&&
+    // The inventory closes before the associate's own record opens. The
+    // second open is retired by loss of master, not another page request.
+    const sheet=trial?.associateSheet,pages=sheet?.pages,area=report.areas?.[0];
+    const requests=wire.filter(row=>row.kind==='sheet'),sends=report.alloySheetSends??[];
+    const positive=n=>Number.isSafeInteger(n)&&n>0;
+    const playerClose=wire.findIndex((row,i)=>i>close&&row.kind==='window'&&!row.open&&row.owner===trial?.actor);
+    report.associateSheetVerified=!!(sheet&&sheet.actor===trial.actor&&sheet.target===owner&&
+     positive(sheet.actorLifetime)&&positive(sheet.targetLifetime)&&area?.generation===trial.generation&&
+     playerClose>close&&wire.indexOf(requests[0])>playerClose&&requests.length===5&&sends.length===5&&
+     !wire.some(row=>row.kind==='shortcut')&&[0,1,2,-1,0].every((page,i)=>{
+      const sent=sends[i],packet=requests[i];
+      return packet.page===page&&packet.subject===owner&&sent.sent===true&&sent.page===page&&sent.open===(page!==-1)&&
+       sent.actorId===sheet.actor&&sent.owner===sheet.actor&&sent.subject===owner&&
+       sent.actorLifetime===sheet.actorLifetime&&sent.subjectLifetime===sheet.targetLifetime&&
+       sent.connection===area.connection&&sent.areaId===area.id&&sent.generation===area.generation;
+     })&&Array.isArray(pages)&&pages.length===4&&[0,1,2,0].every((page,i)=>{
+      const shown=pages[i];
+      return shown?.owner===sheet.actor&&shown.subject===owner&&shown.page===page&&shown.level===false&&
+       Number.isSafeInteger(shown.view)&&shown.view>=0&&(!i||shown.view>pages[i-1].view)&&
+       positive(shown.panel)&&positive(shown.scene)&&positive(shown.presents)&&
+       typeof shown.caption==='string'&&shown.caption.length>0&&Number.isSafeInteger(shown.rows)&&shown.rows>=0&&
+       Number.isSafeInteger(shown.icons)&&shown.icons>=0;
+     })&&pages[3].panel!==pages[2].panel&&pages.slice(1,3).some(shown=>shown.rows>0&&shown.icons>0)&&
+     sheet.closed===true&&sheet.retired===true&&sheet.protected===true&&sheet.stale===true&&
+     trial.legacyIdle===true&&last?.characterSheet===null);
+    const complete=report.associateWireVerified&&report.playerMoveWireVerified&&report.associateSheetVerified&&
+     report.endpoint==='127.0.0.1:5135'&&report.publicConnections===0&&
      trial?.kind==='associate-inventory'&&trial.functional_only===true&&trial.step==='disconnected'&&trial.success===true&&
      trial.endpoint===report.endpoint&&Number.isSafeInteger(trial.actor)&&trial.actor!==owner&&trial.generation>=0&&
      trial.receipt>0&&trial.serial>0&&trial.view>0&&trial.view!==trial.playerView&&trial.readOnly===true&&
@@ -477,7 +503,7 @@ async function finish(reason){
      last?.generation===-1&&last.faults===0&&last.inventory===null&&last.textures===0&&last.actors===0&&last.tiles===0;
     if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
        value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
-     report.success=false;report.failure??='Isolated associate inventory, wire or release check incomplete';
+     report.success=false;report.failure??='Isolated associate inventory, record, wire or release check incomplete';
     }
    }else{
    report.alloyLiveCheck=value.alloy_live_check??null;
@@ -1375,10 +1401,13 @@ async function finish(reason){
    const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=async(bytes,...options)=>{
     const major=bytes[1],minor=bytes[2];
-    if(bytes[0]===112&&(major===6&&minor===27||major===13&&(minor===1||minor===2)||major===12&&minor===9)){
+    if(bytes[0]===112&&major===30&&minor===2&&report.associateWire.some(row=>row.kind==='sheet'))
+     report.associateWire.push({kind:'shortcut'});
+    if(bytes[0]===112&&(major===6&&minor===27||major===13&&(minor===1||minor===2)||major===12&&minor===9||major===21&&minor===1)){
      const reader=new associateReader(1);
      reader.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1);
      const entry=major===12?{kind:'move',item:reader.readObjectIdClient(),destination:reader.readObjectIdClient(),x:reader.readByte(),y:reader.readByte()}
+      :major===21?{kind:'sheet',page:reader.readByte()<<24>>24,subject:reader.readObjectIdClient()}
       :major===6?{kind:'command',owner:reader.readObjectIdClient(),command:reader.readInt()}
       :minor===1?{kind:'window',open:reader.readBool()!==0,owner:reader.readObjectIdClient()}
       :{kind:'page',page:reader.readByte(),self:reader.readBool()!==0};
@@ -2177,7 +2206,8 @@ async function finish(reason){
     if(message.kind==='native-panel'&&message.panel==='effect'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'&&result?.sent===true)
      (report.alloyEffectSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:input.actorId,effectId:input.effectId,effectSerial:input.effectSerial,clientKnownLifetime:input.clientKnownLifetime,sent:true});
-    if(message.kind==='native-panel'&&message.panel==='character'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1'&&result?.sent===true)
+    if(message.kind==='native-panel'&&message.panel==='character'&&alloyLiveTrial&&result?.sent===true&&
+       (process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1'||process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1'))
      (report.alloySheetSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:message.actorId,owner:input.actorId,subject:input.targetId,actorLifetime:input.recordActorLifetime,
       subjectLifetime:input.recordTargetLifetime,open:input.open,page:input.open?input.page:-1,sent:true});

@@ -8,6 +8,7 @@ var _speaker := -1
 var _prior_receipt := 0
 var _sent := 0
 var _chat_view := 0
+var _record_check := preload("res://tools/alloy/associate_sheet_check.gd").new()
 
 func _ready() -> void:
 	result.kind = "associate-inventory"
@@ -370,9 +371,32 @@ func _process(delta: float) -> void:
 				_fail("CX did not consume Escape on the remaining player inventory")
 		"player close":
 			if inv.open or inv.associate != null or ui.inventory.ui.wanted: return
-			_send_party_line(false, chat)
+			var issue := _record_check.open(ui.desktop, result.actor, _speaker)
+			if not issue.is_empty():
+				_fail(issue)
+				return
+			result.associateSheet = _record_check.proof
+			_advance("associate record", 18)
+		"associate record":
+			var proof: Dictionary = result.associateSheet
+			var current: Variant = state.get("characterSheet")
+			var issue := ""
+			if proof.pages.size() == 3 and not proof.closed:
+				issue = _record_check.retired(ui.desktop, current, session.epoch, false)
+				if issue.is_empty() and proof.closed: issue = _record_check.open(ui.desktop, result.actor, _speaker)
+			else:
+				issue = _record_check.page(session.root, ui.desktop, current, session.epoch, HudCheck._button)
+			if not issue.is_empty():
+				_fail(issue)
+				return
+			if proof.pages.size() == 4: _send_party_line(false, chat)
 		"associate removed":
 			if speaker.is_empty() or data.get("master") == result.actor or inv.associate != null: return
+			var issue := _record_check.retired(ui.desktop, state.get("characterSheet"), session.epoch, true)
+			if not issue.is_empty():
+				_fail(issue)
+				return
+			if not result.associateSheet.retired: return
 			result.fixtureRequests = _sent
 			result.removed = true
 			result.legacyIdle = true
