@@ -102,7 +102,7 @@ function completeCheck(){
    resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
 }
 
-function receipt(overrides={},active=true,hostState={},functional=false){
+function receipt(overrides={},active=true,hostState={},functional=false,display=false){
  const finish=host.slice(host.indexOf('async function finish('));
  const check=finish.match(/  if\(alloyRenderer\)\{[\s\S]*?\n  \}\s*if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/);
  assert.ok(check);
@@ -111,6 +111,7 @@ function receipt(overrides={},active=true,hostState={},functional=false){
   data_retirement:{pending:0,waiting_frames:0,submitted:5,completed:5,deferred:97,worker_payloads:95,shutdown_payloads:2,min_release_frames:2},
   workers_remaining:0,protocol_finish_ack:true,...overrides};
  const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
+ if(display)env.NWNANALOG_ALLOY_DISPLAY_CHECK='1';
  runInNewContext(check[0],{process:{env},alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
  return report;
 }
@@ -165,6 +166,24 @@ test('Alloy requires two independently presented visits and complete area retire
  }
  for(const fault of [{surfaceVisible:true},{poseOwners:1},{shadows:{...final.shadows,departing:1}},{particles:null},{particles:{...final.particles,gpuGroups:1}},{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
   assert.equal(accepted({final:{...final,...fault}}),false);
+});
+
+test('opt-in window checks prove movement and restoration without requiring a second display',()=>{
+ const verify=change=>{
+  const check=completeCheck(),visit=check.visits[0];
+  const origin={screen:0,x:-1600,y:64,width:1280,height:800};
+  const shown=(stage,patch)=>({...origin,stage,visible:true,aligned:true,stable:24,presents:24,shadows:4,faults:0,...patch});
+  visit.windowStart=origin;
+  visit.windowChanges=[shown('move',{x:-1550}),shown('maximize',{width:1920,height:1009}),
+   shown('fullscreen',{width:1920,height:1080}),{stage:'minimize',stable:6,presents:0,visible:false},shown('restore')];
+  change(visit.windowChanges);
+  return receipt({alloy_live_check:check},true,{},false,true).success;
+ };
+ assert.equal(receipt({},true,{},false,true).success,false);
+ assert.equal(verify(()=>{}),true);
+ for(const reject of [r=>r.pop(),r=>r.reverse(),r=>r[0].x=-1600,r=>r[1].aligned=false,
+  r=>r[2].presents=23,r=>r[3].visible=true,r=>r[3].presents=1,r=>r[3].stable=5,
+  r=>r[4].x++,r=>r[4].width--,r=>r[4].shadows--])assert.equal(verify(reject),false);
 });
 
 test('DensePerf requires all 48 lamp owners and the controlled wizard’s duration light',()=>{

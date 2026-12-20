@@ -621,7 +621,9 @@ func _process(delta: float) -> void:
 		_root.disable_3d = true
 		_accept("The session re-enabled the Godot 3D viewport")
 		return
-	if _owner_id and _root.mode == Window.MODE_MINIMIZED and _root.transparent_bg:
+	# A resize awaiting textures can make the UI opaque while the previous
+	# CX surface is still visible. Hide it once even in that interval.
+	if _owner_id and _root.mode == Window.MODE_MINIMIZED and _presented_size != Vector2i.ZERO:
 		_hide_world()
 	var world = session.get("world")
 	if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.get("epoch"):
@@ -756,7 +758,8 @@ func _process(delta: float) -> void:
 
 func _hide_world() -> void:
 	_root.transparent_bg = false
-	_accept(ClassDB.class_call_static(BACKEND, &"hide_world", _generation))
+	if _accept(ClassDB.class_call_static(BACKEND, &"hide_world", _generation)):
+		_presented_size = Vector2i.ZERO
 
 func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -> bool:
 	var size := _root.size

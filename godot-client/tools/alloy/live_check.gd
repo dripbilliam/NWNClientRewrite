@@ -155,6 +155,7 @@ func _check_window_changes(visit: Dictionary) -> bool:
 	if window.mode != Window.MODE_WINDOWED:
 		_fail("Start the window transition check in windowed mode")
 		return false
+	visit.windowStart = {"screen":original, "x":pos.x, "y":pos.y, "width":size.x, "height":size.y}
 	visit.windowChanges = []
 	var issue := ""
 	for stage: String in ["move", "maximize", "fullscreen", "minimize", "restore"]:
@@ -165,7 +166,7 @@ func _check_window_changes(visit: Dictionary) -> bool:
 			"move":
 				var room := DisplayServer.screen_get_usable_rect(other)
 				window.position = room.get_center() - size / 2
-				if other == original and window.position == pos and room.size.x >= size.x + 32:
+				if other == original and window.position == pos:
 					window.position.x += 16
 			"maximize":
 				mode = Window.MODE_MAXIMIZED
@@ -194,7 +195,9 @@ func _check_window_changes(visit: Dictionary) -> bool:
 				issue = "Lost an Alloy frame during " + stage
 				break
 			if stage == "minimize":
-				if window.mode != mode or state.surfaceVisible or window.transparent_bg: continue
+				if window.mode != mode or state.surfaceVisible or window.transparent_bg:
+					stable = 0
+					continue
 				if state.presents != start:
 					issue = "Presented with a minimized client"
 					break
@@ -209,14 +212,16 @@ func _check_window_changes(visit: Dictionary) -> bool:
 					or state.swapWidth != state.width or state.swapHeight != state.height \
 					or not _point_shadows_at_budget(state, session.native_point_shadow_limit()) \
 					or (stage == "fullscreen" and window.size != DisplayServer.screen_get_size(screen)) \
-					or (stage == "maximize" and window.size == size) or (stage == "restore" and window.size != size):
+					or (stage == "move" and window.position == pos) or (stage == "maximize" and window.size == size) \
+					or (stage == "restore" and (window.size != size or window.position != pos)):
 				stable = 0
 				continue
 			if state.presents == last: continue
 			last = int(state.presents)
 			stable += 1
 			if stable >= 24:
-				visit.windowChanges.append({"stage":stage, "screen":screen, "width":state.width, "height":state.height,
+				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
+					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,
 					"requested":state.shadows.requested, "departing":state.shadows.departing, "boundMaps":state.shadows.boundMaps,
 					"framesAtBudget":state.shadows.framesAtBudget, "framesWithDepartures":state.shadows.framesWithDepartures})

@@ -491,6 +491,22 @@ async function finish(reason){
     Number.isFinite(visit.controlled.opacity)&&visit.controlled.hitAlpha===visit.controlled.opacity&&visit.actors===visit.publishedActors&&visit.actors>1&&visit.pieces>=visit.actors&&
     visit.actorParts>=visit.actors&&visit.plt>0&&visit.published===visit.props&&visit.frames>=120&&visit.presents===visit.frames&&Number.isFinite(visit.camera_degrees)&&
     visit.camera_degrees>=0.025*180/Math.PI&&visit.camera_degrees<=180;
+   // An optional display trial needs all five transitions. The normal
+   // launcher is independent of monitor count, identity and coordinates.
+   const displayComplete=visit=>{
+    if(process.env.NWNANALOG_ALLOY_DISPLAY_CHECK!=='1')return true;
+    const start=visit?.windowStart,rows=visit?.windowChanges;
+    if(!start||!Array.isArray(rows)||rows.length!==5)return false;
+    const [move,max,full,hidden,restore]=rows;
+    const visible=(row,stage)=>row?.stage===stage&&row.aligned===true&&row.visible===true&&row.faults===0&&
+     [row.screen,row.x,row.y,row.width,row.height,row.presents,row.stable].every(Number.isSafeInteger)&&
+     row.screen>=0&&row.width>0&&row.height>0&&row.stable>=24&&row.presents>=row.stable&&row.shadows===requestedShadows;
+    return visible(move,'move')&&visible(max,'maximize')&&visible(full,'fullscreen')&&visible(restore,'restore')&&
+     (move.x!==start.x||move.y!==start.y)&&move.screen===max.screen&&max.screen===full.screen&&
+     (max.width!==start.width||max.height!==start.height)&&hidden?.stage==='minimize'&&hidden.visible===false&&
+     hidden.presents===0&&Number.isSafeInteger(hidden.stable)&&hidden.stable>=6&&
+     ['screen','x','y','width','height'].every(key=>restore[key]===start[key]);
+   };
    const movement=visits?.[0]?.walk;
    const walked=movement?.ground_hit===true&&Number.isSafeInteger(movement.presents)&&movement.presents>=2&&
     (functionalOnly?movement.walk_sun_frames:movement.sun_frames)===movement.presents&&movement.lit_frames===(requestedShadows>0?movement.presents:0)&&
@@ -542,7 +558,7 @@ async function finish(reason){
     [target.x,target.y,target.z,target.sizeX,target.sizeY,target.range,target.r,target.g,target.b,target.a].every(Number.isFinite)&&
     target.sizeX>0&&target.a>0&&last?.targetPreview?.active===false&&
     last.targetPreview.type===0&&last.targetPreview.shape===0&&last.targetPreview.range===0;
-   const complete=released&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
