@@ -16,7 +16,7 @@ if ($LASTEXITCODE -or $changes) { throw "The pinned Alloy sources have local cha
 
 # Approved standalone entries live on a separate CX branch. The
 # original source tree remains at its pin. Restore an absent worktree only.
-$posePin = 'f62ceb5d7a2b44af68fe3db31ec8cfc961a4cbe0'
+$posePin = '6a2936ccafd77ee2e72b50d5da330c5e2b14ad70'
 $poseCx = Join-Path $root 'references/cx-standalone-pose'
 $bundle = Join-Path $PSScriptRoot 'standalone-pose.bundle'
 $listed = git -C $cx bundle list-heads $bundle

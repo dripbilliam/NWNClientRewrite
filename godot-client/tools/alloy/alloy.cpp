@@ -138,7 +138,7 @@ struct Client {
  int (*note_clip)(int, int, int, const char*, const char*);
  int (*note_bounds)(int, int, int, const char*, float*);
  int (*note_hit)(int, int, int, int, int, char*, int);
- int (*note_input)(int, int, int, const char*, const char*, int, int);
+ int (*note_input)(int, int, int, const char*, const char*, int, int, void*, void (*)(void*, const char*));
  int (*note_pointer)(int, int, int, int, int, const char*);
  int (*note_text)(int, int, int, int, char*, int, int*);
  int (*note_metrics)(int, int, int, float*);
@@ -860,7 +860,7 @@ Method methods[] = {
  {Op::NoteClip, "note_clip", "iiiss", {"generation", "view", "serial", "tag", "clip"}},
  {Op::NoteBounds, "note_bounds", "iiis", {"generation", "view", "serial", "tag"}},
  {Op::NoteHit, "note_hit", "iiiii", {"generation", "view", "serial", "x", "y"}},
- {Op::NoteInput, "note_input", "iiissii", {"generation", "view", "serial", "action", "text", "value", "extend"}},
+ {Op::NoteInput, "note_input", "iiissii", {"generation", "view", "serial", "action", "text", "value", "mods"}},
  {Op::NotePointer, "note_pointer", "iiiiis", {"generation", "view", "serial", "x", "y", "mode"}},
  {Op::NoteText, "note_text", "iiii", {"generation", "view", "serial", "selected"}},
  {Op::NoteMetrics, "note_metrics", "iii", {"generation", "view", "serial"}},
@@ -1367,9 +1367,18 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) { result.emplace(name); return {}; }
    break;
   }
-  case Op::NoteInput:
-   rc = client.note_input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(), integers[5], integers[6]);
+  case Op::NoteInput: {
+   std::optional<Variant> copied;
+   rc = client.note_input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(),
+                          integers[5], integers[6], &copied, [](void* out, const char* copied_text) noexcept {
+                            static_cast<std::optional<Variant>*>(out)->emplace(copied_text);
+                          });
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    if (copied) result->append(*copied);
+   }
    break;
+  }
   case Op::NotePointer:
    rc = client.note_pointer(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
    break;
@@ -1608,7 +1617,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   binding.arguments_metadata = metadata;
   if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
        method.op == Op::NoteBounds ||
-       method.op == Op::NoteText ||
+       method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::NoteMetrics ||
        method.op == Op::NoteScrollSpan ||
        method.op == Op::MapBounds ||

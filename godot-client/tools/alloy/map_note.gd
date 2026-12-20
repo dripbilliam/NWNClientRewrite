@@ -400,7 +400,7 @@ func _text(selected: bool) -> Variant:
 	_fail("Missing CX map note text • " + str(reply))
 	return null
 
-func _send(action: String, text := "", value := 0, extend := false) -> void:
+func _send(action: String, text := "", value := 0, mods := 0) -> void:
 	if not allows_pointer_capture() or (pending and action != "scroll"): return
 	if action == "insert":
 		if text.is_empty(): return
@@ -409,9 +409,11 @@ func _send(action: String, text := "", value := 0, extend := false) -> void:
 			notice = "The active game code page cannot represent that text."
 			return
 	var issue := _publish_view()
-	if issue.is_empty():
-		issue = ClassDB.class_call_static(BACKEND, &"note_input", _generation, _view, _bound, action, text, value, int(extend))
-	_fail(issue)
+	if not issue.is_empty(): return _fail(issue)
+	var answer: Variant = ClassDB.class_call_static(BACKEND, &"note_input", _generation, _view, _bound, action, text, value, mods)
+	if answer is String: return _fail(answer)
+	if not answer is Array or answer.size() > 1: return _fail("Invalid CX clipboard result")
+	if not answer.is_empty(): DisplayServer.clipboard_set(answer[0])
 
 func _edit_input(event: InputEvent) -> void:
 	if not allows_pointer_capture(): return
@@ -456,32 +458,21 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	if not event.pressed or pending or _bound != serial: return
 	var command: bool = event.is_command_or_control_pressed() and not event.alt_pressed
+	# SDL key symbols and modifier bits consumed by CX EditSelect.
+	var mods := (0x0040 if command else 0) | (1 if event.shift_pressed else 0)
 	if command:
 		match event.keycode:
-			KEY_A:
-				_send("select_all")
-				return
-			KEY_C, KEY_X:
-				var selected: Variant = _text(true)
-				if selected is Array and not selected[0].is_empty():
-					DisplayServer.clipboard_set(selected[0])
-					if event.keycode == KEY_X: _send("cut")
+			KEY_A, KEY_C, KEY_X:
+				_send("key", "", event.keycode + 32, mods)
 				return
 			KEY_V:
 				_send("insert", DisplayServer.clipboard_get())
 				return
-	var action := ""
-	match event.keycode:
-		KEY_LEFT: action = "word_left" if command else "left"
-		KEY_RIGHT: action = "word_right" if command else "right"
-		KEY_UP: action = "up"
-		KEY_DOWN: action = "down"
-		KEY_HOME: action = "doc_home" if command else "home"
-		KEY_END: action = "doc_end" if command else "end"
-		KEY_BACKSPACE: action = "word_backspace" if command else "backspace"
-		KEY_DELETE: action = "word_delete" if command else "delete"
-		KEY_ENTER, KEY_KP_ENTER: _send("insert", "\n")
-		_:
-			if not command and event.unicode >= 32 and event.unicode != 127:
-				_send("insert", String.chr(event.unicode))
-	if not action.is_empty(): _send(action, "", 0, event.shift_pressed)
+	const KEYS = {KEY_LEFT:0x40000050, KEY_RIGHT:0x4000004f, KEY_UP:0x40000052, KEY_DOWN:0x40000051,
+		KEY_HOME:0x4000004a, KEY_END:0x4000004d, KEY_BACKSPACE:8, KEY_DELETE:127}
+	if KEYS.has(event.keycode):
+		_send("key", "", KEYS[event.keycode], mods)
+	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		_send("insert", "\n")
+	elif not command and event.unicode >= 32 and event.unicode != 127:
+		_send("insert", String.chr(event.unicode))

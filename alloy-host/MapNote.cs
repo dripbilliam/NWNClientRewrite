@@ -98,12 +98,18 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int NoteInput(int generation, int view, int serial, byte* action, byte* text, int value, int extend)
+    public static int NoteInput(int generation, int view, int serial, byte* action, byte* text, int value, int mods,
+                                nint context, delegate* unmanaged<nint, byte*, void> clipboard)
     {
         try
         {
             var area = NoteOwner(generation, view, serial);
-            area.EditNote(Text(action), Text(text), value, NoteFlag(extend));
+            if (clipboard == null || context == 0) throw new ArgumentNullException(nameof(clipboard));
+            if (area.EditNote(Text(action), Text(text), value, mods) is string copy)
+            {
+                byte[] utf8 = Encoding.UTF8.GetBytes(copy + "\0");
+                fixed (byte* data = utf8) clipboard(context, data);
+            }
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -199,7 +205,8 @@ internal sealed partial class LiveArea
     private DbId _noteBar, _noteUp, _noteDown;
     private readonly Dictionary<string, (DbId Body, DbId Text)> _noteControls = new();
     private int _noteSerial = -1, _noteView = -1;
-    private bool _noteEditable, _noteFocus, _noteDrag, _notePlaced;
+    private bool _noteEditable, _noteFocus, _notePlaced;
+    private string? _noteCopy;
     private string _noteNotice = "";
     private DbId NoteEdit => _noteControls["pintextedit"].Text;
     private TextDoc NoteDoc => TextObjects.Of(NoteEdit) ?? throw new InvalidOperationException("Missing CX map note document.");
@@ -348,7 +355,9 @@ internal sealed partial class LiveArea
         if (!_notePlaced || _noteFocus != focus || _noteEditable != editable)
         {
             TextSlots.SetCaretVisible(NoteEdit, focus && editable);
-            if (!focus || !editable) { _noteDrag = false; SetNoteAnchor(-1); }
+            if (focus && editable)
+                EditSelect.FocusStandalone(NoteEdit, NoteBackspace, value => _noteCopy = value);
+            else EditSelect.BlurStandalone(NoteEdit);
         }
         _noteFocus = focus;
         _noteEditable = editable;
@@ -364,7 +373,9 @@ internal sealed partial class LiveArea
 
     internal void ReleaseMapNote()
     {
-        _notePlaced = _noteFocus = _noteEditable = _noteDrag = false;
+        if (_noteControls.ContainsKey("pintextedit")) EditSelect.BlurStandalone(NoteEdit);
+        _notePlaced = _noteFocus = _noteEditable = false;
+        _noteCopy = null;
         _noteNotice = "";
         if (!_noteWarning.IsNull) TextObjects.Destroy(_noteWarning);
         foreach (var id in new[] { _noteDown, _noteUp, _noteBar })
@@ -468,14 +479,6 @@ internal sealed partial class LiveArea
         return anchor < 0 ? "" : PanelTextString(bytes[Math.Min(caret, anchor)..Math.Max(caret, anchor)]);
     }
 
-    private void SetNoteAnchor(int pos)
-    {
-        TextDoc doc = NoteDoc;
-        if (doc.SelAnchor == pos) return;
-        doc.SelAnchor = pos;
-        TextObjects.Stale(doc);
-    }
-
     private void MoveNoteCaret(int pos)
     {
         var doc = NoteDoc;
@@ -487,110 +490,83 @@ internal sealed partial class LiveArea
 
     internal void NotePointer(int x, int y, string mode)
     {
-        var doc = NoteDoc;
-        if (mode == "up")
-        {
-            _noteDrag = false;
-            EditSelect.ClearCollapsedAnchor(doc);
-            return;
-        }
-        if (!_notePlaced || !_noteEditable || mode is not ("down" or "shift" or "double" or "drag"))
+        if (mode == "up") { EditSelect.MouseUp(); return; }
+        if (!_notePlaced || !_noteFocus || !_noteEditable || mode is not ("down" or "shift" or "double" or "drag"))
             throw new InvalidDataException("Invalid map note pointer action.");
-        if (mode == "drag" && !_noteDrag) return;
-        // The hook-only ctl_lvlup_sum is intentionally not a hit body. Its
-        // StringGob owns both the full editable quad and the caret hit.
         var hit = CastPanel(_noteScene, _noteCamera, x, y, out _, out var point);
         if (hit.IsNull || (mode != "drag" && hit != NoteEdit)) return;
-        int original = EditSelect.CaretAt(doc);
-        TextSlots.MoveCaretTo(NoteEdit, point);
-        if (mode == "drag") return;
-        _noteDrag = mode == "down";
-        int caret = EditSelect.CaretAt(doc);
-        if (mode == "double")
-        {
-            var (from, to) = EditSelect.WordAt(EditSelect.Joined(doc), caret);
-            MoveNoteCaret(to);
-            SetNoteAnchor(from);
-        }
-        else SetNoteAnchor(mode == "shift" ? doc.SelAnchor < 0 ? original : doc.SelAnchor : caret);
+        EditSelect.PointerStandalone(NoteEdit, point, mode == "drag", mode == "double", mode == "shift");
     }
 
-    // NWNAnalog is the keyboard owner. The original CGuiMan key hooks require
-    // the original executable. Hand individual edit operations to StringGob,
-    // and query its document for every word, cursor and selection boundary.
-    internal void EditNote(string action, string text, int value, bool extend)
+    // One engine backspace, also used by CX for each byte of a selection.
+    private void NoteBackspace()
+    {
+        int caret = EditSelect.CaretAt(NoteDoc);
+        if (caret > 0) DeleteNoteByte(caret - 1);
+    }
+
+    private void DeleteNoteByte(int at)
+    {
+        MoveNoteCaret(at);
+        if (!TextSlots.DeleteTextAtCaret(NoteEdit, 1)) throw new InvalidOperationException("CX refused a note deletion.");
+        if (NoteDoc.LineCount == 0) TextSlots.SetText(NoteEdit, ReadOnlySpan<byte>.Empty);
+        MoveNoteCaret(at);
+    }
+
+    // CX consumes shortcuts, word and range edits. A declined key is an
+    // ordinary edit-box input, e.g. one cursor step or a single backspace.
+    internal string? EditNote(string action, string text, int value, int mods)
     {
         var doc = NoteDoc;
         if (action == "scroll" && value >= 0)
         {
             TextSlots.ScrollToPixel(NoteEdit, value);
             TextObjects.ShowAsManyLines(doc);
-            return;
+            return null;
         }
         if (!_noteEditable || !_noteFocus || !_notePlaced)
             throw new InvalidOperationException("The active map note is not accepting keyboard input.");
-        int caret = EditSelect.CaretAt(doc), length = EditSelect.Total(doc);
-        int anchor = Math.Min(doc.SelAnchor, length);
-        bool selected = anchor >= 0 && caret != anchor;
-        int start = selected ? Math.Min(anchor, caret) : caret;
-        int end = selected ? Math.Max(anchor, caret) : caret;
-        int line = TextSlots.GetCaretLinePos(NoteEdit);
-        _noteDrag = false;
-        switch (action)
+        _noteCopy = null;
+        if (action == "insert")
         {
-            case "select_all":
-                MoveNoteCaret(length);
-                SetNoteAnchor(0);
-                return;
-            case "left": case "right": case "word_left": case "word_right":
-            case "up": case "down": case "home": case "end": case "doc_home": case "doc_end":
-                SetNoteAnchor(extend ? anchor < 0 ? caret : anchor : -1);
-                switch (action)
-                {
-                    case "left": MoveNoteCaret(!extend && selected ? start : Math.Max(0, caret - 1)); break;
-                    case "right": MoveNoteCaret(!extend && selected ? end : Math.Min(length, caret + 1)); break;
-                    case "word_left": MoveNoteCaret(EditSelect.WordLeft(EditSelect.Joined(doc), caret)); break;
-                    case "word_right": MoveNoteCaret(EditSelect.WordRight(EditSelect.Joined(doc), caret)); break;
-                    case "up": TextSlots.SetCaretLinePos(NoteEdit, line - 1); break;
-                    case "down": TextSlots.SetCaretLinePos(NoteEdit, line + 1); break;
-                    case "home": TextSlots.SetCaretColumnPos(NoteEdit, 0); break;
-                    case "end":
-                        if (line < doc.LineCount) TextSlots.SetCaretColumnPos(NoteEdit, doc.Lines[line].VisibleLength);
-                        break;
-                    case "doc_home": MoveNoteCaret(0); break;
-                    case "doc_end": MoveNoteCaret(length); break;
-                }
-                EditSelect.ClearCollapsedAnchor(doc);
-                return;
-            case "backspace": if (!selected) start = Math.Max(0, caret - 1); break;
-            case "delete": if (!selected) end = Math.Min(length, caret + 1); break;
-            case "word_backspace": if (!selected) start = EditSelect.WordLeft(EditSelect.Joined(doc), caret); break;
-            case "word_delete": if (!selected) end = EditSelect.WordRight(EditSelect.Joined(doc), caret); break;
-            case "cut": if (!selected) return; break;
-            case "insert": if (text.Length == 0) return; break;
-            default: throw new InvalidDataException($"Unknown map note input {action}.");
+            byte[] input = PanelTextBytes(text);
+            if (input.Length == 0) return null;
+            EditSelect.BeforeText();
+            int pos = EditSelect.CaretAt(doc);
+            if (!TextSlots.InsertTextAtCaret(NoteEdit, input))
+                throw new InvalidOperationException("CX refused to insert into the map note.");
+            MoveNoteCaret(pos + input.Length);
         }
-        byte[] input = action == "insert" ? PanelTextBytes(text) : [];
-        SetNoteAnchor(-1);
-        // Slot 42 deletes forward only to this line's end. Locate each next
-        // portion on the current CX document since deletion can unwrap lines.
-        for (int remaining = end - start; remaining > 0; )
+        else if (action != "key") throw new InvalidDataException($"Unknown map note input {action}.");
+        else if (!EditSelect.OnKey(checked((uint)value), mods))
         {
-            MoveNoteCaret(start);
-            int at = TextSlots.GetCaretLinePos(NoteEdit);
-            int count = Math.Min(remaining, TextSlots.GetTextLine(NoteEdit, at).Length - TextSlots.GetCaretColumnPos(NoteEdit));
-            if (count <= 0 || !TextSlots.DeleteTextAtCaret(NoteEdit, count))
-                throw new InvalidOperationException("CX refused to delete from the map note.");
-            remaining -= count;
+            int caret = EditSelect.CaretAt(doc), length = EditSelect.Total(doc);
+            int line = TextSlots.GetCaretLinePos(NoteEdit);
+            bool ctrl = (mods & CX.Engine.SdlKeymod.Ctrl) != 0;
+            switch (value)
+            {
+                case 8: NoteBackspace(); break;
+                case 127: if (caret < length) DeleteNoteByte(caret); break;
+                case 0x40000050: MoveNoteCaret(Math.Max(0, caret - 1)); break;
+                case 0x4000004f: MoveNoteCaret(Math.Min(length, caret + 1)); break;
+                case 0x40000052: TextSlots.SetCaretLinePos(NoteEdit, line - 1); break;
+                case 0x40000051: TextSlots.SetCaretLinePos(NoteEdit, line + 1); break;
+                case 0x4000004a:
+                    if (ctrl) MoveNoteCaret(0);
+                    else TextSlots.SetCaretColumnPos(NoteEdit, 0);
+                    break;
+                case 0x4000004d:
+                    if (ctrl) MoveNoteCaret(length);
+                    else if (line < doc.LineCount) TextSlots.SetCaretColumnPos(NoteEdit, doc.Lines[line].VisibleLength);
+                    break;
+                default: throw new InvalidDataException($"Unhandled note key {value}.");
+            }
         }
-        if (input.Length > 0 && !TextSlots.InsertTextAtCaret(NoteEdit, input))
-            throw new InvalidOperationException("CX refused to insert into the map note.");
-        // Slot 42 can retire the last line. An empty editor still needs a
-        // writable first line for the native caret and scrollbar range.
-        if (doc.LineCount == 0) TextSlots.SetText(NoteEdit, ReadOnlySpan<byte>.Empty);
         TextSlots.RefreshDisplay(NoteEdit);
-        MoveNoteCaret(start + input.Length);
         TextObjects.ShowAsManyLines(doc);
+        string? copy = _noteCopy;
+        _noteCopy = null;
+        return copy;
     }
 
     private void CheckMapNote(VkBackend vk, ExtenderLog log)
@@ -648,13 +624,14 @@ internal sealed partial class LiveArea
             Draw();
             if (NoteContent(true) != "note" || NoteDoc.SelRun < 0)
                 throw new InvalidDataException("Missing native map note word selection.");
-            EditNote("insert", "pin\nSecond", 0, false);
+            EditNote("insert", "pin\nSecond", 0, 0);
             if (NoteContent(false) != "Map pin\nSecond" || NoteMetrics().X <= 0 || NoteDoc.LineCount != 2)
                 throw new InvalidDataException("CX lost an authored map note edit.");
-            EditNote("word_left", "", 0, true);
+            EditNote("key", "", 0x40000050, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift);
             if (NoteContent(true) != "Second") throw new InvalidDataException("Wrong current map note selection.");
-            EditNote("cut", "", 0, false);
-            EditNote("backspace", "", 0, false);
+            if (EditNote("key", "", 'x', CX.Engine.SdlKeymod.Ctrl) != "Second")
+                throw new InvalidDataException("EditSelect did not deliver the selected bytes.");
+            EditNote("key", "", 8, 0);
             if (NoteContent(false) != "Map pin") throw new InvalidDataException("Native map note deletion failed.");
             SetNoteClip("deletebutton", "");
             SetNoteClip("okbutton", "disabled");
@@ -664,7 +641,7 @@ internal sealed partial class LiveArea
             if (PickNote(dx, dy) == "deletebutton" || NoteDoc.CaretVisible)
                 throw new InvalidDataException("Hidden map note controls still active.");
             bool refused = false;
-            try { EditNote("insert", "!", 0, false); }
+            try { EditNote("insert", "!", 0, 0); }
             catch (InvalidOperationException) { refused = true; }
             if (!refused || NoteContent(false) != "Map pin") throw new InvalidDataException("Modified a pending note.");
             ReleaseMapNote();
