@@ -754,6 +754,9 @@ func native_gameplay_ui_ready() -> void:
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.key_bindings.gameplay_capture_query = options_capture_active
+	if gameplay_ui.alloy_party:
+		gameplay_ui.key_bindings.gameplay_capture_query = func() -> bool:
+			return options_capture_active() or (is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.chat) and gameplay_ui.chat.keyboard)
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
 	gameplay_ui.desktop.dm_scene_capture_changed.connect(set_stock_dm_scene_capture)
 	if not render_settings.keyhole_available: return

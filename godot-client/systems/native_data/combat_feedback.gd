@@ -42,7 +42,7 @@ func float_text(id: int,content: String,font: String="") -> void:
 	var row:={"objectId":id,"rich":Rich.parse(content)}
 	if not font.is_empty(): row["font"]=font
 	floating.append(row)
-func format(message: Dictionary) -> Array:
+func format(message: Dictionary,alloy_chat: bool=false) -> Array:
 	tokens.clear(); floating.clear(); sounds.clear(); var output: Array=[]; var content:=""; var tint:=color([255,255,1]); var kind:=str(message.kind)
 	match kind:
 		"spell-feedback":
@@ -100,8 +100,18 @@ func format(message: Dictionary) -> Array:
 						_: tokens[int(recipe.id)]=name(int(slot(data,"objects",int(recipe.slot),-1)))
 				content=parse(int(descriptor.ref)) if descriptor.kind=="parse" else raw(int(descriptor.ref)) if descriptor.kind=="tlk" else string(slot(data,"strings",int(descriptor.slot),{}))
 			if not str(message.get("color","")).is_empty(): tint=str(message.color)
-	if not content.is_empty(): output.append({"system":true,"category":kind,"rich":Rich.parse(tint+content+"</c>"),"text":Rich.parse(content).text})
-	if message.get("debug") is String and not str(message.debug).is_empty(): output.append({"system":true,"category":kind+"-debug","rich":Rich.parse(str(message.debug))})
+	if not content.is_empty():
+		var line:=tint+content+"</c>"
+		if alloy_chat:
+			var entry:={"system":true,"category":kind,"cx_raw":line}
+			# The disarm outcome is gameplay input, independent of the displayed line.
+			if kind=="combat-feedback" and int(message.type)==204: entry.text=Rich.parse(content).text
+			output.append(entry)
+		else:
+			output.append({"system":true,"category":kind,"rich":Rich.parse(line),"text":Rich.parse(content).text})
+	if message.get("debug") is String and not str(message.debug).is_empty():
+		if alloy_chat: output.append({"system":true,"category":kind+"-debug","cx_raw":message.debug})
+		else: output.append({"system":true,"category":kind+"-debug","rich":Rich.parse(str(message.debug))})
 	return output
 func counterspell(message: Dictionary) -> String:
 	var caster := int(message.casterId)

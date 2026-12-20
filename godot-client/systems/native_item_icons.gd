@@ -148,9 +148,8 @@ func restore_prework(key: String,data: Dictionary) -> bool:
 	var width:=int(data.get("width",0)); var height:=int(data.get("height",0)); var pixels: Variant=data.get("pixels")
 	if width<=0 or height<=0 or width>4096 or height>4096 or not pixels is PackedByteArray or pixels.size()!=width*height*4 or not data.get("bounds") is Dictionary: return false
 	var image:=Image.create_from_data(width,height,false,Image.FORMAT_RGBA8,pixels)
-	textures[key]=ImageTexture.create_from_image(image); image_bounds[key]=data.bounds
-	var owner=session_ui_owner()
-	if owner!=null: owner.retain("model" if key.begins_with("gui:") else "item",key,textures[key],image_bounds[key])
+	image_bounds[key]=data.bounds
+	store_image(key,ImageTexture.create_from_image(image))
 	pending.erase(key); stats.prework_hits=int(stats.get("prework_hits",0))+1
 	completed.emit(key,textures[key],""); return true
 func prework_packet(key: String) -> Dictionary:
@@ -342,12 +341,25 @@ func finish(key: String,model,texture: Texture2D,error: String) -> void:
 	finish_model(key,model,error.is_empty())
 	active=false
 	publish_texture(key,texture,error)
+func store_image(key: String,texture: Texture2D) -> void:
+	# Two panels can submit the same model before either finishes. A button
+	# already bound by the first completion must keep its texture and bounds.
+	var owner=session_ui_owner()
+	if owner!=null:
+		var kind: String="model" if key.begins_with("gui:") else "item"
+		var resident: Dictionary=owner.lookup(kind,key)
+		if not resident.is_empty():
+			textures[key]=resident.texture
+			image_bounds[key]=resident.bounds
+			return
+		owner.retain(kind,key,texture,image_bounds.get(key,{}))
+	textures[key]=texture
 func publish_texture(key: String,texture: Texture2D,error: String) -> void:
 	pending.erase(key)
 	if texture!=null:
-		textures[key]=texture; stats.rendered+=1
-		var owner=session_ui_owner()
-		if owner!=null: owner.retain("model" if key.begins_with("gui:") else "item",key,texture,image_bounds.get(key,{}))
+		store_image(key,texture)
+		texture=textures[key]
+		stats.rendered+=1
 	else:
 		failed[key]=error
 		stats.errors.append(error)

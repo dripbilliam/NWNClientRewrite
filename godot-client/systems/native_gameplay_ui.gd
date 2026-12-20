@@ -221,10 +221,11 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		publish_custom_native_family()
 	for name in ["racialtypes","classes","baseitems","armor","itempropdef","iprp_costtable","iprp_paramtable","iprp_damagecost","damagetypes","damagetypegroups","effecticons","traps","encumbrance","capart","parts_robe","cloakmodel","iprp_spells","spells","feat","skills","exptable","domains","ranges","actions","ruleset","hen_familiar","hen_companion","spellschools","masterfeats"]: request_startup_table(name)
 	layer=CanvasLayer.new(); layer.layer=10; add_child(layer); controls=Control.new(); controls.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); controls.mouse_filter=Control.MOUSE_FILTER_IGNORE; layer.add_child(controls)
-	chat=Chat.new(); controls.add_child(chat); chat.setup(); chat.request.connect(func(message):
-		desktop.command(message))
-	chat.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT); chat.position=Vector2(10,maxf(0,get_viewport().get_visible_rect().size.y-280)); chat.size=Vector2(520,260)
-	get_viewport().size_changed.connect(func(): chat.position.y=maxf(0,get_viewport().get_visible_rect().size.y-280))
+	if not alloy_party:
+		chat=Chat.new(); controls.add_child(chat); chat.setup(); chat.request.connect(func(message):
+			desktop.command(message))
+		chat.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT); chat.position=Vector2(10,maxf(0,get_viewport().get_visible_rect().size.y-280)); chat.size=Vector2(520,260)
+		get_viewport().size_changed.connect(func(): chat.position.y=maxf(0,get_viewport().get_visible_rect().size.y-280))
 	conversation=Conversation.new(); controls.add_child(conversation); conversation.setup(layout); conversation.request.connect(request.emit)
 	var examine_surface: Control=modal_surfaces.create_root(controls,layer)
 	examine=Examine.new(); examine_surface.add_child(examine); examine.setup(layout);examine.set_modal_order(modal_order,modal_surfaces,examine_surface.get_parent())
@@ -249,13 +250,15 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	var script_overlay:=Control.new();controls.add_child(script_overlay);controls.move_child(script_overlay,0);script_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);script_overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	script_floating=preload("res://systems/native_script_floating.gd").new();add_child(script_floating)
 	script_floating.configure(script_overlay,text,inventory.frame_skin.fonts,desktop.art,catalog,overhead_context,overhead_source,script_floating_anchor,cache_path)
+	script_floating.alloy_chat=alloy_party
 	script_floating.object_delta_ms_reader=script_floating_object_delta
 	script_floating.log_message.connect(func(row):chat.append_message(row))
 	desktop.shortcut_dialogs.information.set_modal_order(modal_order)
 	desktop.shortcut_dialogs.edit.set_modal_owner(modal_order,"other")
 	modal_surfaces.bind_layer(desktop.shortcut_dialogs.information,desktop.shortcut_dialogs);modal_surfaces.bind_layer(desktop.shortcut_dialogs.edit,desktop.shortcut_dialogs)
 	gui_panel_access=preload("res://systems/native_gui_panel_access.gd").new(); add_child(gui_panel_access); gui_panel_access.configure(self)
-	chat_skin=preload("res://systems/native_chat_hud.gd").new(); add_child(chat_skin); chat_skin.context_prepared.connect(bind_modal_radials); chat_skin.configure(self,catalog,cache_path,layout)
+	if not alloy_party:
+		chat_skin=preload("res://systems/native_chat_hud.gd").new(); add_child(chat_skin); chat_skin.context_prepared.connect(bind_modal_radials); chat_skin.configure(self,catalog,cache_path,layout)
 	bind_modal_radials()
 	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path)
 	mouse_cursor.target_presentation_origin=spell_target_origin
@@ -266,6 +269,11 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)
 	configure_stock_window_slots()
+	if alloy_party:
+		# Keep CX chat last so input reaches it before desktop shortcuts.
+		chat=preload("res://tools/alloy/cx_chat.gd").new()
+		add_child(chat)
+		chat.setup(self)
 
 func configure_stock_window_slots() -> void:
 	stock_window_slots = StockWindowSlots.new()
@@ -344,6 +352,7 @@ func set_playing_options_active(value: bool) -> void:
 	apply_gameplay_visibility()
 func apply_gameplay_visibility() -> void:
 	var value:=presentation_admitted and not playing_options_active and not gui_suspended and not screenshot_gui_hidden
+	if not value and alloy_party and is_instance_valid(chat): chat.suspend_input()
 	presentation_enabled=value
 	if is_instance_valid(modal_surfaces):modal_surfaces.set_created_visible(value)
 	# Catalog/font/art owners remain live for the independent pregame chooser,
@@ -440,7 +449,7 @@ func bind_modal_radials() -> void:
 	if is_instance_valid(desktop) and bind_modal_radial(desktop.radial,desktop.retire_current_radial): count+=1
 	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context) and bind_modal_radial(inventory.item_context.wheel,retire_item_radial): count+=1
 	if is_instance_valid(chat_skin) and bind_modal_radial(chat_skin.context,retire_chat_radial): count+=1
-	modal_radials_bound=count==3
+	modal_radials_bound=count==(2 if alloy_party else 3)
 func bind_modal_radial(wheel,retire: Callable) -> bool:
 	if not is_instance_valid(wheel): return false
 	wheel.key_bindings=key_bindings
@@ -492,7 +501,7 @@ func panel_ready(id: String) -> bool:
 func startup_snapshot() -> Dictionary:
 	var slow:=startup_finished.duplicate(); slow.sort_custom(func(a,b):return float(a.worker_ms)>float(b.worker_ms)); slow=slow.slice(0,6)
 	var result:=startup_marks.duplicate()
-	result.merge({"gameplay_visible":presentation_enabled,"gameplay_canvas_visible":layer.visible if is_instance_valid(layer) else false,"chat_visible_in_tree":chat.is_visible_in_tree() if is_instance_valid(chat) else false})
+	result.merge({"gameplay_visible":presentation_enabled,"gameplay_canvas_visible":layer.visible if is_instance_valid(layer) else false,"chat_visible_in_tree":is_instance_valid(chat) and (chat.active() if alloy_party else chat.is_visible_in_tree())})
 	result.merge({"configured_ticks_ms":startup_at,"elapsed_ms":Time.get_ticks_msec()-startup_at,"hud_ready":hud_ready,"tables_ready":tables_ready,"pending_tables":table_jobs.values(),"pending_custom_text":tlk_jobs.size(),"completed_tables":startup_finished.size(),"slowest_tables":slow})
 	if is_instance_valid(desktop): result.merge({"party_visible":desktop.party.visible,"quickbar_visible":desktop.quickbar.visible,"party_layout_ready":desktop.party_frame.layout_ready,"quickbar_layout_ready":desktop.quickbar_frame.layout_ready})
 	if is_instance_valid(desktop) and desktop.radial.active: result.radial=desktop.radial_diagnostic()
@@ -915,15 +924,18 @@ func speech(message: Dictionary,receipt: Dictionary={},include_diagnostic: bool=
 	if not receipt.has("header"):receipt.header=SpeechHeader.capture(message,text,overhead_context())
 	if object.is_empty() and not system and channel not in [11,12] and not remote and SpeechHeader.native_actor_mode(receipt.header)=="legacy":return {}
 	var context:=int(message.get("contextId",controlled_id));var raw: String
+	var source_bytes: Variant
 	if channel in SpeechText.CHANNELS:
 		if receipt.is_empty():receipt=SpeechText.capture(message,text,overhead_context())
 		var resolved:=SpeechText.prepare(receipt,text,overhead_context(),true)
 		if not resolved.get("ready",false):return {"pending":true} if resolved.get("pending",false) else {}
 		raw=str(resolved.body)
+		if alloy_party: source_bytes=resolved.get("bytes")
 	elif channel in [1,2,3,4,5,6,14,17,18,19,20,22,30]:
 		raw=text.raw(message.text,0) # Native literal body; font markup is parsed below.
 		var event: Variant=message.get("nativeTextEvent")
 		if event is Dictionary and event.get("nativeByteProjection")=="windows-1252" and (message.text is String or message.text is Dictionary and message.text.has("text")):
+			if alloy_party: source_bytes=preload("res://systems/native_data/native_text_encoding.gd").encode(raw,0).get("bytes")
 			raw=preload("res://systems/native_data/native_text_encoding.gd").display_transport_text(raw)
 	else:raw=text.resolve(message.text,context)
 	if raw.is_empty() and (not include_diagnostic or (channel in SpeechText.CHANNELS and str(receipt.get("fetchedBody","")).is_empty())):return {}
@@ -957,7 +969,17 @@ func speech(message: Dictionary,receipt: Dictionary={},include_diagnostic: bool=
 		diagnostic=speech_diagnostic(message,object,name,prefix,body)
 	if raw.is_empty():return {"speechDiagnostic":diagnostic,"onlyDiagnostic":true}
 	if channel in [14,30]: prefix="["+prefix+"] "
-	var result:={"kind":"chat","channel":channel,"system":system,"objectId":message.get("objectId",-1),"name":Rich.parse(name),"rich":Rich.parse(prefix+raw),"text":Rich.parse(raw).text,"nativeNameResolved":native_name_resolved}
+	var result:={"kind":"chat","channel":channel,"system":system,"objectId":message.get("objectId",-1),"nativeNameResolved":native_name_resolved}
+	if alloy_party:
+		var header: String=(name+": " if not name.is_empty() or native_name_resolved else "")+prefix
+		result.cx_raw=header+raw
+		if source_bytes is PackedByteArray:
+			result.cx_header=header
+			result.cx_body=source_bytes
+	else:
+		result.name=Rich.parse(name)
+		result.rich=Rich.parse(prefix+raw)
+		result.text=Rich.parse(raw).text
 	if not system: result.reply=ChatReply.presentation(int(message.get("objectId",-1)),text.objects,desktop.state.get("players",[]) if is_instance_valid(desktop) else [],text)
 	if include_diagnostic:result.speechDiagnostic=diagnostic
 	return result
@@ -1061,7 +1083,14 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 	if not caption.hideLog and (not is_self or has_peer):
 		var players: Array=[[int(peer.id),{"objectId":id,"name":str(peer.account)}]] if is_self and has_peer else []
 		var reply:=ChatReply.presentation(id,text.objects,players,text)
-		chat.append_message({"kind":"chat","channel":1,"chat_mask":2,"objectId":id,"rich":Rich.parse(line),"text":Rich.parse(body).text,"reply":reply})
+		if alloy_party:
+			var row:={"kind":"chat","channel":1,"objectId":id,"cx_raw":line,"reply":reply}
+			if caption.has("bodyBytes"):
+				row.cx_header=prefix+name+": "+quick_chat_talk_color
+				row.cx_body=caption.bodyBytes
+			chat.append_message(row)
+		else:
+			chat.append_message({"kind":"chat","channel":1,"chat_mask":2,"objectId":id,"rich":Rich.parse(line),"text":Rich.parse(body).text,"reply":reply})
 		stats.speech+=1
 	if is_instance_valid(overhead):
 		var bracketed: bool=not is_self and controlled!=null and has_peer
@@ -1123,12 +1152,18 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 		"barter-reject":
 			if int(message.operation)==1:
 				var ref: int={1:0x1a8a,2:0x1a8b,3:0x1a8c,4:0x1a8d,5:0x2848,6:0x107cb}.get(int(message.reason),1)
-				var rich:=Rich.parse(text.resolve({"strRef":ref},int(message.targetId),{"nativeB8":1}))
-				chat.append_message({"category":"barter-reject","system":true,"color":"#ffff00","rich":rich,"text":rich.text,"targetId":int(message.targetId),"operation":int(message.operation),"reason":int(message.reason)})
+				var content: String=text.resolve({"strRef":ref},int(message.targetId),{"nativeB8":1})
+				var rejected:={"category":"barter-reject","system":true,"color":"#ffff00","targetId":int(message.targetId),"operation":int(message.operation),"reason":int(message.reason)}
+				if alloy_party:
+					rejected.cx_raw=content
+				else:
+					rejected.rich=Rich.parse(content)
+					rejected.text=rejected.rich.text
+				chat.append_message(rejected)
 		"combat-feedback","spell-feedback","skill-feedback","counterspell-feedback","attack-feedback","damage-feedback","initiative-feedback","whirlwind-feedback":
 			feedback.controlled=controlled_id
 			var literal_feedback: bool = message.kind == "combat-feedback" and int(message.get("type", -1)) == 204
-			for row in feedback.format(message):
+			for row in feedback.format(message,alloy_party):
 				if literal_feedback:
 					door_checks.observe_server_message(row)
 				chat.append_message(row)
@@ -1285,7 +1320,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			inventory.cycle_backpack_tab(-1 if tab_action==105 else 1)
 			get_viewport().set_input_as_handled(); return
 	if not presentation_enabled: return
-	if event.keycode==KEY_ENTER and not get_viewport().gui_get_focus_owner() is LineEdit:
+	if not alloy_party and event.keycode==KEY_ENTER and not get_viewport().gui_get_focus_owner() is LineEdit:
 		chat.entry.grab_focus(); get_viewport().set_input_as_handled()
 func snapshot() -> Dictionary:
 	if is_instance_valid(mouse_cursor): stats.mouse_cursor=mouse_cursor.snapshot()
@@ -1294,6 +1329,7 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	crafting_dialog.reset()
+	if alloy_party and is_instance_valid(chat): chat.close()
 	closed=true; world_camera_yaw=Callable(); clear_floating()
 	dm_debug_waiting.clear()
 	speech_text_logging_enabled=Callable()

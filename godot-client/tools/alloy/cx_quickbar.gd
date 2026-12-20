@@ -169,7 +169,7 @@ func _state(event: InputEvent, focus_out := false) -> String:
 		_ctrl = event.pressed if key == KEY_CTRL else event.ctrl_pressed
 		_alt = event.pressed if key == KEY_ALT else event.alt_pressed
 	var focus := viewport.gui_get_focus_owner()
-	_typing = focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and bool(focus.get_meta(&"alloy_edit", false)))
+	_typing = ui.chat.keyboard or focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and bool(focus.get_meta(&"alloy_edit", false)))
 	var modal: bool = ui.modal_order.has_live_top() or not ui.presentation_admitted
 	var nui: bool = is_instance_valid(ui.nui) and ui.nui.blocks_pointer(point)
 	var covered: bool = not nui and desktop.quickbar_covered(point)
@@ -229,18 +229,35 @@ func presented() -> String:
 	panel.admit_shortcuts()
 	return ""
 
+# UiHost dispatches the pointer once for all its windows. The bar also
+# consumes its actual held state during CX's frame-polled drag handling.
+func pointer_input(event: InputEventMouse) -> bool:
+	if not _current() or not panel.shortcut_input_admitted: return false
+	var issue := _state(event)
+	if not issue.is_empty():
+		skin.failure = issue
+		return true
+	if panel.quickbar_hover_bind and event is InputEventMouseButton and event.pressed \
+			and event.button_index == MOUSE_BUTTON_RIGHT and panel.is_visible_in_tree() and skin.layout_ready:
+		var index := pick(event.position)
+		if index == -2 or (index >= 0 and event.shift_pressed):
+			skin.failure = ClassDB.class_call_static(BACKEND, &"cx_bar_bind", generation, owner, view, 1)
+			panel.get_viewport().set_input_as_handled()
+			return true
+	return false
+
 func input_event(event: InputEvent) -> void:
 	if not _current() or not panel.shortcut_input_admitted: return
 	if event is InputEventKey:
 		if event.echo: return
-	elif not (event is InputEventMouseMotion or event is InputEventMouseButton): return
+	else: return
 	var status := _state(event)
 	if not status.is_empty():
 		skin.failure = status
 		return
 	var handled: Variant = 0
 	if event is InputEventKey:
-		if not event.pressed or panel.key_bindings.blocked(): return
+		if not event.pressed or ui.chat.keyboard or panel.key_bindings.blocked(): return
 		if panel.key_bindings._enhancement_claims(event): return
 		var code := Bindings.physical(event)
 		if code <= 0: return
@@ -255,22 +272,6 @@ func input_event(event: InputEvent) -> void:
 				and Bindings._matches_normal(int(panel.key_bindings.active.normal.values.get(67, 0)), Bindings.chord(event), false):
 			panel.spellbook_requested.emit()
 			handled = 1
-	else:
-		if not panel.is_visible_in_tree() or not skin.layout_ready: return
-		var button := 0
-		var down := 0
-		if event is InputEventMouseButton:
-			if event.button_index not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]: return
-			if panel.quickbar_hover_bind and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
-				var index := pick(event.position)
-				if index == -2 or (index >= 0 and event.shift_pressed):
-					skin.failure = ClassDB.class_call_static(BACKEND, &"cx_bar_bind", generation, owner, view, 1)
-					panel.get_viewport().set_input_as_handled()
-					return
-			button = 1 if event.button_index == MOUSE_BUTTON_LEFT else 3
-			down = int(event.pressed)
-		var at := _pixel(event.position)
-		handled = ClassDB.class_call_static(BACKEND, &"cx_bar_mouse", generation, owner, view, button, down, at.x, at.y)
 	if not handled is int:
 		skin.failure = "CX quickbar input failed: " + str(handled)
 		return

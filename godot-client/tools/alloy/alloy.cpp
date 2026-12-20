@@ -24,6 +24,9 @@ namespace {
 namespace fs = std::filesystem;
 
 using ReadFn = int (*)(const char*, int, const uint8_t**);
+using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
+using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
+using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
 using KindFn = int (*)(const char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
@@ -145,6 +148,16 @@ struct Client {
  int (*note_scroll_span)(int, int, int, double, float*);
  int (*note_scroll)(int, int, int, double, double, const char*, const char*);
  int (*note_close)(int, int, int);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
+ int (*cx_chat_state)(int, int64_t, int, int, int, int);
+ int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
+ int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
+ int (*cx_chat_key)(int, int64_t, int, int, int, int, const char*, const char*, int*);
+ int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int*);
+ int (*cx_chat_hit)(int, int64_t, int, int, int*);
+ int (*cx_chat_tell)(int, int64_t, const char*, int);
+ int (*cx_chat_event)(int, int64_t, void*, void (*)(void*, const char*, int, int64_t, const char*, const char*));
+ int (*cx_chat_close)(int64_t);
  int (*cx_bar_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
  int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
  int (*cx_bar_binding)(int, int64_t, int64_t, int, int, int, int, int, const char*);
@@ -153,7 +166,6 @@ struct Client {
  int (*cx_bar_bounds)(int, int64_t, int64_t, int, float*);
  int (*cx_bar_pick)(int, int64_t, int64_t, int, int, int, int, int*);
  int (*cx_bar_key)(int, int64_t, int64_t, int, const char*, int, int, int, int, int*);
- int (*cx_bar_mouse)(int, int64_t, int64_t, int, int, int, int, int*);
  int (*cx_bar_bind)(int, int64_t, int64_t, int);
  int (*cx_bar_event)(int, int64_t, int64_t, char*, int*, int*, float*);
  int (*cx_bar_item)(int, int64_t, int64_t, int64_t, int, int, int, int, const char**, int, const int32_t*, int,
@@ -362,6 +374,16 @@ void bind_client() {
  bind("NoteScrollSpan", api.note_scroll_span);
  bind("NoteScroll", api.note_scroll);
  bind("NoteClose", api.note_close);
+ bind("CxChatBegin", api.cx_chat_begin);
+ bind("CxChatState", api.cx_chat_state);
+ bind("CxChatRoster", api.cx_chat_roster);
+ bind("CxChatLine", api.cx_chat_line);
+ bind("CxChatKey", api.cx_chat_key);
+ bind("CxChatPointer", api.cx_chat_pointer);
+ bind("CxChatHit", api.cx_chat_hit);
+ bind("CxChatTell", api.cx_chat_tell);
+ bind("CxChatEvent", api.cx_chat_event);
+ bind("CxChatClose", api.cx_chat_close);
  bind("CxBarOpen", api.cx_bar_open);
  bind("CxBarSlot", api.cx_bar_slot);
  bind("CxBarBinding", api.cx_bar_binding);
@@ -370,7 +392,6 @@ void bind_client() {
  bind("CxBarBounds", api.cx_bar_bounds);
  bind("CxBarPick", api.cx_bar_pick);
  bind("CxBarKey", api.cx_bar_key);
- bind("CxBarMouse", api.cx_bar_mouse);
  bind("CxBarBind", api.cx_bar_bind);
  bind("CxBarEvent", api.cx_bar_event);
  bind("CxBarItem", api.cx_bar_item);
@@ -524,6 +545,58 @@ struct Variant {
  }
 };
 std::optional<Variant> catalog;
+std::optional<Variant> chat_owner;
+bool current_chat(int64_t view) {
+ return GetCurrentThreadId() == owner_thread && chat_owner &&
+        static_cast<int64_t>(object_id(chat_owner->data)) == view && object_from_id(object_id(chat_owner->data));
+}
+
+int chat_area(int64_t view, uint32_t* self, float* origin, void* context, ChatCreature emit) noexcept {
+ try {
+  if (!current_chat(view)) return -1;
+  Variant area(*chat_owner, "completion_area", nullptr, 0);
+  if (type_of(area.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  Variant id(area, 0), point(area, 1), rows(area, 2);
+  if (id.integer() < 0 || id.integer() > UINT32_MAX || type_of(point.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3 ||
+      type_of(rows.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  *self = static_cast<uint32_t>(id.integer());
+  as_vector3(origin, point.data);
+  const auto count = Variant(rows, "size", nullptr, 0).integer();
+  for (int i = 0; i < count; ++i) {
+   Variant row(rows, i), actor(row, 0), visible(row, 1), name(row, 2), pos(row, 3);
+   if (actor.integer() < 0 || actor.integer() > UINT32_MAX || type_of(visible.data) != GDEXTENSION_VARIANT_TYPE_BOOL ||
+       type_of(name.data) != GDEXTENSION_VARIANT_TYPE_STRING || type_of(pos.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3) return -1;
+   float xyz[3];
+   as_vector3(xyz, pos.data);
+   const auto text = Text(name.data).bytes();
+   if (emit(context, static_cast<uint32_t>(actor.integer()), booleanize(visible.data), text.c_str(), xyz)) return -1;
+  }
+  return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
+
+int chat_label(int64_t view, uint32_t ref, char* buffer, int capacity) noexcept {
+ try {
+  if (!current_chat(view) || ref < 66751 || ref > 66756) return -1;
+  Variant key(static_cast<int64_t>(ref));
+  GDExtensionConstVariantPtr args[] = {key.data};
+  Variant label(*chat_owner, "channel_label", args, 1);
+  if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING) return -1;
+  const auto bytes = Text(label.data).bytes();
+  if (bytes.size() > INT32_MAX) return -1;
+  if (bytes.size() <= static_cast<size_t>(capacity)) std::memcpy(buffer, bytes.data(), bytes.size());
+  return static_cast<int>(bytes.size());
+ } catch (...) { return -1; }
+}
+
+int chat_nui_covers(int64_t view, float x, float y) noexcept {
+ try {
+  if (!current_chat(view)) return -1;
+  Variant px(static_cast<double>(x)), py(static_cast<double>(y));
+  GDExtensionConstVariantPtr args[] = {px.data, py.data};
+  return booleanize(Variant(*chat_owner, "nui_covers", args, 2).data) ? 1 : 0;
+ } catch (...) { return -1; }
+}
 
 // A Node Variant does not keep a freed Node alive. Check the instance ID
 // before calling, even if the gameplay rig disappeared without unbinding.
@@ -784,6 +857,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
+                CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxBarOpen,
                 CxBarSlot,
                 CxBarBinding,
@@ -792,7 +866,6 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 CxBarBounds,
                 CxBarPick,
                 CxBarKey,
-                CxBarMouse,
                 CxBarBind,
                 CxBarEvent,
                 CxBarItem, CxBarSpellTables, CheckCxBarSpell,
@@ -929,6 +1002,16 @@ Method methods[] = {
  {Op::NoteScrollSpan, "note_scroll_span", "iiif", {"generation", "view", "serial", "time"}},
  {Op::NoteScroll, "note_scroll", "iiiffss", {"generation", "view", "serial", "time", "offset", "up", "down"}},
  {Op::NoteClose, "note_close", "iii", {"generation", "view", "serial"}},
+ {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
+ {Op::CxChatState, "cx_chat_state", "iliiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground" }},
+ {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
+ {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
+ {Op::CxChatKey, "cx_chat_key", "iliiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "entered", "paste" }},
+ {Op::CxChatPointer, "cx_chat_pointer", "iliiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift" }},
+ {Op::CxChatHit, "cx_chat_hit", "ilii", {"generation", "view", "x", "y" }},
+ {Op::CxChatTell, "cx_chat_tell", "ilsi", {"generation", "view", "name", "account" }},
+ {Op::CxChatEvent, "cx_chat_event", "il", {"generation", "view" }},
+ {Op::CxChatClose, "cx_chat_close", "l", {"view" }},
  {Op::CxBarOpen, "cx_bar_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
  {Op::CxBarSlot, "cx_bar_slot", "iuliiuuiiisss", {"generation", "owner", "view", "index", "type", "item", "item2", "param", "disabled", "outline", "icon", "count", "tooltip"}},
  {Op::CxBarBinding, "cx_bar_binding", "iuliiiiis", {"generation", "owner", "view", "index", "key", "shift", "ctrl", "alt", "name"}},
@@ -937,7 +1020,6 @@ Method methods[] = {
  {Op::CxBarBounds, "cx_bar_bounds", "iuli", {"generation", "owner", "view", "index"}},
  {Op::CxBarPick, "cx_bar_pick", "iuliiii", {"generation", "owner", "view", "x", "y", "nui_covered", "gui_covered"}},
  {Op::CxBarKey, "cx_bar_key", "iulisiiii", {"generation", "owner", "view", "key", "name", "modifier", "escape", "backspace", "del"}},
- {Op::CxBarMouse, "cx_bar_mouse", "iuliiii", {"generation", "owner", "view", "button", "down", "x", "y"}},
  {Op::CxBarBind, "cx_bar_bind", "iuli", {"generation", "owner", "view", "active"}},
  {Op::CxBarEvent, "cx_bar_event", "iul", {"generation", "owner", "view"}},
  {Op::CxBarItem, "cx_bar_item", "iuluiiiiaIiII", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows", "base_item", "property_types", "property_subtypes"}},
@@ -1496,6 +1578,89 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::NoteClose:
    rc = client.note_close(integers[0], integers[1], integers[2]);
    break;
+  case Op::CxChatBegin: {
+   if (!object_from_id(object_id(args[2])) || static_cast<int64_t>(object_id(args[2])) != signed64)
+    return "Invalid CX chat owner";
+   PackedInput keys(args[3], as_indices);
+   chat_owner.emplace(args[2]);
+   rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, chat_nui_covers, chat_area, chat_label);
+   if (rc) chat_owner.reset();
+   break;
+  }
+  case Op::CxChatState: {
+   rc = client.cx_chat_state(integers[0], signed64, integers[2], integers[3], integers[4], integers[5]);
+   break;
+  }
+  case Op::CxChatRoster: {
+   PackedInput players(args[3], as_indices);
+   Variant chars(args[4]), accounts(args[5]);
+   if (Variant(chars, "size", nullptr, 0).integer() != players.count ||
+       Variant(accounts, "size", nullptr, 0).integer() != players.count) return "Inconsistent player roster";
+   std::vector<std::string> names(players.count), logins(players.count);
+   std::vector<const char*> a(players.count), b(players.count);
+   for (int i = 0; i < players.count; i++) {
+    Variant name(chars, i), login(accounts, i);
+    if (type_of(name.data) != GDEXTENSION_VARIANT_TYPE_STRING || type_of(login.data) != GDEXTENSION_VARIANT_TYPE_STRING)
+     return "Invalid chat roster name";
+    names[i] = Text(name.data).bytes();
+    logins[i] = Text(login.data).bytes();
+    a[i] = names[i].c_str();
+    b[i] = logins[i].c_str();
+   }
+   rc = client.cx_chat_roster(integers[0], signed64, object_ids[2], players.indices(), a.data(), b.data(), players.count);
+   break;
+  }
+  case Op::CxChatLine: {
+   Variant line(args[6]);
+   const auto length = Variant(line, "size", nullptr, 0).integer();
+   if (length < 0 || length > INT32_MAX) return "Invalid chat byte count";
+   PackedBytes storage(line);
+   rc = client.cx_chat_line(integers[0], signed64, object_ids[2], integers[3], object_ids[4], text[0].c_str(),
+                            length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
+   break;
+  }
+  case Op::CxChatKey: {
+   int handled{};
+   rc = client.cx_chat_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
+                           text[0].c_str(), text[1].c_str(), &handled);
+   if (!rc) result.emplace(static_cast<int64_t>(handled));
+   break;
+  }
+  case Op::CxChatPointer: {
+   int handled{};
+   rc = client.cx_chat_pointer(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
+                               integers[6], integers[7], &handled);
+   if (!rc) result.emplace(static_cast<int64_t>(handled));
+   break;
+  }
+  case Op::CxChatHit: {
+   int hit{};
+   rc = client.cx_chat_hit(integers[0], signed64, integers[2], integers[3], &hit);
+   if (!rc) result.emplace(static_cast<int64_t>(hit));
+   break;
+  }
+  case Op::CxChatTell: {
+   rc = client.cx_chat_tell(integers[0], signed64, text[0].c_str(), integers[3]);
+   break;
+  }
+  case Op::CxChatEvent: {
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   rc = client.cx_chat_event(integers[0], signed64, &*result,
+       [](void* out, const char* kind, int code, int64_t id, const char* name, const char* body) noexcept {
+        auto& values = *static_cast<Variant*>(out);
+        values.append(Variant(kind));
+        values.append(Variant(static_cast<int64_t>(code)));
+        values.append(Variant(id));
+        values.append(Variant(name));
+        values.append(Variant(body));
+       });
+   break;
+  }
+  case Op::CxChatClose: {
+   rc = client.cx_chat_close(signed64);
+   if (!rc) chat_owner.reset();
+   break;
+  }
   case Op::CxBarOpen: {
    rc = client.cx_bar_open(integers[0], id, signed64, integers[3], integers[4], numbers[5], numbers[6],
       integers[7], integers[8], integers[9], integers[10], numbers[11], numbers[12]);
@@ -1537,12 +1702,6 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int value{};
    rc = client.cx_bar_key(integers[0], id, signed64, integers[3], text[0].c_str(), integers[5], integers[6],
       integers[7], integers[8], &value);
-   if (!rc) result.emplace(static_cast<int64_t>(value));
-   break;
-  }
-  case Op::CxBarMouse: {
-   int value{};
-   rc = client.cx_bar_mouse(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6], &value);
    if (!rc) result.emplace(static_cast<int64_t>(value));
    break;
   }
@@ -1756,6 +1915,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::Shutdown:
    invocation.drop_catalog = true;
    rc = client.shutdown();
+   chat_owner.reset();
    if (!rc) started = false;
    break;
   case Op::PlayerSample: return output(client.player_sample);
@@ -1850,10 +2010,13 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::NoteMetrics ||
        method.op == Op::NoteScrollSpan ||
+       method.op == Op::CxChatKey ||
+       method.op == Op::CxChatPointer ||
+       method.op == Op::CxChatHit ||
+       method.op == Op::CxChatEvent ||
        method.op == Op::CxBarBounds ||
        method.op == Op::CxBarPick ||
        method.op == Op::CxBarKey ||
-       method.op == Op::CxBarMouse ||
        method.op == Op::CxBarEvent ||
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::MapBounds ||
@@ -1873,6 +2036,7 @@ void deinitialize(void*, GDExtensionInitializationLevel level) {
  if (!reap_reads(true)) return;
  if (started && GetCurrentThreadId() == owner_thread) client.shutdown();
  actor_events.clear();
+ chat_owner.reset();
  catalog.reset();
  started = false;
  unregister_class(library, Name("NwnAlloy").data);

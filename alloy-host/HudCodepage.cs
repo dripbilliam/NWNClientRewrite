@@ -58,6 +58,18 @@ internal static unsafe partial class WindowInputs
         return bytes;
     }
 
+    // CX expects the engine's single-byte input semantics, including one
+    // replacement per unsupported Unicode scalar from a key or clipboard.
+    internal static byte[] EncodeChat(string text)
+    {
+        if (_codepoints == null) throw new InvalidOperationException("Missing session code page.");
+        byte[] bytes = new byte[text.Length];
+        int n = 0;
+        foreach (Rune r in text.EnumerateRunes())
+            bytes[n++] = r.Value != 0 && _bytes.TryGetValue(r.Value, out byte b) ? b : (byte)'?';
+        return n == bytes.Length ? bytes : bytes[..n];
+    }
+
     internal static string Decode(ReadOnlySpan<byte> bytes)
     {
         var table = _codepoints ?? throw new InvalidOperationException("Missing session code page.");

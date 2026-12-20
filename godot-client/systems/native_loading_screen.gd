@@ -168,6 +168,9 @@ func publish_loading_hint() -> void:
 	loading_hint.visible=not loading_hint.text.is_empty()
 	if body.is_empty() or not log_loading_hint: return
 	var prefix: String=ui.text.raw({"strRef":7166})
+	if ui.alloy_party:
+		ui.chat.append_message({"system":true,"chat_mask":0x80,"category":"loadscreen-hint","color":"#ffff01","cx_raw":body if prefix in [""," "] else prefix+": "+body})
+		return
 	if not prefix in [""," "]:
 		rich=Rich.parse(prefix+": "+body)
 	ui.chat.append_message({"system":true,"chat_mask":0x80,"category":"loadscreen-hint","color":"#ffff01","text":rich.text,"rich":rich})

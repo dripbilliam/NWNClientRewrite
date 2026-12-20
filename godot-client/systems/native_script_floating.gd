@@ -19,6 +19,7 @@ var context_reader:=Callable()
 var source_reader:=Callable()
 var anchor_reader:=Callable()
 var object_delta_ms_reader:=Callable()
+var alloy_chat:=false
 var gui_delta_reader:=Callable()
 var entries: Dictionary={}
 var active_entries: Dictionary={}
@@ -132,7 +133,7 @@ func prepare_echo(receipt: Dictionary) -> void:
 		if not prepared.get("pending",false):receipt.text_failed=true;pending_echo.erase(receipt.receipt_id);warn_once(str(prepared.get("reason","Native script text is unavailable.")))
 		return
 	pending_echo.erase(receipt.receipt_id)
-	var row:=TextReceipt.take_log(receipt)
+	var row:=TextReceipt.take_log(receipt,alloy_chat)
 	if not row.is_empty():log_message.emit(row)
 func prepare_entry(serial: int,current: Dictionary) -> void:
 	if not entries.has(serial):return
@@ -142,7 +143,7 @@ func prepare_entry(serial: int,current: Dictionary) -> void:
 	var prepared:=TextReceipt.prepare(entry,text)
 	if not prepared.get("ready",false) and not prepared.get("pending",false):warn_once(str(prepared.get("reason","Native script text is unavailable.")));discard(serial);return
 	if entry.bodyReady and not entry.echo_independent:
-		var row:=TextReceipt.take_log(entry)
+		var row:=TextReceipt.take_log(entry,alloy_chat)
 		if not row.is_empty():log_message.emit(row)
 		if closed or not entries.has(serial):return
 	if entry.status=="log-only":

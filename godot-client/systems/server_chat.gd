@@ -125,14 +125,14 @@ func append_message(message: Dictionary) -> void:
 		Text.append(target, item.get("rich", {"text": item.get("text", "")}), fallback)
 		Text.append(target, {"text": "\n"})
 
-func log_chat_window_row(row: Dictionary) -> void:
+static func log_chat_window_row(row: Dictionary) -> void:
 	# Stock AppendToMsgBuffer logs once per insertion before pane filtering.
 	# The stored rich text already separates the color codes from the body.
 	var body: Dictionary = row.get("rich", {})
 	var line := str(body.get("text", row.get("text", "")))
 	var name: Dictionary = row.get("name", {})
 	var speaker := str(name.get("text", ""))
-	if not speaker.is_empty() or (row.get("nativeNameResolved", false) and not row.system):
+	if not speaker.is_empty() or (row.get("nativeNameResolved", false) and not row.get("system", false)):
 		line=speaker+": "+line
 	print("[CHAT WINDOW TEXT] [%s] %s" % [log_timestamp(),line])
 

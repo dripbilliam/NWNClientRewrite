@@ -93,7 +93,7 @@ func _panels() -> Dictionary:
 
 func _layout_ready() -> bool:
 	return not identity.is_empty() and is_instance_valid(owner_ui) and owner_ui.presentation_enabled \
-		and is_instance_valid(owner_ui.chat_skin) and not _panels().is_empty()
+		and (owner_ui.alloy_party or is_instance_valid(owner_ui.chat_skin)) and not _panels().is_empty()
 
 func _visible(key: String, panel: Control) -> bool:
 	return panel.main_window_wanted() if key == "spellbook" else panel.wanted
@@ -108,7 +108,7 @@ func capture_layout() -> Dictionary:
 		if not is_instance_valid(panel): continue
 		windows[key] = {"position":panel.hud_layout_position(), "visible":_visible(key, panel)}
 	var minimap_level := int(desktop.map_frame.level)
-	return Model.clean({"windows":windows, "chat":owner_ui.chat_skin.hud_layout_snapshot(),
+	return Model.clean({"windows":windows, "chat":owner_ui.chat_skin.hud_layout_snapshot() if is_instance_valid(owner_ui.chat_skin) else {},
 		"quickbar":desktop.quickbar.hud_layout_snapshot(), "character_height":desktop.sheet_frame.window_height,
 		"map_level":minimap_level})
 
@@ -129,7 +129,7 @@ func apply_layout(value: Dictionary) -> bool:
 		var panel: Control = panels[key]
 		panel.set_hud_layout_position(next.windows.get(key, {}).get("position"))
 		_watch_panel_size(panel, panel.hud_layout_active)
-	owner_ui.chat_skin.set_hud_chat_layout(next.chat)
+	if is_instance_valid(owner_ui.chat_skin): owner_ui.chat_skin.set_hud_chat_layout(next.chat)
 	desktop.quickbar.set_hud_quickbar_layout(next.quickbar)
 	desktop.sheet_frame.set_hud_character_height(next.character_height)
 	if map_level_baseline < 0: map_level_baseline = desktop.map_frame.level

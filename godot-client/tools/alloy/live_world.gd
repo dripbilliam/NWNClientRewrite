@@ -78,7 +78,9 @@ func configure(viewport: Window) -> String:
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
 			&"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_spell_tables", &"cx_bar_binding",
-			&"cx_bar_bounds", &"cx_bar_pick", &"cx_bar_close", &"cx_bar_mouse", &"cx_bar_key", &"cx_bar_bind", &"cx_bar_event",
+			&"cx_bar_bounds", &"cx_bar_pick", &"cx_bar_close", &"cx_bar_key", &"cx_bar_bind", &"cx_bar_event",
+			&"cx_chat_begin", &"cx_chat_state", &"cx_chat_roster", &"cx_chat_line", &"cx_chat_key",
+			&"cx_chat_pointer", &"cx_chat_hit", &"cx_chat_tell", &"cx_chat_event", &"cx_chat_close",
 			&"quickbar_open", &"quickbar_origin", &"quickbar_button", &"quickbar_icon",
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
@@ -810,6 +812,7 @@ func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
 	if is_inside_tree():
 		var ui = get_tree().get("gameplay_ui")
+		if is_instance_valid(ui) and is_instance_valid(ui.chat): ui.chat.retire()
 		_accept(QuickbarPanel.release(ui, _generation))
 		_accept(MapPanel.release(ui, _generation))
 	_root.transparent_bg = false
@@ -980,6 +983,7 @@ func _process(delta: float) -> void:
 			or timing.now_ms < 0 or timing.now_ms >= timing.get("day_length", 0):
 		_accept("Missing world timer milliseconds for Alloy")
 		return
+	if not _accept(session.gameplay_ui.chat.sync(_generation, timing)): return
 	var wind_source = world.point_wind
 	if not is_instance_valid(wind_source) or wind_source.closed:
 		_accept("The current area has no wind owner")

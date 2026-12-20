@@ -172,6 +172,8 @@ static func prepare(receipt: Dictionary,text,current: Dictionary,for_log: bool=f
 		var parsed: Dictionary=text.parse_native_bytes(presentation_bytes,call_state) if presentation_bytes is PackedByteArray else text.parse_native(body,call_state)
 		if not parsed.get("ready",false):return parsed
 		body=str(parsed.body)
+		presentation_bytes=parsed.get("bytes")
 	var result:={"ready":true,"body":body,"forced":float(receipt.forced)}
+	if for_log and presentation_bytes is PackedByteArray:result.bytes=presentation_bytes
 	receipt[key]=result.duplicate(true)
 	return result

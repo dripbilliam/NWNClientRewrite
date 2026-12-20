@@ -44,10 +44,12 @@ func run() -> void:
 		await process_frame
 	var snapshot: Dictionary=hud.art_snapshot()
 	var success: bool=graphical and hud.layout_ready and not hud.art_pending and hud.art_error.is_empty() and hud.stage.visible and snapshot.ready and not premature
-	var prompt_ready: bool=hud.prompt_background.texture!=null and hud.popup_background.texture!=null and hud.mode_label.get_meta("native_font_applied","")==hud.Plan.FONT
+	# The stock default now enables the high-resolution dialog font on both controls.
+	const DIALOG_DEFAULT := "ttf fnt_default_hr 16"
+	var prompt_ready: bool=hud.prompt_background.texture!=null and hud.popup_background.texture!=null and hud.mode_label.get_meta("native_font_applied","")==DIALOG_DEFAULT and chat.entry.get_meta("native_font_applied","")==DIALOG_DEFAULT and hud.notice.get_meta("native_font_applied","")==hud.Plan.FONT
 	success=success and prompt_ready
 	hud.toggle_modes()
-	var popup_ready: bool=hud.popup.visible and hud.popup_background.texture!=null and hud.mode_options.all(func(option):return option.get_meta("native_font_applied","")==hud.Plan.FONT)
+	var popup_ready: bool=hud.popup.visible and hud.popup_background.texture!=null and hud.mode_options.all(func(option):return option.get_meta("native_font_applied","")==DIALOG_DEFAULT)
 	success=success and popup_ready
 	var input:="nwn84 input remains"
 	chat.entry.text=input

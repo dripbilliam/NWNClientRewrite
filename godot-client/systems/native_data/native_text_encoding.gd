@@ -27,7 +27,7 @@ static func codepage_table(code: int) -> Dictionary:
 		if code not in [1250,1251,1252] and row.pairs.size()!=131072:return {}
 		tables[code]=row
 	return tables[code]
-static func encode(value: String,language: int=0,use_legacy_override: bool=false) -> Dictionary:
+static func encode(value: String,language: int=0,use_legacy_override: bool=false,engine_line: bool=false) -> Dictionary:
 	var code:=legacy_codepage if use_legacy_override and legacy_codepage!=0 else int(LANGUAGE_CODES.get(language,0))
 	var row:=codepage_table(code)
 	if row.is_empty():return {"ready":false,"reason":"Native talk byte encoding is unavailable."}
@@ -42,8 +42,22 @@ static func encode(value: String,language: int=0,use_legacy_override: bool=false
 		for key in row.get("preferred",{}):map[int(key)]=int(row.preferred[key])
 		reverse[code]=map
 	var bytes:=PackedByteArray();var mapping: Dictionary=reverse[code]
+	var payload_end:=-1
 	for at in value.length():
 		var point:=value.unicode_at(at)
+		# Inverse of decode(markup). Generated feedback carries raw component
+		# bytes. Decoded TLK commands carry their CP1252 byte projection.
+		if engine_line:
+			if at<payload_end:
+				var index:=Binary.CP1252_HIGH.find(point)
+				if point<=255 or index>=0:
+					bytes.append(point if point<=255 else 128+index)
+					continue
+			elif point==99 and at>0 and value[at-1]=="<" and at+4<value.length() and value[at+4]==">":
+				payload_end=at+4
+			if not mapping.has(point):
+				bytes.append(63)
+				continue
 		if not mapping.has(point):return {"ready":false,"reason":"Native talk byte encoding cannot represent this character."}
 		var key:=int(mapping[point])
 		if key>255:bytes.append(key>>8)

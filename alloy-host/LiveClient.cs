@@ -89,7 +89,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
-                partyPanel = area?.PartyStats, quickbar = area?.QuickbarStats, cxBar = area?.CustomBar?.Stats(),
+                partyPanel = area?.PartyStats, quickbar = area?.QuickbarStats, cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
                 skyAlpha = area?.SkyAlphaStats(_ui == 0),
@@ -179,8 +179,9 @@ public static unsafe partial class LiveClient
             claimed = true;
             _ui = (nint)hwnd;
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
+            string? profile = offscreenCheck ? null : Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PROFILE");
             var logs = Program.ConfigureDirectories(offscreenCheck &&
-                Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1");
+                Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1", profile);
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
                 { AutoFlush = true };
             // CX emits periodic Vulkan measurements even without a profiler.
@@ -195,6 +196,11 @@ public static unsafe partial class LiveClient
                                    message.StartsWith("VulkanFrame: [vkpipe]", StringComparison.Ordinal))) return;
                 file.WriteLine(message);
             } };
+            if (profile != null)
+            {
+                Settings.Load(_log);
+                KnobGroup.Log = _log;
+            }
             ConfigureShadows(shadowLights);
             RegisterLightConsumption(FrameRegistry.Global);
             RegisterObjectFactory(FrameRegistry.Global, _log);
@@ -426,7 +432,11 @@ public static unsafe partial class LiveClient
         {
             if (_area?.AreaAcknowledged != true) LightmapBake.FinishAreaLoad(false);
             if (_area == null) return;
-            try { _modelCheck?.ObserveScene(_area.Scene); }
+            try
+            {
+                CX.Services.Chat.ChatService.ReleaseStandaloneArea();
+                _modelCheck?.ObserveScene(_area.Scene);
+            }
             finally
             {
                 try { HostGlow.End(_area.Scene); }

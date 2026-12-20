@@ -17,10 +17,14 @@ static func account_id(players: Array,account: String) -> int:
 	for pair in players:
 		if pair is Array and pair.size()==2 and str(pair[1].get("name",""))==account: return int(pair[0])
 	return -1
-static func character_name(player: Dictionary,text=null) -> String:
+static func character_name(player: Dictionary,text=null,decode_wire: bool=false) -> String:
 	var character: Dictionary=player.get("character",{})
 	var first: String=text.raw(character.get("firstName",{})) if text!=null else str(character.get("firstName",{}).get("text",""))
 	var last: String=text.raw(character.get("lastName",{})) if text!=null else str(character.get("lastName",{}).get("text",""))
+	if decode_wire:
+		var codec=preload("res://systems/native_data/native_text_encoding.gd")
+		if character.get("firstName",{}).has("text"): first=codec.display_transport_text(first)
+		if character.get("lastName",{}).has("text"): last=codec.display_transport_text(last)
 	# Player-list7a8c60 appends one space only when the last name is nonempty.
 	return first+(" "+last if not last.is_empty() else "")
 static func character_id(players: Array,name: String,text=null) -> int:

@@ -35,6 +35,7 @@ public static unsafe partial class LiveClient
     internal static void ReleaseUi()
     {
         if (!UiHostService.StandaloneActive) return;
+        ReleaseChat();
         QuickbarService.ReleaseStandalone();
         UiHostService.ReleaseStandalone();
     }
@@ -211,20 +212,6 @@ public static unsafe partial class LiveClient
             if (consumed == null) throw new ArgumentNullException(nameof(consumed));
             *consumed = QuickbarService.StandaloneKey(key, Text(name), InputBit(modifier),
                 InputBit(escape), InputBit(backspace), InputBit(delete)) ? 1 : 0;
-            return 0;
-        }
-        catch (Exception error) { return Fail(error); }
-    }
-
-    [UnmanagedCallersOnly]
-    public static int CxBarMouse(int generation, long owner, long view, int button, int down, int x, int y, int* consumed)
-    {
-        try
-        {
-            ActiveBar(generation, owner, view);
-            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
-            *consumed = (button == 0 ? UiHost.DispatchMouseMotion(x, y)
-                : UiHost.DispatchMouseButton(InputBit(down), button, x, y)) ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -484,6 +471,9 @@ internal sealed partial class CustomQuickbar : IDisposable
     public void Dispose()
     {
         Input.Active = false;
+        foreach (var slot in Input.Slots)
+            if (!string.IsNullOrEmpty(slot.Icon)) TextRig.DropStandaloneIcon(slot.Icon);
+        if (!string.IsNullOrEmpty(Input.Drag.Icon)) TextRig.DropStandaloneIcon(Input.Drag.Icon);
         Array.Clear(Input.Slots);
         Input.Drag = default;
         Input.Dragging = Input.Left = false;

@@ -1,0 +1,255 @@
+extends Node
+
+# Transport for CX's two chat windows. The connection may receive lines
+# before the area's catalog exists. CX is the only history and edit owner.
+const BACKEND := &"NwnAlloy"
+const Categories = preload("res://systems/native_data/chat_categories.gd")
+const Reply = preload("res://systems/native_data/chat_reply.gd")
+const Bindings = preload("res://systems/native_key_bindings.gd")
+const Log = preload("res://systems/server_chat.gd")
+const Codec = preload("res://systems/native_data/native_text_encoding.gd")
+const Binary = preload("res://systems/native_data/binary_data.gd")
+const KEYS := [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE, KEY_BACKSPACE, KEY_DELETE,
+	KEY_A, KEY_C, KEY_V, KEY_X, KEY_Y, KEY_Z, KEY_TAB, KEY_RIGHT, KEY_LEFT,
+	KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_SLASH]
+
+var ui
+var generation := -1
+var view := 0
+var keyboard := false
+var chat_window_logging_enabled: Callable
+var _pending: Array[Dictionary] = []
+var _roster := []
+var _local := -1
+var _failure := ""
+var _opened := false
+var _hour := -1
+var _minutes := 0
+var _focused := false
+
+func setup(owner_ui) -> void:
+	ui = owner_ui
+	view = get_instance_id()
+
+func _attached() -> bool:
+	return _opened and generation >= 0 and is_instance_valid(ui) and not ui.closed and ui.generation == generation \
+		and is_instance_valid(ui.desktop) and ui.desktop.generation == generation
+
+func active() -> bool:
+	return _attached() and ui.presentation_enabled
+
+func append_message(row: Dictionary) -> void:
+	if chat_window_logging_enabled.is_valid() and chat_window_logging_enabled.call():
+		Log.log_chat_window_row({"text":row.cx_raw} if row.has("cx_raw") else row)
+	var source: String = row.get("cx_header", row.get("cx_raw", row.get("text", "")))
+	var encoded := Codec.encode(source, 0, true, true)
+	if not encoded.ready:
+		_failure = encoded.reason
+		return
+	var raw: PackedByteArray = encoded.bytes
+	if row.has("cx_body"): raw.append_array(row.cx_body)
+	var speaker: Dictionary = row.get("reply", {})
+	_pending.append({"mask":Categories.bits(row), "minor":int(row.get("channel", -1)),
+		"player":int(speaker.get("player_id", Reply.NO_PLAYER)), "portrait":str(speaker.get("portrait", "")),
+		"raw":raw})
+
+func _state(focused: bool) -> String:
+	_focused = focused
+	return ClassDB.class_call_static(BACKEND, &"cx_chat_state", generation, view, int(focused), _hour, _minutes, int(get_window().has_focus()))
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]: suspend_input()
+
+func suspend_input() -> void:
+	if _attached() and _focused and _failure.is_empty():
+		_failure = _state(false)
+		if _failure.is_empty(): _failure = _receive()
+		keyboard = false
+
+func _publish_roster() -> String:
+	var players: Array = ui.desktop.state.get("players", [])
+	var local := Reply.for_speaker(players, ui.desktop.actor_id)
+	var ids := PackedInt32Array()
+	var names: Array[String] = []
+	var accounts: Array[String] = []
+	for pair in players:
+		if not pair is Array or pair.size() != 2 or not pair[1] is Dictionary: return "Invalid player roster for chat"
+		var id := int(pair[0])
+		ids.append(id - 0x100000000 if id > 0x7fffffff else id)
+		names.append(Reply.character_name(pair[1], ui.text, true))
+		accounts.append(Codec.display_transport_text(str(pair[1].get("name", ""))))
+	var next := [ids, names, accounts]
+	if next == _roster and local == _local: return ""
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_chat_roster", generation, view, local, ids, names, accounts)
+	if error.is_empty():
+		_roster = next
+		_local = local
+	return error
+
+func sync(epoch: int, timing: Dictionary) -> String:
+	if not _failure.is_empty(): return _failure
+	if ui.closed or ui.generation != epoch or ui.desktop.generation != epoch: return "Stale CX chat owner"
+	var error := ""
+	if generation != epoch:
+		error = ClassDB.class_call_static(BACKEND, &"cx_chat_begin", epoch, view, self, PackedInt32Array(KEYS))
+		if not error.is_empty(): return error
+		generation = epoch
+		_opened = true
+	_minutes = int(timing.day_length / 1440000)
+	_hour = int(timing.now_ms / (60000 * _minutes)) if _minutes > 0 else -1
+	error = _state(get_window().has_focus() and ui.presentation_enabled)
+	if not error.is_empty(): return error
+	error = _publish_roster()
+	if not error.is_empty(): return error
+	for line in _pending:
+		error = ClassDB.class_call_static(BACKEND, &"cx_chat_line", generation, view,
+				line.mask, line.minor, line.player, line.portrait, line.raw)
+		if not error.is_empty(): return error
+	_pending.clear()
+	return _receive()
+
+func retire() -> void:
+	suspend_input()
+	generation = -1
+	keyboard = false
+	_focused = false
+	_roster.clear()
+	_local = -1
+
+func close() -> void:
+	retire()
+	if _opened:
+		_opened = false
+		var error: String = ClassDB.class_call_static(BACKEND, &"cx_chat_close", view)
+		if not error.is_empty(): push_error("CX chat disconnect: " + error)
+	_pending.clear()
+	ui = null
+
+func _exit_tree() -> void:
+	close()
+
+func channel_label(strref: int) -> Variant:
+	if not _attached() or strref < 66751 or strref > 66756: return null
+	var entry: Dictionary = ui.text.fetch_reference(strref)
+	return str(entry.text) if entry.get("found", false) else null
+
+# CX asks once at the start of a completion cycle. Use the same actor names,
+# visibility and current NWN coordinates as the live area, including self.
+func completion_area() -> Variant:
+	if not active(): return null
+	var world = get_tree().get("world")
+	if not is_instance_valid(world) or world.generation != generation or world.area_id != ui.area_id: return null
+	var origin: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
+	if not origin is Vector3 or not origin.is_finite(): return null
+	var rows: Array = []
+	var context: Dictionary = ui.actor_name_context()
+	for id in world.motion.objects:
+		var source: Dictionary = ui.text.objects.get(id, {})
+		if source.get("objectType") != 5 or source.get("areaId") != world.area_id: continue
+		var position: Variant = world.motion.objects[id].get("render")
+		if not position is Vector3 or not position.is_finite(): return null
+		var visible: bool = world.alloy_placement_current(id, world.instances.get(id))
+		var stored: Dictionary = ui.actor_names.name(source, context)
+		rows.append([int(id), visible, str(stored.get("name", "")), position])
+	return [world.controlled_id, origin, rows]
+
+func nui_covers(x: float, y: float) -> bool:
+	return is_instance_valid(ui) and is_instance_valid(ui.nui) and ui.nui.blocks_pointer(
+			get_viewport().get_final_transform().affine_inverse() * Vector2(x, y))
+
+func blocks_pointer(point: Vector2) -> bool:
+	if not active(): return false
+	var at := Vector2i((get_viewport().get_final_transform() * point).floor())
+	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_hit", generation, view, at.x, at.y)
+	if hit is int: return hit != 0
+	_failure = str(hit)
+	return false
+
+func prime_tell(name: String) -> void:
+	_tell(name, false)
+
+func prime_player(account: String) -> void:
+	_tell(Codec.display_transport_text(account), true)
+
+func _tell(name: String, by_account: bool) -> void:
+	if not active(): return
+	_failure = ClassDB.class_call_static(BACKEND, &"cx_chat_tell", generation, view, name, int(by_account))
+	if _failure.is_empty(): _failure = _receive()
+
+func _receive() -> String:
+	while _attached():
+		var event: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_event", generation, view)
+		if not event is Array: return str(event)
+		if event.is_empty(): return ""
+		match event[0]:
+			"notice":
+				append_message({"text":event[4], "system":true})
+			"copy":
+				DisplayServer.clipboard_set(event[4])
+			"typing":
+				if event[1] not in [1, 2]: return "Unexpected CX chat focus event"
+				keyboard = event[1] == 1
+				ui.desktop.command({"kind":"native-panel", "panel":"chat-focus", "open":keyboard, "mode":event[2]})
+			"send":
+				# The network API carries engine bytes in a lossless CP1252 string.
+				var body := Codec.encode(event[4], 0, true)
+				if not body.ready: return body.reason
+				var message := {"kind":"chat", "channel":event[1], "text":Binary.new(body.bytes).text(0,body.bytes.size())}
+				if event[2] >= 0:
+					var player := Reply.player(ui.desktop.state.get("players", []), event[2])
+					if player.is_empty(): return "Chat recipient retired before submission"
+					message.playerId = event[2]
+					message.playerAccount = player.name
+				elif not event[3].is_empty():
+					var recipient := Codec.encode(event[3], 0, true)
+					if not recipient.ready: return recipient.reason
+					message.recipient = Binary.new(recipient.bytes).text(0,recipient.bytes.size())
+				ui.desktop.command(message)
+			_:
+				return "Unexpected CX chat event"
+	return ""
+
+func _input(event: InputEvent) -> void:
+	if not active() or not _focused or not _failure.is_empty() or not ui.presentation_admitted \
+			or ui.playing_options_active or ui.modal_order.has_live_top(): return
+	var dispatched: Variant
+	var bar = ui.desktop.quickbar_frame.cx_bar
+	if event is InputEventKey:
+		if not event.pressed: return
+		var focus := get_viewport().gui_get_focus_owner()
+		if not keyboard and (focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) \
+				and focus.get_meta(&"alloy_edit", false))): return
+		var key := Bindings.physical(event)
+		if event.echo and key in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]: return
+		var paste := DisplayServer.clipboard_get() if keyboard and event.ctrl_pressed and key == KEY_V else ""
+		var entered := String.chr(event.unicode) if event.unicode >= 32 and event.unicode != 127 else ""
+		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_key", generation, view, key,
+			int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), entered, paste)
+	elif event is InputEventMouseMotion or event is InputEventMouseButton:
+		var button := 0
+		var wheel := 0
+		var down := false
+		if event is InputEventMouseButton:
+			down = event.pressed
+			match event.button_index:
+				MOUSE_BUTTON_LEFT: button = 1
+				MOUSE_BUTTON_MIDDLE: button = 2
+				MOUSE_BUTTON_RIGHT: button = 3
+				MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+					if not down: return
+					wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+				_: return
+		if bar != null and bar.pointer_input(event): return
+		var at := Vector2i((get_viewport().get_final_transform() * event.position).floor())
+		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
+			button, int(down), at.x, at.y, wheel, int(event.shift_pressed))
+		if bar != null and bar == ui.desktop.quickbar_frame.cx_bar:
+			_failure = bar._receive()
+			if not _failure.is_empty(): return
+	else: return
+	if not dispatched is int:
+		_failure = str(dispatched)
+		return
+	keyboard = bool(dispatched & 2)
+	if (dispatched & 1) or (event is InputEventKey and keyboard): get_viewport().set_input_as_handled()
+	_failure = _receive()

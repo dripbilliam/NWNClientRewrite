@@ -1,0 +1,215 @@
+extends RefCounted
+## Loopback only. Exercise the root viewport and cancel a draft. The optional
+## self-Tell also has an independent recipient guard in the session launcher.
+const Reply = preload("res://systems/native_data/chat_reply.gd")
+
+static func _key(window: Window, code: Key, character := 0, ctrl := false) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.unicode = character if down else 0
+		event.pressed = down
+		event.ctrl_pressed = ctrl
+		window.push_input(event, true)
+
+static func _click(window: Window, pixel: Vector2) -> void:
+	var point := window.get_final_transform().affine_inverse() * pixel
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.position = point
+		event.global_position = point
+		event.pressed = down
+		window.push_input(event, true)
+
+static func _sample(check, world, visit: Dictionary, editing: bool, length: int, view: int) -> Dictionary:
+	var session = check.session
+	var renderer = session._alloy_renderer
+	var before: int = renderer.stats().presents
+	for frame in 150:
+		await RenderingServer.frame_post_draw
+		if session.closing or not check._same_visit(world, visit) or session._alloy_renderer != renderer: return {}
+		var state: Dictionary = renderer.stats()
+		if state.generation != visit.generation or state.faults != 0: return {}
+		if state.presents < before + 2 or not renderer.world_presented(world, visit.epoch): continue
+		var chat: Variant = state.get("chat")
+		if not chat is Dictionary or not chat.active: continue
+		visit.chatSample = chat
+		if view != 0 and chat.view != view: return {}
+		if chat.keyboard != editing or chat.editing != editing or (length >= 0 and chat.length != length) or chat.pending != 0: continue
+		if chat.view == 0 or chat.roster <= 0 or chat.delivered <= 0 or chat.lines <= 0: continue
+		if chat.w == null or chat.h == null or chat.w <= 0 or chat.h <= 0: continue
+		if editing and (chat.textCommands <= 0 or chat.skinCommands <= 0): continue
+		return chat
+	return {}
+
+static func _shortcut(bar) -> InputEventKey:
+	for code in [KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.pressed = true
+		if bar.key_bindings.hotbar_index(event, bar.page) >= 0: return event
+	return null
+
+static func run(check, world, visit: Dictionary) -> String:
+	if OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") != "1": return ""
+	if check.result.get("endpoint") != "127.0.0.1:5135": return "Chat input check requires the isolated server"
+	var session = check.session
+	var ui = session.gameplay_ui
+	var window: Window = session.root
+	var bar = ui.desktop.quickbar
+	if not check._same_visit(world, visit) or not window.has_focus() or not ui.presentation_admitted:
+		return "No focused gameplay window for chat input"
+	if is_instance_valid(ui.chat_skin) or not is_instance_valid(ui.chat) or ui.chat.get_class() != "Node" \
+			or not ui.chat.is_inside_tree() or not ui.chat.find_children("*", "CanvasItem", true, false).is_empty():
+		return "Missing Alloy chat owner or retained Godot chat artwork"
+	var owner: Node = ui.chat
+	var start := await _sample(check, world, visit, false, 0, 0)
+	if start.is_empty() or ui.chat != owner or ui.chat.keyboard or start.sent != 0:
+		return "No idle CX chat window with a roster and delivered messages"
+	if not is_instance_valid(bar.key_bindings) or not bar.shortcut_input_admitted:
+		return "No gameplay shortcut owner before opening chat"
+	var shortcut := _shortcut(bar)
+	if shortcut == null: return "No mapped quickbar key before opening chat"
+	var index: int = bar.key_bindings.hotbar_index(shortcut, bar.page)
+	var view := int(start.view)
+	var proof := {"view":view, "delivered":start.delivered, "lines":start.lines, "roster":start.roster,
+		"window":[start.x, start.y, start.w, start.h], "slot":index, "godotArt":false, "cancelled":false}
+	visit.chatInput = proof
+	if check.result.visits.size() == 1 and visit.generation != check.result.visits[0].generation:
+		var first: Dictionary = check.result.visits[0].chatInput
+		if not first.get("travelTyping", false) or start.focusEvents != first.travelFocus + 1:
+			return "Typing was not released at the area boundary"
+		proof.travelReleased = true
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_hit", int(visit.generation) - 1, view, 0, 0)
+	if not stale is String or not "retired session or area" in stale: return "Unexpected stale chat response: " + str(stale).left(128)
+	proof.staleRejected = true
+	_key(window, KEY_ENTER)
+	var opened := await _sample(check, world, visit, true, 0, view)
+	if opened.is_empty() or ui.chat != owner or not ui.chat.keyboard or opened.focusEvents != start.focusEvents + 1:
+		return "Enter did not focus the native chat window"
+	if not bar.key_bindings.blocked() or bar.key_bindings.hotbar_index(shortcut, bar.page) != -1:
+		_key(window, KEY_ESCAPE)
+		return "A gameplay shortcut was still eligible while CX owned typing"
+	proof.quickbarBlocked = true
+	_key(window, KEY_X, "x".unicode_at(0))
+	var typed := await _sample(check, world, visit, true, 1, view)
+	if typed.is_empty() or ui.chat != owner or not ui.chat.keyboard or typed.sent != start.sent:
+		return "Viewport text did not reach the current native edit buffer"
+	proof.length = typed.length
+	proof.textCommands = typed.textCommands
+	proof.skinCommands = typed.skinCommands
+	_key(window, KEY_Y, 0x1f600)
+	var replaced := await _sample(check, world, visit, true, 2, view)
+	if replaced.is_empty(): return "An unsupported scalar did not occupy one engine byte"
+	proof.unsupportedKey = true
+	_key(window, KEY_BACKSPACE)
+	# Escape parks a draft in CX. Remove only our own character first.
+	_key(window, KEY_BACKSPACE)
+	var erased := await _sample(check, world, visit, true, 0, view)
+	if erased.is_empty() or ui.chat != owner or not ui.chat.keyboard:
+		return "Backspace did not remove the test character"
+	var players: Array = ui.desktop.state.get("players", [])
+	var name := Reply.character_name(Reply.player(players, Reply.for_speaker(players, ui.desktop.actor_id)), ui.text, true)
+	if name.length() < 2: return "No live roster candidate for Tab"
+	_key(window, name.to_upper().unicode_at(0) as Key, name.unicode_at(0))
+	_key(window, KEY_TAB)
+	var matched := await _sample(check, world, visit, true, -1, view)
+	if matched.is_empty() or matched.areaReads != erased.areaReads + 1 or matched.creatures < 1 or matched.length <= 1:
+		return "CX did not complete a name from the active area and roster"
+	proof.completion = [matched.creatures, matched.namedVisible, matched.length]
+	_key(window, KEY_TAB)
+	var cycled := await _sample(check, world, visit, true, -1, view)
+	if cycled.is_empty() or cycled.areaReads != matched.areaReads: return "Tab reread a live completion cycle"
+	_key(window, KEY_A, 0, true)
+	_key(window, KEY_BACKSPACE)
+	_key(window, KEY_ESCAPE)
+	var closed := await _sample(check, world, visit, false, 0, view)
+	if closed.is_empty() or ui.chat != owner or ui.chat.keyboard or closed.sent != start.sent \
+			or closed.focusEvents != start.focusEvents + 2 or closed.lines < start.lines or closed.delivered < start.delivered:
+		return "Escape did not release chat cleanly without sending"
+	if not bar.shortcut_input_admitted or bar.key_bindings.hotbar_index(shortcut, bar.page) != index:
+		return "Gameplay shortcut did not recover after chat cancellation"
+	proof.focusEvents = closed.focusEvents - start.focusEvents
+	proof.sent = closed.sent - start.sent
+	proof.cancelled = true
+	proof.quickbarRestored = true
+	if check.result.visits.size() == 1 and visit.generation == check.result.visits[0].generation:
+		var issue := await _settings(check, world, visit, closed)
+		if not issue.is_empty(): return issue
+	if OS.get_environment("NWNANALOG_ALLOY_SELF_TELL_CHECK") == "1" and check.result.visits.size() == 2:
+		return await _self_tell(check, world, visit, closed)
+	return ""
+
+static func _settings(check, world, visit: Dictionary, chat: Dictionary) -> String:
+	var session = check.session
+	var window: Window = session.root
+	_click(window, Vector2(chat.x + chat.w - chat.gear / 2, chat.y + chat.gear / 2))
+	var opened := await _sample(check, world, visit, false, 0, chat.view)
+	if opened.is_empty() or opened.panel == null: return "CX settings did not open on the gear"
+	var rect: Array = opened.panel
+	var top := Vector2(rect[0], rect[1])
+	_click(window, top + Vector2(60, 132))
+	var selected := await _sample(check, world, visit, false, 0, chat.view)
+	if selected.is_empty() or selected.channelLabels != 63: return "CX did not request all six channel labels"
+	visit.chatInput.channelLabels = selected.channelLabels
+	var field := top + Vector2(rect[2] - 110, 170)
+	if not session.gameplay_ui.chat.blocks_pointer(window.get_final_transform().affine_inverse() * field):
+		return "The CX settings panel did not own its label field"
+	_click(window, field)
+	var ready := false
+	for i in 30:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Chat settings scope expired"
+		var state: Dictionary = session._alloy_renderer.stats().chat
+		visit.chatSample = state
+		if state.keyboard and not state.editing and state.panel != null:
+			ready = true
+			break
+	if not ready: return "CX settings field did not capture typing"
+	_key(window, KEY_END)
+	_key(window, KEY_X, 120)
+	_key(window, KEY_BACKSPACE)
+	_key(window, KEY_HOME)
+	_key(window, KEY_RIGHT)
+	_key(window, KEY_ESCAPE)
+	var cancelled := await _sample(check, world, visit, false, 0, chat.view)
+	if cancelled.is_empty() or cancelled.panel == null: return "Failed to cancel only the settings label edit"
+	_key(window, KEY_ESCAPE)
+	var end := await _sample(check, world, visit, false, 0, chat.view)
+	if end.is_empty() or end.panel != null or end.sent != chat.sent: return "Chat settings failed to release input"
+	visit.chatInput.settingsCancelled = true
+	return ""
+
+static func _self_tell(check, world, visit: Dictionary, before: Dictionary) -> String:
+	var session = check.session
+	var ui = session.gameplay_ui
+	var players: Array = ui.desktop.state.get("players", [])
+	var id := Reply.for_speaker(players, ui.desktop.actor_id)
+	var player := Reply.player(players, id)
+	var name := Reply.character_name(player, ui.text, true)
+	if check.result.endpoint != "127.0.0.1:5135" or players.size() != 1 or id < 0 or id >= Reply.NO_PLAYER \
+			or name.is_empty() or str(player.get("name","")).is_empty() or not session.root.has_focus():
+		return "Unconfirmed isolated trial character"
+	ui.chat.prime_tell(name)
+	if not ui.chat.keyboard: return "CX did not open a Tell for the controlled character"
+	for ch in "cxcheck":
+		_key(session.root, ch.to_upper().unicode_at(0) as Key, ch.unicode_at(0))
+	_key(session.root, KEY_ENTER)
+	var proof := {"sent":0, "lines":0, "portraits":0}
+	visit.chatInput.tell = proof
+	for frame in 200:
+		await RenderingServer.frame_post_draw
+		if session.closing or not check._same_visit(world, visit): return "Chat area retired before Tell echo"
+		var state: Dictionary = session._alloy_renderer.stats()
+		var chat: Dictionary = state.chat
+		if chat.view != before.view or state.faults != 0: return "Chat session changed during Tell"
+		proof.sent = chat.sent - before.sent
+		proof.lines = chat.lines - before.lines
+		proof.portraits = chat.portraits
+		if proof.sent == 1 and proof.lines > 0 and chat.delivered > before.delivered and chat.pending == 0 \
+				and not chat.keyboard and not chat.editing and proof.portraits > 0:
+			return ""
+	return "No native Tell echo and portrait for the isolated test character"

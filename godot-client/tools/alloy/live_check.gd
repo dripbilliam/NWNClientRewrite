@@ -191,6 +191,16 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	if not issue.is_empty():
 		_fail(issue)
 		return false
+	if OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") == "1":
+		if not result.functional_only or result.endpoint != "127.0.0.1:5135":
+			_fail("Chat interaction checks require the isolated untimed server")
+			return false
+		_advance("CX chat", 20)
+		issue = await preload("res://tools/alloy/chat_check.gd").run(self, world, visit)
+		if session.closing or not is_processing(): return false
+		if not issue.is_empty():
+			_fail(issue)
+			return false
 	# DbGui.LastIssued is per view. Inspect the actual player-only sample
 	# taken while the bar was hidden, before the restored bar draws last.
 	var native: Variant = visit.partyOnly
@@ -1208,6 +1218,14 @@ func _process(_delta: float) -> void:
 				result.visits[0].trigger = hit.id
 				result.visits[0].trigger_pick = {"id": hit.id, "destination": destination.duplicate()}
 				_traveling = true
+				if OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") == "1":
+					var proof: Dictionary = result.visits[0].chatInput
+					proof.travelFocus = int(session._alloy_renderer.stats().chat.focusEvents) + 1
+					preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ENTER)
+					proof.travelTyping = session.gameplay_ui.chat.keyboard
+					if not proof.travelTyping:
+						_fail("No active chat editor before travel")
+						return
 				_advance("travel", 90)
 				return
 		"disconnect":

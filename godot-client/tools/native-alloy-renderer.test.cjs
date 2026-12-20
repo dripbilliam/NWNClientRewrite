@@ -19,7 +19,7 @@ function forwarded(argv,portableData=null){
  assert.ok(guard&&forward&&separator>=0&&forward.index>separator&&forward.index<host.indexOf('launchArgs=nativeArgs'));
  const nativeArgs=[];
  runInNewContext(guard[0]+'\n'+forward[0],{
-  process:{argv:['node','host',...argv]},portableData,performanceOptions:resolvePerformanceOptions(argv),
+  process:{argv:['node','host',...argv],env:{}},portableData,performanceOptions:resolvePerformanceOptions(argv),
   nativeScreen:argv.find(v=>v.startsWith('--native-screen='))?.split('=')[1],
   headless:argv.includes('--native-headless'),nativeArgs
  });
@@ -112,7 +112,7 @@ function completeCheck(){
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
-function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false){
+function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false){
  const finish=host.slice(host.indexOf('async function finish('));
  const check=finish.match(/  if\(alloyRenderer\)\{[\s\S]*?\n  \}\s*if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/);
  assert.ok(check);
@@ -123,7 +123,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
  if(display)env.NWNANALOG_ALLOY_DISPLAY_CHECK='1';
  if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
- runInNewContext(check[0],{process:{env},alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
+ runInNewContext(check[0],{process:{env},chatTrial,selfTellCheck,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
  return report;
 }
 
@@ -334,6 +334,28 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  const accepts=(check,enabled=true)=>receipt({alloy_live_check:check},true,{},enabled).success;
  assert.equal(accepts(functionalCheck()),true);
  assert.equal(accepts(functionalCheck(),false),false);
+ const withChat=functionalCheck();
+ const chatVisit=(view)=>({view,cancelled:true,godotArt:false,quickbarBlocked:true,quickbarRestored:true,sent:0,
+  focusEvents:2,length:1,textCommands:1,skinCommands:1,delivered:2,lines:2,staleRejected:true,unsupportedKey:true,completion:[22,21,12]});
+ withChat.visits[0].chatInput=chatVisit(11);
+ withChat.visits[0].travel.chatInput=chatVisit(11);
+ withChat.visits[1].chatInput={...chatVisit(21),tell:{sent:1,lines:1,portraits:1}};
+ withChat.visits[0].chatInput.travelTyping=true;
+ withChat.visits[0].chatInput.channelLabels=63;
+ withChat.visits[0].chatInput.settingsCancelled=true;
+ withChat.visits[0].travel.chatInput.travelReleased=true;
+ const chatAccepted=(check,echoes=1)=>receipt({alloy_live_check:check},true,{selfTell:{echoes}},true,false,false,true,true).success;
+ assert.equal(chatAccepted(withChat),true);
+ assert.equal(chatAccepted(withChat,0),false);
+ for(const change of [c=>delete c.visits[0].travel.chatInput,c=>c.visits[1].chatInput.view=11,
+  c=>c.visits[0].chatInput.godotArt=true,c=>c.visits[0].chatInput.staleRejected=false,
+  c=>c.visits[0].chatInput.channelLabels=31,c=>c.visits[0].chatInput.settingsCancelled=false,
+  c=>c.visits[0].travel.chatInput.completion[1]=0,
+  c=>c.visits[0].travel.chatInput.travelReleased=false,c=>c.visits[1].chatInput.tell.portraits=0,
+  c=>c.visits[1].chatInput.textCommands=0,c=>c.visits[1].chatInput.quickbarRestored=false]){
+  const changed=structuredClone(withChat);change(changed);
+  assert.equal(chatAccepted(changed),false,String(change));
+ }
  const withItems=functionalCheck();
  withItems.final.retired=4;
  withItems.item_visit={retired:3,connection:5,generation:1,epoch:1,area_id:2147483649,tiles:100,skipped:0,timing:null,faults:0,

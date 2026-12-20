@@ -245,6 +245,19 @@ The user then approved only standalone lookup and resource lifetime for window s
 
 The user separately approved only the standalone item-spell inputs for QuickbarNative.ItemSpellIcon. Supply the real base item, active properties, spell rows and sub-spell IDs. Preserve CX suppression, property checks and sub-spell selection.
 
+The user separately approved three #39 chat exceptions on the separate CX branch. Keep the original startup, chat logic and rendering intact.
+
+- Standalone ChatService startup and teardown with incoming text, channel, sender, portrait name, roster and clock inputs. CX owns message processing, tabs and layout.
+- Standalone focus, keyboard, text, pointer and clipboard input and callbacks for chat and typing requests through NWNAnalog's existing server connection. CX owns editing, commands and recipient selection. Use isolated DensePerf for the live checks.
+- Standalone speaker portrait lookup through the active catalog and release of chat portraits and window artwork on teardown. Keep CX portrait size selection and drawing.
+
+The user approved four more narrowly scoped standalone chat inputs on the separate branch for entry 39.
+
+- Supply the controlled actor ID and position and current area creature IDs, visibility, names and positions to CX completion. Preserve its eligibility checks, sorting, roster handling and completion logic.
+- Supply only FilterChannel's six TLK channel names, 66751 through 66756, from the active language and server overrides. Preserve CX tab and channel decisions.
+- Supply the current chat keys and clipboard callbacks to the chat settings editor only. Preserve other editors, the original game and the existing editing logic.
+- Supply actual window foreground state to CX's optional chat notifications and use the existing poll and session teardown. Preserve the default off setting. Do not emit desktop notifications in tests.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

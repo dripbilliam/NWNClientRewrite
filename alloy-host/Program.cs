@@ -5,7 +5,7 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class Program
 {
-    internal static string ConfigureDirectories(bool freshCache = false)
+    internal static string ConfigureDirectories(bool freshCache = false, string? profile = null)
     {
         var data = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!, "host-data");
         Directory.CreateDirectory(data);
@@ -19,7 +19,15 @@ internal static class Program
             "CACHE" => cache,
             _ => null
         };
-        EngineLink.Wire(() => data, HostFolder, static () => false);
+        if (profile != null)
+        {
+            if (!Path.IsPathFullyQualified(profile)) throw new ArgumentException("Expected an absolute CX settings directory.");
+            Directory.CreateDirectory(profile);
+            // A writable CX profile marks the process as a client. Keep the
+            // same stock startup and device checks as our standalone host.
+            Environment.SetEnvironmentVariable("CX_SELFCHECK", "1");
+        }
+        EngineLink.Wire(() => profile ?? data, HostFolder, () => profile != null);
         // Settle only our own folders. Leave the player's profile alone.
         if (!UserFolders.Settle(HostFolder, data, logs, new ExtenderLog()))
             throw new InvalidOperationException("Alloy refused the local host directories.");

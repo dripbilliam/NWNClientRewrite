@@ -1,0 +1,382 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Services.Chat;
+using CX.Services.Chat.Core;
+using CX.Ui;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    private static ChatConnection? _chat;
+
+    private static ChatConnection Chat(int generation, long view)
+    {
+        RequireOwner();
+        if (_area?.Generation != generation || _chat is not { } chat || chat.View != view ||
+            !ChatService.StandaloneActive || !ChatService.StandaloneAreaActive)
+            throw new InvalidOperationException("Chat input from a retired session or area.");
+        return chat;
+    }
+
+    internal static void ReleaseChat()
+    {
+        try { ChatService.ReleaseStandalone(); }
+        finally { _chat = null; }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatBegin(int generation, long view, int* keys, int count,
+        delegate* unmanaged<long, float, float, int> covers,
+        delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
+        delegate* unmanaged<long, uint, byte*, int, int> label)
+    {
+        try
+        {
+            RequireOwner();
+            if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || covers == null || area == null || label == null)
+                throw new InvalidOperationException("Invalid chat session or keyboard.");
+            if (_chat != null && _chat.View != view) ReleaseChat();
+            if (_chat == null)
+            {
+                _chat = new ChatConnection(view, covers, area, label);
+                try
+                {
+                    ChatService.InstallStandalone(_log!, _chat);
+                    ChatService.SetStandaloneKeys(new ReadOnlySpan<int>(keys, count));
+                    if (CX.Framework.Settings.Loaded) CX.Framework.KnobFile.BootEnded(_log);
+                }
+                catch { ReleaseChat(); throw; }
+            }
+            if (!ChatService.StandaloneAreaActive) ChatService.BeginStandaloneArea();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatClose(long view)
+    {
+        try
+        {
+            if (_chat == null) return 0;
+            RequireOwner();
+            if (view != _chat.View) throw new InvalidOperationException("Stale chat disconnect.");
+            ReleaseChat();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatState(int generation, long view, int focused, int hour, int minutesPerHour, int foreground)
+    {
+        try
+        {
+            var chat = Chat(generation, view);
+            bool front = InputBit(foreground);
+            if (chat.Foreground != front)
+            {
+                ChatService.SetStandaloneForeground(front);
+                chat.Foreground = front;
+            }
+            bool prior = chat.Focused;
+            chat.Focused = InputBit(focused);
+            if (prior && !chat.Focused) ChatService.StandaloneFocusLost();
+            ChatService.SetStandaloneClock(hour, minutesPerHour);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatRoster(int generation, long view, uint local, uint* players, byte** characters, byte** accounts, int count)
+    {
+        try
+        {
+            var chat = Chat(generation, view);
+            if (count < 0 || count > 0 && (players == null || characters == null || accounts == null))
+                throw new InvalidDataException("Invalid chat roster.");
+            var entries = new Dictionary<uint,(string Character,string Account)>();
+            for (int i = 0; i < count; i++)
+                entries.Add(players[i], (ChatConnection.ByteText(Text(characters[i])), ChatConnection.ByteText(Text(accounts[i]))));
+            chat.SetRoster(local, entries);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatLine(int generation, long view, uint mask, int minor, uint player, byte* portrait, byte* line, int length)
+    {
+        try
+        {
+            var chat = Chat(generation, view);
+            if (length < 0 || (length != 0 && line == null)) throw new InvalidDataException("Invalid chat line.");
+            ChatService.AppendStandalone(Encoding.Latin1.GetString(new ReadOnlySpan<byte>(line, length)), mask, minor, player, Text(portrait));
+            ++chat.Delivered;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatKey(int generation, long view, int key, int shift, int ctrl, int alt, byte* entered, byte* paste, int* result)
+    {
+        try
+        {
+            var chat = Chat(generation, view);
+            chat.Paste = Text(paste);
+            try
+            {
+                bool handled = key > 0 && ChatService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
+                if (!handled && *entered != 0) handled = ChatService.StandaloneText(Text(entered));
+                *result = (handled ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
+            }
+            finally { chat.Paste = ""; }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatPointer(int generation, long view, int button, int down, int x, int y, int wheel, int shift, int* result)
+    {
+        try
+        {
+            Chat(generation, view);
+            bool handled = ChatService.StandalonePointer(button, InputBit(down), x, y, wheel, InputBit(shift));
+            *result = (handled ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatHit(int generation, long view, int x, int y, int* result)
+    {
+        try
+        {
+            Chat(generation, view);
+            *result = ChatService.OwnsStandaloneWindow(UiHost.HitTest(x, y)) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatTell(int generation, long view, byte* name, int account)
+    {
+        try
+        {
+            var chat = Chat(generation, view);
+            var target = ChatConnection.ByteText(Text(name));
+            if (InputBit(account))
+            {
+                uint? player = chat.AccountId(target);
+                if (player is not uint id || chat.NameOf(id) is not { Length: > 0 } character || chat.Resolve(character) != id)
+                {
+                    chat.Events.Enqueue(("notice", 0, -1, "", "Could not confirm the current character for this account."));
+                    return 0;
+                }
+                target = character;
+            }
+            ChatService.StartTell(target);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxChatEvent(int generation, long view, nint context,
+        delegate* unmanaged<nint, byte*, int, long, byte*, byte*, void> emit)
+    {
+        try
+        {
+            var chat = Chat(generation, view);
+            if (context == 0 || emit == null) throw new ArgumentNullException(nameof(emit));
+            if (!chat.Events.TryDequeue(out var action)) return 0;
+            fixed (byte* kind = Encoding.UTF8.GetBytes(action.Kind + "\0"))
+            fixed (byte* name = Encoding.UTF8.GetBytes(action.Name + "\0"))
+            fixed (byte* body = Encoding.UTF8.GetBytes(action.Body + "\0"))
+                emit(context, kind, action.Code, action.Id, name, body);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}
+
+// The roster and connection are gameplay data. Chat windows, the message
+// history, filtering, the edit buffer and recipient choice stay in CX.
+internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, ChatService.IStandaloneFacts
+{
+    private readonly delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> _area;
+    private readonly delegate* unmanaged<long, uint, byte*, int, int> _label;
+    internal readonly long View;
+    private int _areaReads, _areaCount, _namedVisible, _labels;
+    private readonly delegate* unmanaged<long, float, float, int> _covers;
+    internal readonly Queue<(string Kind, int Code, long Id, string Name, string Body)> Events = new();
+    private Dictionary<uint,(string Character,string Account)> _players = new();
+    private string[] _online = [];
+    private uint? _local;
+    internal int Delivered, Sent, FocusEvents;
+    internal string Paste = "";
+    public bool Focused { get; internal set; }
+    internal bool? Foreground { get; set; }
+
+    internal ChatConnection(long view, delegate* unmanaged<long, float, float, int> covers,
+        delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
+        delegate* unmanaged<long, uint, byte*, int, int> label)
+    {
+        View = view;
+        _covers = covers;
+        _area = area;
+        _label = label;
+    }
+
+    public string ChannelLabel(uint strref)
+    {
+        if (strref is < 66751 or > 66756) throw new ArgumentOutOfRangeException(nameof(strref));
+        byte* local = stackalloc byte[128];
+        int length = _label(View, strref, local, 128);
+        if (length < 0) throw new InvalidOperationException("Lost live chat channel table.");
+        _labels |= 1 << (int)(strref - 66751);
+        if (length <= 128) return Encoding.UTF8.GetString(local, length);
+        byte[] data = new byte[length];
+        fixed (byte* p = data)
+            if (_label(View, strref, p, length) != length) throw new InvalidOperationException("Chat label changed during read.");
+        return Encoding.UTF8.GetString(data);
+    }
+
+    [UnmanagedCallersOnly]
+    private static int ReadCreature(nint context, uint id, int visible, byte* name, float* position)
+    {
+        try
+        {
+            var rows = (List<ChatService.AreaCreature>)GCHandle.FromIntPtr(context).Target!;
+            rows.Add(new(id, visible != 0, ByteText(Marshal.PtrToStringUTF8((nint)name)!),
+                new Vector3(position[0], position[1], position[2])));
+            return 0;
+        }
+        catch { return 1; }
+    }
+
+    public (uint ControlledId, Vector3 ControlledPosition, IReadOnlyList<ChatService.AreaCreature> AreaCreatures) CompletionArea()
+    {
+        var rows = new List<ChatService.AreaCreature>();
+        var handle = GCHandle.Alloc(rows);
+        try
+        {
+            uint self;
+            float* origin = stackalloc float[3];
+            if (_area(View, &self, origin, GCHandle.ToIntPtr(handle), &ReadCreature) != rows.Count)
+                throw new InvalidOperationException("Lost the active chat completion area.");
+            ++_areaReads;
+            _areaCount = rows.Count;
+            uint actor = self;
+            _namedVisible = rows.Count(row => row.Visible && row.Id != actor && row.Name.Length != 0);
+            return (self, new Vector3(origin[0], origin[1], origin[2]), rows);
+        }
+        finally { handle.Free(); }
+    }
+
+    public bool NuiCovers(float x, float y) => _covers(View, x, y) switch
+    {
+        0 => false, 1 => true, _ => throw new InvalidOperationException("Lost active chat coverage owner.")
+    };
+
+    public string Clipboard
+    {
+        get => Paste;
+        set => Events.Enqueue(("copy", 0, -1, "", value));
+    }
+
+    public byte[] EngineBytes(string text) => WindowInputs.EncodeChat(text);
+    internal static string ByteText(string text) => Encoding.Latin1.GetString(WindowInputs.EncodeChat(text));
+
+    internal void SetRoster(uint local, Dictionary<uint,(string Character,string Account)> entries)
+    {
+        _players = entries;
+        _local = entries.ContainsKey(local) ? local : null;
+        _online = entries.Values.Select(row => row.Character).Where(s => s.Length > 0).ToArray();
+    }
+
+    public uint? LocalIngestId() => _local;
+    public IReadOnlyList<string> OnlineNames() => _online;
+    public string? NameOf(uint id) => _players.TryGetValue(id, out var row) && row.Character.Length > 0 ? row.Character : null;
+    internal uint? AccountId(string account)
+    {
+        if (account.Length == 0) return null;
+        foreach (var p in _players) if (p.Value.Account == account) return p.Key;
+        return null;
+    }
+
+    public uint? Resolve(string name)
+    {
+        if (name.Length == 0) return null;
+        foreach (var p in _players) if (string.Equals(p.Value.Character, name, StringComparison.OrdinalIgnoreCase)) return p.Key;
+        foreach (var p in _players) if (string.Equals(p.Value.Account, name, StringComparison.OrdinalIgnoreCase)) return p.Key;
+        return null;
+    }
+
+    public void Send(Channel channel, uint? playerId, string? tellName, string text)
+    {
+        int wire = channel switch
+        {
+            Channel.Talk => 1, Channel.Shout => 2, Channel.Whisper => 3,
+            Channel.Tell => 4, Channel.Party => 6, Channel.DM => 14,
+            _ => throw new InvalidOperationException("Unsupported chat channel.")
+        };
+        ++Sent;
+        Events.Enqueue(("send", wire, playerId is uint id ? id : -1L, tellName ?? "", text));
+    }
+
+    public void Typing(int eventType, int mode)
+    {
+        ++FocusEvents;
+        Events.Enqueue(("typing", eventType, mode, "", ""));
+    }
+
+    internal object Stats()
+    {
+        var main = ChatService.MainWindow;
+        float[]? panel = null;
+        foreach (var window in UiHost.Windows)
+            if (ChatService.OwnsStandaloneWindow(window) && window.EscArea?.Invoke() is { } box)
+                panel = [box.X, box.Y, box.W, box.H];
+        int textCommands = 0, skinCommands = 0, portraits = 0;
+        if (main != null && ChatService.StandaloneAreaActive)
+        {
+            foreach (var layer in UiHost.Layers)
+            {
+                var list = UiHostService.Windows(layer);
+                for (int i = 0; i < list.CmdN; i++)
+                {
+                    var cmd = list.Cmds[i];
+                    if (cmd.Kind is not (UiDrawKind.Text or UiDrawKind.Skin or UiDrawKind.Portrait)) continue;
+                    for (int j = cmd.First; j < cmd.First + cmd.Count; j++)
+                    {
+                        int offset = j * VertexBatch.Floats;
+                        float x = list.Verts[offset] + cmd.OffX, y = list.Verts[offset + 1] + cmd.OffY;
+                        if (x < main.X || y < main.Y || x >= main.X + main.W || y >= main.Y + main.H) continue;
+                        if (cmd.Kind == UiDrawKind.Text) ++textCommands;
+                        else if (cmd.Kind == UiDrawKind.Skin) ++skinCommands;
+                        else ++portraits;
+                        break;
+                    }
+                }
+            }
+        }
+        return new
+        {
+            view = View, delivered = Delivered, lines = ChatService.LineCount, roster = _players.Count,
+            areaReads = _areaReads, creatures = _areaCount, namedVisible = _namedVisible, channelLabels = _labels,
+            sent = Sent, focusEvents = FocusEvents, textCommands, skinCommands, portraits,
+            active = ChatService.StandaloneAreaActive, keyboard = ChatService.WantsKey,
+            editing = ChatService.IsTyping, length = ChatService.Edit.Length,
+            panel, gear = ChatWindow.GearW, foreground = !CX.Framework.DesktopNotify.Background,
+            pending = Events.Count, x = main?.X, y = main?.Y, w = main?.W, h = main?.H
+        };
+    }
+}

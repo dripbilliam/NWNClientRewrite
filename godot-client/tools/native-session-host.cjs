@@ -104,6 +104,10 @@ const localOnly=process.argv.includes('--local-only');
 const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 const alloyRenderer=process.argv.includes('--alloy-renderer');
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
+const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
+const selfTellCheck=chatTrial&&process.env.NWNANALOG_ALLOY_SELF_TELL_CHECK==='1';
+if(chatTrial&&(!process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'))
+ throw Error('CX chat checks require the isolated renderer trial');
 if(alloyRenderer&&(headless||denseRendererTrial||process.argv.includes('--custom-renderer')))
  throw Error('Alloy requires a graphical client without the custom renderer or Dense renderer trial');
 if(alloyLiveTrial){
@@ -573,7 +577,13 @@ async function finish(reason){
     cleric.hits?.length===12&&Array.isArray(cleric.buttons)&&cleric.buttons.some(b=>b.index===4&&b.item>0&&b.second>0&&b.icon==='')&&
     ['is_resurrec','is_flmstrike'].every((name,i)=>cleric.buttons.some(b=>b.index===5+i&&b.item>0&&b.second===0&&
      b.param===0xff0000&&b.icon===name&&b.recorded===true)):itemVisit===undefined;
-   const complete=itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const chatComplete=!chatTrial||[first,first?.travel,visits?.[1]].every(v=>{
+    const c=v?.chatInput;
+    return c?.cancelled===true&&c.godotArt===false&&c.quickbarBlocked&&c.quickbarRestored&&c.sent===0&&
+     c.staleRejected&&c.unsupportedKey&&c.completion?.[0]>0&&c.completion[1]>0&&c.completion[2]>1&&c.focusEvents===2&&c.length===1&&c.textCommands>0&&c.skinCommands>0&&c.delivered>0&&c.lines>=c.delivered;
+   })&&first.chatInput.channelLabels===63&&first.chatInput.settingsCancelled&&first.chatInput.travelTyping&&first.travel.chatInput.travelReleased&&first.chatInput.view===first.travel.chatInput.view&&first.chatInput.view!==visits[1].chatInput.view&&
+    (!selfTellCheck||report.selfTell?.echoes>0&&visits[1].chatInput.tell?.sent===1&&visits[1].chatInput.tell?.lines>0&&visits[1].chatInput.tell.portraits>0);
+   const complete=chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -1108,6 +1118,9 @@ async function finish(reason){
    }else if(controlledSnapshotRequest&&message.kind==='object-updates')retryControlledSnapshotWake();
    // The clock bridge has already published D/A in record order. Give scene
    // owners the new disclosure before any dependent data from this packet.
+   if(selfTellCheck&&message.kind==='server-speech'&&message.channel===4&&message.text?.text==='cxcheck'&&
+      message.objectId===current.world.localObjectId&&report.selfTell?.connection===connection&&
+      report.selfTell?.generation===areaGeneration&&report.selfTell?.actorId===message.objectId)report.selfTell.echoes++;
    const creatureReentry=creatureReentryFrame(current.world,areaGeneration,connection,message,rawCombat);
    if(creatureReentry)send(creatureReentry);
    let nativeTextEvent=null;try{nativeTextEvent=nativeTextEvents.capture(current.world,message,areaGeneration,connection);}catch{report.nativeTextEventCaptureFailures=Math.min(65535,(report.nativeTextEventCaptureFailures??0)+1);}
@@ -1311,6 +1324,7 @@ async function finish(reason){
    lobby.emit();report.startupSurface=localCheck?'browser':'main-menu';send({kind:localCheck?'browser-open':'main-menu-open',nuiObserverVersion});return;
   }
   if(message.kind==='chat-tell-notification'){
+   if(alloyRenderer)throw Error('The Godot Tell notification path is unavailable in Alloy mode');
    const {connection,generation,areaId,requestId}=message;
    const current=()=>!ending&&ownsConnection(message)&&session===lobby.session&&
     session.phase==='playing'&&session.areaReadySent&&generation===session.areaGeneration&&areaId===session.world.areaId;
@@ -1726,7 +1740,7 @@ async function finish(reason){
    const input={...message,...scope,actorId:session.world.localObjectId};let result;
    if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-rest','native-pause-toggle','native-quick-save'].includes(message.kind))input.actorId=message.actorId;
    if(message.kind==='native-script-target'&&message.cancel===true)input.actorId=message.actorId;
-   if(message.kind==='native-panel'&&['journal','quick-chat-menu'].includes(message.panel))input.actorId=message.actorId;
+   if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus'].includes(message.panel))input.actorId=message.actorId;
    // Correlate transport receipts without substituting them for replicated action outcomes.
    const preparationReply=message.kind==='native-chat-party'?{generation:message.generation,areaId:message.areaId,actorId:input.actorId}:['native-prepare','native-cast','native-map','native-party','native-players','native-player-attitude','native-cancel-action'].includes(message.kind)&&Number.isSafeInteger(message.requestId)?{requestId:message.requestId,generation:message.generation,areaId:message.areaId,actorId:input.actorId}:{};
    let partyTrace,levelSourceObservation,levelReply={};
@@ -1782,6 +1796,17 @@ async function finish(reason){
   }
   else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId});
   else if(message.kind==='chat'){
+   if(chatTrial){
+    const {playerId,playerAccount,actorId}=message,world=session.world;
+    if(!selfTellCheck||report.selfTell||report.endpoint!=='127.0.0.1:5135'||message.channel!==4||message.text!=='cxcheck'||
+       message.recipient!==undefined||message.craftingRequestId!==undefined||!Number.isInteger(playerId)||playerId<0||playerId>=0xfffffffe||
+       !playerAccount||world.players.size!==1||world.players.get(playerId)?.name!==playerAccount||
+       actorId!==world.localObjectId||world.controls.get(playerId)!==actorId||
+       [...world.controls].some(([id,object])=>object===actorId&&id!==playerId)){
+     void finish('Refused non-self or duplicate chat trial request');return;
+    }
+    report.selfTell={connection:lobby.connection,generation:message.generation,actorId,echoes:0};
+   }
    if(scriptFloatingCheck&&message.text==='-native-script-floating'){try{scriptFloatingHarness.arm(session,lobby.connection);}catch{void finish('ScriptFloating admitted source retired before stimulus');return;}}
    if(ordinarySpeechCheck)scriptFloatingHarness.command(message,session,lobby.connection);
    if(actionNpcCombatCheck&&['-native-npc-start','-native-npc-stop'].includes(message.text)){report.npcCombatStimuli??=[];if(report.npcCombatStimuli.length<8)report.npcCombatStimuli.push({at:Date.now(),text:message.text});}
@@ -1960,6 +1985,12 @@ async function finish(reason){
   NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:portableData?'':process.env.NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY??'',
  };
  const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
+ if(alloyRenderer){
+  // CX owns both files. Each isolated trial gets a separate empty profile.
+  nativeEnvironment.NWNANALOG_ALLOY_PROFILE=alloyLiveTrial
+   ?path.join(root,'.cache','alloy-host','trial-profiles',run)
+   :path.join(startup.settingsDirectory,'alloy');
+ }
  // Managed profiles never inherit the private rendering oracles from their parent shell.
  for(const key of Object.keys(nativeEnvironment))if(/^NWN_STOCK_VK_(?:MSAA_4X|SHADOW_PAIR)_ORACLE$/i.test(key))delete nativeEnvironment[key];
  stockTracy.configureEnvironment(nativeEnvironment,tracyLaunch);
