@@ -59,8 +59,6 @@ internal static class TilePixelCheck
         if (AlloyRenderer.FrameSeq != first + 8 + lodFrames || vk.Presents != 0 || vk.HostFrameHeld || vk.Faults != 0)
             throw new InvalidOperationException("Unexpected frame or presentation state after tile checks.");
 
-        area.CheckPartyPanelInputs(vk, log);
-
         void CheckFrame(string stage, int channel)
         {
             var pixels = ReadFrame(area, vk, new(10, 5, 18), Quaternion.Identity, 40);
@@ -126,13 +124,14 @@ internal static class TilePixelCheck
             var image = AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, false, delta, false);
             if (!vk.WaitSubmitted() || vk.ScreenFormat != Format.Bgra8)
                 throw new InvalidOperationException("Missing BGRA8 world output.");
-            var pixels = new byte[Width * Height * 4];
+            int width = PresentTarget.Width, height = PresentTarget.Height;
+            var pixels = new byte[checked(width * height * 4)];
             var buffer = vk.CreateBuffer(new BufferDesc(pixels.Length, BufferUse.CopyDst, MemoryKind.Readback, "tile readback"));
             if (buffer.IsNull) throw new InvalidOperationException("Could not allocate tile readback.");
             try
             {
                 using var commands = new CommandList("read CX tile output");
-                commands.CopyImageToBuffer(new CopyToBufferCmd(image, new ImageRegion(0, 0, 0, 0), Width, Height, buffer, 0));
+                commands.CopyImageToBuffer(new CopyToBufferCmd(image, new ImageRegion(0, 0, 0, 0), width, height, buffer, 0));
                 if (!vk.Submit(commands) || !vk.WaitSubmitted() || !vk.ReadMapped(buffer, 0, pixels))
                     throw new InvalidOperationException("Tile readback failed.");
                 FrameRegistry.Global.Run(FramePhase.PostPresent);

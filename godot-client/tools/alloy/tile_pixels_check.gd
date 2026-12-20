@@ -6,6 +6,7 @@ const AreaStream := preload("res://systems/native_render/area_stream.gd")
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const GENERATION := 41
+const PartyLayout := preload("res://systems/native_data/party_bar_layout.gd")
 const TILESET := "[GENERAL]\nTransition=1\n[TILES]\nCount=1\n[TILE0]\nModel=auditquad\n"
 # Deliberately reverse the labels. The wire byte selects a physical row.
 const TABLE := "2DA V2.0\r\n\r\n  TextureName\r\n1 AuditRed\r\n0 AuditGreen\r\n"
@@ -296,7 +297,29 @@ func _publish(stream: AreaStream) -> void:
 	if not _check(live.get("generation") == GENERATION and live.get("tiles") == 2,
 			"native area did not receive both placements"): return
 	if not await _admission(stream.assets.catalog): return
-	_pixels_verified = _disclosure() and _call(&"check_tile_pixels")
+	# The final tile check removes a tile, leaving the scene unready for new panels.
+	_pixels_verified = _disclosure() and _party_inputs() and _call(&"check_tile_pixels")
+
+# Use the desktop's own layout before any Godot Control or art is built.
+# These are input checks. The GUI pass has a separate drawing requirement.
+func _party_inputs() -> bool:
+	var sizes := [Vector2i(640,360), Vector2i(1280,800), Vector2i(640,360)]
+	for cycle in 2:
+		for index in sizes.size():
+			var size: Vector2i = sizes[index]
+			var rect := Rect2i(PartyLayout.panel_rect(Rect2(Vector2.ZERO, Vector2(size))))
+			if not _check(rect == Rect2i(size.x - 80, 0, 80, size.y), "incorrect party layout"): return false
+			if index == 1:
+				var stale: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION - 1,
+						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 2)
+				if not _check(stale.contains("stale party area"), "stale party resize " + stale): return false
+				var invalid: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
+						size.x, size.y, rect.position.x, rect.position.y, 0, rect.size.y, 0)
+				if not _check(invalid.contains("party viewport"), "invalid party viewport " + invalid): return false
+			var issue: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
+					size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, index)
+			if not _check(issue.is_empty(), "party panel %d/%d " % [cycle,index] + issue): return false
+	return true
 
 func _run(folder: String, install: String) -> void:
 	if not _write_inputs(folder): return
@@ -317,7 +340,7 @@ func _run(folder: String, install: String) -> void:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return
-	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"place_tile", &"check_admission", &"check_tile_pixels", &"stats", &"retire", &"shutdown"]:
+	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"place_tile", &"check_admission", &"check_tile_pixels", &"check_party_panel", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
 	if not _start_offscreen(0): return
 

@@ -36,6 +36,7 @@ struct Client {
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
  int (*check_tile_pixels)();
+ int (*check_party_panel)(int, int, int, int, int, int, int, int);
  int (*check_tile_motion)();
  int (*check_prop_animation)(const char*, double);
  int (*check_door_owner)(int, int64_t, const char*);
@@ -195,6 +196,7 @@ void bind_client() {
  bind("StartOffscreenCheck", api.start_offscreen_check);
  bind("PrimaryModel", api.primary_model);
  bind("CheckTilePixels", api.check_tile_pixels);
+ bind("CheckPartyPanel", api.check_party_panel);
  bind("CheckTileMotion", api.check_tile_motion);
  bind("CheckAdmission", api.check_admission);
  bind("CheckPropAnimation", api.check_prop_animation);
@@ -659,7 +661,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -675,6 +677,7 @@ Method methods[] = {
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
+ {Op::CheckPartyPanel, "check_party_panel", "iiiiiiii", {"generation", "screen_w", "screen_h", "x", "y", "width", "height", "step"}},
  {Op::CheckTileMotion, "check_tile_motion", "", {}},
  {Op::CheckPropAnimation, "check_prop_animation", "sf", {"stage", "delta"}},
  {Op::CheckDoorOwner, "check_door_owner", "ils", {"generation", "object_id", "stage"}},
@@ -889,6 +892,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::CheckTileMotion:
    rc = client.check_tile_motion();
+   break;
+  case Op::CheckPartyPanel:
+   rc = client.check_party_panel(integers[0], integers[1], integers[2], integers[3],
+                                 integers[4], integers[5], integers[6], integers[7]);
    break;
   case Op::CheckTilePixels:
    rc = client.check_tile_pixels();

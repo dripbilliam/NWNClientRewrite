@@ -262,7 +262,8 @@ func cohort_snapshot() -> Dictionary:
 func place() -> void:
 	if not layout_ready or closed: return
 	var inverse: Transform2D=panel.get_parent().get_global_transform_with_canvas().affine_inverse(); var viewport: Rect2=panel.get_viewport_rect(); var lo: Vector2=inverse*viewport.position; var hi: Vector2=inverse*viewport.end
-	panel.position=Vector2(hi.x-80,lo.y); panel.size=Vector2(80,hi.y-lo.y); stage.size=panel.size
+	var rect := Plan.panel_rect(Rect2(lo,hi-lo))
+	panel.position=rect.position; panel.size=rect.size; stage.size=panel.size
 	panel.scroll.position=definition.members; panel.scroll.size=Vector2(80,maxf(1,panel.size.y-definition.members.y-2))
 	var count: int=panel.rows.filter(func(row):return not bool(row.self)).size(); var height:=minf(panel.scroll.size.y,float(count)*definition.row_height)
 	if count==0:

@@ -6,6 +6,7 @@ const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
+const PartyLayout = preload("res://systems/native_data/party_bar_layout.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
 const ENDPOINTS := ["127.0.0.1:5123", "127.0.0.1:5135"]
 const CHARACTER := "installed:wizard.bic"
@@ -148,6 +149,32 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	if after.generation != visit.generation or visit.map.presents < 2 or after.faults != 0:
 		_fail("Alloy stopped presenting behind the area map")
 		return false
+	# Observe the authoritative party-view message and current CX window.
+	# A working map button alone does not prove a native GUI draw.
+	var ui = session.gameplay_ui
+	var desktop = ui.desktop
+	var party = desktop.party
+	if not ui.presentation_enabled or desktop.generation != visit.epoch or desktop.area_id != visit.area_id \
+			or desktop.actor_id != world.controlled_id or party.actor_id != world.controlled_id \
+			or party.view_id < 0 or party.rows.is_empty() or party.art_pending or not party.art_error.is_empty():
+		_fail("Player panel belongs to a stale or incomplete HUD")
+		return false
+	var player: Dictionary = party.rows[0]
+	var window: Window = session.root
+	if not player.self or not player.available or player.id != world.controlled_id \
+			or Vector2i(after.screenW, after.screenH) != window.size or not is_equal_approx(after.guiScale, window.content_scale_factor):
+		_fail("Player panel owner or CX window inputs disagree")
+		return false
+	var panel := PartyLayout.panel_rect(window.get_visible_rect())
+	# Compare the current owner to the input without feeding its controls to CX.
+	var actual: Rect2 = party.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, party.size)
+	if not desktop.party_frame.layout_ready or not party.is_visible_in_tree() or not actual.is_equal_approx(panel) \
+			or str(player.portraitKey).is_empty() or not player.health is Dictionary:
+		_fail("Incomplete DensePerf player panel or unexpected layout %s, expected %s" % [actual, panel])
+		return false
+	visit.partyInput = {"owner":player.id, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
+		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
+		"portrait":not str(player.portraitKey).is_empty(), "health":player.health is Dictionary}
 	return true
 
 # DensePerf has one light per slot. A fading light still binds its old map
