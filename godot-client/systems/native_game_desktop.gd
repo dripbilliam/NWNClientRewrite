@@ -184,7 +184,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 		for button in quickbar.pages[0].get_parent().get_children():
 			if not button is Button or not quickbar.pages.has(button): button.hide()
 	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout,ui.alloy_party); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty() and _self_sheet_valid():panel("level-up"))
-	sheet.rendered.connect(bind_sheet_art)
+	if not ui.alloy_party: sheet.rendered.connect(bind_sheet_art)
 	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont),self if ui.alloy_party else null)
 	if ui.alloy_party:
 		alloy_spells=preload("res://tools/alloy/cx_spellbook.gd").new()
@@ -778,7 +778,6 @@ func sheet_portrait() -> String:
 func bind_sheet_art() -> void:
 	if closed or sheet.state.is_empty(): return
 	if sheet.page==0:
-		if owner_ui.alloy_party: return
 		if sheet.image_nodes.has("portrait"):
 			var resource:=sheet_portrait()
 			if not sheet_context.is_empty() and resource.is_empty(): sheet.image_nodes.portrait.texture=null

@@ -8,11 +8,16 @@ const Scrollbar = preload("res://tools/alloy/cx_text_scroll.gd")
 const Rail = preload("res://systems/native_data/scrollbar_layout.gd")
 var _key: String
 var _page: int
+var _body_slot: int
 
 class ListBody extends Control:
 	var hit: Callable
+	var slot: int
+
 	func _has_point(local: Vector2) -> bool:
-		return hit.is_valid() and hit.call(get_global_transform_with_canvas() * local) == 9
+		if not hit.is_valid(): return false
+		var picked: int = hit.call(get_global_transform_with_canvas() * local)
+		return picked == slot or (slot == 16 and picked >= 32)
 
 class Arrow extends HudButton:
 	var model_name: String
@@ -32,10 +37,11 @@ var _pick: Callable
 var _bounds: Callable
 var _requested := -1
 
-func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable) -> void:
+func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable, rows := false) -> void:
 	_panel = skin.panel
 	_page = _panel.page
-	_key = "0:details" if _page == 0 else str(_page) + ":description"
+	_body_slot = 16 if rows else 9
+	_key = "0:details" if _page == 0 else str(_page) + (":entries" if rows else ":description")
 	_record = _panel.view_id
 	_generation = generation
 	_view = view
@@ -43,13 +49,15 @@ func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable)
 	_bounds = bounds
 	body = ListBody.new()
 	body.hit = picker
+	body.slot = _body_slot
+	body.clip_contents = rows
 	body.hide()
 	skin.stage.add_child(body)
 	body.gui_input.connect(_wheel.bind(body))
 	bar = ListBar.new()
 	skin.stage.add_child(bar)
 	bar.alloy_owner = view
-	bar.bind_document(_bar_hit, _arrow(13, "pb_scrl_up"), _arrow(14, "pb_scrl_down"), _scrolled)
+	bar.bind_document(_bar_hit, _arrow(_body_slot + 4, "pb_scrl_up"), _arrow(_body_slot + 5, "pb_scrl_down"), _scrolled)
 
 func _arrow(slot: int, model: String) -> Arrow:
 	var button := Arrow.new()
@@ -61,11 +69,11 @@ func _arrow(slot: int, model: String) -> Arrow:
 
 func _bar_hit(view: int, point: Vector2) -> String:
 	if view != _view or not _pick.is_valid(): return ""
-	match _pick.call(point):
-		11: return "scrollbar_simple"
-		12: return "scrollbar_simple:thumb"
-		13: return "pb_scrl_up"
-		14: return "pb_scrl_down"
+	match _pick.call(point) - _body_slot:
+		2: return "scrollbar_simple"
+		3: return "scrollbar_simple:thumb"
+		4: return "pb_scrl_up"
+		5: return "pb_scrl_down"
 	return ""
 
 func _wheel(event: InputEvent, source: Control) -> void:
@@ -76,11 +84,15 @@ func _scrolled(value: float) -> void:
 		_requested = roundi(value)
 
 func _publish_scroll(time: float, offset: float, up: String, down: String) -> String:
-	return ClassDB.class_call_static(BACKEND, &"sheet_detail_scroll", _generation, _view, _page, time, offset, up, down)
+	var method := &"sheet_row_scroll" if _body_slot == 16 else &"sheet_detail_scroll"
+	return ClassDB.class_call_static(BACKEND, method, _generation, _view, _page, time, offset, up, down)
+
+func _metrics(top: int) -> Variant:
+	return ClassDB.class_call_static(BACKEND, &"sheet_detail_metrics", _generation, _view, _page, top)
 
 func sync() -> String:
 	var top := _requested if _requested >= 0 else int(_panel.scrolls.get(_key, 0))
-	var metrics: Variant = ClassDB.class_call_static(BACKEND, &"sheet_detail_metrics", _generation, _view, _page, top)
+	var metrics: Variant = _metrics(top)
 	if not metrics is Array or metrics.size() != 4: return "Missing CX character detail metrics • " + str(metrics)
 	if metrics[3] == 0:
 		cancel_input()
@@ -88,22 +100,29 @@ func sync() -> String:
 		bar.hide()
 		bar.alloy_bounds_ready = false
 		return ""
-	if metrics[0] < 0 or (metrics[0] == 0 and _page == 0) or metrics[1] < 0 or metrics[2] <= 0 or metrics[3] < 0:
+	if metrics[0] < 0 or (metrics[0] == 0 and _page == 0) or metrics[1] < 0 or metrics[2] < 0 \
+			or (metrics[2] == 0 and (_body_slot != 16 or metrics[0] > 0)) or metrics[3] < 0:
 		return "Invalid CX character detail metrics"
-	var box: Variant = _bounds.call(9)
-	if not box is Rect2 or not box.has_area(): return "Invalid CX character text rectangle • " + str(box)
+	var box: Variant = _bounds.call(_body_slot)
+	if not box is Rect2 or not box.has_area(): return "Invalid CX character viewport • " + str(box)
 	body.position = box.position
 	body.size = box.size
 	body.show()
 	_panel.scrolls[_key] = roundi(metrics[1])
 	_requested = -1
-	var hooks: Variant = _bounds.call(10)
+	if metrics[2] == 0:
+		bar.lose_pointer_capture()
+		bar.hide()
+		bar.alloy_bounds_ready = false
+		return ""
+	var hooks: Variant = _bounds.call(_body_slot + 1)
 	if not hooks is Rect2 or hooks.size.y <= 0.0: return "Invalid CX character scroll hooks • " + str(hooks)
 	var size_time := Rail.size_time(Rail.size_pixels(hooks.size.y))
-	var span: Variant = ClassDB.class_call_static(BACKEND, &"sheet_detail_span", _generation, _view, _page, size_time)
+	var span_method := &"sheet_row_span" if _body_slot == 16 else &"sheet_detail_span"
+	var span: Variant = ClassDB.class_call_static(BACKEND, span_method, _generation, _view, _page, size_time)
 	if not span is float or not is_finite(span) or span <= 0.0: return "Missing CX character rail • " + str(span)
 	bar.set_document_range(metrics, metrics[3])
-	return bar.pose_document(span, _publish_scroll, _bounds, [11, 12, 13, 14, 15])
+	return bar.pose_document(span, _publish_scroll, _bounds, range(_body_slot + 2, _body_slot + 7))
 
 func cancel_input() -> void:
 	if is_instance_valid(bar): bar.lose_pointer_capture()

@@ -47,17 +47,18 @@ var icon_warm_targets: Array=[]
 var prewarmed_page_keys: Array=[]
 func configure(target,catalog,cache_path: String,text,painter,dialog_fonts=null,large_dialog_font: bool=false,alloy_desktop=null) -> void:
 	if alloy_desktop!=null: alloy_header=preload("res://tools/alloy/cx_character_header.gd").new(alloy_desktop)
-	panel=target; panel.native_skin=self; frame=painter; text_owner=text; icon_catalog=catalog; ui_assets=catalog.ui_asset_owner()
+	panel=target; panel.native_skin=self; frame=painter; text_owner=text
 	if alloy_header==null: detail_fonts=dialog_fonts if dialog_fonts!=null else frame.fonts
 	set_large_dialog_font(large_dialog_font)
-	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.visibility_changed.connect(func():if not panel.visible: stop_resize())
-	for name in Plan.LIST_RESOURCES if alloy_header!=null else Plan.RESOURCES:
+	if alloy_header!=null: return
+	icon_catalog=catalog; ui_assets=catalog.ui_asset_owner()
+	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
+	for name in Plan.RESOURCES:
 		var id: int=assets.request(name,2002,"actor-model" if name=="scrollbar_simple" else "mdl-original")
 		if id<0: failure=str(assets.failure); return
 		jobs[id]=name
 	if frame.fonts.has_method("request"): frame.fonts.request("fnt_galahad14")
-	if alloy_header!=null: return
 	for ability in ["str","dex","con","int","wis","cha"]:
 		var icon:=TextureRect.new(); add_child(icon); icon.hide(); icon_warm_targets.append(icon); frame.art.bind(icon,"gui_chrsht_"+ability)
 func set_large_dialog_font(large: bool) -> void:
@@ -81,18 +82,18 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty(): failure=name+": "+str(result.error); return
 	models[name]=result.value
 	if not jobs.is_empty() or not failure.is_empty(): return
-	definition=Plan.parse(models,alloy_header!=null)
+	definition=Plan.parse(models)
 	if not str(definition.error).is_empty(): failure=str(definition.error); return
-	if alloy_header==null: activate()
+	activate()
 func sheet_buttons() -> Array:
 	var result: Array=panel.entry_nodes.values()
-	if alloy_header==null: result.append_array([panel.close_button,panel.level_button,footer]+panel.tabs)
+	result.append_array([panel.close_button,panel.level_button,footer]+panel.tabs)
 	for bar in bars:
 		if is_instance_valid(bar): result.append_array([bar.up,bar.down])
 	return result
 func current_icon_bindings() -> Dictionary:
 	var bindings: Dictionary={}
-	if panel.state.is_empty() or (alloy_header!=null and panel.page==0): return bindings
+	if panel.state.is_empty() or alloy_header!=null: return bindings
 	if panel.page==0:
 		for row in panel.state.model.get("abilities",[]): bindings["ability:"+str(row.key)]="gui_chrsht_"+str(row.key).to_lower()
 	else:
@@ -102,10 +103,11 @@ func current_icon_bindings() -> Dictionary:
 	return bindings
 func current_icon_names() -> Array: return current_icon_bindings().values()
 func art_failure() -> String:
+	if alloy_header!=null: return ""
 	var font_failures: Variant=frame.fonts.get("failed")
 	if font_failures is Dictionary and font_failures.has("fnt_galahad14"):
 		return "Original character-sheet font could not be prepared: fnt_galahad14"
-	if alloy_header==null and panel.page==0:
+	if panel.page==0:
 		var dialog_failures: Variant=detail_fonts.get("failed")
 		if dialog_failures is Dictionary and dialog_failures.has(detail_font):
 			return "Original character-sheet font could not be prepared: "+detail_font
@@ -130,9 +132,9 @@ func art_failure() -> String:
 	return ""
 func display_ready() -> bool:
 	if closed or not failure.is_empty() or not layout_ready or panel.state.is_empty(): return false
-	if alloy_header!=null and not alloy_header.current_record(panel.view_id): return false
+	if alloy_header!=null: return alloy_header.current_record(panel.view_id)
 	if frame.fonts.has_method("request") and not frame.fonts.fonts.has("fnt_galahad14"): return false
-	if alloy_header==null and panel.page==0 and not detail_fonts.fonts.has(detail_font): return false
+	if panel.page==0 and not detail_fonts.fonts.has(detail_font): return false
 	for key in prewarmed_page_keys:
 		if not frame.art.textures.has(key): return false
 	for data in image_requests.values():
@@ -204,10 +206,10 @@ func activate() -> void:
 	if alloy_header==null:
 		var level_entry:=Plan.entry(definition.models,"ctl_chrsht_lvlup",definition.page_origin+definition.models.pnl_chrsht_char.hooks.levelupbutton)
 		frame.button(panel.level_button,level_entry,stage,models,false); frame.button_caption(panel.level_button,text_owner.raw({"strRef":0x209a}))
-	page_root=control(stage,Rect2(definition.page_origin,definition.page_size)); page_root.clip_contents=true
-	# Header/tab artwork remains above the page, which starts below their hooks.
-	stage.move_child(page_root, 0 if alloy_header!=null else 1)
-	if alloy_header==null: panel.notice.hide()
+		page_root=control(stage,Rect2(definition.page_origin,definition.page_size)); page_root.clip_contents=true
+		# Header/tab artwork remains above the page, which starts below their hooks.
+		stage.move_child(page_root, 1)
+		panel.notice.hide()
 	panel.custom_minimum_size.y=definition.page_origin.y+definition.footer.rect.size.y
 	if not panel.settings_path.is_empty():
 		var config:=ConfigFile.new()
@@ -251,7 +253,7 @@ func render() -> void:
 		panel.notice.hide()
 		for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
 	if alloy_header!=null:
-		if panel.page!=0: entries()
+		if panel.page!=0: alloy_header.publish_rows(self)
 		return
 	var background: String="pnl_chrsht_char" if panel.page==0 else "pnl_chrsht_skils"
 	var page_bounds := Rect2(0,0,definition.size.x,background_height)
@@ -309,14 +311,10 @@ func details_list(model: Dictionary,origin: Vector2) -> void:
 		spans.append_array(row.get("parts",[{"text":panel.value(row.get("value"))}]))
 	Text.set_text(text,{"spans":spans})
 func entries() -> void:
-	var list_origin: Vector2
-	if alloy_header!=null:
-		list_origin=alloy_header.entry_list_origin
-	else:
-		var layout: Dictionary=definition.models.pnl_chrsht_skils
-		list_origin=layout.hooks.list
-		var description:=scroll("description","ctl_chrsht_desc",page_root,layout.hooks.description,"fnt_galahad14")
-		panel.description=Text.label({},description.size.x); description.add_child(panel.description); panel.description.custom_minimum_size.x=description.size.x; panel.description.size_flags_horizontal=Control.SIZE_EXPAND_FILL; frame.font_style(panel.description,Plan.CAPTION)
+	var layout: Dictionary=definition.models.pnl_chrsht_skils
+	var list_origin: Vector2=layout.hooks.list
+	var description:=scroll("description","ctl_chrsht_desc",page_root,layout.hooks.description,"fnt_galahad14")
+	panel.description=Text.label({},description.size.x); description.add_child(panel.description); panel.description.custom_minimum_size.x=description.size.x; panel.description.size_flags_horizontal=Control.SIZE_EXPAND_FILL; frame.font_style(panel.description,Plan.CAPTION)
 	# List item positions are supplied by the original list and linked icon model.
 	var list_model: Dictionary=definition.models.ctl_chr_btnlstbx
 	var viewport_rect:=Plan.box(list_model,"top","bottom")
@@ -383,8 +381,9 @@ func set_height(value: float) -> void:
 	var minimum: float=definition.page_origin.y+definition.footer.rect.size.y
 	var unit_scale:=maxf(0.001,panel.get_global_transform_with_canvas().get_scale().y)
 	var maximum:=maxf(minimum,(panel.get_viewport_rect().size.y-panel.global_position.y)/unit_scale)
-	window_height=clampf(roundf(value),minimum,maximum); panel.size=Vector2(definition.size.x,window_height); stage.size=panel.size; page_root.size=Vector2(definition.size.x,maxf(0,window_height-definition.page_origin.y))
+	window_height=clampf(roundf(value),minimum,maximum); panel.size=Vector2(definition.size.x,window_height); stage.size=panel.size
 	if alloy_header==null:
+		page_root.size=Vector2(definition.size.x,maxf(0,window_height-definition.page_origin.y))
 		backdrop.size = panel.size
 		var data: Dictionary=frame.button_geometry[footer.get_instance_id()]; data.offset=definition.footer.offset+Vector2(0,window_height-definition.size.y); data.rect=definition.footer.rect; data.rect.position.y+=window_height-definition.size.y; frame.update_button(footer.get_instance_id())
 	for key in resizable_scrolls:

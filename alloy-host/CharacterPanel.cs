@@ -156,7 +156,7 @@ internal sealed partial class LiveArea
         Vector4 rect;
         if (index == 6) return new(0, 0, _sheetWidth, _sheetDefaultHeight);
         if (index is >= 9 and <= 15) return DetailBounds(index);
-        if (index == 16) return SheetEntryBounds();
+        if (index >= 16) return SheetRowBounds(index);
         if (index == 7)
         {
             Vector3 origin = PanelHook(_sheetPanel, "pages") / TextObjects.UnitPerPixel;
@@ -223,6 +223,7 @@ internal sealed partial class LiveArea
             DbCamera.SetPosition(_sheetCamera, new Vector3(0, -height * TextObjects.UnitPerPixel, 10));
             DbAnim.ComposeFor(SceneDb.CamObj[_sheetCamera.Index]);
             PlaceSheetDetails(x, y, height);
+            if (page != 0) PlaceSheetRows(x, y, height);
             _sheetPresents = 0;
             _sheetIssued = null;
         }
@@ -244,6 +245,8 @@ internal sealed partial class LiveArea
         if (!hit.IsNull && hit == _sheetControls[4]) return 4;
         int detail = PickSheetDetails(x, y, hit, part);
         if (detail >= 0) return detail;
+        int row = PickSheetRow(x, y, hit, part);
+        if (row >= 0) return row;
         if (hit.IsNull) return -1;
         if (hit == _sheetLevel || hit == _sheetLevelCaption) return 8;
         if (hit == _sheetTitle || (hit == _sheetPanel && part == DbAnim.PartByName(_sheetPanel, "plane37"))) return 5;
@@ -268,11 +271,13 @@ internal sealed partial class LiveArea
         // An unselected skill or feat has a valid empty document for picking.
         // Its panel and scrollbar submit normally, with no text layer to draw.
         if (_detailHeight > 0 && EditSelect.Total(DetailDocument) > 0) RequestGuiView(_detailScene, _detailCamera);
+        if (_sheetPage != 0) RequestRowView();
     }
 
     private void ReleaseSheetPage()
     {
         _sheetPlaced = false;
+        ReleaseSheetRows();
         ReleaseSheetDetails();
         ReleaseStatistics();
         if (SceneDb.Objects.Valid(_sheetEntries)) DestroyModelObject(_sheetEntries);

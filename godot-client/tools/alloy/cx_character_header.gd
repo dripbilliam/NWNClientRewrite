@@ -21,12 +21,16 @@ var title: HudButton
 const Details = preload("res://tools/alloy/cx_character_details.gd")
 var details: Details
 var description: Details
-var entry_list_origin: Vector2
+const Rows = preload("res://tools/alloy/cx_character_rows.gd")
+var rows: Rows
 
 func dialog_font_changed() -> void:
 	if details != null: _record = -1
 
 func _release_details() -> void:
+	if rows != null:
+		rows.close()
+		rows = null
 	if details != null:
 		details.close()
 		details = null
@@ -62,6 +66,7 @@ func cancel_input() -> void:
 	_pressed = -1
 	if details != null: details.cancel_input()
 	if description != null: description.cancel_input()
+	if rows != null: rows.cancel_input()
 	if not is_instance_valid(desktop): return
 	if is_instance_valid(desktop.sheet): desktop.sheet.dragging = false
 	if is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.resizing = false
@@ -150,6 +155,11 @@ func _statistics(skin) -> String:
 		panel.level_button.show()
 	return ""
 
+func publish_rows(skin) -> void:
+	rows = Rows.new(skin, _generation, view, pick, _bounds)
+	var error := rows.open(desktop.owner_ui.inventory.item_tooltips)
+	if not error.is_empty(): _failure = error
+
 func publish_description(row: Dictionary, reset: bool) -> void:
 	if not _failure.is_empty(): return
 	var panel = desktop.sheet
@@ -172,7 +182,6 @@ func sync(generation: int, pixel: Callable) -> String:
 	var subject: Variant = desktop.current_sheet_target()
 	if subject == null or panel.view_id < 0 or panel.state.is_empty(): return release(generation)
 	if not skin.failure.is_empty(): return skin.failure
-	if not skin.jobs.is_empty(): return ""
 	if view < 0 or _record != panel.view_id or _subject != subject:
 		_release_details()
 		_publication += 1
@@ -193,9 +202,6 @@ func sync(generation: int, pixel: Callable) -> String:
 		else:
 			result = ClassDB.class_call_static(BACKEND, &"sheet_entries", generation, view, panel.page)
 			if not result.is_empty(): return result
-			var list: Variant = _bounds(16)
-			if not list is Rect2: return str(list)
-			entry_list_origin = list.position
 		if not skin.layout_ready:
 			result = _layout(skin)
 			if not result.is_empty(): return result
@@ -222,7 +228,10 @@ func sync(generation: int, pixel: Callable) -> String:
 		if details == null: details = Details.new(skin, generation, view, pick, _bounds)
 		return details.sync()
 	if description == null: description = Details.new(skin, generation, view, pick, _bounds)
-	return description.sync()
+	error = description.sync()
+	if not error.is_empty(): return error
+	if rows == null: return "Missing CX character rows"
+	return rows.sync()
 
 func release(generation: int) -> String:
 	if view < 0: return ""

@@ -236,7 +236,6 @@ func select_entry(id: int, inspect := false) -> void:
 		if alloy_inputs != null:
 			if not native_skin.alloy_header.current_record(view_id): return
 			selected[str(page)] = int(row.id)
-			native_skin.select_entry(id)
 			# A physical selection gets fresh TLK text in inspect_sheet_entry.
 			# A restored selection already carries the current server data.
 			if not inspect: native_skin.alloy_header.publish_description(row, false)

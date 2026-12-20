@@ -37,7 +37,8 @@ internal sealed partial class LiveArea
     {
         page = _sheetEntries.Value, parent = SceneDb.ObjAttachTo[_sheetEntries.Index].Value,
         model = SceneDb.ObjModel[_sheetEntries.Index]?.Name, kind = _sheetEntryKind,
-        entry = _sheetEntryId, definition = _sheetDefinition, description = SheetDetailStats()
+        entry = _sheetEntryId, definition = _sheetDefinition, description = SheetDetailStats(),
+        roster = SheetRosterStats(), rows = _sheetRows.Select(SheetRowStats).ToArray()
     };
 
     internal void AddSheetEntries(int page)
@@ -48,6 +49,8 @@ internal sealed partial class LiveArea
         {
             _sheetEntries = PartyControl("pnl_chrsht_skils", _sheetScene, _sheetPanel, "pages");
             _sheetEntryKind = page;
+            _rowList = PartyControl("ctl_chr_btnlstbx", _sheetScene, _sheetEntries, "list");
+            (_rowScene, _rowCamera) = MapScene("ctl_chr_btnlstbx");
             AddSheetDocument(_sheetEntries, "description", "ctl_chrsht_desc", "fnt_galahad14", ReadOnlySpan<byte>.Empty);
             // Unlike the growing statistics list, the description stops at the
             // authored bottom corner just above the separate list of entries.
@@ -72,20 +75,9 @@ internal sealed partial class LiveArea
     internal void SetSheetDescription(int page, int entry, int definition, ReadOnlySpan<byte> payload)
     {
         RequireSheetEntries(page);
-        if (entry < 0 || definition < 0 || payload.Contains((byte)0))
+        if ((uint)entry >= _sheetRows.Count || definition != _sheetRows[entry].Definition || payload.Contains((byte)0))
             throw new InvalidDataException("Invalid character sheet selection or description.");
         SetSheetDocument(payload);
         (_sheetEntryId, _sheetDefinition) = (entry, definition);
-    }
-
-    // The lower list belongs to the page, whereas the text and rail bounds
-    // exposed for pointer input are relative to the entire panel.
-    private Vector4 SheetEntryBounds()
-    {
-        RequireSheetEntries(_sheetEntryKind);
-        Vector3 page = PanelHook(_sheetPanel, "pages") / TextObjects.UnitPerPixel;
-        Vector3 list = PanelHook(_sheetEntries, "list") / TextObjects.UnitPerPixel;
-        return new(list.X - page.X, page.Y - list.Y, _sheetWidth - list.X,
-            Math.Max(0, _sheetHeight + list.Y - DetailFooterInset));
     }
 }

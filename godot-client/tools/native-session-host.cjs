@@ -794,6 +794,54 @@ async function finish(reason){
      Array.isArray(selectWire)&&selectWire.length===2&&Array.isArray(selectSends)&&selectSends.length===2&&
      Array.isArray(sheet.entries)&&sheet.entries.length===2&&sheet.entries.every(selection)&&
      sheet.entries.some(row=>row.scroll.length===2));
+    const rowSet=(tab,view)=>{
+     const {roster:list,rows}=view,{inputs,visible}=tab.rowInput;
+     if(!list||list.model!=='ctl_chr_btnlstbx'||list.parent!==view.page||!fresh(list.list)||
+        ![list.scene,list.camera].every(id=>Number.isSafeInteger(id)&&id!==0)||
+        ![list.step,list.viewport,list.total].every(Number.isFinite)||Math.abs(list.step-36)>0.1||
+        list.top!==0||list.viewport<=0||list.total<=0||!Array.isArray(rows)||rows.length!==inputs.length)return false;
+     const bar=list.scrollbar;
+     if(bar===null?list.total-list.viewport>=1:(!bar||bar.parent!==list.list||!fresh(bar.bar)||!fresh(bar.up)||
+        !fresh(bar.down)||!resident(bar.thumbPart)||!['up','down'].includes(bar.upClip)||!['up','down'].includes(bar.downClip)))return false;
+     return rows.every((row,i)=>{
+      const input=inputs[i],shown=visible.includes(i),skill=tab.kind===1;
+      if(!input||!row||row.entry!==i||!resident(input.definition)||row.definition!==input.definition||
+         (i===tab.entry&&row.definition!==tab.definition)||!fresh(row.button)||row.parent!==(i?rows[i-1].button:list.list)||
+         row.model!==(skill?'ctl_chr_btn_skil':'ctl_chr_btn_feat')||row.clip!==(i===tab.entry?'checkedup':'uncheckedup')||
+         typeof input.name!=='string'||!input.name||row.name!==input.name||!fresh(row.nameText)||
+         !resident(row.nameVertices)||(shown&&!row.nameVertices)||typeof input.icon!=='string'||
+         input.canDrag!==(!skill||input.value>0))return false;
+      if(skill){
+       if(!Number.isSafeInteger(input.value)||row.value!==String(input.value)||!fresh(row.valueText)||
+          !resident(row.valueVertices)||(shown&&!row.valueVertices))return false;
+      }else if(input.value!==null||row.value!==''||row.valueText!==0||row.valueVertices!==0)return false;
+      if(input.icon===''||input.icon==='****')return row.image===0&&row.icon===''&&row.recipe===-1;
+      return fresh(row.image)&&row.imageModel==='gui_icon_1x1s'&&typeof row.icon==='string'&&
+       row.icon.toLowerCase()===input.icon.toLowerCase()&&(resident(row.recipe)||(!shown&&row.recipe===-1));
+     });
+    };
+    const rowInput=tab=>{
+     const state=tab.rowInput;
+     if(!state||!Array.isArray(state.inputs)||!state.inputs.length||!Array.isArray(state.visible)||
+        !state.visible.includes(tab.entry)||!state.visible.every(i=>resident(i)&&i<state.inputs.length)||
+        new Set(state.visible).size!==state.visible.length||state.pick!==32+tab.entry||typeof state.overChat!=='boolean'||
+        state.refreshRejected!==true||state.switchRejected!==true||state.closeRejected!==true||
+        !rowSet(tab,tab)||!rowSet(tab,tab.restored)||tab.roster.scene===tab.restored.roster.scene||
+        tab.roster.camera===tab.restored.roster.camera||!state.visible.some(i=>tab.rows[i].image!==0))return false;
+     const drag=state.drag?.data,binding=state.drag?.binding;
+     if(state.inputs.some(row=>row.canDrag)){
+      if(drag?.kind!=='record-entry'||!resident(drag.viewId)||!resident(drag.entryId)||!state.inputs[drag.entryId]?.canDrag||
+         binding?.type!==tab.kind+2||binding.intParam!==state.inputs[drag.entryId].definition)return false;
+     }else if(drag||binding)return false;
+     const moves=state.wheel,list=tab.roster,amount=Math.min(list.total-list.viewport,list.step*3);
+     if(!Array.isArray(moves))return false;
+     if(amount<1)return moves.length===0;
+     return moves.length===2&&moves.every((m,i)=>m&&m.view===tab.view&&resident(m.slot-32)&&m.slot-32<tab.rows.length&&
+      typeof m.overChat==='boolean'&&[m.thumb,m.first,m.top].every(Number.isFinite)&&Math.abs(m.top-(i?0:amount))<=0.6)&&
+      moves[0].thumb>moves[1].thumb&&Math.abs(moves[1].first-moves[0].first-moves[0].top)<=0.6;
+    };
+    report.sheetRowsVerified=!!(report.sheetEntriesVerified&&sheet.entries.every(rowInput)&&
+     sheet.entries.some(row=>row.rowInput.wheel.length===2)&&sheet.entries.some(row=>row.rowInput.drag?.data));
     const verified=Number.isSafeInteger(owner)&&sheet?.owner===owner&&sheet.subject===owner&&
      [sheet.scene,sheet.camera].every(id=>Number.isSafeInteger(id)&&id!==0)&&typeof sheet.caption==='string'&&sheet.caption.length>0&&
      exact(sheet.models,['pnl_chrsht','ctl_btn_x','ctl_chr_btn_tab1','ctl_chr_btn_tab2','ctl_chr_btn_tab3','ctl_chrsht_resiz'])&&
@@ -802,8 +850,9 @@ async function finish(reason){
      Array.isArray(sheet.presents)&&sheet.presents.length===4&&sheet.presents.every(n=>Number.isSafeInteger(n)&&n>0)&&
      Number.isFinite(sheet.height)&&sheet.height>20&&sheet.resizedHeight===sheet.height-20&&sheet.restoredHeight===sheet.height&&
      sheet.closed===true&&sheet.stale===true&&sheet.detached===true&&last?.characterSheet===null;
-    if(!verified||!report.sheetWireVerified||!report.sheetStatisticsVerified||!report.sheetDetailsVerified||!report.sheetEntriesVerified)
-     report.failure??='Incomplete character sheet, descriptions, scrolling, page requests or release';
+    if(!verified||!report.sheetWireVerified||!report.sheetStatisticsVerified||!report.sheetDetailsVerified||
+       !report.sheetEntriesVerified||!report.sheetRowsVerified)
+     report.failure??='Incomplete character sheet, rows, descriptions, scrolling, page requests or release';
    }
    const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&

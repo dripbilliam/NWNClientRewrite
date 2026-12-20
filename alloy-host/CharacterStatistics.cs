@@ -168,12 +168,13 @@ internal sealed partial class LiveArea
 
     private void CheckStatisticsImages(bool requireRecipe)
     {
-        if (!_sheetPlaced || _sheetPage != 0) return;
+        if (!_sheetPlaced) return;
+        if (_sheetPage != 0) { CheckRowImages(requireRecipe); return; }
         if (!SceneDb.Objects.Valid(_sheetCharacter) || SceneDb.ObjScene[_sheetCharacter.Index] != _sheetScene ||
             SceneDb.ObjAttachTo[_sheetCharacter.Index] != _sheetPanel)
             throw new InvalidOperationException("Detached CX character statistics page.");
         // Plane85 is the sole portrait. The shield and frame have their own materials.
-        Check(_sheetCharacter, "plane85", _sheetPortrait);
+        CheckSheetImage(_sheetCharacter, "plane85", _sheetPortrait, requireRecipe);
         for (int i = 0; i < _sheetIcons.Length; ++i)
         {
             DbId id = _sheetIcons[i];
@@ -181,20 +182,20 @@ internal sealed partial class LiveArea
                 SceneDb.ObjAttachTo[id.Index] != _sheetCharacter ||
                 SceneDb.ObjAttachPart[id.Index] != SheetPart(_sheetCharacter, SheetAbilities[i] + "icon"))
                 throw new InvalidOperationException($"Detached CX character icon {SheetAbilities[i]}.");
-            Check(id, "icon", "gui_chrsht_" + SheetAbilities[i]);
+            CheckSheetImage(id, "icon", "gui_chrsht_" + SheetAbilities[i], requireRecipe);
         }
+    }
 
-        void Check(DbId id, string name, string resource)
-        {
-            int p = SheetPart(id, name);
-            if (!SheetImage(p).Equals(resource, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Wrong character image at {name}, expected {resource}.");
-            if (resource.Length == 0) return;
-            var tex = SceneDb.PartTex(p, 0);
-            TexRegistry.ExpectKind(tex, TexKind.Plain);
-            if (!TexRegistry.Resident(tex) || requireRecipe && SceneDb.PartRecipe[p] < 0)
-                throw new InvalidDataException($"Missing CX texture or recipe for {resource}.");
-        }
+    private static void CheckSheetImage(DbId id, string name, string resource, bool requireRecipe)
+    {
+        int p = SheetPart(id, name);
+        if (!SheetImage(p).Equals(resource, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Wrong character image at {name}, expected {resource}.");
+        if (resource.Length == 0) return;
+        var tex = SceneDb.PartTex(p, 0);
+        TexRegistry.ExpectKind(tex, TexKind.Plain);
+        if (!TexRegistry.Resident(tex) || requireRecipe && SceneDb.PartRecipe[p] < 0)
+            throw new InvalidDataException($"Missing CX texture or recipe for {resource}.");
     }
 
     private void ReleaseStatistics()

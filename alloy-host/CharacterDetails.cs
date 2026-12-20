@@ -60,7 +60,7 @@ internal sealed partial class LiveArea
 {
     private const int DetailLinePixels = 20, DetailFooterInset = 11, DetailScrollInset = 14;
     private DbId _detailScene, _detailCamera, _detailList, _detailText;
-    private DbId _detailBar, _detailUp, _detailDown;
+    private readonly SheetRail _detailRail = new();
     private int _detailHeight;
 
     private TextDoc DetailDocument => TextObjects.Of(_detailText) ??
@@ -146,7 +146,7 @@ internal sealed partial class LiveArea
         if (h <= (int)MathF.Round((top.Y - rail.Y) / unit) + inset)
         {
             _detailHeight = 0;
-            ReleaseDetailScroll();
+            _detailRail.Release();
             return;
         }
         if (h != _detailHeight)
@@ -192,74 +192,28 @@ internal sealed partial class LiveArea
     internal Vector4 DetailBounds(int index)
     {
         RequireDetails(_sheetPage, true);
+        if (index != 9) return _detailRail.Bounds(_detailList, index - 10);
         HitFeed.Sync();
-        (Vector3 lo, Vector3 hi) = index switch
-        {
-            9 => Bounds(_detailText),
-            10 => (PanelHook(_detailList, "scrollmax"), PanelHook(_detailList, "scrollmin")),
-            11 when !_detailUp.IsNull && !_detailDown.IsNull =>
-                (Vector3.Min(SceneDb.HitObjBMin[_detailUp.Index], SceneDb.HitObjBMin[_detailDown.Index]),
-                 Vector3.Max(SceneDb.HitObjBMax[_detailUp.Index], SceneDb.HitObjBMax[_detailDown.Index])),
-            12 when !_detailBar.IsNull => ThumbBounds(_detailBar),
-            13 when !_detailUp.IsNull => Bounds(_detailUp),
-            14 when !_detailDown.IsNull => Bounds(_detailDown),
-            15 when !_detailBar.IsNull => (PanelHook(_detailBar, "max"), PanelHook(_detailBar, "min")),
-            _ => throw new InvalidDataException($"Missing CX character details control {index}.")
-        };
-        var rect = new Vector4(lo.X, -hi.Y, hi.X - lo.X, hi.Y - lo.Y) / TextObjects.UnitPerPixel;
-        if (!float.IsFinite(rect.LengthSquared()) || rect.W <= 0 || rect.Z <= 0 && index is not (10 or 15))
-            throw new InvalidDataException($"Empty CX character details bounds {index}: {rect}.");
-        return rect;
-
-        static (Vector3, Vector3) Bounds(DbId id) => (SceneDb.HitObjBMin[id.Index], SceneDb.HitObjBMax[id.Index]);
+        return SheetBox(SceneDb.HitObjBMin[_detailText.Index], SceneDb.HitObjBMax[_detailText.Index]);
     }
 
     internal float BeginDetailScroll(int page, float time)
     {
         RequireDetails(page, true);
-        if (!float.IsFinite(time) || time < 0) throw new InvalidDataException("Invalid character details rail size.");
-        try
-        {
-            bool admitting = _detailUp.IsNull || _detailDown.IsNull;
-            if (_detailBar.IsNull) _detailBar = PartyControl("scrollbar_simple", _sheetScene, _detailList, "scrollmin");
-            SetScrollClip(_detailBar, "size", time);
-            if (_detailUp.IsNull) _detailUp = PartyControl("pb_scrl_up", _sheetScene, _detailBar, "up");
-            if (_detailDown.IsNull) _detailDown = PartyControl("pb_scrl_down", _sheetScene, _detailBar, "down");
-            DbAnim.ComposeFor(_detailUp);
-            DbAnim.ComposeFor(_detailDown);
-            if (admitting) HitFeed.Fold();
-            return DetailBounds(15).W;
-        }
-        catch { ReleaseDetailScroll(); throw; }
+        return _detailRail.Begin(_sheetScene, _detailList, time);
     }
 
     internal void SetDetailScroll(int page, float time, float offset, string up, string down)
     {
         RequireDetails(page, true);
-        if (!SceneDb.Objects.Valid(_detailBar) || !SceneDb.Objects.Valid(_detailUp) ||
-            !SceneDb.Objects.Valid(_detailDown) || !float.IsFinite(offset) || offset < 0 || offset > DetailBounds(15).W ||
-            up is not ("up" or "down") || down is not ("up" or "down"))
-            throw new InvalidDataException("Invalid character details scrollbar input.");
-        SetScrollClip(_detailBar, "thumbsize", time);
-        SetScrollClip(_detailUp, up);
-        SetScrollClip(_detailDown, down);
-        SetScrollOffset(_detailBar, offset);
+        _detailRail.Set(time, offset, up, down);
     }
 
     private int PickSheetDetails(int x, int y, DbId hit, int part)
     {
         if (_detailHeight == 0) return -1;
-        if (!hit.IsNull)
-        {
-            if (hit == _detailUp) return 13;
-            if (hit == _detailDown) return 14;
-            if (hit == _detailBar)
-            {
-                if ((uint)part >= SceneDb.MaxParts || SceneDb.PartObj[part] != hit)
-                    throw new InvalidOperationException("Missing CX character details scrollbar hit part.");
-                return SceneDb.PartParent[part] == ScrollPart(_detailBar, "thumb") ? 12 : 11;
-            }
-        }
+        int rail = _detailRail.Pick(hit, part);
+        if (rail >= 0) return 11 + rail;
         return CastPanel(_detailScene, _detailCamera, x, y, out _) == _detailText ? 9 : -1;
     }
 
@@ -277,26 +231,13 @@ internal sealed partial class LiveArea
             font = doc.Font?.Name, inputBytes = bytes.Length, payload = Convert.ToBase64String(bytes),
             lines = doc.LineCount, visibleLines = doc.VisibleLines, vertices = doc.QuadVerts,
             total = metrics.X, top = metrics.Y, step = metrics.Z, viewport = metrics.W,
-            scrollbar = _detailBar.IsNull ? null : new
-            {
-                bar = _detailBar.Value, parent = SceneDb.ObjAttachTo[_detailBar.Index].Value,
-                thumbPart = ScrollPart(_detailBar, "thumb"), up = _detailUp.Value, down = _detailDown.Value,
-                upClip = DbAnim.CurrentAnimation(_detailUp), downClip = DbAnim.CurrentAnimation(_detailDown)
-            }
+            scrollbar = _detailRail.Stats
         };
-    }
-
-    private void ReleaseDetailScroll()
-    {
-        if (SceneDb.Objects.Valid(_detailDown)) DestroyModelObject(_detailDown);
-        if (SceneDb.Objects.Valid(_detailUp)) DestroyModelObject(_detailUp);
-        if (SceneDb.Objects.Valid(_detailBar)) DestroyModelObject(_detailBar);
-        _detailBar = _detailUp = _detailDown = default;
     }
 
     private void ReleaseSheetDetails()
     {
-        ReleaseDetailScroll();
+        _detailRail.Release();
         if (SceneDb.Objects.Valid(_detailText)) TextObjects.Destroy(_detailText);
         if (SceneDb.Cameras.Valid(_detailCamera)) DestroySceneCamera(_detailCamera);
         if (SceneDb.Scenes.Valid(_detailScene)) DestroyScene(_detailScene);
