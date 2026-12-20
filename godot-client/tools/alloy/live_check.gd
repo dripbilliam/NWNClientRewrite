@@ -235,6 +235,8 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":true}
 	_advance("party tooltip", 65)
 	issue = await PartyTipCheck.run(self, visit)
+	if issue.is_empty() and not session.closing and is_processing():
+		issue = await preload("res://tools/alloy/hud_tooltip_check.gd").run_inventory(self, world, visit)
 	if session.closing or not is_processing(): return false
 	if not issue.is_empty():
 		_fail(issue)

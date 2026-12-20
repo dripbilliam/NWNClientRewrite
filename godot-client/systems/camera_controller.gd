@@ -294,14 +294,17 @@ func current_edge_rate() -> float:
 	var id := window.get_window_id()
 	return screen_edge_rate(DisplayServer.mouse_get_position()-DisplayServer.window_get_position(id),DisplayServer.window_get_size(id))
 
+func _typing() -> bool:
+	var focus := get_viewport().gui_get_focus_owner()
+	return focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit", false))
+
 func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}, alloy_subject: Node3D = null) -> void:
 	if follow_state == null: return
 	# A restored server camera can switch the Follow mode directly.
 	if _camera_profiles_enabled and not _camera_profile_suspended and _profile_mode != int(follow_state.state.mode):
 		_apply_camera_profile(false)
 	if follow_height != height: follow_state.set_height(height,true); follow_height = height
-	var focus := get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit: clear_binding_keys()
+	if _typing(): clear_binding_keys()
 	# 0x1406e6401 scales the combined keyboard and edge yaw rate before
 	# submitting it to Follow. Mouse orbit produces a separate impulse.
 	var turn := ((float(camera_keys.has(KEY_HOME))-float(camera_keys.has(KEY_END)))*75 + current_edge_rate()) * turn_speed
@@ -423,8 +426,7 @@ func _input(event: InputEvent) -> void:
 			for canonical in physical_camera_keys.values(): camera_keys[int(canonical)]=true
 			return
 		if key_bindings.blocked(): return
-		var focus:=get_viewport().gui_get_focus_owner()
-		if not event.pressed or event.echo or focus is LineEdit or focus is TextEdit: return
+		if not event.pressed or event.echo or _typing(): return
 		var action: int=key_bindings.action(event,CAMERA_ACTIONS)
 		if action<0: return
 		if HELD_CAMERA_ACTIONS.has(action):
@@ -439,8 +441,7 @@ func _input(event: InputEvent) -> void:
 	if follow_state != null and event is InputEventKey and event.keycode in [KEY_HOME,KEY_END,KEY_INSERT,KEY_DELETE,KEY_PAGEUP,KEY_PAGEDOWN]:
 		if not event.pressed: camera_keys.erase(event.keycode)
 		else:
-			var focus := get_viewport().gui_get_focus_owner()
-			if not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and not focus is LineEdit and not focus is TextEdit:
+			if not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and not _typing():
 				camera_keys[event.keycode] = true
 				get_viewport().set_input_as_handled()
 		return
@@ -483,8 +484,7 @@ func _process(delta: float) -> void:
 func _profile_process(delta: float) -> void:
 	if camera == null or not keyboard_pan or not get_window().has_focus():
 		return
-	var focus := get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit:
+	if _typing():
 		return
 	var axis := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
 	if axis != Vector2.ZERO:

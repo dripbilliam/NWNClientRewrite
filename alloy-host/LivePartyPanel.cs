@@ -202,9 +202,9 @@ internal sealed partial class LiveArea
         if (!SceneDb.Objects.Valid(control) || SceneDb.ObjScene[o] != _partyScene ||
             SceneDb.ObjAttachTo[o] != _partyBacking || SceneDb.ObjModel[o]?.Name != model)
             throw new InvalidOperationException($"Missing attached CX party control {model}.");
-        if (SeamFrame.GuiScale != 1f || DbCamera.ViewAngleOf(_partyCamera) != 0f ||
+        if (DbCamera.ViewAngleOf(_partyCamera) != 0f ||
             DbCamera.RotOf(_partyCamera) != Quaternion.Identity)
-            throw new InvalidOperationException("Party bounds require the unscaled orthographic panel camera.");
+            throw new InvalidOperationException("Party bounds require the orthographic panel camera.");
 
         // HitFeed already includes every part transform and the parent attachment.
         // Return its box edges in panel-local pixels. Picking still uses SeamHit.
@@ -402,12 +402,15 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX refused the party panel view.");
         ref var gui = ref frame.Views[1];
         int c = _partyCamera.Index;
-        if (gui.X != SceneDb.CamViewX[c] || gui.Y != SceneDb.CamViewY[c] ||
-            gui.W != SceneDb.CamViewW[c] || gui.H != SceneDb.CamViewH[c] ||
+        SeamFrame.Viewport(out float vx, out float vy, out float vw, out float vh);
+        GuiUpscale.Ask(_partyCamera, vx, vy, vw, vh, SeamFrame.GuiScale, out var up);
+        if (gui.X != (int)(up.Valid ? up.X : SceneDb.CamViewX[c]) || gui.Y != (int)(up.Valid ? up.Y : SceneDb.CamViewY[c]) ||
+            gui.W != (int)(up.Valid ? up.W : SceneDb.CamViewW[c]) || gui.H != (int)(up.Valid ? up.H : SceneDb.CamViewH[c]) ||
             gui.CamPos != DbCamera.PosOf(_partyCamera))
             throw new InvalidOperationException("CX party panel view differs from its camera.");
         if (_members.Count > 0) RequestGuiView(_memberScene, _memberCamera);
         RequestMapView();
+        RequestNoteView();
         RequestPartyTipView();
     }
 
@@ -538,6 +541,11 @@ internal sealed partial class LiveArea
                 DbCamera.PickSegment(camera, x + width, y, vx, vy, vw, vh, in up, out _, out _) ||
                 Math.Abs(first.X - .005f) > .0001f || Math.Abs(first.Y + .005f) > .0001f)
                 throw new InvalidDataException("CX party camera missed the authored top-left origin or viewport edges.");
+            if (step == 1)
+            {
+                CheckMapNote(vk, log);
+                CheckHudInputs();
+            }
             if (step == 2)
             {
                 int complete = DbGui.LastIssued;
@@ -567,6 +575,33 @@ internal sealed partial class LiveArea
 
         // Exercise the real label owner and the installed party font separately
         // from model controls. A failed SetFont cannot count as a text draw.
+        void CheckHudInputs()
+        {
+            const float scale = 1.25f;
+            const string text = "€ “CX”";
+            byte[] bytes = PanelTextBytes(text);
+            if (bytes[0] != 128 || Native.Codepoint(bytes[0]) != '€' || PanelTextString(bytes) != text)
+                throw new InvalidDataException("HUD input and baked code page disagree.");
+            int logicalW = (int)(screenW / scale), logicalH = (int)(screenH / scale);
+            PlacePartyPanel(logicalW - width, 0, width, logicalH);
+            try
+            {
+                TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40, guiScale: scale);
+                var box = PartyBounds("pb_portrait");
+                int px = (int)((logicalW - width + box.X + box.Z / 2) * scale);
+                int py = (int)((logicalH - box.Y - box.W / 2) * scale);
+                if (SeamFrame.GuiScale != scale || TextFontBake.GuiScale() != scale || DbAnim.GuiScaleNow() != scale ||
+                    PickPartyModel(px, py) != "pb_portrait" || PickPartyModel((int)((logicalW - width) * scale) - 1, py) != "")
+                    throw new InvalidDataException("Scaled CX panel, animation, font or portrait hit mismatch.");
+                log.Info($"CX HUD scale {scale}, native portrait hit {px},{py}, CP1252 byte 128 verified.");
+            }
+            finally
+            {
+                PlacePartyPanel(x, y, width, height);
+                TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
+            }
+        }
+
         void CheckPartyFont(int baseline)
         {
             const string name = "ttf fnt_default 14";

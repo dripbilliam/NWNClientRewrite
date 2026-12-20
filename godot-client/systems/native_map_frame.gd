@@ -49,11 +49,11 @@ func configure(owner,catalog,cache_path: String) -> void:
 	desktop=owner; panel=owner.area_map; panel.native_skin=self; frame=owner.owner_ui.inventory.frame_skin
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.board.alloy_view=owner.party.alloy_party
-	# The note editor has a separate lifetime from the map it annotates.
-	frame.art.loaded.connect(loaded)
+	if not panel.board.alloy_view: frame.art.loaded.connect(loaded)
 	panel.board.pin_action.connect(pin_selected); panel.board.panned.connect(pan); panel.board.note_dropped.connect(drop_note); panel.board.drag_source=valid_drag
 	# Prepare installed map resources before the first map view arrives.
-	for name in (NOTE_MODELS if panel.board.alloy_view else STATIC): request_model(name)
+	if not panel.board.alloy_view:
+		for name in STATIC: request_model(name)
 	jobs[assets.request("map_pin_text",2047,"gff")]="@map_pin_text"
 	if not panel.board.alloy_view:
 		for name in Plan.TOOLS.values():
@@ -68,9 +68,9 @@ func _process(_delta: float) -> void:
 	observe_pending()
 	if not panel.wanted or panel.board.columns<1: return
 	if panel.board.alloy_view:
-		if not failure.is_empty() or not NOTE_MODELS.all(func(name):return models.has(name)) or not layouts.has("map_pin_text"): return
+		if not failure.is_empty() or not layouts.has("map_pin_text"): return
 		if not is_instance_valid(editor):
-			editor=NoteEditor.new(); add_child(editor); editor.configure(self,layouts.map_pin_text,models)
+			editor=preload("res://tools/alloy/map_note.gd").new(); add_child(editor); editor.configure(self,layouts.map_pin_text)
 			if not editor.failure.is_empty(): report_failure(editor.failure); return
 		if display_ready() and auto_center: follow_player()
 		return

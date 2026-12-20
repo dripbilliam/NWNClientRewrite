@@ -1956,7 +1956,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var bindings=owner_ui.key_bindings
 	if is_instance_valid(bindings) and bindings.blocked(): return
 	var focus:=get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit: return
+	if focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit",false)): return
 	if is_instance_valid(quickcast) and quickcast.shortcut(event):
 		get_viewport().set_input_as_handled()
 		return

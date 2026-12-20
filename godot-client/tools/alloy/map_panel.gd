@@ -10,6 +10,12 @@ const Panbar = preload("res://systems/native_map_panbar.gd")
 class MapButton extends MapFrame.PinSource:
 	var model: String
 
+	func native_tooltip_content() -> Dictionary:
+		return preload("res://systems/native_item_tooltip.gd").label_content(self)
+
+	func _get_tooltip(_point: Vector2) -> String:
+		return ""
+
 	func _has_point(local: Vector2) -> bool:
 		var skin = owner_ref.get_ref()
 		if not is_instance_valid(skin) or not is_visible_in_tree() or not skin.layout_ready \
@@ -24,7 +30,9 @@ static func release(ui, generation: int) -> String:
 	if not is_instance_valid(ui) or not is_instance_valid(ui.desktop): return ""
 	var skin = ui.desktop.map_frame
 	if not is_instance_valid(skin) or skin.alloy_view < 0: return ""
-	var result: String = ClassDB.class_call_static(BACKEND, &"close_map", generation, skin.alloy_view)
+	var result: String = skin.editor.release(generation, skin.alloy_view)
+	if not result.is_empty(): return result
+	result = ClassDB.class_call_static(BACKEND, &"close_map", generation, skin.alloy_view)
 	if not result.is_empty(): return result
 	skin.alloy_retired_view = skin.alloy_view
 	skin.alloy_view = -1
@@ -35,7 +43,7 @@ static func release(ui, generation: int) -> String:
 	skin.panel.hide()
 	return ""
 
-static func sync(ui, world, generation: int) -> String:
+static func sync(ui, world, generation: int, pixel: Callable) -> String:
 	if not is_instance_valid(ui) or ui.closed or not ui.presentation_enabled or not is_instance_valid(ui.desktop):
 		return release(ui, generation)
 	var desktop = ui.desktop
@@ -72,7 +80,7 @@ static func sync(ui, world, generation: int) -> String:
 		skin.shape_signature = shape
 		panel.present_if_ready()
 	var at: Vector2 = panel.get_global_transform_with_canvas().origin
-	var height: int = panel.get_window().size.y
+	var height := roundi(panel.get_viewport().get_visible_rect().size.y)
 	result = ClassDB.class_call_static(BACKEND, &"map_viewport", generation, view,
 			roundi(at.x), height - roundi(at.y) - roundi(panel.size.y),
 			panel.scroll.scroll_horizontal, panel.scroll.scroll_vertical)
@@ -85,7 +93,9 @@ static func sync(ui, world, generation: int) -> String:
 	if not result.is_empty(): return result
 	var position: Array = desktop.actor().get("replicated", {}).get("position", [])
 	if position.size() != 3: return "Missing controlled position for the native map"
-	return ClassDB.class_call_static(BACKEND, &"map_player", generation, view, position[0], position[1], board.heading)
+	result = ClassDB.class_call_static(BACKEND, &"map_player", generation, view, position[0], position[1], board.heading)
+	if not result.is_empty(): return result
+	return skin.editor.sync(generation, view, pixel)
 
 static func _make_inputs(skin) -> void:
 	var panel = skin.panel

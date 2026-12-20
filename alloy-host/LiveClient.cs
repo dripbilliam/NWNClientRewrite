@@ -89,7 +89,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
-                partyPanel = area?.PartyStats, mapPanel = area?.MapStats, modelReload = area?.ModelReload,
+                partyPanel = area?.PartyStats, mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
                 skyAlpha = area?.SkyAlphaStats(_ui == 0),
                 retainedShells = _ui == 0 ? new
@@ -448,6 +448,8 @@ public static unsafe partial class LiveClient
             try
             {
                 AlloyEnvMap.DisconnectStandalone();
+                // Release the outgoing bitmap font while its registry and source are live.
+                TextAtlas.ContentEdge();
                 FrameSnapshot.ReleaseHostNoise();
                 int before = ModelCache.Resident;
                 long evictions = ModelCache.Evictions;

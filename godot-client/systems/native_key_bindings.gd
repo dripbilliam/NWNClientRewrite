@@ -54,7 +54,7 @@ func _ready() -> void:
 	get_window().focus_exited.connect(clear_highlight)
 	set_process(false)
 func highlight_focus(control: Control) -> void:
-	if control is LineEdit or control is TextEdit: clear_highlight()
+	if control is LineEdit or control is TextEdit or (is_instance_valid(control) and control.get_meta(&"alloy_edit", false)): clear_highlight()
 func apply_highlight(value: int) -> void:
 	if value<0: return
 	var previous:=highlighted; highlighted=bool(value)
@@ -78,7 +78,7 @@ func _process(_delta: float) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo or blocked(): return
 	var focus:=get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit: return
+	if focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit", false)): return
 	if action_matches(94,event):
 		screen_capture_requested.emit()
 		get_viewport().set_input_as_handled()

@@ -1,0 +1,79 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Alloy.Db;
+using CX.Framework;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    [UnmanagedCallersOnly]
+    public static int HudCodepage(int* points, int count)
+    {
+        try
+        {
+            RequireOwner();
+            if (points == null || count != 256) throw new ArgumentException("Missing native HUD code page.");
+            WindowInputs.SetCodepage(new ReadOnlySpan<int>(points, count));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}
+
+internal static unsafe partial class WindowInputs
+{
+    private static int[]? _codepoints;
+    private static readonly Dictionary<int, byte> _bytes = new();
+
+    internal static void SetCodepage(ReadOnlySpan<int> input)
+    {
+        if (_rect == null || input.Length != 256) throw new InvalidOperationException("Invalid code page owner or size.");
+        if (input.SequenceEqual(_codepoints)) return;
+        int[] table = input.ToArray();
+        for (int i = 0; i < table.Length; ++i)
+            if ((i < 128 && table[i] != i) || (table[i] != -1 && !Rune.IsValid(table[i])))
+                throw new InvalidDataException($"Invalid code point at byte {i}.");
+        _bytes.Clear();
+        for (int i = 0; i < table.Length; ++i)
+            if (table[i] >= 0) _bytes[table[i]] = (byte)i;
+        _codepoints = table;
+        Native.BindStandaloneCodepoints(table);
+        TextFontBake.RequestRefresh();
+    }
+
+    internal static void ReleaseCodepage()
+    {
+        Native.BindStandaloneCodepoints(null);
+        _codepoints = null;
+        _bytes.Clear();
+    }
+
+    internal static byte[] Encode(string text)
+    {
+        byte[] bytes = new byte[text.Length];
+        for (int i = 0; i < text.Length; ++i)
+            if (text[i] == 0 || !_bytes.TryGetValue(text[i], out bytes[i]))
+                throw new InvalidDataException($"No active game byte for U+{(int)text[i]:X4}.");
+        return bytes;
+    }
+
+    internal static string Decode(ReadOnlySpan<byte> bytes)
+    {
+        var table = _codepoints ?? throw new InvalidOperationException("Missing session code page.");
+        var text = new StringBuilder(bytes.Length);
+        foreach (byte b in bytes)
+        {
+            int point = table[b];
+            if (point <= 0) throw new InvalidDataException($"Unmapped game byte {b}.");
+            text.Append(char.ConvertFromUtf32(point));
+        }
+        return text.ToString();
+    }
+}
+
+internal sealed partial class LiveArea
+{
+    private static byte[] PanelTextBytes(string label) => WindowInputs.Encode(label);
+    private static string PanelTextString(ReadOnlySpan<byte> bytes) => WindowInputs.Decode(bytes);
+}

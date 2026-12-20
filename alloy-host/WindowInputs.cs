@@ -1,12 +1,13 @@
 using System.Runtime.InteropServices;
 using CX.Alloy.Seam;
+using CX.Alloy.Db;
 using CX.Alloy;
 
 namespace NWNAnalog.AlloyHost;
 
 // NWNAnalog's world fills the physical client area. The draw rectangle
 // and the screen therefore share their two extent fields.
-internal static unsafe class WindowInputs
+internal static unsafe partial class WindowInputs
 {
     private static int[]? _rect;
     private static float[]? _seconds;
@@ -15,12 +16,28 @@ internal static unsafe class WindowInputs
     [UnmanagedCallersOnly]
     private static float ReadGuiScale() => _guiScale;
 
+    // NWNAnalog positions its panels in logical window pixels. The same
+    // camera rectangle and local origin drive CX's model matrix and hit ray.
+    internal static DbCamera.ViewUpscale PanelRect(DbId camera, float scale)
+    {
+        if (DbCamera.ViewAngleOf(camera) != 0) return default;
+        int i = camera.Index;
+        if (SceneDb.CamViewW[i] <= 0 || SceneDb.CamViewH[i] <= 0) return default;
+        var anchor = DbCamera.PosOf(camera) * ((1 - 1 / scale) / TextObjects.UnitPerPixel);
+        return new DbCamera.ViewUpscale {
+            Valid = true, Mode = 1, Scale = scale,
+            X = SceneDb.CamViewX[i] * scale, Y = SceneDb.CamViewY[i] * scale,
+            W = SceneDb.CamViewW[i] * scale, H = SceneDb.CamViewH[i] * scale,
+            OffX = anchor.X, OffY = anchor.Y
+        };
+    }
+
     internal static void Attach()
     {
         if (_rect != null) throw new InvalidOperationException("Window inputs are already active.");
         int[] rect = GC.AllocateArray<int>(4, pinned: true);
         float[] seconds = GC.AllocateArray<float>(1, pinned: true);
-        fixed (int* p = rect) SeamFrame.BindStandalone(p, p + 2, p + 3, &ReadGuiScale);
+        fixed (int* p = rect) SeamFrame.BindStandalone(p, p + 2, p + 3, &ReadGuiScale, PanelRect);
         try
         {
             fixed (float* clock = seconds) FrameDelta.BindStandalone(clock);
@@ -60,6 +77,7 @@ internal static unsafe class WindowInputs
     {
         if (_rect == null) return;
         GuiPass.ReleaseStandalone();
+        ReleaseCodepage();
         fixed (float* clock = _seconds!) FrameDelta.UnbindStandalone(clock);
         _seconds = null;
         SeamFrame.UnbindStandalone();

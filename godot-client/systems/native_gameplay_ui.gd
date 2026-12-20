@@ -134,6 +134,7 @@ var controlled_id:=-1
 var closed:=false
 var alloy_party:=false
 var alloy_party_pick: Callable
+var _alloy_tooltips: Node
 var presentation_enabled:=true
 var presentation_admitted:=true
 var gui_suspended:=false
@@ -172,6 +173,9 @@ var speech_text_revision:=-1
 var revision:=0
 var stats:={"messages":0,"speech":0,"dialogs":0,"examines":0,"portraits":0,"stale_messages":0,"errors":[],"native_only":true,"full_ui_migration":false}
 func configure(source,install: String,cache_path: String,layout: String="user://native-menu-layout.cfg",custom_tlk: Dictionary={},language: String="en",nui_observer_version: int=0) -> void:
+	if alloy_party:
+		_alloy_tooltips=preload("res://systems/native_tooltip_router.gd").acquire(get_viewport())
+		_alloy_tooltips.bind_alloy(self)
 	modal_order=preload("res://systems/native_data/modal_order.gd").new()
 	modal_surfaces=preload("res://systems/native_modal_surfaces.gd").new();add_child(modal_surfaces);modal_surfaces.configure(modal_order)
 	startup_at=Time.get_ticks_msec()
@@ -1268,7 +1272,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return
 	var focus:=get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit: return
+	if focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit",false)): return
 	if is_instance_valid(key_bindings) and key_bindings.action_matches(61,event):
 		set_gui_suspended(not gui_suspended)
 		get_viewport().set_input_as_handled(); return
@@ -1324,6 +1328,7 @@ func close() -> void:
 	if is_instance_valid(skin_owner): skin_owner.close()
 	if is_instance_valid(inventory_windows): inventory_windows.close()
 	if is_instance_valid(inventory): inventory.close()
+	if is_instance_valid(_alloy_tooltips): _alloy_tooltips.unbind_alloy(self)
 	if is_instance_valid(examine):examine.close_modal_owner()
 	if is_instance_valid(modal_surfaces):modal_surfaces.close()
 	actor_names.close();actor_name_history_complete=false

@@ -233,6 +233,8 @@ The user approved two further standalone inputs for entry 39 on the separate CX 
 - Feed the actual panel viewport and window scale to GuiUpscale, font baking and GUI animation. Preserve CX projection, picking, drawing, shaders and original-game startup.
 - Let Native.Codepoint use the standalone session's active 256-entry code page. Preserve the original font baker, supported character set and text implementation.
 
+The user separately approved only the standalone EditSelect inputs on the separate CX branch. Supply the actual focused CX text ID, pointer events and modifiers, backspace and clipboard callbacks. Keep CX selection logic, the original game handlers and startup intact.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

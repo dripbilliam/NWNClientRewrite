@@ -48,15 +48,8 @@ static func _check_native(desktop, scope: Array, state: Dictionary, disclosed: A
 			or not desktop.map_jobs.is_empty() or not desktop.map_queue.is_empty() or not desktop.map_tile_queued.is_empty() \
 			or desktop.map_set_job >= 0 or not desktop.map_definition.is_empty() or is_instance_valid(skin.main_image):
 		return "Godot map drawing or asset preparation is still active"
-	# The note editor owns its separate controls, including its own close button.
-	for request in skin.image_requests.values():
-		var image: Object = request.owner.get_ref()
-		if not is_instance_valid(image) or not skin.editor.panel.is_ancestor_of(image):
-			return "A map image was prepared outside the note editor"
-	for model in skin.requested_names:
-		if not model in MapFrame.NOTE_MODELS: return "Duplicate map model request " + str(model)
-	for model in skin.models:
-		if not model in MapFrame.NOTE_MODELS: return "Duplicate map model " + str(model)
+	if not skin.image_requests.is_empty() or not skin.requested_names.is_empty() or not skin.models.is_empty():
+		return "Duplicate map or note editor artwork request"
 	var submitted: Array[int] = []
 	for index in native.indices: submitted.append(int(index))
 	submitted.sort()
@@ -169,6 +162,11 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		result.merge({"view": panel.view_id, "marker": true, "zoom": board.zoom})
 		if alloy:
 			result.native = state.mapPanel
+			var tip_issue: String = await preload("res://tools/alloy/hud_tooltip_check.gd").run(check, world, visit)
+			if not tip_issue.is_empty(): return tip_issue
+			var note_issue: String = await preload("res://tools/alloy/map_note_check.gd").run(check, world, visit)
+			if not note_issue.is_empty(): return note_issue
+			state = renderer.stats()
 			_activate(desktop.party, skin.buttons.xbutton)
 		else:
 			var image: Image = session.root.get_texture().get_image()

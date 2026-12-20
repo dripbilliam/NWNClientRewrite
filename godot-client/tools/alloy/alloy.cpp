@@ -131,6 +131,20 @@ struct Client {
  int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
+ int (*hud_codepage)(const int32_t*, int);
+ int (*note_panel)(int, int, int, const char*);
+ int (*note_control)(int, int, int, const char*, const char*, double, double, double, double, double, const char*, const char*, double, double, double, double, double, double);
+ int (*note_view)(int, int, int, int, int, int, int, const char*);
+ int (*note_clip)(int, int, int, const char*, const char*);
+ int (*note_bounds)(int, int, int, const char*, float*);
+ int (*note_hit)(int, int, int, int, int, char*, int);
+ int (*note_input)(int, int, int, const char*, const char*, int, int);
+ int (*note_pointer)(int, int, int, int, int, const char*);
+ int (*note_text)(int, int, int, int, char*, int, int*);
+ int (*note_metrics)(int, int, int, float*);
+ int (*note_scroll_span)(int, int, int, double, float*);
+ int (*note_scroll)(int, int, int, double, double, const char*, const char*);
+ int (*note_close)(int, int, int);
  int (*map_panel)(int, int, int64_t, const char*, int, int, int);
  int (*map_bounds)(int, int, const char*, float*);
  int (*map_viewport)(int, int, int, int, int, int);
@@ -147,8 +161,8 @@ struct Client {
  int (*party_scroll_span)(int, int64_t, double, float*);
  int (*party_scroll)(int, int64_t, double, double, const char*, const char*);
  int (*party_button)(int, int64_t, const char*, const char*, const char*);
- int (*measure_party_tip)(int, int64_t, const char*, const char*, const char*, int, float*);
- int (*party_tip)(int, int64_t, const char*, int, int, int, int, int, int);
+ int (*measure_tooltip)(int, int64_t, int, const char*, const uint8_t*, int, const char*, int, float*);
+ int (*place_tooltip)(int, int64_t, int, const char*, int, int, int, int, int, int);
  int (*party_anchor)(int, int64_t, const char*, float*);
  int (*party_bounds)(int, int64_t, const char*, float*);
  int (*pick_party)(int, int64_t, int, int, char*, int);
@@ -311,6 +325,20 @@ void bind_client() {
  bind("PickWorld", api.pick_world);
  bind("CastSight", api.cast_sight);
  bind("PartyPanel", api.party_panel);
+ bind("HudCodepage", api.hud_codepage);
+ bind("NotePanel", api.note_panel);
+ bind("NoteControl", api.note_control);
+ bind("NoteView", api.note_view);
+ bind("NoteClip", api.note_clip);
+ bind("NoteBounds", api.note_bounds);
+ bind("NoteHit", api.note_hit);
+ bind("NoteInput", api.note_input);
+ bind("NotePointer", api.note_pointer);
+ bind("NoteText", api.note_text);
+ bind("NoteMetrics", api.note_metrics);
+ bind("NoteScrollSpan", api.note_scroll_span);
+ bind("NoteScroll", api.note_scroll);
+ bind("NoteClose", api.note_close);
  bind("MapPanel", api.map_panel);
  bind("MapBounds", api.map_bounds);
  bind("MapViewport", api.map_viewport);
@@ -327,8 +355,8 @@ void bind_client() {
  bind("PartyScrollSpan", api.party_scroll_span);
  bind("PartyScroll", api.party_scroll);
  bind("PartyButton", api.party_button);
- bind("MeasurePartyTip", api.measure_party_tip);
- bind("PartyTip", api.party_tip);
+ bind("MeasureTooltip", api.measure_tooltip);
+ bind("PlaceTooltip", api.place_tooltip);
  bind("PartyAnchor", api.party_anchor);
  bind("PartyBounds", api.party_bounds);
  bind("PickParty", api.pick_party);
@@ -707,8 +735,9 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
-                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasurePartyTip, PartyTip, PartyAnchor, PartyBounds, PickParty,
+                NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
+                HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
+                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -824,6 +853,20 @@ Method methods[] = {
  {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
  {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
+ {Op::HudCodepage, "hud_codepage", "I", {"codepoints"}},
+ {Op::NotePanel, "note_panel", "iiis", {"generation", "view", "serial", "model"}},
+ {Op::NoteControl, "note_control", "iiissfffffssffffff", {"generation", "view", "serial", "tag", "model", "x", "y", "z", "width", "height", "font", "label", "align_h", "align_v", "red", "green", "blue", "alpha"}},
+ {Op::NoteView, "note_view", "iiiiiiis", {"generation", "view", "serial", "x", "y", "editable", "focus", "notice"}},
+ {Op::NoteClip, "note_clip", "iiiss", {"generation", "view", "serial", "tag", "clip"}},
+ {Op::NoteBounds, "note_bounds", "iiis", {"generation", "view", "serial", "tag"}},
+ {Op::NoteHit, "note_hit", "iiiii", {"generation", "view", "serial", "x", "y"}},
+ {Op::NoteInput, "note_input", "iiissii", {"generation", "view", "serial", "action", "text", "value", "extend"}},
+ {Op::NotePointer, "note_pointer", "iiiiis", {"generation", "view", "serial", "x", "y", "mode"}},
+ {Op::NoteText, "note_text", "iiii", {"generation", "view", "serial", "selected"}},
+ {Op::NoteMetrics, "note_metrics", "iii", {"generation", "view", "serial"}},
+ {Op::NoteScrollSpan, "note_scroll_span", "iiif", {"generation", "view", "serial", "time"}},
+ {Op::NoteScroll, "note_scroll", "iiiffss", {"generation", "view", "serial", "time", "offset", "up", "down"}},
+ {Op::NoteClose, "note_close", "iii", {"generation", "view", "serial"}},
  {Op::MapPanel, "map_panel", "iilsiii", {"generation", "view", "owner", "frame", "columns", "rows", "pixels"}},
  {Op::MapBounds, "map_bounds", "iis", {"generation", "view", "model"}},
  {Op::MapViewport, "map_viewport", "iiiiii", {"generation", "view", "x", "y", "pan_x", "pan_y"}},
@@ -840,8 +883,8 @@ Method methods[] = {
  {Op::PartyScrollSpan, "party_scroll_span", "ilf", {"generation", "owner", "size_time"}},
  {Op::PartyScroll, "party_scroll", "ilffss", {"generation", "owner", "thumb_time", "offset", "up", "down"}},
  {Op::PartyButton, "party_button", "ilsss", {"generation", "owner", "model", "hook", "clip"}},
- {Op::MeasurePartyTip, "measure_party_tip", "ilsssi", {"generation", "owner", "model", "label", "font", "width"}},
- {Op::PartyTip, "party_tip", "ilsiiiiii", {"generation", "owner", "bubble", "x", "y", "width", "height", "screen_w", "screen_h"}},
+ {Op::MeasureTooltip, "measure_tooltip", "ilisBsi", {"generation", "owner", "column", "model", "label", "font", "width"}},
+ {Op::PlaceTooltip, "place_tooltip", "ilisiiiiii", {"generation", "owner", "column", "bubble", "x", "y", "width", "height", "screen_w", "screen_h"}},
  {Op::PartyAnchor, "party_anchor", "ils", {"generation", "owner", "hook"}},
  {Op::PartyBounds, "party_bounds", "ils", {"generation", "owner", "model"}},
  {Op::PickParty, "pick_party", "ilii", {"generation", "owner", "x", "y"}},
@@ -860,6 +903,7 @@ GDExtensionVariantType type(char code) {
         code == 'v' ? GDEXTENSION_VARIANT_TYPE_VECTOR3 :
         code == 'V' ? GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY :
         code == 'I' ? GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY :
+        code == 'B' ? GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY :
         code == 's' ? GDEXTENSION_VARIANT_TYPE_STRING :
         code == 'f' ? GDEXTENSION_VARIANT_TYPE_FLOAT : GDEXTENSION_VARIANT_TYPE_INT;
 }
@@ -889,7 +933,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    return std::string("Wrong Alloy argument type for ") + method.args[i];
   if (kind == GDEXTENSION_VARIANT_TYPE_OBJECT || kind == GDEXTENSION_VARIANT_TYPE_ARRAY ||
       kind == GDEXTENSION_VARIANT_TYPE_VECTOR3 || kind == GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY ||
-      kind == GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) continue;
+      kind == GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY || kind == GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) continue;
   if (kind == GDEXTENSION_VARIANT_TYPE_STRING) {
    if (strings == text.size()) return "Too many Alloy string arguments";
    text[strings++] = Text(args[i]).bytes();
@@ -1294,6 +1338,71 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.party_panel(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
                            text[0].c_str(), text[1].c_str(), numbers[8]);
    break;
+  case Op::HudCodepage: {
+   PackedInput points(args[0], as_indices);
+   rc = client.hud_codepage(points.count ? index_at(points.data, 0) : nullptr, points.count);
+   break;
+  }
+  case Op::NotePanel:
+   rc = client.note_panel(integers[0], integers[1], integers[2], text[0].c_str());
+   break;
+  case Op::NoteControl:
+   rc = client.note_control(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(), numbers[5], numbers[6], numbers[7], numbers[8], numbers[9], text[2].c_str(), text[3].c_str(), numbers[12], numbers[13], numbers[14], numbers[15], numbers[16], numbers[17]);
+   break;
+  case Op::NoteView:
+   rc = client.note_view(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], text[0].c_str());
+   break;
+  case Op::NoteClip:
+   rc = client.note_clip(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::NoteBounds: {
+   std::array<float, 4> value{};
+   rc = client.note_bounds(integers[0], integers[1], integers[2], text[0].c_str(), value.data());
+   if (!rc) result.emplace(value);
+   break;
+  }
+  case Op::NoteHit: {
+   char name[256]{};
+   rc = client.note_hit(integers[0], integers[1], integers[2], integers[3], integers[4], name, sizeof(name));
+   if (!rc) { result.emplace(name); return {}; }
+   break;
+  }
+  case Op::NoteInput:
+   rc = client.note_input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(), integers[5], integers[6]);
+   break;
+  case Op::NotePointer:
+   rc = client.note_pointer(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
+   break;
+  case Op::NoteText: {
+   int length{};
+   rc = client.note_text(integers[0], integers[1], integers[2], integers[3], nullptr, 0, &length);
+   if (rc) break;
+   std::vector<char> bytes(length);
+   rc = client.note_text(integers[0], integers[1], integers[2], integers[3], bytes.data(), length, &length);
+   if (!rc) { result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY); result->append(Variant(bytes.data())); }
+   break;
+  }
+  case Op::NoteMetrics: {
+   std::array<float, 4> value{};
+   rc = client.note_metrics(integers[0], integers[1], integers[2], value.data());
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (float n : value) result->append(Variant(static_cast<double>(n)));
+   }
+   break;
+  }
+  case Op::NoteScrollSpan: {
+   float value{};
+   rc = client.note_scroll_span(integers[0], integers[1], integers[2], numbers[3], &value);
+   if (!rc) result.emplace(static_cast<double>(value));
+   break;
+  }
+  case Op::NoteScroll:
+   rc = client.note_scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::NoteClose:
+   rc = client.note_close(integers[0], integers[1], integers[2]);
+   break;
   case Op::MapPanel:
    rc = client.map_panel(integers[0], integers[1], signed64, text[0].c_str(), integers[4], integers[5], integers[6]);
    break;
@@ -1358,18 +1467,23 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PartyButton:
    rc = client.party_button(integers[0], signed64, text[0].c_str(), text[1].c_str(), text[2].c_str());
    break;
-  case Op::MeasurePartyTip: {
+  case Op::MeasureTooltip: {
    float metrics[3]{};
-   rc = client.measure_party_tip(integers[0], signed64, text[0].c_str(), text[1].c_str(), text[2].c_str(), integers[5], metrics);
+   Variant label(args[4]);
+   const auto length = Variant(label, "size", nullptr, 0).integer();
+   if (length <= 0 || length > INT32_MAX) return "Invalid native tooltip bytes";
+   PackedBytes storage(label);
+   rc = client.measure_tooltip(integers[0], signed64, integers[2], text[0].c_str(),
+                               byte_at(storage.data, 0), static_cast<int>(length), text[1].c_str(), integers[6], metrics);
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     for (float value : metrics) result->append(Variant(static_cast<double>(value)));
    }
    break;
   }
-  case Op::PartyTip:
-   rc = client.party_tip(integers[0], signed64, text[0].c_str(), integers[3], integers[4],
-                         integers[5], integers[6], integers[7], integers[8]);
+  case Op::PlaceTooltip:
+   rc = client.place_tooltip(integers[0], signed64, integers[2], text[0].c_str(), integers[4],
+                             integers[5], integers[6], integers[7], integers[8], integers[9]);
    break;
   case Op::PartyAnchor: {
    float position[3]{};
@@ -1445,6 +1559,7 @@ void call(void* userdata, GDExtensionClassInstancePtr, const GDExtensionConstVar
  }
  // A pick returns a model name or an empty string. Keep every diagnostic
  // distinct from those values without interpreting the resource names.
+ if (method.op == Op::NoteHit) message.insert(0, "note_hit_error ");
  if (method.op == Op::PickMap) message.insert(0, "pick_map_error ");
  if (method.op == Op::PickParty) message.insert(0, "pick_party_error ");
  from_string(result, Text(message.c_str()).data);
@@ -1491,7 +1606,11 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   }
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
-  if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasurePartyTip ||
+  if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
+       method.op == Op::NoteBounds ||
+       method.op == Op::NoteText ||
+       method.op == Op::NoteMetrics ||
+       method.op == Op::NoteScrollSpan ||
        method.op == Op::MapBounds ||
        method.op == Op::PartyMember || method.op == Op::PartyScrollSpan ||
        method.op == Op::PartyAnchor || method.op == Op::PartyBounds) {

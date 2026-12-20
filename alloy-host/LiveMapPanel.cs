@@ -126,7 +126,7 @@ internal sealed partial class LiveArea
         view = _mapView, owner = _mapOwner, pixels = _mapPixels, frame = SceneDb.ObjModel[_mapFrame.Index]!.Name,
         scene = _mapScene.Value, camera = _mapCamera.Value, board = _mapBoard.Value, eye = _mapEye.Value,
         tiles = _mapTiles.Count, indices = _mapTiles.Keys.ToArray(), pins = _mapPins.Count, player = _mapPlayer.Value,
-        presents = _mapPresents, issued = _tipScene.IsNull && _mapPresents > 0 ? (int?)DbGui.LastIssued : null,
+        presents = _mapPresents, issued = _tipScene.IsNull && !_notePlaced && _mapPresents > 0 ? (int?)DbGui.LastIssued : null,
         bars = _mapBars.Count(b => !b.IsNull), buttons = _mapButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
     };
 
@@ -148,7 +148,7 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("Stale area map view.");
         if (columns != _width || rows != _cells / _width || pixels is not (8 or 16 or 32) ||
             !frame.StartsWith("pnl_mapgen_", StringComparison.Ordinal) || frame.Length > 16 ||
-            !GuiPass.Capturing || SeamFrame.GuiScale != 1 || !SceneDb.Scenes.Valid(_partyScene))
+            !GuiPass.Capturing || !SceneDb.Scenes.Valid(_partyScene))
             throw new InvalidDataException("Invalid area map input.");
         if (view == _mapView && pixels == _mapPixels &&
             frame.Equals(SceneDb.ObjModel[_mapFrame.Index]?.Name, StringComparison.OrdinalIgnoreCase))
@@ -450,6 +450,7 @@ internal sealed partial class LiveArea
 
     internal void ReleaseMapPanel()
     {
+        ReleaseMapNote();
         _mapPresents = 0;
         if (!_mapPlayer.IsNull) DestroyModelObject(_mapPlayer);
         foreach (DbId pin in _mapPins.Values) DestroyModelObject(pin);

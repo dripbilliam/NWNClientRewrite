@@ -15,6 +15,7 @@ const BubbleText := preload("res://systems/native_data/nameplate_text.gd")
 const Tooltip := preload("res://systems/native_data/item_tooltip.gd")
 const PARTY_ACTION_ORDER := ["map", "inventory", "journal", "character", "options", "spells", "rest", "pvp"]
 const Bearing := preload("res://systems/native_data/party_locator.gd")
+const TextEncoding = preload("res://systems/native_data/native_text_encoding.gd")
 const MapPanel := preload("res://tools/alloy/map_panel.gd")
 const PartyScroll := preload("res://tools/alloy/party_scroll.gd")
 const PartyHealth := preload("res://systems/native_data/party_health.gd")
@@ -72,9 +73,10 @@ func configure(viewport: Window) -> String:
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
 			&"party_panel", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
-			&"measure_party_tip", &"party_tip", &"party_member", &"party_locator", &"party_roster",
+			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
+			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
-			&"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
+			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
@@ -173,6 +175,10 @@ func _begin(world) -> bool:
 		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle, int(get_tree().native_point_shadow_limit()))):
 			return false
 		_started = true
+	var code: int = TextEncoding.legacy_codepage if TextEncoding.legacy_codepage != 0 else TextEncoding.LANGUAGE_CODES[0]
+	var table := TextEncoding.codepage_table(code)
+	if table.is_empty(): return _accept("Missing active HUD code page %d" % code)
+	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_codepage", PackedInt32Array(table.single))): return false
 	_generation = world.generation
 	_area_acknowledged = false
 	_owner_id = world.get_instance_id()
@@ -556,6 +562,9 @@ func pick_party_control(owner: int, point: Vector2) -> String:
 		return ""
 	return reply
 
+func _hud_pixel(point: Vector2) -> Vector2i:
+	return _pointer_pixel(point, _root.get_final_transform(), _presented_size)
+
 func _pick_map(point: Vector2) -> String:
 	if not is_inside_tree() or not _owner_id: return ""
 	var session := get_tree()
@@ -612,7 +621,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
 	if not _accept(PartyScroll.sync(party, _generation)): return false
 	ui.desktop.map_frame.alloy_pick = _pick_map
-	if not _accept(MapPanel.sync(ui, world, _generation)): return false
+	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
 func _sync_members(party, art) -> bool:
@@ -655,27 +664,38 @@ func _sync_members(party, art) -> bool:
 			party.rows.size() - 1, leader, party.scroll.scroll_vertical))
 
 func _sync_party_tooltip(party) -> bool:
-	var tip: Dictionary = party.active_alloy_tooltip()
+	var tip: Dictionary = party.active_alloy_tooltip_input()
+	if tip.has("error"): return _accept(tip.error)
 	if not tip.is_empty():
-		tip.viewport = _root.size
+		tip.viewport = _root.get_visible_rect().size
 		tip.owner = party.actor_id
 		tip.generation = _generation
 	if tip == _party_tip_input: return true
 	_party_tip_input = tip
 	if tip.is_empty():
-		return _accept(ClassDB.class_call_static(BACKEND, &"party_tip", _generation, party.actor_id, "", 0, 0, 0, 0, 0, 0))
-	var chosen := BubbleText.bubble_index(2, func(width: int) -> Array:
-		var metrics: Variant = ClassDB.class_call_static(BACKEND, &"measure_party_tip",
-				_generation, tip.owner, tip.model, tip.label, PartyLayout.FONT, width)
-		if metrics is Array: return metrics
-		_accept(metrics)
-		return [])
-	if chosen < 0: return false
-	var bubble: Array = BubbleText.Bubbles.BUBBLES[chosen]
-	var size := Vector2i(bubble[0], bubble[1])
-	var point := Vector2i(Tooltip.position_at(tip.point, Vector2(tip.viewport), Vector2(size), tip.below))
-	return _accept(ClassDB.class_call_static(BACKEND, &"party_tip", _generation, party.actor_id, bubble[2],
-			point.x, point.y, size.x, size.y, tip.viewport.x, tip.viewport.y))
+		return _accept(ClassDB.class_call_static(BACKEND, &"place_tooltip", _generation, party.actor_id, 0, "", 0, 0, 0, 0, 0, 0))
+	var bubbles: Array = []
+	var extent := Vector2i.ZERO
+	for column in (1 if tip.secondary.is_empty() else 2):
+		var label: PackedByteArray = tip.primary if column == 0 else tip.secondary
+		var chosen := BubbleText.bubble_index(2, func(width: int) -> Array:
+			var metrics: Variant = ClassDB.class_call_static(BACKEND, &"measure_tooltip",
+					_generation, tip.owner, column, tip.model, label, PartyLayout.FONT, width)
+			if metrics is Array: return metrics
+			_accept(metrics)
+			return [])
+		if chosen < 0: return false
+		var bubble: Array = BubbleText.Bubbles.BUBBLES[chosen]
+		bubbles.append(bubble)
+		extent.x += int(bubble[0])
+		extent.y = maxi(extent.y, bubble[1])
+	var point := Vector2i(Tooltip.position_at(tip.point, tip.viewport, Vector2(extent), tip.below))
+	for column in bubbles.size():
+		var bubble: Array = bubbles[column]
+		if not _accept(ClassDB.class_call_static(BACKEND, &"place_tooltip", _generation, tip.owner, column, bubble[2],
+				point.x, point.y, int(bubble[0]), int(bubble[1]), int(tip.viewport.x), int(tip.viewport.y))): return false
+		point.x += int(bubble[0])
+	return true
 
 func _party_bounds(party, button: BaseButton, model: String) -> bool:
 	if button.get("bounds_ready"): return true

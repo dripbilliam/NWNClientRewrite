@@ -478,7 +478,7 @@ func _input(event: InputEvent) -> void:
 	if quickbar_id < 0 or event.echo:
 		return
 	var focus := get_viewport().gui_get_focus_owner()
-	var text_focus := focus is LineEdit or focus is TextEdit
+	var text_focus: bool = focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit", false))
 	if hover_bind_active:
 		if text_focus or not is_instance_valid(key_bindings) or not is_visible_in_tree() or key_bindings.capturing or not key_bindings.pending.is_empty():
 			cancel_hover_binding()

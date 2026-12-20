@@ -152,7 +152,10 @@ func _write_inputs(folder: String) -> bool:
 
 func _start_offscreen(shadow_lights: int) -> bool:
 	var error: String = ClassDB.class_call_static(BACKEND, &"start_offscreen_check", shadow_lights)
-	return _check(error.is_empty(), "start_offscreen_check " + error)
+	if not _check(error.is_empty(), "start_offscreen_check " + error): return false
+	var table := preload("res://systems/native_data/native_text_encoding.gd").codepage_table(1252)
+	error = ClassDB.class_call_static(BACKEND, &"hud_codepage", PackedInt32Array(table.single))
+	return _check(error.is_empty(), "hud_codepage " + error)
 
 func _call(method: StringName) -> bool:
 	var result: Variant = ClassDB.class_call_static(BACKEND, method)
@@ -402,8 +405,8 @@ func _run(folder: String, install: String) -> void:
 					and retired.get("textureReferences") == 0, "area or texture references survived retirement")
 			var models: Dictionary = retired.get("modelRetirement", {})
 			# Nine world models plus the player panel, portrait, HP, map and level controls.
-			_check(models.get("before") == 35 and models.before == models.evicted and models.remaining == 0
-					and models.observed == 35 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
+			_check(models.get("before") == 38 and models.before == models.evicted and models.remaining == 0
+					and models.observed == 38 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
 	var closed := _call(&"shutdown")
 	stream.free()
 	_finished = closed and _pixels_verified and not _failed

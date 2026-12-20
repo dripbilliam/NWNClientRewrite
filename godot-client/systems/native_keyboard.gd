@@ -149,7 +149,8 @@ func context() -> Dictionary:
 	return context_query.call() if context_query.is_valid() else {}
 func enabled() -> bool:
 	var focus:=get_viewport().gui_get_focus_owner()
-	return (not is_instance_valid(key_bindings) or not key_bindings.blocked()) and (not require_focus or get_window().has_focus()) and not (focus is LineEdit or focus is TextEdit)
+	if focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit",false)): return false
+	return (not is_instance_valid(key_bindings) or not key_bindings.blocked()) and (not require_focus or get_window().has_focus())
 func stop(send_stop: bool=true) -> void:
 	_stop_generation+=1
 	_set_camera_drive_heading(-1)

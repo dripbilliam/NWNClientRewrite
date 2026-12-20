@@ -360,13 +360,6 @@ internal sealed partial class LiveArea
         }
     }
 
-    private static byte[] PanelTextBytes(string label)
-    {
-        if (label.AsSpan().IndexOfAnyExceptInRange((char)1, (char)255) >= 0)
-            throw new InvalidDataException("Panel text needs the active game code page.");
-        return Encoding.Latin1.GetBytes(label);
-    }
-
     private static unsafe void RequestGuiView(DbId scene, DbId camera)
     {
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.Cameras.Valid(camera) || SceneDb.CamScene[camera.Index] != scene)
