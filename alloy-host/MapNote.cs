@@ -306,6 +306,9 @@ internal sealed partial class LiveArea
             if (!body.IsNull) DestroyModelObject(body);
             throw;
         }
+        // Reopening within one frame can reuse only slots already on CX's dirty
+        // list. Sync sees the same list length. Fold also checks each slot's mark.
+        if (_noteControls.Count == 5) HitFeed.Fold();
     }
 
     private static void ShowNoteObject(DbId id, bool visible)
@@ -422,12 +425,15 @@ internal sealed partial class LiveArea
     internal float BeginNoteScroll(float time)
     {
         if (!float.IsFinite(time) || time < 0) throw new InvalidDataException("Invalid map note rail size.");
+        bool admitting = _noteUp.IsNull || _noteDown.IsNull;
         if (_noteBar.IsNull) _noteBar = PartyControl("scrollbar_simple", _noteScene, _noteControls["pintextedit"].Body, "scrollmin");
         SetScrollClip(_noteBar, "size", time);
         if (_noteUp.IsNull) _noteUp = PartyControl("pb_scrl_up", _noteScene, _noteBar, "up");
         if (_noteDown.IsNull) _noteDown = PartyControl("pb_scrl_down", _noteScene, _noteBar, "down");
         DbAnim.ComposeFor(_noteUp);
         DbAnim.ComposeFor(_noteDown);
+        // These three controls arrive after the editor's initial bounds query.
+        if (admitting) HitFeed.Fold();
         return NoteBounds("track").W;
     }
 
@@ -580,22 +586,30 @@ internal sealed partial class LiveArea
             OpenMap(view, "pnl_mapgen_4x2", 2, 1, 16);
             Draw();
             long baseline = Draw();
-            OpenNote(1, "pnl_lvlup_sum");
-            AddNoteControl("pintextedit", "ctl_lvlup_sum", new(-2.03f, -1.60f, .2f), default,
-                           font, "Map note", Vector2.Zero, Vector4.One);
-            AddNoteControl("title", "", new(-.07f, 3.79f, .4f), new(4.2f, .25f),
-                           font, "Edit pin text", new(.5f), Vector4.One);
-            Button("okbutton", -2.08f, .6f, "OK");
-            Button("cancelbutton", -.58f, .8f, "Cancel");
-            Button("deletebutton", .91f, 1, "Delete");
+            // As in map_note.gd, position the blank editor before the first rail
+            // layout and read every hit box before a draw can update the scene.
+            Admit(1, "");
+            PlaceNote(30, 50, true, true, "");
+            SetNoteClip("deletebutton", "");
+            Scroll();
+            var firstUp = _noteUp;
+            var firstDown = _noteDown;
+            ReleaseMapNote();
+            Admit(2, "Map note");
+            bool stale = false;
+            try { RequireNote(1); }
+            catch (InvalidOperationException) { stale = true; }
+            if (!stale) throw new InvalidOperationException("Reopened note accepted the previous serial.");
+            RequireNote(2);
             var size = NoteBounds("panel");
             var hooks = NoteBounds("scrollhooks");
             if (MathF.Abs(size.Z - 429) > .01f || MathF.Abs(size.W - 447) > .01f ||
                 MathF.Abs(hooks.W - 312) > .01f || MathF.Abs(NoteBounds("pintextedit").Z - 372) > .01f)
                 throw new InvalidDataException($"Wrong native map note geometry: {size} / {hooks}.");
-            float span = BeginNoteScroll((312 - 3) / 30f);
-            SetNoteScroll((MathF.Round(span) - 3) / 30, 0, "down", "down");
             PlaceNote(30, 50, true, true, "");
+            float span = Scroll();
+            if (SceneDb.Objects.Valid(firstUp) || SceneDb.Objects.Valid(firstDown))
+                throw new InvalidOperationException("Reopened note accepted retired scrollbar handles.");
             var scene = _noteScene;
             var camera = _noteCamera;
             var edit = NoteEdit;
@@ -652,7 +666,7 @@ internal sealed partial class LiveArea
                 ModelCache.RefsOf(frame) != 0 || restored != baseline)
                 throw new InvalidDataException("Map note retirement did not restore the active map.");
             refused = false;
-            try { RequireNote(1); }
+            try { RequireNote(2); }
             catch (InvalidOperationException) { refused = true; }
             if (!refused) throw new InvalidOperationException("Retired note still accepted input.");
             log.Info($"CX map note editor verified. Scene={scene.Value} draws={shown} rail={span}.");
@@ -664,6 +678,31 @@ internal sealed partial class LiveArea
             }
         }
         finally { ReleaseMapPanel(); }
+
+        void Admit(int serial, string text)
+        {
+            OpenNote(serial, "pnl_lvlup_sum");
+            AddNoteControl("pintextedit", "ctl_lvlup_sum", new(-2.03f, -1.60f, .2f), default,
+                           font, text, Vector2.Zero, Vector4.One);
+            AddNoteControl("title", "", new(-.07f, 3.79f, .4f), new(4.2f, .25f),
+                           font, "Edit pin text", new(.5f), Vector4.One);
+            Button("okbutton", -2.08f, .6f, "OK");
+            Button("cancelbutton", -.58f, .8f, "Cancel");
+            Button("deletebutton", .91f, 1, "Delete");
+            log.Info($"Opening note {serial}, panel={_noteFrame.Index}/{_noteFrame.Gen}, dirty={SceneDb.Objects.DirtyMark}, sync={HitFeed.SyncFolds}.");
+        }
+
+        float Scroll()
+        {
+            _ = NoteMetrics();
+            long before = SceneDb.Objects.DirtyMark;
+            float span = BeginNoteScroll((312 - 3) / 30f);
+            SetNoteScroll((MathF.Round(span) - 3) / 30, 0, "down", "down");
+            log.Info($"Note {_noteSerial}, arrows={_noteUp.Index}/{_noteUp.Gen}, {_noteDown.Index}/{_noteDown.Gen}, dirty={before}->{SceneDb.Objects.DirtyMark}, sync={HitFeed.SyncFolds}.");
+            foreach (string tag in new[] { "scrollbar_simple", "thumb", "pb_scrl_up", "pb_scrl_down", "track" })
+                _ = NoteBounds(tag);
+            return span;
+        }
 
         void Button(string tag, float x, float z, string label)
             => AddNoteControl(tag, "ctl_btn_pre_116", new(x, -2.15f, z), default, font, label, new(.5f), Vector4.One);

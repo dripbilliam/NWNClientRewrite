@@ -276,6 +276,14 @@ After distinguishing these from inventory, the user also approved standalone wor
 
 The user separately approved only the standalone SelfActions connection on that branch. Give CX's existing “Everywhere (as self)” pins the actual player identity, allowed action IDs, target validity and server-checked callbacks. Retain CX's handler allowlist, pin storage and selection rules. Preserve original startup and never fabricate original game objects or addresses.
 
+The user separately approved three spellbook connections for #39 on the standalone CX branch. Keep original-game startup, CX layout, navigation, drawing, spell aggregation, target selection and profile rules intact.
+
+- Start and release SpellbookService and its spellbook, Quickcast, spell wheel and shared menu through UiHost with live window input, modal state and catalog artwork.
+- Let SpellbookNative read the server-disclosed player, classes, feats, slots, known and prepared spells, uses, target facts and active game tables.
+- Connect spell cast, cursor, examine, prepare, unprepare, quickbar and sound outputs to NWNAnalog callbacks. The server continues to authorize gameplay. Test actions on an isolated server.
+
+For subsequent small exceptions only, the user authorized proceeding after a successful Git push of the pre-change checkpoint. Document the exact need and scope. Push the current NWNAnalog branch with its matching standalone bundle to the project remote and verify the remote commit before making each such change. A local commit alone does not satisfy this condition. Larger exceptions still require explicit approval.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
@@ -283,8 +291,8 @@ If an additional Alloy-side modification is genuinely unavoidable:
 1. Identify the exact technical dependency.
 2. Demonstrate why backend changes cannot satisfy it.
 3. Explain the smallest necessary exception.
-4. Request explicit user authorization.
-5. Wait for approval before making that modification.
+4. For a small exception covered above, push and verify its pre-change checkpoint. Otherwise request explicit user authorization.
+5. Wait for the required verification or explicit approval before making that modification.
 
 Continue independently achievable inventory work while awaiting a decision.
 
