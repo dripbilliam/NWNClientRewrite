@@ -25,6 +25,11 @@ var _lifetime := []
 var _character := ""
 var _player := -1
 var _pending_toggle := false
+var _suspended := false
+# Server popups and panel restrictions address this same book, including a
+# request received while the first player snapshot is still arriving.
+var wanted: bool:
+	get: return opened or _pending_toggle
 var _cursor := {}
 
 func setup(owner_desktop) -> void:
@@ -60,7 +65,20 @@ func close() -> void:
 	var error := retire()
 	if not error.is_empty(): push_error(error)
 
+func suspend(epoch: int, world) -> String:
+	if view == 0: return ""
+	if not _current() or epoch != generation or not ui.presentation_admitted or not _data._current() \
+			or world.controlled_id != _player or not world.desired.has(_player) or world.area_id != desktop.area_id:
+		return retire()
+	_suspended = true
+	if not installed: return ""
+	var issue := _state(get_viewport().get_mouse_position())
+	if not issue.is_empty(): return issue
+	window(0)
+	return _failure
+
 func sync(epoch: int, session) -> String:
+	_suspended = false
 	if not _failure.is_empty(): return _failure
 	var identity: String = session.current_character_profile()
 	if view != 0 and (not _current() or epoch != generation or identity != _character):
@@ -103,7 +121,7 @@ func _state(point: Vector2, event: InputEventWithModifiers = null, covered := fa
 	var slot := -1
 	if event is InputEventMouseButton and not event.pressed and frame.cx_bar == null and frame.alloy_pick.is_valid():
 		slot = frame.alloy_pick.call(point)
-	var modal: bool = ui.playing_options_active or ui.modal_order.has_live_top() or ui.gui_suspended
+	var modal: bool = _suspended or ui.playing_options_active or ui.modal_order.has_live_top() or ui.gui_suspended
 	var state := PackedInt32Array([int(get_window().has_focus()), int(modal), int(ui.chat.nui_covers(at.x, at.y)),
 		int(covered), int(event.shift_pressed if event != null else Input.is_key_pressed(KEY_SHIFT)),
 		int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
@@ -123,6 +141,9 @@ func _result(value: Variant) -> int:
 func window(command: int, at := Vector2i.ZERO) -> int:
 	if not installed or not _current() or not _failure.is_empty(): return 0
 	return _result(ClassDB.class_call_static(BACKEND, &"cx_spell_window", generation, view, command, at.x, at.y))
+
+func open() -> void:
+	if not wanted: toggle_book()
 
 func toggle_book() -> void:
 	if not installed:

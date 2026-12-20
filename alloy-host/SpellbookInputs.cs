@@ -219,7 +219,7 @@ public static unsafe partial class LiveClient
                 case 2: SpellbookService.ToggleQuickcast(); break;
                 case 3: SpellbookService.OpenRadialAt(x, y); break;
                 case 4: if (SpellbookService.StandaloneHit(x, y)) *value = 1; break;
-                case 5: case 6: case 7:
+                case 5: case 6: case 7: case 8: case 9:
                     if (SpellbookService.StandaloneMouseChord(command - 4, x, y)) *value = 1;
                     break;
                 default: throw new ArgumentOutOfRangeException(nameof(command));
@@ -362,6 +362,13 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     {
         if (!Installed || _quickcast != quickcast)
         {
+            // Let the registered owners release their menu and keyboard claims
+            // before the setting can suppress the corresponding draw callbacks.
+            if (Installed && !quickcast)
+            {
+                if (SpellbookService.StandaloneRadial.Open) SpellbookService.OpenRadialAt(0, 0);
+                if (SpellbookService.StandaloneQuickcast.Open) SpellbookService.StandaloneQuickcast.OnClose!();
+            }
             SpellbookKnobs.QuickcastEnabled.V = quickcast;
             SpellbookKnobs.RadialEnabled.V = quickcast;
             _quickcast = quickcast;
@@ -387,7 +394,8 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             generation = Generation, player = Input.PlayerOid, view = View.ToString(System.Globalization.CultureInfo.InvariantCulture), flags = Flags,
             draws = new[] { draws.Book, draws.Quickcast, draws.Radial, draws.Context },
             spells = Input.Spells.Length, classes = snap.Classes.Count, ready = snap.ReadySpells.Count,
-            icons = SpellbookService.StandaloneIconCount, target = snap.Target.Oid, events = Events.Count
+            icons = SpellbookService.StandaloneIconCount, target = snap.Target.Oid, events = Events.Count,
+            check = SpellbookCheck.Capture(Input, snap)
         };
     }
 

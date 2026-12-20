@@ -74,6 +74,10 @@ func _ready() -> void:
 		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
 	result.functional_only = session._alloy_renderer.functional_check
+	if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and (not result.functional_only \
+			or OS.get_environment("NWNANALOG_ALLOY_SPELLBOOK_CHECK") != "1"):
+		_fail("Spell actions require the isolated untimed spellbook check")
+		return
 	_check_item_spells = OS.get_environment("NWNANALOG_ALLOY_ITEM_CHECK") == "1"
 	if _check_item_spells and not result.functional_only:
 		_fail("Item shortcuts require an untimed functional check")
@@ -610,6 +614,9 @@ func _process(_delta: float) -> void:
 			if address not in ENDPOINTS or address != result.get("endpoint", address):
 				_fail("Expected the selected local DensePerf address")
 				return
+			if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and address != "127.0.0.1:5135":
+				_fail("Spell actions require the isolated server")
+				return
 			result.endpoint = address
 			_advance("character chooser", 75)
 			browser.direct_dialog.invoke("okbutton")
@@ -956,6 +963,10 @@ func _process(_delta: float) -> void:
 				_advance("walk setup", 30)
 			else:
 				if not await _check_map(current, ".rejoined.map.png"): return
+				if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" \
+						and not current.get("spellbook", {}).get("actions", {}).has("restoredSlot"):
+					_fail("No server-confirmed Wizard cast and preparation round trip")
+					return
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_MEMBER_CHECK") == "1":
 					_advance("party summon", 65)
 					var issue: String = await PartyMemberCheck.run(self, session, session.world, current)

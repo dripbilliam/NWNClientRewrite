@@ -8,6 +8,7 @@
 #include <gdextension_interface.h>
 #include <array>
 #include <cmath>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -508,9 +509,18 @@ void bind_client() {
 std::string output(Client::Output read) {
  std::array<char, 16384> bytes{};
  int size = read(bytes.data(), static_cast<int>(bytes.size()));
- if (size < 0 || size >= static_cast<int>(bytes.size()))
-  throw std::runtime_error("Invalid Alloy diagnostic length");
- return std::string(bytes.data(), static_cast<size_t>(size));
+ if (size < 0) throw std::runtime_error("Invalid Alloy diagnostic length");
+ if (size < static_cast<int>(bytes.size())) return std::string(bytes.data(), static_cast<size_t>(size));
+ // A full spell snapshot can exceed the small buffer. Keep room for the terminator.
+ std::string expanded;
+ do {
+  if (size == INT_MAX) throw std::runtime_error("Alloy diagnostic is too large");
+  expanded.resize(static_cast<size_t>(size) + 1);
+  size = read(expanded.data(), static_cast<int>(expanded.size()));
+  if (size < 0) throw std::runtime_error("Invalid Alloy diagnostic length");
+ } while (size >= static_cast<int>(expanded.size()));
+ expanded.resize(static_cast<size_t>(size));
+ return expanded;
 }
 
 GDExtensionClassLibraryPtr library;

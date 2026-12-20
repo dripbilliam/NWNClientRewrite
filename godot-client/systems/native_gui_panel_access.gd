@@ -78,7 +78,7 @@ func bound(panel_id: int):
 	match panel_id:
 		5: return d.players
 		6: return d.journal
-		7: return d.book
+		7: return d.alloy_spells if owner_ui.get("alloy_party")==true else d.book
 		8: return d.sheet
 	return null
 func ordinary(name: String) -> bool:
@@ -156,7 +156,9 @@ func disable_close(panel_id: int,target: int) -> void:
 	match panel_id:
 		5: node.close_players()
 		6: node.close_journal()
-		7: node.wanted=false; node.hide()
+		7:
+			if owner_ui.get("alloy_party")==true: node.toggle_book()
+			else: node.wanted=false; node.hide()
 		8: node.close_sheet()
 func force_open(panel_id: int) -> void:
 	var node=bound(panel_id)

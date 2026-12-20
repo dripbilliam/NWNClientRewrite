@@ -1,0 +1,128 @@
+using CX.Services.Radial;
+using CX.Services.Spellbook;
+using CX.Ui;
+
+namespace NWNAnalog.AlloyHost;
+
+// Opt-in evidence only. No independent layout, lookups that load artwork,
+// window callbacks or changes to the caster's prepared spell ledger.
+internal static class SpellbookCheck
+{
+    private readonly record struct IconPoint(int x, int y, uint spell, string icon);
+
+    internal static object? Capture(SpellbookInput input, SpellbookSnapshot snap)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SPELLBOOK_CHECK") != "1") return null;
+        var book = SpellbookService.StandaloneBook;
+        int level = book.SelectedLevel;
+        var slots = new List<object>();
+        var known = new List<object>();
+        var names = new Dictionary<uint, string>();
+        foreach (var cv in snap.Classes)
+        {
+            for (int lv = 0; lv < cv.Memorized.Length; lv++)
+                foreach (var slot in cv.Memorized[lv])
+                    slots.Add(new
+                    {
+                        classIndex = cv.MultiClassIdx, level = lv, slot = slot.SlotIdx,
+                        spell = slot.IsEmpty ? -1L : slot.SpellId, meta = slot.Meta,
+                        domain = slot.IsDomain, ready = slot.Readied
+                    });
+            foreach (var row in cv.Known[level])
+            {
+                string icon = input.Spells[row.SpellId].Icon;
+                known.Add(new { classIndex = cv.MultiClassIdx, level, spell = row.SpellId, domain = row.IsDomain, icon });
+                // The book visits every base-level row of its selected class
+                // before clipping. Do not ask for another class's unheld icons.
+                if (book.Open && level == 0 && snap.Classes.Count == 1 && SpellbookService.StandaloneDraws.Book > 0)
+                    names[row.SpellId] = icon;
+            }
+        }
+        var entries = new List<object>();
+        foreach (var e in snap.ReadySpells)
+        {
+            names[e.SpellId] = e.Info.Icon;
+            entries.Add(new
+            {
+                classIndex = e.MultiClassIdx, level = e.SpellLevel, spell = e.SpellId,
+                domain = e.DomainLevel, meta = e.Meta, uses = e.UsesLeft, icon = e.Info.Icon,
+                hostile = e.Info.Hostile, mask = e.Info.TargetType, child = e.Info.HasSubSpells
+            });
+        }
+        var menu = SpellbookService.StandaloneContext;
+        var points = new List<IconPoint>();
+        if (!menu.Open && !SpellbookService.StandaloneRadial.Open && book.Open != SpellbookService.StandaloneQuickcast.Open)
+        {
+            // A shared texture cannot establish which of two different spells
+            // was drawn. Preserve duplicate placements of the same spell.
+            var byTexture = new Dictionary<uint, uint>();
+            foreach (var (spell, icon) in names)
+            {
+                if (icon.Length == 0) continue;
+                uint texture = (uint)RadialIcons.StandaloneTid(icon);
+                if (texture != 0 && !byTexture.TryAdd(texture, spell)) byTexture[texture] = uint.MaxValue;
+            }
+            foreach (var layer in UiHost.Layers)
+                foreach (var q in Quads(layer, UiDrawKind.Icon))
+                    if (byTexture.TryGetValue(q.Texture, out uint spell) && spell != uint.MaxValue)
+                        points.Add(new(q.X, q.Y, spell, names[spell]));
+            points.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+        }
+        return new
+        {
+            level, player = snap.PlayerOid, slots, entries, known, points, menu = Menu(menu),
+            book = new { x = book.X, y = book.Y, w = book.W, h = book.H }
+        };
+    }
+
+    private static object? Menu(CascadeMenu menu)
+    {
+        if (!menu.Open) return null;
+        int depth = menu.Depth, top = depth - 1;
+        var level = menu.Level(top);
+        int[] vertices = new int[level.Items.Length];
+        foreach (var q in Quads(UiLayer.Popup, UiDrawKind.Text))
+        {
+            int index = menu.ItemAt(top, q.X, q.Y);
+            if ((uint)index < vertices.Length) vertices[index] += 6;
+        }
+        return new
+        {
+            depth, hover = level.Hover, vertices = vertices.Sum(),
+            rows = level.Items.Select((item, index) =>
+            {
+                int x = (int)(level.X + level.W * .5f);
+                int y = (int)(menu.RowTop(top, index) + menu.ItemH * .5f);
+                return new
+                {
+                    tag = item.Tag as string ?? "", label = item.Label, x, y,
+                    child = item.HasChildren, disabled = item.Disabled, vertices = vertices[index],
+                    hit = menu.ItemAt(top, x, y) == index && SpellbookService.StandaloneHit(x, y)
+                };
+            }).ToArray()
+        };
+    }
+
+    // Read the same CX draw streams consumed by GuiPass. Restrict observations
+    // to positive-opacity quads where the CX input owner still holds the point.
+    private static IEnumerable<(int X, int Y, uint Texture)> Quads(UiLayer layer, UiDrawKind kind)
+    {
+        var stream = UiHostService.Windows(layer);
+        for (int i = 0; i < stream.CmdN; i++)
+        {
+            var cmd = stream.Cmds[i];
+            if (cmd.Kind != kind || !(cmd.Alpha > 0f)) continue;
+            for (int v = cmd.First; v + 5 < cmd.First + cmd.Count; v += 6)
+            {
+                int a = v * VertexBatch.Floats, b = (v + 2) * VertexBatch.Floats;
+                if (!(stream.Verts[a + VertexBatch.Floats - 1] > 0f)) continue;
+                int x = (int)(.5f * (stream.Verts[a] + stream.Verts[b]) + cmd.OffX);
+                int y = (int)(.5f * (stream.Verts[a + 1] + stream.Verts[b + 1]) + cmd.OffY);
+                if (cmd.Clip && (x < cmd.Cx || x >= cmd.Cx + cmd.Cw || y < cmd.Cy || y >= cmd.Cy + cmd.Ch)) continue;
+                var owner = UiHost.HitTest(x, y);
+                if (owner?.Band == layer && SpellbookService.OwnsStandaloneWindow(owner))
+                    yield return (x, y, cmd.Tex);
+            }
+        }
+    }
+}

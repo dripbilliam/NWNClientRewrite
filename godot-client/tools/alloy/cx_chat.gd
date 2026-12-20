@@ -272,6 +272,8 @@ func _input(event: InputEvent) -> void:
 				MOUSE_BUTTON_LEFT: button = 1
 				MOUSE_BUTTON_MIDDLE: button = 2
 				MOUSE_BUTTON_RIGHT: button = 3
+				MOUSE_BUTTON_XBUTTON1: button = 4
+				MOUSE_BUTTON_XBUTTON2: button = 5
 				MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 					if not down: return
 					wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1

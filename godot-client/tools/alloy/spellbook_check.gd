@@ -1,7 +1,7 @@
 extends RefCounted
 
-## Run through the installed character's HUD. No spell, target, slot or
-## profile is selected. The enclosing visit owns cancellation and deadlines.
+## The enclosing visit owns cancellation and deadlines. The additional cast
+## and spent-slot round trip requires explicit opt-in on the isolated rejoin.
 const Keyboard = preload("res://tools/alloy/chat_check.gd")
 const BOOK := 8
 const QUICKCAST := 16
@@ -36,18 +36,27 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 			return "Lost native spellbook session during %s: %s" % [label, panel]
 		proof.last = panel
 		if state.presents < before + 2 or not renderer.world_presented(world, visit.epoch): continue
-		if label != "restored" and not cx.quickcast_enabled: return "Run-only Quickcast input was lost"
+		if label not in ["restored", "preferenceOff"] and not cx.quickcast_enabled: return "Run-only Quickcast input was lost"
 		if int(panel.flags) != flags or cx.keyboard != bool(flags & KEYS) or cx.opened != bool(flags & BOOK) \
 				or panel.events != 0 or not cx.desktop.target.is_empty():
-			return "Unexpected spellbook focus, action or window during %s: %s" % [label, panel]
+			return "Unexpected spellbook state during %s flags=%d pending=%d draws=%s" % [label, panel.flags, panel.events, panel.draws]
 		if not panel.draws is Array or panel.draws.size() != 4: return "Missing CX spell draw evidence"
 		if drawing >= 0:
 			var classes: Array = cx.desktop.actor().replicated.stats.classes
 			if panel.classes <= 0 or panel.classes > classes.size() or panel.icons <= 0 or panel.ready <= 0 \
 					or panel.spells != cx.ui.text.tables.spells.orderedRows.size():
 				return "Incomplete installed spell snapshot during %s: %s" % [label, panel]
+		# CascadeMenu starts its fade at zero on the first recorded frame.
+		# Do not click a row until CX has submitted visible glyphs and owns its hit.
+		if flags & MENU:
+			var menu: Variant = panel.check.menu
+			if not menu is Dictionary or menu.vertices <= 0 or menu.rows.any(func(r): return r.vertices <= 0 or not r.hit):
+				continue
 		if not previous.is_empty():
 			for i in 4:
+				if i == 3 and (flags & MENU):
+					if panel.draws[i] <= previous[i]: return "CX context did not draw during " + label
+					continue
 				if i != drawing and panel.draws[i] != previous[i]:
 					return "Unexpected spell draw during %s: %s -> %s" % [label, previous, panel.draws]
 			if drawing >= 0 and panel.draws[drawing] <= previous[drawing]: continue
@@ -56,27 +65,247 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 		return ""
 	return "No submitted CX spell draw or aligned presentation during " + label
 
+static func _command(run, world, visit: Dictionary, cx, text: String) -> String:
+	var root: Window = run.session.root
+	var chat: Dictionary = run.session._alloy_renderer.stats().chat
+	if not text in ["/qc", "/srad"] or chat.editing or chat.length != 0: return "Occupied CX chat before spell command"
+	Keyboard._key(root, KEY_ENTER)
+	for i in text.length():
+		Keyboard._key(root, text.to_upper().unicode_at(i) as Key, text.unicode_at(i))
+	var typed := await Keyboard._sample(run, world, visit, true, text.length(), chat.view)
+	if typed.is_empty() or not _current(run, world, visit, cx, int(visit.spellbook.view)):
+		return "CX chat did not receive spell command " + text
+	visit.spellbook.draws = run.session._alloy_renderer.stats().spells.draws.duplicate()
+	Keyboard._key(root, KEY_ENTER)
+	var closed := await Keyboard._sample(run, world, visit, false, 0, chat.view)
+	if closed.is_empty() or closed.sent != chat.sent: return "Spell command did not stay local " + text
+	visit.spellbook.get_or_add("commands", []).append(text)
+	return ""
+
+# Live loopback Wizard only. Match a drawn CX icon, inspect the resulting menu,
+# and confirm the server's playerState update before treating a cast as spent.
+const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+const LIGHT := 100
+const MENU := 64
+
+static func _light_points(panel: Dictionary) -> Array:
+	return panel.check.points.filter(func(p): return p.spell == LIGHT and p.icon.to_lower() == "is_light")
+
+static func _click(cx, point: Dictionary, button: MouseButton) -> bool:
+	var root: Window = cx.get_window()
+	var at := root.get_final_transform().affine_inverse() * Vector2(point.x + 0.5, point.y + 0.5)
+	if not root.has_focus() or not cx.blocks_pointer(at): return false
+	Pointer._button(root, at, true, button)
+	Pointer._button(root, at, false, button)
+	return true
+
+static func _row(menu: Dictionary, tag: String) -> Dictionary:
+	var rows: Array = menu.rows.filter(func(r): return r.tag == tag)
+	if rows.size() != 1 or rows[0].disabled or rows[0].child or not rows[0].hit or rows[0].vertices <= 0: return {}
+	return rows[0]
+
+static func _menu(run, world, visit: Dictionary, cx, point: Dictionary, label: String, owner: int) -> String:
+	if not _click(cx, point, MOUSE_BUTTON_RIGHT): return "CX missed Light at " + label
+	var issue := await _sample(run, world, visit, cx, label, owner | MENU | KEYS, 0 if owner == BOOK else 1)
+	if not issue.is_empty(): return issue
+	var menu: Variant = visit.spellbook.last.check.menu
+	if not menu is Dictionary or menu.depth != 1 or menu.vertices <= 0 or _row(menu, "self").is_empty():
+		return "Missing CX spell context rows at %s: %s" % [label, menu]
+	return ""
+
+static func _memory(cx) -> Array:
+	return cx.desktop.actor().get("playerState", {}).get("spellbooks", {}).get("0", {}).get("memorized", {}).get("0", [])
+
+static func _matches(panel: Dictionary, memory: Array, uses: int) -> bool:
+	var entries: Array = panel.check.entries.filter(func(r): return r.classIndex == 0 and r.level == 0 and r.spell == LIGHT)
+	if entries.size() != 1 or entries[0].uses != uses or entries[0].hostile or entries[0].child \
+			or entries[0].domain != 0 or entries[0].meta != 0 or not (int(entries[0].mask) & 1): return false
+	var slots: Array = panel.check.slots.filter(func(r): return r.classIndex == 0 and r.level == 0)
+	if slots.size() != memory.size(): return false
+	for index in slots.size():
+		var slot: Dictionary = slots[index]
+		if slot.slot != index: return false
+		if memory[index] == null:
+			if slot.spell != -1: return false
+		elif slot.spell != memory[index].spell or slot.ready != bool(memory[index].ready) \
+				or slot.domain != bool(memory[index].domain) or slot.meta != memory[index].metamagic: return false
+	return true
+
+static func _ledger(run, world, visit: Dictionary, cx, label: String, flags: int, expected: Array) -> String:
+	var proof: Dictionary = visit.spellbook
+	proof.waiting = label
+	for frame in 400:
+		await RenderingServer.frame_post_draw
+		if not _current(run, world, visit, cx, int(proof.view)) or not _exclusive(cx.desktop):
+			return "Lost spell owner during " + label
+		var panel: Variant = run.session._alloy_renderer.stats().spells
+		if not panel is Dictionary or panel.view != proof.view or panel.flags != flags or not cx.desktop.target.is_empty():
+			return "Lost native window during " + label
+		var slots := _memory(cx)
+		proof.last = panel
+		if label == "spent" and not proof.actions.has("slot"):
+			if slots.size() != expected.size(): continue
+			for index in slots.size():
+				if slots[index] == null or slots[index].spell != LIGHT or slots[index].ready: continue
+				var spent: Array = expected.duplicate(true)
+				# Preserve the received flag's type. JSON represents this byte as a
+				# float and nested Dictionary equality is type-sensitive.
+				if not expected[index].ready: continue
+				spent[index].ready = slots[index].ready
+				if spent == slots:
+					proof.actions.slot = index
+					expected = spent
+					break
+			if not proof.actions.has("slot"): continue
+		if expected != slots or not _matches(panel, slots, 1): continue
+		proof.actions[label] = slots.duplicate(true)
+		return await _sample(run, world, visit, cx, label, flags, 0 if flags == BOOK else 1)
+	return "Server and CX did not agree after %s: %s" % [label, _memory(cx)]
+
+static func _actions(run, world, visit: Dictionary, cx) -> String:
+	var proof: Dictionary = visit.spellbook
+	var memory := _memory(cx).duplicate(true)
+	var points := _light_points(proof.last)
+	if points.size() != 1 or not _matches(proof.last, memory, 2) or memory.has(null) \
+			or memory.filter(func(s): return s.spell == LIGHT and s.ready and not s.domain and s.metamagic == 0).size() != 2:
+		return "Missing two ready Light slots and a unique Quickcast icon"
+	proof.actions = {"before":memory}
+	var issue := await _menu(run, world, visit, cx, points[0], "lightMenu", QUICKCAST)
+	if not issue.is_empty(): return issue
+	var action := _row(proof.last.check.menu, "self")
+	if not _click(cx, action, MOUSE_BUTTON_LEFT): return "Missing Cast on Self"
+	issue = await _ledger(run, world, visit, cx, "spent", QUICKCAST, memory)
+	if not issue.is_empty(): return issue
+	issue = await _command(run, world, visit, cx, "/qc")
+	if not issue.is_empty(): return issue
+	issue = await _sample(run, world, visit, cx, "afterLight", 0)
+	if not issue.is_empty(): return issue
+	cx.desktop.panel("spells")
+	issue = await _sample(run, world, visit, cx, "memory", BOOK, 0)
+	if not issue.is_empty(): return issue
+	points = _light_points(proof.last)
+	if points.size() != 3: return "Expected one known and two memorized copies of Light"
+	var known := {}
+	var cleared := false
+	for i in points.size():
+		if not _light_points(proof.last).has(points[i]): return "Light placement changed"
+		issue = await _menu(run, world, visit, cx, points[i], "inspect%d" % i, BOOK)
+		if not issue.is_empty(): return issue
+		var menu: Dictionary = proof.last.check.menu
+		var forget := _row(menu, "forget")
+		if not menu.rows.any(func(r): return r.tag == "forget"):
+			known = points[i]
+		elif forget.get("label") == "Forget Spell":
+			if known.is_empty() or proof.actions.spent != _memory(cx): return "No confirmed known Light entry before clearing"
+			if not _click(cx, forget, MOUSE_BUTTON_LEFT): return "CX missed the spent Light menu action"
+			var empty: Array = proof.actions.spent.duplicate(true)
+			empty[proof.actions.slot] = null
+			issue = await _ledger(run, world, visit, cx, "cleared", BOOK, empty)
+			if not issue.is_empty(): return issue
+			cleared = true
+			break
+		Keyboard._key(run.session.root, KEY_ESCAPE)
+		issue = await _sample(run, world, visit, cx, "closed%d" % i, BOOK, 0)
+		if not issue.is_empty(): return issue
+	if not cleared or not _light_points(proof.last).has(known): return "Missing spent or known Light entry"
+	if not _click(cx, known, MOUSE_BUTTON_LEFT): return "Known Light lost its book hit"
+	issue = await _ledger(run, world, visit, cx, "restoredSlot", BOOK, proof.actions.spent)
+	if not issue.is_empty(): return issue
+	Keyboard._key(run.session.root, KEY_ESCAPE)
+	issue = await _sample(run, world, visit, cx, "memoryClosed", 0)
+	if not issue.is_empty(): return issue
+	issue = await _command(run, world, visit, cx, "/qc")
+	if not issue.is_empty(): return issue
+	return await _sample(run, world, visit, cx, "quickcastAfterCast", QUICKCAST, 1)
+
+static func _edit_keys(run, world, visit: Dictionary, cx) -> String:
+	var root: Window = run.session.root
+	var proof: Dictionary = visit.spellbook
+	var panel: Dictionary = proof.last
+	var window: Dictionary = panel.check.book
+	var before := _light_points(panel)
+	if before.size() != 3 or panel.check.level != 0: return "Missing installed Light entries before search"
+	# Exercise the search field through the real viewport at the trial HUD scale.
+	var field := Vector2(window.x + window.w * 0.5, window.y + window.h * 0.132)
+	if not cx.blocks_pointer(root.get_final_transform().affine_inverse() * field): return "Search field lost its book hit"
+	Keyboard._click(root, field)
+	var typing := BOOK | KEYS | 4
+	var issue := await _sample(run, world, visit, cx, "search", typing, 0)
+	if not issue.is_empty(): return issue
+	for i in 4: Keyboard._key(root, KEY_Z, 122)
+	issue = await _sample(run, world, visit, cx, "noMatches", typing, 0)
+	if not issue.is_empty(): return issue
+	if _light_points(proof.last).size() >= before.size(): return "Search input did not filter the known spell column"
+	Keyboard._key(root, KEY_A, 0, true)
+	Keyboard._key(root, KEY_BACKSPACE)
+	issue = await _sample(run, world, visit, cx, "clearedSearch", typing, 0)
+	if not issue.is_empty(): return issue
+	if _light_points(proof.last) != before: return "Ctrl+A and Backspace did not restore the original spell icons"
+	Keyboard._key(root, KEY_ESCAPE)
+	issue = await _sample(run, world, visit, cx, "searchClosed", BOOK, 0)
+	if not issue.is_empty(): return issue
+	issue = await _menu(run, world, visit, cx, before[0], "arrowMenu", BOOK)
+	if not issue.is_empty(): return issue
+	var hover: int = proof.last.check.menu.hover
+	Keyboard._key(root, KEY_DOWN)
+	issue = await _sample(run, world, visit, cx, "arrowDown", BOOK | KEYS | MENU, 0)
+	if not issue.is_empty(): return issue
+	if proof.last.check.menu.hover < 0 or proof.last.check.menu.hover == hover: return "Arrow key did not move the CX spell menu"
+	Keyboard._key(root, KEY_ESCAPE)
+	return await _sample(run, world, visit, cx, "arrowClosed", BOOK, 0)
+
 static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	var root: Window = run.session.root
 	cx.desktop.panel("spells")
 	var issue := await _sample(run, world, visit, cx, "book", BOOK, 0)
 	if not issue.is_empty(): return issue
+	if run._character == run.CHARACTER and run.result.visits.size() == 1 and visit.epoch == run.result.visits[0].epoch:
+		issue = await _edit_keys(run, world, visit, cx)
+		if not issue.is_empty(): return issue
 	Keyboard._key(root, KEY_ESCAPE)
 	issue = await _sample(run, world, visit, cx, "bookClosed", 0)
 	if not issue.is_empty(): return issue
-	cx.window(cx.QUICKCAST)
+	# Exercise the same owner used when server panel effects are drained.
+	var access = cx.ui.gui_panel_access
+	if access.bound(7) != cx: return "Panel 7 is not bound to the CX spellbook"
+	access.force_open(7)
+	access.force_open(7)
+	issue = await _sample(run, world, visit, cx, "popup", BOOK, 0)
+	if not issue.is_empty(): return issue
+	access.disable_close(7, access.Policy.INVALID)
+	issue = await _sample(run, world, visit, cx, "disabled", 0)
+	if not issue.is_empty(): return issue
+	issue = await _command(run, world, visit, cx, "/qc")
+	if not issue.is_empty(): return issue
 	issue = await _sample(run, world, visit, cx, "quickcast", QUICKCAST, 1)
 	if not issue.is_empty(): return issue
-	cx.window(cx.QUICKCAST)
+	if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and run._character == run.CHARACTER \
+			and run.result.visits.size() == 2 and is_same(visit, run.result.visits[1]):
+		issue = await _actions(run, world, visit, cx)
+		if not issue.is_empty(): return issue
+	issue = await _command(run, world, visit, cx, "/qc")
+	if not issue.is_empty(): return issue
 	issue = await _sample(run, world, visit, cx, "quickcastClosed", 0)
 	if not issue.is_empty(): return issue
 	var center := (root.get_visible_rect().size * 0.5).floor()
-	cx.window(cx.RADIAL, Vector2i(root.get_final_transform() * center))
+	issue = await _command(run, world, visit, cx, "/srad")
+	if not issue.is_empty(): return issue
 	issue = await _sample(run, world, visit, cx, "wheel", RADIAL | KEYS, 2)
 	if not issue.is_empty(): return issue
 	if not cx.blocks_pointer(center): return "Open spell wheel missed the native pointer"
 	Keyboard._key(root, KEY_ESCAPE)
-	return await _sample(run, world, visit, cx, "wheelClosed", 0)
+	issue = await _sample(run, world, visit, cx, "wheelClosed", 0)
+	if not issue.is_empty(): return issue
+	# Turning off the client preference while both windows are open must
+	# release CX's viewport grab and keyboard claim as well as stop drawing.
+	cx.window(cx.QUICKCAST)
+	cx.window(cx.RADIAL, Vector2i(root.get_final_transform() * center))
+	if cx.window(0) != (QUICKCAST | RADIAL | KEYS): return "Could not arm the live disable check"
+	cx.quickcast_enabled = false
+	issue = await _sample(run, world, visit, cx, "preferenceOff", 0)
+	if not issue.is_empty(): return issue
+	if cx.blocks_pointer(center): return "Disabled CX wheel retained pointer capture"
+	return ""
 
 static func check(run, world, visit: Dictionary) -> String:
 	if OS.get_environment("NWNANALOG_ALLOY_SPELLBOOK_CHECK") != "1": return ""

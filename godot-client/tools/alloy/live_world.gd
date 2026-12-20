@@ -535,7 +535,9 @@ func _sync_blind_lights(world) -> bool:
 	_view_lights = live
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
-func _clear_party_panel(ui) -> bool:
+func _clear_party_panel(ui, world) -> bool:
+	if is_instance_valid(ui) and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
+		if not _accept(ui.desktop.alloy_spells.suspend(_generation, world)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
 		if ui.gui_suspended and not ui.closed and ui.generation == _generation and ui.presentation_admitted:
 			if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
@@ -601,7 +603,7 @@ func _pick_map(point: Vector2) -> String:
 
 func _sync_party_panel(ui, world) -> bool:
 	var party = _current_party(ui, world, true)
-	if party == null: return _clear_party_panel(ui)
+	if party == null: return _clear_party_panel(ui, world)
 	var player: Dictionary = party.rows[0]
 	if not ui.alloy_party or not party.alloy_player(player):
 		return _accept("Player panel still has a Godot artwork owner")
@@ -613,7 +615,7 @@ func _sync_party_panel(ui, world) -> bool:
 	var layout = ui.desktop.party_frame
 	if not layout.layout_ready:
 		if not layout.failure.is_empty(): return _accept(layout.failure)
-		if not layout.jobs.is_empty(): return _clear_party_panel(ui)
+		if not layout.jobs.is_empty(): return _clear_party_panel(ui, world)
 		# A real CX backing supplies the remaining member list anchors. Keep
 		# the panel out of the view list until the art and input gate opens.
 		var anchors := {}
@@ -625,7 +627,7 @@ func _sync_party_panel(ui, world) -> bool:
 		if not layout.layout_ready: return _accept(layout.failure)
 		return true
 	if party.art_pending or not party.is_visible_in_tree():
-		return _clear_party_panel(ui)
+		return _clear_party_panel(ui, world)
 	var portrait: String = ui.desktop.art.portrait_resource(str(player.portraitKey))
 	if portrait.is_empty(): return _accept("Missing portrait for the controlled party member")
 	var clip := ""

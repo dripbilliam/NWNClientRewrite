@@ -284,6 +284,8 @@ The user separately approved three spellbook connections for #39 on the standalo
 
 For subsequent small exceptions only, the user authorized proceeding after a successful Git push of the pre-change checkpoint. Document the exact need and scope. Push the current NWNAnalog branch with its matching standalone bundle to the project remote and verify the remote commit before making each such change. A local commit alone does not satisfy this condition. Larger exceptions still require explicit approval.
 
+Small standalone keyboard exception for #39 under the pre-change push rule. The spellbook search, loadout name and radial rename controls use shared TextInput, which compares SDL key codes and calls original clipboard functions. The standalone spell menu also checks SDL arrow codes in CascadeMenu. NWNAnalog supplies actual window keys and clipboard callbacks to SpellbookWindowInput, but these controls cannot receive them. After the verified checkpoint, pass those same inputs only to these three spell editors and the spell context menu. Preserve CX editing, selection, navigation and original defaults for all other callers.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

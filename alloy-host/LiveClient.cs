@@ -52,9 +52,10 @@ public static unsafe partial class LiveClient
     {
         if (dst == null || capacity <= 0) return 0;
         var buffer = new Span<byte>(dst, capacity);
-        Encoding.UTF8.GetEncoder().Convert(text.AsSpan(), buffer[..^1], true, out _, out int count, out _);
+        Encoding.UTF8.GetEncoder().Convert(text.AsSpan(), buffer[..^1], true, out _, out int count, out bool complete);
         buffer[count] = 0;
-        return count;
+        // Readers must retry a short buffer. A truncated spell ledger is invalid JSON.
+        return complete ? count : Encoding.UTF8.GetByteCount(text);
     }
 
     [UnmanagedCallersOnly]

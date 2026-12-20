@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {compileFunction} from 'node:vm';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
+import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
+import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
 import {dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
@@ -18,6 +22,51 @@ function harness(){
  const deliver=async message=>{peer.emit('message',message);await s.delivery;};
  return {s,peer,sent,deliver};
 }
+
+test('actual Host spell commands cannot migrate to a replacement controlled creature in the same area',async t=>{
+ // Run the production dispatch, including the actorId it derives from the live
+ // session. Calling the session methods alone would bypass this ownership gate.
+ const host=readFileSync(new URL('../native-session-host.cjs',import.meta.url),'utf8');
+ const start=host.indexOf('  const scope={areaId:message.areaId,areaGeneration:message.generation};');
+ const stop=host.indexOf("  else if(message.kind==='walk')",start);
+ assert.ok(start>=0&&stop>start,'native action dispatch boundaries');
+ const actions=host.slice(start,stop);
+ const dispatch=compileFunction(`
+  const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false,levelSourceCheck=false;
+  return async message=>{${actions}};
+ `,['session','send'],{filename:'actual-native-spell-dispatch.cjs'});
+ const {s:session,sent:packets}=harness(),replies=[];
+ t.after(()=>session.disconnect());
+ const command=dispatch(session,row=>replies.push(row.message));
+ const generation=session.areaGeneration,areaId=AREA,previous=PC,current=0x80000003;
+ session.world.registry.addObjectAtPos(current,{id:current,areaId,objectType:5});
+ session.objectRules.spellInputInfo=id=>id===123?{targetType:4}:null;
+ const spell={spellId:123,classIndex:1,domainLevel:2,metamagic:1},point=[1,2,3];
+ const issued=[
+  [{kind:'native-cast',...spell,position:point,spontaneous:1},r=>spellCastRequest({...r,targetType:4})],
+  [{kind:'native-cast',...spell,position:point,requestId:47},r=>spellCastRequest({...r,targetType:4})],
+  [{kind:'native-spell-like',spellId:123,casterLevel:5,position:point},spellLikeCastRequest],
+  [{kind:'native-prepare',...spell,slot:0},spellPreparationRequest],
+  [{kind:'native-prepare',clear:true,classIndex:1,level:4,slot:0},spellPreparationClearRequest],
+  [{kind:'native-quickbar-assign',index:8,button:{type:2,intParam:123,classIndex:1,domainLevel:2,metamagic:1}},quickbarAssignmentRequest]
+ ].map(([action,encode])=>[{...action,generation,areaId,actorId:session.world.localObjectId},encode]);
+ session.world.localObjectId=current;
+ for(const [request,encode] of issued){
+  const before=packets.length,bar=structuredClone(session.world.quickbar);
+  for(const actorId of [previous,undefined]){
+   await command({...request,actorId});
+   const reply=replies.shift();
+   assert.equal(reply.action,request.kind);assert.equal(reply.accepted,false);
+   assert.match(reply.text,/old controlled creature/);
+   assert.equal(packets.length,before,request.kind);assert.deepEqual(session.world.quickbar,bar);
+  }
+  await command({...request,actorId:current});
+  const reply=replies.shift();
+  assert.equal(reply.action,request.kind);assert.equal(reply.accepted,true,reply.text);
+  assert.equal(packets.length,before+1);assert.deepEqual(packets.at(-1),[...encode(request)]);
+ }
+ assert.equal(replies.length,0);
+});
 
 test('CX owns the away and return requests, including repeated replies to the same cell',async()=>{
  const h=harness(),s=h.s,scope={areaId:AREA,areaGeneration:2};
