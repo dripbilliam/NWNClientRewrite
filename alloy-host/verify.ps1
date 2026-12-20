@@ -208,6 +208,8 @@ if ($TilePixels -or $ModelLifetime) {
             & node --test "$project/tools/alloy/motion_identity_check.mjs" "$project/tools/raw-world-deltas.test.cjs" 2>&1 |
                 Tee-Object -FilePath (Join-Path $out 'motion-identity.log') | Select-Object -Last 7
             if ($LASTEXITCODE) { throw "Failed motion ownership checks. See $out/motion-identity.log" }
+            Invoke-AlloyClientCheck 'controlled_loop_travel_test' 'Alloy controlled loop travel verified'
+            Invoke-AlloyClientCheck 'blind_lights_check' 'Alloy installed blackout ownership verified'
             $checks += 'object_identity_check', 'session_motion_check', 'actor_lifetime_check'
         }
         foreach ($name in $checks) { Invoke-AlloyClientCheck $name }

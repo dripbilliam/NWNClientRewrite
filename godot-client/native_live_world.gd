@@ -251,6 +251,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			for owned in [world_input,hud,registry]:
 				if is_instance_valid(owned):owned.process_mode=Node.PROCESS_MODE_DISABLED;owned.queue_free()
 			if is_instance_valid(world):
+				state.controlled_loops = world.effects.controlled_loops_for_travel()
 				carry_area_audio_for_transition(world, int(message.generation))
 				native_scene_retiring(world)
 				world_retirement.retire(world)
@@ -344,6 +345,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			if result.get("done",false) and native_entry_snapshot_current(state):
 				# The session report embeds this exact renderer receipt in the
 				# serial-bearing entry row. Generations can repeat on reconnect.
+				world.effects.accept_controlled_loops(state.get("controlled_loops", {}))
 				world.set_meta("native_entry_playable_receipt",[state.playable_connection,result])
 				state.renderer_done=true;_native_entry_next(state,"ui")
 		"ui":
@@ -748,6 +750,7 @@ func receive(message: Dictionary) -> void:
 			creation_trace("snapshot:received")
 			if not initialized or int(message.generation)<epoch: return
 			var data: Dictionary=message.data
+			var controlled_loops := {}
 			if is_instance_valid(world): world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5))
 			if int(message.generation)!=epoch:
 				creation_trace("snapshot:transition-begin")
@@ -764,6 +767,7 @@ func receive(message: Dictionary) -> void:
 				for owned in [world_input,hud,registry]:
 					if is_instance_valid(owned): owned.process_mode=Node.PROCESS_MODE_DISABLED; owned.queue_free()
 				if is_instance_valid(world):
+					controlled_loops = world.effects.controlled_loops_for_travel()
 					carry_area_audio_for_transition(world, int(message.generation))
 					native_scene_retiring(world)
 					world_retirement.retire(world)
@@ -858,6 +862,7 @@ func receive(message: Dictionary) -> void:
 				creation_trace("snapshot:world-receive-before")
 				if not snapshot_metadata.is_empty() and is_same(snapshot_metadata_objects,data.objects):world.stage_received_metadata(data.objects,snapshot_metadata)
 				world.receive(data.objects,int(data.controlledId))
+				if not controlled_loops.is_empty(): world.effects.accept_controlled_loops(controlled_loops)
 				creation_trace("snapshot:world-receive-after")
 				FrameProfile.finish("snapshot_world_apply",world_began)
 				var ui_began:=FrameProfile.begin()

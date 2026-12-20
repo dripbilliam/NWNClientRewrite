@@ -51,6 +51,13 @@ func configure(owner) -> void:
 	cache.configure({"connection": client.connection, "areaId": client.area_id, "generation": client.generation, "transferId": client.world_scope.ticket})
 	process_priority = 45
 
+# Pending reservations are live. A finished or ceasing runtime no longer
+# participates in either loop removal or retained-player travel.
+static func _live_loop(entry: Dictionary) -> bool:
+	if entry.removed: return false
+	var runtime = entry.runtime
+	return runtime == null or (not runtime.state.finishedF4 and not runtime.phase.has_cessation())
+
 func receive(message: Dictionary) -> void:
 	if closed:
 		return
@@ -81,11 +88,9 @@ func receive(message: Dictionary) -> void:
 			# already finished or in cessation. Pending reservations participate.
 			for entry in _member_entries(int(message.actorId),0):
 				if message.has("effectId") and int(entry.id)!=int(message.effectId):continue
-				if entry.privateToken != 0 or entry.actor != int(message.actorId) or entry.visual != int(message.visualId) or entry.removed:
+				if entry.privateToken != 0 or entry.actor != int(message.actorId) or entry.visual != int(message.visualId) or not _live_loop(entry):
 					continue
 				var runtime = entry.runtime
-				if runtime != null and (runtime.state.finishedF4 or runtime.phase.has_cessation()):
-					continue
 				entry.removed = true
 				stats.removed += 1
 				if runtime == null:

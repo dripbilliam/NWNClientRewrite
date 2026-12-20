@@ -311,6 +311,49 @@ func prepared(id: int,result: Dictionary) -> void:
 				return
 		bundles[job.name] = result
 		if development: _reload_resident_effect_surfaces(job.name, result)
+# A client-area message reattaches the controlled creature. Its loop list is
+# updated by deltas and the server need not send a second add on travel.
+# Carry only the accepted gameplay records, never a runtime, model or CX ID.
+func controlled_loops_for_travel() -> Dictionary:
+	if closed: return {}
+	var actor := int(world.controlled_id)
+	if not world.desired.has(actor) or removed_states.get(actor, false): return {}
+	var source: Dictionary = world.desired[actor].object
+	var owner := PresentationLifetime.token(source)
+	if not owner[0][1] or not owner[1][1]: return {}
+	var active: Array = []
+	var pending: Array = []
+	for entry in _member_entries(actor, 0):
+		if entry.actor != actor or entry.privateToken != 0 or entry.areaVisual or entry.transient: continue
+		if not _bound(entry) or not _live_loop(entry): continue
+		var row: Dictionary = records[entry.id]
+		if not row.has("presentation_lifetime") or row.get("bodyPartsReceipt", {}).get("disclosure") != owner[1][2]: continue
+		active.append({"record":row.record, "receipt":row.bodyPartsReceipt})
+	for event in queue:
+		if event.kind == "loop" and event.id == actor and event.lifetime == owner[0][2] \
+				and event.get("bodyPartsReceipt", {}).get("disclosure") == owner[1][2]:
+			pending.append(event)
+	if active.is_empty() and pending.is_empty(): return {}
+	return {"actor":actor, "owner":owner, "active":active, "pending":pending}
+
+func accept_controlled_loops(transfer: Dictionary) -> void:
+	if transfer.is_empty(): return
+	var actor: int = transfer.actor
+	var owner: Array = transfer.owner
+	var active: Array = transfer.active
+	var pending: Array = transfer.pending
+	transfer.clear()
+	if closed or actor != world.controlled_id or not world.desired.has(actor) \
+			or not PresentationLifetime.matches(world.desired[actor].object, owner): return
+	# Keep server order, including multiple copies of an effect. The existing
+	# visual-remove handler consumes one eligible reservation at a time.
+	controlled_id = actor
+	for row in active:
+		reserve(actor, owner[0][2], row.record, false, 0, row.receipt)
+	if not pending.is_empty():
+		pending.append_array(queue)
+		queue = pending
+
 func receive_raw(message: Dictionary) -> void:
 	if closed: return
 	var serial:=int(message.get("serial",-1))
