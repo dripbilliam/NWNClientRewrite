@@ -12,7 +12,8 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     [UnmanagedCallersOnly]
-    public static int CheckPartyPanel(int generation, int screenW, int screenH, int x, int y, int width, int height, int step)
+    public static int CheckPartyPanel(int generation, int screenW, int screenH, int x, int y, int width, int height, int step,
+                                      byte* portrait, byte* clip, double sample)
     {
         try
         {
@@ -20,7 +21,8 @@ public static unsafe partial class LiveClient
             if (_ui != 0 || _window != null || _area is not { Ready: true } area || step is < 0 or > 2)
                 throw new InvalidOperationException("Party input checks require the offscreen area.");
             if (area.Generation != generation) throw new InvalidOperationException("Rejected stale party area.");
-            area.CheckPartyPanelInputs(_vk!, _log!, screenW, screenH, x, y, width, height, step);
+            area.CheckPartyPanelInputs(_vk!, _log!, screenW, screenH, x, y, width, height, step,
+                                       Text(portrait), Text(clip), (float)sample);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -31,7 +33,50 @@ internal sealed partial class LiveArea
 {
     // A panel has a real CX scene without InitBSP, its own orthographic
     // camera and controls from the active module's model catalog.
-    private DbId _partyScene, _partyCamera, _partyBacking;
+    private DbId _partyScene, _partyCamera, _partyBacking, _partyPortrait, _partyHealth;
+
+    private static unsafe DbId PartyControl(string name, DbId scene, DbId parent = default, string? hook = null)
+    {
+        nint shell;
+        byte[] key = System.Text.Encoding.UTF8.GetBytes(name + "\0");
+        fixed (byte* model = key) shell = LiveClient.NewAurObject((nint)model, 0, 0);
+        if (shell == 0) throw new InvalidDataException($"CX refused party control {name}.");
+        var obj = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException($"Invalid CX control {name}.");
+        try
+        {
+            if (SceneDb.ObjModel[obj.Index] == null || SceneDb.ObjPartCount[obj.Index] == 0)
+                throw new InvalidDataException($"Missing party model or parts for {name}.");
+            SceneDb.ObjFlags[obj.Index] |= ObjFlag.Gui;
+            if (parent.IsNull)
+                ObjectSlots.JoinScene(obj, shell, scene, SceneDb.SceneFacade[scene.Index]);
+            else
+            {
+                int part = DbAnim.PartByName(parent, hook!);
+                if (part < 0) throw new InvalidDataException($"Missing party anchor {hook}.");
+                ObjectSlots.AttachAt(obj, shell, parent, part, ObjectSlots.Mode(0));
+            }
+            if (SceneDb.ObjScene[obj.Index] != scene)
+                throw new InvalidDataException($"Party control {name} joined the wrong scene.");
+            DbAnim.ComposeFor(obj);
+            return obj;
+        }
+        catch
+        {
+            DestroyModelObject(obj);
+            throw;
+        }
+    }
+
+    private void SetPartyStatus(string portrait, string clip, float sample)
+    {
+        if (ObjectTex.Replace(_partyPortrait, "gui_replace01", portrait) <= 0)
+            throw new InvalidDataException($"CX refused the party portrait {portrait}.");
+        // A status change can sample a different point on the same frozen clip.
+        if (DbAnim.PlayAnimation(_partyHealth, clip, 0, RunFlags.NoFadeIn | RunFlags.NoReuse, sample) == 0)
+            throw new InvalidDataException($"CX refused the party health clip {clip}.");
+        DbAnim.AnimateObject(_partyHealth, 0);
+    }
 
     private void AdmitPartyPanel()
     {
@@ -43,11 +88,9 @@ internal sealed partial class LiveArea
             _partyCamera = CreateSceneCamera(panel, "pnl_party_bar", false);
             DbCamera.SetViewAngle(_partyCamera, 0);
             DbCamera.SetOrientation(_partyCamera, Quaternion.Identity);
-            _partyBacking = AllocateModelObject("pnl_party_bar");
-            SceneDb.ObjFlags[_partyBacking.Index] |= ObjFlag.Gui;
-            DbScene.JoinNew(_partyScene, _partyBacking);
-            BuildObjectTree(_partyBacking);
-            DbAnim.ComposeFor(_partyBacking);
+            _partyBacking = PartyControl("pnl_party_bar", _partyScene);
+            _partyPortrait = PartyControl("pb_portrait", _partyScene, _partyBacking, "portrait");
+            _partyHealth = PartyControl("ctl_playr_health", _partyScene, _partyBacking, "health");
         }
         catch
         {
@@ -68,10 +111,12 @@ internal sealed partial class LiveArea
     private void RetirePartyPanel()
     {
         if (_partyScene.IsNull) return;
+        if (SceneDb.Objects.Valid(_partyHealth)) DestroyModelObject(_partyHealth);
+        if (SceneDb.Objects.Valid(_partyPortrait)) DestroyModelObject(_partyPortrait);
         if (SceneDb.Objects.Valid(_partyBacking)) DestroyModelObject(_partyBacking);
         if (SceneDb.Cameras.Valid(_partyCamera)) DestroySceneCamera(_partyCamera);
         DestroyScene(_partyScene);
-        _partyBacking = _partyCamera = _partyScene = default;
+        _partyHealth = _partyPortrait = _partyBacking = _partyCamera = _partyScene = default;
     }
 
     // Submit the panel after the perspective view. The regular CX frame
@@ -80,7 +125,8 @@ internal sealed partial class LiveArea
     {
         if (_partyScene.IsNull) return;
         if (!SceneDb.Scenes.Valid(_partyScene) || !SceneDb.Cameras.Valid(_partyCamera) ||
-            !SceneDb.Objects.Valid(_partyBacking) || SceneDb.ObjScene[_partyBacking.Index] != _partyScene)
+            !SceneDb.Objects.Valid(_partyBacking) || SceneDb.ObjScene[_partyBacking.Index] != _partyScene ||
+            !SceneDb.Objects.Valid(_partyPortrait) || !SceneDb.Objects.Valid(_partyHealth))
             throw new InvalidOperationException("Party panel lost a native owner.");
         nint view = SceneDb.CamFacade[_partyCamera.Index];
         if (view == 0 || Facade.CameraId(view) != _partyCamera)
@@ -98,24 +144,70 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX party panel view differs from its camera.");
     }
 
+    private void CheckPartyStatus(string portrait, string clip, float sample, ExtenderLog log)
+    {
+        void Attached(DbId child, string hook)
+        {
+            int o = child.Index, part = DbAnim.PartByName(_partyBacking, hook);
+            if (part < 0 || SceneDb.ObjAttachTo[o] != _partyBacking || SceneDb.ObjAttachPart[o] != part ||
+                SceneDb.ObjScene[o] != _partyScene ||
+                Vector3.Distance(SceneDb.ObjWorld[o].Translation, SceneDb.PartWorld[part].Translation) > .0001f)
+                throw new InvalidDataException($"Party control detached from {hook}.");
+        }
+        Attached(_partyPortrait, "portrait");
+        Attached(_partyHealth, "health");
+        int picture = _partyPortrait.Index, health = _partyHealth.Index;
+        int first = SceneDb.ObjPartFirst[picture], matched = 0;
+        for (int p = first; p < first + SceneDb.ObjPartCount[picture]; ++p)
+        {
+            int recipe = SceneDb.PartRecipe[p];
+            if (recipe < 0 || SceneDb.PartTexId[p * 4] == 0) continue;
+            var tex = SceneDb.PartTex(p, recipe, 0);
+            if (tex.IsNull || !TexRegistry.Resident(tex) || TexRegistry.ResrefOf(tex) != portrait)
+                throw new InvalidDataException($"Missing or stale CX portrait {portrait}.");
+            ++matched;
+        }
+        if (matched == 0) throw new InvalidDataException($"No bound CX portrait {portrait}.");
+        DbAnim.GetAnimation(_partyHealth, clip, out float time, out float duration);
+        int dynamicParts = 0;
+        first = SceneDb.ObjPartFirst[health];
+        for (int p = first; p < first + SceneDb.ObjPartCount[health]; ++p)
+        {
+            int recipe = SceneDb.PartRecipe[p], range = DbAnim.DynRange(p);
+            if (recipe >= 0 && range >= 0 && DrawRecipe.Range(recipe) == range) ++dynamicParts;
+        }
+        log.Info($"Party controls portrait={portrait} matches={matched} health={clip} time={time}/{duration} dynamic={dynamicParts}");
+        if (DbAnim.CurrentAnimation(_partyHealth) != clip || DbAnim.RunCount(_partyHealth) != 1 ||
+            Math.Abs(time - sample) > .0001f || dynamicParts == 0)
+            throw new InvalidDataException($"CX health pose missing at {clip}/{sample}.");
+    }
+
     internal void CheckPartyPanelInputs(VkBackend vk, ExtenderLog log, int screenW, int screenH,
-                                       int x, int y, int width, int height, int step)
+                                       int x, int y, int width, int height, int step,
+                                       string portrait, string clip, float sample)
     {
         if (screenW is < 1 or > 4096 || screenH is < 1 or > 4096 || width <= 0 || height <= 0 ||
             x < 0 || y < 0 || x > screenW - width || y > screenH - height)
             throw new InvalidDataException("Invalid party viewport.");
+        if (string.IsNullOrEmpty(portrait) || string.IsNullOrEmpty(clip) || !float.IsFinite(sample) || sample < 0)
+            throw new InvalidDataException("Invalid party status input.");
         if (_partyScene.IsNull != (step == 0))
             throw new InvalidOperationException("Unexpected party panel lifetime before resize.");
         PresentTarget.Ensure(screenW, screenH);
         if (step == 0) AdmitPartyPanel();
         DbId panel = _partyScene, camera = _partyCamera, body = _partyBacking;
-        DbId eye = SceneDb.CamObj[camera.Index];
+        DbId eye = SceneDb.CamObj[camera.Index], picture = _partyPortrait, health = _partyHealth;
+        var portraitModel = SceneDb.ObjModel[picture.Index]!;
+        var healthModel = SceneDb.ObjModel[health.Index]!;
         var model = SceneDb.ObjModel[body.Index]!;
         try
         {
             PlacePartyPanel(x, y, width, height);
+            SetPartyStatus(portrait, clip, sample);
             var members = DbScene.Members(panel);
             if (_partyScene != panel || _partyCamera != camera || members.IndexOf(eye) < 0 ||
+                members.IndexOf(picture) < 0 || members.IndexOf(health) < 0 || picture != _partyPortrait ||
+                health != _partyHealth || ModelCache.RefsOf(portraitModel) != 1 || ModelCache.RefsOf(healthModel) != 1 ||
                 members.IndexOf(body) < 0 || DbScene.World() != Scene || DbKeyhole.Standalone?.Id != Camera ||
                 SceneDb.SceneIsWorld[panel.Index] || SceneDb.CamScene[camera.Index] != panel ||
                 DbCamera.ViewAngleOf(camera) != 0 || SceneDb.ObjScene[body.Index] != panel ||
@@ -131,6 +223,7 @@ internal sealed partial class LiveArea
                 (GuiPass.Capturing ? DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd')
                                    : DbGui.LastWhy != 'p' || DbGui.LastIssued != 0))
                 throw new InvalidDataException("Unexpected native GUI view result.");
+            CheckPartyStatus(portrait, clip, sample, log);
             SeamFrame.Viewport(out float vx, out float vy, out float vw, out float vh);
             GuiUpscale.Ask(camera, vx, vy, vw, vh, SeamFrame.GuiScale, out var up);
             if (vw != screenW || vh != screenH || SeamFrame.GuiScale != 1 ||
@@ -150,6 +243,8 @@ internal sealed partial class LiveArea
         RetirePartyPanel();
         if (DbKeyhole.Standalone?.Id != Camera || SceneDb.Scenes.Valid(panel) ||
             SceneDb.Cameras.Valid(camera) || SceneDb.Objects.Valid(eye) ||
+            SceneDb.Objects.Valid(picture) || SceneDb.Objects.Valid(health) ||
+            ModelCache.RefsOf(portraitModel) != 0 || ModelCache.RefsOf(healthModel) != 0 ||
             SceneDb.Objects.Valid(body) || ModelCache.RefsOf(model) != 0 || DbScene.World() != Scene)
             throw new InvalidDataException("CX party panel retained scene, camera, control or model.");
         log.Info("Party panel inputs and release verified.");

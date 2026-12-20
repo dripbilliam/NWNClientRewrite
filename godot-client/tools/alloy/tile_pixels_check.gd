@@ -7,6 +7,8 @@ const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const GENERATION := 41
 const PartyLayout := preload("res://systems/native_data/party_bar_layout.gd")
+const PartyHealth := preload("res://systems/native_data/party_health.gd")
+const Portraits := preload("res://systems/native_data/portrait_resources.gd")
 const TILESET := "[GENERAL]\nTransition=1\n[TILES]\nCount=1\n[TILE0]\nModel=auditquad\n"
 # Deliberately reverse the labels. The wire byte selects a physical row.
 const TABLE := "2DA V2.0\r\n\r\n  TextureName\r\n1 AuditRed\r\n0 AuditGreen\r\n"
@@ -298,26 +300,45 @@ func _publish(stream: AreaStream) -> void:
 			"native area did not receive both placements"): return
 	if not await _admission(stream.assets.catalog): return
 	# The final tile check removes a tile, leaving the scene unready for new panels.
-	_pixels_verified = _disclosure() and _party_inputs() and _call(&"check_tile_pixels")
+	_pixels_verified = _disclosure() and _party_inputs(stream.assets.catalog) and _call(&"check_tile_pixels")
 
 # Use the desktop's own layout before any Godot Control or art is built.
 # These are input checks. The GUI pass has a separate drawing requirement.
-func _party_inputs() -> bool:
+func _party_inputs(catalog: Catalog) -> bool:
+	var portraits: Array[String] = []
+	for name in catalog.resource_names(3):
+		var key := str(name).to_lower()
+		if not key.begins_with("po_") or not key.ends_with("s"): continue
+		var resource := Portraits.sized(key.left(-1), 3, catalog.has_resource)
+		if resource not in portraits and not catalog.raster_location(resource).is_empty(): portraits.append(resource)
+		if portraits.size() == 2: break
+	if not _check(portraits.size() == 2, "missing installed player portraits"): return false
+	var modes := [[{}, {}, {20:true}], [{21:true}, {20:true, 21:true}, {}]]
+	var levels := [[75.0, 25.0, 50.0], [0.0, 40.0, 100.0]]
 	var sizes := [Vector2i(640,360), Vector2i(1280,800), Vector2i(640,360)]
 	for cycle in 2:
 		for index in sizes.size():
+			# Hold the first portrait through a same-clip health update.
+			var portrait := portraits[0 if cycle == 0 and index < 2 else (index + 1) % 2]
+			var pose := PartyHealth.sample(levels[cycle][index], PartyHealth.from_player_icons(modes[cycle][index]))
+			if not _check(pose.error.is_empty(), pose.error): return false
 			var size: Vector2i = sizes[index]
 			var rect := Rect2i(PartyLayout.panel_rect(Rect2(Vector2.ZERO, Vector2(size))))
 			if not _check(rect == Rect2i(size.x - 80, 0, 80, size.y), "incorrect party layout"): return false
+			if index == 0:
+				# Fail after admission and a real texture binding, then use the same area again.
+				var refused: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
+						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, portrait, "absent_hp", 0.0)
+				if not _check(refused.contains("refused the party health clip"), "bad health clip " + refused): return false
 			if index == 1:
 				var stale: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION - 1,
-						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 2)
+						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 2, portrait, pose.clip, pose.time)
 				if not _check(stale.contains("stale party area"), "stale party resize " + stale): return false
 				var invalid: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
-						size.x, size.y, rect.position.x, rect.position.y, 0, rect.size.y, 0)
+						size.x, size.y, rect.position.x, rect.position.y, 0, rect.size.y, 0, portrait, pose.clip, pose.time)
 				if not _check(invalid.contains("party viewport"), "invalid party viewport " + invalid): return false
 			var issue: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
-					size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, index)
+					size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, index, portrait, pose.clip, pose.time)
 			if not _check(issue.is_empty(), "party panel %d/%d " % [cycle,index] + issue): return false
 	return true
 
@@ -362,9 +383,9 @@ func _run(folder: String, install: String) -> void:
 			_check(retired.get("generation") == -1 and retired.get("tiles") == 0
 					and retired.get("textureReferences") == 0, "area or texture references survived retirement")
 			var models: Dictionary = retired.get("modelRetirement", {})
-			# Nine world models and the installed party-panel model share the catalog.
-			_check(models.get("before") == 10 and models.before == models.evicted and models.remaining == 0
-					and models.observed == 10 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
+			# Nine world models, the party backing, portrait and health control share the catalog.
+			_check(models.get("before") == 12 and models.before == models.evicted and models.remaining == 0
+					and models.observed == 12 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
 	var closed := _call(&"shutdown")
 	stream.free()
 	_finished = closed and _pixels_verified and not _failed

@@ -36,7 +36,7 @@ struct Client {
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
  int (*check_tile_pixels)();
- int (*check_party_panel)(int, int, int, int, int, int, int, int);
+ int (*check_party_panel)(int, int, int, int, int, int, int, int, const char*, const char*, double);
  int (*check_tile_motion)();
  int (*check_prop_animation)(const char*, double);
  int (*check_door_owner)(int, int64_t, const char*);
@@ -677,7 +677,7 @@ Method methods[] = {
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
- {Op::CheckPartyPanel, "check_party_panel", "iiiiiiii", {"generation", "screen_w", "screen_h", "x", "y", "width", "height", "step"}},
+ {Op::CheckPartyPanel, "check_party_panel", "iiiiiiiissf", {"generation", "screen_w", "screen_h", "x", "y", "width", "height", "step", "portrait", "clip", "sample"}},
  {Op::CheckTileMotion, "check_tile_motion", "", {}},
  {Op::CheckPropAnimation, "check_prop_animation", "sf", {"stage", "delta"}},
  {Op::CheckDoorOwner, "check_door_owner", "ils", {"generation", "object_id", "stage"}},
@@ -895,7 +895,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::CheckPartyPanel:
    rc = client.check_party_panel(integers[0], integers[1], integers[2], integers[3],
-                                 integers[4], integers[5], integers[6], integers[7]);
+                                 integers[4], integers[5], integers[6], integers[7],
+                                 text[0].c_str(), text[1].c_str(), numbers[10]);
    break;
   case Op::CheckTilePixels:
    rc = client.check_tile_pixels();
