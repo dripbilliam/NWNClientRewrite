@@ -145,6 +145,18 @@ struct Client {
  int (*note_scroll_span)(int, int, int, double, float*);
  int (*note_scroll)(int, int, int, double, double, const char*, const char*);
  int (*note_close)(int, int, int);
+ int (*cx_bar_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
+ int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
+ int (*cx_bar_binding)(int, int64_t, int64_t, int, int, int, int, int, const char*);
+ int (*cx_bar_state)(int, int64_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int);
+ int (*cx_bar_close)(int, int64_t, int64_t);
+ int (*cx_bar_bounds)(int, int64_t, int64_t, int, float*);
+ int (*cx_bar_pick)(int, int64_t, int64_t, int, int, int*);
+ int (*cx_bar_key)(int, int64_t, int64_t, int, const char*, int, int, int, int, int*);
+ int (*cx_bar_mouse)(int, int64_t, int64_t, int, int, int, int, int*);
+ int (*cx_bar_bind)(int, int64_t, int64_t, int);
+ int (*cx_bar_event)(int, int64_t, int64_t, char*, int*, int*, float*);
+ int (*cx_bar_item)(int, int64_t, int64_t, int64_t, int, int, int, int, const char**, int, const int32_t*, int);
  int (*quickbar_open)(int, int64_t, int64_t, int, int, int, const char*);
  int (*quickbar_origin)(int, int64_t, int64_t, int, int);
  int (*quickbar_button)(int, int64_t, int64_t, int, const char*, const char*, const char*, int);
@@ -346,6 +358,18 @@ void bind_client() {
  bind("NoteScrollSpan", api.note_scroll_span);
  bind("NoteScroll", api.note_scroll);
  bind("NoteClose", api.note_close);
+ bind("CxBarOpen", api.cx_bar_open);
+ bind("CxBarSlot", api.cx_bar_slot);
+ bind("CxBarBinding", api.cx_bar_binding);
+ bind("CxBarState", api.cx_bar_state);
+ bind("CxBarClose", api.cx_bar_close);
+ bind("CxBarBounds", api.cx_bar_bounds);
+ bind("CxBarPick", api.cx_bar_pick);
+ bind("CxBarKey", api.cx_bar_key);
+ bind("CxBarMouse", api.cx_bar_mouse);
+ bind("CxBarBind", api.cx_bar_bind);
+ bind("CxBarEvent", api.cx_bar_event);
+ bind("CxBarItem", api.cx_bar_item);
  bind("QuickbarOpen", api.quickbar_open);
  bind("QuickbarOrigin", api.quickbar_origin);
  bind("QuickbarButton", api.quickbar_button);
@@ -750,6 +774,18 @@ int resource_kind(const char* name, int type_id) noexcept {
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
+                CxBarOpen,
+                CxBarSlot,
+                CxBarBinding,
+                CxBarState,
+                CxBarClose,
+                CxBarBounds,
+                CxBarPick,
+                CxBarKey,
+                CxBarMouse,
+                CxBarBind,
+                CxBarEvent,
+                CxBarItem,
                 QuickbarOpen, QuickbarOrigin, QuickbarButton, QuickbarBounds, QuickbarPick, QuickbarClose,
                 QuickbarIcon,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
@@ -883,6 +919,18 @@ Method methods[] = {
  {Op::NoteScrollSpan, "note_scroll_span", "iiif", {"generation", "view", "serial", "time"}},
  {Op::NoteScroll, "note_scroll", "iiiffss", {"generation", "view", "serial", "time", "offset", "up", "down"}},
  {Op::NoteClose, "note_close", "iii", {"generation", "view", "serial"}},
+ {Op::CxBarOpen, "cx_bar_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
+ {Op::CxBarSlot, "cx_bar_slot", "iuliiuuiiisss", {"generation", "owner", "view", "index", "type", "item", "item2", "param", "disabled", "outline", "icon", "count", "tooltip"}},
+ {Op::CxBarBinding, "cx_bar_binding", "iuliiiiis", {"generation", "owner", "view", "index", "key", "shift", "ctrl", "alt", "name"}},
+ {Op::CxBarState, "cx_bar_state", "iuliiiiiiiiiiiiiii", {"generation", "owner", "view", "mouse_x", "mouse_y", "left", "shift", "ctrl", "alt", "focused", "typing", "modal", "nui_covered", "gui_covered", "has_creature", "ai_active", "options_open", "dragging"}},
+ {Op::CxBarClose, "cx_bar_close", "iul", {"generation", "owner", "view"}},
+ {Op::CxBarBounds, "cx_bar_bounds", "iuli", {"generation", "owner", "view", "index"}},
+ {Op::CxBarPick, "cx_bar_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
+ {Op::CxBarKey, "cx_bar_key", "iulisiiii", {"generation", "owner", "view", "key", "name", "modifier", "escape", "backspace", "del"}},
+ {Op::CxBarMouse, "cx_bar_mouse", "iuliiii", {"generation", "owner", "view", "button", "down", "x", "y"}},
+ {Op::CxBarBind, "cx_bar_bind", "iuli", {"generation", "owner", "view", "active"}},
+ {Op::CxBarEvent, "cx_bar_event", "iul", {"generation", "owner", "view"}},
+ {Op::CxBarItem, "cx_bar_item", "iuluiiiiaI", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows"}},
  {Op::QuickbarOpen, "quickbar_open", "iuliiis", {"generation", "owner", "view", "page", "width", "height", "font"}},
  {Op::QuickbarOrigin, "quickbar_origin", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::QuickbarButton, "quickbar_button", "iulisssi", {"generation", "owner", "view", "index", "clip", "caption", "count", "enabled"}},
@@ -943,6 +991,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   return "Godot could not finish the Alloy resource tasks";
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
  int integers[MaxArgs]{};
+ uint32_t object_ids[MaxArgs]{};
  double numbers[MaxArgs]{};
  int64_t signed64 = 0, id = 0, target = 0;
  // Keep every UTF-8 argument alive through the direct call, including empty piece fields.
@@ -969,9 +1018,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (code == 'l') signed64 = number;
    else if (code == 'u') {
     if (number < 0 || number > UINT32_MAX) return "Alloy object ID exceeds UInt32";
-    // The look command has two independent unsigned object IDs.
+    object_ids[i] = static_cast<uint32_t>(number);
     if (method.op == Op::BeginLookAt && i == 2) target = number;
-    else id = number;
+    else if (i == 1 || (method.op != Op::CxBarSlot && method.op != Op::CxBarItem)) id = number;
    }
    else if (code == 'f') numbers[i] = static_cast<double>(number);
    else if (number < INT32_MIN || number > INT32_MAX) return "Alloy integer exceeds Int32";
@@ -1435,6 +1484,89 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::NoteClose:
    rc = client.note_close(integers[0], integers[1], integers[2]);
    break;
+  case Op::CxBarOpen: {
+   rc = client.cx_bar_open(integers[0], id, signed64, integers[3], integers[4], numbers[5], numbers[6],
+      integers[7], integers[8], integers[9], integers[10], numbers[11], numbers[12]);
+   break;
+  }
+  case Op::CxBarSlot: {
+   rc = client.cx_bar_slot(integers[0], id, signed64, integers[3], integers[4], object_ids[5], object_ids[6],
+      integers[7], integers[8], integers[9], text[0].c_str(), text[1].c_str(), text[2].c_str());
+   break;
+  }
+  case Op::CxBarBinding: {
+   rc = client.cx_bar_binding(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6],
+      integers[7], text[0].c_str());
+   break;
+  }
+  case Op::CxBarState: {
+   rc = client.cx_bar_state(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6],
+      integers[7], integers[8], integers[9], integers[10], integers[11], integers[12], integers[13], integers[14],
+      integers[15], integers[16], integers[17]);
+   break;
+  }
+  case Op::CxBarClose: {
+   rc = client.cx_bar_close(integers[0], id, signed64);
+   break;
+  }
+  case Op::CxBarBounds: {
+   std::array<float, 4> rect{};
+   rc = client.cx_bar_bounds(integers[0], id, signed64, integers[3], rect.data());
+   if (!rc) result.emplace(rect);
+   break;
+  }
+  case Op::CxBarPick: {
+   int value{};
+   rc = client.cx_bar_pick(integers[0], id, signed64, integers[3], integers[4], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxBarKey: {
+   int value{};
+   rc = client.cx_bar_key(integers[0], id, signed64, integers[3], text[0].c_str(), integers[5], integers[6],
+      integers[7], integers[8], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxBarMouse: {
+   int value{};
+   rc = client.cx_bar_mouse(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxBarBind: {
+   rc = client.cx_bar_bind(integers[0], id, signed64, integers[3]);
+   break;
+  }
+  case Op::CxBarEvent: {
+   char action[16]{}; int length{}, values[5]{}; float position[2]{};
+   rc = client.cx_bar_event(integers[0], id, signed64, action, &length, values, position);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    if (*action) result->append(Variant(action));
+    if (length == -2) for (float component : position) result->append(Variant(static_cast<double>(component)));
+    else for (int i = 0; i < length; ++i) result->append(Variant(static_cast<int64_t>(values[i])));
+   }
+   break;
+  }
+  case Op::CxBarItem: {
+   Variant refs(args[8]);
+   const auto n = Variant(refs, "size", nullptr, 0).integer();
+   if (n < 1 || n > 6) return "Expected between one and six CX item textures";
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> pointers(static_cast<size_t>(n));
+   for (int i = 0; i < n; ++i) {
+    Variant key(refs, i);
+    if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected CX item texture names";
+    names[i] = Text(key.data).bytes();
+    pointers[i] = names[i].c_str();
+   }
+   PackedInput rows(args[9], as_indices);
+   rc = client.cx_bar_item(integers[0], id, signed64, object_ids[3], integers[4], integers[5], integers[6],
+      integers[7], pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
+      rows.count ? index_at(rows.data, 0) : nullptr, rows.count);
+   break;
+  }
   case Op::QuickbarOpen:
    rc = client.quickbar_open(integers[0], id, signed64, integers[3], integers[4], integers[5], text[0].c_str());
    break;
@@ -1685,6 +1817,11 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::NoteMetrics ||
        method.op == Op::NoteScrollSpan ||
+       method.op == Op::CxBarBounds ||
+       method.op == Op::CxBarPick ||
+       method.op == Op::CxBarKey ||
+       method.op == Op::CxBarMouse ||
+       method.op == Op::CxBarEvent ||
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::MapBounds ||
        method.op == Op::PartyMember || method.op == Op::PartyScrollSpan ||

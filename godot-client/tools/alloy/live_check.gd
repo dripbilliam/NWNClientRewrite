@@ -178,7 +178,7 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			or str(player.portraitKey).is_empty() or not player.health is Dictionary:
 		_fail("Incomplete DensePerf player panel or unexpected layout %s, expected %s" % [actual, panel])
 		return false
-	_advance("quickbar", 15)
+	_advance("quickbar", 30)
 	issue = await preload("res://tools/alloy/quickbar_check.gd").run(self, world, visit)
 	if session.closing or not is_processing(): return false
 	if not issue.is_empty():
@@ -346,14 +346,19 @@ func _check_window_changes(visit: Dictionary) -> bool:
 			if stable >= 24:
 				var hud: Variant = state.get("partyPanel")
 				var bar: Variant = state.get("quickbar")
-				if not bar is Dictionary or bar.owner != world.controlled_id or bar.issued == null or bar.issued < 12 \
-						or not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id or hud.issued != null \
+				var custom: Variant = state.get("cxBar")
+				var cx_ok: bool = custom is Dictionary and custom.visible and custom.active and custom.owner == world.controlled_id \
+						and custom.cmds > 0 and custom.types.get("Skin",0) > 0 and custom.types.get("Icon",0) > 0
+				var stock_ok: bool = bar is Dictionary and bar.owner == world.controlled_id and bar.issued != null and bar.issued >= 12
+				if stock_ok == cx_ok or not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id \
+						or (cx_ok and (hud.issued == null or hud.issued < 4)) or (stock_ok and hud.issued != null) \
 						or Rect2i(hud.x, hud.y, hud.width, hud.height) != Rect2i(PartyLayout.panel_rect(window.get_visible_rect())):
 					issue = "Lost the native player panel during " + stage + " " + str(hud)
 					break
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
-					"partyScene":hud.scene, "quickbarScene":bar.scene, "quickbarDraws":bar.issued,
+					"partyScene":hud.scene, "quickbarScene":bar.scene if stock_ok else null,
+					"quickbarDraws":bar.issued if stock_ok else null, "cxCommands":custom.cmds if cx_ok else null,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,
 					"requested":state.shadows.requested, "departing":state.shadows.departing, "boundMaps":state.shadows.boundMaps,

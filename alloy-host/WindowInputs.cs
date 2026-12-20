@@ -57,6 +57,7 @@ internal static unsafe partial class WindowInputs
         int[] rect = _rect ?? throw new InvalidOperationException("Missing GUI window inputs.");
         fixed (int* p = rect) GuiPass.InstallStandalone(log, p + 2, p + 3);
         if (!GuiPass.Capturing) throw new InvalidOperationException($"CX GUI startup refused. {GuiPass.Stats()}");
+        LiveClient.InstallUi(log);
     }
 
     internal static void Publish(float guiScale, float delta)
@@ -71,11 +72,17 @@ internal static unsafe partial class WindowInputs
         rect[3] = PresentTarget.Height;
         _guiScale = guiScale;
         _seconds![0] = delta;
+        if (CX.Ui.UiHostService.StandaloneActive)
+        {
+            var area = LiveClient.FrameArea;
+            CX.Ui.UiHostService.SetStandaloneState(CX.Framework.GameGate.InModule, area?.Ready == true, area?.HudVisible == true, guiScale);
+        }
     }
 
     internal static void Detach()
     {
         if (_rect == null) return;
+        LiveClient.ReleaseUi();
         GuiPass.ReleaseStandalone();
         ReleaseCodepage();
         fixed (float* clock = _seconds!) FrameDelta.UnbindStandalone(clock);

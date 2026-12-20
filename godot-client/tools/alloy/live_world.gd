@@ -77,6 +77,8 @@ func configure(viewport: Window) -> String:
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
+			&"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_binding",
+			&"cx_bar_bounds", &"cx_bar_pick", &"cx_bar_close", &"cx_bar_mouse", &"cx_bar_key", &"cx_bar_bind", &"cx_bar_event",
 			&"quickbar_open", &"quickbar_origin", &"quickbar_button", &"quickbar_icon",
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",

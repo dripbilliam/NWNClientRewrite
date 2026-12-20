@@ -89,7 +89,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
-                partyPanel = area?.PartyStats, quickbar = area?.QuickbarStats,
+                partyPanel = area?.PartyStats, quickbar = area?.QuickbarStats, cxBar = area?.CustomBar?.Stats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
                 skyAlpha = area?.SkyAlphaStats(_ui == 0),
@@ -366,6 +366,7 @@ public static unsafe partial class LiveClient
                 return 3;
             }
             long start = _timing == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+            area.CustomBar?.Publish();
             bool ready = TexRegistry.TexturesReady();
             if (_timing != null) _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (!ready)

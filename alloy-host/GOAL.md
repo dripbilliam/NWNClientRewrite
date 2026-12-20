@@ -235,6 +235,14 @@ The user approved two further standalone inputs for entry 39 on the separate CX 
 
 The user separately approved only the standalone EditSelect inputs on the separate CX branch. Supply the actual focused CX text ID, pointer events and modifiers, backspace and clipboard callbacks. Keep CX selection logic, the original game handlers and startup intact.
 
+The user approved three further #39 exceptions limited to the separate CX branch. Preserve original startup, algorithms, shaders, drawing, composition and the pinned checkout.
+
+- Start and release standalone UiHost using the session, HUD visibility and window scale. Preserve the existing layer order and recording.
+- Start and release CX's customizable quickbar with actual slot and key settings, pointer, modifier, coverage and focus state and callbacks for activation, binding, rearranging, dragging and tooltip content. Keep CX's grouped movement, layout, hits and drawing.
+- Allow standalone TextRig and RadialIcons to use the actual catalog, item IDs, icon resources, dimensions and palette inputs, and release those resources with the session.
+
+The user then approved only standalone lookup and resource lifetime for window skins through Skin.Exists and TextRig.ResolveSized. Use the attached catalog and CX texture IDs and dimensions. Preserve skin selection, layout and drawing.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

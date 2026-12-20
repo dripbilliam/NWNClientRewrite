@@ -66,6 +66,17 @@ var native_skin
 var retained_item_icons:=false
 var admission_check: Callable
 var key_bindings
+# Explicit owner selection. The installed GuiPass model is a single locked
+# strip. All adjustable layouts use CX's QuickbarService as one group.
+func custom_quickbar() -> bool:
+	if not alloy_quickbar: return false
+	if not quickbar_position_locked or quickbar_bank_count != 1 or quickbar_hover_bind \
+			or not is_equal_approx(quickbar_scale, 1.0) or quickbar_spacing != 0.0: return true
+	if quickbar_position.x >= 0.0 and quickbar_position.y >= 0.0: return true
+	for value: Vector2 in quickbar_positions.values():
+		if value.x >= 0.0 and value.y >= 0.0: return true
+	return false
+
 func extra_art_ready() -> bool:
 	return not admission_check.is_valid() or bool(admission_check.call())
 func set_key_bindings(value) -> void:
@@ -74,12 +85,13 @@ func set_key_bindings(value) -> void:
 	key_bindings=value
 	if is_instance_valid(key_bindings): key_bindings.changed.connect(binding_changed)
 func binding_changed() -> void:
-	if visible and is_instance_valid(cells): render(shown_page)
+	if not custom_quickbar() and visible and is_instance_valid(cells): render(shown_page)
 
 func set_quickbar_extras(hover_bind: bool, spacing: float, hide_bar: bool, hidden_bindings: bool, show_compass: bool) -> void:
 	_hud_layout_extras = [hover_bind, spacing, hide_bar, hidden_bindings, show_compass]
 	if not hud_layout_override.is_empty(): hide_bar = hud_layout_override.hidden
 	var gap := clampf(spacing, 0.0, 12.0) if is_finite(spacing) else 0.0
+	var was_custom := custom_quickbar()
 	var refresh_layout := quickbar_spacing != gap or (quickbar_hidden and not hide_bar)
 	var refresh_placement := quickbar_hover_bind != hover_bind
 	quickbar_hover_bind = hover_bind
@@ -91,7 +103,7 @@ func set_quickbar_extras(hover_bind: bool, spacing: float, hide_bar: bool, hidde
 	if not is_instance_valid(cells): return
 	update_bind_button()
 	update_compass_visibility()
-	if refresh_layout and quickbar_id >= 0 and not quickbar_hidden: render(shown_page)
+	if quickbar_id >= 0 and (was_custom != custom_quickbar() or (refresh_layout and not quickbar_hidden)): render(shown_page)
 	elif refresh_placement: place()
 	if quickbar_hidden or not is_instance_valid(native_skin): admit_shortcuts()
 	else: native_skin.try_admit()
@@ -226,6 +238,7 @@ func set_quickbar_layout(banks: int, side_by_side: bool, scale_value: float, loc
 		scale_value = hud_layout_override.scale
 		placement = hud_layout_override.placement
 		positions = hud_layout_override.positions
+	var was_custom := custom_quickbar()
 	var next_count := clampi(banks, 1, 3)
 	var layout_changed := quickbar_bank_count != next_count or (next_count > 1 and quickbar_side_by_side != side_by_side) or quickbar_lock_slots != lock_slots
 	var placement_changed := quickbar_scale != scale_value or quickbar_position_locked != lock_position or quickbar_position != placement or quickbar_positions != positions
@@ -238,7 +251,7 @@ func set_quickbar_layout(banks: int, side_by_side: bool, scale_value: float, loc
 	quickbar_position = placement
 	quickbar_positions = positions.duplicate()
 	quickbar_labels_always = labels_always
-	if layout_changed:
+	if layout_changed or was_custom != custom_quickbar():
 		if quickbar_id >= 0 and is_instance_valid(cells): render(shown_page)
 		else: visible_banks = banks_for(shown_page)
 	else:
@@ -248,6 +261,7 @@ func set_quickbar_layout(banks: int, side_by_side: bool, scale_value: float, loc
 		if placement_changed and is_instance_valid(cells): place()
 
 func banks_for(index: int) -> Array[int]:
+	if custom_quickbar(): return [] # Only CX chooses the displayed sets.
 	match quickbar_bank_count:
 		3:
 			if quickbar_side_by_side: return [0, 1, 2]
@@ -259,7 +273,7 @@ func banks_for(index: int) -> Array[int]:
 	return [index]
 
 func set_shown_page(index: int) -> void:
-	if index == shown_page: return
+	if custom_quickbar() or index == shown_page: return
 	if quickbar_hidden:
 		shown_page = index
 		return
@@ -325,11 +339,12 @@ func setup() -> void:
 	_finish_setup(navigation)
 
 func _finish_setup(navigation: Control) -> void:
-	hover_bind_button = Button.new()
-	hover_bind_button.focus_mode = Control.FOCUS_NONE
-	hover_bind_button.pressed.connect(toggle_hover_binding)
-	navigation.add_child(hover_bind_button)
-	update_bind_button()
+	if not alloy_quickbar:
+		hover_bind_button = Button.new()
+		hover_bind_button.focus_mode = Control.FOCUS_NONE
+		hover_bind_button.pressed.connect(toggle_hover_binding)
+		navigation.add_child(hover_bind_button)
+		update_bind_button()
 	setup_compass()
 	set_process(false)
 	get_viewport().size_changed.connect(place)
@@ -436,7 +451,11 @@ func render(index: int) -> void:
 			cells.add_theme_constant_override("h_separation", cells.get_theme_constant("h_separation") + roundi(quickbar_spacing))
 		else: cells.remove_theme_constant_override("h_separation")
 	clear_slot_buttons()
-	for bank in visible_banks:
+	# The custom service may expose any of the 36 owners on a modifier
+	# change. No button is visible or eligible until CX returns its bounds.
+	var custom := custom_quickbar()
+	var owners: Array = [0, 1, 2] if custom else visible_banks
+	for bank: int in owners:
 		for i in 12:
 			var slot := bank * 12 + i
 			var owner_view := quickbar_id
@@ -446,7 +465,8 @@ func render(index: int) -> void:
 			var button = AlloySlot.new() if alloy_quickbar else Slot.new()
 			button.set_meta("quickbar_slot", slot)
 			if alloy_quickbar:
-				button.setup_input(str(row.label))
+				button.setup_input("" if custom else str(row.label))
+				if custom: button.hide()
 				button.native_hit = native_skin.alloy_control_hit.bind(owner_view, slot)
 				for style in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
 					button.add_theme_stylebox_override(style, StyleBoxEmpty.new())
@@ -454,7 +474,7 @@ func render(index: int) -> void:
 				button.setup(str(row.label), row.uses, true)
 				button.image.texture = textures.get(slot)
 				button.secondary_image.texture = secondary_textures.get(slot)
-			if not quickbar_lock_slots and not row.empty:
+			if not custom and not quickbar_lock_slots and not row.empty:
 				button.payload = {"kind": "shortcut", "quickbarId": quickbar_id, "sourceIndex": slot}
 			button.selected.connect(func():
 				if quickbar_id == owner_view:
@@ -468,7 +488,7 @@ func render(index: int) -> void:
 					clear.disabled = false)
 			button.context_requested.connect(func(point):
 				if quickbar_id == owner_view: assignment_requested.emit(slot,point))
-			button.accepts = func(data): return quickbar_id == owner_view and (data.get("kind") == "spell" and data.has("viewId") and data.has("entryId") or data.get("kind") == "record-entry" and record_valid.is_valid() and record_valid.call(data) or data.get("kind") == "native-inventory-item" and inventory_valid.is_valid() and inventory_valid.call(data) or data.get("kind") in ["radial-entry","item-radial-entry"] and radial_valid.is_valid() and radial_valid.call(data) or not quickbar_lock_slots and data.get("kind") == "shortcut" and int(data.get("quickbarId", -2)) == owner_view and data.has("sourceIndex"))
+			button.accepts = func(data): return quickbar_id == owner_view and (data.get("kind") == "spell" and data.has("viewId") and data.has("entryId") or data.get("kind") == "record-entry" and record_valid.is_valid() and record_valid.call(data) or data.get("kind") == "native-inventory-item" and inventory_valid.is_valid() and inventory_valid.call(data) or data.get("kind") in ["radial-entry","item-radial-entry"] and radial_valid.is_valid() and radial_valid.call(data) or not custom and not quickbar_lock_slots and data.get("kind") == "shortcut" and int(data.get("quickbarId", -2)) == owner_view and data.has("sourceIndex"))
 			button.dropped.connect(func(data):
 				if quickbar_id != owner_view:
 					return
@@ -503,6 +523,10 @@ func activate(index: int) -> void:
 		request.emit({"kind": "quickbar-activate", "quickbarId": quickbar_id, "index": index})
 
 func _input(event: InputEvent) -> void:
+	if custom_quickbar():
+		if quickbar_id >= 0 and is_instance_valid(native_skin) and native_skin.cx_bar != null:
+			native_skin.cx_bar.input_event(event)
+		return
 	if hover_bind_active and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		if get_viewport().gui_get_hovered_control() != hover_bind_button: cancel_hover_binding()
 	if not event is InputEventKey:
@@ -552,6 +576,7 @@ func _input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		cancel_hover_binding()
+		if is_instance_valid(native_skin) and native_skin.cx_bar != null: native_skin.cx_bar.lost_focus()
 		if is_instance_valid(cells) and quickbar_id >= 0: set_shown_page(page)
 
 func _exit_tree() -> void:

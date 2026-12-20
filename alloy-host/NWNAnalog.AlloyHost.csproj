@@ -33,6 +33,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="$(Cx)/managed/Framework/Builds/8193.37-17.tsv" LogicalName="layout/8193.37-17.tsv" WithCulture="false" />
+    <EmbeddedResource Include="$(Cx)/third_party/dejavu/DejaVuSans.ttf" LogicalName="DejaVuSans" />
+    <EmbeddedResource Include="$(Cx)/third_party/dejavu/DejaVuSans-*.ttf" LogicalName="%(Filename)" WithCulture="false" />
+    <EmbeddedResource Include="$(Cx)/third_party/dejavu/LICENSE.txt" LogicalName="DejaVuSans.LICENSE.txt" WithCulture="false" />
     <EmbeddedResource Include="$(Alloy)/Shaders/*.glsl" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(Alloy)/Pass/SmaaArea.bin" LogicalName="SmaaArea" />
     <EmbeddedResource Include="$(Alloy)/Pass/SmaaSearch.bin" LogicalName="SmaaSearch" />

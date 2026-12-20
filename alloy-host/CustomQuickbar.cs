@@ -1,0 +1,447 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Engine;
+using CX.Framework;
+using CX.Services.Quickbar;
+using CX.Services.Radial;
+using CX.Ui;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    // The registry and the UI host are process services. Gameplay data and
+    // commands belong to the current area and are retired with its player.
+    internal static bool HasGuiRuntime => _ui != 0 ||
+        Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1";
+
+    internal static void InstallUi(ExtenderLog log)
+    {
+        if (!HasGuiRuntime) return;
+        UiHostService.InstallStandalone(log);
+        QuickbarService.InstallStandalone(log, new QuickbarInput
+        {
+            Press = index => CurrentBar().Emit("press", index),
+            Swap = (from, to) => { CurrentBar().Emit("swap", from, to); return true; },
+            Bind = (index, key, mods) => CurrentBar().Emit("bind", index, key,
+                (mods & SdlKeymod.Shift) != 0 ? 1 : 0, (mods & SdlKeymod.Ctrl) != 0 ? 1 : 0,
+                (mods & SdlKeymod.LAlt) != 0 ? 1 : 0),
+            Move = (x, y) => CurrentBar().Move(x, y),
+            TipText = index => CurrentBar().Tips[index]
+        });
+        Theme.Apply();
+    }
+
+    internal static void ReleaseUi()
+    {
+        if (!UiHostService.StandaloneActive) return;
+        QuickbarService.ReleaseStandalone();
+        UiHostService.ReleaseStandalone();
+    }
+
+    private static CustomQuickbar CurrentBar() =>
+        _area?.CustomBar ?? throw new InvalidOperationException("CX quickbar outside its player view.");
+
+    private static CustomQuickbar ActiveBar(int generation, long owner, long view)
+    {
+        var bar = QuickbarOwner(generation, owner).CustomBar;
+        if (bar == null || bar.Owner != owner || bar.View != view)
+            throw new InvalidOperationException("Stale CX quickbar request.");
+        return bar;
+    }
+
+    private static bool InputBit(int bit) => bit switch
+    {
+        0 => false, 1 => true, _ => throw new InvalidDataException("Bad quickbar input flag.")
+    };
+
+    private static int Mods(int shift, int ctrl, int alt) =>
+        QuickbarService.StandaloneModifiers(InputBit(shift), InputBit(ctrl), InputBit(alt));
+
+    [UnmanagedCallersOnly]
+    public static int CxBarOpen(int generation, long owner, long view, int banks, int side, double scale,
+                                double spacing, int locked, int lockSlots, int labels, int hidden, double x, double y)
+    {
+        try
+        {
+            var area = QuickbarOwner(generation, owner);
+            area.OpenCustomBar(owner, view, banks, InputBit(side), (float)scale, (float)spacing,
+                InputBit(locked), InputBit(lockSlots), InputBit(labels), InputBit(hidden), (float)x, (float)y);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarClose(int generation, long owner, long view)
+    {
+        try
+        {
+            ActiveBar(generation, owner, view);
+            _area!.CloseCustomBar();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarSlot(int generation, long owner, long view, int index, int type, long item, long item2,
+                                int param, int disabled, int outline, byte* icon, byte* count, byte* tooltip)
+    {
+        try
+        {
+            var bar = ActiveBar(generation, owner, view);
+            bar.Slot(index, new QuickSlot(checked((byte)type), checked((uint)item), checked((uint)item2),
+                param, InputBit(disabled), outline, Text(icon), Text(count)), Text(tooltip));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarItem(int generation, long owner, long view, long item, int kind, int width, int height,
+                                int rotate, byte** textures, int count, int* rows, int rowCount)
+    {
+        try
+        {
+            ActiveBar(generation, owner, view);
+            if (textures == null || count is < 1 or > 6 || rowCount is < 0 or > 60 || (rowCount > 0 && rows == null))
+                throw new InvalidDataException("Invalid icon layer inputs.");
+            var names = new string[count];
+            for (int i = 0; i < names.Length; i++) names[i] = Text(textures[i]);
+            RadialIcons.SetStandaloneItem(checked((uint)item), (IconKind)kind, width, height, InputBit(rotate),
+                names, new ReadOnlySpan<int>(rows, rowCount));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarBinding(int generation, long owner, long view, int index, int key, int shift, int ctrl, int alt, byte* name)
+    {
+        try
+        {
+            var bar = ActiveBar(generation, owner, view);
+            QuickbarService.SetStandaloneKey(index, key, Mods(shift, ctrl, alt), Text(name));
+            bar.Keys[index] = true;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarState(int generation, long owner, long view, int x, int y, int left, int shift, int ctrl, int alt,
+                                 int focused, int typing, int modal, int nuiCovered, int guiCovered, int hasCreature,
+                                 int aiActive, int optionsOpen, int dragging)
+    {
+        try
+        {
+            var bar = ActiveBar(generation, owner, view);
+            var input = bar.Input;
+            input.MouseX = x;
+            input.MouseY = y;
+            input.Left = InputBit(left);
+            input.Modifiers = Mods(shift, ctrl, alt);
+            input.Focused = InputBit(focused);
+            input.Typing = InputBit(typing);
+            input.Modal = InputBit(modal);
+            input.NuiCovered = InputBit(nuiCovered);
+            input.GuiCovered = InputBit(guiCovered);
+            input.HasCreature = InputBit(hasCreature);
+            input.AiActive = InputBit(aiActive);
+            input.OptionsOpen = InputBit(optionsOpen);
+            input.Dragging = InputBit(dragging);
+            bar.StateReady = true;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarBounds(int generation, long owner, long view, int index, float* rect)
+    {
+        try
+        {
+            var bar = ActiveBar(generation, owner, view);
+            if (rect == null) throw new ArgumentNullException(nameof(rect));
+            bar.Bounds(index).CopyTo(new Span<float>(rect, 4));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarPick(int generation, long owner, long view, int x, int y, int* slot)
+    {
+        try
+        {
+            ActiveBar(generation, owner, view);
+            if (slot == null) throw new ArgumentNullException(nameof(slot));
+            *slot = -1;
+            if (QuickbarService.CxShowing && _area!.CameraPresented && _window?.Aligned == true)
+            {
+                *slot = QuickbarService.SlotAt(x, y);
+                if (QuickbarService.OverBar(x, y) && (QuickbarService.SlotDragging || QuickbarService.StandaloneMoving ||
+                    (*slot == -1 && UiHost.HitTest(x,y) is { } win && QuickbarService.IsBar(win)))) *slot = -2;
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarKey(int generation, long owner, long view, int key, byte* name, int modifier,
+                               int escape, int backspace, int delete, int* consumed)
+    {
+        try
+        {
+            ActiveBar(generation, owner, view);
+            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
+            *consumed = QuickbarService.StandaloneKey(key, Text(name), InputBit(modifier),
+                InputBit(escape), InputBit(backspace), InputBit(delete)) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarMouse(int generation, long owner, long view, int button, int down, int x, int y, int* consumed)
+    {
+        try
+        {
+            ActiveBar(generation, owner, view);
+            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
+            *consumed = (button == 0 ? UiHost.DispatchMouseMotion(x, y)
+                : UiHost.DispatchMouseButton(InputBit(down), button, x, y)) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarBind(int generation, long owner, long view, int active)
+    {
+        try
+        {
+            ActiveBar(generation, owner, view);
+            if (InputBit(active)) QuickbarService.StartBinding();
+            else QuickbarService.StopBinding();
+            if (QuickbarService.StandaloneBinding != (active != 0)) throw new InvalidOperationException("CX rejected quickbar focus.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarEvent(int generation, long owner, long view, byte* action, int* length, int* values, float* position)
+    {
+        try
+        {
+            var bar = ActiveBar(generation, owner, view);
+            if (action == null || length == null || values == null || position == null)
+                throw new ArgumentNullException(nameof(action));
+            *action = 0;
+            *length = 0;
+            if (bar.Events.TryDequeue(out var entry))
+            {
+                Write(action, 16, entry.Name);
+                if (entry.Values == null)
+                {
+                    *length = -2;
+                    entry.Position.CopyTo(new Span<float>(position, 2));
+                }
+                else
+                {
+                    *length = entry.Values.Length;
+                    entry.Values.CopyTo(new Span<int>(values, 5));
+                }
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}
+
+internal sealed class CustomQuickbar : IDisposable
+{
+    internal readonly long Owner, View;
+    internal readonly QuickbarInput Input;
+    internal readonly string[] Tips = new string[QuickbarNative.Buttons];
+    internal readonly bool[] Keys = new bool[QuickbarNative.Buttons];
+    internal readonly Queue<(string Name, int[]? Values, Vector2 Position)> Events = new();
+    private readonly bool[] _submitted = new bool[QuickbarNative.Buttons];
+    private Vector2 _saved;
+    private bool _placing;
+    internal bool StateReady;
+    private int _presented;
+
+    internal void Emit(string type, params int[] values) => Events.Enqueue((type, values, default));
+    internal void Move(float x, float y) => Events.Enqueue(("move", null, new Vector2(x, y)));
+
+    internal CustomQuickbar(long owner, long view)
+    {
+        Owner = owner;
+        View = view;
+        Input = QuickbarService.StandaloneInput ?? throw new InvalidOperationException("No standalone CX UI host.");
+        if (Input.Active) throw new InvalidOperationException("Previous quickbar still active.");
+        RadialIcons.BeginStandalone();
+    }
+
+    internal void Configure(int banks, bool side, float size, float gap, bool locked, bool lockSlots,
+                            bool labels, bool hidden, float x, float y)
+    {
+        if (banks is < 1 or > QuickbarLayout.Sets || !float.IsFinite(size + gap + x + y) ||
+            size is < .5f or > 2f || gap is < 0 or > 12 || (x != -1 || y != -1) && (x is < 0 or > 1 || y is < 0 or > 1))
+            throw new InvalidDataException("Invalid CX quickbar settings.");
+        QuickbarKnobs.Enabled.V = true;
+        QuickbarKnobs.Replace.V = true;
+        QuickbarKnobs.Rows.V = banks;
+        QuickbarKnobs.Arrange.V = side ? QuickbarKnobs.SideBySide : QuickbarKnobs.Stacked;
+        QuickbarKnobs.Size.V = size;
+        QuickbarKnobs.GapX.V = gap;
+        QuickbarKnobs.GapY.V = gap;
+        QuickbarKnobs.Locked.V = locked;
+        QuickbarKnobs.LockSlots.V = lockSlots;
+        QuickbarKnobs.Labels.V = labels;
+        QuickbarKnobs.Hidden.V = hidden;
+        _saved = new(x, y);
+        _placing = x >= 0;
+        if (!_placing) QuickbarKnobs.Placed.V = false;
+        QuickbarService.Relayout();
+        QuickbarService.LayoutChanged();
+    }
+
+    internal void Slot(int index, QuickSlot slot, string tip)
+    {
+        bool drag = index == QuickbarNative.Buttons;
+        if (!drag && (uint)index >= QuickbarNative.Buttons) throw new ArgumentOutOfRangeException(nameof(index));
+        var old = drag ? Input.Drag : Input.Slots[index];
+        if (old.Icon != slot.Icon)
+        {
+            if (!string.IsNullOrEmpty(slot.Icon)) TextRig.HoldStandaloneIcon(slot.Icon);
+            if (!string.IsNullOrEmpty(old.Icon)) TextRig.DropStandaloneIcon(old.Icon);
+        }
+        if (drag)
+        {
+            Input.Drag = slot;
+            if (slot.Type == QuickbarNative.TypeItem)
+            {
+                QuickbarNative.ItemCells(slot.Item, out int w, out int h);
+                Input.DragColumns = w;
+                Input.DragRows = h;
+            }
+            else Input.DragColumns = Input.DragRows = 1;
+            return;
+        }
+        Input.Slots[index] = slot;
+        Tips[index] = tip;
+        _submitted[index] = true;
+    }
+
+    internal void Publish()
+    {
+        if (!StateReady || _submitted.Contains(false) || Keys.Contains(false))
+            throw new InvalidOperationException($"Incomplete CX quickbar for view {View} ({_submitted.Count(s => s)} slots, {Keys.Count(s => s)} keys).");
+        Input.Active = true;
+        if (Theme.IsNative && !QuickbarService.StandaloneSkinArmed)
+        {
+            string missing = QuickbarService.StandaloneSkinMissing;
+            Input.Active = false;
+            throw new InvalidOperationException("Missing installed quickbar artwork: " + missing);
+        }
+        if (!QuickbarService.CxActive) throw new InvalidOperationException("CX quickbar startup failed.");
+        if (_placing && QuickbarService.StandaloneLayout.W > 0)
+        {
+            // Persisted desktop locations are fractions of available travel.
+            // Only CX knows how much of the viewport this group occupies.
+            var l = QuickbarService.StandaloneLayout;
+            QuickbarKnobs.X.V = _saved.X * Math.Max(0, TextRig.ViewportW - l.W);
+            QuickbarKnobs.Y.V = _saved.Y * Math.Max(0, TextRig.ViewportH - l.H);
+            QuickbarKnobs.Placed.V = true;
+            QuickbarService.Relayout();
+            _placing = false;
+        }
+    }
+
+    internal void Presented() => ++_presented;
+
+    internal Vector4 Bounds(int index)
+    {
+        if (index is < -2 or >= QuickbarNative.Buttons) throw new ArgumentOutOfRangeException(nameof(index));
+        if (!QuickbarService.CxShowing || _presented == 0) return default;
+        var l = QuickbarService.StandaloneLayout;
+        if (index == -1) return new(l.X, l.Y, l.W, l.H);
+        if (index == -2) return new(l.X, l.Y, (QuickbarLayout.PadPx + l.Grip) * l.S, l.H);
+        for (int cell = 0; cell < l.Count; ++cell)
+        {
+            if (l.ButtonOf(cell, QuickbarService.StandaloneHeld) != index) continue;
+            l.SlotRect(cell, out float x, out float y, out float endX, out float endY);
+            return new(x, y, endX - x, endY - y);
+        }
+        return default;
+    }
+
+    internal object Stats()
+    {
+        int cmds = 0, vertices = 0;
+        var types = new Dictionary<string, int>();
+        foreach (var layer in UiHost.Layers)
+        {
+            var stream = UiHostService.Windows(layer);
+            cmds += stream.CmdN;
+            vertices += stream.VertN;
+            for (int c = 0; c < stream.CmdN; ++c)
+            {
+                string type = stream.Cmds[c].Kind.ToString();
+                types[type] = types.GetValueOrDefault(type) + 1;
+            }
+        }
+        var layout = QuickbarService.StandaloneLayout;
+        return new
+        {
+            owner = Owner, view = View, active = QuickbarService.CxActive, visible = QuickbarService.CxShowing,
+            presents = _presented, atlas = TextRig.Ready, epoch = TextRig.AtlasEpoch,
+            icons = Input.Slots.Count(s => !string.IsNullOrEmpty(s.Icon)), held = QuickbarService.StandaloneHeld,
+            binding = QuickbarService.StandaloneBinding, moving = QuickbarService.StandaloneMoving,
+            dragging = QuickbarService.SlotDragging, strips = layout.Strips, side = layout.SideBySide, slots = layout.Count,
+            x = layout.X, y = layout.Y, width = layout.W, height = layout.H,
+            cmds, vertices, types, nativeSkin = Theme.IsNative
+        };
+    }
+
+    public void Dispose()
+    {
+        Input.Active = false;
+        Array.Clear(Input.Slots);
+        Input.Drag = default;
+        Input.Dragging = Input.Left = false;
+        Events.Clear();
+        RadialIcons.EndStandalone();
+    }
+}
+
+internal sealed partial class LiveArea
+{
+    internal CustomQuickbar? CustomBar { get; private set; }
+    internal bool HudVisible => !_partyScene.IsNull && _partyImage.Length > 0;
+
+    internal void OpenCustomBar(long owner, long view, int banks, bool side, float size, float gap,
+                                bool locked, bool lockSlots, bool labels, bool hidden, float x, float y)
+    {
+        if (!_quickScene.IsNull || view < 0 || CustomBar != null && (CustomBar.Owner != owner || CustomBar.View > view))
+            throw new InvalidOperationException("Duplicate or stale custom quickbar.");
+        if (CustomBar?.View != view) CloseCustomBar();
+        try
+        {
+            CustomBar ??= new CustomQuickbar(owner, view);
+            CustomBar.Configure(banks, side, size, gap, locked, lockSlots, labels, hidden, x, y);
+        }
+        catch { CloseCustomBar(); throw; }
+    }
+
+    internal void CloseCustomBar()
+    {
+        CustomBar?.Dispose();
+        CustomBar = null;
+    }
+}

@@ -2,6 +2,7 @@ extends RefCounted
 
 const BACKEND := &"NwnAlloy"
 const QuickbarIcons = preload("res://tools/alloy/quickbar_icons.gd")
+const CxQuickbar = preload("res://tools/alloy/cx_quickbar.gd")
 const Numbers = preload("res://systems/native_data/game_numbers.gd")
 
 static func release(ui, generation: int) -> String:
@@ -9,13 +10,16 @@ static func release(ui, generation: int) -> String:
 	var skin = ui.desktop.quickbar_frame
 	if not is_instance_valid(skin): return ""
 	if skin.alloy_view < 0:
+		skin.cx_bar = null
 		if is_instance_valid(skin.panel): skin.panel.shortcut_input_admitted = false
 		return ""
 	if skin.alloy_generation != generation: return "Stale Alloy quickbar generation on release"
-	var result: String = ClassDB.class_call_static(BACKEND, &"quickbar_close", generation, skin.alloy_owner, skin.alloy_view)
+	var command := &"cx_bar_close" if skin.cx_bar != null else &"quickbar_close"
+	var result: String = ClassDB.class_call_static(BACKEND, command, generation, skin.alloy_owner, skin.alloy_view)
 	if not result.is_empty(): return result
 	QuickbarIcons.release(ui.desktop)
 	skin.alloy_pick = Callable()
+	skin.cx_bar = null
 	skin.alloy_generation = -1
 	skin.alloy_owner = -1
 	skin.alloy_view = -1
@@ -37,12 +41,24 @@ static func sync(ui, world, generation: int) -> String:
 		return release(ui, generation)
 	if not panel.alloy_quickbar: return "Active Alloy quickbar still owns Godot artwork"
 	if not skin.failure.is_empty(): return skin.failure
+	if skin.alloy_view >= 0 and (skin.alloy_generation != generation or skin.alloy_owner != desktop.actor_id):
+		return "Alloy quickbar outlived its controlled player"
+	var custom: bool = panel.custom_quickbar()
+	if skin.alloy_view >= 0 and ((skin.cx_bar != null) != custom or (custom and skin.alloy_view != panel.quickbar_id)):
+		var error := release(ui, generation)
+		if not error.is_empty(): return error
+	if custom:
+		if not is_instance_valid(panel.key_bindings) or not panel.key_bindings.bindings_ready:
+			return release(ui, generation)
+		if panel.rows.size() != 36 or panel.buttons.size() != 36: return "Incomplete CX quickbar slot owners"
+		for row in panel.rows:
+			if row.itemIcon and not ui.inventory.icon_tables_ready(): return release(ui, generation)
+		if skin.cx_bar == null: skin.cx_bar = CxQuickbar.new(desktop)
+		return skin.cx_bar.sync(generation)
 	if panel.quickbar_hidden:
 		var closed := release(ui, generation)
 		if closed.is_empty(): panel.admit_shortcuts()
 		return closed
-	if panel.quickbar_bank_count != 1 or not is_equal_approx(panel.quickbar_scale, 1.0) or panel.quickbar_spacing != 0.0:
-		return "The CX quickbar requires one visible page at stock slot spacing and quickbar scale"
 	var page: int = panel.shown_page
 	if page < 0 or page >= 3 or panel.rows.size() != 36 or panel.buttons.size() != 12:
 		return "Invalid Alloy quickbar page or shortcut count"
@@ -54,8 +70,6 @@ static func sync(ui, world, generation: int) -> String:
 	var view: int = panel.quickbar_id
 	var size := Vector2i(panel.get_viewport().get_visible_rect().size.round())
 	var result := ""
-	if skin.alloy_view >= 0 and (skin.alloy_generation != generation or skin.alloy_owner != owner):
-		return "Alloy quickbar outlived its controlled player"
 	if skin.alloy_view != view or skin.alloy_page != page or skin.alloy_viewport != size or skin.alloy_font != skin.dialog_font:
 		result = ClassDB.class_call_static(BACKEND, &"quickbar_open", generation, owner, view, page, size.x, size.y, skin.dialog_font)
 		if not result.is_empty(): return result
@@ -73,9 +87,6 @@ static func sync(ui, world, generation: int) -> String:
 		if not rect is Rect2: return str(rect)
 		if not rect.has_area(): return "Missing CX quickbar extent"
 		skin.place_alloy_bank(rect)
-	var origin: Vector2i = skin.alloy_origin()
-	result = ClassDB.class_call_static(BACKEND, &"quickbar_origin", generation, owner, view, origin.x, origin.y)
-	if not result.is_empty(): return result
 	for index in panel.buttons:
 		var row: Dictionary = panel.rows[index]
 		var button = panel.buttons[index]
@@ -102,6 +113,7 @@ static func presented(ui, generation: int, pixel: Callable) -> String:
 	if skin.alloy_generation != generation or skin.alloy_view != panel.quickbar_id \
 			or skin.alloy_page != panel.shown_page or skin.alloy_owner != desktop.actor_id:
 		return "Changed Alloy quickbar owner during presentation"
+	if skin.cx_bar != null: return skin.cx_bar.presented()
 	var owner: int = skin.alloy_owner
 	var view: int = skin.alloy_view
 	var local: Transform2D = panel.cells.get_global_transform_with_canvas().affine_inverse()

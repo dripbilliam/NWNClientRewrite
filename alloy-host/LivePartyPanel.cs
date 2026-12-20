@@ -269,6 +269,7 @@ internal sealed partial class LiveArea
         if (!GuiPass.Capturing || DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd'))
             throw new InvalidOperationException($"CX refused the live party view. {DbGui.Stats()} {GuiPass.Stats()}");
         ++_partyPresents;
+        CustomBar?.Presented();
         if (!_quickScene.IsNull) ++_quickPresents;
         if (!_mapScene.IsNull) ++_mapPresents;
     }
@@ -369,6 +370,7 @@ internal sealed partial class LiveArea
         ReleasePartyTip();
         ReleaseMapPanel();
         ReleaseQuickbar();
+        CloseCustomBar();
         ReleasePartyScroll();
         ReleaseMembers();
         foreach (var button in _partyButtons.Values) DestroyModelObject(button);
@@ -548,6 +550,7 @@ internal sealed partial class LiveArea
             {
                 CheckMapNote(vk, log);
                 CheckQuickbar(vk, log);
+                CheckCustomQuickbar(vk, log);
                 CheckHudInputs();
             }
             if (step == 2)

@@ -63,6 +63,7 @@ var alloy_generation := -1
 var alloy_page := -1
 var alloy_viewport := Vector2i.ZERO
 var alloy_font := ""
+var cx_bar
 var alloy_pick: Callable
 var alloy_rect: Rect2
 func configure(target,catalog,cache_path: String,text,painter,icon_pool=null,font_options=null,font_owner=null) -> void:
@@ -270,31 +271,18 @@ func place_alloy_bank(rect: Rect2) -> void:
 	alloy_rect = rect
 	panel.custom_minimum_size = rect.size
 	panel.size = rect.size
-	if not bank_surfaces.has(alloy_page): create_bank(alloy_page)
-	for index in bank_surfaces:
-		bank_surfaces[index].root.visible = index == alloy_page
-	bank_surfaces[alloy_page].root.size = rect.size
 	layout_ready = true
 	place()
 
-func alloy_origin() -> Vector2i:
-	var bank: BankSurface = bank_surfaces[alloy_page]
-	var saved: Vector2 = panel.quickbar_positions.get(alloy_page, UNSET_BANK_POSITION)
-	var base: Vector2 = panel.quickbar_position
-	if dragging_bank != alloy_page and (saved.x < 0 or saved.y < 0) and (base.x < 0 or base.y < 0):
-		return Vector2i(-1, -1)
-	return Vector2i(bank.root.get_global_transform_with_canvas().origin.round())
-
 func place() -> void:
-	if not layout_ready or closed: return
+	if not layout_ready or closed or panel.custom_quickbar(): return
 	var inverse: Transform2D = panel.get_parent().get_global_transform_with_canvas().affine_inverse()
 	var viewport: Rect2 = panel.get_viewport_rect()
 	var area := Rect2(inverse * viewport.position, inverse * viewport.end - inverse * viewport.position)
-	var native_position: Vector2
 	if panel.alloy_quickbar:
-		native_position = inverse * alloy_rect.position
-	else:
-		native_position = Vector2(area.position.x + floorf((area.size.x - float(definition.width)) * 0.5), area.end.y + definition.bounds.position.y)
+		panel.position = inverse * alloy_rect.position
+		return
+	var native_position := Vector2(area.position.x + floorf((area.size.x - float(definition.width)) * 0.5), area.end.y + definition.bounds.position.y)
 	var banks: Array[int] = panel.visible_banks
 	if banks.is_empty() or not bank_surfaces.has(banks[0]):
 		panel.position = native_position
@@ -321,7 +309,7 @@ func place() -> void:
 	var use_native_position := not multi and not legacy_position_set and is_equal_approx(scale_value, 1.0) and float(panel.quickbar_spacing) == 0.0
 	var usable := area.grow(-VIEWPORT_INSET)
 	var fit := usable.size / group
-	var displayed_scale := 1.0 if use_native_position or panel.alloy_quickbar else maxf(0.01, minf(scale_value, minf(fit.x, fit.y)))
+	var displayed_scale := 1.0 if use_native_position else maxf(0.01, minf(scale_value, minf(fit.x, fit.y)))
 	var anchor_offset := Vector2(0.0, space_above) * displayed_scale
 	var group_range := (usable.size - group * displayed_scale).max(Vector2.ZERO)
 	var normalized := group_position.clamp(Vector2.ZERO, Vector2.ONE) if legacy_position_set else DEFAULT_BANK_POSITION
@@ -388,9 +376,6 @@ func blocks_pointer(point: Vector2) -> bool:
 	if not layout_ready or closed or not panel.is_visible_in_tree():
 		return false
 	if panel.alloy_quickbar:
-		if control_at_point(panel.hover_bind_button, point): return true
-		for bank: BankSurface in bank_surfaces.values():
-			if control_at_point(bank.grip, point): return true
 		return alloy_pick.is_valid() and alloy_pick.call(point) != -1
 	if bank_surfaces.is_empty():
 		return control_at_point(panel, point)
@@ -420,6 +405,7 @@ func icon_host_for(index: int) -> Control:
 func render() -> void:
 	if closed or (not layout_ready and not panel.alloy_quickbar): return
 	keys.clear()
+	if panel.custom_quickbar(): return
 	if retained_item_icons:
 		panel.hide()
 		for bank: BankSurface in bank_surfaces.values():

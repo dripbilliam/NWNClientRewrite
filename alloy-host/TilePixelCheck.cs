@@ -117,6 +117,7 @@ internal static class TilePixelCheck
     internal static byte[] ReadFrame(LiveArea area, VkBackend vk, Vector3 eye, Quaternion rotation, float fov,
                                      float delta = 0, Action? checkTextures = null, float guiScale = 1f)
     {
+        area.CustomBar?.Publish();
         for (int i = 0; i < 1800; ++i)
         {
             if (!TexRegistry.TexturesReady()) { Thread.Sleep(1); continue; }

@@ -6,3 +6,10 @@ EXPORTS
     stbtt_InitFont
     stbtt_GetFontVMetrics
     stbtt_ScaleForPixelHeight
+    stbtt_GetCodepointSDF
+    stbtt_FreeSDF
+    stbtt_GetCodepointBitmapBox
+    stbtt_MakeCodepointBitmap
+    stbtt_GetCodepointHMetrics
+    stbtt_FindGlyphIndex
+    stbtt_GetFontOffsetForIndex

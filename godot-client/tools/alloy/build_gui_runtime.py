@@ -1,4 +1,4 @@
-"""Link the existing Win64 client with the seven stock exports CX's GUI uses.
+"""Link the existing Win64 client with the stock font exports used by CX GuiPass and UiHost.
 
 Use the same local toolchain, reconstruction and link receipt as the accepted
 Core E client. Prove the unmodified link first. Never write its executable.

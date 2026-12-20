@@ -148,7 +148,7 @@ internal sealed partial class LiveArea
 
     internal void OpenQuickbar(long owner, long view, int page, int width, int height, string font)
     {
-        if (owner is < 0 or > uint.MaxValue || view < 0 || page is < 0 or >= QuickbarLayout.Sets ||
+        if (CustomBar != null || owner is < 0 or > uint.MaxValue || view < 0 || page is < 0 or >= QuickbarLayout.Sets ||
             width <= 0 || height <= 0 || string.IsNullOrWhiteSpace(font) || !GuiPass.Capturing)
             throw new InvalidDataException("Invalid quickbar viewport, player, page, font or GUI state.");
         if (_quickOwner == owner && _quickView > view)

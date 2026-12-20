@@ -11,6 +11,50 @@ static func release(desktop) -> void:
 	if is_instance_valid(desktop) and is_instance_valid(desktop.quickbar):
 		desktop.quickbar.remove_meta(RECEIPTS)
 
+static func _layers(selected: Dictionary, names: Array[String], rows: PackedInt32Array) -> String:
+	for layer in selected.layers:
+		names.append(layer.name)
+		if int(layer.type) != 6: continue
+		if not layer.palette is Array or layer.palette.size() != ICON_BANKS.size():
+			return "Incomplete quickbar item palette"
+		for channel in ICON_BANKS.size():
+			var value := int(layer.palette[channel])
+			if value < 0 or value > 255: return "Invalid quickbar palette index"
+			rows.append(256 * ICON_BANKS[channel] + value)
+	return ""
+
+static func custom_item(desktop, generation: int, owner: int, view: int, item_id: int) -> String:
+	var bar = desktop.quickbar
+	var ui = desktop.owner_ui
+	if generation != desktop.generation or view != bar.quickbar_id or owner != desktop.actor_id:
+		return "Stale CX quickbar item owner"
+	var item: Dictionary = desktop.objects.get(item_id, {}).get("item", {})
+	if item.is_empty(): return "Missing CX quickbar item %d" % item_id
+	if not bar.has_meta(RECEIPTS): bar.set_meta(RECEIPTS, {})
+	var sent: Dictionary = bar.get_meta(RECEIPTS)
+	var gender := int(desktop.actor().get("appearance", {}).get("gender", 0))
+	var key := [generation, owner, view, gender]
+	var receipt := "item:%d" % item_id
+	if sent.get(receipt) == key: return ""
+	var decoder := ItemIcon.new()
+	var plan := decoder.plan(item, ui.text.tables, gender)
+	if plan.is_empty(): return decoder.failure
+	var selected := decoder.select(plan, ui.catalog)
+	if selected.is_empty(): return decoder.failure
+	var names: Array[String] = []
+	var rows := PackedInt32Array()
+	var error := _layers(selected, names, rows)
+	if not error.is_empty(): return error
+	# The original BASEITEMS.ModelType values are CX.Services.Radial.IconKind.
+	var base := ItemIcon.row(ui.text.tables, "baseitems", int(item.baseItem))
+	var kind := ItemIcon.number(base.get("ModelType"), -1)
+	var size := Models._small_presentation_for_plan(plan, item, ui.text.tables)
+	if size.is_empty(): return "Unsupported CX quickbar icon"
+	error = ClassDB.class_call_static(BACKEND, &"cx_bar_item", generation, owner, view, item_id,
+			kind, plan.width, plan.height, int(size == "small_r"), names, rows)
+	if error.is_empty(): sent[receipt] = key
+	return error
+
 static func sync(desktop, generation: int, owner: int, view: int, index: int, row: Dictionary) -> String:
 	var bar = desktop.quickbar
 	var ui = desktop.owner_ui
@@ -38,15 +82,8 @@ static func sync(desktop, generation: int, owner: int, view: int, index: int, ro
 				var size := Models._small_presentation_for_plan(plan, item, ui.text.tables)
 				model = Models.presentation_model(selected, size)
 				if model.is_empty(): return "Missing small quickbar icon model"
-				for layer in selected.layers:
-					names.append(layer.name)
-					if int(layer.type) != 6: continue
-					if not layer.palette is Array or layer.palette.size() != ICON_BANKS.size():
-						return "Incomplete quickbar item palette"
-					for channel in ICON_BANKS.size():
-						var value := int(layer.palette[channel])
-						if value < 0 or value > 255: return "Invalid quickbar palette index"
-						rows.append(256 * ICON_BANKS[channel] + value)
+				var layer_error := _layers(selected, names, rows)
+				if not layer_error.is_empty(): return layer_error
 		elif not secondary and not row.empty and row.icon not in ["", "****"]:
 			model = "gui_icon_0x0l"
 			names.append(row.icon)

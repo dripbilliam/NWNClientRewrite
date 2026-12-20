@@ -27,7 +27,72 @@ static func _wait_panel(check, world, visit: Dictionary, page: int) -> Dictionar
 			return state
 	return {}
 
+static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> String:
+	var desktop = check.session.gameplay_ui.desktop
+	var bar = desktop.quickbar
+	var skin = desktop.quickbar_frame
+	var before: int = check.session._alloy_renderer.stats().presents
+	var state := {}
+	for frame in 150:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Changed visit during a CX quickbar test"
+		state = check.session._alloy_renderer.stats()
+		var current: Variant = state.get("cxBar")
+		if state.presents >= before + 2 and current is Dictionary and current.presents >= 2 and current.active \
+				and current.visible and current.strips == banks and current.side == side and current.types.get("Icon", 0) > 0:
+			break
+		if frame == 149: return "CX quickbar was not recorded " + str(current)
+	var native: Dictionary = state.cxBar
+	if state.get("quickbar") != null or not native.nativeSkin or not native.atlas or native.cmds <= 0 \
+			or native.vertices <= 0 or native.owner != world.controlled_id or native.view != bar.quickbar_id \
+			or native.types.get("Skin", 0) <= 0 or native.types.get("Text", 0) <= 0 \
+			or native.slots != banks * 12 or not bar.is_visible_in_tree() or not bar.shortcut_input_admitted \
+			or bar.buttons.size() != 36 or skin.cx_bar == null or not skin.bank_surfaces.is_empty() \
+			or is_instance_valid(skin.assets) or bar.retained_item_icons or is_instance_valid(bar.hover_bind_button):
+		return "Missing CX quickbar window or retained Godot owner " + str(native)
+	var hits := []
+	for index in bar.buttons:
+		var button = bar.buttons[index]
+		if is_instance_valid(button.image) or is_instance_valid(button.secondary_image) or is_instance_valid(button.caption) \
+				or is_instance_valid(button.counter) or button.get_child_count() or not button.text.is_empty():
+			return "Duplicate custom quickbar slot renderer " + str(index)
+		if button.is_visible_in_tree():
+			if not button.call(&"_has_point", button.size * 0.5):
+				return "CX quickbar missed slot %d at %s, %s" % [index, button.get_global_rect(), native]
+			hits.append(index)
+	if hits.size() != native.slots: return "Wrong number of live CX buttons " + str(hits)
+	visit.get_or_add("cxQuickbar", []).append({"hud":native, "hits":hits, "legacy":false})
+	return ""
+
 static func run(check, world, visit: Dictionary) -> String:
+	var bar = check.session.gameplay_ui.desktop.quickbar
+	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
+		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
+	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
+	var issue := ""
+	# Exercise view changes through the ordinary game settings API. Leave
+	# the preference file and server-owned shortcut assignments untouched.
+	for banks in [1, 3, 2]:
+		bar.set_quickbar_layout(banks, banks == 2, 0.85 if banks == 2 else 1.0, false, false, Vector2(-1,-1), {}, true)
+		bar.set_quickbar_extras(false, 2.0, false, false, false)
+		issue = await _custom(check, world, visit, banks, banks == 2)
+		if not issue.is_empty(): return issue
+	var id := int(bar.quickbar_id)
+	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1,-1), {}, true)
+	bar.set_quickbar_extras(false, 0.0, false, false, false)
+	if (await _wait_panel(check, world, visit, 0)).is_empty(): return "Missing stock view after CX settings change"
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_bar_bounds", visit.generation, world.controlled_id, id, -1)
+	if not stale is String or stale.is_empty(): return "Accepted retired CX custom controls"
+	issue = await _stock(check, world, visit)
+	if not check._same_visit(world, visit): return "Changed owner during quickbar tests"
+	bar.set_quickbar_layout.callv(saved)
+	bar.set_quickbar_extras.callv(extras)
+	if not issue.is_empty(): return issue
+	if bar.custom_quickbar() and not bar.quickbar_hidden:
+		issue = await _custom(check, world, visit, bar.quickbar_bank_count, bar.quickbar_side_by_side)
+	return issue
+
+static func _stock(check, world, visit: Dictionary) -> String:
 	var desktop = check.session.gameplay_ui.desktop
 	var bar = desktop.quickbar
 	var skin = desktop.quickbar_frame

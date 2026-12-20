@@ -1943,6 +1943,35 @@ func retire_shortcut_context(reset_wheel: bool=true) -> void:
 	shortcut_context.clear();pending_shortcuts.clear();world_context.clear()
 	if reset_wheel and is_instance_valid(radial):radial.reset();radial_stack.clear();radial_entries.clear()
 	if is_instance_valid(shortcut_dialogs):shortcut_dialogs.clear()
+# The quickbar needs coverage by other windows. Omit only its own CX hit
+# while asking the live desktop for the current pointer owner.
+var _checking_quickbar_cover := false
+func quickbar_covered(point: Vector2) -> bool:
+	_checking_quickbar_cover = true
+	var covered: bool = owner_ui.blocks_pointer(point)
+	_checking_quickbar_cover = false
+	return covered
+
+func quickbar_drag_binding(data: Dictionary) -> Dictionary:
+	var entry_id := int(data.get("entryId", -1))
+	match data.get("kind", ""):
+		"spell":
+			if int(data.viewId) == book.view_id and not book.loadouts.active() and book.rows.has(entry_id) and book.rows[entry_id].canDrag:
+				return book.rows[entry_id].binding
+		"record-entry":
+			if sheet.can_drag(data):
+				for entry in sheet.state.entries:
+					if int(entry.entryId) == entry_id: return entry.binding
+		"native-inventory-item":
+			if owner_ui.inventory.ui.can_shortcut(data) and owner_ui.inventory.views.has(entry_id):
+				return {"type":1, "itemId":owner_ui.inventory.views[entry_id].row.itemId, "intParam":16711935}
+		"radial-entry":
+			if can_radial_shortcut(data) and radial_entries.has(int(data.slot)):
+				return radial_entries[int(data.slot)].binding
+		"item-radial-entry":
+			return owner_ui.inventory.item_context.binding(data)
+	return {}
+
 func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(dm_creator_text_prompt) and dm_creator_text_prompt.active():return true
 	if is_instance_valid(dm_creator) and dm_creator.blocks_pointer(point):return true
@@ -1958,7 +1987,7 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(book_frame) and book_frame.layout_ready and book_frame.blocks_pointer(point): return true
 	if is_instance_valid(journal_frame) and journal_frame.blocks_pointer(point): return true
 	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or radial.blocks_pointer(point): return true
-	if quickbar.blocks_pointer(point): return true
+	if not _checking_quickbar_cover and quickbar.blocks_pointer(point): return true
 	for view in [sheet,book,journal,area_map,players,level_up]:
 		if view.visible and view.get_global_rect().has_point(point): return true
 	return false
