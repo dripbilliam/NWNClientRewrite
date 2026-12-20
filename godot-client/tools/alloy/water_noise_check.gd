@@ -1,0 +1,97 @@
+extends "res://tools/alloy/tile_flames_check.gd"
+
+# Use the installed DensePerf AREs and original TTR01 water meshes. Only the
+# second catalog masks the wave texture. No other resource is substituted.
+const MODULE := "res://../.cache/alloy-host/denseperf/modules/DensePerf.mod"
+const NOISE := "solid_noise"
+const ABSENT := "absent_noise_042"
+# #42 tests acquisition and release independently of the #47 water-class input.
+# The default run additionally requires actual CX water draws.
+var _catalog_only := OS.get_cmdline_user_args().has("--catalog-only")
+var _ids: Array[int] = []
+
+func _released() -> bool:
+	var state := _stats()
+	var noise: Dictionary = state.waterNoise
+	return _check(not noise.asked and noise.id == 0 and noise.image == 0 and not noise.resident
+			and not noise.failed and state.generation == -1 and state.textureReferences == 0
+			and state.faults == 0 and state.presents == 0, "water reference outside live catalog " + str(noise))
+
+func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
+	var missing := name == "dense_b"
+	var area := stream.definition
+	if not _check(area.tileset_name == "ttr01" and area.tiles.size() == 100
+			and (stream.assets.catalog.raster_type(NOISE) == 0) == missing, "wrong DensePerf catalog " + name): return false
+	for tile: Dictionary in area.tiles:
+		if not _check(tile.tile_id == 50 and tile.model == "ttr01_g01_01", "expected original river bend"): return false
+	var error: String = ClassDB.class_call_static(BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)
+	for i in area.tiles.size() + 1:
+		if not error.is_empty() or stream.alloy_tiles_ready: break
+		error = stream.publish_alloy_tiles(generation)
+	if not _check(error.is_empty() and stream.alloy_tiles_ready, "river grid " + error): return false
+	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(area.area.Flags), 0, 0,
+			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
+	if not _check(error.is_empty(), "river light " + error): return false
+	var draws := int(_stats().waterNoise.draws)
+	var image := 0
+	# The first frame may initiate the load. The environment check drains
+	# arrivals before returning. Require two more passes on the same owner.
+	for frame in 3:
+		error = ClassDB.class_call_static(BACKEND, &"check_environment_frame", generation)
+		if not _check(error.is_empty(), "river submission " + error): return false
+		var state := _stats()
+		var noise: Dictionary = state.waterNoise
+		if not _check(state.generation == generation and state.tiles == 100 and state.faults == 0
+				and state.presents == 0 and noise.asked and noise.id > 0 and noise.name == NOISE,
+				"missing native noise owner " + str(noise)): return false
+		if frame == 0:
+			if not _check(int(noise.id) not in _ids, "reused retired noise ID " + str(noise)): return false
+			_ids.append(int(noise.id))
+			image = int(noise.image)
+		if not _check(noise.id == _ids.back() and noise.image == image, "changed owner in live catalog " + str(noise)): return false
+		if missing:
+			if not _check(noise.failed and not noise.resident and image == 0 and noise.draws == draws,
+					"water used missing or stale wave field " + str(noise)): return false
+		elif not _check(not noise.failed and noise.resident and image > 0,
+				"missing resident noise " + str(noise)): return false
+		elif not _catalog_only and frame > 0 and not _check(noise.draws > draws,
+				"missing CX water draw " + str(noise)): return false
+		draws = int(noise.draws)
+		print("CX water generation ", generation, " frame ", frame, " ", JSON.stringify(noise))
+	return _check(not stream._stock_water_companions and stream._pending_stock_water_parts.is_empty()
+			and stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty()
+			and not is_instance_valid(stream.batcher), "Godot water work on the Alloy path")
+
+func _run_water(install: String) -> void:
+	var catalog := Catalog.new()
+	var path := ProjectSettings.globalize_path(MODULE).simplify_path()
+	if not _check(catalog.mount_install(install) and catalog.mount_erf(path, 4000000), "DensePerf " + catalog.failure): return
+	catalog.build_resource_index()
+	var masked := catalog.fork() as Catalog
+	for type in Catalog.RASTER_FORMAT_ORDER:
+		if not _check(masked.apply_resource_alias("S", type, NOISE, ABSENT), "mask water noise"): return
+	if not _check(masked.raster_type(ABSENT) == 0 and masked.raster_type(NOISE) == 0
+			and catalog.raster_type(NOISE) != 0, "installed noise or isolated alias missing"): return
+	var raw := catalog.get_resource("lightcolor", 2017)
+	var table := Definition.TwoDA.new()
+	var lights := table.parse(Definition.Binary.new(raw).text(0, raw.size()))
+	if not _check(not lights.get("orderedRows", []).is_empty(), "LightColor " + table.failure): return
+	if not GDExtensionManager.is_extension_loaded(EXTENSION):
+		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
+				"load Alloy extension"): return
+	if not _start_offscreen(0): return
+	# The shared visit checks all previous native scene and texture references
+	# before the catalog is detached and retires the whole area on failure.
+	var verified := _released() and _visit(catalog, lights, "dense_a", 421) and _released() \
+			and _visit(masked, lights, "dense_b", 422) and _released() \
+			and _visit(catalog, lights, "dense_a", 423) and _released()
+	_finished = _call(&"shutdown") and verified and not _failed
+
+func _initialize() -> void:
+	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
+	if _check(DisplayServer.get_name() == "headless" and not install.is_empty()
+			and OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1", "headless installed catalog required"):
+		_run_water(install)
+	if not _failed and _check(_finished and _ids.size() == 3, "water catalog sequence incomplete"):
+		print("Alloy water noise catalog verified" if _catalog_only else "Alloy water noise ownership verified")
+	quit(1 if _failed else 0)

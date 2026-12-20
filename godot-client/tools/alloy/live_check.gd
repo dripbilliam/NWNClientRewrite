@@ -1043,6 +1043,15 @@ func _process(_delta: float) -> void:
 			current.connection = session.session_connection
 			current.epoch = int(current.generation)
 			current.area_id = session.world.area_id
+			var noise: Dictionary = current.waterNoise
+			if not noise.asked or noise.id <= 0 or noise.failed or not noise.resident or noise.image <= 0 \
+					or noise.name != "solid_noise" or session._stock_water_factory != null or session._stock_water_installed_profile:
+				_fail("Expected only CX to hold the installed water texture " + str(noise))
+				return
+			if not result.visits.is_empty() and (noise.id == result.visits[0].waterNoise.id \
+					or noise.id == result.visits[0].get("travel", {}).get("waterNoise", {}).get("id", 0)):
+				_fail("CX retained a water texture ID from a previous catalog")
+				return
 			var glow_error := glow_owner_error(current, int(current.worldScene))
 			if not glow_error.is_empty():
 				_fail(glow_error)
@@ -1473,6 +1482,10 @@ func _process(_delta: float) -> void:
 				return
 			if current.get("spells") != null:
 				_fail("The retired CX spellbook is still bound")
+				return
+			var noise: Dictionary = current.waterNoise
+			if noise.asked or noise.id != 0 or noise.image != 0 or noise.resident or noise.failed:
+				_fail("CX retained the retired water texture " + str(noise))
 				return
 			if current.get("catalog") != null:
 				_fail("The retired session catalog is still bound")

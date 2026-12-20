@@ -54,7 +54,7 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
     $log = Join-Path $out "$Name$LogSuffix.log"
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -in 'tile_pixels_check','keyhole_world_check','pick_segment_check') {
+    if ($Name -in 'tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check') {
         # The live CX scene checks also start the HUD and require its font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
         $exe = Join-Path $project $gui.relative
@@ -167,6 +167,7 @@ if ($WindowWorld) {
             try {
                 $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
                 Invoke-AlloyClientCheck 'dense_terrain_inputs_check' 'DensePerf physical terrain samples collected'
+                Invoke-AlloyClientCheck 'water_noise_check' 'Alloy water noise catalog verified' @('--','--catalog-only') '-catalog'
                 Invoke-AlloyClientCheck 'startup_ownership_check' 'Alloy startup ownership verified'
                 Invoke-AlloyClientCheck 'grass_inputs_check' 'Alloy DensePerf grass atlas ownership verified'
                 & node "$project/tools/alloy/transition_inputs.mjs"

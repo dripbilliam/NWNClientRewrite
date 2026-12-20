@@ -296,6 +296,8 @@ Small #41 standalone runtime and shader-table binding exception under the pre-ch
 
 Small #42 standalone catalog-release exception under the pre-change push rule. FrameSnapshot.OwnNoise latches a private TexId and a one-shot request for solid_noise. Closing the texture registry cannot reset either, even after a failed load. The host currently writes both fields through a partial class. After a verified push, let the standalone TexRegistry.Catalog lifetime notify FrameSnapshot when its source is detached or replaced. FrameSnapshot releases its own ID and clears its request, with read-only access to that ID and request state for verification. Leave acquisition, selection, water rendering, shaders and the original game path intact.
 
+Small #47 standalone water-setting input under the pre-change push rule. The user requested a working control. NWNAnalog already saves graphics.water.shiny. PartTable.Resolve can only look up g_nEnableBumpyWater in the original executable, along with other functions standalone CX does not use. There is no supported configuration entry, and writing the internal symbol pointer from the host would bypass initialization. After the verified push, let PartTable on the separate branch bind and release the live standalone setting at its own input boundary. Leave BumpyWaterOn, DrawRecipe classification and reclassification, shader code, original startup and the renderer's separate master switch intact.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

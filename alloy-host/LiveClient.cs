@@ -75,6 +75,20 @@ public static unsafe partial class LiveClient
         catch (Exception error) { Fail(error); return 0; }
     }
 
+    // Observing a catalog after retirement must never issue a new acquisition.
+    private static object WaterNoiseStats()
+    {
+        var (asked, id) = FrameSnapshot.StandaloneNoise;
+        uint image = 0;
+        bool resident = !id.IsNull && TexRegistry.TryResident(id, out image, out _) && VkTextures.Resident(image);
+        return new
+        {
+            asked, id = id.Value, name = id.IsNull ? "" : TexRegistry.ResrefOf(id), image, resident,
+            failed = asked && TexRegistry.Final(id),
+            draws = AlloyRenderer.Counters._drawsByClass[(int)AlloyClass.Water]
+        };
+    }
+
     [UnmanagedCallersOnly]
     public static int Stats(byte* dst, int capacity)
     {
@@ -85,7 +99,7 @@ public static unsafe partial class LiveClient
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
-                placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(),
+                placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(),
                 catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
@@ -474,7 +488,9 @@ public static unsafe partial class LiveClient
                 AlloyEnvMap.DisconnectStandalone();
                 // Release the outgoing bitmap font while its registry and source are live.
                 TextAtlas.ContentEdge();
-                FrameSnapshot.ReleaseHostNoise();
+                // The module retires before the session catalog. Drop CX's
+                // module texture while both the catalog and texture table are live.
+                FrameSnapshot.ReleaseStandaloneNoise();
                 int before = ModelCache.Resident;
                 long evictions = ModelCache.Evictions;
                 int observed = 0, survivors = 0;

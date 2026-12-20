@@ -46,7 +46,8 @@ public static unsafe partial class LiveClient
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             area.CheckSubmittedSky(_log!);
             DrainEnvironmentUploads();
-            _log!.Info($"Tileset generation {generation} CX {AlloyEnvMap.Describe()}");
+            _log!.Info($"Tileset generation {generation} CX {AlloyEnvMap.Describe()} " +
+                       $"{DrawRecipe.WaterNote()} armed={AlloyRenderer._waterArmed}");
             return 0;
         }
         catch (Exception error) { return Fail(error); }

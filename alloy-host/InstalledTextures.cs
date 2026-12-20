@@ -72,7 +72,6 @@ internal static unsafe partial class TexRegistry
 
     internal static void EndPreview()
     {
-        FrameSnapshot.ReleaseHostNoise();
         bool installed = SessionSource is NWNAnalog.AlloyHost.InstalledScene;
         EndCatalog();
         if (installed) DbFeed.ModuleEdge(null);
@@ -181,6 +180,8 @@ internal static unsafe partial class TexRegistry
         // to the public pass slot while its native world gate is closed.
         if (leaving) CasterPass.OnPassSlot();
         SessionSource = null;
+        if (FrameSnapshot.StandaloneNoise is { Asked: true } or { Id.IsNull: false })
+            throw new InvalidOperationException("CX retained water noise after catalog close.");
         _checkKind.Clear();
         _verifiedSerial = null;
         _noProgressTicks = _loadingTicks = 0;
