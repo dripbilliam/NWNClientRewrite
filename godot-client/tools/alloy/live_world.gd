@@ -72,7 +72,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
@@ -224,6 +224,7 @@ func _bind_objects(world) -> bool:
 	world.instance_ready.connect(_object_changed)
 	world.instance_state_changed.connect(_object_changed)
 	world.instance_removed.connect(_object_removed)
+	world.alloy_program_texture.connect(_program_texture)
 	# The terrain definition may arrive after the first object publications.
 	for id in world.instances:
 		if world.desired.has(id): _object_changed(id, world.desired[id].object, world.instances[id])
@@ -525,6 +526,42 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
 		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs}
 		if _creatures[id] == 5 and not _plate_height(id, 5, instance, float(plan[0].get("scale", 1.0))): return false
+		if _creatures[id] == 5 and not _resume_program_texture(world, id, instance): return false
+	return true
+
+func _resume_program_texture(world, id: int, model: Node3D) -> bool:
+	# A gameplay instance can arrive before a CX model exists, and its
+	# native model can be admitted again while the same effect is active.
+	if not is_instance_valid(world.effects): return true
+	var texture: String = world.effects.active_actor_texture(id)
+	if texture.is_empty(): return true
+	return _publish_program_texture(world, id, model, false, texture)
+
+func _program_texture(id: int, model: Node3D, restore: bool, texture: String) -> void:
+	if _owner_id == 0 or not _fault.is_empty(): return
+	var world = instance_from_id(_owner_id)
+	if not is_instance_valid(world) or world.closed or world.retiring or not _admitted(world, id, model): return
+	if owns_actor(id, model) or owns_prop(id, model):
+		_publish_program_texture(world, id, model, restore, texture)
+
+func _publish_program_texture(world, id: int, model: Node3D, restore: bool, texture: String) -> bool:
+	# The original character constructor identifies the primary body
+	# and independent attached objects that receive the same program.
+	# CX traverses linked grafts itself. Only restoration needs each
+	# graft's initial appearance input again.
+	var actor := owns_actor(id, model)
+	var indices: Array = model.renderer_alpha_primary_models if actor else [0]
+	if indices.is_empty(): return _accept("No primary Alloy model for program on " + str(id))
+	if restore:
+		var plan: Array = world.alloy_creature_models.get(id, [])
+		if actor and plan.size() != model.model_names.size(): return _accept("Missing appearance for " + str(id))
+		for index: int in indices:
+			var piece: Dictionary = plan[index] if not plan.is_empty() else {}
+			if not _accept(ClassDB.class_call_static(BACKEND, &"restore_actor_texture", _generation, id, index,
+					piece.get("bitmap", ""), int(piece.get("is_plt", false)))): return false
+	if not texture.is_empty():
+		for index: int in indices:
+			if not _accept(ClassDB.class_call_static(BACKEND, &"replace_actor_texture", _generation, id, index, texture)): return false
 	return true
 
 func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
@@ -587,7 +624,9 @@ func _sync_props(world) -> bool:
 			if not _unplace(id): return false
 			continue
 		if _placed.has(id) and _placed[id] != instance.get_instance_id() and not _unplace(id): return false
+		var initial := not _placed.has(id)
 		if not _publish_prop(id, world.desired[id], instance): return false
+		if initial and owns_prop(id, instance) and not _resume_program_texture(world, id, instance): return false
 	return true
 
 func _sync_blind_lights(world) -> bool:
@@ -992,6 +1031,7 @@ func retire(owner: Node = null) -> void:
 		world.instance_ready.disconnect(_object_changed)
 		world.instance_state_changed.disconnect(_object_changed)
 		world.instance_removed.disconnect(_object_removed)
+		world.alloy_program_texture.disconnect(_program_texture)
 	_creatures.clear()
 	for id in _actors.keys():
 		_remove_actor(id)

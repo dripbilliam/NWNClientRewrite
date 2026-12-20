@@ -34,6 +34,7 @@ const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
 const VerifiedSnapshot=preload("res://systems/native_data/world_snapshot_verified_packet.gd")
 signal instance_ready(id: int,source: Dictionary,instance)
 signal instance_removed(id: int)
+signal alloy_program_texture(id: int, model: Node3D, restore: bool, texture: String)
 signal instance_state_changed(id: int,source: Dictionary)
 signal whirlwind_feedback(message: Dictionary, epoch: int)
 var pool:=Pool.new()
@@ -3156,7 +3157,7 @@ func begin_retirement() -> void:
 	FrameProfile.finish("retirement_stop_audio_ms",began); began=FrameProfile.begin()
 	# Root callbacks refer to the current registry. A deferred old-world close
 	# must not remove IDs that the next registry may already have admitted.
-	for event in [instance_ready,instance_removed,instance_state_changed]:
+	for event in [instance_ready,instance_removed,instance_state_changed,alloy_program_texture]:
 		for binding in event.get_connections(): event.disconnect(binding.callable)
 	FrameProfile.finish("retirement_disconnect_ms",began); began=FrameProfile.begin()
 	# Native bodies inherit area processing and use DISABLE_MODE_REMOVE. Their

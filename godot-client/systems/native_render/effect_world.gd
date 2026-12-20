@@ -118,7 +118,8 @@ func configure(owner) -> void:
 	casts=preload("res://systems/native_render/cast_visual_world.gd").new(); casts.configure(self)
 	blood=preload("res://systems/native_render/blood_world.gd").new(); blood.configure(self)
 	if world.has_signal("instance_removed"): world.instance_removed.connect(retire_actor_gore_profile)
-	if world.has_signal("instance_ready"): world.instance_ready.connect(rebind_actor_program_texture)
+	if not world.get_meta(&"alloy_world_output", false) and world.has_signal("instance_ready"):
+		world.instance_ready.connect(rebind_actor_program_texture)
 	parries=preload("res://systems/native_render/parry_world.gd").new(); parries.configure(self)
 	special_attacks=preload("res://systems/native_render/special_attack_world.gd").new(); special_attacks.configure(self)
 	equipped_attacks=preload("res://systems/native_render/equipped_attack_world.gd").new(); equipped_attacks.configure(self)
@@ -614,6 +615,12 @@ func retire_actor_gore_profile(actor_id: int) -> void:
 	var profile: Dictionary=actor_gore_profiles[actor_id]
 	if object_value==null or int(object_value.get("nativeLifetime",0))!=profile.lifetime or PresentationLifetime.token(object_value)!=profile.presentation:
 		actor_gore_profiles.erase(actor_id)
+func active_actor_texture(actor_id: int) -> String:
+	if closed or not actor_gore_profiles.has(actor_id): return ""
+	retire_actor_gore_profile(actor_id)
+	if not actor_gore_profiles.has(actor_id): return ""
+	return actor_gore_profiles[actor_id].state.texture
+
 func rebind_actor_program_texture(actor_id: int,_object: Dictionary,instance: Node3D) -> void:
 	var began:=Timing.begin()
 	retire_actor_gore_profile(actor_id)
@@ -674,19 +681,27 @@ func actor_gore_program(effect_id: int,actor_id: int,token: int,type: int,progra
 	var profile: Dictionary=actor_gore_profiles.get(actor_id,{})
 	var state: Dictionary=profile.get("state",ActorGoreProgram.empty())
 	if type==1:
+		var alloy := bool(world.get_meta(&"alloy_world_output", false))
 		if profile.is_empty():
 			if not active: return {"available":true}
-			profile={"lifetime":int(actor.get("nativeLifetime",0)),"presentation":PresentationLifetime.token(actor),"state":state,"model":model.get_instance_id(),"materials":{}}
+			profile={"lifetime":int(actor.get("nativeLifetime",0)),"presentation":PresentationLifetime.token(actor),"state":state}
+			if not alloy:
+				profile.model=model.get_instance_id()
+				profile.materials={}
 			actor_gore_profiles[actor_id]=profile
-		elif profile.model!=model.get_instance_id():
+		elif not alloy and profile.model!=model.get_instance_id():
 			profile.model=model.get_instance_id()
 			profile.materials.clear()
 		if active:
 			ActorGoreProgram.activate(state,program,creature)
 		else:
-			ActorProgramMaterial.restore(profile.materials)
+			if not alloy: ActorProgramMaterial.restore(profile.materials)
 			var previous:=ActorGoreProgram.deactivate(state,int(program.id))
 			if previous!=0: ActorGoreProgram.activate(state,state.rows[previous],creature)
+		if alloy:
+			_mark_actor_program_touched(model)
+			world.alloy_program_texture.emit(actor_id,model,not active,state.texture)
+			return {"available":true}
 		return request_actor_program_texture(actor_id,model,profile,effect_id)
 	return {"available":false,"reason":"Unknown actor appearance program"}
 
@@ -1636,7 +1651,7 @@ func close() -> void:
 	close_controller(client_dummies,"dummies"); close_controller(world_audio,"audio"); close_controller(assets,"assets")
 	began=Timing.begin()
 	for profile in actor_gore_profiles.values():
-		ActorProgramMaterial.restore(profile.materials)
+		if profile.has("materials"): ActorProgramMaterial.restore(profile.materials)
 	_stock_shadow_area_models.clear()
 	_stock_shadow_no_caster_models.clear()
 	_stock_shadow_projectile_models.clear()

@@ -245,7 +245,8 @@ func place_models() -> void:
 func attach_models() -> void:
 	var view: Variant = _view(int(state.target54))
 	if view == null: return
-	if not definition.get("alloy_view_programs", {}).has(current_program()) and _anchor(view, "root") == null:
+	var texture_only: bool = definition.get("alloy_actor_texture", false) and _type(current_program()) == 1 and models.is_empty()
+	if not texture_only and not definition.get("alloy_view_programs", {}).has(current_program()) and _anchor(view, "root") == null:
 		return
 	if _ordinary_phase_host_read and not state.attached114:
 		manager.phase_admissions.erase(_target_id)

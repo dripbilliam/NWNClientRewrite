@@ -125,9 +125,11 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 	for program in state.programsD0:
 		if int(program)==65535 or definition.programs.has(str(program)): continue
 		var data := _program(tables.get("progfx", {}), program)
-		# Every type 4 candidate shares the same native admission. Only the
-		# independent Godot client needs a prepared model bundle for this program.
-		if settings.get("alloy", false) and (int(data.type.value) & 255) == 4:
+		# Type 1 uses the target's admitted CX Gob. Type 4 owns its
+		# light model in CX. Neither requires a Godot model for that program.
+		if settings.get("alloy", false) and (int(data.type.value) & 255) == 1:
+			definition.alloy_actor_texture = true
+		elif settings.get("alloy", false) and (int(data.type.value) & 255) == 4:
 			if not definition.has("alloy_view_programs"): definition.alloy_view_programs = {}
 			definition.alloy_view_programs[program] = data
 		elif not data.get("resource", "").is_empty(): resources[data.resource]=true

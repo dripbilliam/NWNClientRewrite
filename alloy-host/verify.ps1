@@ -54,7 +54,7 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
     $log = Join-Path $out "$Name$LogSuffix.log"
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -in 'tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check') {
+    if ($Name -in 'tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
         # The live CX scene checks also start the HUD and require its font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
         $exe = Join-Path $project $gui.relative
@@ -219,6 +219,9 @@ if ($TilePixels -or $ModelLifetime) {
             if ($LASTEXITCODE) { throw "Failed motion ownership checks. See $out/motion-identity.log" }
             Invoke-AlloyClientCheck 'controlled_loop_travel_test' 'Alloy controlled loop travel verified'
             Invoke-AlloyClientCheck 'blind_lights_check' 'Alloy installed blackout ownership verified'
+            Invoke-AlloyClientCheck 'program_texture_check' 'CX actor texture ownership verified' @('--','--skins')
+            Invoke-AlloyClientCheck 'program_texture_check' 'CX actor texture ownership verified' @('--','--skins','--model-template=packed') '-packed'
+            Invoke-AlloyClientCheck 'program_texture_check' 'Godot Ice Skin ownership verified' @('--','--godot') '-godot'
             $checks += 'object_identity_check', 'session_motion_check', 'actor_lifetime_check'
         }
         foreach ($name in $checks) { Invoke-AlloyClientCheck $name }

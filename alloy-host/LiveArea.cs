@@ -234,6 +234,7 @@ internal sealed partial class LiveArea : IDisposable
     internal void PreparePresentation(uint controlled, float delta)
     {
         RequireCompleteActors();
+        CheckProgramTextures();
         ControlledId = controlled;
         AdvanceEffects(controlled, delta);
     }

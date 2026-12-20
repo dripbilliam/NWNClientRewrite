@@ -122,6 +122,9 @@ struct Client {
  int (*item_palette)(int, int64_t, const char*);
  int (*dye_rows)(int, int64_t, const int*, int);
  int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
+ int (*replace_actor_texture)(int, int64_t, int, const char*);
+ int (*restore_actor_texture)(int, int64_t, int, const char*, int);
+ int (*check_program_texture)(int, int64_t, const char*);
  int (*programmed_actor_part)(int, int64_t, const char*, double, double, double);
  int (*actor_motion)(int, int64_t, int, int, double, double, int, int, int, double, double, int, double, double, int);
  int (*begin_look_at)(int, int64_t, int64_t, const char*, const char*, double, double, double);
@@ -490,6 +493,9 @@ void bind_client() {
  bind("ItemPalette", api.item_palette);
  bind("DyeRows", api.dye_rows);
  bind("ActorPose", api.actor_pose);
+ bind("ReplaceActorTexture", api.replace_actor_texture);
+ bind("RestoreActorTexture", api.restore_actor_texture);
+ bind("CheckProgramTexture", api.check_program_texture);
  bind("ProgrammedActorPart", api.programmed_actor_part);
  bind("ActorMotion", api.actor_motion);
  bind("ActorFootstep", api.actor_footstep);
@@ -1424,7 +1430,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 19;
 struct Method {
  Op op;
@@ -1506,6 +1512,9 @@ Method methods[] = {
  {Op::Piece, "piece", "iussfisisii", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap", "parent_model", "graft"}},
  {Op::ItemPalette, "item_palette", "ius", {"generation", "id", "bitmap"}},
  {Op::Dye, "dye", "iuiiiiiiiiii", {"generation", "id", "row0", "row1", "row2", "row3", "row4", "row5", "row6", "row7", "row8", "row9"}},
+ {Op::ReplaceActorTexture, "replace_actor_texture", "iuis", {"generation", "id", "model_index", "texture"}},
+ {Op::RestoreActorTexture, "restore_actor_texture", "iuisi", {"generation", "id", "model_index", "bitmap", "is_plt"}},
+ {Op::CheckProgramTexture, "check_program_texture", "ius", {"generation", "id", "expected"}},
  {Op::ProgrammedActorPart, "programmed_actor_part", "iusfff", {"generation", "id", "name", "x", "y", "z"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
  {Op::ActorFootstep, "actor_footstep", "iuiiiiiio", {"generation", "id", "own", "appearance_type", "size", "soft", "skip", "material", "audio"}},
@@ -2015,6 +2024,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::Dye:
    rc = client.dye_rows(integers[0], id, integers + 2, static_cast<int>(count - 2));
    break;
+  case Op::ReplaceActorTexture: rc = client.replace_actor_texture(integers[0], id, integers[2], text[0].c_str()); break;
+  case Op::RestoreActorTexture: rc = client.restore_actor_texture(integers[0], id, integers[2], text[0].c_str(), integers[4]); break;
+  case Op::CheckProgramTexture: rc = client.check_program_texture(integers[0], id, text[0].c_str()); break;
   case Op::ProgrammedActorPart:
    rc = client.programmed_actor_part(integers[0], id, text[0].c_str(), numbers[3], numbers[4], numbers[5]);
    break;
