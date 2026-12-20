@@ -88,7 +88,7 @@ function completeCheck(){
   localOwners:{placed:48,invalid:0,player:[{program:302,model:'fx_light_clr'}]},
   shadows:{cascades:4,sunViews:29,sunFrames:frames,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
-   {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,
+   {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,trigger_pick:{id:37,destination:[50,20,0]},
     spell_preview:{active:true,cleared:true,type:2,shape:1,spell:58,sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1},
     highlights:{picked:42,cleared:true,hover:{roots:1,quads:21,resident:true},tab:{roots:128,quads:4036,resident:true}},
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
@@ -102,11 +102,12 @@ function completeCheck(){
    resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
 }
 
+const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
 function receipt(overrides={},active=true,hostState={},functional=false,display=false){
  const finish=host.slice(host.indexOf('async function finish('));
  const check=finish.match(/  if\(alloyRenderer\)\{[\s\S]*?\n  \}\s*if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/);
  assert.ok(check);
- const report={success:true,nativeExit:0,...hostState};
+ const report={success:true,nativeExit:0,alloyTriggerSends:[triggerSend],...hostState};
  const value={success:true,alloy_renderer:true,alloy_live_check:completeCheck(),clean_exit:true,
   data_retirement:{pending:0,waiting_frames:0,submitted:5,completed:5,deferred:97,worker_payloads:95,shutdown_payloads:2,min_release_frames:2},
   workers_remaining:0,protocol_finish_ack:true,...overrides};
@@ -205,7 +206,11 @@ test('a picked Alloy object must be examined before traveling on the same connec
   assert.equal(receipt({alloy_live_check:check}).success,false);
  };
  const first=completeCheck().visits[0];
- for(const patch of [{interaction:null},{trigger:0},{travel:null},{actor_pick:null}])invalid(patch);
+ for(const patch of [{interaction:null},{trigger:0},{trigger_pick:null},{trigger_pick:{id:38,destination:[50,20,0]}},
+  {trigger_pick:{id:37,destination:[49,20,0]}},{travel:null},{actor_pick:null}])invalid(patch);
+ for(const sends of [[],[triggerSend,triggerSend],...[{connection:3},{areaId:1},{generation:2},{sent:false},
+  {targetId:38},{position:null},{sequence:-1},{sequence:256}].map(patch=>[{...triggerSend,...patch}])])
+  assert.equal(receipt({},true,{alloyTriggerSends:sends}).success,false);
  for(const fault of [{id:0},{same_owner:false},{distance:0.09},{distance:Infinity},{leg:-1},{leg:0.7},{torso:0.7},{torso:2}])
   invalid({actor_pick:{...first.actor_pick,...fault}});
  for(const fault of [{picked:0},{examined:43},{resident:false}])invalid({interaction:{...first.interaction,...fault}});

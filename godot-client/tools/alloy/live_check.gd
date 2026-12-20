@@ -1067,10 +1067,26 @@ func _process(_delta: float) -> void:
 			for id in session.transition_targets.objects:
 				var entity: Dictionary = session.registry.entities.get(id, {})
 				if int(entity.get("type", -1)) != 7 or not entity.get("destination") is Array: continue
-				if not session.world_action({"double_click": true, "id": id, "entity": entity}):
+				# The exit can be off camera. Cast through its supplied approach
+				# point in native world coordinates and dispatch the real CX hit.
+				var destination: Array = entity.destination
+				if not session.registry.alloy_pointer_bound or destination.size() != 3:
+					_fail("Missing Alloy transition picker or approach point")
+					return
+				var point := Vector3(destination[0], destination[1], destination[2])
+				var segment := PackedVector3Array([point + Vector3(0, 0, 1), point + Vector3(0, 0, 0.025)])
+				var hit: Dictionary = session.registry.pick_from_segment(segment, -1, false)
+				if session.registry.alloy_ground_pending: return
+				if hit.get("id", -1) != id or hit.get("entity", {}).get("destination") != destination:
+					_fail("CX did not hit the live exit %s at %s (got %s)" % [id, point, hit.get("id", -1)])
+					return
+				var before := int(session.report.get("pointer_commands", 0))
+				hit.double_click = true
+				if not session.world_action(hit) or int(session.report.get("pointer_commands", 0)) != before + 1:
 					_fail("Area trigger click was rejected")
 					return
-				result.visits[0].trigger = id
+				result.visits[0].trigger = hit.id
+				result.visits[0].trigger_pick = {"id": hit.id, "destination": destination.duplicate()}
 				_traveling = true
 				_advance("travel", 90)
 				return

@@ -525,7 +525,13 @@ async function finish(reason){
    const highlighted=highlights?.cleared===true&&highlights.picked===interaction?.picked&&
     hover?.roots===1&&hover.resident===true&&Number.isSafeInteger(hover.quads)&&hover.quads>0&&
     tab?.resident===true&&Number.isSafeInteger(tab.roots)&&tab.roots>=2&&Number.isSafeInteger(tab.quads)&&tab.quads>=2;
-   const traveled=Number.isSafeInteger(first?.trigger)&&first.trigger>0&&rendered(travel,1)&&
+   const pick=first?.trigger_pick,exit=report.alloyTriggerSends?.[0];
+   const traveled=Number.isSafeInteger(first?.trigger)&&first.trigger>0&&pick?.id===first.trigger&&
+    report.alloyTriggerSends?.length===1&&exit?.sent===true&&exit.targetId===pick.id&&
+    exit.connection===first.connection&&exit.areaId===first.area_id&&exit.generation===first.generation&&
+    Number.isInteger(exit.sequence)&&exit.sequence>=0&&exit.sequence<=255&&
+    Array.isArray(exit.position)&&exit.position.length===3&&Array.isArray(pick.destination)&&pick.destination.length===3&&
+    exit.position.every((x,i)=>Number.isFinite(x)&&x===pick.destination[i])&&rendered(travel,1)&&
     travel.connection===first.connection&&travel.generation>first.generation&&travel.area_id!==first.area_id;
    const phaseComplete=phase=>{
     const n=phase?.window_presents;
@@ -1752,8 +1758,13 @@ async function finish(reason){
    if(message.nearbyRequestId!==undefined&&message.actorId!==session.world.localObjectId)
     throw Error('Nearby interaction belongs to a retired actor');
    if(message.kind==='interact'){
-    await session.interact({...scope,targetId:message.targetId,action:message.action,position:message.position??null,run:typeof message.run==='boolean'?message.run:true,
+    const reply=await session.interact({...scope,targetId:message.targetId,action:message.action,position:message.position??null,run:typeof message.run==='boolean'?message.run:true,
      sequence:message.sequence,sequenceOwner:message.sequenceOwner,clientPath:message.clientPath,fractional:message.fractional});
+    if(alloyLiveTrial&&message.action==='trigger.transition'){
+     // sendGameMessage completed. Only the next area can confirm travel.
+     (report.alloyTriggerSends??=[]).push({connection:message.connection,areaId:message.areaId,generation:message.generation,
+      targetId:message.targetId,position:message.position,sequence:message.sequence,sent:reply?.sent===true});
+    }
    }else await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
    if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,true);
   }
