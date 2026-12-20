@@ -115,6 +115,7 @@ struct Client {
  int (*item_palette)(int, int64_t, const char*);
  int (*dye_rows)(int, int64_t, const int*, int);
  int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
+ int (*programmed_actor_part)(int, int64_t, const char*, double, double, double);
  int (*actor_motion)(int, int64_t, int, int, double, double, int, int, int, double, double, int, double, double, int);
  int (*begin_look_at)(int, int64_t, int64_t, const char*, const char*, double, double, double);
  int (*end_look_at)(int, int64_t);
@@ -475,6 +476,7 @@ void bind_client() {
  bind("ItemPalette", api.item_palette);
  bind("DyeRows", api.dye_rows);
  bind("ActorPose", api.actor_pose);
+ bind("ProgrammedActorPart", api.programmed_actor_part);
  bind("ActorMotion", api.actor_motion);
  bind("ActorFootstep", api.actor_footstep);
  bind("BeginLookAt", api.begin_look_at);
@@ -1286,7 +1288,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 19;
 struct Method {
  Op op;
@@ -1368,6 +1370,7 @@ Method methods[] = {
  {Op::Piece, "piece", "iussfisisii", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap", "parent_model", "graft"}},
  {Op::ItemPalette, "item_palette", "ius", {"generation", "id", "bitmap"}},
  {Op::Dye, "dye", "iuiiiiiiiiii", {"generation", "id", "row0", "row1", "row2", "row3", "row4", "row5", "row6", "row7", "row8", "row9"}},
+ {Op::ProgrammedActorPart, "programmed_actor_part", "iusfff", {"generation", "id", "name", "x", "y", "z"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
  {Op::ActorFootstep, "actor_footstep", "iuiiiiiio", {"generation", "id", "own", "appearance_type", "size", "soft", "skip", "material", "audio"}},
  {Op::ActorMotion, "actor_motion", "iuiiffiiiffiffi", {"generation", "id", "appearance", "animation", "walk_rate", "run_rate",
@@ -1869,6 +1872,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::Dye:
    rc = client.dye_rows(integers[0], id, integers + 2, static_cast<int>(count - 2));
+   break;
+  case Op::ProgrammedActorPart:
+   rc = client.programmed_actor_part(integers[0], id, text[0].c_str(), numbers[3], numbers[4], numbers[5]);
    break;
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
   case Op::ActorFootstep: {

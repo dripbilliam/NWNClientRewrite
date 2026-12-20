@@ -7,6 +7,7 @@ const BACKEND := &"NwnAlloy"
 const SecondStory := preload("res://systems/native_data/stock_second_story_preferences.gd")
 const GrassGeometry := preload("res://systems/native_render/native_grass_geometry.gd")
 const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
+const GoreModel := preload("res://systems/native_render/actor_gore_model.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
 const KeyholePolicy := preload("res://systems/native_render/native_keyhole_policy.gd")
@@ -358,7 +359,14 @@ func _remove_actor(id: int, resume_gameplay := false) -> bool:
 static func admit_actor(generation: int, id: int, instance: AnimatedModel, plan: Array, movement: Dictionary,
 		appearance: int, animation: int, step_ms: int) -> String:
 	if id != instance.object_id or instance.retired or plan.is_empty(): return "Missing native actor plan for " + str(id)
-	if not plan[0] is Dictionary or not plan[0].has("plt_rows"): return "Missing root palette rows for " + str(id)
+	if not plan[0] is Dictionary: return "Missing native root for " + str(id)
+	var programmed := instance.has_meta(GoreModel.BODY_PARTS_REVISION)
+	if programmed:
+		if instance.has_meta(GoreModel.UNLOADED) or plan.size() != 1 or plan[0].get("model") != GoreModel.Rule.DUMMY_MODEL \
+				or plan[0].has("plt_rows") or not plan[0].get("programmed_positions") is Dictionary:
+			return "Invalid programmed Alloy model for " + str(id)
+	elif not plan[0].has("plt_rows") or plan[0].has("programmed_positions"):
+		return "Missing root palette rows for " + str(id)
 	if not movement.get("render") is Vector3 or not movement.get("orientation") is Vector3:
 		return "Missing initial Alloy pose for " + str(id)
 	# A rejected create may name a different, live owner. Only a successful
@@ -367,6 +375,14 @@ static func admit_actor(generation: int, id: int, instance: AnimatedModel, plan:
 	if not error.is_empty(): return error
 	error = _admit_alloy_pieces(generation, id, plan)
 	if error.is_empty(): error = publish_actor_pose(generation, id, instance, movement)
+	if error.is_empty() and programmed:
+		# The outgoing CX model supplied these world positions before removal.
+		# The new Gob owns local conversion and its own authored rotations.
+		for part: String in plan[0].programmed_positions:
+			var point: Vector3 = plan[0].programmed_positions[part]
+			error = ClassDB.class_call_static(BACKEND, &"programmed_actor_part", generation, id,
+				part, point.x, point.y, point.z)
+			if not error.is_empty(): break
 	if error.is_empty(): error = publish_actor_motion(generation, id, movement, appearance, animation, step_ms)
 	return _seal_models(generation, id, instance, plan.size(), error)
 

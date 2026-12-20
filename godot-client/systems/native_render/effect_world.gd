@@ -77,6 +77,8 @@ var perception_visuals
 var alloy_view_lights: Dictionary = {}
 var actor_gore_profiles: Dictionary={}
 var actor_chunk_requests: Array[Dictionary]=[]
+var chunk_model: Dictionary = {}
+var chunk_job := -1
 var actor_gore_waiters: Array[Dictionary]=[]
 var actor_program_materials: Dictionary={}
 var actor_program_waiters: Dictionary={}
@@ -273,6 +275,11 @@ func prepared(id: int,result: Dictionary) -> void:
 	if closed or not jobs.has(id): return
 	var job: Dictionary=jobs[id]; jobs.erase(id)
 	if not _development_model_requests.is_empty(): _request_development_model_updates()
+	if job.kind == "chunk-actor":
+		if id != chunk_job: return
+		chunk_job = -1
+		chunk_model = result
+		return
 	if job.kind=="projectile-table":
 		var name := str(job.get("name","spells"))
 		if str(result.get("error","")).is_empty():
@@ -730,7 +737,7 @@ func apply_actor_gore_request(request: Dictionary) -> Dictionary:
 	# newer body publication can obsolete the write while the visual continues.
 	var lease:=GoreModel.capture(world,actor_id,model,true) if not expired_write else {}
 	if not expired_write and lease.is_empty(): return {"available":false,"reason":"Chunk target retired before its model could be captured"}
-	var impact: Array=lease.impact if not lease.is_empty() else GoreModel.impact(model,actor_id)
+	var impact: Array=lease.impact if not lease.is_empty() else GoreModel.impact(model,actor_id,world)
 	# ChunkModel 9693d0 hides its current actor before the standalone
 	# visual and before c_dummy resolution. Plain UnloadModel does not.
 	if not lease.is_empty():
@@ -744,7 +751,7 @@ func publish_gore_model(lease: Dictionary,bundle: Dictionary) -> Dictionary:
 	var prepared:=GoreModel.prepare(world,lease,bundle)
 	if prepared.has("error"): return {"available":false,"reason":prepared.error}
 	var replacement: Node3D=prepared.model
-	if not world.publish_programmed_actor_model(lease,replacement):
+	if not world.publish_programmed_actor_model(lease,replacement,prepared.native_models):
 		if is_instance_valid(replacement) and not replacement.is_queued_for_deletion(): replacement.retire()
 		return {"available":false,"reason":"Actor presentation changed before replacement publication"}
 	return {"available":true}
@@ -764,18 +771,35 @@ func advance_actor_gore_waiters() -> void:
 			actor_gore_waiters.append(request)
 		elif not outcome.available:
 			diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
+func ensure_chunk_model() -> bool:
+	if closed: return false
+	if not world.get_meta(&"alloy_world_output", false):
+		return ensure_models({ActorGoreProgram.DUMMY_MODEL:true})
+	# Only the gameplay rig is needed here. A regular effect with the same
+	# resref has a different material owner and must not share this request.
+	if not chunk_model.is_empty(): return true
+	if chunk_job >= 0: return false
+	var name: String = assets.alloy_primary_model(ActorGoreProgram.DUMMY_MODEL)
+	if name.is_empty(): return false
+	chunk_job = assets.request(name, 2002, "actor-model", {"relevant_tracks":true, "alloy_actor_materials":true})
+	if chunk_job >= 0: jobs[chunk_job] = {"kind":"chunk-actor"}
+	return false
+
 func advance_gore_models() -> void:
 	advance_actor_gore_waiters()
 	if actor_chunk_requests.is_empty(): return
-	if not ensure_models({ActorGoreProgram.DUMMY_MODEL:true}):
-		if not requested.has(ActorGoreProgram.DUMMY_MODEL):
+	var alloy := bool(world.get_meta(&"alloy_world_output", false))
+	if not ensure_chunk_model():
+		if (chunk_job < 0 if alloy else not requested.has(ActorGoreProgram.DUMMY_MODEL)):
+			var reason := "Cannot request the original c_dummy replacement model"
+			if alloy: reason += ": " + str(assets.failure)
 			for request in actor_chunk_requests:
-				diagnose("visual.actor-program-unavailable","Cannot request the original c_dummy replacement model",request.effect)
+				diagnose("visual.actor-program-unavailable",reason,request.effect)
 			actor_chunk_requests.clear()
 		return
 	var pending:=actor_chunk_requests
 	actor_chunk_requests=[]
-	var dummy: Dictionary=bundles[ActorGoreProgram.DUMMY_MODEL]
+	var dummy: Dictionary = chunk_model if alloy else bundles[ActorGoreProgram.DUMMY_MODEL]
 	var published: Dictionary={}
 	for request: Dictionary in pending:
 		var original: Dictionary=request.lease
@@ -1572,6 +1596,9 @@ func detach_prepared_data() -> Dictionary:
 	# Child controllers may clear their aliases of these top-level maps during
 	# close. A shallow retained container protects the immutable child graphs.
 	var payload:={"bundles":bundles.duplicate(),"tables":tables.duplicate()}
+	if not chunk_model.is_empty():
+		payload.chunk_model = chunk_model
+		chunk_model = {}
 	if is_instance_valid(projectiles): payload.projectiles=projectiles.detach_prepared_data()
 	if creature_voices!=null: payload.creature_voices=creature_voices.detach_prepared_data()
 	_clear_visual_tables()
@@ -1614,6 +1641,8 @@ func close() -> void:
 	_stock_shadow_no_caster_models.clear()
 	_stock_shadow_projectile_models.clear()
 	_clear_visual_tables()
+	chunk_model = {}
+	chunk_job = -1
 	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); requested.clear(); _development_model_requests.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
 	actor_program_materials.clear(); actor_program_waiters.clear()
 	Timing.finish("retirement_effect_data_clear",began)

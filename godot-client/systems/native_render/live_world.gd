@@ -1624,9 +1624,11 @@ func _emit_instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
 		FrameProfile.finish("instance_ready_signal_ms",began)
 		FrameProfile.count("count_instance_ready_signals",1)
 
-func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bool:
+func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D,native_models: Array) -> bool:
 	if not is_instance_valid(replacement) or replacement.is_queued_for_deletion() or replacement.get_parent()!=self or not GoreModel.current(self,lease): return false
 	if not is_same(replacement.get_meta(GoreModel.PREPARED,{}),lease): return false
+	var native_body: bool = get_meta(&"alloy_world_output",false) and not replacement.has_meta(GoreModel.UNLOADED)
+	if native_body != (not native_models.is_empty()): return false
 	var id:=int(lease.actor)
 	var previous: Node3D=instances[id]
 	invalidate_static_draw(id,"programmed-model-replacement")
@@ -1637,8 +1639,13 @@ func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bo
 		return false
 	var retained: Dictionary=previous.retain_decoded_data() if previous.has_method("retain_decoded_data") else {}
 	static_collision_index.erase(previous.get_instance_id())
-	# A programmed replacement did not come from this appearance stream.
-	alloy_creature_models.erase(id)
+	# Publish only after the removal callbacks have confirmed this lease.
+	# An explicit unload has no CX object, even when a body just preceded it.
+	if native_body:
+		alloy_creature_models[id] = native_models
+		replacement.set_meta(&"native_disclosure_handoff_opacity",previous.renderer_disclosure_opacity())
+	else:
+		alloy_creature_models.erase(id)
 	instances[id]=replacement
 	_register_creature_wind(id,replacement)
 	replacement.remove_meta(GoreModel.PREPARED)
@@ -1647,8 +1654,11 @@ func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bo
 	if is_instance_valid(combat):
 		if replacement.has_meta(GoreModel.UNLOADED): combat.forget(id)
 		else: combat.sync(id,desired[id].object,replacement)
+	if native_body: apply_pose(id)
 	replacement.show()
 	_emit_instance_ready(id,desired[id].object,replacement)
+	if native_body and is_instance_valid(replacement) and replacement.has_meta(&"native_disclosure_handoff_opacity"):
+		replacement.remove_meta(&"native_disclosure_handoff_opacity")
 	return true
 func observe_animating_creature_removal(event: Dictionary, connection: int, timing: Dictionary, known_fade: bool = false) -> void:
 	if closed or retiring or not motion.stock_gait_presentation or event.get("operation") != "remove":
