@@ -2286,6 +2286,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if event.keycode==KEY_ESCAPE and not target.is_empty(): cancel_target(true); get_viewport().set_input_as_handled(); return
 	if event.keycode==KEY_ESCAPE:
+		if owner_ui.alloy_party and owner_ui.examine.allows_pointer_capture():
+			owner_ui.examine.close_requested.emit()
+			get_viewport().set_input_as_handled()
+			return
 		var candidates: Array=owner_ui.controls.get_children(); candidates.reverse()
 		if owner_ui.inventory_revealed(): candidates.push_front(owner_ui.inventory.ui)
 		for view in candidates:

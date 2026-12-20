@@ -36,7 +36,7 @@ static func label(data: Dictionary,column: String,text,context: int) -> String:
 	var reference:=integer(data,column)
 	if not reference.found or int(reference.value)<0 or int(reference.value)==4294967295: return ""
 	return text.resolve({"strRef":int(reference.value)},context)
-static func project(properties: Array,text,context: int) -> Dictionary:
+static func project(properties: Array,text,context: int,engine_text:=false) -> Dictionary:
 	var output:={"properties":[],"warnings":[],"missing":dependencies(properties,text.tables)}
 	var incomplete:=false
 	for property in properties:
@@ -52,7 +52,8 @@ static func project(properties: Array,text,context: int) -> Dictionary:
 			var value:=label(pair[1],"Name",text,context)
 			if value.is_empty(): incomplete=true
 			else: parts.append(value)
-		output.properties.append({"rich":Rich.parse(" ".join(parts)),"usable":bool(property.get("usable",false)),"type":int(property.get("type",0))&65535})
+		var line:=" ".join(parts)
+		output.properties.append({"rich":line if engine_text else Rich.parse(line),"usable":bool(property.get("usable",false)),"type":int(property.get("type",0))&65535})
 	if not output.missing.is_empty(): output.warnings.append("Loading item properties…")
 	if incomplete: output.warnings.append("Some item property details could not be loaded.")
 	return output

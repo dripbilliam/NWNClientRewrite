@@ -212,6 +212,9 @@ func _receive() -> String:
 # UiInputService uses different stock controls for a press and for a wheel
 # notch. Do not include CX windows or NUI in the stock GUI hit.
 func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
+	if is_instance_valid(ui.examine_skin) and ui.examine.allows_pointer_capture():
+		var examine_slot: int = ui.examine_skin.pick(point)
+		return examine_slot >= 0 and (not wheel or examine_slot >= 9)
 	var desktop = ui.desktop
 	var players = desktop.players_frame
 	if is_instance_valid(players) and players.alloy_header != null:

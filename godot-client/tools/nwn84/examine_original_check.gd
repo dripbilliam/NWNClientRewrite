@@ -18,6 +18,7 @@ class InventoryStub:
 	var frame_skin
 	var icons
 	var examine_owner
+	var retained_item_icons := false
 	var objects: Dictionary={}
 	var store: Dictionary={}
 	var gold=GoldStub.new()

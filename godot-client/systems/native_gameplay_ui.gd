@@ -234,7 +234,8 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		get_viewport().size_changed.connect(func(): chat.position.y=maxf(0,get_viewport().get_visible_rect().size.y-280))
 	conversation=Conversation.new(); controls.add_child(conversation); conversation.setup(layout); conversation.request.connect(request.emit)
 	var examine_surface: Control=modal_surfaces.create_root(controls,layer)
-	examine=Examine.new(); examine_surface.add_child(examine); examine.setup(layout);examine.set_modal_order(modal_order,modal_surfaces,examine_surface.get_parent())
+	examine=preload("res://tools/alloy/cx_examine_panel.gd").new() if alloy_party else Examine.new()
+	examine_surface.add_child(examine); examine.setup(layout);examine.set_modal_order(modal_order,modal_surfaces,examine_surface.get_parent())
 	inventory=InventoryOwner.new(); inventory.alloy_session=alloy_party; add_child(inventory); inventory.configure(controls,catalog,cache_path,text,layout); inventory.request.connect(request.emit)
 	inventory.gold.set_modal_order(modal_order,modal_surfaces,layer);inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
 	inventory.gold.world_pick=func(point): return world_registry.pick(world_camera,point) if is_instance_valid(world_registry) and is_instance_valid(world_camera) else {}
@@ -270,7 +271,8 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	mouse_cursor.target_presentation_origin=spell_target_origin
 	conversation_skin=preload("res://systems/native_conversation_frame.gd").new(); add_child(conversation_skin); conversation_skin.configure(self,catalog,cache_path)
 	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,catalog,cache_path,layout)
-	examine_skin=preload("res://systems/native_examine_frame.gd").new(); add_child(examine_skin); examine_skin.configure(self,catalog,cache_path)
+	examine_skin=preload("res://tools/alloy/cx_examine.gd").new() if alloy_party else preload("res://systems/native_examine_frame.gd").new()
+	add_child(examine_skin); examine_skin.configure(self,catalog,cache_path)
 	nui=preload("res://systems/native_nui.gd").new(); add_child(nui); nui.configure(self,nui_observer_version); nui.request.connect(request.emit)
 	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)
@@ -657,6 +659,8 @@ func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory
 		project_inventory_visibility()
 	if generation!=epoch:
 		conversation.reset(); examine.reset(); examine_message.clear(); clear_examine_requests(); clear_floating();pending_speech_logs.clear();pending_quick_chat.clear()
+	elif alloy_party and (area_id!=area or controlled_id!=controlled):
+		examine.reset(); examine_message.clear(); clear_examine_requests()
 	Timing.finish("snapshot_ui_reset_ms",began); began=Timing.begin()
 	var same_scope:=generation==epoch and area_id==area
 	generation=epoch; area_id=area; controlled_id=controlled
@@ -698,6 +702,8 @@ func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: A
 	if epoch!=generation or area!=area_id: return
 	var began:=Timing.begin()
 	if controlled_id != controlled: crafting_dialog.reset()
+	if alloy_party and controlled_id!=controlled:
+		examine.reset(); examine_message.clear(); clear_examine_requests()
 	if inventory_revealed() and controlled_id!=controlled:
 		restore_inventory_parent()
 		project_inventory_visibility()
@@ -808,7 +814,12 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 		floating_text_data_changed()
 		return
 	if queue.size()>=512: stats.errors.append("Native UI protocol queue exceeds bound"); return
-	queue.append({"generation":epoch,"message":message.duplicate(true),"speechText":speech_receipt})
+	var queued := {"generation":epoch,"message":message.duplicate(true),"speechText":speech_receipt}
+	if alloy_party and message.kind=="examine" and epoch==generation:
+		queued.examine_scope=[area_id,controlled_id]
+		if message.get("type")=="item" and not message.get("close",false):
+			queued.examine_item=examine_skin.item_identity(int(message.targetId))
+	queue.append(queued)
 func capture_speech_text(message: Dictionary) -> Dictionary:
 	var receipt:=SpeechText.capture(message,text,overhead_context())
 	receipt.header=SpeechHeader.capture(message,text,overhead_context())
@@ -967,6 +978,10 @@ func _profile_process(_delta: float) -> void:
 	if queue.is_empty() or int(queue[0].generation)>generation: return
 	var next: Dictionary=queue.pop_front()
 	if int(next.generation)!=generation: stats.stale_messages+=1; return
+	if next.has("examine_scope") and (next.examine_scope!=[area_id,controlled_id] or \
+			next.has("examine_item") and next.examine_item!=examine_skin.item_identity(int(next.message.targetId))):
+		stats.stale_messages+=1
+		return
 	present(next.message,next.get("speechText",{})); stats.messages+=1
 func speech(message: Dictionary,receipt: Dictionary={},include_diagnostic: bool=false) -> Dictionary:
 	var channel:=int(message.channel)
@@ -1283,6 +1298,9 @@ func begin_examine_request(target_id: int) -> void:
 	# Retire the old presentation while the server owns the replacement record.
 	examine.reset()
 	examine_message.clear()
+func _examine_text(value: String) -> Variant:
+	return value if alloy_party else Rich.parse(value)
+
 func present_examine(message: Dictionary) -> void:
 	var id:=int(message.targetId)
 	if examine_request_scope!=[generation,area_id,controlled_id] or id==examine_requested_target or bool(message.get("close",false)):
@@ -1294,11 +1312,16 @@ func present_examine(message: Dictionary) -> void:
 	revision+=1
 	examine_message=message.duplicate(true)
 	inventory.receive(message)
-	var output:={"kind":"examine","type":message.type,"identified":bool(message.get("identified",true)),"targetId":id,"revision":revision,"name":Rich.parse(text.name(message.get("name"),id)),"warnings":[],"facts":[],"properties":[],"effects":[]}
+	var output:={"kind":"examine","type":message.type,"identified":bool(message.get("identified",true)),"targetId":id,"revision":revision,"warnings":[],"facts":[],"properties":[],"effects":[]}
 	output.close=bool(message.get("close",false)) or (message.type=="trap" and not message.get("success",false))
-	if message.has("description"): output.description=text.rich(message.description,id)
+	var title: String=text.name(message.get("name"),id)
+	if alloy_party: output.cx_title=title
+	else: output.name=Rich.parse(title)
+	if message.has("description") and not (alloy_party and message.type=="item"):
+		output.description=_examine_text(text.resolve(message.description,id))
 	if message.type=="item":
-		var native_content:=ExamineContent.item(message,text,id); output.nativeBody=native_content.rich; output.propertyHeading=native_content.property_heading; output.propertyCount=message.get("properties",[]).size() if bool(message.get("identified",false)) else 0
+		var native_content:=ExamineContent.item(message,text,id,alloy_party); output.nativeBody=native_content.rich; output.propertyHeading=native_content.property_heading; output.propertyCount=message.get("properties",[]).size() if bool(message.get("identified",false)) else 0
+	if message.type=="item" and not alloy_party:
 		var item: Dictionary=text.objects.get(id,{}).get("item",{})
 		if item.has("baseItem"): output.facts.append({"name":"Item type","rich":Rich.parse(text.label("baseitems",int(item.baseItem)))})
 		if bool(message.get("identified",false)) and int(message.get("charges",0))>0: output.facts.append({"name":"Charges","rich":Rich.parse(Numbers.text(message.charges))})
@@ -1308,31 +1331,36 @@ func present_examine(message: Dictionary) -> void:
 		if message.has("canUse") and not message.canUse: output.facts.append({"name":"Use","rich":Rich.parse("Cannot use")})
 		if message.has("minimumLevel"): output.facts.append({"name":"Required level","rich":Rich.parse(Numbers.text(message.minimumLevel))})
 	if message.type=="creature" and message.get("hasDetails",false):
-		output.condition=Rich.parse(text.label("damagelevels",int(message.damageLevel),"STRING_REF"))
-		if int(message.reaction)<=2: output.reaction=text.rich({"strRef":[0x1918,0x1919,0x1917][int(message.reaction)]},id)
-		var rating:=ExamineContent.challenge_rating(message,text,controlled_id)
+		output.condition=_examine_text(text.label("damagelevels",int(message.damageLevel),"STRING_REF"))
+		if int(message.reaction)<=2: output.reaction=_examine_text(text.resolve({"strRef":[0x1918,0x1919,0x1917][int(message.reaction)]},id))
+		var rating:=ExamineContent.challenge_rating(message,text,controlled_id,alloy_party)
 		if not rating.is_empty(): output.facts.append(rating)
-		if message.has("playerLevel"): output.facts.append({"name":"Level","rich":Rich.parse(Numbers.text(message.playerLevel))})
+		if message.has("playerLevel"): output.facts.append({"name":"Level","rich":_examine_text(Numbers.text(message.playerLevel))})
 	for effect in message.get("effects",[]):
 		var label:=text.label("effecticons",int(effect),"StrRef")
-		if not label.is_empty(): output.effects.append(Rich.parse(label))
+		if not label.is_empty(): output.effects.append(_examine_text(label))
 	if message.type=="item" and bool(message.get("identified",false)):
-		var details:=ItemPropertyText.project(message.get("properties",[]),text,int(message.get("actorId",controlled_id)))
+		var details:=ItemPropertyText.project(message.get("properties",[]),text,int(message.get("actorId",controlled_id)),alloy_party)
 		output.properties=details.properties; output.warnings=details.warnings
+	var portrait:=_examine_portrait(message) if not output.close and message.has("portraitId") else {}
+	if alloy_party: output.cx_portrait=portrait.get("name","")
 	examine.present(output); stats.examines+=1
 	if not output.close: request_examine_tables()
-	if output.close or not message.has("portraitId"): return
+	if alloy_party or portrait.is_empty(): return
+	var job: int=assets.request(portrait.name,int(portrait.type),"raster")
+	if job>=0: portrait_jobs[job]={"name":portrait.name,"target":id,"revision":revision,"generation":generation}
+
+func _examine_portrait(message: Dictionary) -> Dictionary:
 	var base:=str(message.get("portrait","")); var portrait_id:=int(message.portraitId)
 	if portrait_id<=65533:
 		var rows: Array=text.tables.get("portraits",{}).get("orderedRows",[])
 		if portrait_id<rows.size(): base="po_"+str(rows[portrait_id].get("BaseResRef",""))
-	if base.is_empty() or base.ends_with("****"): return
+	if base.is_empty() or base.ends_with("****"): return {}
 	for suffix in ["l","h","m","s","t"]:
 		var name: String=base+str(suffix); var location: Dictionary=catalog.raster_location(name)
-		if location.is_empty(): continue
-		var job: int=assets.request(name,int(location.type),"raster")
-		if job>=0: portrait_jobs[job]={"name":name,"target":id,"revision":revision,"generation":generation}
-		break
+		if not location.is_empty(): return {"name":name,"type":location.type}
+	return {}
+
 func request_examine_tables() -> void:
 	if examine_message.get("type","")!="item" or not examine_message.get("identified",false) or not examine.visible: return
 	var requested:=0
@@ -1343,8 +1371,9 @@ func request_examine_tables() -> void:
 		if job<0: stats.errors.append({"resource":name,"reason":assets.failure}); continue
 		examine_jobs[job]=name; examine_pending[name]=true; requested+=1
 func refresh_examine_properties() -> void:
-	if examine_message.get("type","")!="item" or not examine_message.get("identified",false) or not examine.visible: return
-	var details:=ItemPropertyText.project(examine_message.get("properties",[]),text,int(examine_message.get("actorId",controlled_id)))
+	if examine_message.get("type","")!="item" or not examine_message.get("identified",false): return
+	if not examine.visible and not (alloy_party and examine.admission_pending): return
+	var details:=ItemPropertyText.project(examine_message.get("properties",[]),text,int(examine_message.get("actorId",controlled_id)),alloy_party)
 	if examine.refresh_properties(details.properties,details.warnings,int(examine_message.targetId),revision): request_examine_tables()
 func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(desktop) and is_instance_valid(desktop.quick_chat) and desktop.quick_chat.blocks_pointer(point): return true
@@ -1355,9 +1384,9 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(inventory) and inventory.blocks_pointer(point): return true
 	if is_instance_valid(inventory_windows) and inventory_windows.blocks_pointer(point): return true
 	if not for_cx_bar and is_instance_valid(chat) and chat.blocks_pointer(point): return true
-	for control in [conversation,examine]:
-		if is_instance_valid(control) and control.visible and control.get_global_rect().has_point(point): return true
-	return false
+	if is_instance_valid(conversation) and conversation.visible and conversation.get_global_rect().has_point(point): return true
+	if not is_instance_valid(examine) or not examine.visible: return false
+	return examine.blocks_pointer(point) if alloy_party else examine.get_global_rect().has_point(point)
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not presentation_admitted or playing_options_active: return
 	if alloy_party and (inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return

@@ -8,6 +8,7 @@ param(
  [ValidateSet('replies','withdraw','escape','preference','hidden')]
  [string]$InvitationCase='replies',
  [switch]$EffectIcons,
+ [switch]$Identify,
  [switch]$Journal,
  [switch]$JournalOverflow
 )
@@ -15,6 +16,7 @@ if($JournalOverflow){$Journal=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
+if($Identify -and ($Journal -or $EffectIcons -or $Players)){throw 'Use the isolated Identify fixture by itself.'}
 if($Journal -and $EffectIcons){throw 'Use a separate isolated trial for each fixture.'}
 if($PSBoundParameters.ContainsKey('InvitationCase') -and -not $Invitations){throw 'Use -Invitations to select the popup trial.'}
 if($Invitations -and -not $PlayerPeer){throw 'Invitations require the second isolated participant.'}
@@ -27,13 +29,13 @@ if($Players){
  $folder='players-trials'
  $label='Players'
  $prefix='players-'
-}elseif($Journal){
+}elseif($Journal -or $Identify){
  $module='GodotJournal2'
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotJournal2.mod'
  $hash='534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'
  $folder='journal-trials'
- $label='Journal'
- $prefix='journal-'
+ $label=if($Identify){'Identify'}else{'Journal'}
+ $prefix=if($Identify){'identify-'}else{'journal-'}
 }elseif($EffectIcons){
  $module='GodotBuffs1'
  $fixture=Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotBuffs1.mod'
@@ -95,13 +97,13 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
 try{
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_CHECK',$null,'Process')
- if($EffectIcons -or $Journal -or $Players){
+ if($EffectIcons -or $Journal -or $Identify -or $Players){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
    [Environment]::SetEnvironmentVariable($flag.Name,$null,'Process')
@@ -109,6 +111,7 @@ try{
  }else{
   [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK',$null,'Process')
   [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_JOURNAL_CHECK',$null,'Process')
+  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_IDENTIFY_CHECK',$null,'Process')
  }
  $env:NWNANALOG_ALLOY_PLAYERS_PEER=if($PlayerPeer){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_PLAYERS_INVITES=if($Invitations){'1'}else{'0'}
@@ -138,6 +141,10 @@ try{
  $env:NWNANALOG_ALLOY_HUD_CHECK='1'
  $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
  if($Players){$env:NWNANALOG_ALLOY_PLAYERS_CHECK='1'}
+ elseif($Identify){
+  $env:NWNANALOG_ALLOY_IDENTIFY_CHECK='1'
+  $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW='0'
+ }
  elseif($Journal){
   $env:NWNANALOG_ALLOY_JOURNAL_CHECK='1'
   $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW=if($JournalOverflow){'1'}else{'0'}
@@ -151,6 +158,8 @@ try{
  if($Players){
   if($Invitations -and $report.invitationCase -ne $InvitationCase){throw 'Wrong CX invitation trial.'}
   if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer -or $report.invitationFixture -ne [bool]$Invitations){throw 'Incomplete CX Players verification.'}
+ }elseif($Identify){
+  if($report.success -ne $true -or $report.identifyVerified -ne $true){throw 'Incomplete CX Identify verification.'}
  }elseif($Journal){
   if($report.success -ne $true -or $report.alloyJournalCheck.success -ne $true -or
      $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true -or $report.journalBodyVerified -ne $true){

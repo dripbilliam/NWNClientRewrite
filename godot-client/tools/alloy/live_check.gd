@@ -1218,6 +1218,14 @@ func _process(_delta: float) -> void:
 				if picked.is_empty(): return
 				_leg_hits.clear()
 				result.visits[0].actor_pick = picked
+				if result.functional_only and result.endpoint == "127.0.0.1:5135" and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
+					_advance("creature examine", 18)
+					var issue: String = await preload("res://tools/alloy/examine_check.gd").creature(
+							self, world, result.visits[0], picked.id, preload("res://tools/alloy/hud_tooltip_check.gd")._button)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				_advance("spell preview", 10)
 				return
 			var ui = session.gameplay_ui
@@ -1340,7 +1348,15 @@ func _process(_delta: float) -> void:
 				_advance("examine visible", 10)
 				return
 			if Time.get_ticks_msec() - _ready_at < 1500: return
-			ui.examine.hide()
+			_advance("examine close", 15)
+			result.visits[0].examineView = {}
+			var examine_issue: String = await preload("res://tools/alloy/examine_check.gd").close(
+					self, world, result.visits[0], "placeable", _target, result.visits[0].examineView,
+					preload("res://tools/alloy/hud_tooltip_check.gd")._button)
+			if session.closing or not is_processing(): return
+			if not examine_issue.is_empty():
+				_fail(examine_issue)
+				return
 			_target_owner = null
 			if not await _check_map(result.visits[0], ".map.png"): return
 			_advance("trigger", 15)

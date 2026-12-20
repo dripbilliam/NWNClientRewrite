@@ -56,14 +56,19 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_PLAYERS_CHECK'
  })){throw 'Use the dedicated Players fixture separately.'}
  $journalTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_JOURNAL_CHECK -ceq '1'
+ $identifyTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_IDENTIFY_CHECK -ceq '1'
+ $journalModule = $journalTrial -or $identifyTrial
+ if($identifyTrial -and ($env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_IDENTIFY_CHECK'
+ }))){throw 'Identify requires the original isolated journal module without other Alloy checks.'}
  if($journalTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK'
  })){throw 'The journal fixture cannot be combined with other Alloy checks.'}
  if($effectTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK'
  })){throw 'The effect icon fixture cannot be combined with other Alloy checks.'}
- $trialModule = if($playersTrial){'GodotPlayers8'}elseif($journalTrial){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
- if(($associateTrial -or $effectTrial -or $journalTrial -or $playersTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
+ $trialModule = if($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
+ if(($associateTrial -or $effectTrial -or $journalModule -or $playersTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$' -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off')){
   throw "This HUD check requires the dedicated isolated $trialModule launcher."
@@ -83,7 +88,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   if($associateTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/associate-inventory-trials/$Run"}
   if($effectTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/effect-icon-trials/$Run"}
   if($playersTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/players-trials/$Run"}
-  if($journalTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/journal-trials/$Run"}
+  if($journalModule){$trialHome=Join-Path $nativeRoot "runtime-logs/journal-trials/$Run"}
   $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($trialHome)+')"(?=\s|$)'
  }
  $denseEndpoints=@(Get-NetUDPEndpoint -LocalPort $densePort -ErrorAction SilentlyContinue | Where-Object {$_.LocalAddress -in @('127.0.0.1','0.0.0.0')})
@@ -105,7 +110,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
    throw "The isolated $trialModule renderer trial process does not match its launch receipt."
   }
  }
- if($associateTrial -or $effectTrial -or $journalTrial -or $playersTrial){
+ if($associateTrial -or $effectTrial -or $journalModule -or $playersTrial){
   if($playersTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-oneparty\s+0(?:\s|$)'){
    throw 'The Players trial needs independent parties.'
   }
@@ -115,7 +120,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   }
   $moduleHash=if($playersTrial){'FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'}
               elseif($journalTrial -and $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1'){'A0FFA191009EAFE2636F4EA48A869A024A459CF1828143EACFF7695E42A5B1FD'}
-              elseif($journalTrial){'534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'}
+              elseif($journalModule){'534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'}
               elseif($effectTrial){'4CA09495E6A6F39602061CED22C5088AD17598738F5B2A2AF430CBC4DCC0B5CC'}
               else{'B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'}
   if((Get-FileHash -LiteralPath (Join-Path $activeHome "modules/$trialModule.mod")).Hash -ne $moduleHash -or

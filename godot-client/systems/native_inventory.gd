@@ -1310,8 +1310,9 @@ func _action_cell(id: int) -> Dictionary:
 	return cell
 
 func send_command(value: Dictionary) -> void:
-	if alloy_session and value.get("kind") == "native-store" and value.get("operation") == "sell":
+	if alloy_session and value.get("kind") == "native-store" and value.get("operation") in ["sell", "identify"]:
 		value.sourceCell = _action_cell(int(value.itemId))
+		if value.operation == "identify": value.identifyPrice = int(store.get("identifyPrice", -1))
 	if window_role == "primary" and value.get("kind") in ["item-action", "item-use"]:
 		var source := _action_cell(int(value.get("itemId", -1)))
 		if not source.is_empty(): value.sourceCell = source

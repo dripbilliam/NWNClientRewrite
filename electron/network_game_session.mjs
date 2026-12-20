@@ -1055,10 +1055,15 @@ export class NetworkGameSession extends EventEmitter {
   await this.peer.sendGameMessage(emoteAnimationRequest({actorId,animation,position,duration}));
   if(voice!==65535)await this.peer.sendGameMessage(quickChatRequest({quickChat:voice}));return{sent:true};
  }
- async storeInput({areaId,areaGeneration,actorId,storeGeneration,operation,itemId,panel,page,x,y,sourceCell}){
+ async storeInput({areaId,areaGeneration,actorId,storeGeneration,operation,itemId,panel,page,x,y,sourceCell,identifyPrice}){
   const world=this.world,actor=this.controlledActor(areaId,areaGeneration),store=world.store,item=world.registry.get(itemId),location=item?.inventoryLocation;
   if(actor.id!==actorId||!store?.open||store.generation!==storeGeneration)throw new Error('Native store request is stale');
   if(world.cxInventory&&operation==='sell'&&sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,actor.id);
+  if(world.cxInventory&&operation==='identify'){
+   if(sourceCell?.inventoryAdmission===undefined)throw Error('Inventory selection changed');
+   this.requireInventoryCell(itemId,sourceCell,actor.id);
+   if(!Number.isSafeInteger(identifyPrice)||identifyPrice<0||identifyPrice!==store.identifyPrice)throw Error('Identify quote changed');
+  }
   if(['buy','sell','identify'].includes(operation)){
    const owned=location?.ownerId===actor.id&&['R','I'].includes(location.channel),stock=location?.channel==='M'&&this.world.inventories.get('M')?.entries.some(v=>v.id===itemId);
    if(item?.objectType!==6||item.replicationRemoved||!(operation==='buy'?stock:owned))throw new Error('Native store item is unavailable');

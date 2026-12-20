@@ -100,3 +100,26 @@ test('an invitation cannot acquire authority from delayed flags after the sender
  world.apply({kind:'party-invite-notice',name:'Inviter'});
  assert.equal(world.activePartyInvitation.inviterPlayerId,20);
 });
+test('a late notice for withdrawn flags cannot authorize the next sender',async()=>{
+ for(const change of ['player-list-delete','player-list-add','player-list-all']){
+  const {session,input,sent}=fixture(),world=session.world;
+  pending(world,0xfffffffe);
+  const playerId=change==='player-list-delete'?21:20;
+  const next={playerId,objectId:0xfffffffd,character:{id:0xfffffffd}};
+  if(change==='player-list-delete')world.apply({kind:change,playerId:20});
+  world.apply({kind:change==='player-list-all'?change:'player-list-add',players:[next]});
+  world.apply({kind:'party-invite-notice',name:'Departed'});
+  assert.deepEqual(world.partyInviteNotice,{name:'Departed',serial:1});
+  assert.equal(world.activePartyInvitation,null);
+  pending(world,null);
+  pending(world,next.objectId);
+  assert.equal(world.activePartyInvitation,null,change);
+  const click={...input,operation:'accept',targetId:next.objectId,inviterPlayerId:playerId};
+  await assert.rejects(session.partyInput({...click,noticeSerial:1}),/replaced/);
+  assert.deepEqual(sent,[]);
+  world.apply({kind:'party-invite-notice',name:'Current'});
+  assert.deepEqual(world.activePartyInvitation,{name:'Current',serial:2,inviter:next.objectId,inviterPlayerId:playerId});
+  await session.partyInput({...click,noticeSerial:2});
+  assert.deepEqual(sent,[partyRequest({operation:'accept',targetId:next.objectId})]);
+ }
+});

@@ -251,6 +251,17 @@ struct Client {
  int (*invite_window)(int, int, int, int, int, int, int, int);
  int (*invite_pick)(int, int, int, int, int*);
  int (*invite_close)(int, int);
+ int (*examine_open)(int, int, int64_t, int64_t, int, int);
+ int (*examine_bounds)(int, int, int, float*);
+ int (*examine_ref)(int, int, int, int*);
+ int (*examine_label)(int, int, int, const uint8_t*, int);
+ int (*examine_image)(int, int, const char*, const char**, int, const int32_t*, int);
+ int (*examine_window)(int, int, int, int, int, int, int);
+ int (*examine_pick)(int, int, int, int, int*);
+ int (*examine_close)(int, int);
+ int (*examine_metrics)(int, int, int, float*);
+ int (*examine_span)(int, int, double, float*);
+ int (*examine_scroll)(int, int, double, double, const char*, const char*);
  int (*journal_open)(int, int, int64_t, int, int*);
  int (*journal_bounds)(int, int, int, float*);
  int (*journal_window)(int, int, int, int, int, int, int, const char*);
@@ -574,6 +585,17 @@ void bind_client() {
  bind("InviteWindow", api.invite_window);
  bind("InvitePick", api.invite_pick);
  bind("InviteClose", api.invite_close);
+ bind("ExamineOpen", api.examine_open);
+ bind("ExamineBounds", api.examine_bounds);
+ bind("ExamineRef", api.examine_ref);
+ bind("ExamineLabel", api.examine_label);
+ bind("ExamineImage", api.examine_image);
+ bind("ExamineWindow", api.examine_window);
+ bind("ExaminePick", api.examine_pick);
+ bind("ExamineClose", api.examine_close);
+ bind("ExamineMetrics", api.examine_metrics);
+ bind("ExamineSpan", api.examine_span);
+ bind("ExamineScroll", api.examine_scroll);
  bind("JournalOpen", api.journal_open);
  bind("JournalNoteOpen", api.journal_note_open);
  bind("JournalNoteFocus", api.journal_note_focus);
@@ -1185,6 +1207,8 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
+                ExamineOpen, ExamineBounds, ExamineRef, ExamineLabel, ExamineImage, ExamineWindow,
+                ExaminePick, ExamineClose, ExamineMetrics, ExamineSpan, ExamineScroll,
                 JournalOpen, JournalBounds, JournalWindow, JournalPick, JournalClose,
                 JournalNoteOpen, JournalNoteFocus, JournalNoteInput, JournalNotePointer, JournalNoteText, JournalNoteMetrics,
                 JournalLabelRef, JournalLabel, JournalRow, JournalRows, JournalSpan, JournalScroll,
@@ -1417,6 +1441,17 @@ Method methods[] = {
  {Op::InviteWindow, "invite_window", "iiiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "checked_state", "pending"}},
  {Op::InvitePick, "invite_pick", "iiii", {"generation", "view", "x", "y"}},
  {Op::InviteClose, "invite_close", "ii", {"generation", "view"}},
+ {Op::ExamineOpen, "examine_open", "iiuuii", {"generation", "view", "owner", "target", "revision", "item"}},
+ {Op::ExamineBounds, "examine_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::ExamineRef, "examine_ref", "iii", {"generation", "view", "slot"}},
+ {Op::ExamineLabel, "examine_label", "iiiB", {"generation", "view", "slot", "bytes"}},
+ {Op::ExamineImage, "examine_image", "iisaI", {"generation", "view", "model", "names", "rows"}},
+ {Op::ExamineWindow, "examine_window", "iiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "identify"}},
+ {Op::ExaminePick, "examine_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::ExamineClose, "examine_close", "ii", {"generation", "view"}},
+ {Op::ExamineMetrics, "examine_metrics", "iii", {"generation", "view", "top"}},
+ {Op::ExamineSpan, "examine_span", "iif", {"generation", "view", "time"}},
+ {Op::ExamineScroll, "examine_scroll", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
  {Op::JournalOpen, "journal_open", "iiui", {"generation", "view", "owner", "page"}},
  {Op::JournalBounds, "journal_bounds", "iii", {"generation", "view", "index"}},
  {Op::JournalWindow, "journal_window", "iiiiiiis", {"generation", "view", "x", "y", "pressed", "hover", "sort", "caption"}},
@@ -2498,6 +2533,24 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::InviteClose:
    rc = client.invite_close(integers[0], integers[1]);
    break;
+  case Op::ExamineOpen:
+   rc = client.examine_open(integers[0], integers[1], object_ids[2], object_ids[3], integers[4], integers[5]);
+   break;
+  case Op::ExamineLabel: {
+   Variant payload(args[3]);
+   const auto length = Variant(payload, "size", nullptr, 0).integer();
+   if (length < 0 || length > INT32_MAX) return "Invalid Examine label byte count";
+   PackedBytes storage(payload);
+   rc = client.examine_label(integers[0], integers[1], integers[2],
+                             length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
+   break;
+  }
+  case Op::ExamineWindow:
+   rc = client.examine_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::ExamineClose:
+   rc = client.examine_close(integers[0], integers[1]);
+   break;
   case Op::PvpOpen:
    rc = client.pvp_open(integers[0], integers[1], object_ids[2]);
    break;
@@ -2511,36 +2564,45 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.pvp_row(integers[0], integers[1], integers[2], object_ids[3], integers[4], integers[5],
                        integers[6], integers[7], text[0].c_str(), text[1].c_str(), text[2].c_str());
    break;
+  case Op::ExamineMetrics:
   case Op::PvpRows: {
    std::array<float, 4> value{};
-   rc = client.pvp_rows(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
-                        integers[6], integers[7], value.data());
+   rc = method.op == Op::ExamineMetrics
+        ? client.examine_metrics(integers[0], integers[1], integers[2], value.data())
+        : client.pvp_rows(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+                          integers[6], integers[7], value.data());
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     for (float n : value) result->append(Variant(static_cast<double>(n)));
    }
    break;
   }
+  case Op::ExamineSpan:
   case Op::PvpSpan: {
    float value{};
-   rc = client.pvp_span(integers[0], integers[1], numbers[2], &value);
+   auto span = method.op == Op::ExamineSpan ? client.examine_span : client.pvp_span;
+   rc = span(integers[0], integers[1], numbers[2], &value);
    if (!rc) result.emplace(static_cast<double>(value));
    break;
   }
-  case Op::PvpScroll:
-   rc = client.pvp_scroll(integers[0], integers[1], numbers[2], numbers[3], text[0].c_str(), text[1].c_str());
+  case Op::ExamineScroll:
+  case Op::PvpScroll: {
+   auto scroll = method.op == Op::ExamineScroll ? client.examine_scroll : client.pvp_scroll;
+   rc = scroll(integers[0], integers[1], numbers[2], numbers[3], text[0].c_str(), text[1].c_str());
    break;
+  }
   case Op::PvpClose:
    rc = client.pvp_close(integers[0], integers[1]);
    break;
   case Op::JournalWindow:
    rc = client.journal_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], text[0].c_str());
    break;
+  case Op::ExamineRef:
   case Op::InviteRef:
   case Op::PvpRef:
   case Op::JournalLabelRef: {
    int ref{};
-   rc = (method.op == Op::InviteRef ? client.invite_ref :
+   rc = (method.op == Op::ExamineRef ? client.examine_ref : method.op == Op::InviteRef ? client.invite_ref :
                  method.op == Op::PvpRef ? client.pvp_ref : client.journal_label_ref)(integers[0], integers[1], integers[2], &ref);
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
@@ -2632,12 +2694,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
    break;
   }
+  case Op::ExamineBounds:
   case Op::InviteBounds:
   case Op::PvpBounds:
   case Op::JournalBounds:
   case Op::SheetBounds: {
    std::array<float, 4> rect{};
-   auto bounds = method.op == Op::InviteBounds ? client.invite_bounds :
+   auto bounds = method.op == Op::ExamineBounds ? client.examine_bounds : method.op == Op::InviteBounds ? client.invite_bounds :
                  method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
    rc = bounds(integers[0], integers[1], integers[2], rect.data());
    if (!rc) result.emplace(rect);
@@ -2646,12 +2709,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::SheetWindow:
    rc = client.sheet_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
+  case Op::ExaminePick:
   case Op::InvitePick:
   case Op::PvpPick:
   case Op::JournalPick:
   case Op::SheetPick: {
    int slot{};
-   auto pick = method.op == Op::InvitePick ? client.invite_pick :
+   auto pick = method.op == Op::ExaminePick ? client.examine_pick : method.op == Op::InvitePick ? client.invite_pick :
                  method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
    rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
@@ -2686,8 +2750,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.quickbar_close(integers[0], id, signed64);
    break;
   case Op::ActionQueueArt:
+  case Op::ExamineImage:
   case Op::QuickbarIcon: {
-   Variant refs(args[method.op == Op::ActionQueueArt ? 2 : 6]);
+   Variant refs(args[method.op == Op::ActionQueueArt ? 2 : method.op == Op::ExamineImage ? 3 : 6]);
    const auto n = Variant(refs, "size", nullptr, 0).integer();
    if (n < 0 || n > INT32_MAX) return "Invalid Alloy icon texture count";
    std::vector<std::string> names(static_cast<size_t>(n));
@@ -2700,6 +2765,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    if (method.op == Op::ActionQueueArt) {
     rc = client.action_queue_art(integers[0], id, pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n));
+    break;
+   }
+   if (method.op == Op::ExamineImage) {
+    PackedInput rows(args[4], as_indices);
+    rc = client.examine_image(integers[0], integers[1], text[0].c_str(),
+                              pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
+                              rows.count ? index_at(rows.data, 0) : nullptr, rows.count);
     break;
    }
    PackedInput rows(args[7], as_indices);
@@ -2941,6 +3013,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
+       method.op == Op::ExamineRef || method.op == Op::ExamineBounds || method.op == Op::ExaminePick ||
+       method.op == Op::ExamineMetrics || method.op == Op::ExamineSpan ||
        method.op == Op::InviteRef || method.op == Op::InviteBounds || method.op == Op::InvitePick ||
        method.op == Op::PvpRef || method.op == Op::PvpBounds || method.op == Op::PvpPick ||
        method.op == Op::PvpRows || method.op == Op::PvpSpan ||

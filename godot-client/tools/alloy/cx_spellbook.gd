@@ -3,7 +3,6 @@ extends Node
 const BACKEND := &"NwnAlloy"
 const Inputs = preload("res://tools/alloy/cx_spell_data.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
-const Rich = preload("res://systems/native_data/rich_text.gd")
 const KEYS := [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER, KEY_BACKSPACE, KEY_DELETE, KEY_TAB, KEY_LEFT,
 	KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_F2, KEY_A, KEY_C, KEY_E, KEY_Q, KEY_V, KEY_X]
 const BOOK := 1
@@ -202,8 +201,8 @@ func _dispatch(row: Array) -> String:
 			ui.examine_message.clear()
 			ui.revision += 1
 			ui.examine.present({"kind":"examine","type":"spell","targetId":spell,"revision":ui.revision,
-				"name":Rich.parse(desktop.rules.title("spells", spell)), "description":desktop.rules.description("spells", spell),
-				"facts":[],"warnings":[],"effects":[],"properties":[]})
+				"cx_title":desktop.rules.title("spells", spell), "cx_portrait":"",
+				"cx_body":ui.text.resolve(desktop.rules._description_source("spells", spell), -1)})
 		"memorize":
 			desktop.command({"kind":"native-prepare","classIndex":index,"spellId":spell,
 				"slot":slot,"domainLevel":domain,"metamagic":meta})

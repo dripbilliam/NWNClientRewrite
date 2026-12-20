@@ -182,12 +182,16 @@ static func _examine_and_target(run, world, visit: Dictionary, cx) -> String:
 		if not ui.examine.admission_failure.is_empty(): return ui.examine.admission_failure
 		if not ui.examine.allows_pointer_capture(): continue
 		var state: Dictionary = ui.examine.state
+		var source: String = ui.text.resolve(desktop.rules._description_source("spells", LIGHT), -1)
 		if state.get("type") != "spell" or state.get("targetId") != LIGHT or state.revision <= before \
-				or state.name.text != desktop.rules.title("spells", LIGHT) or state.description != desktop.rules.description("spells", LIGHT) \
-				or state.description.get("text", "").is_empty():
+				or state.cx_title != desktop.rules.title("spells", LIGHT) or source.is_empty() or state.cx_body != source:
 			return "CX examination did not reach the installed Light description"
-		proof.examined = {"spell":state.targetId, "title":state.name.text, "revision":state.revision}
-		ui.examine.reset()
+		proof.examined = {"spell":state.targetId, "title":state.cx_title, "revision":state.revision}
+		proof.examineView = {}
+		issue = await preload("res://tools/alloy/examine_check.gd").close(
+				run, world, visit, "spell", LIGHT, proof.examineView, Pointer._button)
+		if not issue.is_empty(): return issue
+		if not _current(run, world, visit, cx, int(proof.view)): return "Lost CX owner closing spell Examine"
 		break
 	if not proof.has("examined"): return "Spell examine did not become interactive"
 	issue = await _sample(run, world, visit, cx, "examined", QUICKCAST, 1)

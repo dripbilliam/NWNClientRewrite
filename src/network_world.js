@@ -127,7 +127,16 @@ export class NetworkWorld {
  }
  #bindInvitation(){
   const target=this.#inviteTarget;
-  if(!target||target.withdrawn)return;
+  if(!target)return;
+  // Flags can arrive first and their sender can leave before 36/3.
+  // Consume that notice on its original target even when replies are barred.
+  const serial=this.partyInviteNotice?.serial;
+  if(!target.serial&&serial>this.#boundInviteSerial){
+   target.serial=this.#boundInviteSerial=serial;
+   if(this.#inviteDepartures?.has(target.inviter))target.withdrawn=true;
+   this.#inviteDepartures=null;
+  }
+  if(target.withdrawn)return;
   if(target.inviterPlayerId===undefined){
    for(const [id,player] of this.players){
     if((player.character?.id??player.objectId)===target.inviter){target.inviterPlayerId=id;break;}
@@ -139,12 +148,6 @@ export class NetworkWorld {
     target.withdrawn=true;
     return;
    }
-  }
-  const serial=this.partyInviteNotice?.serial;
-  if(!target.serial&&serial>this.#boundInviteSerial){
-   target.serial=this.#boundInviteSerial=serial;
-   if(this.#inviteDepartures?.has(target.inviter))target.withdrawn=true;
-   this.#inviteDepartures=null;
   }
  }
  get activePartyInvitation(){

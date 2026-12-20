@@ -39,14 +39,14 @@ var _pick: Callable
 var _bounds: Callable
 var _requested := -1
 
-func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable, rows := false, journal := false, roster: Variant = null) -> void:
+func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable, rows := false, journal := false, offsets: Variant = null) -> void:
 	_panel = skin.panel
-	_page = _panel.page if roster == null else -1
+	_page = _panel.page if offsets == null else -1
 	_body_slot = 16 if rows else 9
 	var stage: Control
-	if roster != null:
-		_key = "players"
-		_positions = roster
+	if offsets != null:
+		_key = "players" if rows else "examine"
+		_positions = offsets
 		stage = _panel.alloy_inputs
 	elif journal:
 		_key = _page

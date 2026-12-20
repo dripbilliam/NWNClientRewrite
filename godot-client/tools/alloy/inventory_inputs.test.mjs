@@ -332,8 +332,13 @@ test('a withdrawn drag cannot act on the same item re-admitted in the same cell'
  await assert.rejects(s.itemAction({...scope,operation:'move',destinationId:PC,sourceCell:previous,x:1,y:1}),/selection changed/);
  await assert.rejects(s.useInventoryItem({...scope,sourceCell:previous}),/selection changed/);
  s.world.registry.addObjectAtPos(partner,{id:partner,objectType:5,areaId:AREA});
- s.world.apply({kind:'store-open',panel:0});
+ s.world.apply({kind:'store-open',panel:0,identifyPrice:100});
  await assert.rejects(s.storeInput({...scope,operation:'sell',storeGeneration:s.world.store.generation,sourceCell:previous}),/selection changed/);
+ const identify={...scope,operation:'identify',storeGeneration:s.world.store.generation,identifyPrice:100};
+ await assert.rejects(s.storeInput({...identify,sourceCell:previous}),/selection changed/);
+ await assert.rejects(s.storeInput({...identify,sourceCell:cell(),identifyPrice:50}),/quote changed/);
+ await assert.rejects(s.storeInput(identify),/selection changed/);
+ await assert.rejects(s.storeInput({...identify,sourceCell:{...cell(),inventoryAdmission:undefined}}),/selection changed/);
  await assert.rejects(s.barterInput({...scope,operation:'start',targetId:partner,sourceCell:previous}),/selection changed/);
  s.world.apply({kind:'barter-start',firstId:PC,secondId:partner});
  await assert.rejects(s.barterInput({...scope,operation:'add',serial:s.world.barter.serial,sourceCell:previous}),/selection changed/);

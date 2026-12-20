@@ -117,10 +117,23 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 			"placeable", "useSheet", "unpinPlaceable":
 				kind = "Placeable"
 				expected = target
-				var point: Vector2 = session.camera.unproject_position(session.registry.bounds[target].get_center())
-				var hit: Dictionary = session.registry.pick(session.camera, point)
-				if hit.get("id", -1) != target or session.hud.blocks_pointer(point):
-					return "The selected live placeable is no longer reachable"
+				# The sheet or a moving crowd member can still cover this point.
+				# Retain the original owner and require the same live pick before dispatch.
+				var point: Vector2
+				var hit: Dictionary
+				var owner = world.instances.get(target)
+				for attempt in 180:
+					if not check._same_visit(world, visit) or session.closing or not is_instance_valid(owner) \
+							or world.instances.get(target) != owner or not session.registry.bounds.has(target) \
+							or not session._alloy_renderer.owns_prop(target, owner):
+						return "Lost the selected placeable while waiting for " + source
+					point = session.camera.unproject_position(session.registry.bounds[target].get_center())
+					hit = session.registry.pick(session.camera, point)
+					var covered: bool = session.hud.blocks_pointer(point)
+					if hit.get("id", -1) == target and not covered: break
+					if attempt == 179:
+						return "Placeable %d blocked during %s • hit %s, HUD %s" % [target, source, hit.get("id", -1), covered]
+					await RenderingServer.frame_post_draw
 				session.world_input.context_action.call(hit, point)
 		if not desktop.radial_active() or not desktop.is_current():
 			return "CX did not admit the " + source + " menu"
@@ -443,7 +456,12 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				if int(ui.examine.state.get("targetId", -1)) != int(result.menuHit.item):
 					return "Examine arrived for a different inventory item"
 				result.examined = int(ui.examine.state.targetId)
-				ui.examine.hide()
+				result.examineView = {}
+				var examine_issue: String = await preload("res://tools/alloy/examine_check.gd").close(
+						check, world, visit, "item", result.examined, result.examineView, _button)
+				if not examine_issue.is_empty(): return examine_issue
+				if not cx.opened or not ui.inventory.ui.wanted or not _legacy_inventory_idle(ui):
+					return "Closing Examine lost the native inventory"
 				result.waiting = "close inventory"
 			"close inventory":
 				result.waiting = "retire"

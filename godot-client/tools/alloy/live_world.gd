@@ -598,6 +598,9 @@ func _sync_blind_lights(world) -> bool:
 
 func _release_hud_strips(ui) -> String:
 	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
+	if is_instance_valid(ui.examine_skin):
+		var examine_error: String = ui.examine_skin.release(_generation)
+		if not examine_error.is_empty(): return examine_error
 	var players = ui.desktop.players_frame
 	if is_instance_valid(players) and players.alloy_header != null:
 		var popup_error: String = players.popup.alloy.release(_generation)
@@ -745,6 +748,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ui.desktop.journal_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.popup.alloy.sync(_generation, _hud_pixel)): return false
+	if not _accept(ui.examine_skin.sync_frame(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
 func _sync_members(party, art) -> bool:
