@@ -339,8 +339,9 @@ func _run(folder: String, install: String) -> void:
 			_check(retired.get("generation") == -1 and retired.get("tiles") == 0
 					and retired.get("textureReferences") == 0, "area or texture references survived retirement")
 			var models: Dictionary = retired.get("modelRetirement", {})
-			_check(models.get("before") == 9 and models.before == models.evicted and models.remaining == 0
-					and models.observed == 9 and models.indexed == 0 and models.held == [], "nested models survived " + str(models))
+			# Nine world models and the installed party-panel model share the catalog.
+			_check(models.get("before") == 10 and models.before == models.evicted and models.remaining == 0
+					and models.observed == 10 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
 	var closed := _call(&"shutdown")
 	stream.free()
 	_finished = closed and _pixels_verified and not _failed

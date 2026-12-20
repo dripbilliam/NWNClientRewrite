@@ -38,11 +38,7 @@ internal sealed partial class LiveArea : IDisposable
         _resources = resources;
         _width = width;
         _cells = width * height;
-        byte[] name = System.Text.Encoding.UTF8.GetBytes($"sceneWorldNWNAnalog{generation}\0");
-        delegate* unmanaged<byte*, nint> create = &SceneFns.OnNewCAurScene;
-        nint shell;
-        fixed (byte* p = name) shell = create(p);
-        if (shell == 0) throw new InvalidOperationException("CX scene allocation failed.");
+        nint shell = CreateScene($"sceneWorldNWNAnalog{generation}");
         Scene = Facade.SceneId(shell);
         try
         {
@@ -63,25 +59,38 @@ internal sealed partial class LiveArea : IDisposable
         }
     }
 
-    internal static unsafe DbId CreateWorldCamera(nint world, string name)
+    private static unsafe nint CreateScene(string title)
+    {
+        byte[] name = System.Text.Encoding.UTF8.GetBytes(title + "\0");
+        delegate* unmanaged<byte*, nint> create = &SceneFns.OnNewCAurScene;
+        fixed (byte* p = name)
+        {
+            nint shell = create(p);
+            return shell != 0 ? shell : throw new InvalidOperationException($"CX refused scene {title}.");
+        }
+    }
+
+    internal static DbId CreateWorldCamera(nint world, string name) => CreateSceneCamera(world, name, true);
+
+    private static unsafe DbId CreateSceneCamera(nint scene, string name, bool world)
     {
         byte[] cameraName = System.Text.Encoding.UTF8.GetBytes(name + "\0");
         delegate* unmanaged<byte*, nint> newCamera = &SceneFns.OnNewCAurCamera;
         nint view;
         fixed (byte* p = cameraName) view = newCamera(p);
-        if (view == 0) throw new InvalidOperationException("CX refused the world camera.");
+        if (view == 0) throw new InvalidOperationException("CX refused the scene camera.");
         DbId camera = Facade.CameraId(view);
         try
         {
             if (!SceneDb.Cameras.Valid(camera) ||
-                ((delegate* unmanaged<nint, nint, int>)CameraSlots.Table[6])(view, world) != 1)
+                ((delegate* unmanaged<nint, nint, int>)CameraSlots.Table[6])(view, scene) != 1)
                 throw new InvalidOperationException("CX could not attach the camera to this scene.");
             // AttachToScene fills the camera row. Its embedded Gob also
-            // belongs to this world for riders and the CX retirement queue.
+            // belongs to this scene for riders and the CX retirement queue.
             DbId obj = SceneDb.CamObj[camera.Index];
             if (!SceneDb.Objects.Valid(obj)) throw new InvalidOperationException("Missing CX camera object.");
-            ObjectSlots.JoinScene(obj, new CX.Engine.Camera(view).GobSub, Facade.SceneId(world), world);
-            AlloyRenderer.BindWorldInputs(camera);
+            ObjectSlots.JoinScene(obj, new CX.Engine.Camera(view).GobSub, Facade.SceneId(scene), scene);
+            if (world) AlloyRenderer.BindWorldInputs(camera);
             return camera;
         }
         catch
@@ -89,6 +98,14 @@ internal sealed partial class LiveArea : IDisposable
             ((delegate* unmanaged<nint, void>)CameraSlots.Table[1])(view);
             throw;
         }
+    }
+
+    private static unsafe void DestroySceneCamera(DbId camera)
+    {
+        nint view = SceneDb.CamFacade[camera.Index];
+        if (view == 0 || Facade.CameraId(view) != camera)
+            throw new InvalidOperationException("Lost CX camera before retirement.");
+        ((delegate* unmanaged<nint, void>)CameraSlots.Table[1])(view);
     }
 
     // Placement texture overrides are owned and released by CX. The original
@@ -262,16 +279,14 @@ internal sealed partial class LiveArea : IDisposable
         RetireAreaFlames();
         ClearSkyModels();
         ClearAreaLights();
+        RetirePartyPanel();
         ClearProps();
         if (SceneDb.Cameras.Valid(Camera))
         {
             AlloyRenderer.UnbindWorldInputs(Camera);
-            nint view = SceneDb.CamFacade[Camera.Index];
-            if (view == 0 || Facade.CameraId(view) != Camera)
-                throw new InvalidOperationException("Lost CX camera before retirement.");
-            ((delegate* unmanaged<nint, void>)CameraSlots.Table[1])(view);
+            DestroySceneCamera(Camera);
         }
-        if (SceneDb.Scenes.Valid(Scene)) DestroyScene();
+        if (SceneDb.Scenes.Valid(Scene)) DestroyScene(Scene);
         foreach (var children in _tileReferences.Values)
             foreach (var child in children) ModelCache.Release(child);
         _tileReferences.Clear();

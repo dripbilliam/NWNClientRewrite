@@ -59,6 +59,8 @@ internal static class TilePixelCheck
         if (AlloyRenderer.FrameSeq != first + 8 + lodFrames || vk.Presents != 0 || vk.HostFrameHeld || vk.Faults != 0)
             throw new InvalidOperationException("Unexpected frame or presentation state after tile checks.");
 
+        area.CheckPartyPanelInputs(vk, log);
+
         void CheckFrame(string stage, int channel)
         {
             var pixels = ReadFrame(area, vk, new(10, 5, 18), Quaternion.Identity, 40);
