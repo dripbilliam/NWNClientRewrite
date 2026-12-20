@@ -111,7 +111,9 @@ func _params_changed(id: int, target: Target) -> void:
 static func _create(generation: int, id: int, geometry: Dictionary, replicated: Dictionary, target: Target) -> String:
 	if geometry.is_empty(): return "No transition geometry pending for " + str(id)
 	var flags: Variant = replicated.get("interactionFlags", [])
-	if not flags is Array or flags.size() > 1 or (not flags.is_empty() and not flags[0] in [true, false, 0, 1]):
+	# The network reader emits a numeric bit. JSON.parse_string returns it
+	# as a float, and Array membership distinguishes floats from integers.
+	if not flags is Array or flags.size() > 1 or (not flags.is_empty() and not flags[0] in [true, false, 0, 1, 0.0, 1.0]):
 		return "Invalid transition flags for " + str(id)
 	var highlight := _highlight_enabled(replicated)
 	var height: Variant = replicated.get("field40c")

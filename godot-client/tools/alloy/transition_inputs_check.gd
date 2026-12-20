@@ -86,6 +86,14 @@ func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
 		_expect(not targets.bind_alloy(generation).is_empty(), "out-of-range pending height accepted")
 		if not _empty_triggers("failed highlight retained prism"): return false
 		_expect(targets.receive([row], [], true), "missing pending correction")
+	elif generation == 93:
+		for bits in [[0.5], [2], ["1"], [1, 1]]:
+			var bad := row.duplicate(true)
+			bad.replicated.interactionFlags = bits
+			_expect(targets.receive([bad], [], true), "malformed bit receipt")
+			_expect(targets.bind_alloy(generation).begins_with("Invalid transition flags"), "malformed flags accepted")
+			if not _empty_triggers("malformed flags left a trigger"): return false
+		_expect(targets.receive([row], [], true), "numeric pending correction")
 	var error := targets.bind_alloy(generation)
 	if not _expect(error.is_empty(), "transition bind " + error) or not _highlight_state(id, true, 0.0, true, "initial"): return false
 	_expect(targets.instances[id].pending_geometry.is_empty(), "published geometry still staged")
@@ -149,7 +157,12 @@ func _highlight_updates(targets: Targets, picks: Registry, row: Dictionary, gene
 	_expect(targets.receive([gated], [], true), "interaction gate update")
 	_highlight_state(id, false, 0.0, false, "ineligible highlight")
 	var withdrawn := gated.duplicate(true)
-	withdrawn.replicated.hasTransition = false
+	if generation == 93:
+		var update: Dictionary = JSON.parse_string('{"interactionFlags":[0],"hasTransition":0}')
+		withdrawn.replicated.interactionFlags = update.interactionFlags
+		withdrawn.replicated.hasTransition = update.hasTransition
+	else:
+		withdrawn.replicated.hasTransition = false
 	_expect(targets.receive([withdrawn], [], true) and not picks.entities.has(id), "transition flag withdrawn")
 	_expect(not _highlight(generation, id, 1, -2.0, 1).is_empty(), "setter after withdrawal")
 	_empty_triggers("setter reactivated withdrawn trigger")
@@ -531,6 +544,13 @@ func _run() -> void:
 		var generation := 90
 		for area in ["dense_a", "dense_b", "dense_a"]:
 			generation += 1
+			if generation == 93:
+				# Live object IDs set the high bit. The JSON bridge receives the
+				# nontrap update from network_object_updates.js as a numeric bit.
+				var update: Dictionary = JSON.parse_string('{"id":2147483778,"interactionFlags":[1],"hasTransition":1}')
+				_receipts[area].id = update.id
+				_receipts[area].replicated.interactionFlags = update.interactionFlags
+				_receipts[area].replicated.hasTransition = update.hasTransition
 			var grid := World.new()
 			grid.pool = pool
 			grid.owns_pool = false
