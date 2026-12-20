@@ -2145,7 +2145,8 @@ func run() -> void:
 	character_lobby.creation_requested.connect(request_creation)
 	server_browser.closed.connect(server_browser_closed)
 	if OS.get_cmdline_user_args().has("--alloy-live-check"):
-		var live_check := load("res://tools/alloy/live_check.gd") as GDScript
+		var associate := OS.get_environment("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1"
+		var live_check := load("res://tools/alloy/associate_inventory_check.gd" if associate else "res://tools/alloy/live_check.gd") as GDScript
 		if not is_instance_valid(_alloy_renderer) or live_check == null or not live_check.can_instantiate():
 			fail("Alloy live check could not start")
 			return

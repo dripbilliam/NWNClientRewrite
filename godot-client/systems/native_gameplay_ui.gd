@@ -283,8 +283,8 @@ func configure_stock_window_slots() -> void:
 	if not alloy_party:
 		stock_window_slots.watch(inventory.ui, StockWindowSlots.REGULAR_PRIORITY,
 			func() -> bool: return inventory.ui.wanted and not inventory.use_combined_backpack(), close_stock_inventory)
-	var alternate = inventory_windows.alternate
-	stock_window_slots.watch(alternate.ui, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return alternate.ui.wanted)
+		var alternate = inventory_windows.alternate
+		stock_window_slots.watch(alternate.ui, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return alternate.ui.wanted)
 	stock_window_slots.watch(desktop.sheet, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.sheet.wanted)
 	stock_window_slots.watch(desktop.book, StockWindowSlots.REGULAR_PRIORITY, desktop.book.main_window_wanted, desktop.book.close_main_slot)
 	stock_window_slots.watch(desktop.area_map, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.area_map.wanted)

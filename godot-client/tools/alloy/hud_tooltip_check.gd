@@ -84,6 +84,8 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 		var inv: Variant = state.get("inventory")
 		if not inv is Dictionary or inv.owner != world.controlled_id or inv.view != cx.view or state.faults != 0:
 			return "Missing CX inventory owner or stale window"
+		if inv.get("associate") != null or inv.readOnly or inv.player != inv.owner:
+			return "Unexpected owner or access state on the controlled CX inventory"
 		result.pageState = [inv.page, inv.firstPage, inv.lastPage, inv.selected, inv.awaiting]
 		match result.waiting:
 			"closed":
@@ -106,7 +108,10 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 					var where: Variant = obj.get("inventoryLocation")
 					if not where is Dictionary or where.ownerId != inv.owner: continue
 					if (icon.kind == "Cell" and where.channel == "R") or (icon.kind == "Slot" and where.channel == "I"):
-						hits[icon.kind] = icon
+						var admission := int(obj.get("inventoryAdmission", 0))
+						if admission <= 0 or ui.inventory._action_cell(int(icon.item)).get("inventoryAdmission") != admission:
+							return "Missing server admission on CX inventory selection"
+						hits[icon.kind] = icon.merged({"admission":admission})
 				result.hits = hits
 				if not hits.has("Cell") or not hits.has("Slot"): continue
 				result.opened += 1

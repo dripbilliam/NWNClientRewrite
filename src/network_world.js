@@ -31,6 +31,10 @@ import {NativeClientClockLifecycle} from './network_client_clock_lifecycle.js';
 import {consumeOrderedObjectUpdateMessage} from './network_game_messages.js';
 
 const orderedObjectUpdateArea=Symbol();
+function revokeInventoryLocation(item){
+ item.inventoryLocation=null;
+ if(item.inventoryAdmission!=null)item.inventoryAdmission=null;
+}
 // Without animation/orientation/effect handlers ahead of 783196 this
 // known-CNWCCreature U necessarily reaches the stock +b4 clear. The
 // admitted nonposition bits read fields after that point (783a7a onward).
@@ -60,6 +64,7 @@ export class NetworkWorld {
  #retainedPositionMarks;
  #clockLifecycleFailures;
  #primaryContainerReceipt;
+ #inventorySerial=0;
  #debugAssertObserver;
  #areaLightTiles;
  #rawObjectChanges=null;
@@ -310,7 +315,7 @@ export class NetworkWorld {
   for(const {id} of view?.entries??[]){
    const item=this.registry.get(id),where=item?.inventoryLocation;
    if(where?.channel!=='C'||where.ownerId!==view.ownerId)continue;
-   item.inventoryLocation=null;
+   revokeInventoryLocation(item);
    this.#trackRawObject(id);
   }
  }
@@ -567,6 +572,7 @@ export class NetworkWorld {
   let retainedPositionHistory=null;
   const hasRetainedPositionArms=this.#retainedPositionArms.size>0;
   const staged=new Map(),actorNames=new Map(),events=[],inventories=structuredClone(this.inventories);let localObjectId=this.localObjectId;
+  let inventorySerial=this.#inventorySerial;
   let creatureLoopEvents;
   let creatureAdmissionRecords=null;
   let animationLifecycle=null;
@@ -651,7 +657,7 @@ export class NetworkWorld {
         const page=Math.floor(y/5);
         if(page!==view.panel&&page<record.pageCount)return true;
         const item=object(id,GAME_OBJECT_TYPE.item),where=item.inventoryLocation;
-        if(where?.channel===channel&&where.ownerId===ownerId)item.inventoryLocation=null;
+        if(where?.channel===channel&&where.ownerId===ownerId)revokeInventoryLocation(item);
         return false;
        });
       }
@@ -661,20 +667,33 @@ export class NetworkWorld {
      const key=channel.toUpperCase()==='I'?'slot':'id',index=view.entries.findIndex(e=>e[key]===record[key]);
      if(operation==='D'){
       const old=index>=0?view.entries.splice(index,1)[0]:null;
-      if(old){const item=object(old.id,GAME_OBJECT_TYPE.item);if(item.inventoryLocation?.channel===channel)item.inventoryLocation=null;}
+      if(old){const item=object(old.id,GAME_OBJECT_TYPE.item);if(item.inventoryLocation?.channel===channel)revokeInventoryLocation(item);}
       else if(channel==='R'){
        // A page switch clears the GUI rows, but an explicit removal can
        // still revoke a previously disclosed backpack item.
        const cached=staged.get(record.id)??this.registry.get(record.id);
        if(cached?.objectType===GAME_OBJECT_TYPE.item&&cached.inventoryLocation?.channel===channel&&cached.inventoryLocation.ownerId===ownerId)
-        object(record.id,GAME_OBJECT_TYPE.item).inventoryLocation=null;
+        revokeInventoryLocation(object(record.id,GAME_OBJECT_TYPE.item));
       }
      }else if(operation==='A'){
-      const item=object(record.id,GAME_OBJECT_TYPE.item);item.item=mergeNetworkItem(item.item,record.item);item.replicationRemoved=false;item.areaId=OBJECT_INVALID;if(!['I','i'].includes(channel))item.equipmentOwnerId=null;
+      const item=object(record.id,GAME_OBJECT_TYPE.item);
+      if(this.cxInventory){
+       // addSerial counts every receipt. An admission instead follows one
+       // uninterrupted membership, even if the server refreshes the row.
+       const where=item.inventoryLocation;
+       if(!['R','I','C','A','B','i','r'].includes(channel)){
+        if(item.inventoryAdmission!=null)item.inventoryAdmission=null;
+       }else if(item.inventoryAdmission==null||item.replicationRemoved||item.inventoryLocationStatus!=='current'||
+                where?.channel!==channel||where.ownerId!==ownerId||view.entries[index]?.id!==record.id){
+        if(inventorySerial>=Number.MAX_SAFE_INTEGER)throw Error('Inventory admission serial exhausted');
+        item.inventoryAdmission=++inventorySerial;
+       }
+      }
+      item.item=mergeNetworkItem(item.item,record.item);item.replicationRemoved=false;item.areaId=OBJECT_INVALID;if(!['I','i'].includes(channel))item.equipmentOwnerId=null;
       item.inventoryLocationStatus='current';
       if(channel==='I'){item.inventoryEquipmentSlot=record.slot;const actor=staged.get(ownerId)??this.registry.get(ownerId);if(actor?.objectType===GAME_OBJECT_TYPE.creature)setClientEquipmentSlot(object(ownerId,GAME_OBJECT_TYPE.creature),record.slot,item,id=>{const old=staged.get(id)??this.registry.get(id);return old?.objectType===GAME_OBJECT_TYPE.item?object(id,GAME_OBJECT_TYPE.item):null;});}
       const displaced=index>=0?view.entries[index]:null;
-      if(displaced&&displaced.id!==record.id){const previous=object(displaced.id,GAME_OBJECT_TYPE.item);if(previous.inventoryLocation?.channel===channel)previous.inventoryLocation=null;}
+      if(displaced&&displaced.id!==record.id){const previous=object(displaced.id,GAME_OBJECT_TYPE.item);if(previous.inventoryLocation?.channel===channel)revokeInventoryLocation(previous);}
       // Page refreshes can redisclose the same backpack item. Keep the row
       // in place so an unchanged reply does not invalidate the UI snapshot.
       const backpackRow=channel==='R'?displaced:null;
@@ -689,7 +708,7 @@ export class NetworkWorld {
       item.inventoryLocation={channel,ownerId,...position};
       // CX observes the actual AddItem receipt, even for a refresh that
       // repeats the same cell. Stage the counter with the packet's view.
-      if(this.cxInventory&&['R','I','C','A','B'].includes(channel)){
+      if(this.cxInventory&&['R','I','C','A','B','r','i'].includes(channel)){
        view.addSerial=(view.addSerial??0)+1;
        item.inventoryLocation.addSerial=view.addSerial;
       }
@@ -750,7 +769,7 @@ export class NetworkWorld {
      // Original A/type6 dispatch7b23e0 ->79fe30(param2=0) attaches an
      // existing inventory item to the current client area. The server can
      // reuse that ID and omit a separate area field in the following U.
-     if(o.objectType===GAME_OBJECT_TYPE.item){o.areaId=this.areaId;o.inventoryLocation=null;o.inventoryLocationStatus='current';o.equipmentOwnerId=null;if(record.state?.item)o.item=mergeNetworkItem(o.item,record.state.item);for(const view of inventories.values())view.entries=view.entries.filter(e=>e.id!==o.id);}
+     if(o.objectType===GAME_OBJECT_TYPE.item){o.areaId=this.areaId;revokeInventoryLocation(o);o.inventoryLocationStatus='current';o.equipmentOwnerId=null;if(record.state?.item)o.item=mergeNetworkItem(o.item,record.state.item);for(const view of inventories.values())view.entries=view.entries.filter(e=>e.id!==o.id);}
     }
     const state=structuredClone(record.state);
     if(record.action==='player-state'){if(Object.hasOwn(state,'skillFlags'))o.clientSkillAdmission=mergeNativeSkillAdmission(o.clientSkillAdmission,state,'player');o.playerState=applyPlayerState(o.playerState,state);if(state.automap){const area=this.registry.get(this.areaId)?.state;if(!area)throw new Error('Native automap area is unavailable');o.playerState.mapExploration??={};o.playerState.mapExploration[this.areaId]=applyNetworkAutomap(o.playerState.mapExploration[this.areaId],state.automap,area.width,area.height);}if(state.abilities)o.clientAbilityCache=mergeNetworkAbilityCache(o.clientAbilityCache,state,'player');if(localObjectId!==record.id)inventories.delete('R');localObjectId=record.id;}
@@ -878,6 +897,7 @@ export class NetworkWorld {
    }
    this.#publishCreatureAdmissions(creatureAdmissionRecords,boundaries);
    this.#actorNameSequence=actorNameSequence;this.#actorNameHistoryComplete=historyComplete;
+   this.#inventorySerial=inventorySerial;
    this.inventories=inventories;this.presentationChanges=events;
    if(this.localObjectId!==localObjectId){
     if(this.inventories.has('A')||this.inventories.has('B'))this.#scanRawObjects();

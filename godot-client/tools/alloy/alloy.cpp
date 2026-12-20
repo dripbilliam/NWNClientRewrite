@@ -159,7 +159,7 @@ struct Client {
  int (*cx_chat_tell)(int, int64_t, const char*, int);
  int (*cx_chat_event)(int, int64_t, void*, void (*)(void*, const char*, int, int64_t, const char*, const char*));
  int (*cx_chat_close)(int64_t);
- int (*cx_inv_begin)(int, uint32_t, int64_t, const int32_t*, int, const char**, int);
+ int (*cx_inv_begin)(int, uint32_t, int64_t, const int32_t*, int, const char**, int, uint32_t, int, int);
  int (*cx_inv_end)(int, uint32_t, int64_t);
  int (*cx_inv_show)(int, uint32_t, int64_t, int, int);
  int (*cx_inv_stats)(int, uint32_t, int64_t, int, int, const char*, const char*);
@@ -1054,7 +1054,7 @@ Method methods[] = {
  {Op::CxChatTell, "cx_chat_tell", "ilsi", {"generation", "view", "name", "account" }},
  {Op::CxChatEvent, "cx_chat_event", "il", {"generation", "view" }},
  {Op::CxChatClose, "cx_chat_close", "l", {"view" }},
- {Op::CxInvBegin, "cx_inv_begin", "iulIa", {"generation", "owner", "view", "keys", "words"}},
+ {Op::CxInvBegin, "cx_inv_begin", "iulIauii", {"generation", "owner", "view", "keys", "words", "controlled", "serial", "receipt"}},
  {Op::CxInvEnd, "cx_inv_end", "iul", {"generation", "owner", "view"}},
  {Op::CxInvShow, "cx_inv_show", "iulii", {"generation", "owner", "view", "show", "notify"}},
  {Op::CxInvStats, "cx_inv_stats", "iuliiss", {"generation", "owner", "view", "gold", "weight_tenths", "armor_class", "max_weight"}},
@@ -1738,7 +1738,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     names[i] = Text(key.data).bytes();
     pointers[i] = names[i].c_str();
    }
-   rc = client.cx_inv_begin(integers[0], object_ids[1], signed64, keys.indices(), keys.count, pointers.data(), static_cast<int>(n));
+   rc = client.cx_inv_begin(integers[0], object_ids[1], signed64, keys.indices(), keys.count, pointers.data(),
+                            static_cast<int>(n), object_ids[5], integers[6], integers[7]);
    break;
   }
   case Op::CxInvEnd: {

@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
-import {inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
+import {dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
+import {RawCombatEvents} from '../raw-combat-events.cjs';
 
 const AREA=0x80000001,PC=0xffffffff;
 function harness(){
@@ -37,6 +38,103 @@ test('CX owns the away and return requests, including repeated replies to the sa
  await assert.rejects(s.inventoryPanel({...scope,panel:0,ownerId:1,retainBackpackRows:true}));
  await assert.rejects(s.useInventoryItem({...scope,itemId:id,targetId:0x80001234,sourceCell:{channel:'R',ownerId:PC,x:3,y:1}}));
  assert.equal(h.sent.length,4);
+});
+
+test('a withdrawn drag cannot act on the same item re-admitted in the same cell',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000102,partner=0x80000103;
+ t.after(()=>s.disconnect());
+ s.world.cxInventory=true;
+ const scope={areaId:AREA,areaGeneration:2,actorId:PC,itemId};
+ const add={action:'inventory',channel:'R',operation:'A',id:itemId,x:0,y:1,item:{baseItem:1,field454:2}};
+ const remove={action:'inventory',channel:'R',operation:'D',id:itemId};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const raw=new RawCombatEvents(),item=()=>s.world.registry.get(itemId);
+ const cell=()=>{
+  const row=s.world.entityDisclosures.transportRow(item(),raw.object(item()));
+  return {channel:'R',ownerId:PC,x:0,y:1,stack:2,inventoryAdmission:row.inventoryAdmission};
+ };
+ const position=[1,2,3],drop=sourceCell=>s.itemAction({...scope,operation:'drop',position,sourceCell});
+ await update(add);
+ const held=cell();
+ assert.ok(Number.isSafeInteger(held.inventoryAdmission)&&held.inventoryAdmission>0);
+ await update(add);
+ assert.deepEqual(cell(),held,'an Add refresh is the same admission');
+ await update(remove);
+ await assert.rejects(drop(held),/selection changed/);
+ await update(add);
+ assert.notEqual(cell().inventoryAdmission,held.inventoryAdmission);
+ const previous=cell();
+ await update(remove,add);
+ assert.notEqual(cell().inventoryAdmission,previous.inventoryAdmission,'D/A in one transaction');
+ await assert.rejects(drop(previous),/selection changed/);
+ await assert.rejects(s.itemAction({...scope,operation:'move',destinationId:PC,sourceCell:previous,x:1,y:1}),/selection changed/);
+ await assert.rejects(s.useInventoryItem({...scope,sourceCell:previous}),/selection changed/);
+ s.world.registry.addObjectAtPos(partner,{id:partner,objectType:5,areaId:AREA});
+ s.world.apply({kind:'store-open',panel:0});
+ await assert.rejects(s.storeInput({...scope,operation:'sell',storeGeneration:s.world.store.generation,sourceCell:previous}),/selection changed/);
+ await assert.rejects(s.barterInput({...scope,operation:'start',targetId:partner,sourceCell:previous}),/selection changed/);
+ s.world.apply({kind:'barter-start',firstId:PC,secondId:partner});
+ await assert.rejects(s.barterInput({...scope,operation:'add',serial:s.world.barter.serial,sourceCell:previous}),/selection changed/);
+ const current=cell();
+ for(const changes of [{ownerId:partner},{stack:1},{x:1},{inventoryAdmission:0},{inventoryAdmission:null}])
+  await assert.rejects(drop({...current,...changes}),/selection changed/);
+ await assert.rejects(s.itemAction({...scope,areaGeneration:1,operation:'drop',position,sourceCell:current}),/not ready/);
+ assert.deepEqual(sent,[]);
+ await drop(current);
+ assert.deepEqual(sent,[[...dropItemRequest({itemId,position})]]);
+ await update({...add,channel:'I',slot:2});
+ const worn=item().inventoryAdmission;
+ assert.notEqual(worn,current.inventoryAdmission);
+ await update({...add,channel:'I',slot:2});
+ assert.equal(item().inventoryAdmission,worn);
+ await update({...add,channel:'I',slot:16});
+ assert.notEqual(item().inventoryAdmission,worn);
+});
+
+test('CX alternate panel keeps lowercase receipts only under the active server window',async t=>{
+ const {s,sent,deliver}=harness(),owner=0x80000119,other=owner+1,item=owner+2,armor=owner+3;
+ t.after(()=>s.disconnect());
+ for(const id of [owner,other])s.world.registry.addObjectAtPos(id,{id,objectType:5,areaId:AREA});
+ const status=(ownerId,open=true)=>deliver({kind:'inventory-window-status',ownerId,open});
+ const request=()=>{
+  const current=s.world.inventoryWindows.alternate;
+  return {areaId:AREA,areaGeneration:2,ownerId:current.ownerId,inventoryRole:'alternate',
+   windowSerial:current.serial,inventoryReceipt:current.receiptSerial,retainBackpackRows:true,panel:0};
+ };
+ const add={action:'inventory',channel:'r',operation:'A',id:item,x:1,y:0,item:{baseItem:2}};
+ const gear={action:'inventory',channel:'i',operation:'A',id:armor,slot:2,item:{baseItem:3}};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ await status(owner);
+ const open=request();
+ await assert.rejects(s.inventoryPanel(open),/primary inventory/);
+ s.world.cxInventory=true;
+ await assert.rejects(s.inventoryPanel({...open,ownerId:other}),/retired/);
+ await assert.rejects(s.inventoryPanel({...open,inventoryRole:'primary'}),/owner/);
+ await assert.rejects(s.inventoryPanel({...open,backpackSearchRestorePage:0}),/primary inventory/);
+ await s.inventoryPanel(open);
+ await update(add,gear);
+ const first=s.world.registry.get(item).inventoryAdmission;
+ assert.ok(first>0);
+ await s.inventoryPanel({...open,panel:1});
+ await update({...add,id:item+2,y:6});
+ await s.inventoryPanel(open);
+ await update(add,gear);
+ assert.deepEqual(s.world.inventories.get('r').entries,[{id:item+2,x:1,y:6},{id:item,x:1,y:0}]);
+ assert.equal(s.world.registry.get(item).inventoryAdmission,first);
+ assert.equal(s.world.registry.get(item).inventoryLocation.addSerial,3);
+ assert.equal(s.world.registry.get(armor).inventoryLocation.addSerial,2);
+ assert.equal(s.world.inventories.has('R'),false);
+ await status(owner);
+ await assert.rejects(s.inventoryPanel(open),/retired/);
+ const renewed=request();
+ await status(other);
+ await assert.rejects(s.inventoryPanel(renewed),/retired/);
+ await update(add);
+ assert.notEqual(s.world.registry.get(item).inventoryAdmission,first);
+ const replacement=request();
+ await status(other,false);
+ await assert.rejects(s.inventoryPanel(replacement),/retired/);
+ assert.deepEqual(sent,[0,1,0].map(panel=>[...inventoryPanelRequest({panel,self:false})]));
 });
 
 test('CX loot keeps disclosed pages only for the current opening and replaces the page on P',async t=>{
@@ -101,6 +199,7 @@ test('ordinary container paging still clears its one grid on request',async t=>{
  t.after(()=>s.disconnect());
  s.world.apply({kind:'container-status',primary:1,targetId});
  s.world.applyObjectUpdates([{action:'inventory',channel:'C',operation:'A',id,x:1,y:2,item:{baseItem:1}}]);
+ assert.equal(Object.hasOwn(s.world.registry.get(id),'inventoryAdmission'),false);
  await s.containerInput({actorId:PC,areaId:AREA,areaGeneration:2,targetId,operation:'next'});
  assert.deepEqual(s.world.inventories.get('C'),{ownerId:targetId,pageCount:1,receipt:1,entries:[]});
  assert.deepEqual(s.world.registry.get(id).inventoryLocation,{channel:'C',ownerId:targetId,x:1,y:2});

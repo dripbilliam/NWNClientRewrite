@@ -32,10 +32,26 @@ var _equipment := []
 var _loot := []
 var _labels := []
 var _revision := -1
+var _associate := false
+var _window_serial := 0
 
-func setup(source) -> void:
+func setup(source, gameplay) -> void:
 	inventory = source
-	ui = source.get_parent()
+	ui = gameplay
+	_associate = source.window_role == "alternate"
+
+func _other():
+	if _associate or not is_instance_valid(ui) or not is_instance_valid(ui.inventory_windows): return null
+	var other = ui.inventory_windows.alternate
+	return other.alloy_inventory if is_instance_valid(other) and not other.closed else null
+
+func _disclosed(id: int) -> bool:
+	var record: Dictionary = ui.inventory_windows.metadata.get("alternate", {})
+	return id != ui.controlled_id and record.get("ownerId") == id and record.get("receivedOpen") == true \
+		and record.get("open") == true and record.get("actorId") == ui.controlled_id \
+		and record.get("areaId") == inventory.area_id and record.get("serial") == inventory.window_serial \
+		and record.get("receiptSerial") == inventory.window_receipt and inventory.window_receipt > 0 \
+		and inventory.window_serial > 0 and ui.inventory_windows.handled.alternate == inventory.window_receipt
 
 func observe_inventory() -> void:
 	_dirty = true
@@ -43,8 +59,9 @@ func observe_inventory() -> void:
 func _current() -> bool:
 	if generation < 0 or not is_instance_valid(inventory) or inventory.closed \
 			or not is_instance_valid(ui) or ui.closed or ui.generation != generation \
-			or inventory.generation != generation or inventory.controlled_id != player \
-			or ui.controlled_id != player or inventory.ui.wanted != opened: return false
+			or inventory.generation != generation or inventory.controlled_id != ui.controlled_id \
+			or inventory.displayed_owner() != player or inventory.ui.wanted != opened: return false
+	if _associate and (inventory.window_serial != _window_serial or not _disclosed(player)): return false
 	var actor: Dictionary = inventory.objects.get(player, {})
 	return actor.get("objectType") == 5 and not actor.get("replicationRemoved", false) \
 		and _player_lifetime == [actor.get("nativeLifetime"), actor.get("clientKnownLifetime")]
@@ -62,15 +79,21 @@ func _begin(epoch: int, id: int, lifetime: Array) -> String:
 	_next_view += 1
 	view = _next_view
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_begin", epoch, id, view,
-			PackedInt32Array(KEYS), words)
+			PackedInt32Array(KEYS), words, ui.controlled_id, inventory.window_serial if _associate else 0,
+			inventory.window_receipt if _associate else 0)
 	if not error.is_empty(): return error
 	generation = epoch
 	player = id
+	_window_serial = inventory.window_serial if _associate else 0
 	_player_lifetime = lifetime
 	_dirty = true
 	return ""
 
 func retire() -> String:
+	var other = _other()
+	if is_instance_valid(other):
+		var release: String = other.retire()
+		if not release.is_empty(): return release
 	if generation < 0: return ""
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_end", generation, player, view)
 	generation = -1
@@ -97,15 +120,31 @@ func _exit_tree() -> void:
 	close()
 
 func sync(epoch: int) -> String:
+	var error := _sync_view(epoch)
+	if not error.is_empty() or generation < 0: return error
+	var other = _other()
+	if is_instance_valid(other): return other._sync_view(epoch)
+	return ""
+
+func _sync_view(epoch: int) -> String:
 	if not _failure.is_empty(): return _failure
+	if _associate and generation < 0 and not inventory.ui.wanted: return ""
 	if not is_instance_valid(ui) or ui.closed or inventory.closed or epoch != ui.generation \
 			or epoch != inventory.generation: return "Stale CX inventory session"
-	var id: int = inventory.controlled_id
+	var id: int = inventory.displayed_owner() if _associate else inventory.controlled_id
 	var actor: Dictionary = inventory.objects.get(id, {})
 	var lifetime := [actor.get("nativeLifetime"), actor.get("clientKnownLifetime")]
-	var eligible: bool = id >= 0 and id != INVALID and id == ui.controlled_id \
+	var eligible: bool = id >= 0 and id != INVALID and inventory.controlled_id == ui.controlled_id \
 		and actor.get("objectType") == 5 and not actor.get("replicationRemoved", false)
 	var error := ""
+	if _associate:
+		if not eligible or not _disclosed(id):
+			if inventory.ui.wanted: inventory.ui.present_received(false)
+			return retire()
+		if generation >= 0 and _window_serial != inventory.window_serial:
+			error = retire()
+			if not error.is_empty(): return error
+		if generation < 0 and not inventory.ui.wanted: return ""
 	if generation >= 0 and (epoch != generation or id != player or not eligible or lifetime != _player_lifetime):
 		error = retire()
 		if not error.is_empty(): return error
@@ -120,14 +159,15 @@ func sync(epoch: int) -> String:
 		if not error.is_empty(): return error
 		_dirty = false
 		_revision = ui.text.revision
-	error = _state(get_viewport().get_mouse_position())
-	if not error.is_empty(): return error
+	if not _associate:
+		error = _state(get_viewport().get_mouse_position())
+		if not error.is_empty(): return error
 	if inventory.ui.wanted != opened:
 		error = ClassDB.class_call_static(BACKEND, &"cx_inv_show", generation, player, view,
 				int(inventory.ui.wanted), int(inventory.ui.alloy_notify))
 		if not error.is_empty(): return error
 		inventory.ui.alloy_notify = false
-	return receive(true)
+	return _receive_view(true)
 
 func _stats(actor: Dictionary) -> String:
 	var combat: Dictionary = actor.get("playerState", {}).get("combat", {})
@@ -153,7 +193,7 @@ func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender
 	var item: Dictionary = source.item
 	if not item.has_all(["baseItem", "identified", "canUse", "properties"]) or not item.properties is Array:
 		return "Incomplete received inventory data for %d" % id
-	var identity := [source.get("nativeLifetime"), source.get("clientKnownLifetime")]
+	var identity := [source.get("nativeLifetime"), source.get("clientKnownLifetime"), source.get("inventoryAdmission")]
 	var key := [identity, item, possessor, cell.get("channel"), cell.get("x"), cell.get("y"), gender, ui.text.revision]
 	var previous: Array = _published.get(id, [])
 	if previous == key: return ""
@@ -170,7 +210,7 @@ func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender
 	error = ClassDB.class_call_static(BACKEND, &"cx_inv_item", generation, player, view, id, possessor,
 			int(cell.get("x", -1)), int(cell.get("y", -1)), int(item.baseItem),
 			int(item.get("stackSize", item.get("field454", 1))), int(item.get("ghost", false)),
-			int(item.canUse), int(item.identified), int(cell.get("channel") == "C"),
+			int(item.canUse), int(item.identified), int(cell.get("channel") in ["C", "c"]),
 			Items.number(base.get("EquipableSlots")) & 0xffffffff, Items.number(base.get("Stacking")) & 0xffff,
 			int(Items.number(base.get("Container")) != 0), properties, ui.text.resolve(item.get("name", {}), player))
 	if error.is_empty(): _published[id] = key
@@ -194,25 +234,26 @@ func _publish(actor: Dictionary) -> String:
 	grid.fill(INVALID)
 	var gender := int(actor.get("appearance", {}).get("gender", 0))
 	var container_id := int(inventory.containers.get("C", INVALID))
-	inventory.container_page = int(inventory.inventories.get("C", {}).get("panel", 0))
-	for channel in ["I", "R", "C", "A", "B"]:
+	inventory.container_page = int(inventory.inventories.get("c" if _associate else "C", {}).get("panel", 0))
+	var channels := ["i", "r", "c"] if _associate else ["I", "R", "C", "A", "B"]
+	for channel in channels:
 		for cell in inventory.inventories.get(channel, {}).get("entries", []):
 			var id := int(cell.id)
 			var source: Dictionary = inventory.objects.get(id, {})
 			var where: Variant = source.get("inventoryLocation")
 			if source.get("replicationRemoved", false) or not source.has("item") or not where is Dictionary \
 					or where.get("channel") != channel or source.get("inventoryLocationStatus") == "last-disclosed": continue
-			if channel in ["R", "I", "B"] and where.get("ownerId") != player: continue
-			if channel == "C" and (container_id == INVALID or where.get("ownerId") != container_id): continue
+			if channel in ["R", "I", "B", "r", "i"] and where.get("ownerId") != player: continue
+			if channel in ["C", "c"] and (container_id == INVALID or where.get("ownerId") != container_id): continue
 			if where.get("ownerId") == null: continue
 			error = _item(id, source, where, int(where.ownerId), gender)
 			if not error.is_empty(): return error
 			items[id] = true
 			match channel:
-				"I":
+				"I", "i":
 					boxes.append(int(where.slot))
 					boxes.append(_packed(id))
-				"C":
+				"C", "c":
 					# CX takes membership in the actually selected 7x5 repository.
 					# Each add supplies one cell, never a second footprint pass.
 					var row := int(where.y) - 5 * int(inventory.container_page)
@@ -220,10 +261,10 @@ func _publish(actor: Dictionary) -> String:
 						var column := int(where.x)
 						if column < 0 or column >= 7: return "Invalid CX loot column"
 						grid[row * 7 + column] = _packed(id)
-				"R", "A", "B":
+				"R", "r", "A", "B":
 					var receipt := [channel, where.get("addSerial")]
 					if _adds.get(id) != receipt:
-						if channel == "R":
+						if channel in ["R", "r"]:
 							error = ClassDB.class_call_static(BACKEND, &"cx_inv_add", generation, player, view, id, int(where.y))
 						else:
 							error = ClassDB.class_call_static(BACKEND, &"cx_inv_barter", generation, player, view, id)
@@ -246,7 +287,7 @@ func _publish(actor: Dictionary) -> String:
 		if items.has(id): continue
 		error = _remove(id)
 		if not error.is_empty(): return error
-	var equipped := [boxes, worn, inventory.inventories.get("I", {}).get("addSerial")]
+	var equipped := [boxes, worn, inventory.inventories.get("i" if _associate else "I", {}).get("addSerial")]
 	if _equipment != equipped:
 		error = ClassDB.class_call_static(BACKEND, &"cx_inv_equipment", generation, player, view, boxes, worn)
 		if not error.is_empty(): return error
@@ -255,7 +296,7 @@ func _publish(actor: Dictionary) -> String:
 
 func _container(id: int, grid: PackedInt32Array) -> String:
 	var source: Dictionary = inventory.objects.get(id, {})
-	var record: Dictionary = inventory.inventories.get("C", {})
+	var record: Dictionary = inventory.inventories.get("c" if _associate else "C", {})
 	var serial := int(record.get("pageSerial", 0))
 	var title: Variant = source.get("item", {}).get("name", source.get("replicated", {}).get("name", {}))
 	var name_text: String = ui.text.resolve(title, player) if id != INVALID else ""
@@ -296,7 +337,8 @@ func _state(point: Vector2, event: InputEventMouse = null) -> String:
 			int(warm), int(familiar), int(can_interact), int(revealed()))
 
 func key_input(key: int, shift: bool, ctrl: bool, alt: bool, text: String) -> bool:
-	if not opened or not _current(): return false
+	var other = _other()
+	if not _current() or (not opened and not (is_instance_valid(other) and other.opened)): return false
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_key", generation, player, view,
 			key, int(shift), int(ctrl), int(alt), text)
 	if not result is int:
@@ -327,6 +369,10 @@ func cycle_backpack_tab(direction: int) -> void:
 
 func pointer_input(event: InputEventMouse) -> String:
 	if not _current(): return ""
+	if _dirty:
+		var published := _publish(inventory.objects[player])
+		if not published.is_empty(): return published
+		_dirty = false
 	var error := _state(event.position, event)
 	if not error.is_empty(): return error
 	if opened and (get_viewport().gui_is_dragging() or (event is InputEventMouseButton and \
@@ -384,7 +430,14 @@ func _target(point: Vector2) -> String:
 			kind, id, object_type, position.x, position.y, position.z, associate_type,
 			int(store_drag.get("itemId", 0)), int(store_drag.get("width", 0)), int(store_drag.get("height", 0)), master, int(container))
 
-func receive(sync_request := false) -> String:
+func receive() -> String:
+	var error := _receive_view(false)
+	if not error.is_empty(): return error
+	var other = _other()
+	if is_instance_valid(other): return other._receive_view(false)
+	return ""
+
+func _receive_view(sync_request: bool) -> String:
 	if generation < 0 or (not sync_request and not _current()): return ""
 	var closing := false
 	while true:
@@ -403,11 +456,12 @@ func receive(sync_request := false) -> String:
 		# A refresh or warm-up can send Status(false) without closing the player window.
 		if not opened and closing and inventory.store.get("open", false):
 			inventory.send_command({"kind":"native-store", "operation":"close", "storeGeneration":int(inventory.store.generation)})
-		var restore := not opened and revealed()
+		var restore := not _associate and not opened and revealed()
 		inventory.ui.present_received(opened)
 		if restore:
 			ui.restore_inventory_parent()
 			ui.project_inventory_visibility()
+	if _associate and not opened: return retire()
 	return ""
 
 func _action(event: Array) -> String:
@@ -418,6 +472,8 @@ func _action(event: Array) -> String:
 	var y: int = event[4]
 	var other: int = event[5]
 	var target: int = event[9]
+	if _associate and (not _disclosed(player) or inventory.window_serial != _window_serial or kind not in ["Status", "SelectPanel"]):
+		return "Invalid CX associate inventory callback " + kind
 	if not event[7].is_empty(): ui.gui_sound_requested.emit(event[7])
 	match kind:
 		"Status":
@@ -480,7 +536,8 @@ func _action(event: Array) -> String:
 		"use":
 			inventory.send_command({"kind":"item-use", "itemId":id, "targetId":target})
 		"barter":
-			ui.desktop.command({"kind":"native-barter", "operation":"start", "targetId":target, "itemId":id})
+			ui.desktop.command({"kind":"native-barter", "operation":"start", "targetId":target, "itemId":id,
+					"sourceCell":inventory._action_cell(id)})
 		"gold":
 			var payment := {"kind":"inventory-gold", "actorId":player, "amount":x, "targetId":id}
 			if id == INVALID: payment.position = event.slice(11, 14)

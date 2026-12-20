@@ -49,6 +49,7 @@ internal sealed partial class LiveArea
 {
     internal readonly HashSet<PlayerItemIcons> IconOwners = new();
     internal InventoryConnection? Inventory { get; private set; }
+    internal InventoryConnection? AssociateInventory { get; private set; }
 
     internal bool InventoryOwner(uint id) => HasPlayerPanel(id) || Ready && ControlledId == id;
 
@@ -57,12 +58,37 @@ internal sealed partial class LiveArea
         if (!InventoryOwner(owner) || Inventory != null || view <= 0 ||
             InventoryService.StandaloneInput is not { PlayerId: InventoryModel.Invalid } input)
             throw new InvalidOperationException("Invalid CX inventory admission.");
+        input.PlayerId = owner;
         Inventory = new InventoryConnection(this, owner, view, input);
         return Inventory;
     }
 
+    internal InventoryConnection BeginAssociateInventory(uint player, uint owner, long view, int serial, int receipt)
+    {
+        if (!InventoryOwner(player) || Inventory?.Input.PlayerId != player || owner == player ||
+            owner == InventoryModel.Invalid || view <= 0 || serial <= 0 || receipt <= 0 || AssociateInventory != null)
+            throw new InvalidOperationException("Invalid CX associate inventory admission.");
+        var input = InventoryService.BeginAssociate(owner,
+            open => AssociateInventory!.Emit("Status", x: open ? 1 : 0),
+            page => AssociateInventory!.Emit("SelectPanel", x: page));
+        try { return AssociateInventory = new InventoryConnection(this, owner, view, input, serial, receipt); }
+        catch { InventoryService.ReleaseAssociate(); throw; }
+    }
+
+    internal void EndAssociateInventory()
+    {
+        if (AssociateInventory == null) return;
+        try { InventoryService.ReleaseAssociate(); }
+        finally
+        {
+            AssociateInventory.Icons.Dispose();
+            AssociateInventory = null;
+        }
+    }
+
     internal void EndInventory()
     {
+        EndAssociateInventory();
         if (Inventory == null) return;
         try { InventoryService.ResetStandalone(); }
         finally
@@ -78,17 +104,32 @@ internal sealed class InventoryConnection
     internal readonly InventoryInput Input;
     internal readonly PlayerItemIcons Icons;
     internal readonly long View;
+    internal readonly uint Owner;
+    internal readonly int Serial, Receipt;
+    internal bool Associate => Owner != Input.PlayerId;
+    internal InventoryWindow Window => Associate
+        ? InventoryService.AssociateWindow ?? throw new InvalidOperationException("Retired associate inventory.")
+        : InventoryService.StandaloneWindow;
     internal readonly Dictionary<uint, string> Words = new();
     internal readonly Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags)> Events = new();
     internal int Slot = -1, GuiTag;
     internal WorldHit Target;
 
-    internal InventoryConnection(LiveArea area, uint owner, long view, InventoryInput input)
+    internal InventoryConnection(LiveArea area, uint owner, long view, InventoryInput input, int serial = 0, int receipt = 0)
     {
+        Owner = owner;
+        Serial = serial;
+        Receipt = receipt;
         View = view;
         Icons = new PlayerItemIcons(area);
         Input = input;
-        Input.PlayerId = owner;
+    }
+
+    internal void RemoveItem(uint item)
+    {
+        Window.WithdrawStandaloneItem(item);
+        Input.Items.Remove(item);
+        Icons.Remove(item);
     }
 
     internal void Emit(string kind, uint oid = 0, int x = 0, int y = 0, WorldHit world = default)
@@ -121,9 +162,19 @@ public static unsafe partial class LiveClient
     private static InventoryConnection ActiveInventory(int generation, uint owner, long view)
     {
         RequireOwner();
-        if (_area is not { } area || generation != area.Generation || !area.InventoryOwner(owner) ||
-            area.Inventory is not { } inv || inv.Input.PlayerId != owner || inv.View != view)
+        if (_area is not { } area || generation != area.Generation || area.Inventory is not { } primary ||
+            !area.InventoryOwner(primary.Owner))
+            throw new InvalidOperationException("Retired inventory area or player.");
+        var inv = primary.Owner == owner ? primary : area.AssociateInventory;
+        if (inv == null || inv.Owner != owner || inv.View != view || inv.Input.PlayerId != primary.Owner)
             throw new InvalidOperationException("Retired inventory owner or view.");
+        return inv;
+    }
+
+    private static InventoryConnection ActivePlayerInventory(int generation, uint owner, long view)
+    {
+        var inv = ActiveInventory(generation, owner, view);
+        if (inv.Associate) throw new InvalidOperationException("Not a player inventory.");
         return inv;
     }
 
@@ -187,14 +238,20 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxInvBegin(int generation, uint owner, long view, int* keys, int keysCount, byte** words, int wordsCount)
+    public static int CxInvBegin(int generation, uint owner, long view, int* keys, int keysCount, byte** words, int wordsCount,
+        uint controlled, int serial, int receipt)
     {
         try
         {
             RequireOwner();
             if (_area is not { } area || generation != area.Generation || _ui == 0)
                 throw new InvalidOperationException("Inventory outside the live session.");
-            if (keys == null || words == null || wordsCount != 13) throw new InvalidDataException("Incomplete CX inventory controls.");
+            if (owner != controlled)
+            {
+                area.BeginAssociateInventory(controlled, owner, view, serial, receipt);
+                return 0;
+            }
+            if (serial != 0 || receipt != 0 || keys == null || words == null || wordsCount != 13) throw new InvalidDataException("Incomplete CX inventory controls.");
             var inv = area.BeginInventory(owner, view);
             try
             {
@@ -214,10 +271,13 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_area is not { } area || generation != area.Generation || area.Inventory is not { } inv ||
-                inv.Input.PlayerId != owner || inv.View != view)
-                throw new InvalidOperationException("Stale inventory retirement.");
-            area.EndInventory();
+            if (_area is not { } area || generation != area.Generation)
+                throw new InvalidOperationException("Stale inventory area.");
+            if (area.AssociateInventory is { } other && other.Owner == owner && other.View == view)
+                area.EndAssociateInventory();
+            else if (area.Inventory is { } inv && inv.Owner == owner && inv.View == view)
+                area.EndInventory();
+            else throw new InvalidOperationException("Stale inventory retirement.");
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -228,7 +288,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            ActiveInventory(generation, owner, view);
+            ActivePlayerInventory(generation, owner, view);
             bool handled = InventoryService.StandalonePointer(button, InputBit(down), x, y, wheel);
             *value = (handled ? 1 : 0) | (InventoryService.StandaloneKeyboard ? 2 : 0);
             return 0;
@@ -241,7 +301,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            ActiveInventory(generation, owner, view);
+            ActivePlayerInventory(generation, owner, view);
             *value = InventoryService.ToggleStandalone(InputBit(down)) ? 1 : 0;
             return 0;
         }
@@ -253,8 +313,9 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            ActiveInventory(generation, owner, view);
-            InventoryService.SetStandaloneVisible(InputBit(show), InputBit(notify));
+            if (ActiveInventory(generation, owner, view).Associate)
+                InventoryService.SetAssociateVisible(InputBit(show), InputBit(notify));
+            else InventoryService.SetStandaloneVisible(InputBit(show), InputBit(notify));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -317,8 +378,7 @@ public static unsafe partial class LiveClient
         try
         {
             var inv = ActiveInventory(generation, owner, view);
-            inv.Input.Items.Remove(item);
-            inv.Icons.Remove(item);
+            inv.RemoveItem(item);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -354,7 +414,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            ActiveInventory(generation, owner, view).Input.BarterAdd(item);
+            ActivePlayerInventory(generation, owner, view).Input.BarterAdd(item);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -389,10 +449,10 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            ActiveInventory(generation, owner, view);
-            bool search = InventoryService.StandaloneWindow.SearchFocused;
+            ActivePlayerInventory(generation, owner, view);
+            bool search = InventoryService.StandaloneSearchFocused;
             bool handled = InventoryService.StandaloneKey(checked((uint)key), InputBit(shift), InputBit(ctrl), InputBit(alt));
-            if (search && InventoryService.StandaloneWindow.SearchFocused && ctrl == 0 && alt == 0)
+            if (search && InventoryService.StandaloneSearchFocused && ctrl == 0 && alt == 0)
                 handled |= InventoryService.StandaloneText(Text(text));
             *value = (handled ? 1 : 0) | (InventoryService.StandaloneKeyboard ? 2 : 0);
             return 0;
@@ -406,8 +466,8 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            ActiveInventory(generation, owner, view);
-            *value = InventoryService.StandaloneHit(x, y) ? 1 : 0;
+            var inv = ActiveInventory(generation, owner, view);
+            *value = (inv.Associate ? InventoryService.AssociateHit(x, y) : InventoryService.StandaloneHit(x, y)) ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -418,8 +478,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            ActiveInventory(generation, owner, view);
-            var window = InventoryService.StandaloneWindow;
+            var window = ActiveInventory(generation, owner, view).Window;
             *value = (window.Open ? 1 : 0) | (InventoryService.StandaloneKeyboard ? 2 : 0) | (window.Dragging ? 4 : 0);
             return 0;
         }
@@ -433,7 +492,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var input = ActiveInventory(generation, owner, view).Input;
+            var input = ActivePlayerInventory(generation, owner, view).Input;
             input.Modal = InputBit(modal);
             input.Shift = InputBit(shift);
             input.Ctrl = InputBit(ctrl);
@@ -459,7 +518,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var inv = ActiveInventory(generation, owner, view);
+            var inv = ActivePlayerInventory(generation, owner, view);
             if (kind is < 0 or > 2 || slot is < -1 or >= CX.Services.Quickbar.QuickbarNative.Buttons ||
                 !float.IsFinite((float)x) || !float.IsFinite((float)y) || !float.IsFinite((float)z))
                 throw new InvalidDataException("Invalid inventory target.");

@@ -105,6 +105,11 @@ const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 const alloyRenderer=process.argv.includes('--alloy-renderer');
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
+const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
+if(associateTrial&&(chatTrial||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
+   !process.argv.includes('--server=127.0.0.1:5135')||!process.argv.includes('--native-shadow-lights=4')||
+   !process.argv.includes('--detailed-profiling=off')))
+ throw Error('CX associate inventory requires the isolated untimed GodotQuick3 trial');
 const selfTellCheck=chatTrial&&process.env.NWNANALOG_ALLOY_SELF_TELL_CHECK==='1';
 if(chatTrial&&(!process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'))
  throw Error('CX chat checks require the isolated renderer trial');
@@ -150,6 +155,8 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
+const associateHome=path.join(root,'runtime-logs','associate-inventory-trials',run);
+if(associateTrial&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated associate trial name');
 const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
 const output=path.join(reportsDirectory,run+'.json'),nativeReport=path.join(reportsDirectory,run+'.native.json');
 if(creationCheck&&process.env.NWN_CREATION_APPLY_DIAGNOSTIC==='1'&&(!debuggerCheck||engineRuntime!=='editor'))throw Error('Owned apply diagnostic requires the verified existing editor runtime under its debugger');
@@ -414,6 +421,30 @@ async function finish(reason){
    }
   }
   if(alloyLiveTrial){
+   if(process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1'){
+    // This is a different original module. Never accept it as a DensePerf visit.
+    const trial=report.alloyAssociateCheck=value.alloy_live_check??null;
+    const wire=report.associateWire,owner=trial?.owner,last=trial?.final;
+    const command=wire.findIndex(row=>row.kind==='command'&&row.command===-19&&row.owner===owner);
+    const receipt=wire.findIndex(row=>row.kind==='receipt'&&row.open&&row.owner===owner&&row.actorId===trial?.actor&&
+     row.receiptSerial===trial?.receipt&&row.serial===trial?.serial);
+    // CX asks away and back on initial admission. PageDown must issue a new selection after page zero.
+    const firstPage=wire.findIndex((row,i)=>i>receipt&&row.kind==='page'&&row.page===0&&!row.self);
+    const page=wire.findIndex((row,i)=>i>firstPage&&row.kind==='page'&&row.page===1&&!row.self);
+    const close=wire.findIndex(row=>row.kind==='window'&&!row.open&&row.owner===owner);
+    report.associateWireVerified=command>=0&&receipt>command&&firstPage>receipt&&page>firstPage&&close>page;
+    const complete=report.associateWireVerified&&report.endpoint==='127.0.0.1:5135'&&report.publicConnections===0&&
+     trial?.kind==='associate-inventory'&&trial.functional_only===true&&trial.step==='disconnected'&&trial.success===true&&
+     trial.endpoint===report.endpoint&&Number.isSafeInteger(trial.actor)&&trial.actor!==owner&&trial.generation>=0&&
+     trial.receipt>0&&trial.serial>0&&trial.view>0&&trial.view!==trial.playerView&&trial.readOnly===true&&
+     trial.sword>0&&trial.sling>0&&trial.bullets>0&&trial.secondPage===1&&trial.fixtureRequests===2&&report.fixtureRequests===2&&
+     trial.legacyIdle===true&&trial.closed===true&&trial.removed===true&&
+     last?.generation===-1&&last.faults===0&&last.inventory===null&&last.textures===0&&last.actors===0&&last.tiles===0;
+    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
+       value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
+     report.success=false;report.failure??='Isolated associate inventory, wire or release check incomplete';
+    }
+   }else{
    report.alloyLiveCheck=value.alloy_live_check??null;
    const check=report.alloyLiveCheck,visits=check?.visits,last=check?.final;
    // Only an explicitly functional trial may omit measurements. Never infer the
@@ -595,6 +626,7 @@ async function finish(reason){
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
       value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
     report.success=false;report.failure??='Alloy live check or clean shutdown was incomplete';
+   }
    }
   }
   if(denseRendererTrial){
@@ -810,6 +842,20 @@ async function finish(reason){
  let barterPeerKey=startup.barterPeerCdKey??'';delete startup.barterPeerCdKey;
  if(barterPeerKey&&(!actionCheck||!actionBarterCheck&&!actionLobbyPagesCheck))throw Error('Participant credentials require an owned two-participant test');
  if(recordLoading){const parent=localCheck?os.tmpdir():path.join(startup.settingsDirectory,'native-loading-recordings');await fs.mkdir(parent,{recursive:true});recordingDirectory=await fs.mkdtemp(path.join(parent,localCheck?'nwn-native-loading-recording-':'capture-'));const {NativeLoadingRecording}=await import('./native-loading-recording.mjs');loadingRecording=new NativeLoadingRecording(recordingDirectory);report.recordingDirectory=recordingDirectory;console.log('NATIVE LOADING RECORDING: '+recordingDirectory);}
+ let associateReader;
+ if(associateTrial){
+  const hash='b586c212c5f7c77a2d17accd3754cb3991efceb2cf523fae7a3b9af26007e490';
+  for(const name of ['modules/GodotQuick3.mod','client/nwm/GodotQuick3.nwm']){
+   const file=path.join(associateHome,name);
+   if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==hash)
+    throw Error('Expected the isolated authored GodotQuick3 module in both catalogs');
+  }
+  startup.userDirectory=path.join(associateHome,'client');
+  startup.settingsDirectory=startup.userDirectory;
+  startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};
+  associateReader=(await import('../../src/native_message.js')).NativeMessageReader;
+  report.associateWire=[];
+ }
  if(directHandoffCheck){directHandoffFixture=await(await import('./native-direct-handoff-fixture.mjs')).read(directHandoffMode.directory);startup.userDirectory=directHandoffFixture.clientDirectory;startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};}
  if(creationDirectory){report.creationVaultFixture=await require('./native-creation-vault-fixture.cjs').read(creationDirectory);startup.userDirectory=path.join(report.creationVaultFixture.directory,'client');startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};await fs.mkdir(startup.userDirectory,{recursive:true});}
  if(creationReconnectFrom){const file=await fs.realpath(creationReconnectFrom),reports=await fs.realpath(path.join(project,'reports'));if(!file.startsWith(reports+path.sep)||!/^native-creation-[a-z0-9-]+\.json$/.test(path.basename(file))||(await fs.stat(file)).size>16*1024*1024)throw Error('Creation reconnect reference escapes its explicit accepted report');const bytes=await fs.readFile(file),previous=JSON.parse(bytes);if(!previous.success||!previous.creationProof?.success||!previous.creationTailExportProof?.success||!previous.creationPostAdmissionExportComplete||previous.endpoint!=='127.0.0.1:5129'||previous.creationVaultFixture?.descriptorSha256!==report.creationVaultFixture.descriptorSha256)throw Error('Creation reconnect reference is not accepted from this exact original vault');report.creationReconnectReference={file,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};}
@@ -1046,6 +1092,23 @@ async function finish(reason){
    report.lobbyPageWire={sent:[],received:[]};const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===49&&[1,2].includes(bytes[2]))report.lobbyPageWire.sent.push([...bytes]);return originalSend(bytes,...options);};
   }
+  if(associateTrial){
+   const originalSend=current.peer.sendGameMessage.bind(current.peer);
+   current.peer.sendGameMessage=async(bytes,...options)=>{
+    const major=bytes[1],minor=bytes[2];
+    if(bytes[0]===112&&(major===6&&minor===27||major===13&&(minor===1||minor===2))){
+     const reader=new associateReader(1);
+     reader.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1);
+     const entry=major===6?{kind:'command',owner:reader.readObjectIdClient(),command:reader.readInt()}
+      :minor===1?{kind:'window',open:reader.readBool()!==0,owner:reader.readObjectIdClient()}
+      :{kind:'page',page:reader.readByte(),self:reader.readBool()!==0};
+     if(report.associateWire.length>=64||reader.messageReadOverflow()||reader.messageReadUnderflow())
+      throw Error('Invalid associate inventory wire evidence');
+     report.associateWire.push(entry);
+    }
+    return originalSend(bytes,...options);
+   };
+  }
   if(actionQuickbarCheck){
    const originalSend=current.peer.sendGameMessage.bind(current.peer);report.quickbarWireSent=[];
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&(bytes[1]===12&&[1,7].includes(bytes[2])||bytes[1]===30&&bytes[2]===2||bytes[1]===6&&bytes[2]===27||bytes[1]===13&&[1,2].includes(bytes[2]))&&report.quickbarWireSent.length<64)report.quickbarWireSent.push({at:Date.now(),major:bytes[1],minor:bytes[2],bytes:[...bytes.subarray(0,512)],complete:bytes.length<=512});return originalSend(bytes,...options);};
@@ -1089,6 +1152,10 @@ async function finish(reason){
       combinedRequest:current.combinedInventoryRequest,complete:message.complete,
       counts:['I','R','C'].map(channel=>views.get(channel)?.entries?.length??0),total,rows});
     }
+   }
+   if(associateTrial&&message.kind==='inventory-window-status'&&report.associateWire.length<64){
+    const {receiptSerial,serial,actorId}=current.world.inventoryWindows.snapshot().alternate;
+    report.associateWire.push({kind:'receipt',owner:message.ownerId,open:message.open,receiptSerial,serial,actorId});
    }
    if(actionQuickbarCheck&&message.kind==='inventory-window-status'){report.quickbarAssociateWindows??=[];if(report.quickbarAssociateWindows.length<32)report.quickbarAssociateWindows.push({at:Date.now(),...structuredClone(message),windows:current.world.inventoryWindows.snapshot()});report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-window-message',at:Date.now(),owner:message.ownerId,open:message.open});}
    if(actionQuickbarCheck&&message.kind==='object-updates'&&message.records?.some(row=>row.action==='inventory'&&['r','i'].includes(row.channel))){quickbarInventoryRevision++;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-inventory-message',at:Date.now(),revision:quickbarInventoryRevision});}
@@ -1797,6 +1864,15 @@ async function finish(reason){
   }
   else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId});
   else if(message.kind==='chat'){
+   if(associateTrial){
+    const count=report.fixtureRequests??0;
+    if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
+       message.recipient!==undefined||message.craftingRequestId!==undefined||count>=2||
+       message.text!==(count===0?'-native-party-add':'-native-party-remove')){
+     void finish('Invalid isolated associate fixture request');return;
+    }
+    report.fixtureRequests=count+1;
+   }
    if(chatTrial){
     const {playerId,playerAccount,actorId}=message,world=session.world;
     if(!selfTellCheck||report.selfTell||report.endpoint!=='127.0.0.1:5135'||message.channel!==4||message.text!=='cxcheck'||

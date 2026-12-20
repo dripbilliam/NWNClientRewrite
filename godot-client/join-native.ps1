@@ -49,6 +49,12 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  if($AlloyLiveCheck){$denseAllowed+=@('AlloyLiveCheck','AlloyRenderer')}
  else{$denseAllowed+=@('DenseRendererCheck','CustomRenderer')}
  $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
+ $associateTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_ASSOCIATE_CHECK -ceq '1'
+ if($associateTrial -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
+    $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$' -or
+    $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off')){
+  throw 'The associate inventory check requires the dedicated isolated GodotQuick3 launcher.'
+ }
  if(-not $LocalOnly -or ($Server -cne '127.0.0.1:5123' -and -not $isolatedTrial) -or @($PSBoundParameters.Keys | Where-Object {$_ -notin $denseAllowed}).Count -or $env:NWN_RECORD_LOADING -eq '1' -or $env:NWN_GODOT_RUNTIME -or $env:NWN_PORTABLE_DATA){
   if($AlloyLiveCheck){throw 'AlloyLiveCheck requires ordinary -AlloyRenderer -LocalOnly -Server 127.0.0.1:5123 or the isolated 127.0.0.1:5135 with optional -ShadowLights, -Run and -DetailedProfiling.'}
   throw 'DenseRendererCheck requires ordinary -LocalOnly -Server 127.0.0.1:5123 with optional -CustomRenderer, -ShadowLights, -Run and -DetailedProfiling.'
@@ -61,12 +67,15 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  if($isolatedTrial){
   $densePort=5135
   $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
+  if($associateTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/associate-inventory-trials/$Run"}
   $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($trialHome)+')"(?=\s|$)'
  }
  $denseEndpoints=@(Get-NetUDPEndpoint -LocalPort $densePort -ErrorAction SilentlyContinue | Where-Object {$_.LocalAddress -in @('127.0.0.1','0.0.0.0')})
  $denseOwners=@(Get-CimInstance Win32_Process -Filter "Name = 'nwserver.exe'" | Where-Object {
   $_.ProcessId -in $denseEndpoints.OwningProcess -and $_.ExecutablePath -eq $denseServer -and $_.CommandLine -and
-  $_.CommandLine -match $profilePattern -and $_.CommandLine -match '(?:^|\s)-module\s+"?DensePerf"?(?:\s|$)' -and
+  $_.CommandLine -match $profilePattern -and
+  (($associateTrial -and $_.CommandLine -match '(?:^|\s)-module\s+"?GodotQuick3"?(?:\s|$)') -or
+   (-not $associateTrial -and $_.CommandLine -match '(?:^|\s)-module\s+"?DensePerf"?(?:\s|$)')) -and
   $_.CommandLine -match '(?:^|\s)-publicserver\s+0(?:\s|$)'
  })
  if($denseEndpoints.Count -ne 1 -or $denseOwners.Count -ne 1 -or
@@ -81,7 +90,14 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
    throw 'The isolated DensePerf renderer trial process does not match its launch receipt.'
   }
  }
- if((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash -or
+ if($associateTrial){
+  $moduleHash='B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'
+  if((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/GodotQuick3.mod')).Hash -ne $moduleHash -or
+     (Get-FileHash -LiteralPath (Join-Path $activeHome 'client/nwm/GodotQuick3.nwm')).Hash -ne $moduleHash -or
+     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: GodotQuick3(?:\s|$)' -Quiet)){
+   throw 'The isolated server did not load the expected associate module.'
+  }
+ }elseif((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash -or
     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: DensePerf(?:\s|$)' -Quiet)){
   throw 'The local server did not load the expected DensePerf module.'
  }

@@ -293,7 +293,12 @@ func drop(data: Dictionary,cell: Vector2i) -> void:
 func item_command(operation: String,id: int,x: int=255,y: int=255) -> void:
 	var object: Dictionary=objects.get(id,{})
 	if object.is_empty() or pending.has("item:"+str(id)): return
-	pending["item:"+str(id)]={"signature":Cache.digest(var_to_bytes([object.get("item"),object.get("inventoryLocation")]))}; signature=""; emit_command(operation,{"itemId":id,"x":x,"y":y}); refresh()
+	var command := {"itemId":id,"x":x,"y":y}
+	if operation=="add" and owner_ui.alloy_party: command.sourceCell=owner_ui.inventory._action_cell(id)
+	pending["item:"+str(id)]={"signature":Cache.digest(var_to_bytes([object.get("item"),object.get("inventoryLocation")]))}
+	signature=""
+	emit_command(operation,command)
+	refresh()
 func remove_to(data: Dictionary,x: int,y: int) -> void:
 	if not can_remove(data): stats.stale_input+=1; return
 	item_command("remove",int(data.itemId),x,y)

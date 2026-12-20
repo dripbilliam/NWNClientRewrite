@@ -25,8 +25,6 @@ const EQUIPMENT=[
 var ui
 var alloy_inventory
 var alloy_session := false
-var _window_catalog
-var _window_cache_path := ""
 var icons
 var retained_item_icons:=not (OS.get_cmdline_user_args().has("--item-icon-backend=bitmap") or OS.get_environment("NWN_ITEM_ICON_BACKEND")=="bitmap")
 var scene_layout_ready_seen:=false
@@ -121,18 +119,15 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	window_role=role; text_owner=text
 	ui=Inventory.new()
 	ui.deferred_window=alloy_session
-	ui.alloy_player=alloy_session and role=="primary"
+	ui.alloy_player=alloy_session
 	parent.add_child(ui)
 	ui.item_commands_enabled=role=="primary"
 	ui.layout_storage=layout_storage
 	if not alloy_session: ui.setup(layout_storage,"inventory" if role=="primary" else "associate-inventory")
-	elif ui.alloy_player:
+	else:
 		alloy_inventory=preload("res://tools/alloy/cx_inventory.gd").new()
 		add_child(alloy_inventory)
-		alloy_inventory.setup(self)
-	else:
-		_window_catalog=catalog
-		_window_cache_path=cache_path
+		alloy_inventory.setup(self, get_parent() if role=="primary" else get_parent().owner_ui)
 	ui.request.connect(input_request)
 	ui.native_icon_gate=true
 	if not alloy_session: ui.set_backpack_search_enabled(backpack_search_enabled)
@@ -157,7 +152,7 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	if retained_item_icons:
 		icons.prepared.connect(scene_icon_ready)
 		if not alloy_session: ui.configure_scene_icons(icons)
-		elif ui.alloy_player:
+		elif role=="primary":
 			# The independent merchant creates its own icon host when it opens.
 			ui.scene_icon_source=icons
 	else:
@@ -165,12 +160,9 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		icons.completed.connect(icon_ready)
 	if alloy_session:
 		set_process(false)
-		if ui.alloy_player:
-			ui.presentation_status.connect(_alloy_visibility)
-			return
+		ui.presentation_status.connect(_alloy_visibility)
+		return
 	ui.presentation_status.connect(func(phase):
-		if alloy_session and window_role=="alternate":
-			set_process(phase in [&"server-open",&"open"] or ui.wanted and phase not in [&"server-close",&"close"])
 		if phase == &"server-close":
 			_stop_take_all()
 			combined_pages = null
@@ -182,6 +174,7 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 
 func _alloy_visibility(phase: StringName) -> void:
 	alloy_inventory.observe_inventory()
+	if window_role=="alternate": return
 	if phase in [&"open",&"server-open"]:
 		view_serial+=1
 		ui.view_id=view_serial
@@ -195,15 +188,6 @@ func _alloy_visibility(phase: StringName) -> void:
 		stack_dialog.cancel()
 		if not gold.from_barter: gold.cancel()
 		_update_merchant()
-
-func start_associate_window() -> void:
-	# Only a disclosed foreign 13/1 owner has an independent window.
-	if not alloy_session or window_role!="alternate" or not ui.deferred_window: return
-	ui.setup(ui.layout_storage,"associate-inventory")
-	equipment_skin.start_layout(_window_catalog,_window_cache_path)
-	frame_skin.start_layout(_window_catalog,_window_cache_path)
-	if retained_item_icons: ui.configure_scene_icons(icons)
-	_window_catalog=null
 
 func record_presentation(phase: StringName) -> void:
 	if alloy_session and ui.deferred_window: return
@@ -589,6 +573,7 @@ func set_displayed_owner(id: int,serial: int,receipt: int) -> void:
 	if display_owner_id==id:return
 	if alloy_session and ui.deferred_window:
 		display_owner_id=id
+		alloy_inventory.observe_inventory()
 		return
 	_stop_take_all()
 	take_all_status = ""
@@ -685,11 +670,14 @@ func update_inventory(raw: Dictionary) -> void:
 	for row in raw.get("inventories",[]):
 		var channel:=str(row[0])
 		if window_role=="primary" and channel in ["I","R","C","M","A","B"]:inventories[channel]=row[1]
-		elif window_role=="alternate" and channel in ["i","r","c"]:inventories[channel.to_upper()]=row[1]
+		elif window_role=="alternate" and channel in ["i","r","c"]:inventories[channel if alloy_session else channel.to_upper()]=row[1]
 	for row in raw.get("containers",[]):
 		if str(row[0])==("C" if window_role=="primary" else "c"):containers["C"]=int(row[1])
 	if window_role=="alternate":store={}
 	if is_instance_valid(alloy_inventory):
+		if window_role=="alternate":
+			alloy_inventory.observe_inventory()
+			return
 		var changed_container: bool=int(containers.get("C",INVALID))!=old_container or inventories.get("C",{}).get("receipt")!=old_inventories.get("C",{}).get("receipt")
 		if changed_container: container_serial+=1
 		if int(containers.get("C",INVALID))!=old_container: container_page=0
@@ -1310,10 +1298,13 @@ func _action_cell(id: int) -> Dictionary:
 		cell.y = raw.get("y", -1)
 	var item: Dictionary = object.get("item", {})
 	cell.stack = int(item.get("stackSize", item.get("field454", 1)))
+	if alloy_session and object.has("inventoryAdmission"): cell.inventoryAdmission = object.inventoryAdmission
 	if raw.channel == "C": cell.receipt = inventories.get("C", {}).get("receipt", -1)
 	return cell
 
 func send_command(value: Dictionary) -> void:
+	if alloy_session and value.get("kind") == "native-store" and value.get("operation") == "sell":
+		value.sourceCell = _action_cell(int(value.itemId))
 	if window_role == "primary" and value.get("kind") in ["item-action", "item-use"]:
 		var source := _action_cell(int(value.get("itemId", -1)))
 		if not source.is_empty(): value.sourceCell = source
@@ -1634,6 +1625,5 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	if is_instance_valid(alloy_inventory): alloy_inventory.close()
-	_window_catalog=null
 	closed=true; item_tooltips.close(); item_context.close(); stack_dialog.close(); store_skin.close(); gold.close(); icons.close(); frame_skin.close(); equipment_skin.close(); ui.reset(); objects.clear(); inventories.clear(); containers.clear(); views.clear(); pending.clear(); icon_bindings.clear(); comparison_examines.clear()
 func _exit_tree() -> void: close()

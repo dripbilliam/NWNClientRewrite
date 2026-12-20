@@ -264,6 +264,10 @@ The user separately approved the actual stock GUI hit input for standalone chat 
 
 The user subsequently authorized the complete inventory handoff for #39. Use the separate branch for standalone InventoryService lifecycle, player panel visibility, existing UiHost windows and frame callback. Supply actual player, equipment, repository, container, property, page, catalog, language and label inputs. Connect the existing CX keyboard, pointer, focus, modal, drag, target and action handlers to the client's real inputs and server-authorized inventory, container, store, barter, quickbar and gold requests. Retain the original game path, CX decisions and independently selected Godot comparison.
 
+The user separately approved using a second instance of CX's inventory window on the standalone branch for an actual server-disclosed henchman, with independent items, pages and resource lifetimes and existing read-only permissions. Keep the controlled player separate. Permit only the existing owner- and receipt-checked window and page requests. Verify using a separate local GodotQuick3 test server.
+
+The user also approved cancellation of only the standalone pending item press or drag matching a withdrawn inventory item. Keep ordinary input, unrelated controls and original-game behavior intact.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

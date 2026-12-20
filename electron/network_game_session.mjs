@@ -497,10 +497,10 @@ export class NetworkGameSession extends EventEmitter {
   const token=alternate?this.world.inventoryWindows.requireAlternate(this.world,actor,ownerId,windowSerial,inventoryReceipt):null;
   if(!alternate&&(inventoryRole!=='primary'||ownerId!==actor.id))throw Error('Native inventory panel owner is unavailable');
   if(allBackpackPages&&alternate)throw new Error('Combined backpack requires the primary inventory');
-  if(retainBackpackRows&&alternate)throw new Error('Retained backpack pages require the primary inventory');
   // InventoryService.AskBag owns resends and the away/back sequence.
   // Forward each selection once, even if the next selection is queued.
   const cxSelect=this.world.cxInventory&&retainBackpackRows&&!allBackpackPages&&!repositoryReopen&&backpackSearchRestorePage===undefined;
+  if(retainBackpackRows&&alternate&&!cxSelect)throw new Error('Retained backpack pages require the primary inventory');
   // The search feature keeps off-screen rows in the same repository.
   // A returning tab must renew its own rows without discarding its peers.
   if(!cxSelect&&retainBackpackRows&&scanSignal?.aborted)return {sent:false,superseded:true};
@@ -1032,9 +1032,10 @@ export class NetworkGameSession extends EventEmitter {
   await this.peer.sendGameMessage(emoteAnimationRequest({actorId,animation,position,duration}));
   if(voice!==65535)await this.peer.sendGameMessage(quickChatRequest({quickChat:voice}));return{sent:true};
  }
- async storeInput({areaId,areaGeneration,actorId,storeGeneration,operation,itemId,panel,page,x,y}){
+ async storeInput({areaId,areaGeneration,actorId,storeGeneration,operation,itemId,panel,page,x,y,sourceCell}){
   const world=this.world,actor=this.controlledActor(areaId,areaGeneration),store=world.store,item=world.registry.get(itemId),location=item?.inventoryLocation;
   if(actor.id!==actorId||!store?.open||store.generation!==storeGeneration)throw new Error('Native store request is stale');
+  if(world.cxInventory&&operation==='sell'&&sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,actor.id);
   if(['buy','sell','identify'].includes(operation)){
    const owned=location?.ownerId===actor.id&&['R','I'].includes(location.channel),stock=location?.channel==='M'&&this.world.inventories.get('M')?.entries.some(v=>v.id===itemId);
    if(item?.objectType!==6||item.replicationRemoved||!(operation==='buy'?stock:owned))throw new Error('Native store item is unavailable');
@@ -1087,9 +1088,11 @@ export class NetworkGameSession extends EventEmitter {
   }
   return{sent:true};
  }
- async barterInput({areaId,areaGeneration,actorId,serial,operation,targetId=OBJECT_INVALID,itemId=OBJECT_INVALID,value=false,x=255,y=255,offerLockRevision}){
+ async barterInput({areaId,areaGeneration,actorId,serial,operation,targetId=OBJECT_INVALID,itemId=OBJECT_INVALID,value=false,x=255,y=255,offerLockRevision,sourceCell}){
   const actor=this.controlledActor(areaId,areaGeneration),state=this.world.barter;
   if(actor.id!==actorId)throw Error('Native barter belongs to an old controlled creature');
+  if(this.world.cxInventory&&sourceCell!==undefined&&(operation==='add'||operation==='start'))
+   this.requireInventoryCell(itemId,sourceCell,actor.id);
   if(operation==='start'){
    const target=this.world.registry.get(targetId),item=this.world.registry.get(itemId);
    if(target?.objectType!==5||target.areaId!==areaId||target.replicationRemoved)throw Error('Native barter target is unavailable');
@@ -1149,12 +1152,14 @@ export class NetworkGameSession extends EventEmitter {
  // predate a sort, stack update or a new opening of the same chest.
  requireInventoryCell(id,expected,actorId,allowCarriedDrag=false){
   const item=this.world.registry.get(id),where=item?.inventoryLocation;
-  const {channel,ownerId,x,y,slot,stack,receipt}=expected??{};
+  const {channel,ownerId,x,y,slot,stack,receipt,inventoryAdmission}=expected??{};
   const container=channel==='C',equipment=channel==='I';
+  const checkAdmission=this.world.cxInventory&&inventoryAdmission!==undefined;
   const rows=this.world.inventories.get(channel)?.entries??[];
   const sameCell=row=>equipment?row.slot===slot:row.x===x&&row.y===y;
   if(this.primaryInventoryOpen===false||!['R','C','I'].includes(channel)||
      item?.objectType!==6||item.replicationRemoved||item.inventoryLocationStatus==='last-disclosed'||
+     checkAdmission&&(!Number.isSafeInteger(inventoryAdmission)||inventoryAdmission<=0||inventoryAdmission!==item.inventoryAdmission)||
      channel==='R'&&item.equipmentOwnerId!=null||
      where?.channel!==channel||where.ownerId!==ownerId||!sameCell(where)||
      (container?this.world.containers.get('C')!==ownerId||!this.currentContainerReceipt(receipt):ownerId!==actorId)||
@@ -1163,7 +1168,7 @@ export class NetworkGameSession extends EventEmitter {
      rows.some(row=>row.id!==id&&sameCell(row)))throw Error('Inventory selection changed');
   if(rows.some(row=>row.id===id&&sameCell(row)))return;
   // An ordinary drag may outlive the original single-page GUI grid.
-  if(allowCarriedDrag&&channel==='R'&&Number.isInteger(this.primaryInventoryPanel)&&
+  if(!checkAdmission&&allowCarriedDrag&&channel==='R'&&Number.isInteger(this.primaryInventoryPanel)&&
      Math.floor(y/6)!==this.primaryInventoryPanel&&!rows.some(row=>row.id===id))return;
   throw Error('Inventory selection changed');
  }

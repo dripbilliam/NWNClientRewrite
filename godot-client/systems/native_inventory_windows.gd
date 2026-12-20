@@ -86,9 +86,6 @@ func drain() -> void:
 				handled[role]=int(record.receiptSerial)
 				stats.errors.append("Received inventory role does not match the disclosed owner.")
 				continue
-			if role=="alternate" and record.get("receivedOpen",false):
-				value.start_associate_window()
-				if not ready_view(value):stats.pending+=1;continue
 		sync_mode(role)
 		var result:=Policy.transition(states[role],bool(record.get("receivedOpen",false)),requested_owner,owner_ui.controlled_id)
 		if not result.ready:stats.pending+=1;continue
