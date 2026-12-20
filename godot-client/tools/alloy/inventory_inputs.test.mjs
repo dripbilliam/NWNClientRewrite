@@ -452,11 +452,14 @@ test('a merchant Examine cannot follow stock into the backpack or affect other r
  await deliver({kind:'store-close'});
  assert.equal(w.registry.get(id).inventoryLocation.channel,'R');
  assert.equal(w.registry.get(id).inventoryAdmission,bag);
+ // The user right-clicks the acquired item before the store answers the
+ // original examination. Both responses refer to the same object ID.
+ await s.examine(target);
+ assert.equal(sent.length,2);
  const response={kind:'examine',targetId:id,type:'item',actorId:PC,identified:true};
- await deliver(response);
+ await deliver({...response,canUse:true});
  assert.deepEqual(received,[]);
  assert.equal(w.registry.get(id).item.identified,false);
- await s.examine(target);
  await deliver(response);
  assert.deepEqual(received.pop(),response);
  assert.equal(w.registry.get(id).item.identified,true);
@@ -464,6 +467,41 @@ test('a merchant Examine cannot follow stock into the backpack or affect other r
  await deliver(unsolicited);
  assert.deepEqual(received.pop(),unsolicited);
  assert.equal(w.registry.get(id).item.identified,false);
+});
+
+test('a backpack Examine cannot update resold stock or consume its reply',async t=>{
+ const {s,deliver,sent,peer}=harness(),id=0x80000117,w=s.world;
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ w.apply({kind:'store-open',panel:0});
+ const target={areaId:AREA,areaGeneration:2,actorId:PC,targetId:id};
+ const add=channel=>deliver({kind:'object-updates',complete:true,records:[
+  {action:'inventory',operation:'A',channel,id,x:1,y:0,item:{baseItem:16,identified:false,canUse:false}}
+ ]});
+ const received=[];
+ s.on('message',({message})=>{if(message.kind==='examine')received.push(message);});
+ await add('R');
+ await s.examine(target);
+ await add('M');
+ const merchantAdmission=w.merchantAdmission(id);
+ const send=peer.sendGameMessage;
+ peer.sendGameMessage=async()=>{throw Error('send failed');};
+ await assert.rejects(s.examine({...target,merchantAdmission}),/send failed/);
+ peer.sendGameMessage=send;
+ await s.examine({...target,merchantAdmission});
+ assert.equal(sent.length,2);
+ const response={kind:'examine',targetId:id,type:'item',actorId:PC,identified:true,canUse:false};
+ await deliver({...response,actorId:PC-1,canUse:true});
+ await deliver({...response,canUse:true});
+ assert.deepEqual(received,[]);
+ assert.equal(w.registry.get(id).item.identified,false);
+ assert.equal(w.registry.get(id).item.canUse,false);
+ await deliver(response);
+ assert.deepEqual(received,[{...response,merchantAdmission}]);
+ assert.equal(w.registry.get(id).item.identified,true);
+ const unsolicited={...response,identified:false};
+ await deliver(unsolicited);
+ assert.deepEqual(received.at(-1),unsolicited);
 });
 
 test('CX sales require a current backpack or equipment admission before sending',async t=>{
