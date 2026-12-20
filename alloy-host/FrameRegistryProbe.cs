@@ -19,6 +19,10 @@ internal static class FrameRegistryProbe
             throw new InvalidOperationException("CX refused a frame probe callback.");
         inner.Seal();
         outer.Seal();
+        bool refused = false;
+        try { outer.EnableStandaloneCallbackGuard(); }
+        catch (InvalidOperationException) { refused = true; }
+        if (!refused) throw new InvalidOperationException("A sealed frame walk changed callback policy.");
         if (!inner.Sealed || !outer.Sealed ||
             outer.Register(FramePhase.PrePresent, 0, () => calls.Add("late"), "probe.late"))
             throw new InvalidOperationException("CX failed to seal the frame registry.");

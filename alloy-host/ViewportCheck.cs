@@ -7,6 +7,18 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class ViewportCheck
 {
+    private static unsafe void CheckClockOwnership()
+    {
+        float other = .375f;
+        bool bindRejected = false, releaseRejected = false;
+        try { FrameDelta.BindStandalone(&other); }
+        catch (InvalidOperationException) { bindRejected = true; }
+        try { FrameDelta.UnbindStandalone(&other); }
+        catch (InvalidOperationException) { releaseRejected = true; }
+        if (!bindRejected || !releaseRejected || !FrameDelta.Ready || FrameDelta.Delta(0f) != 0f)
+            throw new InvalidOperationException("A foreign clock replaced or retired the active window clock.");
+    }
+
     internal static string Run(string key)
     {
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
@@ -14,6 +26,7 @@ internal static class ViewportCheck
         try
         {
             var vk = AlloyRenderer.StartHost(log);
+            CheckClockOwnership();
             using var world = new InstalledScene(resources, "plc_x0_jar", log);
             TexRegistry.StartPreview(world);
             foreach (float invalid in new[] { 0f, -1f, float.NaN, float.PositiveInfinity })

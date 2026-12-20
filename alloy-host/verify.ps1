@@ -133,6 +133,7 @@ if ($Raster) {
     Invoke-AlloyHostCheck '--check-raster'
 }
 Invoke-AlloyHostCheck '--check-model' @($keyPath, $Model)
+Invoke-AlloyHostCheck '--check-viewport' @($keyPath)
 if ($Stream) { Invoke-AlloyHostCheck '--check-stream' @($keyPath) }
 if ($Present) { Invoke-AlloyHostCheck '--check-present' @($keyPath) }
 Invoke-AlloyHostCheck '--check-draw' @($keyPath, $Model)

@@ -32,8 +32,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (!Renderer.OnVulkan) throw new InvalidOperationException("Alloy Vulkan is not available.");
         PresentTarget.Attach(log);
-        SceneFeed.Attach(log);
-        RenderSnapshot.Attach(log);
         new FramePump().Initialize(log, null!);
         if (!AttachStandaloneWorldPasses(log))
             throw new InvalidOperationException("CX refused standalone renderer pass registration.");
@@ -80,17 +78,37 @@ public sealed unsafe partial class AlloyRenderer
             var vk = StartHost(log);
             using var model = new InstalledScene(resources, resref, log);
             TexRegistry.StartPreview(model);
+            if (hidden)
+            {
+                // A preview that cannot fit the preferred display must still start. Never show this window.
+                using var oversized = new SecondaryWindow(8192, 4096);
+                if (oversized.Handle == 0 || oversized.Visible)
+                    throw new InvalidOperationException("Invalid hidden oversized preview.");
+            }
             using var window = new SecondaryWindow(width, height);
             window.Attach(vk, hidden);
+            if (hidden)
+            {
+                bool refused = false;
+                try { vk.AttachStandaloneWindow(window.Handle, 0); }
+                catch (InvalidOperationException) { refused = true; }
+                if (!refused || vk.StandaloneWindow != window.Handle || vk.StandaloneInterval != 1)
+                    throw new InvalidOperationException("Duplicate window attach changed presentation ownership.");
+            }
             PresentTarget.Ensure(width, height);
             if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
             for (int i = 0; i < frames; ++i)
             {
                 if (!window.Poll()) throw new OperationCanceledException("Preview window closed.");
                 RecordPreview(vk, model, true, 1f / 60f);
-                if (hidden && i == 0 &&
-                    (ScreenOwner.Present(0) || ScreenOwner.Present(-1) || !vk.HostFrameHeld || vk.Presents != 0))
-                    throw new InvalidOperationException("CX accepted a different window.");
+                if (hidden && i == 0)
+                {
+                    bool refused = false;
+                    try { vk.StandaloneWindowResized(window.Handle); }
+                    catch (InvalidOperationException) { refused = true; }
+                    if (!refused || ScreenOwner.Present(0) || ScreenOwner.Present(-1) || !vk.HostFrameHeld || vk.Presents != 0)
+                        throw new InvalidOperationException("CX accepted a mid-frame resize or a different window.");
+                }
                 long before = vk.Presents;
                 if (!ScreenOwner.Present(window.Handle) || AlloyGate.Failed || vk.Presents != before + 1)
                     throw new InvalidOperationException($"Alloy did not present frame {i}.");
@@ -102,7 +120,7 @@ public sealed unsafe partial class AlloyRenderer
             if (resref.Equals("plc_i05", StringComparison.OrdinalIgnoreCase))
                 EmitterSim.CheckBrazier();
             int textures = TexRegistry.CountOwners(checkLayers: true).Textures;
-            return $"Alloy Vulkan {resref}.mdl | {width}x{height} | {textures} textures | {vk.Presents} presents on secondary display | {_vkc.Drawn} draws | {_vkc.Skipped} skipped";
+            return $"Alloy Vulkan {resref}.mdl | {width}x{height} | {textures} textures | {vk.Presents} presents on {window.DisplayDescription} | {_vkc.Drawn} draws | {_vkc.Skipped} skipped";
         }
         finally
         {

@@ -34,20 +34,25 @@ namespace NWNAnalog.AlloyHost
                 if (ui == 0)
                 {
                     // Only the standalone probe needs to choose a display.
+                    // Prefer a secondary work area. Monitor discovery and fit are placement hints only.
                     Rect work = default;
-                    if (!EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+                    bool secondary = false;
+                    EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
                     {
                         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-                        if (GetMonitorInfoW(monitor, ref info) && (info.Flags & 1) == 0 &&
-                            info.Work.Width >= _width && info.Work.Height >= _height &&
-                            (long)info.Work.Width * info.Work.Height > (long)work.Width * work.Height)
+                        if (!GetMonitorInfoW(monitor, ref info)) return true;
+                        bool candidate = (info.Flags & 1) == 0;
+                        if (candidate == secondary
+                            ? (long)info.Work.Width * info.Work.Height > (long)work.Width * work.Height
+                            : candidate)
+                        {
                             work = info.Work;
+                            secondary = candidate;
+                        }
                         return true;
-                    }, 0)) throw new Win32Exception();
-                    if (work.Width == 0)
-                        throw new InvalidOperationException($"No secondary display fits {_width} × {_height}.");
-                    at.X = work.Left + (work.Width - _width) / 2;
-                    at.Y = work.Top + (work.Height - _height) / 2;
+                    }, 0);
+                    at.X = work.Left + Math.Max(0, (work.Width - _width) / 2);
+                    at.Y = work.Top + Math.Max(0, (work.Height - _height) / 2);
                 }
                 else if (GetWindowThreadProcessId(ui, out uint pid) == 0 || pid != Environment.ProcessId ||
                          !ClientToScreen(ui, ref at))
@@ -63,7 +68,6 @@ namespace NWNAnalog.AlloyHost
                     at.X, at.Y,
                     _width, _height, 0, 0, _instance, 0);
                 if (_hwnd == 0) throw new Win32Exception();
-                if (ui == 0) VerifyPreviewLaunch();
             }
             catch { Dispose(); throw; }
         }
@@ -156,7 +160,7 @@ namespace NWNAnalog.AlloyHost
             return true;
         }
 
-        internal bool Visible => _shown && IsWindowVisible(_hwnd);
+        internal bool Visible => (_ui == 0 || _shown) && IsWindowVisible(_hwnd);
 
         // A compositor can change placement while Vulkan is submitting. Only
         // reveal the transparent client when the presented surface still fits.
@@ -185,7 +189,6 @@ namespace NWNAnalog.AlloyHost
         {
             RequireOwner();
             if (_backend != null) throw new InvalidOperationException("Window already attached.");
-            VerifyPreviewLaunch();
             vk.AttachStandaloneWindow(_hwnd, 1);
             _backend = vk;
             _hiddenProbe = hidden;
@@ -207,17 +210,14 @@ namespace NWNAnalog.AlloyHost
             return true;
         }
 
-        private void VerifyPreviewLaunch()
+        internal string DisplayDescription
         {
-            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-            if (GetMonitorInfoW(MonitorFromWindow(_hwnd, 0), ref info) &&
-                (info.Flags & 1) == 0 && GetWindowRect(_hwnd, out var rect) &&
-                rect.Left >= info.Monitor.Left && rect.Top >= info.Monitor.Top &&
-                rect.Right <= info.Monitor.Right && rect.Bottom <= info.Monitor.Bottom &&
-                rect.Width == _width && rect.Height == _height && GetClientRect(_hwnd, out var client) &&
-                client.Width == _width && client.Height == _height) return;
-            ShowWindow(_hwnd, 0);
-            throw new InvalidOperationException("The preview must start entirely on a secondary display.");
+            get
+            {
+                var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+                if (!GetMonitorInfoW(MonitorFromWindow(_hwnd, 0), ref info)) return "unidentified display";
+                return (info.Flags & 1) == 0 ? "secondary display" : "primary display";
+            }
         }
 
         private void RequireOwner()
