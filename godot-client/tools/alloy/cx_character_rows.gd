@@ -26,6 +26,8 @@ class Row extends HudButton:
 var _tips
 var _pressed := -1
 var _hover := -1
+var pointer := Vector2.INF
+var _dragging := false
 var _buttons: Array[Row] = []
 
 func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable) -> void:
@@ -82,7 +84,8 @@ func _metrics(top: int) -> Variant:
 
 func sync() -> String:
 	var error := super.sync()
-	if not error.is_empty() or not body.visible: return error
+	if not error.is_empty(): return error
+	if not body.visible: return _sync_drag()
 	var viewport := body.get_rect()
 	for button in _buttons:
 		var rect: Variant = _bounds.call(button.slot)
@@ -90,10 +93,33 @@ func sync() -> String:
 		button.position = rect.position - viewport.position
 		button.size = rect.size
 		button.visible = viewport.intersects(rect)
-	return ""
+	return _sync_drag()
+
+func _drag_entry(window: Viewport) -> int:
+	if not window.gui_is_dragging(): return -1
+	var data: Variant = window.gui_get_drag_data()
+	if not data is Dictionary or data.get("kind") != "record-entry" or data.get("viewId") != _record: return -1
+	return int(data.entryId)
+
+func _sync_drag() -> String:
+	var window: Viewport = _panel.get_viewport()
+	var region := window.get_visible_rect()
+	var index := _drag_entry(window)
+	if index >= 0 and (not body.visible or not region.has_point(pointer) or not _panel.can_drag(window.gui_get_drag_data())):
+		index = -1
+	if index < 0 and not _dragging: return ""
+	var at := Vector2i(pointer) if index >= 0 else Vector2i.ZERO
+	var error: String = ClassDB.class_call_static(BACKEND, &"sheet_drag", _generation, _view, _page,
+			index, at.x, at.y, int(region.size.x), int(region.size.y))
+	if error.is_empty(): _dragging = index >= 0
+	return error
 
 func cancel_input() -> void:
 	super.cancel_input()
+	if is_instance_valid(_panel) and _panel.is_inside_tree():
+		var window: Viewport = _panel.get_viewport()
+		if _drag_entry(window) >= 0: window.gui_cancel_drag()
+	pointer = Vector2.INF
 	_pressed = -1
 	_hover = -1
 	for button in _buttons:

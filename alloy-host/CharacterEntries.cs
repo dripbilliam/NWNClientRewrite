@@ -38,7 +38,7 @@ internal sealed partial class LiveArea
         page = _sheetEntries.Value, parent = SceneDb.ObjAttachTo[_sheetEntries.Index].Value,
         model = SceneDb.ObjModel[_sheetEntries.Index]?.Name, kind = _sheetEntryKind,
         entry = _sheetEntryId, definition = _sheetDefinition, description = SheetDetailStats(),
-        roster = SheetRosterStats(), rows = _sheetRows.Select(SheetRowStats).ToArray()
+        roster = SheetRosterStats(), rows = _sheetRows.Select(SheetRowStats).ToArray(), drag = SheetDragStats()
     };
 
     internal void AddSheetEntries(int page)

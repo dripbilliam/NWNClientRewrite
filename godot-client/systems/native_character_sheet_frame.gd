@@ -352,7 +352,10 @@ func footer_input(event: InputEvent) -> void:
 func local_pointer(point: Vector2) -> Vector2:
 	return panel.get_global_transform_with_canvas().affine_inverse()*point
 func _input(event: InputEvent) -> void:
-	if not resizing or closed: return
+	if closed: return
+	if event is InputEventMouse and alloy_header!=null and alloy_header.rows!=null:
+		alloy_header.rows.pointer = event.position
+	if not resizing: return
 	if event is InputEventMouseMotion:
 		if not event.button_mask&MOUSE_BUTTON_MASK_LEFT: stop_resize(); return
 		set_height(resize_start.y+local_pointer(event.position).y-resize_start.x); get_viewport().set_input_as_handled()
@@ -401,6 +404,8 @@ func stop_resize() -> void:
 		var config:=ConfigFile.new(); config.load(panel.settings_path); config.set_value("sizes",panel.layout_key,Vector2(definition.size.x,window_height)); config.save(panel.settings_path)
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT: stop_resize()
+	if what in [NOTIFICATION_WM_MOUSE_EXIT,NOTIFICATION_WM_WINDOW_FOCUS_OUT] and alloy_header!=null and alloy_header.rows!=null:
+		alloy_header.rows.pointer = Vector2.INF
 func snapshot() -> Dictionary:
 	return {"ready":layout_ready,"requested":requested,"failure":failure,"pending":jobs.size(),"native_only":true,"original_frame":layout_ready,"size":[panel.size.x,panel.size.y] if is_instance_valid(panel) else [],"resizing":resizing,"bars":bars.map(func(bar):return bar.snapshot()),"full_character_sheet_parity":false}
 func close() -> void:

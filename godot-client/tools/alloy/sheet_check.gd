@@ -259,9 +259,194 @@ static func _expired_drag(desktop, trial: Dictionary) -> bool:
 	return not desktop.sheet.can_drag(data) and desktop.quickbar_drag_binding(data).is_empty()
 
 static func _reject_rows(generation: int, prior: Dictionary, view: int) -> bool:
+	var cursor: Dictionary = prior.rowInput.cursor
+	var at: Dictionary = cursor.samples[0]
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_drag", generation, view, int(prior.kind),
+			int(cursor.entry), int(at.x), int(at.y), int(cursor["size"][0]), int(cursor["size"][1]))
+	if not stale is String or stale.is_empty(): return false
 	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_rows", generation, view, int(prior.kind),
 			prior.rows.size(), 0, -1, -1)
 	return result is String and not result.is_empty()
+
+# Drive the game's real drag threshold. Keep both cursor samples inside
+# the empty description body, where releasing cannot select another row.
+static func _cursor(check, world, visit: Dictionary, desktop, current: Dictionary, button: Callable, trial: Dictionary) -> Variant:
+	var window: Window = check.session.root
+	var sheet = desktop.sheet
+	if trial.drag.is_empty() or window.gui_is_dragging() or current.entries.drag != null:
+		return "Expected a draggable disclosed row and an idle viewport"
+	var index: int = trial.drag.data.entryId
+	var visible := _visible_rows(desktop, current)
+	var body: Variant = _row_bounds(desktop, current, 9)
+	if not visible.has(index) or not body is Rect2 or not body.has_area():
+		return "The disclosed drag source or its safe cancellation region is outside the sheet"
+	var target := _row_point(window, desktop, current, index, visible[index])
+	if target.is_empty() or not _row_target(window, desktop, current, target):
+		return "No live CX row hit for a physical character drag"
+	var source: Dictionary = current.entries.rows[index]
+	var proof := {"entry":index, "definition":source.definition, "view":current.view, "pick":32 + index,
+			"size":[window.get_visible_rect().size.x, window.get_visible_rect().size.y],
+			"samples":[], "cancelled":false, "retired":false, "commands":0}
+	trial.cursor = proof
+	var observe := func(message: Dictionary):
+		if message.get("kind") in ["native-panel", "native-quickbar-assign"]: proof.commands += 1
+	var previous: Dictionary = current
+	var at: Vector2 = target.point
+	var payload: Variant
+	var issue := ""
+	desktop.request.connect(observe)
+	button.call(window, at, true)
+	for fraction in [Vector2(0.3, 0.4), Vector2(0.7, 0.6)]:
+		var next: Vector2 = (sheet.get_global_transform_with_canvas() * (body.position + body.size * fraction)).floor()
+		var motion := InputEventMouseMotion.new()
+		motion.position = next
+		motion.global_position = next
+		motion.relative = next - at
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		window.push_input(motion, true)
+		at = next
+		payload = window.gui_get_drag_data()
+		if not window.gui_is_dragging() or not payload is Dictionary or payload != trial.drag.data \
+				or desktop.quickbar_drag_binding(payload) != trial.drag.binding:
+			issue = "Viewport drag did not produce the live character entry " + str(payload)
+			break
+		var frame: Variant = await _present(check, world, visit, desktop, int(current.page), current.height, previous)
+		if frame is String:
+			issue = frame
+			break
+		var drag: Variant = frame.entries.drag
+		if frame.view != current.view or frame.entries.entry != -1 or not drag is Dictionary \
+				or drag.entry != index or drag.row != source.button or drag.definition != source.definition \
+				or drag.scene == 0 or drag.scene in [current.scene, current.entries.roster.scene] or drag.camera == 0 \
+				or drag.sceneName != "sceneGUI_MouseOverlay" or not drag.front or drag.presents < 1 \
+				or drag.model != "gui_icon_1x1l" or drag.image == 0 or drag.image == source.image or drag.recipe < 0 \
+				or str(drag.icon).to_lower() != str(source.icon).to_lower() or drag.x != at.x or drag.y != at.y:
+			issue = "Missing native character cursor at %s • %s" % [str(at), str(drag)]
+			break
+		var old: Variant = previous.entries.drag
+		if old != null and (drag.scene != old.scene or drag.camera != old.camera or drag.image != old.image \
+				or drag.presents <= old.presents or (drag.x == old.x and drag.y == old.y)):
+			issue = "Character cursor was recreated or did not follow the pointer"
+			break
+		proof.samples.append(drag.merged({"at":[at.x, at.y]}))
+		previous = frame
+	# Root viewport drops can resolve at the hardware cursor. Cancel the
+	# captured drag first and preserve only its real, still scoped payload.
+	if not check._same_visit(world, visit) or check.session.closing:
+		if is_instance_valid(desktop): desktop.request.disconnect(observe)
+		return "Lost the sheet drag owner"
+	if window.gui_is_dragging(): window.gui_cancel_drag()
+	button.call(window, at, false)
+	proof.cancelled = not window.gui_is_dragging() and window.gui_get_drag_data() == null
+	var retired: Variant = await _present(check, world, visit, desktop, int(current.page), current.height, previous)
+	if is_instance_valid(desktop): desktop.request.disconnect(observe)
+	if not issue.is_empty(): return issue
+	if retired is String: return retired
+	if not proof.cancelled or retired.view != current.view or retired.entries.drag != null or proof.commands != 0 \
+			or retired.entries.entry != -1 or retired.entries.definition != -1 or retired.entries.description.inputBytes != 0 \
+			or sheet.selected.has(str(int(current.page))) or not sheet.can_drag(payload):
+		return "Cancelling the character cursor changed selection, sent a command or retained its native owner"
+	proof.retired = true
+	return payload
+
+static func _stock_sample(check, world, visit: Dictionary, desktop, index: int, kind: int, after: int) -> Dictionary:
+	for frame in 150:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or check.session.closing or check.session.gameplay_ui.desktop != desktop \
+				or desktop.actor_id != world.controlled_id: return {}
+		var bar = desktop.quickbar
+		var state: Dictionary = check.session._alloy_renderer.stats()
+		var native: Variant = state.get("quickbar")
+		# A later sheet view can own the last GUI draw counter.
+		if not native is Dictionary or state.get("cxBar") != null or native.owner != world.controlled_id \
+				or native.view != bar.quickbar_id or native.view <= after or native.page != 1 or native.presents < 2 \
+				or not bar.shortcut_input_admitted or not desktop.quickbar_frame.alloy_pick.is_valid() \
+				or desktop.quick_bindings.size() != 36 or native.buttons.size() != 12: continue
+		if index >= 0 and (desktop.quick_bindings[index].type != kind or native.buttons[index - 12].index != index \
+				or bar.rows[index].empty != (kind == 0)): continue
+		return native
+	return {}
+
+static func _drop_slot(check, world, visit: Dictionary, desktop, trial: Dictionary, payload: Dictionary) -> String:
+	var bar = desktop.quickbar
+	var before: Array = desktop.quick_bindings.duplicate(true)
+	var empty := await _stock_sample(check, world, visit, desktop, -1, 0, -1)
+	if empty.is_empty() or before != desktop.quick_bindings or desktop.quickbar_drag_binding(payload) != trial.drag.binding:
+		return "Shift bank before drop, native %s, page %s, bindings unchanged %s, sheet %s -> %s, payload %s" % [
+				empty.get("view"), bar.shown_page, before == desktop.quick_bindings,
+				payload.viewId, desktop.sheet.view_id, desktop.quickbar_drag_binding(payload)]
+	var window: Window = check.session.root
+	var index := -1
+	for i in range(12, 24):
+		var value: Dictionary = before[i]
+		if value.type != 0 or value.intParam != 0 or value.classIndex != 0 or value.metamagic != 0 \
+				or value.domainLevel != 0 or not bar.rows[i].empty or not bar.buttons.has(i): continue
+		var slot = bar.buttons[i]
+		var point: Vector2 = slot.get_global_transform_with_canvas() * (slot.size * 0.5)
+		if not slot.is_visible_in_tree() or desktop.quickbar_frame.alloy_pick.call(point) != i \
+				or empty.buttons[i - 12].index != i or desktop.sheet.get_global_rect().has_point(point): continue
+		Pointer._move(window, point)
+		if window.gui_get_hovered_control() == slot and slot._can_drop_data(slot.size * 0.5, payload):
+			index = i
+			break
+	if index < 0: return "No verified empty Shift slot accepted the current character row"
+	var kind := int(trial.drag.binding.type)
+	var definition := int(trial.cursor.definition)
+	var commands: Array[Dictionary] = []
+	var observe := func(message: Dictionary):
+		if message.get("kind") == "native-quickbar-assign": commands.append(message.duplicate(true))
+	var destination = bar.buttons[index]
+	desktop.request.connect(observe)
+	destination._drop_data(destination.size * 0.5, payload)
+	var assigned := await _stock_sample(check, world, visit, desktop, index, kind, int(empty.view))
+	if not check._same_visit(world, visit) or check.session.closing or check.session.gameplay_ui.desktop != desktop:
+		if is_instance_valid(desktop): desktop.request.disconnect(observe)
+		return "The trial owner left during the character shortcut request"
+	# Never overwrite a different binding. Restore ours even if a subsequent
+	# draw or receipt check fails, through the same real session command.
+	var actual: Dictionary = desktop.quick_bindings[index]
+	var ours: bool = actual.type == kind and actual.intParam == definition
+	var restored := {}
+	var icon := str(bar.rows[index].icon)
+	var applied_view := int(bar.quickbar_id)
+	if ours:
+		desktop.assign(index, {"type":0})
+		restored = await _stock_sample(check, world, visit, desktop, index, 0, applied_view)
+	if is_instance_valid(desktop): desktop.request.disconnect(observe)
+	if not ours or assigned.is_empty() or restored.is_empty() or before != desktop.quick_bindings:
+		return "The character shortcut did not complete a reversible, isolated Shift slot assignment"
+	if commands.size() != 2 or commands[0].button.type != kind or commands[0].button.intParam != definition \
+			or commands[1].button.type != 0 or kind != desktop.sheet.page + 2 \
+			or icon.to_lower() != str(desktop.shortcut_row(trial.drag.binding).icon).to_lower() or icon in ["", "****"] \
+			or assigned.icons.count != empty.icons.count + 1 or restored.icons.count != empty.icons.count:
+		return "Missing character shortcut command, icon or restoration"
+	for msg in commands:
+		if msg.index != index or msg.actorId != world.controlled_id or msg.generation != visit.epoch or msg.areaId != world.area_id:
+			return "Character shortcut changed the wrong slot or owner"
+	trial.drop = {"index":index, "type":kind, "definition":definition, "before":empty.view, "assigned":assigned.view,
+			"restored":restored.view, "icons":[empty.icons.count, assigned.icons.count, restored.icons.count],
+			"commands":commands.size(), "clean":true}
+	return ""
+
+static func _drop(check, world, visit: Dictionary, desktop, trial: Dictionary, payload: Dictionary) -> String:
+	var bar = desktop.quickbar
+	if bar.page != 0 or bar.shown_page != 0 or bar.quickbar_id < 0 or not bar.alloy_quickbar:
+		return "Expected an unmodified Wizard shortcut bank"
+	var layout := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
+			bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
+	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
+	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1, -1), {}, true)
+	bar.set_quickbar_extras(false, 0.0, false, false, bar.quickbar_show_compass)
+	# The quickbar test also uses this HUD's click helpers.
+	var bar_check = load("res://tools/alloy/quickbar_check.gd")
+	bar_check._modifier(bar, KEY_SHIFT, true)
+	var issue := await _drop_slot(check, world, visit, desktop, trial, payload)
+	if is_instance_valid(bar):
+		bar_check._modifier(bar, KEY_SHIFT, false)
+		bar.set_quickbar_layout.callv(layout)
+		bar.set_quickbar_extras.callv(extras)
+		if bar.shown_page != 0 and issue.is_empty(): return "Character shortcut retained Shift"
+	return issue
 
 static func _select_row(desktop, window: Window, current: Dictionary, button: Callable, trial: Dictionary) -> Variant:
 	var panel = desktop.sheet
@@ -275,8 +460,24 @@ static func _select_row(desktop, window: Window, current: Dictionary, button: Ca
 		if not possible.is_empty():
 			target = possible
 			longest = row.description.size()
-	if target.is_empty() or not _row_target(window, desktop, current, target):
-		return "The selected record row was absent, replaced, clipped or covered"
+	if target.is_empty():
+		var ui = desktop.owner_ui
+		var hits := []
+		for index in points:
+			var point: Vector2 = panel.get_global_transform_with_canvas() * points[index].get_center()
+			hits.append([index, panel.entry_data[index].description.size(), point, _row_pick(window, desktop, current, point),
+					is_instance_valid(ui.nui) and ui.nui.blocks_pointer(point), desktop.alloy_spells.blocks_pointer(point)])
+		return "No visible selection, panel %s view %s presents %s, row/bytes/point/hit/nui/spells %s" % [
+				panel.get_global_rect(), current.view, current.presents, hits]
+	if not _row_target(window, desktop, current, target):
+		var control = panel.entry_nodes.get(target.index)
+		var chat = desktop.owner_ui.chat
+		return "Selection %s at %s, view %s vs %s, current %s, control %s hover %s, native %s, chat %s, stock %s/%s, desktop %s" % [
+				target.index, target.point, current.view, desktop.sheet_frame.alloy_view,
+				is_instance_valid(control) and control.current(), str(control), str(window.gui_get_hovered_control()),
+				_row_pick(window, desktop, current, target.point), target.overChat,
+				chat._stock_gui_hit(target.point, false), chat._stock_gui_hit(target.point, true),
+				desktop.blocks_pointer(target.point)]
 	var chosen: Dictionary = panel.entry_data[target.index]
 	var point: Vector2 = target.point
 	trial.pick = 32 + target.index
@@ -308,6 +509,21 @@ static func _entry_trial(check, world, visit: Dictionary, desktop, proof: Dictio
 	if settled is String: return settled
 	var drag_error := _drag_data(desktop, trial)
 	if not drag_error.is_empty(): return drag_error
+	var payload: Variant = await _cursor(check, world, visit, desktop, settled, button, trial)
+	if payload is String: return payload
+	var drop_error := await _drop(check, world, visit, desktop, trial, payload)
+	if not drop_error.is_empty(): return drop_error
+	# A Shift bank release can start a texture upload. The pre-drag sample
+	# is several frames old, so it cannot prove the new layout was presented.
+	var released: Variant = check.session._alloy_renderer.stats().get("characterSheet")
+	if not released is Dictionary or released.view != current.view: return "Shortcut lost its source record"
+	trial.drop.releasedAt = released.presents
+	settled = await _present(check, world, visit, desktop, page, current.height, released)
+	if settled is String: return settled
+	trial.drop.presentedAt = settled.presents
+	if settled.view != current.view or settled.entries.entry != -1 or settled.entries.drag != null:
+		return "Character shortcut changed sheet view %s -> %s, entry %s, cursor %s" % [
+				current.view, settled.view, settled.entries.entry, str(settled.entries.drag)]
 	for data in desktop.sheet.state.entries:
 		trial.inputs.append({"definition":data.id, "name":data.name, "icon":data.icon, "value":data.get("value"), "canDrag":data.canDrag})
 	var row: Variant = _select_row(desktop, window, settled, button, trial)

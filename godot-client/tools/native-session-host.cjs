@@ -842,6 +842,38 @@ async function finish(reason){
     };
     report.sheetRowsVerified=!!(report.sheetEntriesVerified&&sheet.entries.every(rowInput)&&
      sheet.entries.some(row=>row.rowInput.wheel.length===2)&&sheet.entries.some(row=>row.rowInput.drag?.data));
+    // Compare the pressed row and the two actual cursor presentations
+    // with both the client-owned slot updates and the outgoing 30/2 packets.
+    const drops=report.alloySheetDrops,dropWire=report.alloySheetDropWire;
+    const dragProof=(tab,i)=>{
+     const {cursor,drop,inputs,visible}=tab.rowInput;
+     if(!cursor||!resident(cursor.entry)||!visible.includes(cursor.entry)||cursor.pick!==32+cursor.entry||
+        cursor.view!==tab.view||cursor.cancelled!==true||cursor.retired!==true||cursor.commands!==0||
+        !Array.isArray(cursor.samples)||cursor.samples.length!==2)return false;
+     const row=tab.rows[cursor.entry],input=inputs[cursor.entry];
+     if(!row||!input?.canDrag||cursor.definition!==row.definition||!row.image)return false;
+     const [a,b]=cursor.samples;
+     if(!cursor.samples.every(m=>m&&m.entry===cursor.entry&&m.row===row.button&&m.definition===row.definition&&
+        m.sceneName==='sceneGUI_MouseOverlay'&&m.front===true&&m.model==='gui_icon_1x1l'&&
+        [m.scene,m.camera,m.image,m.presents].every(n=>Number.isSafeInteger(n)&&n>0)&&
+        m.scene!==tab.roster.scene&&m.camera!==tab.roster.camera&&m.image!==row.image&&resident(m.recipe)&&
+        typeof m.icon==='string'&&m.icon.toLowerCase()===row.icon.toLowerCase()&&resident(m.x)&&resident(m.y)&&exact(m.at,[m.x,m.y]))||
+        !fresh(a.image)||a.scene!==b.scene||a.camera!==b.camera||a.image!==b.image||b.presents<=a.presents||
+        (a.x===b.x&&a.y===b.y))return false;
+     if(!drop||!resident(drop.index)||drop.index<12||drop.index>=24||drop.type!==tab.kind+2||
+        drop.definition!==row.definition||drop.commands!==2||drop.clean!==true||
+        !resident(drop.releasedAt)||!resident(drop.presentedAt)||drop.presentedAt<=drop.releasedAt||
+        ![drop.before,drop.assigned,drop.restored].every(resident)||drop.before>=drop.assigned||drop.assigned>=drop.restored||
+        !resident(drop.icons?.[0])||!exact(drop.icons,[drop.icons[0],drop.icons[0]+1,drop.icons[0]]))return false;
+     return [0,1].every(n=>{
+      const sent=drops[i*2+n],wire=dropWire[i*2+n];
+      return sent?.sent===true&&wire?.valid===true&&[sent,wire].every(v=>v.connection===first.connection&&
+       v.generation===first.generation&&v.areaId===first.area_id&&v.owner===owner&&v.page===tab.kind&&
+       v.index===drop.index&&v.type===(n?0:drop.type)&&v.definition===(n?null:drop.definition));
+     });
+    };
+    report.sheetDragVerified=!!(report.sheetRowsVerified&&Array.isArray(drops)&&drops.length===4&&
+     Array.isArray(dropWire)&&dropWire.length===4&&sheet.entries.every(dragProof));
     const verified=Number.isSafeInteger(owner)&&sheet?.owner===owner&&sheet.subject===owner&&
      [sheet.scene,sheet.camera].every(id=>Number.isSafeInteger(id)&&id!==0)&&typeof sheet.caption==='string'&&sheet.caption.length>0&&
      exact(sheet.models,['pnl_chrsht','ctl_btn_x','ctl_chr_btn_tab1','ctl_chr_btn_tab2','ctl_chr_btn_tab3','ctl_chrsht_resiz'])&&
@@ -851,8 +883,8 @@ async function finish(reason){
      Number.isFinite(sheet.height)&&sheet.height>20&&sheet.resizedHeight===sheet.height-20&&sheet.restoredHeight===sheet.height&&
      sheet.closed===true&&sheet.stale===true&&sheet.detached===true&&last?.characterSheet===null;
     if(!verified||!report.sheetWireVerified||!report.sheetStatisticsVerified||!report.sheetDetailsVerified||
-       !report.sheetEntriesVerified||!report.sheetRowsVerified)
-     report.failure??='Incomplete character sheet, rows, descriptions, scrolling, page requests or release';
+       !report.sheetEntriesVerified||!report.sheetRowsVerified||!report.sheetDragVerified)
+     report.failure??='Incomplete character sheet, rows, cursor, shortcut drop, descriptions, scrolling, page requests or release';
    }
    const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
@@ -1379,10 +1411,19 @@ async function finish(reason){
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===6&&[2,18,20].includes(bytes[2])&&report.combatPresentationWireSent.length<32)report.combatPresentationWireSent.push({at:Date.now(),minor:bytes[2],controlledId:current.world.localObjectId,bytes:[...bytes]});return originalSend(bytes,...options);};
   }
   if(sheetTrial){
-   // Observe only the two description GUI events in this isolated trial.
-   // Successful, still-current hudPanel calls are recorded independently.
+   // Observe GUI selections and shortcut assignments during the isolated sheet trial.
+   // Completed session requests are recorded independently.
    const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=(bytes,...options)=>{
+    const page=report.alloySheetSends?.at(-1)?.page;
+    if((page===1||page===2)&&bytes[0]===112&&bytes[1]===30&&bytes[2]===2){
+     const reader=new SheetReader(1);
+     if(reader.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1)===1){
+      const index=reader.readByte(),type=reader.readByte(),definition=type===3||type===4?reader.readInt():null;
+      (report.alloySheetDropWire??=[]).push({connection,generation:current.areaGeneration,areaId:current.world.areaId,
+       owner:current.world.localObjectId,page,index,type,definition,valid:reader.messageReadOverflow()===0&&reader.messageReadUnderflow()===0});
+     }
+    }
     if(bytes[0]===112&&bytes[1]===53&&bytes[2]===1){
      const reader=new SheetReader(1);
      if(reader.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1)===1){
@@ -2140,6 +2181,10 @@ async function finish(reason){
      (report.alloySheetSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:message.actorId,owner:input.actorId,subject:input.targetId,actorLifetime:input.recordActorLifetime,
       subjectLifetime:input.recordTargetLifetime,open:input.open,page:input.open?input.page:-1,sent:true});
+    if(sheetTrial&&message.kind==='native-quickbar-assign'&&result?.sent===true&&[1,2].includes(report.alloySheetSends?.at(-1)?.page))
+     (report.alloySheetDrops??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
+      owner:input.actorId,page:report.alloySheetSends.at(-1).page,index:input.index,type:result.button.type,
+      definition:result.button.intParam??null,sent:true});
     if(message.kind==='native-panel'&&['skill','feat'].includes(message.panel)&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1'&&result?.sent===true)
      (report.alloySheetSelections??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:message.actorId,owner:input.actorId,subject:input.targetId,actorLifetime:input.recordActorLifetime,

@@ -163,6 +163,7 @@ internal sealed partial class LiveArea
         if (h <= inset + DetailScrollInset)
         {
             _rowHeight = _rowTop = 0;
+            ReleaseSheetDrag();
             _rowRail.Release();
             return;
         }
@@ -301,6 +302,8 @@ internal sealed partial class LiveArea
             if (!row.Image.IsNull) CheckSheetImage(row.Image, "icon", row.Resource, requireRecipe && _rowHeight > 0);
         }
 
+        CheckSheetDrag(requireRecipe);
+
         bool Attached(DbId obj, DbId parent) => SceneDb.Objects.Valid(obj) &&
             SceneDb.ObjScene[obj.Index] == _rowScene && SceneDb.ObjAttachTo[obj.Index] == parent;
     }
@@ -337,6 +340,7 @@ internal sealed partial class LiveArea
     private void ReleaseSheetRows()
     {
         _rowsReady = false;
+        ReleaseSheetDrag();
         _rowRail.Release();
         for (int i = _sheetRows.Count - 1; i >= 0; --i) _sheetRows[i].Release();
         _sheetRows.Clear();

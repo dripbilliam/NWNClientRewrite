@@ -568,12 +568,7 @@ func sync() -> void:
 		else:
 			serial+=1
 			buffs.receive({"kind":"buff-begin","viewId":serial,"actorId":actor_id,"count":rows.size()}); buffs.receive({"kind":"buff-rows","viewId":serial,"rows":rows}); buffs.receive({"kind":"buff-commit","viewId":serial})
-	if sheet.wanted:
-		var displayed:=sheet_character()
-		if not displayed.is_empty():
-			var hands:=sheet_hands(displayed) if sheet.page==0 else {}
-			var replicated: Dictionary=displayed.get("replicated",{})
-			if changed("sheet",[displayed.id,sheet_context,displayed.get("inventoryStats",{}),replicated.get("name"),replicated.get("stats",{}),replicated.get("hitPoints",{}),displayed.get("playerState",{}),hands,rules.text.revision]): refresh_sheet()
+	if sheet.wanted: refresh_sheet(true)
 	# A loadout keeps its cover view while each write waits for replication.
 	# Rebuild once from the final authoritative slots, including any partial result.
 	if is_instance_valid(book) and book.wanted and not book.loadouts.active() and changed("book", [effects.get("spellbooks", {}),
@@ -734,23 +729,37 @@ func sheet_hands(displayed: Dictionary) -> Dictionary:
 				break
 		if known_id==null and not hands.has(slot) and appearance.has("equipment"): hands[slot]={}
 	return hands
-func refresh_sheet() -> void:
+func refresh_sheet(only_if_changed:=false) -> void:
 	var displayed:=sheet_character()
 	if displayed.is_empty():
-		retire_sheet_target()
+		if not only_if_changed: retire_sheet_target()
 		return
+	# An explicit tab change publishes immediately. Record that same page's
+	# inputs now so a later quickbar update cannot retire the active rows.
+	var hands:=sheet_hands(displayed) if sheet.page==0 else {}
+	var replicated: Dictionary=displayed.get("replicated",{})
+	var revised:=changed("sheet",[sheet.page,displayed.id,sheet_context,displayed.get("inventoryStats",{}),
+		replicated.get("name"),replicated.get("stats",{}),replicated.get("hitPoints",{}),
+		displayed.get("playerState",{}),hands,rules.text.revision])
+	if only_if_changed and not revised: return
 	var foreign:=not sheet_context.is_empty();var identity:=str(generation)+":"+str(displayed.id)
 	if foreign:identity+=":"+str(sheet_context.actorLifetime)+":"+str(sheet_context.targetLifetime)
 	elif not _self_sheet.is_empty():identity+=":"+str(_self_sheet.actorLifetime)+":"+str(_self_sheet.nativeLifetime)
 	var engine_text: bool=sheet.alloy_inputs!=null
-	var model:=rules.record(displayed,identity,sheet_hands(displayed) if sheet.page==0 else {},engine_text)
+	var model:=rules.record(displayed,identity,hands,engine_text)
 	var entries:Array=rules.record_entries(displayed,sheet.page,engine_text) if sheet.page>0 else []
 	if foreign:
 		# Original nonself record hides progression. The controlled armor/mode
 		# buffer is not the NPC's current armor result; leave unproved data null.
 		model.experience=null;model.nextExperience=null;model.armorClass=null
 		for value in entries:value.canDrag=false
-	serial+=1; sheet.receive({"kind":"sheet-view","viewId":serial,"page":sheet.page,"model":model,"canLevelUp":not foreign and displayed.get("playerState",{}).get("combat",{}).get("canLevelUp",false),"entries":entries})
+	var can_level: bool=not foreign and displayed.get("playerState",{}).get("combat",{}).get("canLevelUp",false)
+	# Player visibility can change while a shortcut is held. Keep the current
+	# CX view only if its entire disclosure (including identity) is unchanged.
+	if engine_text and only_if_changed and sheet.view_id>=0 and sheet.state.get("page")==sheet.page \
+			and sheet.state.model==model and sheet.state.entries==entries and sheet.state.canLevelUp==can_level:
+		return
+	serial+=1; sheet.receive({"kind":"sheet-view","viewId":serial,"page":sheet.page,"model":model,"canLevelUp":can_level,"entries":entries})
 func inspect_sheet_entry(message: Dictionary) -> void:
 	if not sheet.wanted or int(message.get("viewId",-1))!=sheet.view_id or int(message.get("page",-1))!=sheet.page or sheet.page not in [1,2]: return
 	var scope:=sheet_request_scope()

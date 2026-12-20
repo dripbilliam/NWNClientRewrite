@@ -33,7 +33,10 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
  const stop=host.indexOf("  else if(message.kind==='walk')",start);
  assert.ok(start>=0&&stop>start,'native action dispatch boundaries');
  const actions=host.slice(start,stop);
+ const sheetTrial=host.match(/^const sheetTrial=.+;$/m)?.[0];
+ assert.ok(sheetTrial,'sheet trial scope');
  const dispatch=compileFunction(`
+  ${sheetTrial}
   const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false,levelSourceCheck=false;
   return async message=>{${actions}};
  `,['session','send','report','alloyLiveTrial','alloyRenderer'],{filename:'actual-native-action-dispatch.cjs'});
@@ -65,6 +68,38 @@ test('CX character record sends scoped pages and rejects old clicks after the sa
  assert.equal(sent.length,2);
  assert.deepEqual(sent[1],[...characterSheetRequest({targetId:PC,page:2})]);
  assert.deepEqual(report.alloySheetSends.map(r=>[r.actorLifetime,r.subjectLifetime,r.page]),[[prior,prior,0],[current,current,2]]);
+});
+
+test('sheet shortcut records follow completed skill and feat sends and ignore stale actors and closed pages',async t=>{
+ const {s,sent}=harness(),replies=[],report={};
+ const key='NWNANALOG_ALLOY_SHEET_CHECK',previous=process.env[key];
+ t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;return s.disconnect();});
+ process.env[key]='1';
+ const dispatch=nativeActions(s,replies,report,true);
+ const scope={connection:1,generation:s.areaGeneration,areaId:AREA,actorId:PC};
+ const token=s.world.entityDisclosures.token(s.world.registry.get(PC));
+ const open={...scope,kind:'native-panel',panel:'character',targetId:PC,recordActorLifetime:token,recordTargetLifetime:token};
+ const index=12,slot={...scope,kind:'native-quickbar-assign',index};
+ for(const [page,type,intParam] of [[1,3,20],[2,4,944]]){
+  await dispatch({...open,open:true,page});
+  assert.equal(replies.shift().accepted,true);
+  const count=sent.length;
+  await dispatch({...slot,actorId:0x80000003,button:{type,intParam}});
+  assert.equal(replies.shift().accepted,false);
+  assert.equal(sent.length,count);
+  for(const button of [{type,intParam},{type:0}]){
+   await dispatch({...slot,button});
+   const reply=replies.shift();
+   assert.equal(reply.accepted,true,reply.text);
+   assert.deepEqual(sent.at(-1),[...quickbarAssignmentRequest({index,button})]);
+  }
+ }
+ await dispatch({...open,open:false});
+ assert.equal(replies.shift().accepted,true);
+ await dispatch({...slot,button:{type:0}});
+ assert.equal(replies.shift().accepted,true);
+ assert.deepEqual(report.alloySheetDrops.map(r=>[r.page,r.index,r.type,r.definition,r.owner,r.sent]),[
+  [1,index,3,20,PC,true],[1,index,0,null,PC,true],[2,index,4,944,PC,true],[2,index,0,null,PC,true]]);
 });
 
 test('effect clicks require the current actor, disclosure and icon addition and send only the native effect ID',async t=>{

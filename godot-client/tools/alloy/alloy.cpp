@@ -241,6 +241,7 @@ struct Client {
  int (*sheet_rows)(int, int, int, int, int, int, int, float*);
  int (*sheet_row_span)(int, int, int, double, float*);
  int (*sheet_row_scroll)(int, int, int, double, double, const char*, const char*);
+ int (*sheet_drag)(int, int, int, int, int, int, int, int);
  int (*sheet_description)(int, int, int, int, int, const uint8_t*, int);
  int (*sheet_detail_metrics)(int, int, int, int, float*);
  int (*sheet_detail_span)(int, int, int, double, float*);
@@ -527,6 +528,7 @@ void bind_client() {
  bind("SheetRows", api.sheet_rows);
  bind("SheetRowSpan", api.sheet_row_span);
  bind("SheetRowScroll", api.sheet_row_scroll);
+ bind("SheetDrag", api.sheet_drag);
  bind("SheetDescription", api.sheet_description);
  bind("SheetDetailMetrics", api.sheet_detail_metrics);
  bind("SheetDetailSpan", api.sheet_detail_span);
@@ -1110,7 +1112,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 SheetOpen, SheetCharacter, SheetField, SheetDetails, SheetEntries,
-                SheetRow, SheetRows, SheetRowSpan, SheetRowScroll,
+                SheetRow, SheetRows, SheetRowSpan, SheetRowScroll, SheetDrag,
                 SheetDescription, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
@@ -1328,6 +1330,7 @@ Method methods[] = {
  {Op::SheetRows, "sheet_rows", "iiiiiii", {"generation", "view", "page", "count", "requested_top", "pressed", "hover"}},
  {Op::SheetRowSpan, "sheet_row_span", "iiif", {"generation", "view", "page", "time"}},
  {Op::SheetRowScroll, "sheet_row_scroll", "iiiffss", {"generation", "view", "page", "time", "offset", "up", "down"}},
+ {Op::SheetDrag, "sheet_drag", "iiiiiiii", {"generation", "view", "page", "entry", "x", "y", "width", "height"}},
  {Op::SheetDescription, "sheet_description", "iiiiiB", {"generation", "view", "page", "entry_id", "definition_id", "payload"}},
  {Op::SheetDetailMetrics, "sheet_detail_metrics", "iiii", {"generation", "view", "page", "requested_top"}},
  {Op::SheetDetailSpan, "sheet_detail_span", "iiif", {"generation", "view", "page", "time"}},
@@ -2378,6 +2381,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::SheetRow:
    rc = client.sheet_row(integers[0], integers[1], integers[2], integers[3], integers[4],
                          text[0].c_str(), text[1].c_str(), text[2].c_str());
+   break;
+  case Op::SheetDrag:
+   rc = client.sheet_drag(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], integers[7]);
    break;
   case Op::SheetDescription: {
    Variant payload(args[5]);
