@@ -436,6 +436,9 @@ public static unsafe partial class LiveClient
                 int observed = 0, survivors = 0;
                 var referenced = _modelCheck?.Held(out observed);
                 DbFeed.ModuleEdge(_log);
+                // Folding before eviction offers the outgoing tile meshes to MeshChart again
+                // after the scene has revoked its jobs. Let CX free those ranges first.
+                DbFeed.FoldFrame();
                 // Detaching a parent in the name walk does not imply it survives
                 // the subsequent eviction of its child. Check before SetSource clears.
                 long evicted = ModelCache.Evictions - evictions;

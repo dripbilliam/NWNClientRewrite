@@ -276,6 +276,5 @@ internal sealed partial class LiveArea : IDisposable
             foreach (var child in children) ModelCache.Release(child);
         _tileReferences.Clear();
         DbAnim.Settle();
-        DbFeed.FoldFrame();
     }
 }

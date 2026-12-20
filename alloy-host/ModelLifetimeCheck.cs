@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
@@ -62,6 +63,7 @@ internal sealed class ModelLifetimeCheck
         scenes = SceneDb.Scenes.Live, cameras = SceneDb.Cameras.Live, lights = SceneDb.Lights.Live,
         objects = SceneDb.Objects.Live, parts = SceneDb.Parts.Live, slots = PartTree.HeldSlots,
         tiles = SceneDb.Tiles.Live, textureBytes = TexRegistry.HeldBytes, recipes = DrawRecipe.Count, meshOwners = MeshArena.Holders,
+        chartOffers = MeshChart.Offered, chartJobs = MeshChart.InFlight,
         overReleases = ModelCache.OverReleases - _over, retiredInUse = DrawRecipe.RetiredInUse - _inUse,
         doubleRetires = DrawRecipe.DoubleRetire - _twice
     };

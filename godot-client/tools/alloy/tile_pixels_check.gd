@@ -161,7 +161,7 @@ func _check_scene_retirement(retired: Dictionary) -> void:
 			and scene.get("meshOwnersBefore", 0) > 0 and scene.get("textureReferencesBefore", 0) > 0
 			and scene.get("observedTextures", 0) > 0, "missing scene observations " + str(scene)): return
 	for key: String in ["scenes", "cameras", "lights", "objects", "parts", "slots", "tiles", "recipes",
-			"meshOwners", "validTextures", "textureBytes", "overReleases", "retiredInUse", "doubleRetires"]:
+			"meshOwners", "chartOffers", "chartJobs", "validTextures", "textureBytes", "overReleases", "retiredInUse", "doubleRetires"]:
 		if not _check(scene.get(key) == 0, "before detaching catalog, " + key + " " + str(scene)): return
 	_check(retired.streaming.inFlight == 0 and retired.streaming.receipts == 0, "texture jobs survived retirement")
 

@@ -212,7 +212,7 @@ func _broken_catalog_read(folder: String, loose: String, base: String, name: Str
 	if not _check(bad.apply_resource_alias("S", MDL, "auditmdl", "auditone"), "catalog probe model"): return false
 	if not _save(path, PackedByteArray([0])): return false
 	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", bad)
-	return _check(result is String and result.contains("Cannot read %s:%d" % [name, type]),
+	return _check(result is String and result == "Alloy catalog read failed for %s: Resource archive changed; rebuild the native catalog" % name,
 			"corrupt catalog entry must fail at " + name + " — " + str(result))
 
 func _run(folder: String, loose: String) -> void:

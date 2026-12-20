@@ -152,6 +152,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (current.Scene != scene || current.Camera != camera)
                 throw new InvalidOperationException("Stale area in the Alloy world pass.");
+            GrassField.CheckStandaloneAtlases(scene);
         }
         else if (TexRegistry.SessionSource is not InstalledScene)
             throw new InvalidOperationException("Missing area for the world view.");

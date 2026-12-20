@@ -22,7 +22,7 @@ namespace CX.Alloy
 
         internal static void HostBegin(DbId scene)
         {
-            if (!_hostScene.IsNull || !_binBucket.IsNull || !_grassInfo.IsNull ||
+            if (!_hostScene.IsNull || _standalone != null ||
                 !SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index])
                 throw new InvalidOperationException("Alloy grass requires a single live world.");
             _hostScene = scene;
@@ -40,7 +40,6 @@ namespace CX.Alloy
                 !float.IsFinite(densityScale) || densityScale is < 0 or > 4 ||
                 !float.IsFinite(wind) || wind is < 0 or > 4)
                 throw new InvalidDataException("Invalid NWN grass options.");
-            if (_hostMaterials != 0 && mode != 0 && densityScale > 0) RequireGrassSampler();
             if (Enabled[0] != mode || _densityScale != densityScale)
                 CasterPass.ShadowObservation.ClearGrassReceipt();
             Distances[0] = farSquared;
@@ -59,7 +58,7 @@ namespace CX.Alloy
         internal static void HostMaterial(int index, string name, float density, float height,
             Vector3 ambient, Vector3 diffuse, Vector4 weights)
         {
-            if (_hostScene.IsNull || !_binBucket.IsNull || (uint)index >= MaxGrassMaterials ||
+            if (_hostScene.IsNull || _standalone != null || (uint)index >= MaxGrassMaterials ||
                 string.IsNullOrWhiteSpace(name) || name.Length > 31 || name.Any(c => c is < ' ' or > '~') ||
                 !float.IsFinite(density) || density < 0 || !float.IsFinite(height) || height < 0 ||
                 !float.IsFinite(ambient.LengthSquared()) || !float.IsFinite(diffuse.LengthSquared()) ||
@@ -122,15 +121,12 @@ namespace CX.Alloy
         {
             if (_hostScene != scene || Distances[0] <= 0)
                 throw new InvalidOperationException("Invalid area or missing grass settings.");
-            if (_hostMaterials != 0 && Enabled[0] != 0 && _densityScale > 0) RequireGrassSampler();
-        }
-
-        private static void RequireGrassSampler()
-        {
-            // Both ResolveTextures and Classified need a real texture provider.
-            // Refuse here before an unavailable engine callback can be invoked.
-            if (_aurGet == null || !AurTex.Ready || _binBucket.IsNull)
-                throw new InvalidOperationException("CX grass requires AurTextureGet, texture IDs and an attached scene.");
+            // Replacing a tile can complete the same grid again. Its materials still belong to this scene.
+            if (_standalone?.Scene == scene) return;
+            fixed (byte* enabled = Enabled)
+            fixed (float* distances = Distances)
+                AttachStandalone(AlloyRenderer._log ?? throw new InvalidOperationException("Missing world renderer."),
+                    scene, HostRecord(0), MaxGrassMaterials, enabled, distances, distances + 1);
         }
 
         // Count a world frame only after CX actually recorded the indirect
@@ -139,7 +135,7 @@ namespace CX.Alloy
         {
             if (_hostMaterials == 0 || Enabled[0] == 0 || Grass.Density.V <= 0) return;
             if (!VkOn) throw new InvalidOperationException("Requested Alloy grass pass is unavailable.");
-            if (_drawnGen != AlloyRenderer.PassGen)
+            if (_prepGen != AlloyRenderer.PassGen)
                 throw new InvalidOperationException("Alloy skipped grass staging for the current world.");
             if (VkLast(out _).Patches > 0) ++_hostDraws;
         }
@@ -148,6 +144,7 @@ namespace CX.Alloy
         {
             if (_hostScene.IsNull) return;
             if (scene != _hostScene) throw new InvalidOperationException("Wrong grass scene retired.");
+            DetachStandalone(scene);
             Array.Clear(Records);
             Array.Clear(Distances);
             Array.Clear(Enabled);
@@ -173,6 +170,7 @@ namespace CX.Alloy
             return new
             {
                 active = VkOn && Grass.Density.V > 0, materials = _hostMaterials, ready, classified, kinds,
+                held = _standalone?.Atlases.Count(TexRegistry.Valid) ?? 0, pending = _gr.M >= 0,
                 mode = (int)Enabled[0], scale = _densityScale,
                 wind = Grass.Wind.V, parting = Grass.Push.V > 0, drawn = _hostDraws,
                 enrolled = _dbListN,
