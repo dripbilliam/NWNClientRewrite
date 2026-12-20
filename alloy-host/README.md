@@ -153,9 +153,13 @@ For a real flashing update, run `./godot-client/tools/alloy/check-associate-inve
 
 ### Character sheet window
 
-The in-game character record uses CX’s installed `pnl_chrsht`, attached controls and title in Alloy mode. The gameplay client supplies the displayed character, window position, height and requested page. CX supplies the model bounds, text, poses, drawing and picks. Godot’s page contents remain separate work.
+The in-game character record uses CX’s installed `pnl_chrsht`, attached controls and title in Alloy mode. The gameplay client supplies the displayed character, window position, height and requested page. CX supplies the model bounds, text, poses, drawing and picks. The Character tab now uses the original CX statistics model.
 
 For the isolated functional HUD trial on port 5135, enable `NWNANALOG_ALLOY_SELF_CHECK=1` with a fresh test profile and `NWNANALOG_ALLOY_SHEET_CHECK=1`. A pinned action opens the controlled character’s record. The test checks the native title and attachments, resizes and restores the window, opens Skills and Feats, returns to Character and closes it. Inspect `visits[0].characterSheet`, `alloySheetSends` and `sheetWireVerified` for the active views, stale input rejection and disclosure-scoped requests. The separate Godot fixture’s drag assertions require manual placement.
+
+The Character tab now gives the original statistics model, portrait, shield, ability icons, statistics text and available level-up control to CX. NWNAnalog supplies the received record, localized labels, portrait name and ability adjustments. The installed model supplies the attachment points and portrait UVs. The detail list below the statistics and the Skills and Feats contents still use their original client controls.
+
+The same opt-in test records `visits[0].characterSheet.statistics` and `sheetStatisticsVerified`. It checks all 25 CX text fields, the six attached icon models, the portrait texture, tab retirement and fresh object identities on return. `visits[0].sheetArt` observes both Godot art owners before the pin click. A portrait already cached by the character chooser must remain unchanged with no requests from the record window. The trial character lacks level-up permission, so this run tests the absence of that control.
 
 In an untimed Alloy live check, set `NWNANALOG_ALLOY_ITEM_CHECK=1` alongside `NWNANALOG_ALLOY_FUNCTIONAL_CHECK=1` to add a third connection after the wizard’s entry, travel and rejoin. The installed cleric has two item spells on the first bank. The check requires CX to record Resurrection and Flame Strike in their respective slots and leave the paired weapon and shield without a spell image. It inspects the original inventory and never assigns shortcuts. The regular wizard check also reads three installed UTI resources against the active spell tables to cover an unassigned property, invalid indices, a suppressed potion and both protection sub-spells.
 

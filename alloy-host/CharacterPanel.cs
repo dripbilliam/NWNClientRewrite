@@ -79,6 +79,7 @@ internal sealed partial class LiveArea
         camera = _sheetCamera.Value, panel = _sheetPanel.Value, title = _sheetTitle.Value,
         caption = CompassCaption(TextObjects.Of(_sheetTitle)!), vertices = TextObjects.Of(_sheetTitle)!.QuadVerts,
         page = _sheetPage, height = _sheetHeight, presents = _sheetPresents, issued = _sheetIssued,
+        statistics = SheetStatistics(),
         buttons = _sheetControls.Select((button, index) => new
         {
             index, button = button.Value, parent = SceneDb.ObjAttachTo[button.Index].Value,
@@ -106,6 +107,7 @@ internal sealed partial class LiveArea
             throw new InvalidDataException("Invalid character sheet owner, subject, caption or GUI state.");
         byte[] bytes = PanelTextBytes(caption);
         if (owner != _sheetOwner || subject != _sheetSubject) ReleaseSheet();
+        else if (view != _sheetView) ReleaseStatistics();
         try
         {
             if (_sheetScene.IsNull)
@@ -153,7 +155,8 @@ internal sealed partial class LiveArea
     {
         Vector4 rect;
         if (index == 6) return new(0, 0, _sheetWidth, _sheetDefaultHeight);
-        if (index == 7)
+        if (index == 9) rect = StatisticsListBounds();
+        else if (index == 7)
         {
             Vector3 origin = PanelHook(_sheetPanel, "pages") / TextObjects.UnitPerPixel;
             rect = new(origin.X, -origin.Y, _sheetWidth - origin.X, _sheetHeight + origin.Y);
@@ -169,9 +172,11 @@ internal sealed partial class LiveArea
             }
             else
             {
-                if ((uint)index >= _sheetControls.Length) throw new ArgumentOutOfRangeException(nameof(index));
+                DbId button = index == 8 ? _sheetLevel :
+                    (uint)index < _sheetControls.Length ? _sheetControls[index] : default;
+                if (!SceneDb.Objects.Valid(button)) throw new ArgumentOutOfRangeException(nameof(index));
                 HitFeed.Sync();
-                int o = _sheetControls[index].Index;
+                int o = button.Index;
                 lo = SceneDb.HitObjBMin[o];
                 hi = SceneDb.HitObjBMax[o];
             }
@@ -184,7 +189,10 @@ internal sealed partial class LiveArea
 
     internal unsafe void PlaceSheet(int x, int y, int height, int page, int pressed)
     {
-        if ((uint)page > 2 || pressed is < -1 or > 4 || height <= -PanelHook(_sheetPanel, "pages").Y / TextObjects.UnitPerPixel)
+        if (page == 0 ? _sheetCharacter.IsNull || _sheetFields.Count != SheetFieldNames.Count : !_sheetCharacter.IsNull)
+            throw new InvalidOperationException("Missing, incomplete or unexpected character statistics page.");
+        if ((uint)page > 2 || (pressed == 8 ? _sheetLevel.IsNull : pressed is < -1 or > 4) ||
+            height <= -PanelHook(_sheetPanel, "pages").Y / TextObjects.UnitPerPixel)
             throw new InvalidDataException("Invalid character sheet page, press or height.");
         if (height != _sheetHeight)
         {
@@ -210,6 +218,7 @@ internal sealed partial class LiveArea
             _sheetPresents = 0;
             _sheetIssued = null;
         }
+        if (!_sheetLevel.IsNull) SetScrollClip(_sheetLevel, pressed == 8 ? "down" : "up");
         SetScrollClip(_sheetControls[0], pressed == 0 ? "down" : "up");
         for (int tab = 1; tab <= 3; ++tab)
         {
@@ -225,6 +234,7 @@ internal sealed partial class LiveArea
         if (!_sheetPlaced || _sheetPresents == 0) return -1;
         DbId hit = CastPanel(_sheetScene, _sheetCamera, x, y, out int part);
         if (hit.IsNull) return -1;
+        if (hit == _sheetLevel || hit == _sheetLevelCaption) return 8;
         if (hit == _sheetTitle || (hit == _sheetPanel && part == DbAnim.PartByName(_sheetPanel, "plane37"))) return 5;
         return Array.IndexOf(_sheetControls, hit);
     }
@@ -246,6 +256,7 @@ internal sealed partial class LiveArea
     internal void ReleaseSheet()
     {
         _sheetPlaced = false;
+        ReleaseStatistics();
         if (SceneDb.Objects.Valid(_sheetTitle)) TextObjects.Destroy(_sheetTitle);
         for (int i = _sheetControls.Length - 1; i >= 0; --i)
         {

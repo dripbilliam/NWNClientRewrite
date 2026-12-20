@@ -2,6 +2,7 @@ extends Node
 # Native archive reads and GUI-model rendering. No browser or prepared images.
 signal loaded(key: String,texture: Texture2D,bounds: Dictionary)
 signal load_failed(key: String)
+signal binding_requested(key: String)
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Pool=preload("res://systems/native_render/resource_pool.gd")
 const Icons=preload("res://systems/native_item_icons.gd")
@@ -53,6 +54,7 @@ func bind(target: Object,resource: String,property: String="texture",model: bool
 	bindings[binding_key]=binding_serial
 	if resource.is_empty() or resource=="****": bindings.erase(binding_key); return
 	var key:=Icons.model_key(resource,clip,overrides,0,"",[],render_region) if model else resource.to_lower()
+	if binding_requested.has_connections(): binding_requested.emit(key)
 	var shared: Dictionary=ui_assets.lookup("model" if model else "raster",key) if ui_assets!=null else {}
 	if not shared.is_empty(): textures[key]=shared.texture; bounds[key]=shared.bounds
 	if not model and not textures.has(key):

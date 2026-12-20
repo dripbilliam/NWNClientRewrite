@@ -7,6 +7,7 @@
 #include <coreclr_delegates.h>
 #include <gdextension_interface.h>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <climits>
 #include <cstdint>
@@ -232,6 +233,8 @@ struct Client {
  int (*effect_pick)(int, int64_t, int64_t, int, int, int*);
  int (*effect_close)(int, int64_t, int64_t);
  int (*sheet_open)(int, int, int64_t, int64_t, const char*);
+ int (*sheet_character)(int, int, const char*, const char*);
+ int (*sheet_field)(int, int, const char*, const char*, float, float, float);
  int (*sheet_bounds)(int, int, int, float*);
  int (*sheet_window)(int, int, int, int, int, int, int);
  int (*sheet_pick)(int, int, int, int, int*);
@@ -506,6 +509,8 @@ void bind_client() {
  bind("EffectPick", api.effect_pick);
  bind("EffectClose", api.effect_close);
  bind("SheetOpen", api.sheet_open);
+ bind("SheetCharacter", api.sheet_character);
+ bind("SheetField", api.sheet_field);
  bind("SheetBounds", api.sheet_bounds);
  bind("SheetWindow", api.sheet_window);
  bind("SheetPick", api.sheet_pick);
@@ -1084,7 +1089,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarIcon,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
-                SheetOpen, SheetBounds, SheetWindow, SheetPick, SheetClose,
+                SheetOpen, SheetCharacter, SheetField, SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
@@ -1292,6 +1297,8 @@ Method methods[] = {
  {Op::EffectPick, "effect_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::EffectClose, "effect_close", "iul", {"generation", "owner", "view"}},
  {Op::SheetOpen, "sheet_open", "iiuus", {"generation", "view", "owner", "subject", "caption"}},
+ {Op::SheetCharacter, "sheet_character", "iiss", {"generation", "view", "portrait", "level_caption"}},
+ {Op::SheetField, "sheet_field", "iissfff", {"generation", "view", "hook", "text", "r", "g", "b"}},
  {Op::SheetBounds, "sheet_bounds", "iii", {"generation", "view", "index"}},
  {Op::SheetWindow, "sheet_window", "iiiiiii", {"generation", "view", "x", "y", "height", "page", "pressed"}},
  {Op::SheetPick, "sheet_pick", "iiii", {"generation", "view", "x", "y"}},
@@ -2313,6 +2320,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::SheetOpen:
    rc = client.sheet_open(integers[0], integers[1], object_ids[2], object_ids[3], text[0].c_str());
+   break;
+  case Op::SheetCharacter:
+   rc = client.sheet_character(integers[0], integers[1], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::SheetField:
+   for (int i = 4; i <= 6; ++i)
+    if (std::abs(numbers[i]) > FLT_MAX) return "Alloy sheet field component exceeds Float32";
+   rc = client.sheet_field(integers[0], integers[1], text[0].c_str(), text[1].c_str(),
+                           static_cast<float>(numbers[4]), static_cast<float>(numbers[5]), static_cast<float>(numbers[6]));
    break;
   case Op::SheetBounds: {
    std::array<float, 4> rect{};

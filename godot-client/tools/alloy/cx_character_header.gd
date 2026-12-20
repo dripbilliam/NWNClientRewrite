@@ -2,6 +2,8 @@ extends RefCounted
 # The gameplay panel owns the server record and window placement. CX owns
 # the installed panel, its attachments, glyphs, clipping and pointer hits.
 const BACKEND := &"NwnAlloy"
+const RecordValues = preload("res://systems/native_data/character_record_values.gd")
+const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
 
 var desktop
@@ -16,6 +18,7 @@ var _pixel: Callable
 var _failure := ""
 var _buttons: Array = []
 var title: HudButton
+var details_origin := Vector2.ZERO
 
 func _init(owner_ui) -> void:
 	desktop = owner_ui
@@ -27,6 +30,10 @@ func attach(skin) -> void:
 	title = HudButton.new()
 	skin.stage.add_child(title)
 	title.gui_input.connect(panel._title_input)
+	panel.level_button.hit = pick
+	panel.level_button.slot = 8
+	panel.level_button.button_down.connect(_press.bind(8))
+	panel.level_button.button_up.connect(_up.bind(8))
 	_buttons = [panel.close_button] + panel.tabs + [skin.footer, title]
 	for index in _buttons.size():
 		var button: HudButton = _buttons[index]
@@ -42,7 +49,8 @@ func cancel_input() -> void:
 	if not is_instance_valid(desktop): return
 	if is_instance_valid(desktop.sheet): desktop.sheet.dragging = false
 	if is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.resizing = false
-	for button: HudButton in _buttons:
+	if not is_instance_valid(desktop.sheet): return
+	for button: HudButton in _buttons + [desktop.sheet.level_button]:
 		if is_instance_valid(button):
 			var disabled := button.disabled
 			button.disabled = true
@@ -82,6 +90,49 @@ func _layout(skin) -> String:
 		_buttons[index].size = rects[index].size
 	return ""
 
+func current_record(id: int) -> bool:
+	return view >= 0 and _record == id
+
+func _field(hook: String, value: String, tone := Color.WHITE) -> String:
+	return ClassDB.class_call_static(BACKEND, &"sheet_field", _generation, view, hook, value, tone.r, tone.g, tone.b)
+
+func _statistics(skin) -> String:
+	var panel = skin.panel
+	var model: Dictionary = panel.state.model
+	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
+	var level := ""
+	if panel.state.get("canLevelUp", false):
+		level = skin.text_owner.raw({"strRef":0x209a})
+		if level.is_empty(): return "Missing level-up caption for the current character"
+	var error: String = ClassDB.class_call_static(BACKEND, &"sheet_character", _generation, view, portrait, level)
+	if not error.is_empty(): return error
+	error = _field("racealignclass", skin.class_caption(model))
+	if not error.is_empty(): return error
+	if model.abilities.size() != RecordValues.KEYS.size(): return "Incomplete character abilities"
+	for index in model.abilities.size():
+		var ability: Dictionary = model.abilities[index]
+		if ability.key != RecordValues.KEYS[index]: return "Unexpected character ability slot"
+		var prefix := str(ability.key).to_lower()
+		error = _field("l" + Rules.ABILITIES[index].to_lower(), ability.label)
+		if not error.is_empty(): return error
+		error = _field(prefix + "stat", panel.value(ability.score), RecordValues.tone(ability.adjustment))
+		if not error.is_empty(): return error
+		error = _field(prefix + "mod", panel.value(ability.modifier), RecordValues.tone(ability.modifierAdjustment))
+		if not error.is_empty(): return error
+	for row in skin.vital_captions(model):
+		error = _field(row[0], row[1])
+		if not error.is_empty(): return error
+	var list: Variant = _bounds(9)
+	if not list is Rect2: return str(list)
+	details_origin = list.position
+	if not level.is_empty():
+		var bounds: Variant = _bounds(8)
+		if not bounds is Rect2: return str(bounds)
+		panel.level_button.position = bounds.position
+		panel.level_button.size = bounds.size
+		panel.level_button.show()
+	return ""
+
 func sync(generation: int, pixel: Callable) -> String:
 	if not _failure.is_empty(): return _failure
 	if not is_instance_valid(desktop) or desktop.closed or generation != desktop.generation:
@@ -103,9 +154,16 @@ func sync(generation: int, pixel: Callable) -> String:
 		_subject = subject
 		_pixel = Callable()
 		_height = -1
+		panel.level_button.hide()
+		if _pressed == 8: _pressed = -1
+		if panel.page == 0:
+			result = _statistics(skin)
+			if not result.is_empty(): return result
 		if not skin.layout_ready:
 			result = _layout(skin)
 			if not result.is_empty(): return result
+		else:
+			panel.render()
 	if not panel.is_visible_in_tree():
 		if _pixel.is_valid(): return release(generation)
 		return ""

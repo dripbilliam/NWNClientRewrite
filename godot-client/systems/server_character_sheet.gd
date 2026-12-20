@@ -52,7 +52,12 @@ func setup(storage: String = "user://native-menu-layout.cfg", alloy := false) ->
 		button.pressed.connect(func():
 			if view_id >= 0: request.emit({"kind": "sheet-page", "viewId": view_id, "page": index}))
 		navigation.add_child(button); tabs.append(button)
-	level_button = Button.new(); level_button.text = "Level Up"; level_button.focus_mode = Control.FOCUS_NONE; level_button.pressed.connect(func(): level_requested.emit()); navigation.add_child(level_button); level_button.hide()
+	level_button = HudButton.new() if alloy else Button.new()
+	if not alloy: level_button.text = "Level Up"
+	level_button.focus_mode = Control.FOCUS_NONE
+	level_button.pressed.connect(func(): level_requested.emit())
+	navigation.add_child(level_button)
+	level_button.hide()
 	if not alloy:
 		body = VBoxContainer.new(); content.add_child(body)
 		notice = Label.new(); notice.add_theme_font_size_override("font_size", 12); content.add_child(notice)
@@ -118,7 +123,8 @@ func receive(message: Dictionary) -> void:
 						button.disabled = was_disabled
 				selected.clear(); scrolls.clear()
 			state = message.duplicate(true); view_id = int(message.viewId); page = int(message.page)
-			render()
+			# The live GUI publishes the corresponding CX attachments before admitting the page.
+			if alloy_inputs == null: render()
 		"sheet-image":
 			if not wanted or int(message.viewId) != view_id or not image_nodes.has(str(message.key)): return
 			var texture: Texture2D = Images.png(str(message.image), 1024)
@@ -146,7 +152,7 @@ func picture(key: String, size_hint: Vector2) -> TextureRect:
 
 func render() -> void:
 	clear_body()
-	if alloy_inputs != null and (not is_instance_valid(native_skin) or not native_skin.layout_ready):
+	if alloy_inputs != null and (not is_instance_valid(native_skin) or not native_skin.layout_ready or not native_skin.alloy_header.current_record(view_id)):
 		hide()
 		return
 	for row in state.get("entries",[]): entry_data[int(row.entryId)]=row

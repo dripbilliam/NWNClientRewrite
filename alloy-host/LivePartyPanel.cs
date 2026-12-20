@@ -259,6 +259,7 @@ internal sealed partial class LiveArea
         if (_partyOwner != controlled || !GuiPass.Capturing)
             throw new InvalidOperationException("Party view no longer belongs to the controlled player.");
         CheckPartyPortrait(_partyImage, requireRecipe: false);
+        CheckStatisticsImages(requireRecipe: false);
         foreach (var row in _members)
             if (row.Image.Length > 0) CheckPartyPortrait(row.Image, false, row.Portrait);
     }
@@ -286,6 +287,7 @@ internal sealed partial class LiveArea
         }
         if (_sheetPlaced)
         {
+            CheckStatisticsImages(requireRecipe: true);
             ++_sheetPresents;
             _sheetIssued = !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;

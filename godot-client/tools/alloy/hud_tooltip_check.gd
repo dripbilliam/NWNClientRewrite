@@ -191,6 +191,8 @@ static func _self_sheet(check, world, visit: Dictionary, source: String, request
 	if row.is_empty(): return "Missing CX Character Sheet row for " + source
 	var proof := {"target":root.target, "row":row, "contexts":[]}
 	visit.actionMenus[source + "Proof"] = proof
+	if using_pin and OS.get_environment("NWNANALOG_ALLOY_SHEET_CHECK") == "1":
+		preload("res://tools/alloy/sheet_check.gd").observe(desktop, visit)
 	var issue := _pin_click(window, desktop, row, MOUSE_BUTTON_LEFT if using_pin else MOUSE_BUTTON_RIGHT)
 	if not issue.is_empty(): return issue
 	var actions := ["Also show on", "Everywhere (as self)"] if adding else ["Unpin"]

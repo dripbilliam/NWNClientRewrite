@@ -1,9 +1,109 @@
 extends RefCounted
 
-# Isolated SelfActions invocation. Only the sheet shell is under test here.
+# Isolated SelfActions invocation. Exercise the shell and statistics page.
 const Presenter = preload("res://tools/alloy/live_world.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
+const RecordValues = preload("res://systems/native_data/character_record_values.gd")
+const ABILITY_LABELS := {"str":"lstrength", "dex":"ldexterity", "con":"lconstitution",
+		"int":"lintelligence", "wis":"lwisdom", "cha":"lcharisma"}
 const BUTTONS := ["ctl_btn_x", "ctl_chr_btn_tab1", "ctl_chr_btn_tab2", "ctl_chr_btn_tab3", "ctl_chrsht_resiz"]
+
+# The same raster may already belong to a different window. Observe bind()
+# before the pin click so even an immediate shared-cache hit is visible.
+static func observe(desktop, visit: Dictionary) -> void:
+	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
+	var watch := {"portrait":portrait, "existing":[], "requests":[]}
+	visit.sheetArt = watch
+	for art in [desktop.sheet_frame.frame.art, desktop.art]:
+		var image: Texture2D = art.textures.get(portrait)
+		watch.existing.append(str(image.get_instance_id()) if image != null else "")
+		var event := func(key: String):
+			if key == portrait or key.begins_with("gui_chrsht_") or key.begins_with("gui:pnl_chrsht_char:") or key.begins_with("gui:ctl_chrsht_lvlup:"):
+				watch.requests.append(key)
+		art.binding_requested.connect(event)
+		art.set_meta(&"sheet_check_watch", event)
+	desktop.sheet.set_meta(&"sheet_art_proof", watch)
+
+static func _godot_clear(desktop, portrait: String) -> String:
+	var frame = desktop.sheet_frame
+	var sheet = desktop.sheet
+	var level: Button = sheet.level_button
+	if not frame.icon_warm_targets.is_empty() or level.visible or not level.text.is_empty() or level.icon != null \
+			or frame.frame.button_geometry.has(level.get_instance_id()):
+		return "Godot still prepared character icons or a level control"
+	for key in sheet.image_nodes:
+		if key == "portrait" or key.begins_with("ability:"):
+			return "Godot still bound the character image " + key
+	if sheet.page == 0 and (not frame.labels.is_empty() or not frame.current_icon_bindings().is_empty() \
+			or not frame.image_requests.is_empty() or not sheet.image_nodes.is_empty()):
+		return "Character page still has Godot image or caption owners"
+	# Check both art owners. The painter loaded the frame and prewarmed
+	# abilities, whereas the desktop bound the actual portrait and icons.
+	var watch: Dictionary = sheet.get_meta(&"sheet_art_proof")
+	if watch.portrait != portrait or not watch.requests.is_empty(): return "Unexpected Godot sheet bindings " + str(watch)
+	var keys: Array = frame.prewarmed_page_keys.duplicate()
+	var owners := [frame.frame.art, desktop.art]
+	for index in owners.size():
+		var art = owners[index]
+		var image: Texture2D = art.textures.get(portrait)
+		if watch.existing[index] != (str(image.get_instance_id()) if image != null else ""):
+			return "Godot acquired or replaced the character portrait"
+		for key in art.textures:
+			if key != portrait: keys.append(key)
+		keys.append_array(art.models.textures.keys())
+		keys.append_array(art.models.pending.keys())
+		keys.append_array(art.jobs.values())
+		keys.append_array(art.binding_resources.values())
+	for key in keys:
+		if key == portrait or key.begins_with("gui_chrsht_") or key.begins_with("gui:pnl_chrsht_char:") \
+				or key.begins_with("gui:ctl_chrsht_lvlup:"):
+			return "Godot prepared character sheet art " + key
+	return ""
+
+static func _statistics(desktop, current: Dictionary) -> String:
+	var sheet = desktop.sheet
+	var frame = desktop.sheet_frame
+	var model: Dictionary = sheet.state.model
+	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
+	var issue := _godot_clear(desktop, portrait)
+	if not issue.is_empty(): return issue
+	if not current.has("statistics"): return "Missing CX statistics observer"
+	var body: Variant = current.statistics
+	if current.page != 0:
+		return "" if body == null else "CX retained character statistics on a list page"
+	if not body is Dictionary or body.page == 0 or body.parent != current.panel or body.model != "pnl_chrsht_char" \
+			or portrait.is_empty() or body.portrait != portrait or body.portraitPart < 0 or body.portraitRecipe < 0 \
+			or sheet.state.canLevelUp or body.level != null or body.icons.size() != 6 or body.fields.size() != 25:
+		return "Invalid CX character statistics or portrait " + str(body)
+	var ids := {}
+	ids[body.page] = true
+	var icons := {}
+	for icon in body.icons:
+		if icon.button == 0 or ids.has(icon.button) or icon.parent != body.page or icon.model != "gui_icon_1x1m" \
+				or icon.recipe < 0 or icons.has(icon.hook):
+			return "Unbound CX ability image " + str(icon)
+		icons[icon.hook] = icon.icon
+		ids[icon.button] = true
+	var expected := {"racealignclass":frame.class_caption(model)}
+	for pair in frame.vital_captions(model): expected[pair[0]] = pair[1]
+	var tones := {}
+	for row in model.abilities:
+		var key := str(row.key).to_lower()
+		if icons.get(key + "icon") != "gui_chrsht_" + key: return "Wrong CX ability icon for " + key
+		expected[ABILITY_LABELS[key]] = row.label
+		expected[key + "stat"] = sheet.value(row.score)
+		expected[key + "mod"] = sheet.value(row.modifier)
+		tones[key + "stat"] = RecordValues.tone(row.adjustment)
+		tones[key + "mod"] = RecordValues.tone(row.modifierAdjustment)
+	for field in body.fields:
+		var tone: Color = tones.get(field.hook, Color.WHITE)
+		if field.object == 0 or ids.has(field.object) or field.vertices <= 0 or field.text.is_empty() \
+				or expected.get(field.hook) != field.text or field.color.size() != 3 \
+				or not Vector3(tone.r, tone.g, tone.b).is_equal_approx(Vector3(field.color[0], field.color[1], field.color[2])):
+			return "CX character field differs from %s: %s" % [str(expected.get(field.hook)), str(field)]
+		expected.erase(field.hook)
+		ids[field.object] = true
+	return "" if expected.is_empty() else "Missing CX character fields " + str(expected.keys())
 
 static func _shell(desktop, current: Dictionary, page: int) -> String:
 	var sheet = desktop.sheet
@@ -18,7 +118,7 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 		return "The generic Godot character record widgets are still installed"
 	if current.buttons.size() != BUTTONS.size() or sheet.tabs.size() != 3:
 		return "Incomplete character sheet controls"
-	for resource in BUTTONS + ["pnl_chrsht"]:
+	for resource in BUTTONS + ["pnl_chrsht", "pnl_chrsht_char", "ctl_chrsht_lvlup"]:
 		if frame.models.has(resource) or frame.definition.get("models", {}).has(resource) or resource in frame.jobs.values():
 			return "Godot prepared the CX sheet model " + resource
 	var controls: Array = [sheet.close_button] + sheet.tabs + [frame.footer]
@@ -38,9 +138,10 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 		if not control.is_visible_in_tree() or not control.text.is_empty() or control.icon != null \
 				or frame.frame.button_geometry.has(control.get_instance_id()):
 			return "Godot still owns artwork for " + node.model
-	return ""
+	return _statistics(desktop, current)
 
 static func _present(check, world, visit: Dictionary, desktop, page: int, height: int = -1) -> Variant:
+	var uploads := 0
 	while check.is_processing() and not check.session.closing:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or check.session.closing or check.session.gameplay_ui.desktop != desktop \
@@ -54,6 +155,13 @@ static func _present(check, world, visit: Dictionary, desktop, page: int, height
 				or (height > 0 and current.height != height): continue
 		if current.owner != world.controlled_id or current.subject != world.controlled_id:
 			return "Character sheet belongs to a foreign subject"
+		if not frame.alloy_header.current_record(desktop.sheet.view_id): continue
+		# Only allow a short window for the native image jobs. Verify the
+		# current disclosed values as-is, including unknown server fields.
+		var body: Variant = current.get("statistics")
+		if page == 0 and body is Dictionary and (body.portraitRecipe < 0 or body.icons.any(func(icon): return icon.recipe < 0)):
+			uploads += 1
+			if uploads < 60: continue
 		var issue := _shell(desktop, current, page)
 		if not issue.is_empty(): return issue
 		return current
@@ -136,6 +244,8 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 	var window: Window = session.root
 	var proof := {"owner":world.controlled_id, "subject":world.controlled_id, "pages":[], "views":[],
 			"presents":[], "picks":[], "superseded":0, "closed":false, "stale":false, "detached":false}
+	proof.statistics = []
+	proof.coverage = []
 	visit.characterSheet = proof
 	for page in [0, 1, 2, 0]:
 		var current: Variant = await _present(check, world, visit, desktop, page)
@@ -147,7 +257,17 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 		proof.pages.append(current.page)
 		proof.views.append(current.view)
 		proof.presents.append(current.presents)
+		if page == 0:
+			var model: Dictionary = desktop.sheet.state.model
+			if not proof.statistics.is_empty() and current.statistics.page == proof.statistics[0].page:
+				return "The retired CX statistics page was reused after both list pages"
+			proof.coverage.append({"armorClass":model.armorClass != null, "experience":model.experience != null,
+					"nextExperience":model.nextExperience != null, "currentHP":model.currentHP != null,
+					"maximumHP":model.maximumHP != null})
+		proof.statistics.append(current.statistics)
 		if proof.pages.size() == 1:
+			proof.panel = current.panel
+			proof.portrait = current.statistics.portrait
 			proof.scene = current.scene
 			proof.camera = current.camera
 			proof.caption = current.caption
@@ -159,7 +279,7 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 			for entry in current.buttons: proof.models.append(entry.model)
 			var issue := await _resize(check, world, visit, desktop, proof, button)
 			if not issue.is_empty(): return issue
-		elif current.scene != proof.scene or current.camera != proof.camera or current.height != proof.height:
+		elif current.scene != proof.scene or current.camera != proof.camera or current.panel != proof.panel or current.height != proof.height:
 			return "CX sheet was replaced or lost its restored height while switching pages"
 		var index: int = [2, 3, 1, 0][proof.pages.size() - 1]
 		var point: Variant = _point(window, desktop, visit.epoch, index)
@@ -179,5 +299,16 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_pick", visit.epoch, view, pixel.x, pixel.y)
 		if not stale is String or stale.is_empty(): return "Retired character sheet accepted a pick"
 		proof.stale = true
+		var refused: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_character", visit.epoch, view,
+				current.statistics.portrait, "")
+		if not refused is String or refused.is_empty() or session._alloy_renderer.stats().characterSheet != null \
+				or desktop.sheet.wanted or desktop.sheet.visible:
+			return "A retired view accepted another character page or reopened the sheet"
+		for art in [desktop.sheet_frame.frame.art, desktop.art]:
+			art.binding_requested.disconnect(art.get_meta(&"sheet_check_watch"))
+			art.remove_meta(&"sheet_check_watch")
+		desktop.sheet.remove_meta(&"sheet_art_proof")
+		if not visit.sheetArt.requests.is_empty(): return "Godot requested sheet art during close"
+		proof.staleCharacter = true
 		proof.detached = true
 	return ""

@@ -52,11 +52,12 @@ func configure(target,catalog,cache_path: String,text,painter,dialog_fonts=null,
 	set_large_dialog_font(large_dialog_font)
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.visibility_changed.connect(func():if not panel.visible: stop_resize())
-	for name in Plan.PAGE_RESOURCES if alloy_header!=null else Plan.RESOURCES:
+	for name in Plan.LIST_RESOURCES if alloy_header!=null else Plan.RESOURCES:
 		var id: int=assets.request(name,2002,"actor-model" if name=="scrollbar_simple" else "mdl-original")
 		if id<0: failure=str(assets.failure); return
 		jobs[id]=name
 	if frame.fonts.has_method("request"): frame.fonts.request("fnt_galahad14")
+	if alloy_header!=null: return
 	for ability in ["str","dex","con","int","wis","cha"]:
 		var icon:=TextureRect.new(); add_child(icon); icon.hide(); icon_warm_targets.append(icon); frame.art.bind(icon,"gui_chrsht_"+ability)
 func set_large_dialog_font(large: bool) -> void:
@@ -81,14 +82,14 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(definition.error).is_empty(): failure=str(definition.error); return
 	if alloy_header==null: activate()
 func sheet_buttons() -> Array:
-	var result: Array=[panel.level_button]+panel.entry_nodes.values()
-	if alloy_header==null: result.append_array([panel.close_button,footer]+panel.tabs)
+	var result: Array=panel.entry_nodes.values()
+	if alloy_header==null: result.append_array([panel.close_button,panel.level_button,footer]+panel.tabs)
 	for bar in bars:
 		if is_instance_valid(bar): result.append_array([bar.up,bar.down])
 	return result
 func current_icon_bindings() -> Dictionary:
 	var bindings: Dictionary={}
-	if panel.state.is_empty(): return bindings
+	if panel.state.is_empty() or (alloy_header!=null and panel.page==0): return bindings
 	if panel.page==0:
 		for row in panel.state.model.get("abilities",[]): bindings["ability:"+str(row.key)]="gui_chrsht_"+str(row.key).to_lower()
 	else:
@@ -125,6 +126,7 @@ func art_failure() -> String:
 	return ""
 func display_ready() -> bool:
 	if closed or not failure.is_empty() or not layout_ready or panel.state.is_empty(): return false
+	if alloy_header!=null and not alloy_header.current_record(panel.view_id): return false
 	if frame.fonts.has_method("request") and not frame.fonts.fonts.has("fnt_galahad14"): return false
 	if panel.page==0 and not detail_fonts.fonts.has(detail_font): return false
 	for key in prewarmed_page_keys:
@@ -169,9 +171,9 @@ func image(name: String,parent: Control,rect: Rect2,layer: String="",region: Rec
 			target.tree_exiting.connect(func():if is_instance_valid(frame) and is_instance_valid(frame.art) and frame.art.loaded.is_connected(callback): frame.art.loaded.disconnect(callback),CONNECT_ONE_SHOT)
 	return target
 func activate() -> void:
-	for name in ["pnl_chrsht_char","pnl_chrsht_skils"]:
+	for name in ["pnl_chrsht_skils"] if alloy_header!=null else ["pnl_chrsht_char","pnl_chrsht_skils"]:
 		prewarmed_page_keys.append(frame.art.request_model(name,"",{},0,"gui_boxes_ingame",[],Rect2(0,0,definition.size.x,background_height)))
-	prewarmed_page_keys.append(frame.art.request_model("pnl_chrsht_char","",{},0,"gui_shield",[],Rect2(3,211,32,32)))
+	if alloy_header==null: prewarmed_page_keys.append(frame.art.request_model("pnl_chrsht_char","",{},0,"gui_shield",[],Rect2(3,211,32,32)))
 	layout_ready=true
 	if alloy_header==null: panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
 	panel.custom_minimum_size=definition.size; panel.size=definition.size
@@ -194,8 +196,9 @@ func activate() -> void:
 	for index in 3:
 		panel.tabs[index].tooltip_text=text_owner.raw({"strRef":[0x2940,0x147,0x146][index]})
 	footer.gui_input.connect(footer_input)
-	var level_entry:=Plan.entry(definition.models,"ctl_chrsht_lvlup",definition.page_origin+definition.models.pnl_chrsht_char.hooks.levelupbutton)
-	frame.button(panel.level_button,level_entry,stage,models,false); frame.button_caption(panel.level_button,text_owner.raw({"strRef":0x209a}))
+	if alloy_header==null:
+		var level_entry:=Plan.entry(definition.models,"ctl_chrsht_lvlup",definition.page_origin+definition.models.pnl_chrsht_char.hooks.levelupbutton)
+		frame.button(panel.level_button,level_entry,stage,models,false); frame.button_caption(panel.level_button,text_owner.raw({"strRef":0x209a}))
 	page_root=control(stage,Rect2(definition.page_origin,definition.page_size)); page_root.clip_contents=true
 	# Header/tab artwork remains above the page, which starts below their hooks.
 	stage.move_child(page_root, 0 if alloy_header!=null else 1)
@@ -242,25 +245,21 @@ func render() -> void:
 	if alloy_header==null:
 		panel.notice.hide()
 		for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
+	if alloy_header!=null and panel.page==0:
+		details_list(panel.state.model,alloy_header.details_origin)
+		return
 	var background: String="pnl_chrsht_char" if panel.page==0 else "pnl_chrsht_skils"
 	var page_bounds := Rect2(0,0,definition.size.x,background_height)
 	frame.brighten_dividers(image(background,page_root,page_bounds,"gui_boxes_ingame",page_bounds), true)
 	if panel.page==0: statistics()
 	else: entries()
-	panel.level_button.visible=panel.page==0 and panel.wanted and bool(panel.state.get("canLevelUp",false))
+	if alloy_header==null: panel.level_button.visible=panel.page==0 and panel.wanted and bool(panel.state.get("canLevelUp",false))
 func statistics() -> void:
 	var model: Dictionary=panel.state.model; var layout: Dictionary=definition.models.pnl_chrsht_char
 	picture("portrait",Rect2(1,0,128,200),page_root)
 	# The shield is a separate original texture layer; never stretch the tall page.
 	image("pnl_chrsht_char",page_root,Rect2(3,211,32,32),"gui_shield",Rect2(3,211,32,32))
-	var race: String=str(model.get("race",""))
-	var alignment: String=str(model.get("alignment",""))
-	var lines:=PackedStringArray()
-	if not race.is_empty() or not alignment.is_empty():
-		lines.append(", ".join([race,alignment]) if not race.is_empty() and not alignment.is_empty() else race+alignment)
-	for item in model.get("classes",[]): lines.append(str(item))
-	if not model.get("classes",[]).is_empty(): lines.append("")
-	label("race","\n".join(lines),Plan.box(layout,"racealignclass0","racealignclass1"),page_root,Plan.LEFT_CAPTION)
+	label("race",class_caption(model),Plan.box(layout,"racealignclass0","racealignclass1"),page_root,Plan.LEFT_CAPTION)
 	var names: Dictionary={"STR":["strength",0x87],"DEX":["dexterity",0x85],"CON":["constitution",0x84],"INT":["intelligence",0x86],"WIS":["wisdom",0x88],"CHA":["charisma",0x83]}
 	for row in model.get("abilities",[]):
 		var key:=str(row.key).to_upper()
@@ -273,10 +272,26 @@ func statistics() -> void:
 			var adjustment: int=int(row.get("adjustment" if field=="score" else "modifierAdjustment",0))
 			if adjustment!=0: target.add_theme_color_override("font_color",preload("res://systems/native_data/character_record_values.gd").tone(adjustment))
 		picture("ability:"+str(row.key),Rect2(layout.hooks[prefix+"icon"]-Vector2(8,8),Vector2(16,16)),page_root)
-	for pair in [["armorclass",panel.value(model.get("armorClass"))],["hitpoints",panel.value(model.get("currentHP"))+"/"+panel.value(model.get("maximumHP"))],["lac",text_owner.raw({"strRef":0x141})],["lhp",text_owner.raw({"strRef":0x140})],["experience",str(model.get("labels",{}).get("experience","Experience"))+": "+panel.value(model.get("experience"))],["nextlevel",str(model.get("labels",{}).get("nextLevel","Next level"))+": "+panel.value(model.get("nextExperience"))]]:
+	for pair in vital_captions(model):
 		var caption:=Plan.LEFT_CAPTION if pair[0] in ["lac","lhp","experience","nextlevel"] else Plan.CAPTION
 		label(pair[0],pair[1],Plan.box(layout,pair[0]+"0",pair[0]+"1"),page_root,caption)
-	var details:=scroll("details","ctl_chrsht_lstbx",page_root,layout.hooks.list,"",maxf(1,page_root.size.y-layout.hooks.list.y-PAGE_FOOTER_INSET))
+	details_list(model,layout.hooks.list)
+
+func class_caption(model: Dictionary) -> String:
+	var race: String=str(model.get("race",""))
+	var alignment: String=str(model.get("alignment",""))
+	var lines:=PackedStringArray()
+	if not race.is_empty() or not alignment.is_empty():
+		lines.append(", ".join([race,alignment]) if not race.is_empty() and not alignment.is_empty() else race+alignment)
+	for item in model.get("classes",[]): lines.append(str(item))
+	if not model.get("classes",[]).is_empty(): lines.append("")
+	return "\n".join(lines)
+
+func vital_captions(model: Dictionary) -> Array:
+	return [["armorclass",panel.value(model.get("armorClass"))],["hitpoints",panel.value(model.get("currentHP"))+"/"+panel.value(model.get("maximumHP"))],["lac",text_owner.raw({"strRef":0x141})],["lhp",text_owner.raw({"strRef":0x140})],["experience",str(model.get("labels",{}).get("experience","Experience"))+": "+panel.value(model.get("experience"))],["nextlevel",str(model.get("labels",{}).get("nextLevel","Next level"))+": "+panel.value(model.get("nextExperience"))]]
+
+func details_list(model: Dictionary,origin: Vector2) -> void:
+	var details:=scroll("details","ctl_chrsht_lstbx",page_root,origin,"",maxf(1,page_root.size.y-origin.y-PAGE_FOOTER_INSET))
 	var text:=Text.label({},details.size.x); details.add_child(text)
 	text.set_meta("native_text_color",Color.WHITE)
 	text.add_theme_color_override("default_color",Color.WHITE)

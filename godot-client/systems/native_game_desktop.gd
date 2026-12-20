@@ -765,15 +765,24 @@ func inspect_sheet_entry(message: Dictionary) -> void:
 	sheet.receive({"kind":"sheet-description","viewId":sheet.view_id,"page":sheet.page,"entryId":id,"description":rules.description("skills" if sheet.page==1 else "feat",int(row.id))})
 	if sheet.page==1: command({"kind":"native-panel","panel":"skill","open":true,"skillId":int(row.id)}.merged(scope))
 	else: command({"kind":"native-panel","panel":"feat","open":true,"featId":int(row.id)}.merged(scope))
+func sheet_portrait() -> String:
+	var displayed:=sheet_character()
+	var resource:=rules.portrait(displayed) if not displayed.is_empty() else ""
+	if sheet_context.is_empty() and resource.is_empty() and not party.rows.is_empty() and not str(party.rows[0].portraitKey).is_empty():
+		resource=str(party.rows[0].portraitKey).left(-1)+"l"
+	return resource
+
 func bind_sheet_art() -> void:
 	if closed or sheet.state.is_empty(): return
-	if sheet.image_nodes.has("portrait"):
-		var displayed:=sheet_character();var resource:=rules.portrait(displayed) if not displayed.is_empty() else ""
-		if sheet_context.is_empty() and resource.is_empty() and not party.rows.is_empty() and not str(party.rows[0].portraitKey).is_empty(): resource=str(party.rows[0].portraitKey).left(-1)+"l"
-		if not sheet_context.is_empty() and resource.is_empty():sheet.image_nodes.portrait.texture=null
-		else:art.bind_portrait(sheet.image_nodes.portrait,resource)
-	for key in ["Str","Dex","Con","Int","Wis","Cha"]:
-		if sheet.image_nodes.has("ability:"+key): art.bind(sheet.image_nodes["ability:"+key],"gui_chrsht_"+key.to_lower())
+	if sheet.page==0:
+		if owner_ui.alloy_party: return
+		if sheet.image_nodes.has("portrait"):
+			var resource:=sheet_portrait()
+			if not sheet_context.is_empty() and resource.is_empty(): sheet.image_nodes.portrait.texture=null
+			else: art.bind_portrait(sheet.image_nodes.portrait,resource)
+		for key in ["Str","Dex","Con","Int","Wis","Cha"]:
+			if sheet.image_nodes.has("ability:"+key): art.bind(sheet.image_nodes["ability:"+key],"gui_chrsht_"+key.to_lower())
+		return
 	for entry in sheet.state.get("entries",[]):
 		if sheet.image_nodes.has("entry:"+str(entry.entryId)): art.bind(sheet.image_nodes["entry:"+str(entry.entryId)],str(entry.icon))
 func refresh_book() -> void:

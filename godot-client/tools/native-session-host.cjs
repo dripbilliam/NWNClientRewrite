@@ -683,6 +683,35 @@ async function finish(reason){
     report.sheetWireVerified=exact(sent.map(row=>row.page),[0,1,2,0,-1])&&sent.every((row,i)=>
      row.sent===true&&row.open===(i<4)&&row.actorId===owner&&row.owner===owner&&row.subject===owner&&
      Number.isSafeInteger(row.actorLifetime)&&row.actorLifetime>0&&row.actorLifetime===row.subjectLifetime&&row.actorLifetime===sent[0].actorLifetime);
+    const abilities=['str','dex','con','int','wis','cha'];
+    const fields=['racealignclass','lstrength','ldexterity','lconstitution','lintelligence','lwisdom','lcharisma',
+     ...abilities.flatMap(k=>[k+'stat',k+'mod']),'armorclass','hitpoints','lac','lhp','experience','nextlevel'];
+    const resident=n=>Number.isSafeInteger(n)&&n>=0;
+    // A new stats view after the two list pages must own fresh CX objects.
+    const ids=new Set();
+    const fresh=id=>Number.isSafeInteger(id)&&id!==0&&!ids.has(id)&&ids.add(id);
+    const stats=body=>{
+     if(!body||!fresh(body.page)||body.parent!==sheet.panel||body.model!=='pnl_chrsht_char'||body.level!==null||
+        body.portrait!==sheet.portrait||!resident(body.portraitPart)||!resident(body.portraitRecipe)||
+        !Array.isArray(body.icons)||body.icons.length!==abilities.length||
+        !Array.isArray(body.fields)||body.fields.length!==fields.length)return false;
+     const needed=new Set(fields);
+     return abilities.every(k=>{
+      const icon=body.icons.find(row=>row?.hook===k+'icon');
+      return icon&&fresh(icon.button)&&icon.parent===body.page&&icon.model==='gui_icon_1x1m'&&
+       icon.icon==='gui_chrsht_'+k&&resident(icon.recipe);
+     })&&body.fields.every(f=>f&&needed.delete(f.hook)&&fresh(f.object)&&typeof f.text==='string'&&f.text.trim().length>0&&
+      Number.isSafeInteger(f.vertices)&&f.vertices>0&&Array.isArray(f.color)&&f.color.length===3&&
+      f.color.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
+    };
+    const art=first?.sheetArt;
+    report.sheetStatisticsVerified=!!(fresh(sheet?.panel)&&typeof sheet.portrait==='string'&&sheet.portrait.length>0&&
+     art?.portrait===sheet.portrait&&Array.isArray(art.existing)&&art.existing.length===2&&
+     Array.isArray(art.requests)&&art.requests.length===0&&
+     sheet.staleCharacter===true&&Array.isArray(sheet.statistics)&&sheet.statistics.length===4&&
+     stats(sheet.statistics[0])&&sheet.statistics[1]===null&&sheet.statistics[2]===null&&stats(sheet.statistics[3])&&
+     Array.isArray(sheet.coverage)&&sheet.coverage.length===2&&sheet.coverage.every(row=>
+      ['armorClass','experience','nextExperience','currentHP','maximumHP'].every(k=>typeof row?.[k]==='boolean')));
     const verified=Number.isSafeInteger(owner)&&sheet?.owner===owner&&sheet.subject===owner&&
      [sheet.scene,sheet.camera].every(id=>Number.isSafeInteger(id)&&id!==0)&&typeof sheet.caption==='string'&&sheet.caption.length>0&&
      exact(sheet.models,['pnl_chrsht','ctl_btn_x','ctl_chr_btn_tab1','ctl_chr_btn_tab2','ctl_chr_btn_tab3','ctl_chrsht_resiz'])&&
@@ -691,7 +720,8 @@ async function finish(reason){
      Array.isArray(sheet.presents)&&sheet.presents.length===4&&sheet.presents.every(n=>Number.isSafeInteger(n)&&n>0)&&
      Number.isFinite(sheet.height)&&sheet.height>20&&sheet.resizedHeight===sheet.height-20&&sheet.restoredHeight===sheet.height&&
      sheet.closed===true&&sheet.stale===true&&sheet.detached===true&&last?.characterSheet===null;
-    if(!verified||!report.sheetWireVerified)report.failure??='Incomplete character sheet root, page requests or release';
+    if(!verified||!report.sheetWireVerified||!report.sheetStatisticsVerified)
+     report.failure??='Incomplete character sheet root, statistics, page requests or release';
    }
    const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
