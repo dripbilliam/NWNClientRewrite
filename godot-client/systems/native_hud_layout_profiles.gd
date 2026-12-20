@@ -88,8 +88,11 @@ func open_for(value: String, ui) -> void:
 func _panels() -> Dictionary:
 	if not is_instance_valid(owner_ui) or not is_instance_valid(owner_ui.desktop) or not is_instance_valid(owner_ui.inventory): return {}
 	var desktop = owner_ui.desktop
-	return {"inventory":owner_ui.inventory.ui, "character-sheet":desktop.sheet, "spellbook":desktop.book,
+	var panels := {"inventory":owner_ui.inventory.ui, "character-sheet":desktop.sheet, "spellbook":desktop.book,
 		"area-map":desktop.area_map, "journal":desktop.journal, "players":desktop.players}
+	# CX owns its window geometry. The profile can still request open or closed.
+	if owner_ui.alloy_party: panels.erase("spellbook")
+	return panels
 
 func _layout_ready() -> bool:
 	return not identity.is_empty() and is_instance_valid(owner_ui) and owner_ui.presentation_enabled \
@@ -103,6 +106,7 @@ func capture_layout() -> Dictionary:
 	var desktop = owner_ui.desktop
 	var windows := {}
 	var panels := _panels()
+	if owner_ui.alloy_party: windows.spellbook = {"visible":desktop.alloy_spells.opened}
 	for key in panels:
 		var panel: Control = panels[key]
 		if not is_instance_valid(panel): continue
@@ -125,6 +129,7 @@ func apply_layout(value: Dictionary) -> bool:
 	var panels := _panels()
 	if not active:
 		for key in panels: visibility_baseline[key] = {"visible":_visible(key, panels[key])}
+		if owner_ui.alloy_party: visibility_baseline.spellbook = {"visible":desktop.alloy_spells.opened}
 	for key in panels:
 		var panel: Control = panels[key]
 		panel.set_hud_layout_position(next.windows.get(key, {}).get("position"))
@@ -160,6 +165,9 @@ func _apply_visibility(windows: Dictionary) -> void:
 	var panels := _panels()
 	# Close unwanted windows first before admitting the new set through ordinary owners.
 	for desired in [false, true]:
+		if owner_ui.alloy_party and windows.get("spellbook", {}).get("visible") == desired \
+				and desktop.alloy_spells.opened != desired:
+			desktop.panel(PANEL_COMMANDS.spellbook)
 		for key in panels:
 			var row: Dictionary = windows.get(key, {})
 			if not row.has("visible") or row.visible != desired or _visible(key, panels[key]) == desired: continue
@@ -170,6 +178,7 @@ func restore_default() -> bool:
 	if not _layout_ready(): return false
 	var windows := {}
 	var panels := _panels()
+	if owner_ui.alloy_party: windows.spellbook = {"visible":false}
 	for key in panels: windows[key] = {"position":panels[key].default_hud_layout_position(), "visible":false}
 	return apply_layout({"windows":windows, "character_height":owner_ui.desktop.sheet_frame.default_hud_height()})
 

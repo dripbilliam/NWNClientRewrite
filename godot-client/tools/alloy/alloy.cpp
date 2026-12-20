@@ -24,6 +24,7 @@ namespace {
 namespace fs = std::filesystem;
 
 using ReadFn = int (*)(const char*, int, const uint8_t**);
+using SpellTarget = int (*)(int64_t, uint32_t, int*, int*, float*, char*, int);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
@@ -152,6 +153,15 @@ struct Client {
  int (*note_scroll_span)(int, int, int, double, float*);
  int (*note_scroll)(int, int, int, double, double, const char*, const char*);
  int (*note_close)(int, int, int);
+ int (*cx_spell_begin)(int, int64_t, uint32_t, const char*, const int32_t*, int, SpellTarget);
+ int (*cx_spell_table)(int, int64_t, const char**, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
+ int (*cx_spell_player)(int, int64_t, const int32_t*, int, const int32_t*, int, int);
+ int (*cx_spell_class)(int, int64_t, int, const char*, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
+ int (*cx_spell_state)(int, int64_t, uint32_t, uint32_t, const float*, const int32_t*, int);
+ int (*cx_spell_key)(int, int64_t, int, const char*, const char*, int*);
+ int (*cx_spell_window)(int, int64_t, int, int, int, int*);
+ int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
+ int (*cx_spell_end)(int, int64_t);
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
  int (*cx_chat_state)(int, int64_t, int, int, int, int);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -402,6 +412,15 @@ void bind_client() {
  bind("NoteScrollSpan", api.note_scroll_span);
  bind("NoteScroll", api.note_scroll);
  bind("NoteClose", api.note_close);
+ bind("CxSpellBegin", api.cx_spell_begin);
+ bind("CxSpellTable", api.cx_spell_table);
+ bind("CxSpellPlayer", api.cx_spell_player);
+ bind("CxSpellClass", api.cx_spell_class);
+ bind("CxSpellState", api.cx_spell_state);
+ bind("CxSpellKey", api.cx_spell_key);
+ bind("CxSpellWindow", api.cx_spell_window);
+ bind("CxSpellEvent", api.cx_spell_event);
+ bind("CxSpellEnd", api.cx_spell_end);
  bind("CxChatBegin", api.cx_chat_begin);
  bind("CxChatState", api.cx_chat_state);
  bind("CxChatRoster", api.cx_chat_roster);
@@ -596,6 +615,7 @@ struct Variant {
  }
 };
 std::optional<Variant> catalog;
+std::optional<Variant> spell_owner;
 std::optional<Variant> chat_owner;
 std::optional<Variant> menu_owner;
 
@@ -644,6 +664,32 @@ int item_slots(int64_t owner, int parent, void* state, ItemSlot emit) noexcept {
             static_cast<int>(spontaneous.integer()))) return -1;
   }
   return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
+
+int spell_target(int64_t view, uint32_t id, int* type, int* attitude, float* xyz, char* name, int capacity) noexcept {
+ try {
+  if (GetCurrentThreadId() != owner_thread || !spell_owner ||
+      static_cast<int64_t>(object_id(spell_owner->data)) != view || !object_from_id(object_id(spell_owner->data))) return -1;
+  Variant oid(static_cast<int64_t>(id));
+  GDExtensionConstVariantPtr args[] = {oid.data};
+  Variant row(*spell_owner, "target", args, 1);
+  if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  auto count = Variant(row, "size", nullptr, 0).integer();
+  if (count == 0) return 0;
+  if (count != 4) return -1;
+  Variant kind(row, 0), reaction(row, 1), label(row, 2), point(row, 3);
+  if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+      type_of(point.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3 ||
+      kind.integer() < 0 || kind.integer() > 255 || reaction.integer() < 0 || reaction.integer() > 255) return -1;
+  *type = static_cast<int>(kind.integer());
+  *attitude = static_cast<int>(reaction.integer());
+  as_vector3(xyz, point.data);
+  auto text = Text(label.data).bytes();
+  if (text.size() >= INT32_MAX) return -1;
+  const int required = static_cast<int>(text.size()) + 1;
+  if (capacity >= required) std::memcpy(name, text.c_str(), required);
+  return required;
  } catch (...) { return -1; }
 }
 
@@ -958,6 +1004,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
+                CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -1106,6 +1153,15 @@ Method methods[] = {
  {Op::NoteScrollSpan, "note_scroll_span", "iiif", {"generation", "view", "serial", "time"}},
  {Op::NoteScroll, "note_scroll", "iiiffss", {"generation", "view", "serial", "time", "offset", "up", "down"}},
  {Op::NoteClose, "note_close", "iii", {"generation", "view", "serial"}},
+ {Op::CxSpellBegin, "cx_spell_begin", "ilousI", {"generation", "view", "owner", "player", "character", "keys"}},
+ {Op::CxSpellTable, "cx_spell_table", "ilaIII", {"generation", "view", "labels", "fields", "costs", "domains"}},
+ {Op::CxSpellPlayer, "cx_spell_player", "ilIIi", {"generation", "view", "feats", "bonus_feats", "class_count"}},
+ {Op::CxSpellClass, "cx_spell_class", "ilisIIIII", {"generation", "view", "index", "name", "fields", "spell_levels", "levels", "known", "slots"}},
+ {Op::CxSpellState, "cx_spell_state", "iluuvI", {"generation", "view", "locked", "hovered", "player_position", "input"}},
+ {Op::CxSpellKey, "cx_spell_key", "iliss", {"generation", "view", "key", "entered", "paste"}},
+ {Op::CxSpellWindow, "cx_spell_window", "iliii", {"generation", "view", "command", "x", "y"}},
+ {Op::CxSpellEvent, "cx_spell_event", "il", {"generation", "view"}},
+ {Op::CxSpellEnd, "cx_spell_end", "il", {"generation", "view"}},
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
  {Op::CxChatState, "cx_chat_state", "iliiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground" }},
  {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
@@ -1708,6 +1764,81 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::NoteClose:
    rc = client.note_close(integers[0], integers[1], integers[2]);
    break;
+  case Op::CxSpellBegin: {
+   if (spell_owner || !object_from_id(object_id(args[2])) || static_cast<int64_t>(object_id(args[2])) != signed64)
+    return "Invalid or repeated spellbook owner";
+   PackedInput keys(args[5], as_indices);
+   spell_owner.emplace(args[2]);
+   rc = client.cx_spell_begin(integers[0], signed64, object_ids[3], text[0].c_str(), keys.indices(), keys.count, spell_target);
+   if (rc) spell_owner.reset();
+   break;
+  }
+  case Op::CxSpellTable: {
+   Variant spell_text(args[2]);
+   auto size = Variant(spell_text, "size", nullptr, 0).integer();
+   PackedInput data(args[3], as_indices), costs(args[4], as_indices), domains(args[5], as_indices);
+   if (size <= 0 || size > INT32_MAX || size * 3 != data.count) return "Incomplete spell table";
+   std::vector<std::string> storage(static_cast<size_t>(size));
+   std::vector<const char*> labels(storage.size());
+   for (int i = 0; i < size; i++) {
+    Variant label(spell_text, i);
+    if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Invalid spell text";
+    storage[i] = Text(label.data).bytes();
+    labels[i] = storage[i].c_str();
+   }
+   rc = client.cx_spell_table(integers[0], signed64, labels.data(), static_cast<int>(size), data.indices(), data.count,
+                              costs.indices(), costs.count, domains.indices(), domains.count);
+   break;
+  }
+  case Op::CxSpellPlayer: {
+   PackedInput feats(args[2], as_indices), bonus(args[3], as_indices);
+   rc = client.cx_spell_player(integers[0], signed64, feats.indices(), feats.count, bonus.indices(), bonus.count, integers[4]);
+   break;
+  }
+  case Op::CxSpellClass: {
+   PackedInput fields(args[4], as_indices), spells(args[5], as_indices), levels(args[6], as_indices);
+   PackedInput known(args[7], as_indices), slots(args[8], as_indices);
+   rc = client.cx_spell_class(integers[0], signed64, integers[2], text[0].c_str(), fields.indices(), fields.count,
+                             spells.indices(), spells.count, levels.indices(), levels.count, known.indices(), known.count,
+                             slots.indices(), slots.count);
+   break;
+  }
+  case Op::CxSpellState: {
+   float xyz[3];
+   as_vector3(xyz, const_cast<void*>(args[4]));
+   PackedInput input(args[5], as_indices);
+   rc = client.cx_spell_state(integers[0], signed64, object_ids[2], object_ids[3], xyz, input.indices(), input.count);
+   break;
+  }
+  case Op::CxSpellKey:
+  case Op::CxSpellWindow: {
+   int value{};
+   rc = method.op == Op::CxSpellKey
+        ? client.cx_spell_key(integers[0], signed64, integers[2], text[0].c_str(), text[1].c_str(), &value)
+        : client.cx_spell_window(integers[0], signed64, integers[2], integers[3], integers[4], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxSpellEvent: {
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   rc = client.cx_spell_event(integers[0], signed64, &*result,
+      [](void* out, const char* kind, uint32_t spell, uint32_t target, int cls, int domain, int meta, int spontaneous,
+         int slot, float* xyz, const char* value) noexcept {
+       auto& row = *static_cast<Variant*>(out);
+       row.append(Variant(kind));
+       row.append(Variant(static_cast<int64_t>(spell)));
+       row.append(Variant(static_cast<int64_t>(target)));
+       for (int x : {cls, domain, meta, spontaneous, slot}) row.append(Variant(static_cast<int64_t>(x)));
+       row.append(Variant(xyz));
+       row.append(Variant(value));
+      });
+   break;
+  }
+  case Op::CxSpellEnd: {
+   rc = client.cx_spell_end(integers[0], signed64);
+   if (!rc) spell_owner.reset();
+   break;
+  }
   case Op::CxChatBegin: {
    if (!object_from_id(object_id(args[2])) || static_cast<int64_t>(object_id(args[2])) != signed64)
     return "Invalid CX chat owner";
@@ -2213,12 +2344,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    invocation.drop_catalog = true;
    rc = client.retire();
    menu_owner.reset();
+   spell_owner.reset();
    break;
   case Op::Shutdown:
    invocation.drop_catalog = true;
    rc = client.shutdown();
    menu_owner.reset();
    chat_owner.reset();
+   spell_owner.reset();
    if (!rc) started = false;
    break;
   case Op::PlayerSample: return output(client.player_sample);
@@ -2313,6 +2446,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::NoteMetrics ||
        method.op == Op::NoteScrollSpan ||
+       method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
@@ -2346,6 +2480,7 @@ void deinitialize(void*, GDExtensionInitializationLevel level) {
  actor_events.clear();
  menu_owner.reset();
  chat_owner.reset();
+ spell_owner.reset();
  catalog.reset();
  started = false;
  unregister_class(library, Name("NwnAlloy").data);

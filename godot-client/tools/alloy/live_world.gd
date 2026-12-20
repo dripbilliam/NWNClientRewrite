@@ -643,6 +643,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(PartyScroll.sync(party, _generation)): return false
 	if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
 	if not _accept(QuickbarPanel.sync(ui, world, _generation)): return false
+	if not _accept(ui.desktop.alloy_spells.sync(_generation, get_tree())): return false
 	var shortcuts = ui.desktop.quickbar
 	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_compass", _generation, player.id,
 			int(shortcuts.quickbar_id >= 0 and shortcuts.quickbar_show_compass), roundi(_root.get_visible_rect().size.x),
@@ -828,6 +829,8 @@ func retire(owner: Node = null) -> void:
 	if is_inside_tree():
 		var ui = get_tree().get("gameplay_ui")
 		if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
+			if is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
+				_accept(ui.desktop.alloy_spells.retire())
 			_accept(ui.inventory.alloy_inventory.retire())
 		if is_instance_valid(ui) and is_instance_valid(ui.chat): ui.chat.retire()
 		_accept(QuickbarPanel.release(ui, _generation))

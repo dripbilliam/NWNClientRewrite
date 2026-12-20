@@ -54,20 +54,30 @@ func shortcut(actor: Dictionary,binding: Dictionary) -> Dictionary:
 	selected.spontaneous=int(convert)
 	var base_level: int=domain if domain else rules.spell_level(id,int(classes(actor)[index].id)) if index>=0 and index<classes(actor).size() else 255
 	return {"binding":selected,"uses":"S" if convert else uses,"enabled":ready_conversion(actor,index,base_level+rules.meta_cost(meta)) if convert else uses>0}
+func casting_score(actor: Dictionary,ability: int) -> int:
+	# Original7f6b20 subtracts active bonuses before testing minimum ability.
+	if ability<0 or ability>=6: return -1
+	var cache: Dictionary=actor.get("clientAbilityCache",{})
+	var source: Variant=actor.get("playerState",{}).get("abilities")
+	var base: Variant=cache.get("base",source.get("base") if source is Dictionary else null)
+	var bonus: Array=cache.get("bonuses",[0,0,0,0,0,0]); var gains:=Skills.class_gains({"classes":classes(actor)},rules.text.tables)
+	var racial: Dictionary=actor.get("replicated",{}).get("stats",{}); var race: Dictionary=rules.row("racialtypes",int(racial.get("racialType",racial.get("fieldD20",-1))))
+	if not base is Array or base.size()<6 or bonus.size()<6 or gains.size()<6 or race.is_empty(): return -1
+	var adjustment:=Values.signed8(int(bonus[ability])); var score:=Values.signed8(maxi(3,Values.signed8(int(base[ability]))+Values.signed8(number(race,str(Skills.KEYS[ability])+"Adjust"))+int(gains[ability])+adjustment))
+	return (score-adjustment)&255
+func casting_minimum_met(score: int,level: int) -> bool:
+	return score>=level-1+rules.rule_value("CHARGEN_BASE_ABILITY_MIN_PRIMARY",11)
 func spell_gain(actor: Dictionary,index: int,level: int) -> int:
 	# Original7f6b20 uses the arrival-ordered client ability cache, not remaining
 	# spontaneous uses (which can be zero while the menu must remain visible).
 	var cls:=class_row(actor,index); var ability: int=["STR","DEX","CON","INT","WIS","CHA"].find(str(Rules.cell(cls,"SpellcastingAbil","")).to_upper())
 	if ability<0: note("Spellcasting ability metadata is unavailable"); return 0
 	var cache: Dictionary=actor.get("clientAbilityCache",{})
-	var source: Dictionary=actor.get("playerState",{}).get("abilities",{})
-	var base: Array=cache.get("base",source.get("base",[])) if cache.get("base",source.get("base",[])) is Array else []
-	var current: Array=cache.get("current",source.get("current",[])) if cache.get("current",source.get("current",[])) is Array else []
-	var bonus: Array=cache.get("bonuses",[0,0,0,0,0,0]); var gains:=Skills.class_gains({"classes":classes(actor)},rules.text.tables)
-	var racial: Dictionary=actor.get("replicated",{}).get("stats",{}); var race: Dictionary=rules.row("racialtypes",int(racial.get("racialType",racial.get("fieldD20",-1))))
-	if base.size()<6 or current.size()<6 or gains.size()<6 or race.is_empty(): note("Received spell-gain ability/race state is unavailable"); return 0
-	var adjustment:=Values.signed8(int(bonus[ability])); var score:=Values.signed8(maxi(3,Values.signed8(int(base[ability]))+Values.signed8(number(race,str(Skills.KEYS[ability])+"Adjust"))+int(gains[ability])+adjustment))
-	if ((score-adjustment)&255)<level-1+rules.rule_value("CHARGEN_BASE_ABILITY_MIN_PRIMARY",11): return 0
+	var source: Variant=actor.get("playerState",{}).get("abilities")
+	var current: Variant=cache.get("current",source.get("current") if source is Dictionary else null)
+	var score:=casting_score(actor,ability)
+	if score<0 or not current is Array or current.size()<6: note("Received spell-gain ability/race state is unavailable"); return 0
+	if not casting_minimum_met(score,level): return 0
 	var raw_modifier: Variant=Values.modifier(int(current[ability]),rules.text.tables)
 	if raw_modifier==null: note("Spell-gain modifier rules are invalid"); return 0
 	var modifier:=Values.signed8(int(raw_modifier)+(Values.signed8(int(cache.get("dex",0))) if ability==1 else 0)); var extra:=0

@@ -1852,7 +1852,9 @@ async function finish(reason){
    }
    try{
     if(message.kind==='native-level-up')levelReply=require('./native-level-up-reply-scope.cjs').captureLevelUpReplyScope(message)??{};
-    if(message.kind==='native-cast'&&Number.isSafeInteger(message.requestId)&&message.actorId!==input.actorId)throw Error('Quickcast belongs to an old controlled creature');
+    // Do not reassign an already-issued action to a different controlled creature.
+    if(['native-cast','native-spell-like','native-prepare','native-quickbar-assign'].includes(message.kind)&&message.actorId!==input.actorId)
+     throw Error('Spell or quickbar action belongs to an old controlled creature');
     if(levelSourceCheck&&message.kind==='native-level-up')levelSourceObservation=levelSourceHarness.request(session,lobby.connection,input);
     const handlers={'native-barter':'barterInput','native-script-target':'selectScriptTarget','native-nui-input':'nuiInput','native-cancel-action':'cancelAction','native-rest':'rest','native-pause-toggle':'togglePause','native-quick-save':'quickSave','native-disengage':'disengage','native-cancel-polymorph':'cancelPolymorph','native-panel':'hudPanel','native-cast':'castSpell','native-spell-like':'castSpellLike','native-feat':'useFeat','native-mode':'changeMode','native-quickbar-assign':'assignQuickbar','native-quickbar-activate':'activateQuickbar','native-prepare':'prepareSpell','native-player-attitude':'playerAttitude','native-associate':'associateCommand','native-quickchat':'quickChat','native-level-up':'levelUp','native-store':'storeInput','native-item-ability':'useItem','native-possess':'possessFamiliar'};
     if(message.kind==='native-emote')result=await session.playEmote(input);

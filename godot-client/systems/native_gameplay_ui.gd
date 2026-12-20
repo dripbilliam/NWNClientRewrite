@@ -288,7 +288,8 @@ func configure_stock_window_slots() -> void:
 		var alternate = inventory_windows.alternate
 		stock_window_slots.watch(alternate.ui, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return alternate.ui.wanted)
 	stock_window_slots.watch(desktop.sheet, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.sheet.wanted)
-	stock_window_slots.watch(desktop.book, StockWindowSlots.REGULAR_PRIORITY, desktop.book.main_window_wanted, desktop.book.close_main_slot)
+	if not alloy_party:
+		stock_window_slots.watch(desktop.book, StockWindowSlots.REGULAR_PRIORITY, desktop.book.main_window_wanted, desktop.book.close_main_slot)
 	stock_window_slots.watch(desktop.area_map, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.area_map.wanted)
 	stock_window_slots.watch(desktop.journal, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.journal.wanted)
 	stock_window_slots.watch(desktop.players, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.players.wanted)
@@ -297,14 +298,15 @@ func configure_stock_window_slots() -> void:
 		func() -> int: return int(barter.state.get("serial", -1)))
 	stock_window_slots.set_map(desktop.area_map, desktop.area_map.open)
 	stock_window_slots.set_dialogue(conversation, inventory.ui, desktop.sheet)
-	desktop.book_frame.native_slot_windows_changed.connect(watch_stock_memorization, CONNECT_DEFERRED)
-	watch_stock_memorization()
+	if not alloy_party:
+		desktop.book_frame.native_slot_windows_changed.connect(watch_stock_memorization, CONNECT_DEFERRED)
+		watch_stock_memorization()
 	controls.child_entered_tree.connect(func(child: Node):
 		if child == inventory.ui.store_panel: watch_stock_store.call_deferred(child))
 	stock_window_slots.set_enabled(true)
 
 func watch_stock_memorization() -> void:
-	if closed or not is_instance_valid(desktop.book_frame.memory): return
+	if closed or alloy_party or not is_instance_valid(desktop.book_frame) or not is_instance_valid(desktop.book_frame.memory): return
 	stock_window_slots.watch(desktop.book_frame.memory, StockWindowSlots.MEMORIZATION_PRIORITY,
 		desktop.book_frame.memory_slot_wanted, desktop.book_frame.close_memory_slot, desktop.book)
 	stock_window_slots.request_refresh()
@@ -322,14 +324,14 @@ func set_manual_minimap_placement(enabled: bool) -> void:
 
 func stock_window_eviction_ready() -> bool:
 	if closed or not presentation_admitted or playing_options_active or get_viewport().gui_is_dragging(): return false
-	if alloy_party and (inventory.alloy_inventory.dragging or inventory.alloy_inventory.keyboard): return false
+	if alloy_party and (inventory.alloy_inventory.dragging or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return false
 	var store = inventory.ui.store_panel
 	if is_instance_valid(store) and store.selection.visible: return false
 	for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
 		if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
 	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
 		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty() \
-		and not desktop.book.carries_spell()
+		and (alloy_party or not desktop.book.carries_spell())
 
 func close_stock_inventory() -> void:
 	if inventory.active_container_id() != InventoryOwner.INVALID:
@@ -1325,7 +1327,7 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	return false
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not presentation_admitted or playing_options_active: return
-	if alloy_party and inventory.alloy_inventory.keyboard: return
+	if alloy_party and (inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return
 	if is_instance_valid(creator) and creator.phase!="closed": return
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return

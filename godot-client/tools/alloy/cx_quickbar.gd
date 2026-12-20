@@ -169,7 +169,7 @@ func _state(event: InputEvent, focus_out := false) -> String:
 		_ctrl = event.pressed if key == KEY_CTRL else event.ctrl_pressed
 		_alt = event.pressed if key == KEY_ALT else event.alt_pressed
 	var focus := viewport.gui_get_focus_owner()
-	_typing = ui.chat.keyboard or ui.inventory.alloy_inventory.keyboard or focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and bool(focus.get_meta(&"alloy_edit", false)))
+	_typing = ui.chat.keyboard or ui.inventory.alloy_inventory.keyboard or ui.desktop.alloy_spells.keyboard or focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and bool(focus.get_meta(&"alloy_edit", false)))
 	var modal: bool = ui.modal_order.has_live_top() or not ui.presentation_admitted
 	var nui: bool = is_instance_valid(ui.nui) and ui.nui.blocks_pointer(point)
 	var covered: bool = not nui and desktop.quickbar_covered(point)

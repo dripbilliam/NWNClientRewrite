@@ -526,6 +526,7 @@ func _action(event: Array) -> String:
 		"Refused":
 			if not event[6].is_empty(): ui.chat.append_message({"text":event[6], "system":true})
 		"Target":
+			if int(ui.desktop.target.get("type", 0)) in [2, 44] and not ui.desktop.target_cursor(id).get("valid", false): return ""
 			ui.desktop.cast_target(id, Vector3.ZERO)
 		"Aim":
 			inventory.ability_requested.emit(id)

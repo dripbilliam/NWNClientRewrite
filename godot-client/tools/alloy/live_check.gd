@@ -201,6 +201,13 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		if not issue.is_empty():
 			_fail(issue)
 			return false
+	if OS.get_environment("NWNANALOG_ALLOY_SPELLBOOK_CHECK") == "1":
+		_advance("CX spellbook", 30)
+		issue = await preload("res://tools/alloy/spellbook_check.gd").check(self, world, visit)
+		if session.closing or not is_processing(): return false
+		if not issue.is_empty():
+			_fail(issue)
+			return false
 	# DbGui.LastIssued is per view. Inspect the actual player-only sample
 	# taken while the bar was hidden, before the restored bar draws last.
 	var native: Variant = visit.partyOnly
@@ -715,6 +722,13 @@ func _process(_delta: float) -> void:
 				if not item_error.is_empty():
 					_fail(item_error)
 					return
+				if OS.get_environment("NWNANALOG_ALLOY_SPELLBOOK_CHECK") == "1":
+					_advance("Cleric spellbook", 30)
+					item_error = await preload("res://tools/alloy/spellbook_check.gd").check(self, world, current)
+					if session.closing or not is_processing(): return
+					if not item_error.is_empty():
+						_fail(item_error)
+						return
 				_advance("disconnect")
 				return
 			if not _dense_lights(current): return
@@ -1250,6 +1264,9 @@ func _process(_delta: float) -> void:
 			var current: Dictionary = renderer.stats()
 			if current.textures != 0 or current.textureReferences != 0:
 				_fail("Alloy texture owners survived disconnect")
+				return
+			if current.get("spells") != null:
+				_fail("The retired CX spellbook is still bound")
 				return
 			if current.get("catalog") != null:
 				_fail("The retired session catalog is still bound")

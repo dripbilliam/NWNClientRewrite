@@ -242,6 +242,7 @@ func _input(event: InputEvent) -> void:
 		return
 	var dispatched: Variant
 	var bar = null if inventory_only else ui.desktop.quickbar_frame.cx_bar
+	var spells = null if inventory_only else ui.desktop.alloy_spells
 	if event is InputEventKey:
 		if not event.pressed: return
 		var focus := get_viewport().gui_get_focus_owner()
@@ -251,6 +252,9 @@ func _input(event: InputEvent) -> void:
 		if event.echo and key in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]: return
 		var paste := DisplayServer.clipboard_get() if keyboard and event.ctrl_pressed and key == KEY_V else ""
 		var entered := String.chr(event.unicode) if event.unicode >= 32 and event.unicode != 127 else ""
+		if not keyboard and is_instance_valid(spells) and spells.key_input(event, key, entered):
+			get_viewport().set_input_as_handled()
+			return
 		if not keyboard and is_instance_valid(inventory) and inventory.key_input(key, event.shift_pressed,
 				event.ctrl_pressed, event.alt_pressed, entered):
 			get_viewport().set_input_as_handled()
@@ -287,8 +291,16 @@ func _input(event: InputEvent) -> void:
 			if dispatched & 1: get_viewport().set_input_as_handled()
 			return
 		var stock := down and _stock_gui_hit(event.position, wheel != 0)
+		if is_instance_valid(spells):
+			_failure = spells.pointer_state(event, stock)
+			if not _failure.is_empty(): return
 		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
 			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
+		if dispatched is int and is_instance_valid(spells):
+			if not (dispatched & 1) and down and button > 0 and spells.mouse_chord(button, at):
+				dispatched |= 1
+			_failure = spells.receive()
+			if not _failure.is_empty(): return
 		if is_instance_valid(inventory) and inventory.generation == generation:
 			_failure = inventory.receive()
 			if not _failure.is_empty(): return

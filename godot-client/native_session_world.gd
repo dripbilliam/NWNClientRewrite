@@ -964,7 +964,11 @@ func apply_chat_enhancements() -> void:
 	gameplay_ui.chat_skin.set_chat_enhancement(enabled, current_character_profile() if enabled else "")
 
 func apply_spellbook_enhancements() -> void:
-	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.desktop.book): return
+	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.desktop): return
+	if is_instance_valid(gameplay_ui.desktop.alloy_spells):
+		gameplay_ui.desktop.alloy_spells.quickcast_enabled = render_settings.quickcast_enabled
+		return
+	if not is_instance_valid(gameplay_ui.desktop.book): return
 	var enabled: bool = render_settings.spellbook_enhancements_enabled
 	gameplay_ui.desktop.book.set_spellbook_enhancements_enabled(enabled)
 	gameplay_ui.desktop.book.set_spellbook_loadout_identity(current_character_profile() if enabled else "")
@@ -3166,7 +3170,8 @@ func configure_world_input() -> void:
 		world_input.configure_target_selection(target_selection_context, nearby_interaction_object, gameplay_ui.controls,
 			gameplay_ui.desktop.art, gameplay_ui.text, str(args.get("menu-layout", "user://native-menu-layout.cfg")),
 			target_selection_sight_clear)
-		gameplay_ui.desktop.quickcast.target_selection_query = world_input.queue_target_quickcast
+		if is_instance_valid(gameplay_ui.desktop.quickcast):
+			gameplay_ui.desktop.quickcast.target_selection_query = world_input.queue_target_quickcast
 		world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 		apply_nearby_interaction_preferences()
 		apply_target_selection_preferences()

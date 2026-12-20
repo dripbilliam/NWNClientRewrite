@@ -89,7 +89,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
-                partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(),
+                partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(),
                 inventory = area?.InventoryStats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
@@ -435,7 +435,8 @@ public static unsafe partial class LiveClient
             if (_area == null) return;
             try
             {
-                CX.Services.Chat.ChatService.ReleaseStandaloneArea();
+                try { ReleaseSpells(); }
+                finally { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
                 _modelCheck?.ObserveScene(_area.Scene);
             }
             finally
