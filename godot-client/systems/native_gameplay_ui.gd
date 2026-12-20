@@ -342,7 +342,8 @@ func stock_window_eviction_ready() -> bool:
 		if is_instance_valid(merchant) and (merchant.has_pointer_capture() or
 				is_instance_valid(merchant.confirmation) and merchant.confirmation.visible): return false
 	elif is_instance_valid(inventory.ui.store_panel) and inventory.ui.store_panel.selection.visible: return false
-	for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
+	if alloy_party and inventory.stack_dialog.wanted: return false
+	for amount in [inventory.gold] if alloy_party else [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
 		if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
 	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
 		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty() \

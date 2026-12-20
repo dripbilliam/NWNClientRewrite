@@ -398,6 +398,29 @@ func toggle() -> bool:
 	if not accepted: ui.chat.append_message({"system":true, "text":ui.text.raw({"strRef":68708})})
 	return accepted and _failure.is_empty()
 
+func split_stack(item: int, amount: int) -> String:
+	if _associate or not _current() or not opened: return "Retired CX inventory split"
+	# Drain earlier page and visibility callbacks before dispatching the approved
+	# quantity. Recheck the same opening and disclosure after those callbacks.
+	var opening: int = inventory.view_serial
+	var owner_view := view
+	var cell: Dictionary = inventory._action_cell(item)
+	var error := _receive_view(false)
+	if not error.is_empty(): return error
+	if not _current() or not opened or view != owner_view or inventory.view_serial != opening \
+			or inventory.pending.has(item) or cell.get("channel") not in ["R", "C"] \
+			or cell.get("inventoryAdmission") == null or cell != inventory._action_cell(item):
+		return "The selected inventory stack changed"
+	if _dirty:
+		error = _publish(inventory.objects[player])
+		if not error.is_empty(): return error
+		_dirty = false
+	if not _published.has(item): return "The selected stack left the CX inventory"
+	error = ClassDB.class_call_static(BACKEND, &"inventory_split", generation, player, view, item, amount)
+	if not error.is_empty(): return error
+	# The installed action posts synchronously. Consume it before any refresh.
+	return _receive_view(false)
+
 func cycle_backpack_tab(direction: int) -> void:
 	key_input(KEY_PAGEUP if direction < 0 else KEY_PAGEDOWN, Input.is_key_pressed(KEY_SHIFT),
 			Input.is_key_pressed(KEY_CTRL), Input.is_key_pressed(KEY_ALT), "")

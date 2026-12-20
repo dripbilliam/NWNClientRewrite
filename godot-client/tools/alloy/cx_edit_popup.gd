@@ -1,6 +1,6 @@
 extends Control
-## Input for the quickslot UTIL_EDITPOPUP. The current CX document owns the
-## draft, caret and selection. Only the accepted stage returns to the shortcut.
+## Shared input for UTIL_EDITPOPUP and the inventory quantity editor.
+## CX owns the live document, caret and selection.
 signal finished(accepted: bool, value: String, ticket: Array)
 
 const BACKEND := &"NwnAlloy"
@@ -29,7 +29,8 @@ var _prompt := -1
 var _notice := ""
 var _text_revision := -1
 var _bound := -1
-var _publication := 0
+# Both forms publish into the same modal editor on the current CX scene.
+static var _publication := 0
 var _generation := -1
 var _pressed := -1
 var _hover := -1
@@ -50,8 +51,11 @@ func _current() -> bool:
 			and is_instance_valid(_dialogs) and not _dialogs.closed and _dialogs.identity() == _ticket \
 			and _ui.desktop.shortcut_scope_valid(_dialogs.scope)
 
+func _available() -> bool:
+	return _ui.presentation_enabled
+
 func _admitted() -> bool:
-	return _current() and _ui.presentation_enabled and modal_lease.active and modal_lease.admits()
+	return _current() and _available() and modal_lease.active and modal_lease.admits()
 
 func allows_pointer_capture() -> bool:
 	return view >= 0 and _bound == serial and _admitted() and _generation == _ui.generation \
@@ -85,7 +89,7 @@ func open_stage(value: String, prompt: int, ticket: Array) -> void:
 	_ticket = ticket.duplicate()
 	_prompt = prompt
 	_seed = value
-	if _current() and _ui.presentation_enabled: modal_lease.activate([serial])
+	if _current() and _available(): modal_lease.activate([serial])
 
 func pause_input() -> void:
 	_cancel_input()
@@ -120,7 +124,7 @@ func _text(selected: bool) -> Variant:
 func _read() -> String:
 	var reply: Variant = _text(false)
 	if reply is Array and reply.size() == 1 and reply[0] is String: return reply[0]
-	_failure = "Cannot read the CX shortcut editor. " + str(reply)
+	_failure = "Cannot read the CX editor. " + str(reply)
 	return ""
 
 static func _invalid(text: String) -> String:
@@ -141,10 +145,19 @@ func _labels() -> String:
 	_text_revision = _ui.text.revision
 	return _label(2, _notice if not _notice.is_empty() else _ui.text.raw({"strRef":_prompt}))
 
+func _publish(generation: int) -> String:
+	return ClassDB.class_call_static(BACKEND, &"edit_popup_open", generation, _publication,
+			_ui.controlled_id, _dialogs.scope.index, serial)
+
+func _controls() -> Array:
+	return [0, 1, 3]
+
+func _bind_action(button: Button, slot: int) -> void:
+	button.pressed.connect(_submit.bind(slot == 0, view))
+
 func _open(generation: int) -> String:
 	_publication += 1
-	var issue: String = ClassDB.class_call_static(BACKEND, &"edit_popup_open", generation, _publication,
-			_ui.controlled_id, _dialogs.scope.index, serial)
+	var issue := _publish(generation)
 	if not issue.is_empty(): return issue
 	_generation = generation
 	view = _publication
@@ -157,11 +170,11 @@ func _open(generation: int) -> String:
 	if not issue.is_empty(): return issue
 	if _notice.is_empty(): _seed = ""
 	var extent: Variant = _bounds(4)
-	if not extent is Rect2 or not extent.has_area(): return "Invalid CX shortcut editor extent " + str(extent)
+	if not extent is Rect2 or not extent.has_area(): return "Invalid CX editor extent " + str(extent)
 	size = extent.size
-	for slot in [0, 1, 3]:
+	for slot in _controls():
 		var bounds: Variant = _bounds(slot)
-		if not bounds is Rect2 or not bounds.has_area(): return "Invalid CX shortcut input bounds " + str(bounds)
+		if not bounds is Rect2 or not bounds.has_area(): return "Invalid CX input bounds " + str(bounds)
 		if slot == 3:
 			edit = EditorHit.new()
 			edit.hit = pick
@@ -186,7 +199,7 @@ func _open(generation: int) -> String:
 			button.button_up.connect(_press.bind(-1, view))
 			button.mouse_entered.connect(_enter.bind(slot, view))
 			button.mouse_exited.connect(_enter.bind(-1, view))
-			button.pressed.connect(_submit.bind(slot == 0, view))
+			_bind_action(button, slot)
 	return ""
 
 func _window() -> String:
@@ -195,13 +208,16 @@ func _window() -> String:
 	return ClassDB.class_call_static(BACKEND, &"edit_popup_window", _generation, view, roundi(origin.x), bottom,
 			_pressed, _hover, int(allows_pointer_capture() and edit.has_focus() and _seed.is_empty()))
 
+func _scope_generation() -> int:
+	return _dialogs.scope.generation
+
 func sync_frame(generation: int, pixel: Callable) -> String:
 	if not _failure.is_empty(): return _failure
 	if not _current(): return release(generation)
-	if generation != _ui.generation or generation != _dialogs.scope.generation: return "Stale shortcut editor generation"
-	if not _ui.presentation_enabled: return suspend(generation)
+	if generation != _ui.generation or generation != _scope_generation(): return "Stale CX editor generation"
+	if not _available(): return suspend(generation)
 	if not modal_lease.active: modal_lease.activate([serial])
-	if modal_lease.ticket.is_empty(): return "Missing shortcut editor modal ownership"
+	if modal_lease.ticket.is_empty(): return "Missing CX editor modal ownership"
 	if not modal_lease.admits(): return _save_and_retire(generation)
 	if view >= 0 and _bound != serial:
 		var issue := _retire(generation)
@@ -245,7 +261,7 @@ func _send(action: String, text := "", value := 0, mods := 0) -> void:
 	if not _failure.is_empty(): return
 	var answer: Variant = ClassDB.class_call_static(BACKEND, &"edit_popup_input", _generation, view, _bound, action, text, value, mods)
 	if answer is String: _failure = answer
-	elif not answer is Array or answer.size() > 1: _failure = "Invalid CX shortcut clipboard result"
+	elif not answer is Array or answer.size() > 1: _failure = "Invalid CX editor clipboard result"
 	elif not answer.is_empty(): DisplayServer.clipboard_set(answer[0])
 
 func _input(event: InputEvent) -> void:
@@ -269,7 +285,7 @@ func _pointer(event: InputEvent, id: int) -> void:
 
 func _retire(generation: int) -> String:
 	if view < 0: return ""
-	if generation != _generation: return "Stale shortcut editor retirement"
+	if generation != _generation: return "Stale CX editor retirement"
 	_cancel_input()
 	hide()
 	var issue: String = ClassDB.class_call_static(BACKEND, &"edit_popup_close", generation, view)

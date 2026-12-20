@@ -252,6 +252,8 @@ struct Client {
  int (*invite_pick)(int, int, int, int, int*);
  int (*invite_close)(int, int);
  int (*edit_popup_open)(int, int, int64_t, int, int);
+ int (*stack_popup_open)(int, int, int64_t, int64_t, int);
+ decltype(cx_inv_add) inventory_split;
  decltype(invite_bounds) edit_popup_bounds;
  decltype(invite_ref) edit_popup_ref;
  decltype(invite_label) edit_popup_label;
@@ -607,6 +609,8 @@ void bind_client() {
  bind("InvitePick", api.invite_pick);
  bind("InviteClose", api.invite_close);
  bind("EditPopupOpen", api.edit_popup_open);
+ bind("StackPopupOpen", api.stack_popup_open);
+ bind("InventorySplit", api.inventory_split);
  bind("EditPopupBounds", api.edit_popup_bounds);
  bind("EditPopupRef", api.edit_popup_ref);
  bind("EditPopupLabel", api.edit_popup_label);
@@ -1249,7 +1253,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
-                EditPopupOpen, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
+                EditPopupOpen, StackPopupOpen, InventorySplit, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
                 StoreOpen, StoreLabel, StoreItem, StoreWindow, StoreDrag, StoreBounds, StorePick, StoreClose, StoreMetrics, StoreSpan, StoreScroll,
                 ExamineOpen, ExamineBounds, ExamineRef, ExamineLabel, ExamineImage, ExamineWindow,
                 ExaminePick, ExamineClose, ExamineMetrics, ExamineSpan, ExamineScroll,
@@ -1485,6 +1489,8 @@ Method methods[] = {
  {Op::InviteWindow, "invite_window", "iiiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "checked_state", "pending"}},
  {Op::InvitePick, "invite_pick", "iiii", {"generation", "view", "x", "y"}},
  {Op::InviteClose, "invite_close", "ii", {"generation", "view"}},
+ {Op::StackPopupOpen, "stack_popup_open", "iiuui", {"generation", "view", "owner", "item", "serial"}},
+ {Op::InventorySplit, "inventory_split", "iului", {"generation", "owner", "view", "item", "amount"}},
  {Op::EditPopupOpen, "edit_popup_open", "iiuii", {"generation", "view", "owner", "slot", "serial"}},
  {Op::EditPopupBounds, "edit_popup_bounds", "iii", {"generation", "view", "slot"}},
  {Op::EditPopupRef, "edit_popup_ref", "iii", {"generation", "view", "slot"}},
@@ -2603,6 +2609,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::InviteClose:
    rc = client.invite_close(integers[0], integers[1]);
+   break;
+  case Op::StackPopupOpen:
+   rc = client.stack_popup_open(integers[0], integers[1], object_ids[2], object_ids[3], integers[4]);
+   break;
+  case Op::InventorySplit:
+   rc = client.inventory_split(integers[0], object_ids[1], signed64, object_ids[3], integers[4]);
    break;
   case Op::EditPopupOpen:
    rc = client.edit_popup_open(integers[0], integers[1], object_ids[2], integers[3], integers[4]);

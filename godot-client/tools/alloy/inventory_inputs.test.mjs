@@ -6,7 +6,7 @@ import {compileFunction} from 'node:vm';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
-import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
+import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,splitItemRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
 import {NativeMessageWriter} from '../../../src/native_message.js';
@@ -557,6 +557,83 @@ test('the independent Godot store keeps its original sale request without CX adm
  const sale={areaId:AREA,areaGeneration:2,actorId:PC,storeGeneration:s.world.store.generation,operation:'sell',itemId};
  assert.equal((await s.storeInput(sale)).sent,true);
  assert.deepEqual(sent,[[...storeRequest(sale)]]);
+});
+
+test('CX stack splits require the same admission, cell and count and send only the chosen quantity',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000120;
+ t.after(()=>s.disconnect());
+ s.world.cxInventory=true;
+ const request={areaId:AREA,areaGeneration:2,itemId,operation:'split',amount:3};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const add={action:'inventory',channel:'R',operation:'A',id:itemId,x:2,y:0,item:{baseItem:75,field454:8}};
+ const split=(sourceCell,amount=request.amount)=>s.itemAction({...request,sourceCell,amount});
+ const admission=()=>s.world.registry.get(itemId).inventoryAdmission;
+ await update(add);
+ const original={channel:'R',ownerId:PC,x:2,y:0,stack:8,inventoryAdmission:admission()};
+ await assert.rejects(split(),/selection changed/);
+ await assert.rejects(s.itemAction({...request,allBackpackPages:true}),/selection changed/);
+ for(const change of [{inventoryAdmission:undefined},{inventoryAdmission:null},{inventoryAdmission:0},
+   {stack:undefined},{stack:7},{ownerId:AREA},{x:3},{y:1}])
+  await assert.rejects(split({...original,...change}),/selection changed/);
+ for(const invalid of [0,1.5,9,65536])await assert.rejects(split(original,invalid),/split amount/);
+ await update({...add,item:{...add.item,field454:5}});
+ assert.equal(admission(),original.inventoryAdmission);
+ await assert.rejects(split(original),/selection changed/);
+ await update({action:'inventory',channel:'R',operation:'D',id:itemId},add);
+ assert.notEqual(admission(),original.inventoryAdmission);
+ await assert.rejects(split(original),/selection changed/);
+ assert.deepEqual(sent,[]);
+ const current={...original,inventoryAdmission:admission()};
+ await update(add);
+ assert.equal((await split(current)).sent,true);
+ assert.deepEqual(sent,[[...splitItemRequest(request)]]);
+ assert.deepEqual(sent[0].slice(0,3),[112,6,23]);
+ assert.equal(s.world.registry.get(itemId).item.field454,8);
+ // A Shift-click can also split an equipped stack. Preserve the CX quantity.
+ await update({action:'inventory',channel:'I',operation:'A',id:itemId,slot:2048,item:{baseItem:20,field454:9}});
+ await assert.rejects(split(current),/selection changed/);
+ const equipped={channel:'I',ownerId:PC,slot:2048,stack:9,inventoryAdmission:admission()};
+ await split(equipped,4);
+ assert.deepEqual(sent[1],[...splitItemRequest({itemId,amount:4})]);
+});
+
+test('CX splits require a live owned container and its current opening receipt',async t=>{
+ const {s,sent,deliver}=harness(),bag=0x80000121,itemId=0x80000122;
+ t.after(()=>s.disconnect());
+ s.world.cxInventory=true;
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const open=()=>deliver({kind:'container-status',primary:1,targetId:bag});
+ const add={action:'inventory',channel:'C',operation:'A',id:itemId,x:1,y:3,item:{baseItem:75,field454:2}};
+ const request={areaId:AREA,areaGeneration:2,itemId,operation:'split',amount:1};
+ const split=sourceCell=>s.itemAction({...request,sourceCell});
+ const cell=()=>({channel:'C',ownerId:bag,x:1,y:3,stack:2,receipt:s.world.inventories.get('C').receipt,
+  inventoryAdmission:s.world.registry.get(itemId).inventoryAdmission});
+ await open();
+ await update(add);
+ await assert.rejects(split(cell()),/item is unavailable/);
+ await update({action:'inventory',channel:'R',operation:'A',id:bag,x:0,y:0,item:{baseItem:24}});
+ const first=cell();
+ await open();
+ await update(add);
+ const current=cell();
+ assert.notEqual(first.receipt,current.receipt);
+ await assert.rejects(split(first),/selection changed/);
+ await assert.rejects(split({...current,receipt:first.receipt}),/selection changed/);
+ await assert.rejects(split({...current,receipt:undefined}),/selection changed/);
+ assert.deepEqual(sent,[]);
+ await split(current);
+ assert.deepEqual(sent,[[...splitItemRequest(request)]]);
+});
+
+test('independent Godot stack splits keep the existing inventory request',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000124;
+ t.after(()=>s.disconnect());
+ await deliver({kind:'object-updates',complete:true,records:[
+  {action:'inventory',channel:'R',operation:'A',id:itemId,x:2,y:0,item:{baseItem:75,field454:2}}]});
+ const request={areaId:AREA,areaGeneration:2,itemId,operation:'split',amount:1,
+  sourceCell:{channel:'R',ownerId:PC,x:2,y:0,stack:2}};
+ await s.itemAction(request);
+ assert.deepEqual(sent,[[...splitItemRequest(request)]]);
 });
 
 test('a withdrawn drag cannot act on the same item re-admitted in the same cell',async t=>{

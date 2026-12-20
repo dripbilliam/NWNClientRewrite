@@ -17,6 +17,9 @@ var _drop_at := Vector2.INF
 var _menu_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_MENU") == "1"
 var _stack_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_STACK") == "1"
 var _restricted_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_RESTRICTED") == "1"
+var _split_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_SPLIT") == "1"
+var _split_at := Vector2i.ZERO
+const Keys = preload("res://tools/alloy/chat_check.gd")
 var _scroll := _stack_purchase or _restricted_purchase
 var _examine_count := 0
 var _examine_pixel := Vector2i.ZERO
@@ -25,10 +28,10 @@ const MerchantExamine = preload("res://tools/alloy/examine_check.gd")
 func _ready() -> void:
 	result.merge({"kind":"store", "endpoint":"127.0.0.1:5135", "fixtureRequests":0,
 			"store":{"hits":[], "windows":[], "dragPurchase":_drag_purchase, "menuPurchase":_menu_purchase,
-			"stackPurchase":_stack_purchase, "restrictedPurchase":_restricted_purchase}}, true)
+			"stackPurchase":_stack_purchase, "restrictedPurchase":_restricted_purchase, "splitPurchase":_split_purchase}}, true)
 	super._ready()
 	if not is_processing(): return
-	if [_drag_purchase, _menu_purchase, _stack_purchase, _restricted_purchase].count(true) > 1 or not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") != "1" \
+	if _split_purchase and not _stack_purchase or [_drag_purchase, _menu_purchase, _stack_purchase, _restricted_purchase].count(true) > 1 or not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") != "1" \
 			or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1":
 		_fail("Expected the isolated functional Store visit")
 
@@ -39,6 +42,9 @@ func _fixture(ui, command: String, next: String) -> void:
 
 func _observe_store(message: Dictionary) -> void:
 	if message.get("kind") == "native-store": _operations.append(message.operation)
+	elif _split_purchase and message.get("kind") == "item-action":
+		_operations.append(message.operation)
+		result.store.split.amount = message.amount
 
 func _enter(world, ui, state: Dictionary) -> void:
 	if not is_instance_valid(world) or not world.ready_for_control() or not is_instance_valid(ui) or not ui.presentation_admitted: return
@@ -198,7 +204,7 @@ func _drop_purchase(inv, skin, state: Dictionary) -> String:
 
 # With the full HUD visible, CX routes inventory input through UiHost.
 # Send normal window events, including the movement that establishes the drag.
-func _resell(inv, skin, inventory: Dictionary) -> String:
+func _use_purchase(inv, skin, inventory: Dictionary) -> String:
 	var cx = inv.alloy_inventory
 	if not inventory.open or inventory.owner != result.actor or inventory.associate != null or inventory.awaiting >= 0: return ""
 	var window: Window = session.root
@@ -209,6 +215,7 @@ func _resell(inv, skin, inventory: Dictionary) -> String:
 			result.store.source = icon
 			break
 	if not start.is_finite(): return ""
+	if _split_purchase: return _open_actions(inv, skin, start, "split menu")
 	if _menu_purchase: return _open_actions(inv, skin, start, "sell menu")
 	var rect: Rect2 = skin._bounds(9)
 	var canvas: Transform2D = skin.get_global_transform_with_canvas()
@@ -250,7 +257,7 @@ func _open_actions(inv, skin, at: Vector2, next: String) -> String:
 	var window: Window = session.root
 	var cx = inv.alloy_inventory
 	if not _focused(cx): return ""
-	var sell := next == "sell menu"
+	var sell := next in ["sell menu", "split menu"]
 	if _before.has(_item) or not _in(inv, "R" if sell else "M") or inv.pending.has(_item) \
 			or not at.is_finite() or window.gui_is_dragging() or cx.dragging or cx.keyboard \
 			or inv.item_context.active() or is_instance_valid(inv.item_context.wheel):
@@ -331,6 +338,101 @@ func _merchant_menu(ui, state: Dictionary) -> String:
 	proof.staleExamine = true
 	return _open_actions(inv, inv.store_skin, _point(inv.store_skin, _slot), "buy menu")
 
+# Only the newly purchased stack may be split. Observe the real CX controls
+# and enter the amount through viewport keys, never by assigning draft text.
+func _quantity_click(popup, slot: int, next: String) -> String:
+	var point := _point(popup, slot)
+	if not point.is_finite(): return "Missing CX amount hit for %d" % slot
+	Pointer._move(session.root, point)
+	if session.root.gui_get_hovered_control() != popup.buttons[slot]: return "Covered CX amount button %d" % slot
+	_split_at = session._alloy_renderer._hud_pixel(point)
+	Hud._button(session.root, point, true)
+	Hud._button(session.root, point, false)
+	result.store.split.hits.append(slot)
+	_advance(next, 15)
+	return ""
+
+func _split_stage(ui, state: Dictionary) -> String:
+	var inv = ui.inventory
+	var popup = inv.stack_dialog
+	var proof: Dictionary = result.store
+	var split: Dictionary = proof.split
+	var native: Variant = state.editPopup
+	var bought := ["page","page","panel","panel","buy"]
+	if popup.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") or is_instance_valid(inv.item_context.wheel) \
+			or inv.gold.balance() != proof.boughtGold or inv.store.gold != 100000 + proof.price:
+		return "Split changed editor ownership or merchant balances"
+	if step in ["split cancelled", "split received"]:
+		if native != null or popup.wanted or popup.visible or popup.view >= 0 or popup.modal_lease.active \
+				or not popup.buttons.is_empty() or is_instance_valid(popup.edit): return ""
+		var old: int = split.initial.view if step == "split cancelled" else split.reopened.view
+		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"edit_popup_pick",
+				result.generation, old, _split_at.x, _split_at.y)
+		if not stale is String or stale.is_empty(): return "Retired CX quantity editor accepted input"
+		if step == "split cancelled":
+			if _operations != bought or not _in(inv, "R") or inv.pending.has(_item):
+				return "Cancelling the split changed the original stack"
+			split.cancelled = old
+			return _use_purchase(inv, inv.store_skin, state.inventory)
+		if _operations != bought + ["split"] or inv.pending.has(_item): return ""
+		var source: Dictionary = inv._action_cell(_item)
+		if source.get("channel") != "R" or source.get("stack") != 1: return ""
+		for entry in inv.inventories.R.entries:
+			var id := int(entry.id)
+			if id == _item or _before.has(id) or inv.objects.get(id, {}).get("item", {}).get("baseItem") != 75: continue
+			var cell: Dictionary = inv._action_cell(id)
+			if cell.get("channel") != "R" or cell.get("ownerId") != result.actor or cell.get("stack") != 1: continue
+			if Hud._cell(state.inventory, id).is_empty() or Hud._cell(state.inventory, _item).is_empty(): continue
+			split.created = id
+			split.remaining = source.stack
+			split.granted = cell.stack
+			split.closed = old
+			proof.soldGold = inv.gold.balance()
+			return _click(inv.store_skin, 0, "merchant closed")
+		return ""
+	if _operations != bought or inv.pending.has(_item) or not _in(inv, "R"):
+		return "Split changed stock before confirmation"
+	if step == "split menu":
+		var menu: Variant = state.inventory.menu
+		if menu == null or menu.vertices <= 0 or not menu.headerIcon: return ""
+		if menu.item != _item or menu.target != _item or not inv.item_context.is_current(): return "Wrong stack menu"
+		var issue := Hud._menu_click(session.root, ui, menu, 6, 6616, false)
+		if not issue.is_empty(): return issue
+		split.menus.append(menu)
+		_advance("split reopened" if split.has("cancelled") else "split initial", 15)
+		return ""
+	if not native is Dictionary or native.presents < 2 or not native.focused or native.view != popup.view: return ""
+	if not popup.allows_pointer_capture() or native.owner != result.actor or native.item != _item \
+			or state.inventory.menu != null or not popup.edit.has_focus(): return "Wrong CX split editor owner"
+	var expected := "2" if step in ["split all","split up","split typed"] else "1"
+	if native.content != expected or popup._text(false) != [expected]: return ""
+	match step:
+		"split initial":
+			split.initial = native
+			return _quantity_click(popup, 5, "split all")
+		"split all":
+			split.all = native
+			return _quantity_click(popup, 6, "split down")
+		"split down":
+			split.down = native
+			return _quantity_click(popup, 7, "split up")
+		"split up":
+			split.up = native
+			return _quantity_click(popup, 1, "split cancelled")
+		"split reopened":
+			split.reopened = native
+			Keys._key(session.root, KEY_2, 50)
+			_advance("split typed", 15)
+		"split typed":
+			split.typed = native
+			Keys._key(session.root, KEY_A, 0, true)
+			Keys._key(session.root, KEY_1, 49)
+			_advance("split selected", 15)
+		"split selected":
+			split.selected = native
+			return _quantity_click(popup, 0, "split received")
+	return ""
+
 func _stages(ui, state: Dictionary) -> String:
 	var inv = ui.inventory
 	var skin = inv.store_skin
@@ -347,7 +449,7 @@ func _stages(ui, state: Dictionary) -> String:
 		if store.get("open", false) or native != null or skin.view >= 0: return ""
 		if not _stale() or skin.is_visible_in_tree() or not skin.items.is_empty() or not skin.buttons.is_empty() \
 				or not skin.active_drag().is_empty() or gold != proof.soldGold \
-				or _operations != ["page","page","panel","panel","buy","sell","close"]:
+				or _operations != ["page","page","panel","panel","buy","split" if _split_purchase else "sell","close"]:
 			return "Merchant did not release its controls, ownership or action route"
 		proof.closed = true
 		proof.stale = true
@@ -417,6 +519,7 @@ func _stages(ui, state: Dictionary) -> String:
 					_advance("hover", 15)
 					break
 				return ""
+	if _split_purchase and step.begins_with("split "): return _split_stage(ui, state)
 	if step in ["examine menu", "stock examine", "stock examined", "buy menu", "sell menu"]:
 		return _merchant_menu(ui, state)
 	if step == "held purchase": return _drop_purchase(inv, skin, state)
@@ -460,9 +563,12 @@ func _stages(ui, state: Dictionary) -> String:
 		if native.drag != null or state.inventory.storeDrag != null: return "Merchant drag survived the purchase"
 		proof.dragRetired = true
 		proof.boughtGold = gold
+		if _split_purchase:
+			proof.split = {"original":_item, "menus":[], "hits":[]}
+			return _use_purchase(inv, skin, state.inventory)
 		proof.credit = inv.store_price(inv.objects[_item].item, false)
 		if proof.credit <= 0: return "Expected a nonzero sale quote"
-		return _resell(inv, skin, state.inventory)
+		return _use_purchase(inv, skin, state.inventory)
 	if step == "refused":
 		if inv.pending.has(_item): return ""
 		if not _in(inv, "R") or gold != proof.boughtGold or store.gold != 100000 + proof.price \
@@ -495,7 +601,7 @@ func _finish_store() -> void:
 			or not menu.pregame.main.is_visible_in_tree(): return
 	var state: Dictionary = session._alloy_renderer.stats()
 	if state.generation != -1 or state.retired != 1 or state.faults != 0 or state.get("catalog") != null \
-			or state.store != null or state.inventory != null or state.textures != 0 or state.textureReferences != 0 or state.actors != 0:
+			or state.store != null or state.inventory != null or state.editPopup != null or state.textures != 0 or state.textureReferences != 0 or state.actors != 0:
 		_fail("Store visit did not release its native session")
 		return
 	result.final = state

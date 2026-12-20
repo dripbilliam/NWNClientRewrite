@@ -28,6 +28,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int StackPopupOpen(int generation, int view, long owner, long item, int serial)
+    {
+        try { PopupArea(generation).OpenEditPopup(view, owner, -1, serial, item); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int EditPopupRef(int generation, int view, int slot, int* result)
     {
         try
@@ -140,8 +147,17 @@ public static unsafe partial class LiveClient
 internal sealed partial class LiveArea
 {
     private static readonly string[] EditPopupTags = ["OkButton", "CancelButton", "MessageLabel", "EditBox"];
-    private readonly DbId[] _popupBodies = new DbId[4], _popupText = new DbId[4];
-    private readonly int[] _popupRefs = new int[2];
+    private static readonly string[] StackPopupTags =
+        ["OkButton", "CancelButton", "Title", "NumEdit", "CTL_BTN_INV_ST", "AllButton", "DownButton", "UpButton"];
+    private static readonly int[] EditButtons = [0, 1], StackButtons = [0, 1, 5, 6, 7];
+    private static readonly int[] EditLabels = [0, 1, 2], StackLabels = [0, 1, 2, 5];
+    private readonly DbId[] _popupBodies = new DbId[8], _popupText = new DbId[8];
+    private readonly int[] _popupRefs = new int[6];
+    private long? _popupItem;
+    private bool _popupSelectSeed;
+    private string[] PopupTags => _popupItem.HasValue ? StackPopupTags : EditPopupTags;
+    private int[] PopupButtons => _popupItem.HasValue ? StackButtons : EditButtons;
+    private int[] PopupLabels => _popupItem.HasValue ? StackLabels : EditLabels;
     private DbId _popupScene, _popupCamera, _popupPanel;
     private Vector4 _popupExtent;
     private long _popupOwner = -1;
@@ -159,10 +175,10 @@ internal sealed partial class LiveArea
             SceneDb.CamScene[_popupCamera.Index] != _popupScene || !SceneDb.Objects.Valid(_popupPanel) ||
             SceneDb.ObjScene[_popupPanel.Index] != _popupScene)
             throw new InvalidOperationException("Stale edit popup.");
-        for (int i = 0; i < EditPopupTags.Length; i++)
+        for (int i = 0; i < PopupTags.Length; i++)
         {
-            if (i != 2) Child(_popupBodies[i], _popupPanel);
-            Child(_popupText[i], i == 2 ? _popupPanel : _popupBodies[i]);
+            if (i != 2) Child(_popupBodies[i], i >= 6 ? _popupBodies[4] : _popupPanel);
+            if (i <= 3 || i == 5) Child(_popupText[i], i == 2 ? _popupPanel : _popupBodies[i]);
         }
 
         void Child(DbId obj, DbId parent)
@@ -173,51 +189,79 @@ internal sealed partial class LiveArea
         }
     }
 
-    internal void OpenEditPopup(int view, long owner, int slot, int serial)
+    internal void OpenEditPopup(int view, long owner, int slot, int serial, long? item = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (view < 0 || view <= _popupView || (uint)slot >= 36 || serial < 0 || !HasPlayerPanel(owner) || !GuiPass.Capturing)
+        if (item is long id && (slot != -1 || id is <= 0 or > uint.MaxValue ||
+            Inventory is not { } inventory || inventory.Owner != owner ||
+            !inventory.Input.Items.TryGetValue((uint)id, out var stack) || stack.Ghost || stack.StackSize < 2))
+            throw new InvalidOperationException("Invalid inventory stack for split.");
+        if (view < 0 || view <= _popupView || (!item.HasValue && (uint)slot >= 36) ||
+            serial < 0 || !HasPlayerPanel(owner) || !GuiPass.Capturing)
             throw new InvalidOperationException("Invalid edit popup admission.");
         ReleaseEditPopup();
         _popupView = view;
         _popupOwner = owner;
         _popupSlot = slot;
         _popupSerial = serial;
+        _popupItem = item;
+        _popupSelectSeed = item.HasValue;
         try
         {
-            var root = JournalGui("util_editpopup");
+            string resource = item.HasValue ? "inv_stacksplit" : "util_editpopup";
+            var root = JournalGui(resource);
             string model = JournalName(root, "Obj_ResRef"), parent = JournalName(root, "Obj_Tag");
-            if (root.Get("Obj_Type")?.Integer != 3) throw new InvalidDataException("Invalid UTIL_EDITPOPUP root.");
+            if (root.Get("Obj_Type")?.Integer != 3) throw new InvalidDataException($"Invalid {resource} root.");
             var controls = JournalChildren(root);
+            Dictionary<string, GffStruct>? arrows = null;
             (_popupScene, _popupCamera) = MapScene(model.ToUpperInvariant());
             _popupPanel = PartyControl(model, _popupScene);
-            for (int i = 0; i < EditPopupTags.Length; i++)
+            for (int i = 0; i < PopupTags.Length; i++)
             {
-                if (!controls.TryGetValue(EditPopupTags[i], out var source) ||
-                    !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase) ||
-                    source.Get("Obj_Type")?.Integer != (i switch { 2 => 5, 3 => 8, _ => 9 }) ||
-                    source.Get("Obj_Caption")?.Struct is not { } caption ||
-                    caption.Get("Obj_StrRef")?.Integer is not long reference)
-                    throw new InvalidDataException($"Invalid edit popup control {EditPopupTags[i]}.");
+                var siblings = i >= 6 ? arrows! : controls;
+                if (!siblings.TryGetValue(PopupTags[i], out var source) ||
+                    !(i >= 6 ? PopupTags[4] : parent).Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase) ||
+                    source.Get("Obj_Type")?.Integer != (i switch { 2 => 5, 3 => 8, 4 or 6 or 7 => 1, _ => 9 }))
+                    throw new InvalidDataException($"Invalid {resource} control {PopupTags[i]}.");
                 DbId control = _popupPanel;
                 if (i != 2)
                 {
+                    DbId anchor = i >= 6 ? _popupBodies[4] : _popupPanel;
                     control = _popupBodies[i] = PartyControl(JournalName(source, "Obj_ResRef"), _popupScene);
-                    int part = JournalAnchor(_popupPanel, JournalName(source, "Obj_Parent_Hook"));
-                    ObjectSlots.AttachAt(control, Facade.ObjectShell(control), _popupPanel, part, SceneDb.AttachTranslate);
+                    int part = JournalAnchor(anchor, JournalName(source, "Obj_Parent_Hook"));
+                    ObjectSlots.AttachAt(control, Facade.ObjectShell(control), anchor, part, SceneDb.AttachTranslate);
                     PvpOffset(control, source, "Obj_");
-                    if (i < 2)
+                    if (i != 3) SetScrollClip(control, "up");
+                    if (i == 4)
                     {
-                        if (reference < 0 || reference > int.MaxValue) throw new InvalidDataException("Invalid edit button reference.");
-                        _popupRefs[i] = (int)reference;
-                        SetScrollClip(control, "up");
+                        // The two arrow controls are children of the number frame.
+                        arrows = JournalChildren(source);
+                        continue;
                     }
+                    if (i >= 6) continue;
                 }
-                // The command is one logical line. CX can wrap it inside the
-                // original one-row view and scroll the caret to the active row.
-                // Its non-wrapping InsertTextAtCaret discards overflow bytes.
-                var text = _popupText[i] = TextObjects.Create(_popupScene, i < 2 ? 1 : -1);
-                ConfigureDialogText(text, source, caption, control, i == 2, i >= 2);
+                if (source.Get("Obj_Caption")?.Struct is not { } caption ||
+                    caption.Get("Obj_StrRef")?.Integer is not long reference)
+                    throw new InvalidDataException($"Missing {resource} caption {PopupTags[i]}.");
+                if (i is 0 or 1 or 5 || i == 2 && item.HasValue)
+                    _popupRefs[i] = reference is >= 0 and <= int.MaxValue ? (int)reference :
+                        throw new InvalidDataException($"Invalid {resource} caption reference {PopupTags[i]}.");
+                // The editor uses wrapping so CX scrolls the caret instead of discarding overflow.
+                var text = _popupText[i] = TextObjects.Create(_popupScene, i is 2 or 3 ? -1 : 1);
+                if (i == 5) CreateStorePager(text, control, caption); // Single centre hook.
+                else ConfigureDialogText(text, source, caption, control, i == 2, i >= 2);
+                if (i == 2 && item.HasValue)
+                {
+                    // Title is centred on its label hook. Allow translated captions to use the panel width.
+                    HitFeed.Fold();
+                    float width = SceneDb.HitObjBMax[control.Index].X - SceneDb.HitObjBMin[control.Index].X;
+                    float left = JournalNumber(source, "Obj_Label_X") - width * JournalNumber(caption, "AurString_AlignH");
+                    if (width <= 0 || TextSlots.SetPositionOffset(text, new(left, JournalNumber(source, "Obj_Label_Y"),
+                            JournalNumber(source, "Obj_Label_Z"))) == 0)
+                        throw new InvalidDataException("Invalid stack popup title extent.");
+                    TextSlots.SetMaxWidth(text, width);
+                    DbAnim.ComposeFor(text);
+                }
             }
             HitFeed.Fold();
             Vector4 box = SheetBox(SceneDb.HitObjBMin[_popupPanel.Index], SceneDb.HitObjBMax[_popupPanel.Index]);
@@ -228,19 +272,21 @@ internal sealed partial class LiveArea
         catch { ReleaseEditPopup(); throw; }
     }
 
-    internal int EditPopupRef(int slot) => slot is 0 or 1 ? _popupRefs[slot] : throw new ArgumentOutOfRangeException(nameof(slot));
+    internal int EditPopupRef(int slot) => slot is 0 or 1 || _popupItem.HasValue && slot is 2 or 5
+        ? _popupRefs[slot] : throw new ArgumentOutOfRangeException(nameof(slot));
 
     internal void SetEditPopupLabel(int slot, string value)
     {
-        if ((uint)slot >= _popupText.Length || slot != 3 && string.IsNullOrEmpty(value) ||
-            slot == 3 && (_popupEditor != null || value.AsSpan().ContainsAny('\n', '\r')))
+        if (slot == 3 ? _popupEditor != null || value.AsSpan().ContainsAny('\n', '\r') ||
+                        _popupItem.HasValue && !IsStackAmount(value)
+                      : !PopupLabels.Contains(slot) || string.IsNullOrEmpty(value))
             throw new InvalidDataException("Invalid edit popup label or initial content.");
         var id = _popupText[slot];
         var doc = TextObjects.Of(id)!;
         byte[] bytes = PanelTextBytes(value);
         TextSlots.SetText(id, bytes);
         if (!EditSelect.Joined(doc).SequenceEqual(bytes) || PanelTextString(bytes) != value)
-            throw new InvalidDataException($"Incomplete edit popup content for {EditPopupTags[slot]}.");
+            throw new InvalidDataException($"Incomplete edit popup content for {PopupTags[slot]}.");
         TextSlots.RefreshDisplay(id);
         TextObjects.ShowAsManyLines(doc);
         DbAnim.ComposeFor(id);
@@ -250,10 +296,22 @@ internal sealed partial class LiveArea
     internal Vector4 EditPopupBounds(int slot)
     {
         if (slot == 4) return new(0, 0, _popupExtent.Z, _popupExtent.W);
-        if ((uint)slot >= _popupText.Length) throw new ArgumentOutOfRangeException(nameof(slot));
+        if ((uint)slot >= PopupTags.Length) throw new ArgumentOutOfRangeException(nameof(slot));
         HitFeed.Sync();
-        int p = (slot == 2 ? _popupText[slot] : _popupBodies[slot]).Index;
-        var rect = SheetBox(SceneDb.HitObjBMin[p], SceneDb.HitObjBMax[p]);
+        Vector4 rect;
+        if (_popupItem.HasValue && slot is 2 or 3)
+        {
+            // NumEdit exposes text corners and a non-rendering plane.
+            var id = _popupText[slot];
+            var doc = TextObjects.Of(id)!;
+            Vector3 pos = SceneDb.ObjPos[id.Index];
+            rect = new Vector4(pos.X, -pos.Y, doc.MaxWidth, doc.MaxHeight) / TextObjects.UnitPerPixel;
+        }
+        else
+        {
+            int p = (slot == 2 ? _popupText[slot] : _popupBodies[slot]).Index;
+            rect = SheetBox(SceneDb.HitObjBMin[p], SceneDb.HitObjBMax[p]);
+        }
         rect.X -= _popupExtent.X;
         rect.Y -= _popupExtent.Y;
         return rect;
@@ -261,7 +319,8 @@ internal sealed partial class LiveArea
 
     internal void PlaceEditPopup(int x, int y, int pressed, int hover, bool focus)
     {
-        if (pressed is < -1 or > 1 || hover is < -1 or > 1 || _popupEditor == null)
+        if ((pressed != -1 && !PopupButtons.Contains(pressed)) || (hover != -1 && !PopupButtons.Contains(hover)) ||
+            _popupEditor == null)
             throw new InvalidDataException("Invalid edit popup input.");
         if (!_popupPlaced || x != SceneDb.CamViewX[_popupCamera.Index] || y != SceneDb.CamViewY[_popupCamera.Index])
         {
@@ -272,9 +331,15 @@ internal sealed partial class LiveArea
             _popupPresents = 0;
             _popupIssued = null;
         }
-        for (int i = 0; i < 2; i++)
-            SetScrollClip(_popupBodies[i], pressed == i ? "down" : hover == i ? "hilite" : "up");
+        // The installed arrow models only have up and down clips.
+        foreach (int slot in PopupButtons)
+            SetScrollClip(_popupBodies[slot], pressed == slot ? "down" : hover == slot && slot < 6 ? "hilite" : "up");
         _popupEditor.Focus(focus);
+        if (focus && _popupSelectSeed)
+        {
+            SelectStackAmount(_popupEditor);
+            _popupSelectSeed = false;
+        }
         if (!_popupPlaced) HitFeed.Fold();
         _popupPlaced = true;
     }
@@ -289,8 +354,28 @@ internal sealed partial class LiveArea
         return slot >= 0 ? slot : Array.IndexOf(_popupBodies, hit);
     }
 
+    private static bool IsStackAmount(string text) =>
+        int.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out _);
+
+    private static void SelectStackAmount(PanelEditor editor)
+    {
+        // Use CX's select-all command on the actual focused document.
+        editor.Input("key", "", 'a', CX.Engine.SdlKeymod.Ctrl);
+        if (editor.Content(true) != editor.Content(false))
+            throw new InvalidOperationException("CX did not select the full stack amount.");
+    }
+
     internal string? EditPopupInput(string action, string text, int value, int mods)
     {
+        if (action == "amount" && _popupItem.HasValue)
+        {
+            if (!IsStackAmount(text)) throw new InvalidDataException("Invalid stack amount.");
+            SelectStackAmount(PopupEditor);
+            PopupEditor.Input("insert", text, value, mods);
+            if (PopupEditor.Content(false) != text) throw new InvalidOperationException("Incomplete stack amount.");
+            return null;
+        }
         if (action is not ("key" or "insert") || text.AsSpan().ContainsAny('\r','\n'))
             throw new InvalidDataException("Invalid command edit.");
         return PopupEditor.Input(action, text, value, mods);
@@ -321,14 +406,18 @@ internal sealed partial class LiveArea
                 presents = _popupPresents, issued = _popupIssued, focused = PopupEditor.Focused,
                 edit = _popupText[3].Value, box = _popupBodies[3].Value, boxModel = SceneDb.ObjModel[_popupBodies[3].Index]?.Name,
                 caret = EditSelect.CaretAt(doc), anchor = doc.SelAnchor, lines = doc.LineCount, vertices = doc.QuadVerts,
-                content = IsPrivateMenuTrial() ? PopupEditor.Content(false) : null,
-                buttons = Enumerable.Range(0, 2).Select(slot =>
+                item = _popupItem, frame = _popupBodies[4].Value,
+                frameModel = _popupItem.HasValue ? SceneDb.ObjModel[_popupBodies[4].Index]?.Name : null,
+                frameParent = _popupItem.HasValue ? SceneDb.ObjAttachTo[_popupBodies[4].Index].Value : 0u,
+                frameRecipe = _popupItem.HasValue ? Recipe(_popupBodies[4]) : -1,
+                content = _popupItem.HasValue || IsPrivateMenuTrial() ? PopupEditor.Content(false) : null,
+                buttons = PopupButtons.Select(slot =>
                 {
                     DbId id = _popupBodies[slot];
                     return new { slot, button = id.Value, model = SceneDb.ObjModel[id.Index]?.Name, parent = SceneDb.ObjAttachTo[id.Index].Value,
                         clip = DbAnim.CurrentAnimation(id), recipe = Recipe(id) };
                 }).ToArray(),
-                labels = Enumerable.Range(0, 3).Select(slot =>
+                labels = PopupLabels.Select(slot =>
                 {
                     DbId id = _popupText[slot];
                     var label = TextObjects.Of(id)!;
@@ -345,8 +434,9 @@ internal sealed partial class LiveArea
         _popupEditor = null;
         foreach (DbId text in _popupText)
             if (SceneDb.Objects.Valid(text)) TextObjects.Destroy(text);
-        foreach (DbId control in _popupBodies)
-            if (SceneDb.Objects.Valid(control)) DestroyModelObject(control);
+        // Release nested arrow models before their frame.
+        for (int i = _popupBodies.Length - 1; i >= 0; i--)
+            if (SceneDb.Objects.Valid(_popupBodies[i])) DestroyModelObject(_popupBodies[i]);
         if (SceneDb.Objects.Valid(_popupPanel)) DestroyModelObject(_popupPanel);
         if (SceneDb.Cameras.Valid(_popupCamera)) DestroySceneCamera(_popupCamera);
         if (SceneDb.Scenes.Valid(_popupScene)) DestroyScene(_popupScene);
@@ -358,5 +448,7 @@ internal sealed partial class LiveArea
         _popupIssued = null;
         _popupSerial = _popupSlot = -1;
         _popupOwner = -1;
+        _popupItem = null;
+        _popupSelectSeed = false;
     }
 }

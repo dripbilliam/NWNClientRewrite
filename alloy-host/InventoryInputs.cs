@@ -313,6 +313,26 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int InventorySplit(int generation, uint owner, long view, uint item, int amount)
+    {
+        try
+        {
+            var inv = ActivePlayerInventory(generation, owner, view);
+            var window = inv.Window;
+            var stack = window.Info(item);
+            if (!window.Open || window.ReadOnly || window.Act is not { } act || inv.Events.Count != 0 ||
+                item == InventoryModel.Invalid || !inv.Input.Items.TryGetValue(item, out var record) ||
+                stack.Oid != item || stack.Ghost || stack.Stack != record.StackSize || stack.Stack < 2 ||
+                amount is < 1 or > ushort.MaxValue || amount > stack.Stack)
+                throw new InvalidOperationException("The CX inventory stack is no longer available.");
+            // Use the installed window callback, including CX server policy and pending-page tracking.
+            act(new InvAction(InvActKind.Split, item, X: amount));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int CxInvToggle(int generation, uint owner, long view, int down, int* value)
     {
         try

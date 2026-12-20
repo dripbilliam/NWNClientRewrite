@@ -12,14 +12,16 @@ param(
  [switch]$StoreDrag,
  [switch]$StoreMenu,
  [switch]$StoreStack,
+ [switch]$StoreSplit,
  [switch]$StoreRestricted,
  [switch]$Identify,
  [switch]$Journal,
  [switch]$JournalOverflow
 )
 if($JournalOverflow){$Journal=$true}
+if($StoreSplit){$StoreStack=$true}
 $storeVariants=@($StoreMenu,$StoreDrag,$StoreStack,$StoreRestricted) | Where-Object {$_}
-if(@($storeVariants).Count -gt 1){throw 'Choose only one of StoreMenu, StoreDrag, StoreStack or StoreRestricted.'}
+if(@($storeVariants).Count -gt 1){throw 'Choose only one of StoreMenu, StoreDrag, StoreStack (or StoreSplit) or StoreRestricted.'}
 if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -131,12 +133,13 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG','NWNANALOG_ALLOY_STORE_MENU','NWNANALOG_ALLOY_STORE_STACK','NWNANALOG_ALLOY_STORE_RESTRICTED'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG','NWNANALOG_ALLOY_STORE_MENU','NWNANALOG_ALLOY_STORE_STACK','NWNANALOG_ALLOY_STORE_SPLIT','NWNANALOG_ALLOY_STORE_RESTRICTED'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
 try{
  $env:NWNANALOG_ALLOY_STORE_STACK=if($StoreStack){'1'}else{'0'}
+ $env:NWNANALOG_ALLOY_STORE_SPLIT=if($StoreSplit){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_RESTRICTED=if($StoreRestricted){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_MENU=if($StoreMenu){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_DRAG=if($StoreDrag){'1'}else{'0'}
@@ -204,6 +207,7 @@ try{
  }elseif($Store){
   if($report.success -ne $true -or $report.storeVerified -ne $true -or $report.storeProof.dragPurchase -ne [bool]$StoreDrag -or
      $report.storeProof.menuPurchase -ne [bool]$StoreMenu -or $report.storeProof.stackPurchase -ne [bool]$StoreStack -or
+     $report.storeProof.splitPurchase -ne [bool]$StoreSplit -or
      $report.storeProof.restrictedPurchase -ne [bool]$StoreRestricted){throw 'Incomplete CX Store verification.'}
  }elseif($Identify){
   if($report.success -ne $true -or $report.identifyVerified -ne $true){throw 'Incomplete CX Identify verification.'}

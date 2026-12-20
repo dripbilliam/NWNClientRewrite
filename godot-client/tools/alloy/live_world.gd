@@ -602,6 +602,10 @@ func _release_hud_strips(ui, suspend := false) -> String:
 	if is_instance_valid(dialogs) and is_instance_valid(dialogs.edit):
 		var issue: String = dialogs.edit.suspend(_generation) if suspend else dialogs.edit.release(_generation)
 		if not issue.is_empty(): return issue
+	if is_instance_valid(ui.inventory) and is_instance_valid(ui.inventory.stack_dialog):
+		var stack = ui.inventory.stack_dialog
+		var stack_error: String = stack.suspend(_generation) if suspend else stack.release(_generation)
+		if not stack_error.is_empty(): return stack_error
 	if is_instance_valid(ui.inventory) and is_instance_valid(ui.inventory.store_skin):
 		var store = ui.inventory.store_skin
 		var store_error: String = store.suspend(_generation) if suspend else store.release(_generation)
@@ -760,7 +764,11 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ui.inventory.store_skin.sync_frame(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.popup.alloy.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.examine_skin.sync_frame(_generation, _hud_pixel)): return false
-	if not _accept(ui.desktop.shortcut_dialogs.edit.sync_frame(_generation, _hud_pixel)): return false
+	# Retire the previous CX document before publishing the next modal.
+	var shortcut = ui.desktop.shortcut_dialogs.edit
+	var stack = ui.inventory.stack_dialog
+	for editor in [stack, shortcut] if stack.view >= 0 else [shortcut, stack]:
+		if not _accept(editor.sync_frame(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
 func _sync_members(party, art) -> bool:

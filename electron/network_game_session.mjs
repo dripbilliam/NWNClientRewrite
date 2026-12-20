@@ -1255,6 +1255,9 @@ export class NetworkGameSession extends EventEmitter {
   if(item?.objectType!==6||item.replicationRemoved)throw new Error('Native item is unavailable');
   const cx=this.world.cxInventory===true&&!allBackpackPages;
   const checkSelection=()=>{
+   if(this.world.cxInventory&&operation==='split'&&
+      (sourceCell?.inventoryAdmission===undefined||!Number.isSafeInteger(sourceCell.stack)||sourceCell.stack<2))
+    throw Error('Inventory selection changed');
    if(destinationCell!==undefined){
     if(!cx||!sourceCell||!['move','unequip'].includes(operation)||destinationCell?.channel!=='R'||
        destinationId===itemId||!this.objectRules.quickbarItemInfo?.(this.world.registry.get(destinationId)?.item?.baseItem)?.container)

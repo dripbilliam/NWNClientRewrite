@@ -159,7 +159,12 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		store_skin=preload("res://systems/native_store_frame.gd").new(); add_child(store_skin); store_skin.configure(self,catalog,cache_path)
 	gold=preload("res://systems/native_gold_transfer.gd").new(); gold.configure(self,parent,catalog,cache_path); ui.gold_owner=null if alloy_session else gold
 	if role=="alternate":ui.gold_owner=null
-	stack_dialog=preload("res://systems/native_item_stack.gd").new(); stack_dialog.configure(self,parent,catalog,cache_path)
+	if alloy_session:
+		stack_dialog=preload("res://tools/alloy/cx_stack_popup.gd").new()
+		stack_dialog.setup(self,get_parent())
+	else:
+		stack_dialog=preload("res://systems/native_item_stack.gd").new()
+		stack_dialog.configure(self,parent,catalog,cache_path)
 	item_context=preload("res://systems/native_item_context.gd").new(); add_child(item_context); item_context.configure(self)
 	ui.menu_requested.connect(func(id,point): item_menu(id,point))
 	icons=SceneIcons.new() if retained_item_icons else Icons.new()

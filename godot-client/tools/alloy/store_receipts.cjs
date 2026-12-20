@@ -5,6 +5,7 @@
 const commands = ['-native-store-setup', '-native-store'];
 const operations = ['page', 'page', 'panel', 'panel', 'buy', 'sell', 'close'];
 const minors = [5, 5, 4, 4, 1, 2, 6];
+const splitAt = (p,i) => p.splitPurchase && i === 5;
 const valid = n => Number.isSafeInteger(n) && n >= 0;
 const positive = n => valid(n) && n > 0;
 const text = s => typeof s === 'string' && s.length > 0;
@@ -33,20 +34,46 @@ function sameStock(a, b) {
   b.baseItem === 16 && a.x === b.x && a.y === b.y && a.cost === b.cost;
 }
 
+function sameBackpack(a,b) {
+ return a?.channel === 'R' && b?.channel === 'R' && a.item === b.item && a.owner === b.owner &&
+  positive(a.admission) && a.admission === b.admission && a.x === b.x && a.y === b.y &&
+  a.baseItem === 75 && b.baseItem === 75;
+}
+
+// A successful 6/23 has no success bit. Observe both independent receipts in
+// the same session: the original stack decreases and a new R item is granted.
+function splitResult(p, original, created, current) {
+ const split = p.requests[5], source = split.source;
+ if (!sameBackpack(original,source) || original.stack !== 1 || source.stack !== 2 ||
+     !positive(created?.item) || created.channel !== 'R' || created.owner !== source.owner ||
+     created.baseItem !== 75 || created.stack !== 1 || !valid(created.x) || !valid(created.y) ||
+     (created.x === source.x && created.y === source.y) || !positive(created.admission) ||
+     created.admission <= source.admission || p.prior.includes(created.item) || p.first.includes(created.item) ||
+     !Array.isArray(split.before) || !split.before.includes(p.item) || split.before.includes(created.item) ||
+     !Array.isArray(p.splitUpdates)) return false;
+ const received = (r,item) => current(r) && r.wireCount === 6 && r.rawStack === 1 &&
+  r.stack === 1 && sameBackpack(r,item);
+ const additions = p.splitUpdates.filter(r => r.operation === 'A' && !split.before.includes(r.item));
+ return p.splitUpdates.some(r => received(r,original) && (r.operation === 'U' || r.operation === 'A')) &&
+  additions.length > 0 && additions.every(r => received(r,created) && r.rawBase === 75 &&
+    r.rawX === created.x && r.rawY === created.y);
+}
+
 function attach(report, session, connection, Reader) {
  if (report.storeProof) throw Error('Unexpected second Store trial connection');
  const dragPurchase = process.env.NWNANALOG_ALLOY_STORE_DRAG === '1';
  const menuPurchase = process.env.NWNANALOG_ALLOY_STORE_MENU === '1';
  const stackPurchase = process.env.NWNANALOG_ALLOY_STORE_STACK === '1';
+ const splitPurchase = process.env.NWNANALOG_ALLOY_STORE_SPLIT === '1';
  const restrictedPurchase = process.env.NWNANALOG_ALLOY_STORE_RESTRICTED === '1';
- if ([dragPurchase, menuPurchase, stackPurchase, restrictedPurchase].filter(Boolean).length > 1)
+ if (splitPurchase && !stackPurchase || [dragPurchase, menuPurchase, stackPurchase, restrictedPurchase].filter(Boolean).length > 1)
   throw Error('Choose only one merchant trial');
- const p = report.storeProof = {dragPurchase, menuPurchase, stackPurchase, restrictedPurchase,
+ const p = report.storeProof = {dragPurchase, menuPurchase, stackPurchase, restrictedPurchase, splitPurchase,
   commands:[], requests:[], wire:[], grants:[], transactions:[], gold:[]};
  const original = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
-  // Keep the store history indexed by its seven 7/* requests. The one
-  // 6/5 + 27/2 exchange must complete after navigation and before the buy.
+  // The optional 6/5 + 27/2 exchange completes before the buy. A split
+  // replaces the resale at index 5, leaving all seven positions unambiguous.
   if (bytes[0] === 112 && bytes[1] === 6 && bytes[2] === 5) {
    const e = p.examine, r = new Reader(1);
    if (!menuPurchase || !e || e.wire || p.wire.length !== 4 || p.requests.length !== 4 ||
@@ -61,11 +88,13 @@ function attach(report, session, connection, Reader) {
    e.wire.sent = true;
    return result;
   }
-  if (bytes[0] !== 112 || bytes[1] !== 7) return original(bytes, ...options);
+  if (bytes[0] !== 112 || (bytes[1] !== 7 && !(bytes[1] === 6 && bytes[2] === 23))) return original(bytes, ...options);
   const i = p.wire.length, op = p.requests[i], minor = bytes[2];
-  if (minor !== minors[i] || !op || session.world.players.size !== 1 || op.generation !== session.areaGeneration)
+  const split = splitAt(p,i);
+  if (bytes[1] !== (split ? 6 : 7) || minor !== (split ? 23 : minors[i]) ||
+      !op || session.world.players.size !== 1 || op.generation !== session.areaGeneration)
    throw Error('Unexpected Store trial operation');
-  const row = {...scope(session,connection), major:7, minor, sent:false};
+  const row = {...scope(session,connection), major:bytes[1], minor, sent:false};
   if (minor === 6) {
    if (bytes.length !== 3) throw Error('Invalid merchant close');
   } else {
@@ -78,7 +107,14 @@ function attach(report, session, connection, Reader) {
    } else {
     row.item = r.readObjectIdClient();
     if (row.item !== p.item) throw Error('Wrong Store trial item');
-    if (minor === 1) {
+    if (split) {
+     row.amount = r.readWord();
+     const source = location(session.world,row.item,'R');
+     if (row.amount !== 1 || op.amount !== row.amount || !sameBackpack(op.source,source) ||
+         source.stack !== 2 || source.owner !== row.actorId || p.prior.includes(row.item) ||
+         !session.world.store?.open || session.world.store.generation !== op.storeGeneration)
+      throw Error('The purchased stack changed before split dispatch');
+    } else if (minor === 1) {
      row.x = r.readByte(); row.y = r.readByte(); row.destination = r.readObjectIdClient();
      if (row.x !== op.x || row.y !== op.y || row.destination !== 0x7f000000)
       throw Error('Unexpected merchant purchase position');
@@ -119,8 +155,11 @@ function request(report, session, connection, message) {
   p.examine = {...current, merchantAdmission:message.merchantAdmission, requestId:message.requestId, storeGeneration:store.generation, source};
   return;
  }
- if (message.kind !== 'native-store' || message.storeGeneration !== store.generation ||
-     i >= operations.length || message.operation !== operations[i]) throw Error('Unexpected Store trial command');
+ const split = splitAt(p,i);
+ if (split ? message.kind !== 'item-action' || message.operation !== 'split' || message.amount !== 1 ||
+      message.sourceCell?.stack !== 2 || (message.inventoryRole ?? 'primary') !== 'primary' :
+      message.kind !== 'native-store' || message.storeGeneration !== store.generation ||
+      i >= operations.length || message.operation !== operations[i]) throw Error('Unexpected Store trial command');
  const op = {...current, operation:message.operation, requestId:message.requestId,
   storeGeneration:store.generation, sent:false};
  if (i < 4) {
@@ -157,8 +196,27 @@ function request(report, session, connection, message) {
       !merchandise(p,obj) || gold >= p.requests[4].gold || !p.grants.some(r => r.item === p.item &&
       r.channel === 'R' && r.wireCount === 5 && r.admission === obj.admission && merchandise(p,r)) ||
       p.transactions.length !== 1 || p.transactions[0].item !== p.item)
-   throw Error('The sale must be the actual purchase in the current backpack cell');
+   throw Error('Expected the actual purchase in the current backpack cell');
   op.source = obj;
+  if (split) {
+   if (store.panel !== 2 || store.page !== 0 || store.gold !== p.transactions[0].gold ||
+       p.requests[4].gold-gold !== store.gold-p.store.gold || !positive(obj.admission))
+    throw Error('The scroll purchase has not settled');
+   op.amount = message.amount;
+   op.before = ['R','I'].flatMap(k => (world.inventories.get(k)?.entries ?? []).map(r => r.id));
+   p.splitUpdates = [];
+  }
+ } else if (p.splitPurchase) {
+  const split = p.requests[5];
+  const addition = p.splitUpdates.find(r => r.operation === 'A' && !split.before.includes(r.item));
+  op.source = location(world,p.item,'R');
+  op.created = addition && location(world,addition.item,'R');
+  op.merchantGold = store.gold;
+  if (!split.sent || !p.wire[5].sent || p.transactions.length !== 1 || store.gold !== p.transactions[0].gold ||
+      gold !== split.gold || world.inventories.get('M')?.entries.length !== 0 ||
+      !splitResult(p,op.source,op.created,r => r.connection === connection && r.areaId === current.areaId &&
+       r.generation === current.generation && r.actorId === current.actorId))
+   throw Error('Missing server split receipts or changed balances');
  } else if (p.restrictedPurchase) {
   const obj = location(world,p.item,'R'), sale = p.requests[5], receipt = p.transactions[1];
   if (!merchandise(p,obj) || obj.admission !== sale.source.admission || obj.x !== sale.source.x ||
@@ -210,6 +268,12 @@ function receive(report, session, connection, message) {
   p.transactions.push({...current, major:message.major, minor:message.minor, item:message.itemId, gold:message.gold});
  } else if (message.kind === 'object-updates' && p.commands.length === 2) {
   for (const r of message.records) {
+   if (p.splitPurchase && current.wireCount === 6 && r.action === 'inventory' && r.channel === 'R' &&
+       (r.operation === 'A' || r.operation === 'U' && r.id === p.item)) {
+    const obj = location(world,r.id,'R');
+    if (obj) p.splitUpdates.push({...current,...obj,operation:r.operation,
+     rawStack:r.operation === 'A' ? r.item?.field454 : r.stackSize,rawBase:r.item?.baseItem,rawX:r.x,rawY:r.y});
+   }
    if (r.action === 'inventory' && r.operation === 'A' && (r.channel === 'M' || r.channel === 'R' && r.id === p.item)) {
     const obj = location(world,r.id,r.channel);
     if (obj) p.grants.push({...current, ...obj});
@@ -311,9 +375,33 @@ function stackWindows(p, check, current, active) {
  };
  if (![stock,check.hover,check.cancel,check.confirm].every(n => n.view === stock.view &&
        stackRow(n,buy) && n.items[0].slot === check.slot)) return false;
+ if (p.splitPurchase) return true;
  if (!p.restrictedPurchase) return active(check.resold) && stackRow(check.resold,requests[6].source);
  const after = check.afterRefusal;
  return active(after) && after.tab === 2 && after.page === 0 && after.items.length === 0;
+}
+
+function validateSplitPanel(check, p) {
+ const s = check.split;
+ const actions = {0:'ctl_btn_pre_116',1:'ctl_btn_pre_116',5:'ctl_btn_inv_st1',6:'ctl_cg_btn_skdn',7:'ctl_cg_btn_skup'};
+ if (!Array.isArray(s.menus) || s.menus.length !== 2 || !s.menus.every(m => itemMenu(m,p.item,6)) ||
+     !Array.isArray(s.hits) || s.hits.length !== 5 || !s.hits.every((h,i) => h === [5,6,7,1,0][i])) return false;
+ for (const [key,value] of Object.entries({initial:'1',all:'2',down:'1',up:'2',reopened:'1',typed:'2',selected:'1'})) {
+  const n = s[key], opening = ['initial','all','down','up'].includes(key) ? s.initial : s.reopened;
+  if (!positive(n?.view) || !positive(n.serial) || n.item !== p.item || n.owner !== p.requests[5].source.owner ||
+      n.slot !== -1 || n.view !== opening?.view || n.serial !== opening.serial || n.scene !== opening.scene ||
+      n.edit !== opening.edit || n.content !== value || n.focused !== true || !positive(n.vertices) ||
+      !positive(n.scene) || !positive(n.camera) || !positive(n.panel) || !positive(n.box) || !positive(n.edit) ||
+      n.model !== 'ctl_pnl_inv_st' || !valid(n.recipe) || n.boxModel !== 'ctl_cg_edit_age' ||
+      !positive(n.frame) || n.frameParent !== n.panel || n.frameModel !== 'ctl_btn_inv_st' || !valid(n.frameRecipe) ||
+      !valid(n.presents) || n.presents < 2 || !Array.isArray(n.buttons) || n.buttons.length !== 5 ||
+      !Object.entries(actions).every(([slot,model]) => n.buttons.some(b => b.slot === Number(slot) &&
+        positive(b.button) && b.model === model && valid(b.recipe) && b.parent === (b.slot >= 6 ? n.frame : n.panel))) ||
+      !Array.isArray(n.labels) || n.labels.length !== 4 || ![0,1,2,5].every(slot =>
+        n.labels.some(l => l.slot === slot && positive(l.text) && text(l.caption) && positive(l.vertices)))) return false;
+ }
+ return s.cancelled === s.initial.view && s.closed === s.reopened.view && s.closed > s.cancelled &&
+  s.reopened.serial > s.initial.serial && s.reopened.edit !== s.initial.edit;
 }
 
 function verifyStore(report, value) {
@@ -333,11 +421,14 @@ function verifyStore(report, value) {
      typeof p.menuPurchase !== 'boolean' || check.menuPurchase !== p.menuPurchase || p.unexpectedExamine ||
      typeof p.stackPurchase !== 'boolean' || typeof p.restrictedPurchase !== 'boolean' ||
      check.stackPurchase !== p.stackPurchase || check.restrictedPurchase !== p.restrictedPurchase ||
+     typeof p.splitPurchase !== 'boolean' || check.splitPurchase !== p.splitPurchase ||
+     (p.splitPurchase ? !p.stackPurchase || check.destination !== undefined || check.coveredDrop !== undefined ||
+       check.resold !== undefined || check.credit !== undefined : check.split !== undefined || p.splitUpdates !== undefined) ||
      [p.dragPurchase,p.menuPurchase,p.stackPurchase,p.restrictedPurchase].filter(Boolean).length > 1 ||
      (p.restrictedPurchase ? check.refused !== true || check.resold !== undefined :
        check.refused || check.afterRefusal !== undefined) ||
      (p.menuPurchase ? p.dragPurchase || check.confirm || check.destination !== undefined ||
-       check.coveredDrop !== undefined || last?.examine !== null : check.coveredDrop !== false ||
+       check.coveredDrop !== undefined || last?.examine !== null : !p.splitPurchase && check.coveredDrop !== false ||
        p.examine || check.menuExamine || check.menuBuy || check.menuSell || check.examine ||
        check.examinedClosed || check.staleExamine || check.stockIconObserved || check.stockIconReleased) ||
      last?.generation !== -1 || last.retired !== 1 || last.store !== null || last.inventory !== null ||
@@ -357,29 +448,38 @@ function verifyStore(report, value) {
        (p.restrictedPurchase ? store.restricted !== 1 || store.baseItems.length !== 1 || store.baseItems[0] !== 75 :
         store.baseItems.length !== 0 || store.restricted !== 0)) ||
      !Array.isArray(requests) || requests.length !== operations.length ||
-     !requests.every((r,i) => current(r) && r.sent === true && r.operation === operations[i] &&
+     !requests.every((r,i) => current(r) && r.sent === true && r.operation === (splitAt(p,i) ? 'split' : operations[i]) &&
        r.storeGeneration === store.storeGeneration && positive(r.requestId) &&
        (i === 0 || r.requestId > requests[i-1].requestId) && valid(r.gold)) ||
      !Array.isArray(wire) || wire.length !== minors.length ||
-     !wire.every((r,i) => current(r) && r.sent === true && r.major === 7 && r.minor === minors[i] &&
+     !wire.every((r,i) => current(r) && r.sent === true &&
+       (splitAt(p,i) ? r.major === 6 && r.minor === 23 && r.amount === 1 : r.major === 7 && r.minor === minors[i]) &&
        (i<4 ? r.value === requests[i].value : i===6 ? r.item === undefined : r.item === p.item)) ||
      wire[4].x !== requests[4].x || wire[4].y !== requests[4].y || wire[4].destination !== 0x7f000000 ||
      wire[0].value !== 1 || wire[1].value !== 0 || wire[2].value === store.tab || wire[3].value !== stockTab(p) ||
      stacked(p) && wire[2].value !== 4 ||
-     !Array.isArray(transactions) || transactions.length !== 2 ||
+     !Array.isArray(transactions) || transactions.length !== (p.splitPurchase ? 1 : 2) ||
      !transactions.every((r,i) => current(r) && r.wireCount === i+5 && r.item === p.item &&
        (!stacked(p) || r.major === 7 && r.minor === 3)) ||
      !Array.isArray(grants) || !Array.isArray(p.gold)) return false;
  const [buy, sell, close] = requests.slice(4);
  if (p.dragPurchase ? !valid(buy.x) || buy.x >= 10 || !valid(buy.y) || buy.y >= 36 ||
      sell.source?.x !== buy.x || sell.source?.y !== buy.y : buy.x !== 255 || buy.y !== 255) return false;
- if (!positive(check.price) || !positive(check.credit) || !positive(sell.source?.admission) ||
+ if (!positive(check.price) || !p.splitPurchase && !positive(check.credit) || !positive(sell.source?.admission) ||
      sell.source.owner !== trial.actor || check.beforeGold !== p.commands[1].gold ||
      requests.slice(0,5).some(r => r.gold !== check.beforeGold) ||
      sell.gold !== check.boughtGold || sell.gold !== buy.gold-check.price ||
      close.gold !== check.soldGold || transactions[0].gold !== store.gold+check.price ||
      !p.gold.some(g => current(g) && g.wireCount === 5 && g.gold === sell.gold)) return false;
- if (p.restrictedPurchase) {
+ if (p.splitPurchase) {
+  const split = requests[5], proof = check.split;
+  if (split.amount !== 1 || proof?.amount !== 1 || proof.original !== p.item ||
+      proof.remaining !== 1 || proof.granted !== 1 || proof.created !== close.created?.item ||
+      close.gold !== split.gold || close.merchantGold !== transactions[0].gold ||
+      p.gold.some(g => g.wireCount >= 6 && g.gold !== split.gold) ||
+      grants.some(g => g.wireCount >= 6 && g.channel === 'M') ||
+      !splitResult(p,close.source,close.created,current) || last.editPopup !== null || !validateSplitPanel(check,p)) return false;
+ } else if (p.restrictedPurchase) {
   // 7/3 carries no success flag. Require the same real backpack membership,
   // unchanged balances, and a separate item-specific response after 7/2.
   const a = sell.source, b = close.source;
@@ -392,7 +492,7 @@ function verifyStore(report, value) {
       p.gold.some(g => g.wireCount >= 6 && g.gold !== sell.gold)) return false;
  } else if (close.gold !== sell.gold+check.credit || transactions[1].gold !== transactions[0].gold-check.credit ||
       !p.gold.some(g => current(g) && g.wireCount === 6 && g.gold === close.gold)) return false;
- const memberships = p.restrictedPurchase ? [buy,sell] : [buy,sell,close];
+ const memberships = p.restrictedPurchase || p.splitPurchase ? [buy,sell] : [buy,sell,close];
  if (!memberships.every(({source:s},i) => s?.item === p.item && merchandise(p,s) &&
        s.channel === ['M','R','M'][i] && (i === 1 || s.owner == null) && valid(s.x) && valid(s.y) &&
        grants.some(g => current(g) && g.item === s.item && g.channel === s.channel &&
@@ -437,7 +537,7 @@ function verifyStore(report, value) {
   prompts.every(n => nativeWindow(n,trial.actor,true) && n.serial === store.storeGeneration && n.labels[5].caption.includes(String(check.price))) &&
   [hover,...prompts].every(n => n.items.some(s => s.slot === slot && s.item === p.item)) &&
   source?.kind === 'Cell' && source.item === p.item && positive(source.texture) && valid(source.x) && valid(source.y) &&
-  (p.menuPurchase || check.destination === 9 || valid(check.destination) && check.destination >= 32) &&
+  (p.menuPurchase || p.splitPurchase || check.destination === 9 || valid(check.destination) && check.destination >= 32) &&
   (stacked(p) ? stackWindows(p,check,current,active) : active(resold) && hasItem(resold));
 }
 

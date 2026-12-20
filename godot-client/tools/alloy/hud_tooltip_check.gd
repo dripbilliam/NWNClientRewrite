@@ -32,7 +32,7 @@ static func _legacy_inventory_idle(ui) -> bool:
 			return false
 		if owner == ui.inventory:
 			if owner.item_context.wheel != null or not is_instance_valid(owner.item_context.alloy_menu): return false
-			if owner.stack_dialog.assets != null or owner.gold.assets != null \
+			if owner.stack_dialog.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") or owner.gold.assets != null \
 					or owner.frame_skin.get_script() != preload("res://systems/native_gameplay_painter.gd"): return false
 		elif owner.frame_skin != null or owner.icons != null or owner.item_tooltips != null \
 				or owner.store_skin != null or owner.stack_dialog != null or owner.gold != null \
