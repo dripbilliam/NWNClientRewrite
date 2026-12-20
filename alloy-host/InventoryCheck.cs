@@ -13,6 +13,58 @@ internal sealed partial class LiveArea
     // under each one. This is only a test receipt, never an input to layout.
     internal object? InventoryStats() => WindowStats(Inventory, WindowStats(AssociateInventory));
 
+    private static object? ItemMenuStats()
+    {
+        if (!RadialService.StandaloneOpen || Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_HUD_CHECK") != "1")
+            return null;
+        var menu = RadialService.StandaloneMenu;
+        var level = menu.Level(menu.Depth - 1);
+        var popup = UiHostService.Windows(UiLayer.Popup);
+        var squares = menu.Icons;
+        int vertices = 0, icons = 0, actionIcons = 0;
+        bool headerIcon = false;
+        for (int i = 0; i < popup.CmdN; i++)
+        {
+            var cmd = popup.Cmds[i];
+            if (!(cmd.Alpha > 0f)) continue;
+            for (int v = cmd.First; v + 5 < cmd.First + cmd.Count; v += 6)
+            {
+                int a = v * VertexBatch.Floats, b = (v + 2) * VertexBatch.Floats;
+                // The opening draw can contain fully transparent glyphs.
+                if (!(popup.Verts[a + VertexBatch.Floats - 1] > 0f)) continue;
+                float x = .5f * (popup.Verts[a] + popup.Verts[b]) + cmd.OffX;
+                float y = .5f * (popup.Verts[a + 1] + popup.Verts[b + 1]) + cmd.OffY;
+                if (!RadialService.OwnsStandaloneWindow(UiHost.HitTest(x, y))) continue;
+                if (cmd.Kind == UiDrawKind.Text) vertices += 6;
+                if (cmd.Kind is not (UiDrawKind.Icon or UiDrawKind.IconPlt) || cmd.Tex == 0) continue;
+                // CX fits the item layers about the same centre as the recorded menu square.
+                // A window skin quad or a neighbouring popup is not evidence of an item draw.
+                foreach (var square in squares)
+                {
+                    if (!(square.Alpha > 0f) || MathF.Abs(x - (square.X + .5f * square.Size)) > .01f ||
+                        MathF.Abs(y - (square.Y + .5f * square.Size)) > .01f) continue;
+                    if (square.Handle == (IntPtr)RadialService.StandaloneItemId) headerIcon = true;
+                    else if (square.Handle == IntPtr.Zero && !string.IsNullOrEmpty(square.Resref) &&
+                             cmd.Tex == (uint)RadialIcons.StandaloneTid(square.Resref)) actionIcons++;
+                    else continue;
+                    icons++;
+                    break;
+                }
+            }
+        }
+        return new
+        {
+            item = RadialService.StandaloneItemId, depth = menu.Depth, rows = level.Items.Length, vertices, icons,
+            headerIcon, actionIcons,
+            labels = level.Items.Select(row => row.Label).ToArray(),
+            points = level.Items.Select((row, index) => new
+            {
+                x = (int)(level.X + level.W * .5f), y = (int)(menu.RowTop(menu.Depth - 1, index) + menu.ItemH * .5f),
+                slot = row.Tag is int slot ? slot : -1, child = row.HasChildren, disabled = row.Disabled
+            }).ToArray()
+        };
+    }
+
     private object? WindowStats(InventoryConnection? inv, object? associate = null)
     {
         if (inv == null) return null;
@@ -77,7 +129,7 @@ internal sealed partial class LiveArea
             skinMissing = inv.Associate ? InventoryService.AssociateSkinMissing : InventoryService.StandaloneSkinMissing,
             keyboard = InventoryService.StandaloneKeyboard, search = window.Search.Length,
             tips = window.Open ? window.TipBatch?.VertexCount ?? 0 : 0,
-            icons, moveCells, owners = IconOwners.Count, commands = inv.Events.Count
+            icons, moveCells, menu = inv.Associate ? null : ItemMenuStats(), owners = IconOwners.Count, commands = inv.Events.Count
         };
     }
 

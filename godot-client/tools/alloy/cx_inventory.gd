@@ -18,6 +18,7 @@ static var _next_view := 0
 var inventory
 var ui
 var generation := -1
+var server_address := ""
 var player := INVALID
 var view := 0
 var keyboard := false
@@ -95,7 +96,12 @@ func retire() -> String:
 		var release: String = other.retire()
 		if not release.is_empty(): return release
 	if generation < 0: return ""
+	var menu_error := ""
+	if not _associate and is_instance_valid(inventory.item_context):
+		inventory.item_context.cancel()
+		menu_error = inventory.item_context.alloy_menu.receive()
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_end", generation, player, view)
+	if error.is_empty(): error = menu_error
 	generation = -1
 	player = INVALID
 	opened = false
@@ -123,8 +129,10 @@ func sync(epoch: int) -> String:
 	var error := _sync_view(epoch)
 	if not error.is_empty() or generation < 0: return error
 	var other = _other()
-	if is_instance_valid(other): return other._sync_view(epoch)
-	return ""
+	if is_instance_valid(other):
+		error = other._sync_view(epoch)
+		if not error.is_empty(): return error
+	return inventory.item_context.alloy_menu.receive()
 
 func _sync_view(epoch: int) -> String:
 	if not _failure.is_empty(): return _failure
@@ -338,7 +346,8 @@ func _state(point: Vector2, event: InputEventMouse = null) -> String:
 
 func key_input(key: int, shift: bool, ctrl: bool, alt: bool, text: String) -> bool:
 	var other = _other()
-	if not _current() or (not opened and not (is_instance_valid(other) and other.opened)): return false
+	if not _current() or (not opened and not (is_instance_valid(other) and other.opened) \
+			and not inventory.item_context.active()): return false
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_key", generation, player, view,
 			key, int(shift), int(ctrl), int(alt), text)
 	if not result is int:
@@ -434,8 +443,10 @@ func receive() -> String:
 	var error := _receive_view(false)
 	if not error.is_empty(): return error
 	var other = _other()
-	if is_instance_valid(other): return other._receive_view(false)
-	return ""
+	if is_instance_valid(other):
+		error = other._receive_view(false)
+		if not error.is_empty(): return error
+	return inventory.item_context.alloy_menu.receive()
 
 func _receive_view(sync_request: bool) -> String:
 	if generation < 0 or (not sync_request and not _current()): return ""

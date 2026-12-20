@@ -26,7 +26,7 @@ func set_drawer_customization(enabled: bool, hover_expand: bool, profile: String
 	drawer_profile = profile
 	if is_instance_valid(desktop):
 		apply_drawer_customization(desktop.radial)
-	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context):
+	if not alloy_party and is_instance_valid(inventory) and is_instance_valid(inventory.item_context):
 		apply_drawer_customization(inventory.item_context.wheel)
 	if is_instance_valid(chat_skin):
 		apply_drawer_customization(chat_skin.context)
@@ -40,7 +40,7 @@ func apply_drawer_customization(wheel) -> void:
 func set_context_drawer_enabled(enabled: bool) -> void:
 	context_drawer_enabled=enabled
 	if is_instance_valid(desktop) and is_instance_valid(desktop.radial): desktop.radial.set_drawer_style(enabled)
-	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context): inventory.item_context.wheel.set_drawer_style(enabled)
+	if not alloy_party and is_instance_valid(inventory) and is_instance_valid(inventory.item_context): inventory.item_context.wheel.set_drawer_style(enabled)
 	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context): chat_skin.context.set_drawer_style(enabled)
 
 func set_radial_preferences(value: Dictionary) -> void:
@@ -54,7 +54,9 @@ func set_radial_preferences(value: Dictionary) -> void:
 	desktop.ability_rules.always_subradial=bool(value.get("group_abilities",false)); desktop.spell_rules.always_subradial=bool(value.get("group_spells",false))
 	# The shipped constructors read these two choices on the next open.
 	if grouping_only:return
-	for wheel in [desktop.radial,inventory.item_context.wheel]:
+	var wheels: Array=[desktop.radial]
+	if not alloy_party: wheels.append(inventory.item_context.wheel)
+	for wheel in wheels:
 		wheel.submenu_previews=bool(value.get("submenu_previews",true)); wheel.submenu_preview_mode=clampi(int(value.get("submenu_mode",int(wheel.submenu_previews))),0,2); wheel.text_preview_mode=clampi(int(value.get("text_mode",1)),0,2)
 		wheel.hide_icons=bool(value.get("hide_icons",false)); wheel.text_in_center=bool(value.get("text_in_center",false)); wheel.center_align_text=bool(value.get("center_align_text",false)); wheel.use_screen_center=bool(value.get("screen_center",false)); wheel.left_mirrors_right=bool(value.get("left_mirror",true)); wheel.reset()
 	desktop.radial_stack.clear(); desktop.radial_entries.clear(); desktop.pending_shortcuts.clear()
@@ -361,7 +363,8 @@ func apply_gameplay_visibility() -> void:
 	# Catalog/font/art owners remain live for the independent pregame chooser,
 	# creator and loading screen. Hide only the gameplay canvases; CanvasLayer
 	# children (including NUI windows) do not inherit a Control's visibility.
-	var canvases: Array=[layer,desktop.radial,inventory.item_context.wheel]
+	var canvases: Array=[layer,desktop.radial]
+	if not alloy_party: canvases.append(inventory.item_context.wheel)
 	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
 		canvases.append(chat_skin.context)
 		if not presentation_admitted: chat_skin.context.reset()
@@ -403,8 +406,11 @@ func project_inventory_visibility() -> void:
 	if is_instance_valid(inventory_reveal_surface):
 		inventory_reveal_surface.get_parent().visible=revealed
 		inventory_reveal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_DISABLED
-	inventory.item_context.wheel.visible=interactive
-	inventory.item_context.wheel.process_mode=Node.PROCESS_MODE_INHERIT if interactive else Node.PROCESS_MODE_DISABLED
+	if alloy_party:
+		if not interactive and inventory.item_context.active(): inventory.item_context.cancel()
+	else:
+		inventory.item_context.wheel.visible=interactive
+		inventory.item_context.wheel.process_mode=Node.PROCESS_MODE_INHERIT if interactive else Node.PROCESS_MODE_DISABLED
 	for dialog in [inventory.gold,inventory.stack_dialog]:
 		if is_instance_valid(dialog.modal_surface):
 			dialog.modal_surface.get_parent().visible=interactive
@@ -459,9 +465,10 @@ func bind_modal_radials() -> void:
 	# Repeated completion/bind calls must not retire or promote an existing lease.
 	var count:=0
 	if is_instance_valid(desktop) and bind_modal_radial(desktop.radial,desktop.retire_current_radial): count+=1
-	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context) and bind_modal_radial(inventory.item_context.wheel,retire_item_radial): count+=1
+	# CX routes its item menu and chat through UiHost. A Godot modal lease would block that input.
+	if not alloy_party and is_instance_valid(inventory) and is_instance_valid(inventory.item_context) and bind_modal_radial(inventory.item_context.wheel,retire_item_radial): count+=1
 	if is_instance_valid(chat_skin) and bind_modal_radial(chat_skin.context,retire_chat_radial): count+=1
-	modal_radials_bound=count==(2 if alloy_party else 3)
+	modal_radials_bound=count==(1 if alloy_party else 3)
 func bind_modal_radial(wheel,retire: Callable) -> bool:
 	if not is_instance_valid(wheel): return false
 	wheel.key_bindings=key_bindings
@@ -470,7 +477,7 @@ func bind_modal_radial(wheel,retire: Callable) -> bool:
 		wheel.set_modal_owner(modal_order,retire)
 	return wheel.modal_owner_order==modal_order and wheel.modal_owner_retire==retire
 func retire_item_radial(expected_request_id: int) -> bool:
-	if closed or not is_instance_valid(inventory) or not is_instance_valid(inventory.item_context): return false
+	if closed or alloy_party or not is_instance_valid(inventory) or not is_instance_valid(inventory.item_context): return false
 	var wheel=inventory.item_context.wheel
 	if not is_instance_valid(wheel) or not wheel.active or wheel.request_id!=expected_request_id: return false
 	inventory.item_context.cancel(); return true

@@ -27,6 +27,8 @@ using ReadFn = int (*)(const char*, int, const uint8_t**);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
+using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int);
+using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
 using KindFn = int (*)(const char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
@@ -161,6 +163,10 @@ struct Client {
  int (*cx_chat_close)(int64_t);
  int (*cx_inv_begin)(int, uint32_t, int64_t, const int32_t*, int, const char**, int, uint32_t, int, int);
  int (*cx_inv_end)(int, uint32_t, int64_t);
+ int (*cx_item_menu_open)(int, uint32_t, int64_t, uint32_t, int64_t, int, int, const char*, const char*, ItemSlots);
+ int (*cx_item_menu_event)(int, uint32_t, int64_t, int64_t, int*);
+ int (*cx_item_menu_close)(int, uint32_t, int64_t, int64_t);
+ int (*cx_item_menu_hit)(int, uint32_t, int64_t, int64_t, int, int, int*);
  int (*cx_inv_show)(int, uint32_t, int64_t, int, int);
  int (*cx_inv_stats)(int, uint32_t, int64_t, int, int, const char*, const char*);
  int (*cx_inv_icon)(int, uint32_t, int64_t, uint32_t, int, int, int, int, const char**, int, const int32_t*, int);
@@ -407,6 +413,10 @@ void bind_client() {
  bind("CxChatClose", api.cx_chat_close);
  bind("CxInvBegin", api.cx_inv_begin);
  bind("CxInvEnd", api.cx_inv_end);
+ bind("CxItemMenuOpen", api.cx_item_menu_open);
+ bind("CxItemMenuEvent", api.cx_item_menu_event);
+ bind("CxItemMenuClose", api.cx_item_menu_close);
+ bind("CxItemMenuHit", api.cx_item_menu_hit);
  bind("CxInvShow", api.cx_inv_show);
  bind("CxInvStats", api.cx_inv_stats);
  bind("CxInvIcon", api.cx_inv_icon);
@@ -586,6 +596,37 @@ struct Variant {
 };
 std::optional<Variant> catalog;
 std::optional<Variant> chat_owner;
+std::optional<Variant> item_menu_owner;
+
+// Read the actual item commands on demand, including child slots requested by
+// CX during navigation or pin validation. Only the current session can supply them.
+int item_slots(int64_t owner, int parent, void* state, ItemSlot emit) noexcept {
+ try {
+  if (GetCurrentThreadId() != owner_thread || !item_menu_owner ||
+      static_cast<int64_t>(object_id(item_menu_owner->data)) != owner || !object_from_id(owner)) return -1;
+  Variant key(static_cast<int64_t>(parent));
+  GDExtensionConstVariantPtr args[] = {key.data};
+  Variant slots(*item_menu_owner, "get_slots", args, 1);
+  if (type_of(slots.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto count = Variant(slots, "size", nullptr, 0).integer();
+  if (count < 0 || count > 8) return -1;
+  for (int i = 0; i < count; ++i) {
+   Variant row(slots, i);
+   if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(row, "size", nullptr, 0).integer() != 9) return -1;
+   Variant slot(row, 0), label(row, 1), icon(row, 2), uses(row, 3), disabled(row, 4), verb(row, 5),
+           param(row, 6), child(row, 7), action(row, 8);
+   if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING || type_of(icon.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+       type_of(uses.data) != GDEXTENSION_VARIANT_TYPE_STRING || type_of(verb.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+       slot.integer() < 0 || slot.integer() >= 8 || action.integer() <= 0 || action.integer() > INT32_MAX ||
+       disabled.integer() < 0 || disabled.integer() > 1 || child.integer() < 0 || child.integer() > 1) return -1;
+   if (emit(state, static_cast<int>(slot.integer()), Text(label.data).bytes().c_str(), Text(icon.data).bytes().c_str(),
+            Text(uses.data).bytes().c_str(), static_cast<int>(disabled.integer()), Text(verb.data).bytes().c_str(),
+            param.integer(), static_cast<int>(child.integer()), static_cast<int>(action.integer()))) return -1;
+  }
+  return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
+
 bool current_chat(int64_t view) {
  return GetCurrentThreadId() == owner_thread && chat_owner &&
         static_cast<int64_t>(object_id(chat_owner->data)) == view && object_from_id(object_id(chat_owner->data));
@@ -898,6 +939,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
+                CxItemMenuOpen, CxItemMenuEvent, CxItemMenuClose, CxItemMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarOpen,
                 CxBarSlot,
@@ -1056,6 +1098,10 @@ Method methods[] = {
  {Op::CxChatClose, "cx_chat_close", "l", {"view" }},
  {Op::CxInvBegin, "cx_inv_begin", "iulIauii", {"generation", "owner", "view", "keys", "words", "controlled", "serial", "receipt"}},
  {Op::CxInvEnd, "cx_inv_end", "iul", {"generation", "owner", "view"}},
+ {Op::CxItemMenuOpen, "cx_item_menu_open", "iuluoiiss", {"generation", "owner", "view", "item", "commands", "x", "y", "title", "server"}},
+ {Op::CxItemMenuEvent, "cx_item_menu_event", "iulo", {"generation", "owner", "view", "commands"}},
+ {Op::CxItemMenuClose, "cx_item_menu_close", "iulo", {"generation", "owner", "view", "commands"}},
+ {Op::CxItemMenuHit, "cx_item_menu_hit", "iuloii", {"generation", "owner", "view", "commands", "x", "y"}},
  {Op::CxInvShow, "cx_inv_show", "iulii", {"generation", "owner", "view", "show", "notify"}},
  {Op::CxInvStats, "cx_inv_stats", "iuliiss", {"generation", "owner", "view", "gold", "weight_tenths", "armor_class", "max_weight"}},
  {Op::CxInvIcon, "cx_inv_icon", "iuluiiiiaI", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows"}},
@@ -1742,6 +1788,30 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                             static_cast<int>(n), object_ids[5], integers[6], integers[7]);
    break;
   }
+  case Op::CxItemMenuOpen: {
+   if (item_menu_owner || !object_from_id(object_id(args[4]))) return "Invalid CX item menu source";
+   item_menu_owner.emplace(args[4]);
+   rc = client.cx_item_menu_open(integers[0], object_ids[1], signed64, object_ids[3],
+       static_cast<int64_t>(object_id(args[4])), integers[5], integers[6], text[0].c_str(), text[1].c_str(), item_slots);
+   if (rc) item_menu_owner.reset();
+   break;
+  }
+  case Op::CxItemMenuEvent:
+  case Op::CxItemMenuHit:
+  case Op::CxItemMenuClose: {
+   const auto source = static_cast<int64_t>(object_id(args[3]));
+   if (method.op == Op::CxItemMenuClose) {
+    rc = client.cx_item_menu_close(integers[0], object_ids[1], signed64, source);
+    if (!rc) item_menu_owner.reset();
+   } else {
+    int value{};
+    rc = method.op == Op::CxItemMenuHit
+     ? client.cx_item_menu_hit(integers[0], object_ids[1], signed64, source, integers[4], integers[5], &value)
+     : client.cx_item_menu_event(integers[0], object_ids[1], signed64, source, &value);
+    if (!rc) result.emplace(static_cast<int64_t>(value));
+   }
+   break;
+  }
   case Op::CxInvEnd: {
    rc = client.cx_inv_end(integers[0], object_ids[1], signed64);
    break;
@@ -2122,10 +2192,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::Retire:
    invocation.drop_catalog = true;
    rc = client.retire();
+   item_menu_owner.reset();
    break;
   case Op::Shutdown:
    invocation.drop_catalog = true;
    rc = client.shutdown();
+   item_menu_owner.reset();
    chat_owner.reset();
    if (!rc) started = false;
    break;
@@ -2225,6 +2297,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::CxChatEvent ||
+       method.op == Op::CxItemMenuHit || method.op == Op::CxItemMenuEvent ||
        method.op == Op::CxInvKey ||
        method.op == Op::CxInvHit ||
        method.op == Op::CxInvFlags || method.op == Op::CxInvToggle || method.op == Op::CxInvPointer ||
@@ -2251,6 +2324,7 @@ void deinitialize(void*, GDExtensionInitializationLevel level) {
  if (!reap_reads(true)) return;
  if (started && GetCurrentThreadId() == owner_thread) client.shutdown();
  actor_events.clear();
+ item_menu_owner.reset();
  chat_owner.reset();
  catalog.reset();
  started = false;

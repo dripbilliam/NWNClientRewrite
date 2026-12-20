@@ -1,7 +1,7 @@
 extends RefCounted
 
-## Use the ordinary viewport, router delay and live inventory receipts. No item
-## button is pressed. The enclosing live visit owns the deadline and cancellation.
+## Use the ordinary viewport, router delay and live inventory receipts.
+## The enclosing live visit owns the deadline and cancellation.
 const Tips := preload("res://tools/alloy/party_tooltip_check.gd")
 const MapLayout := preload("res://systems/native_data/area_map_layout.gd")
 const Caption := preload("res://systems/native_data/popup_caption_state.gd")
@@ -31,6 +31,7 @@ static func _legacy_inventory_idle(ui) -> bool:
 				or not owner.prewarm_items.is_empty():
 			return false
 		if owner == ui.inventory:
+			if owner.item_context.wheel != null or not is_instance_valid(owner.item_context.alloy_menu): return false
 			if owner.stack_dialog.assets != null or owner.gold.assets != null \
 					or owner.frame_skin.get_script() != preload("res://systems/native_gameplay_painter.gd"): return false
 		elif owner.frame_skin != null or owner.icons != null or owner.item_tooltips != null \
@@ -38,14 +39,36 @@ static func _legacy_inventory_idle(ui) -> bool:
 				or owner.item_context != null or panel.item_count_fonts != null: return false
 	return true
 
-static func _button(window: Window, at: Vector2, down: bool) -> void:
+static func _button(window: Window, at: Vector2, down: bool, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
 	var event := InputEventMouseButton.new()
-	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_index = button
 	event.position = at
 	event.global_position = at
 	event.pressed = down
-	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	if down: event.button_mask = MOUSE_BUTTON_MASK_RIGHT if button == MOUSE_BUTTON_RIGHT else MOUSE_BUTTON_MASK_LEFT
 	window.push_input(event, true)
+
+# Test only the server-disclosed Wizard item. Use CX's row and hit, and verify
+# the localized action before pressing anything. Never choose a mutation.
+static func _menu_click(window: Window, ui, menu: Dictionary, slot: int, ref: int, child: bool) -> String:
+	var label: String = ui.text.raw({"strRef":ref})
+	for index in menu.points.size():
+		var hit: Dictionary = menu.points[index]
+		if hit.slot != slot: continue
+		if hit.disabled or hit.child != child or label.is_empty() or menu.labels[index] != label:
+			return "Unexpected CX item action in slot %d: %s" % [slot, menu.labels]
+		var point := window.get_final_transform().affine_inverse() * Vector2(hit.x, hit.y)
+		if not ui.inventory.item_context.blocks_pointer(point): return "CX did not own the menu row"
+		Tips._move(window, point)
+		_button(window, point, true)
+		_button(window, point, false)
+		return ""
+	return "Missing CX item slot %d in %s" % [slot, menu.labels]
+
+static func _cell(inv: Dictionary, id: int) -> Dictionary:
+	for icon in inv.icons:
+		if icon.kind == "Cell" and icon.item == id: return icon
+	return {}
 
 # Drag one known backpack item and cancel inside CX. Never drop it on the
 # world, transfer it to another player or modify the character's loadout.
@@ -152,17 +175,89 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				cx.cycle_backpack_tab(-1 if result.firstPage == 0 else 1)
 			"page return":
 				if inv.page != result.firstPage or inv.firstPage != inv.lastPage or inv.awaiting >= 0: continue
-				if not inv.icons.any(func(icon): return icon.kind == "Cell" and icon.item == result.hits.Cell.item): continue
+				var cell := _cell(inv, int(result.hits.Cell.item))
+				if cell.is_empty(): continue
 				if check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only:
-					var issue := _cancel_drag(window, cx, result.hits.Cell)
+					var issue := _cancel_drag(window, cx, cell)
 					if not issue.is_empty(): return issue
 					result.dragCancelled = true
+					result.waiting = "CX menu request"
+				else:
+					result.waiting = "close inventory"
+			"CX menu request":
+				if not inv.open or cx.dragging or not inv.has("menu") or inv.menu != null or ui.inventory.item_context.active():
+					return "CX inventory was not idle before the item menu request"
+				var id := int(result.hits.Cell.item)
+				var hit := _cell(inv, id)
+				var source: Dictionary = ui.inventory._action_cell(id)
+				if hit.is_empty() or source.get("channel") != "R" or source.get("ownerId") != inv.owner \
+						or int(source.get("inventoryAdmission", 0)) <= 0:
+					return "CX item menu lost its current player backpack cell"
+				var point := window.get_final_transform().affine_inverse() * Vector2(hit.x, hit.y)
+				if not cx.blocks_pointer(point): return "CX did not own the backpack menu hit"
+				result.menuHit = hit
+				Tips._move(window, point)
+				_button(window, point, true, MOUSE_BUTTON_RIGHT)
+				_button(window, point, false, MOUSE_BUTTON_RIGHT)
+				result.waiting = "CX menu draw"
+			"CX menu draw":
+				if not inv.open or not cx.opened or not ui.inventory.ui.wanted: return "Right-click closed the CX inventory"
+				if inv.menu == null: continue
+				var menu: Dictionary = inv.menu
+				if menu.item != result.menuHit.item or not ui.inventory.item_context.active() or not ui.inventory.item_context.is_current():
+					return "CX item menu has the wrong live item owner"
+				if menu.depth <= 0 or menu.rows <= 0: return "CX item menu opened without an action list"
+				if menu.vertices <= 0 or menu.labels.is_empty() or not menu.headerIcon or menu.actionIcons <= 0: continue
+				if result.get("menuCleared", 0) == 2:
+					result.examineBefore = int(ui.stats.examines)
+					var issue := _menu_click(window, ui, menu, 0, 549, false)
+					if not issue.is_empty(): return issue
+					result.waiting = "CX menu examine"
+					continue
+				result.menu = menu
+				var issue := _menu_click(window, ui, menu, 1, 557, true)
+				if not issue.is_empty(): return issue
+				result.waiting = "CX menu child"
+			"CX menu child":
+				if inv.menu == null or inv.menu.item != result.menuHit.item: return "CX item menu lost its root"
+				if inv.menu.depth < 2 or inv.menu.vertices <= 0: continue
+				if not inv.menu.points.any(func(hit): return hit.slot >= 0):
+					return "CX did not receive any real spell menu actions"
+				result.child = inv.menu
+				result.waiting = "CX menu back"
+				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
+			"CX menu back":
+				if inv.menu == null or inv.menu.item != result.menuHit.item: return "Escape closed the entire CX tree"
+				if inv.menu.depth != 1 or inv.menu.labels != result.menu.labels: continue
+				result.menuCleared = 0
+				result.waiting = "CX menu escape"
+				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
+			"CX menu escape":
+				if not inv.open or not cx.opened or not ui.inventory.ui.wanted or cx.dragging or cx.keyboard:
+					return "Item menu Escape did not leave the CX player inventory open"
+				if inv.menu != null or ui.inventory.item_context.active():
+					if result.menuCleared != 0: return "CX item menu returned after Escape"
+					continue
+				result.menuCleared += 1
+				if result.menuCleared < 2: continue
+				result.waiting = "CX menu request"
+			"CX menu examine":
+				if not inv.open or not cx.opened or not ui.inventory.ui.wanted: return "Examine closed the player inventory"
+				if inv.menu != null or ui.inventory.item_context.active(): return "CX retained the activated menu"
+				if int(ui.stats.examines) <= result.examineBefore or not ui.examine.is_visible_in_tree(): continue
+				if int(ui.examine.state.get("targetId", -1)) != int(result.menuHit.item):
+					return "Examine arrived for a different inventory item"
+				result.examined = int(ui.examine.state.targetId)
+				ui.examine.hide()
+				result.waiting = "close inventory"
+			"close inventory":
 				result.waiting = "retire"
 				Tips.dismiss(check)
 				ui.desktop.panel("inventory")
 				if cx.opened or ui.inventory.ui.wanted: return "CX did not receive player close"
 			"retire":
 				if inv.open or inv.keyboard or inv.tips != 0 or not inv.icons.is_empty(): return "Closed CX inventory still active"
+				if inv.get("menu") != null or ui.inventory.item_context.active(): return "CX item menu survived inventory close"
 				result.cleared += 1
 				if result.cleared < 2: continue
 				if visit.generation == 1 and check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only:

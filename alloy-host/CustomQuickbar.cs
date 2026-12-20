@@ -32,12 +32,14 @@ public static unsafe partial class LiveClient
             TipText = index => CurrentBar().Tip(index)
         });
         InstallInventory(log);
+        RadialService.InstallStandalone(log);
         Theme.Apply();
     }
 
     internal static void ReleaseUi()
     {
         if (!UiHostService.StandaloneActive) return;
+        RadialService.ReleaseStandalone();
         ReleaseChat();
         CX.Services.Inventory.InventoryService.ReleaseStandalone();
         QuickbarService.ReleaseStandalone();

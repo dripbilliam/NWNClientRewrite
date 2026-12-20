@@ -730,6 +730,11 @@ var arelith_door_skill_recheck_pending := false
 var arelith_door_skill_idle: Timer
 
 func native_gameplay_ui_ready() -> void:
+	if is_instance_valid(gameplay_ui.inventory.alloy_inventory) and is_instance_valid(character_lobby) \
+			and character_lobby.connection == session_connection:
+		var endpoint: Variant = character_lobby.state.get("endpoint")
+		if endpoint is Dictionary:
+			gameplay_ui.inventory.alloy_inventory.server_address = "%s:%d" % [endpoint.host, int(endpoint.port)]
 	gameplay_ui.door_checks.configure(gameplay_ui.conversation, arelith_door_scope, arelith_door_target,
 		reopen_arelith_door, refresh_arelith_door_skills)
 	gameplay_ui.crafting_dialog.configure(gameplay_ui, arelith_door_character)

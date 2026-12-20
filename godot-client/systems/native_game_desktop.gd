@@ -1555,8 +1555,9 @@ func normal_other_creature(object: Dictionary,portrait: String) -> bool:
 func open_keyboard_self_radial() -> void:
 	if not owner_ui.presentation_admitted or actor().is_empty() or not target.is_empty(): return
 	if is_instance_valid(owner_ui.modal_order) and owner_ui.modal_order.has_live_top(): return
+	if owner_ui.inventory.item_context.active(): return
 	var chat_wheel=owner_ui.chat_skin.context if is_instance_valid(owner_ui.chat_skin) else null
-	for wheel in [radial,owner_ui.inventory.item_context.wheel,chat_wheel]:
+	for wheel in [radial,chat_wheel]:
 		if is_instance_valid(wheel) and wheel.active: return
 	# Action62 establishes the logical center before invoking the creature menu.
 	var viewport:=get_viewport()

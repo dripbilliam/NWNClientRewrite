@@ -6,7 +6,11 @@ func dialog_title() -> String:
 	return owner_inventory.text_owner.raw({"strRef":int(entries.get("title",{}).get("caption",{}).get("Obj_StrRef",6616))})
 func current_context() -> Array:
 	var row: Dictionary=owner_inventory.valid_item(selection) if not selection.is_empty() else {}
-	return [owner_inventory.generation,owner_inventory.area_id,owner_inventory.controlled_id,selection.get("viewId",-1),selection.get("entryId",-1),row.get("stack",0)]
+	var scope: Array=[owner_inventory.generation,owner_inventory.area_id,owner_inventory.controlled_id,selection.get("viewId",-1),selection.get("entryId",-1),row.get("stack",0)]
+	if is_instance_valid(owner_inventory.alloy_inventory):
+		# A withdrawn stack can be reissued at the same ID, cell and quantity.
+		scope.append(owner_inventory._action_cell(int(selection.get("entryId",-1))))
+	return scope
 func balance() -> int:
 	var row: Dictionary=owner_inventory.valid_item(selection) if not selection.is_empty() else {}
 	return mini(65535,int(row.get("stack",0)))

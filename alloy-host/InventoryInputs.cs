@@ -90,7 +90,7 @@ internal sealed partial class LiveArea
     {
         EndAssociateInventory();
         if (Inventory == null) return;
-        try { InventoryService.ResetStandalone(); }
+        try { Inventory.CloseMenu(); InventoryService.ResetStandalone(); }
         finally
         {
             Inventory.Icons.Dispose();
@@ -125,8 +125,23 @@ internal sealed class InventoryConnection
         Input = input;
     }
 
+    internal ItemMenuConnection? Menu;
+
+    internal void CloseMenu()
+    {
+        if (Menu is not { } menu) return;
+        try { RadialService.CloseStandalone(); }
+        finally
+        {
+            Menu = null;
+            // An external store item can have an icon but no repository membership.
+            if (!Input.Items.ContainsKey(menu.Item)) Icons.Remove(menu.Item);
+        }
+    }
+
     internal void RemoveItem(uint item)
     {
+        if (Menu?.Item == item) RadialService.CloseStandalone();
         Window.WithdrawStandaloneItem(item);
         Input.Items.Remove(item);
         Icons.Remove(item);
@@ -450,6 +465,12 @@ public static unsafe partial class LiveClient
         try
         {
             ActivePlayerInventory(generation, owner, view);
+            if (RadialService.StandaloneOpen)
+            {
+                int modifiers = CX.Services.Quickbar.QuickbarService.StandaloneModifiers(InputBit(shift), InputBit(ctrl), InputBit(alt));
+                *value = CX.Ui.UiHost.DispatchKey(checked((uint)key), modifiers) ? 1 : 0;
+                return 0;
+            }
             bool search = InventoryService.StandaloneSearchFocused;
             bool handled = InventoryService.StandaloneKey(checked((uint)key), InputBit(shift), InputBit(ctrl), InputBit(alt));
             if (search && InventoryService.StandaloneSearchFocused && ctrl == 0 && alt == 0)

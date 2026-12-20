@@ -272,6 +272,8 @@ The user subsequently approved two standalone inventory overlap fixes on the sep
 
 The user separately approved only the standalone item menu inputs and lifecycle on the separate CX branch. Allow RadialService startup and teardown for item menus, real item action slots, child menus, activation callbacks, character identity and window input. Retain CX placement, navigation, pins, drawing and normal-game behavior. Server authority and independent Godot selection remain intact.
 
+After distinguishing these from inventory, the user also approved standalone world, portrait, keyboard and non-item quickbar menu connections to the same RadialService. Supply the actual menu kind, target, gameplay slots and child menus, activation callbacks and session lifetime. CX retains navigation, pins and drawing. No dummy inventory items or changes to original-game behavior.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
