@@ -142,6 +142,10 @@ internal sealed partial class LiveArea
         DbCamera.SetClipDist(Camera, near, far);
     }
 
+    // The final camera can be an orthographic HUD. Keep the world view's
+    // folded fog for diagnostics, never feed that receipt back into CX.
+    private FrameHoist.ViewFog _worldFog;
+
     // CX has already read each view's fog from the scene and extended
     // its projection. Only the standalone area facts are absent.
     internal void FoldLighting(RenderSnapshot.Frame frame)
@@ -150,6 +154,8 @@ internal sealed partial class LiveArea
         if (h.HaveArea || h.Area != 0)
             throw new InvalidOperationException("Another area provider owns this snapshot.");
         if (!_lighting.HaveAreaScene) throw new InvalidOperationException("Missing area lighting or fog state.");
+        if (frame.ViewCount > 0 && frame.Views[0].World && frame.Views[0].Scene == Scene)
+            _worldFog = frame.Views[0].Fog;
         h = _lighting;
         h.PlaceableLights = Lamps;
         AlloyLights.LatchAtten(_attenuation.Y, _attenuation.Z, _attenuation.X);
@@ -189,9 +195,9 @@ internal sealed partial class LiveArea
         windX = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.X : 0f,
         windY = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.Y : 0f,
         windZ = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.Z : 0f,
-        blind = FrameInputs.Blind, fog = FrameInputs.FogOn, fogStart = FrameInputs.FogStart, fogEnd = FrameInputs.FogEnd,
+        blind = FrameInputs.Blind, fog = _worldFog.On, fogStart = _worldFog.Start, fogEnd = _worldFog.End,
         fogR = FrameInputs.FogColor.X, fogG = FrameInputs.FogColor.Y, fogB = FrameInputs.FogColor.Z,
-        fogAmount = _lighting.FogAmount, near = FrameInputs.CamNear, far = FrameInputs.CamFar
+        fogAmount = _lighting.FogAmount, near = AlloyCamera.WorldView.Near, far = AlloyCamera.WorldView.Far
     };
 
     private void ClearAreaLights()

@@ -10,6 +10,8 @@ const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
 const KeyholePolicy := preload("res://systems/native_render/native_keyhole_policy.gd")
+const PartyLayout := preload("res://systems/native_data/party_bar_layout.gd")
+const PartyHealth := preload("res://systems/native_data/party_health.gd")
 
 var _started := false
 var _fault := ""
@@ -62,7 +64,7 @@ func configure(viewport: Window) -> String:
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
-			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
+			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"party_panel", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check") and not functional_check
@@ -497,6 +499,43 @@ func _sync_blind_lights(world) -> bool:
 	_view_lights = live
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
+func _clear_party_panel() -> bool:
+	return _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, -1, 0, 0, 0, 0, "", "", 0.0))
+
+# Use the current gameplay party view, including its disclosure and art gates.
+# The original layout and resource keys are independent of the button geometry.
+func _sync_party_panel(ui, world) -> bool:
+	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or _root.size.x <= 0 or _root.size.y <= 0 \
+			or not is_instance_valid(ui) or ui.closed or not ui.presentation_enabled or not world.desired.has(world.controlled_id):
+		return _clear_party_panel()
+	var desktop = ui.desktop
+	if not is_instance_valid(desktop) or desktop.closed or desktop.generation != _generation \
+			or desktop.area_id != world.area_id or desktop.actor_id != world.controlled_id:
+		return _clear_party_panel()
+	var party = desktop.party
+	if not is_instance_valid(party) or party.actor_id != world.controlled_id or party.view_id < 0 \
+			or party.rows.is_empty() or party.art_pending or not party.art_error.is_empty() \
+			or not desktop.party_frame.layout_ready or not party.is_visible_in_tree():
+		return _clear_party_panel()
+	var player: Dictionary = party.rows[0]
+	if not player.available or player.id != world.controlled_id:
+		return _clear_party_panel()
+	if not ui.alloy_party or not party.alloy_player(player):
+		return _accept("Player panel still has a Godot artwork owner")
+	var portrait: String = desktop.art.portrait_resource(str(player.portraitKey))
+	if portrait.is_empty(): return _accept("Missing portrait for the controlled party member")
+	var clip := ""
+	var sample := 0.0
+	var health: Variant = player.health
+	if health is Dictionary and health.has("current") and health.has("maximum"):
+		var pose := PartyHealth.sample(PartyHealth.percent(health), str(health.get("clip", "percentage")))
+		if not _accept(pose.error): return false
+		clip = pose.clip
+		sample = pose.time
+	var rect := Rect2i(PartyLayout.panel_rect(_root.get_visible_rect()))
+	return _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, player.id,
+			rect.position.x, rect.position.y, rect.size.x, rect.size.y, portrait, clip, sample))
+
 # Only use the activation and pointer data belonging to this desktop.
 # The shader implementation lives in CX. No Godot material is submitted.
 func _sync_target(session, world) -> bool:
@@ -662,6 +701,7 @@ func _process(delta: float) -> void:
 	# A client-area event can detach the previous clock or advance its scope
 	# before snapshot preparation starts. Publish nothing from a mixed pair.
 	if session.snapshot_transition_waiting(): return
+	if not _sync_party_panel(session.gameplay_ui, world): return
 	var atmosphere = session.environment
 	if is_instance_valid(atmosphere) and not atmosphere.source.is_empty():
 		if not _accept(atmosphere.advance_alloy_weather(world, _generation, delta, _request_weather)) or not _fault.is_empty(): return

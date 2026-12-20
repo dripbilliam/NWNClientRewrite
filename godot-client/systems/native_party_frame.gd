@@ -26,6 +26,7 @@ var last_bar_height:=-1.0
 var leader: TextureRect
 var locator_context: Callable
 var static_art_keys: Array[String]=[]
+var layout_models: Array=Plan.RESOURCES
 var dialog_fonts
 var dialog_options
 var dialog_font := Plan.FONT
@@ -49,11 +50,13 @@ func apply_dialog_preferences(values: Dictionary) -> void:
 func request_models() -> void:
 	if requested or closed:return
 	requested=true
-	for name in Plan.RESOURCES:
+	layout_models=Plan.resources(panel.alloy_party)
+	for name in layout_models:
 		var id: int=assets.request(name,2002,"actor-model" if name in ["scrollbar_simple","pb_mbr_pos"] else "mdl-original")
 		if id<0:failure=str(assets.failure);return
 		jobs[id]=name
 	for name in ["pnl_party_bar","pb_pnl_member","pb_nametag","ctl_party_leader"]:
+		if panel.alloy_party and name=="pnl_party_bar": continue
 		static_art_keys.append(frame.art.request_model(name,""))
 	for name in ["ctl_btn_pb_lvlup"]+Plan.ACTIONS.values().map(func(row):return str(row[0])):
 		for clip in ["up","hilite","down"]:static_art_keys.append(frame.art.request_model(str(name),clip))
@@ -67,7 +70,7 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty(): failure=name+": "+str(result.error); return
 	models[name]=result.value
 	if not jobs.is_empty() or not failure.is_empty(): return
-	definition=Plan.parse(models)
+	definition=Plan.parse(models,panel.alloy_party)
 	if not str(definition.error).is_empty(): failure=str(definition.error); return
 	activate()
 func activate() -> void:
@@ -94,6 +97,7 @@ func image(resource: String,offset: Vector2,parent: Control,bind_image: bool=tru
 	return result
 func update_card(row: Dictionary) -> void:
 	if not layout_ready or closed or not panel.cards.has(int(row.entryId)): return
+	var native_player: bool=panel.alloy_player(row)
 	var card: PanelContainer=panel.cards[int(row.entryId)]; var box: Control=card.get_node("Box")
 	if not card.has_meta("native_party_frame"):
 		card.set_meta("native_party_frame",true); card.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); card.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -102,8 +106,12 @@ func update_card(row: Dictionary) -> void:
 		frame.relocate(button,box,entry.rect); button.add_theme_stylebox_override("normal",StyleBoxEmpty.new()); button.add_theme_stylebox_override("hover",StyleBoxEmpty.new()); button.add_theme_stylebox_override("pressed",StyleBoxEmpty.new()); button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new()); button.add_theme_font_size_override("font_size",1)
 		card.custom_minimum_size=Vector2(80,definition.members.y) if row.self else Vector2(63,definition.row_height)
 		card.size=card.custom_minimum_size
-		image("pnl_party_bar" if row.self else "pb_pnl_member",Vector2.ZERO,box)
-		var status:=Status.new(); status.name="NativeHealth"; box.add_child(status); status.configure(frame.art,"ctl_playr_health" if row.self else "ctl_party_health",definition.models.pnl_party_bar.hooks.health if row.self else definition.models.pb_pnl_member.hooks.health)
+		if native_player:
+			# Keep the authored portrait hit area, tooltip and left/right actions.
+			button.add_theme_stylebox_override("hover_pressed",StyleBoxEmpty.new())
+		else:
+			image("pnl_party_bar" if row.self else "pb_pnl_member",Vector2.ZERO,box)
+			var status:=Status.new(); status.name="NativeHealth"; box.add_child(status); status.configure(frame.art,"ctl_playr_health" if row.self else "ctl_party_health",definition.models.pnl_party_bar.hooks.health if row.self else definition.models.pb_pnl_member.hooks.health)
 		var name: Label=box.get_node("Name"); name.visible=not row.self
 		if not row.self:
 			image("pb_nametag",definition.models.pb_pnl_member.hooks.text,box)
@@ -118,10 +126,11 @@ func update_card(row: Dictionary) -> void:
 				if not definition.actions.has(str(action.id)): continue
 				var control: Button=actions.get_node("Action%s"%int(action.index)); var data: Dictionary=definition.actions[str(action.id)]; frame.button(control,data,actions,models,false); control.tooltip_text=text_owner.raw({"strRef":int(data.tooltip)})
 			var level: Button=box.get_node("Level"); frame.button(level,definition.level,box,models,false); level.tooltip_text=text_owner.raw({"strRef":0x209a})
-	box.get_node("Health").hide()
+	if not native_player:
+		box.get_node("Health").hide()
+		box.get_node("NativeHealth").set_health(row.health)
 	var portrait: Button=box.get_node("Portrait"); portrait.tooltip_text=str(row.label)+( " %d/%d"%[row.health.current,row.health.maximum] if row.health is Dictionary else "")
 	if is_instance_valid(frame.tooltips): frame.tooltips.register_control(portrait)
-	box.get_node("NativeHealth").set_health(row.health)
 	if row.self: box.get_node("Name").hide()
 	else:
 		set_process(true)
@@ -179,21 +188,20 @@ func font_loaded(name: String) -> void:
 			if changed: dialog_fonts.bind(card.get_node("Box/Name"),dialog_font)
 			layout_name(card)
 func cohort_snapshot() -> Dictionary:
-	var result:={"scope":"party_hud","ready":false,"models_expected":Plan.RESOURCES.size(),"models_ready":models.size(),"images_expected":0,"images_ready":0,"fonts_expected":0,"fonts_ready":0,"pending":[],"failures":[]}
+	var result:={"scope":"party_hud","ready":false,"models_expected":layout_models.size(),"models_ready":models.size(),"images_expected":0,"images_ready":0,"fonts_expected":0,"fonts_ready":0,"pending":[],"failures":[]}
 	if closed:result.failures.append("Party HUD owner is closed")
 	if not failure.is_empty():result.failures.append(failure)
 	if not layout_ready:
 		if result.failures.is_empty():result.pending.append("Original party HUD layout")
 		return result
 	if not is_instance_valid(frame) or not is_instance_valid(frame.art):result.failures.append("Party HUD artwork owner is unavailable");return result
-	if models.size()!=Plan.RESOURCES.size():result.failures.append("Original party HUD model cohort is incomplete")
+	if models.size()!=layout_models.size():result.failures.append("Original party HUD model cohort is incomplete")
 	for key in static_art_keys:
 		result.images_expected+=1
 		if key.is_empty():result.failures.append("Original static party artwork could not be requested")
 		elif frame.art.textures.has(key):result.images_ready+=1
 		elif frame.art.failed.has(key):result.failures.append("Party artwork "+key+": original render failed")
 		else:result.pending.append("image:"+key)
-	var shared=frame.art.catalog.ui_asset_owner()
 	for row in panel.rows:
 		var id:=int(row.entryId)
 		if not panel.cards.has(id):result.pending.append("party-card:"+str(id));continue
@@ -207,24 +215,26 @@ func cohort_snapshot() -> Dictionary:
 			if image_node.texture!=null and frame.art.textures.has(key):result.images_ready+=1
 			elif frame.art.failed.has(key):result.failures.append("Party frame "+key+": original artwork failed")
 			else:result.pending.append("image:"+key)
-		var portrait_resource:=str(row.get("portraitKey",""))
-		if portrait_resource.is_empty():
-			if bool(row.get("available",false)):result.failures.append("Party portrait source is absent for "+str(id))
-		else:
-			var portrait_key: String=frame.art.portrait_resource(portrait_resource).to_lower()
-			var portrait: TextureRect=box.get_node("Portrait/Image")
-			var resident: Dictionary=shared.lookup("raster",portrait_key)
-			var displayed: AtlasTexture=portrait.texture as AtlasTexture
-			result.images_expected+=1
-			if not resident.is_empty() and displayed!=null and displayed.atlas==resident.texture:result.images_ready+=1
-			elif not shared.failure("raster",portrait_key).is_empty():result.failures.append("Party portrait "+portrait_key+": "+shared.failure("raster",portrait_key))
-			else:result.pending.append("portrait:"+portrait_key)
-		var status: Node=box.get_node("NativeHealth")
-		if not str(status.failure).is_empty():result.failures.append("Party health: "+str(status.failure))
-		elif float(status.desired)>=0:
-			result.images_expected+=1
-			if status.picture.texture!=null and is_equal_approx(float(status.desired),float(status.published)) and str(status.desired_clip)==str(status.published_clip):result.images_ready+=1
-			else:result.pending.append("party-health:"+str(id))
+		if not panel.alloy_player(row):
+			var portrait_resource:=str(row.get("portraitKey",""))
+			if portrait_resource.is_empty():
+				if bool(row.get("available",false)):result.failures.append("Party portrait source is absent for "+str(id))
+			else:
+				var shared=frame.art.catalog.ui_asset_owner()
+				var portrait_key: String=frame.art.portrait_resource(portrait_resource).to_lower()
+				var portrait: TextureRect=box.get_node("Portrait/Image")
+				var resident: Dictionary=shared.lookup("raster",portrait_key)
+				var displayed: AtlasTexture=portrait.texture as AtlasTexture
+				result.images_expected+=1
+				if not resident.is_empty() and displayed!=null and displayed.atlas==resident.texture:result.images_ready+=1
+				elif not shared.failure("raster",portrait_key).is_empty():result.failures.append("Party portrait "+portrait_key+": "+shared.failure("raster",portrait_key))
+				else:result.pending.append("portrait:"+portrait_key)
+			var status: Node=box.get_node("NativeHealth")
+			if not str(status.failure).is_empty():result.failures.append("Party health: "+str(status.failure))
+			elif float(status.desired)>=0:
+				result.images_expected+=1
+				if status.picture.texture!=null and is_equal_approx(float(status.desired),float(status.published)) and str(status.desired_clip)==str(status.published_clip):result.images_ready+=1
+				else:result.pending.append("party-health:"+str(id))
 		if bool(row.self):
 			for button in box.get_node("Actions").get_children()+[box.get_node("Level")]:
 				var data: Dictionary=frame.button_geometry.get(button.get_instance_id(),{})

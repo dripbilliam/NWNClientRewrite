@@ -132,6 +132,7 @@ var generation:=-1
 var area_id:=-1
 var controlled_id:=-1
 var closed:=false
+var alloy_party:=false
 var presentation_enabled:=true
 var presentation_admitted:=true
 var gui_suspended:=false

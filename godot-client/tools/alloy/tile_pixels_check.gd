@@ -303,7 +303,7 @@ func _publish(stream: AreaStream) -> void:
 	_pixels_verified = _disclosure() and _party_inputs(stream.assets.catalog) and _call(&"check_tile_pixels")
 
 # Use the desktop's own layout before any Godot Control or art is built.
-# These are input checks. The GUI pass has a separate drawing requirement.
+# Require CX capture, Vulkan submission and retirement for each panel lifetime.
 func _party_inputs(catalog: Catalog) -> bool:
 	var portraits: Array[String] = []
 	for name in catalog.resource_names(3):
@@ -357,7 +357,7 @@ func _party_inputs(catalog: Catalog) -> bool:
 			var issue: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
 					size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, index, portrait, pose.clip, pose.time)
 			if not _check(issue.is_empty(), "party panel %d/%d " % [cycle,index] + issue): return false
-	print("Alloy party inputs and release verified. Native HUD drawing blocked, GuiPass unarmed.")
+	print("Alloy party panel inputs, native GUI draws and release verified.")
 	return true
 
 func _run(folder: String, install: String) -> void:

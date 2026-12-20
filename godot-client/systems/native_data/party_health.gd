@@ -12,6 +12,8 @@ static func from_party(party: Dictionary) -> String: return mode(party.get("fiel
 # independently of flashing or whether effecticons.2da supplies visible artwork.
 static func from_player_icons(icons: Dictionary) -> String:
 	return mode(icons.has("20") or icons.has(20),icons.has("21") or icons.has(21))
+static func percent(health: Dictionary) -> float:
+	return clampf(F.f(F.f(F.f(float(health.current))/F.f(maxf(1,float(health.maximum))))*100.0),0,100)
 static func sample(percent: float,clip: String="percentage") -> Dictionary:
 	if not is_finite(percent) or not clip in CLIPS: return {"error":"Invalid original health animation state"}
 	var value: float=clampf(F.f(percent),0,100)

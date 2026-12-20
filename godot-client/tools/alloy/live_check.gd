@@ -172,9 +172,30 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			or str(player.portraitKey).is_empty() or not player.health is Dictionary:
 		_fail("Incomplete DensePerf player panel or unexpected layout %s, expected %s" % [actual, panel])
 		return false
+	var native: Variant = after.get("partyPanel")
+	if not native is Dictionary or native.owner != player.id or native.presents < 2 or not native.capture \
+			or native.issued < 4 or native.scene == 0 or native.camera == 0 or not native.visibleHealth \
+			or native.portrait != desktop.art.portrait_resource(str(player.portraitKey)) \
+			or native.health != player.health.get("clip", "percentage") \
+			or Rect2i(native.x, native.y, native.width, native.height) != Rect2i(panel) \
+			or not " submits, " in native.vk or "REFUSED" in native.vk or "skipped" in native.vk \
+			or "no vertex layout" in native.vk or "stand-in texture" in native.vk:
+		_fail("Missing native party draw or mismatched party inputs " + str(native))
+		return false
+	var card: Node = party.cards.get(0)
+	var backing := preload("res://systems/native_item_icons.gd").model_key("pnl_party_bar", "")
+	if not ui.alloy_party or not party.alloy_party or not is_instance_valid(card) \
+			or desktop.party_frame.models.has("ctl_playr_health") or backing in desktop.party_frame.static_art_keys \
+			or card.has_node("Box/Portrait/Image") or card.has_node("Box/Health") or card.has_node("Box/NativeHealth"):
+		_fail("Godot still owns part of the Alloy player panel")
+		return false
+	var button := card.get_node_or_null("Box/Portrait") as Button
+	if not button or button.disabled or not button.text.is_empty() or not button.get_global_rect().has_area():
+		_fail("Player portrait input no longer available")
+		return false
 	visit.partyInput = {"owner":player.id, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
 		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
-		"portrait":not str(player.portraitKey).is_empty(), "health":player.health is Dictionary}
+		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":true}
 	return true
 
 # DensePerf has one light per slot. A fading light still binds its old map
@@ -269,8 +290,14 @@ func _check_window_changes(visit: Dictionary) -> bool:
 			last = int(state.presents)
 			stable += 1
 			if stable >= 24:
+				var hud: Variant = state.get("partyPanel")
+				if not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id or hud.issued < 4 \
+						or Rect2i(hud.x, hud.y, hud.width, hud.height) != Rect2i(PartyLayout.panel_rect(window.get_visible_rect())):
+					issue = "Lost the native player panel during " + stage + " " + str(hud)
+					break
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
+					"partyScene":hud.scene, "partyDraws":hud.issued,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,
 					"requested":state.shadows.requested, "departing":state.shadows.departing, "boundMaps":state.shadows.boundMaps,

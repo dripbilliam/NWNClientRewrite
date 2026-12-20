@@ -11,9 +11,16 @@ static func panel_rect(viewport: Rect2) -> Rect2:
 static func entry(models: Dictionary,name: String,offset: Vector2) -> Dictionary:
 	var rect: Rect2=models[name].bounds; rect.position+=offset
 	return {"resource":name,"model":models[name],"rect":rect,"offset":offset}
-static func parse(source: Dictionary) -> Dictionary:
+# The panel hooks place the action buttons and scrollbar. The portrait
+# bounds still define its input button even when CX draws the player card.
+static func resources(alloy_party: bool) -> Array:
+	if not alloy_party: return RESOURCES
+	var required:=RESOURCES.duplicate()
+	required.erase("ctl_playr_health")
+	return required
+static func parse(source: Dictionary,alloy_party: bool=false) -> Dictionary:
 	var models: Dictionary={}
-	for name in RESOURCES:
+	for name in resources(alloy_party):
 		if not source.has(name): return {"error":"Original party HUD model missing: "+name}
 		models[name]=Model.model(source[name])
 		if not str(models[name].error).is_empty(): return {"error":str(models[name].error)}

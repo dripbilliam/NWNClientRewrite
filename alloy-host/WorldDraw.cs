@@ -54,6 +54,7 @@ public sealed unsafe partial class AlloyRenderer
         });
         if (!FrameRegistry.Global.Register(FramePhase.Start, 9, Mdl.ModelCache.Pump, "ModelCache.pump", log))
             throw new InvalidOperationException("CX refused model cache maintenance.");
+        WindowInputs.BindGui(log);
         FrameRegistry.Global.EnableStandaloneCallbackGuard();
         FrameRegistry.Global.Seal();
         if (!FrameRegistry.Global.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)

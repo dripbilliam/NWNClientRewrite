@@ -130,6 +130,7 @@ struct Client {
  int (*cast_ground)(int, int64_t, float*, float*, float*);
  int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
+ int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
  int (*draw)(int, int, int, double, int64_t, int, double, double, double, double);
  int (*hide_world)(int);
  int (*retire)();
@@ -288,6 +289,7 @@ void bind_client() {
  bind("CastGround", api.cast_ground);
  bind("PickWorld", api.pick_world);
  bind("CastSight", api.cast_sight);
+ bind("PartyPanel", api.party_panel);
  bind("Draw", api.draw);
  bind("HideWorld", api.hide_world);
  bind("Retire", api.retire);
@@ -662,7 +664,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather,
+                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -777,6 +779,7 @@ Method methods[] = {
  {Op::CastGround, "cast_ground", "ilvva", {"generation", "surface_mask", "from", "to", "point"}},
  {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
+ {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
  {Op::Draw, "draw", "iiifuiffff", {"generation", "width", "height",
                                      "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z", "gui_scale"}},
  {Op::HideWorld, "hide_world", "i", {"generation"}},
@@ -1222,6 +1225,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
+  case Op::PartyPanel:
+   rc = client.party_panel(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
+                           text[0].c_str(), text[1].c_str(), numbers[8]);
+   break;
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], integers[2], numbers[3], id, integers[5],
                     numbers[6], numbers[7], numbers[8], numbers[9]);

@@ -701,6 +701,7 @@ func receive(message: Dictionary) -> void:
 			var observer_version: Variant=message.get("nuiObserverVersion",0)
 			var nui_version:=int(observer_version) if (observer_version is int or observer_version is float) and observer_version in [0,1] else -1
 			gameplay_ui=GameplayUi.new(); host.add_child(gameplay_ui)
+			gameplay_ui.alloy_party=is_instance_valid(_alloy_renderer)
 			gameplay_ui.configure(catalog,install,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),str(args.get("menu-layout","user://native-menu-layout.cfg")),sources.customTlk if sources.get("customTlk") is Dictionary else {},language,nui_version)
 			gameplay_ui.world_camera=camera; gameplay_ui.world_registry=registry
 			gameplay_ui.quick_chat_talk_color=gameplay_ui.ChatPreferences.talk_color(str(sources.get("profileDirectory","")))

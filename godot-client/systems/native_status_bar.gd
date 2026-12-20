@@ -1,5 +1,4 @@
 extends Control
-const F=preload("res://systems/native_render/particle_math.gd")
 const Health=preload("res://systems/native_data/party_health.gd")
 # CGuiStatusBar::SetStatus1401ec270 samples original percentage vertices/UVs.
 # Keep one in-flight pose; bursts coalesce without stretching a finished image.
@@ -35,7 +34,7 @@ func set_health(health: Variant) -> void:
 		hide()
 		set_process(false)
 		return
-	desired=clampf(F.f(F.f(F.f(float(health.current))/F.f(maxf(1,float(health.maximum))))*100.0),0,100)
+	desired=Health.percent(health)
 	desired_clip=str(health.get("clip","percentage"))
 	if not desired_clip in Health.CLIPS: failure="Invalid original health animation state"; hide(); set_process(false); return
 	failure=""

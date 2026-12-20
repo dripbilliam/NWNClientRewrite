@@ -226,6 +226,8 @@ The user separately approved nine additional standalone changes after the direct
 8. Bind the standalone scene, grass material records and settings to GrassField. Use the scene database for enrollment and retire bindings with their scene.
 9. Let GrassField hold and release native catalog atlas IDs, use its existing Vulkan readback in the absence of original CPU textures and retire pending reads on scene teardown.
 
+The user separately approved standalone GuiPass startup and teardown on the separate CX branch for entry 39. Use the existing pinned window dimensions, stock registration and flush. Preserve the original startup, drawing logic, shaders, fonts and input.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

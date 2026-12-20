@@ -89,7 +89,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
-                modelReload = area?.ModelReload,
+                partyPanel = area?.PartyStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
                 skyAlpha = area?.SkyAlphaStats(_ui == 0),
                 retainedShells = _ui == 0 ? new
@@ -369,6 +369,7 @@ public static unsafe partial class LiveClient
                 if (_frames > 0) _pendingDelta += delta;
                 return 2;
             }
+            area.CheckPartyOwner(controlled);
             // Only presentation and glow accumulate waits. Actor clocks already
             // stepped with gameplay, including ticks without a drawable frame.
             delta += _pendingDelta;
@@ -392,6 +393,7 @@ public static unsafe partial class LiveClient
             long previous = vk.Presents;
             if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
+            area.PartyPresented();
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             TexRegistry.CheckCatalogAccess();

@@ -35,6 +35,13 @@ internal static unsafe class WindowInputs
         _guiScale = 1f;
     }
 
+    internal static void BindGui(CX.Framework.ExtenderLog log)
+    {
+        int[] rect = _rect ?? throw new InvalidOperationException("Missing GUI window inputs.");
+        fixed (int* p = rect) GuiPass.InstallStandalone(log, p + 2, p + 3);
+        if (!GuiPass.Capturing) throw new InvalidOperationException($"CX GUI startup refused. {GuiPass.Stats()}");
+    }
+
     internal static void Publish(float guiScale, float delta)
     {
         int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");
@@ -52,9 +59,12 @@ internal static unsafe class WindowInputs
     internal static void Detach()
     {
         if (_rect == null) return;
+        GuiPass.ReleaseStandalone();
         fixed (float* clock = _seconds!) FrameDelta.UnbindStandalone(clock);
         _seconds = null;
         SeamFrame.UnbindStandalone();
         _rect = null;
+        if (GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) || GuiPassVk.Stats().Length != 0)
+            throw new InvalidOperationException("CX retained the standalone GUI after shutdown.");
     }
 }
