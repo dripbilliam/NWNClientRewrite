@@ -691,8 +691,10 @@ func _pointer_step(delta: float) -> void:
 		_run_smoke()
 	if smoke_locked:
 		return
+	_pointer_at(delta, pending_point if pending_button else get_viewport().get_mouse_position())
+
+func _pointer_at(delta: float, point: Vector2) -> void:
 	since_pick += delta
-	var point := pending_point if pending_button else get_viewport().get_mouse_position()
 	var blocked := is_detached_camera_active() or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _pointer_surface_blocked(point)
 	if blocked:
 		hovered = -1

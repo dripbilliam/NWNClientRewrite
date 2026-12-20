@@ -4,7 +4,6 @@ extends RefCounted
 # remain live throughout. No OS cursor movement, clicks or forced highlights.
 const Source = preload("res://tools/alloy/cx_plate_objects.gd")
 const Project = preload("res://systems/native_data/gui_projection.gd")
-const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 
 var _hover := -1
 var _held := false
@@ -62,25 +61,29 @@ func run(check, world, visit: Dictionary) -> String:
 	if is_instance_valid(input):
 		input.feedback_targets.disconnect(_observe)
 		if input.tab and is_instance_valid(window): _tab(window, false)
-	if check._same_visit(world, visit): Pointer.dismiss(check)
 	return issue
 
 func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, covered: Vector2, proof: Dictionary) -> String:
 	var session = check.session
 	var window: Window = session.root
 	var target: int = subject.id
-	Pointer._move(window, subject.point)
-	if not window.get_mouse_position().is_equal_approx(subject.point):
-		return "Window did not receive projected point %s, current %s" % [subject.point, window.get_mouse_position()]
-	while _hover != target:
-		await session.process_frame
-		if not check._same_visit(world, visit): return "Visit changed during creature hover"
-		if _events > 30: return "World hover missed %s, published %s, last hit %s" % [target, _hover, input.last_hit]
+	# A Window polls the physical cursor even after push_input(motion).
+	# Supply the client point at that boundary. Keep the real CX cast,
+	# gameplay suppression, area walker and key event dispatch.
+	input._pointer_at(0.05, subject.point)
+	if _hover != target: return "World hover missed %s, published %s, last hit %s" % [target, _hover, input.last_hit]
 	if _held or _sweeps != 0 or _targets != [target] or input.last_hit.get("id") != target or input.presented_hover != target:
 		return "Feedback publisher changed the ordinary CX pick"
 	proof.hover = _hover
 	_tab(window, true)
 	if not input.tab or input.key_bindings.highlight_key != KEY_TAB: return "Viewport Tab press did not reach action 97"
+	input._pointer_at(0.05, subject.point)
+	if not _held or _hover != target or _sweeps != 1 or not _targets.has(target):
+		return "First Tab sweep lost the real pointer target"
+	input._pointer_at(0.0, covered)
+	if _hover != -1 or input.presented_hover != -1 or not _held or not _targets.has(target) or _sweeps != 1:
+		return "HUD did not independently clear pointer between Tab sweeps"
+	proof.coveredHover = _hover
 	while _sweeps < 2:
 		await session.process_frame
 		if not check._same_visit(world, visit): return "Visit changed during Tab hold"
@@ -95,19 +98,8 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 	proof.sweeps = _sweeps
 	proof.refreshed = input.key_bindings.highlight_policy.refresh > 0
 	if not proof.refreshed: return "Held key did not reach refresh"
-	var before := _events
-	Pointer._move(window, covered)
-	while _events == before:
-		await session.process_frame
-		if not check._same_visit(world, visit): return "Visit changed under HUD coverage"
-	if _hover != -1 or input.presented_hover != -1 or not _held or not _targets.has(target):
-		return "HUD did not independently clear pointer while Tab remained active"
-	proof.coveredHover = _hover
-	before = _events
 	_tab(window, false)
-	while _events == before:
-		await session.process_frame
-		if not check._same_visit(world, visit): return "Visit changed on Tab release"
+	input._pointer_at(0.0, covered)
 	if _held or input.tab or _hover != -1 or not _targets.is_empty() or input.key_bindings.highlight_key != 0:
 		return "Released Tab retained a target under the HUD"
 	proof.released = true

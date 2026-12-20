@@ -5,6 +5,14 @@ const Speech = preload("res://tools/alloy/cx_plate_speech.gd")
 const Text = preload("res://systems/native_data/talk_text.gd")
 const Receipt = preload("res://systems/native_data/ordinary_speech_text_receipt.gd")
 const Codec = preload("res://systems/native_data/native_text_encoding.gd")
+const Catalog = preload("res://systems/native_data/resource_catalog.gd")
+const TwoDA = preload("res://systems/native_data/two_da.gd")
+const Ssf = preload("res://systems/native_data/sound_set.gd")
+const World = preload("res://systems/native_render/live_world.gd")
+const Effects = preload("res://systems/native_render/effect_world.gd")
+const Voices = preload("res://systems/native_render/creature_voice_world.gd")
+const GameplayUI = preload("res://systems/native_gameplay_ui.gd")
+const Chat = preload("res://tools/alloy/cx_chat.gd")
 
 var speech := Speech.new()
 var text := Text.new()
@@ -124,13 +132,77 @@ func exercise(fixture: Dictionary, install: String) -> void:
 		serial = next
 	speech.clear()
 	delivered.clear()
-	var raw := PackedByteArray([60,99,200,217,150,62,65,128,233])
-	check(speech.quick_chat(current, tell.nativeTextEvent, "", raw).is_empty(), "Quick chat receipt")
+	exercise_quick(fixture.quick, current, install)
+
+func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> void:
+	var catalog := Catalog.new()
+	if not catalog.mount_key(install.path_join("data/nwn_base.key"), install, 1):
+		check(false, "Mount original sound set catalog")
+		return
+	var actor: Dictionary = quick.speaker
+	var id := int(actor.id)
+	var voices := Voices.new()
+	voices.table = TwoDA.new().parse(catalog.get_resource("soundset", 2017).get_string_from_ascii())
+	var resref := voices.rows_ref(int(actor.appearance.field8A0))
+	var soundset := Ssf.new().parse(catalog.get_resource(resref, 2060))
+	if soundset.is_empty():
+		check(false, "Installed wizard SSF " + resref)
+		return
+	var entry: Dictionary = Ssf.entry(soundset, int(quick.heard.events[0].voiceCode))
+	check(entry.strRef == 51066 and entry.resRef.to_lower() == "vs_fcallahm_heal", "Original wizard Quick Chat voice")
+	var tlk := text.fetch_native_reference(int(entry.strRef), 0)
+	var expected: PackedByteArray = ("[" + text.name(actor.replicated.name, id) + "]: ").to_ascii_buffer() + tlk.bytes
+	var world := World.new()
+	world.desired[id] = {"object":actor}
+	var effects := Effects.new()
+	effects.world = world
+	voices.manager = effects
+	voices.sets[resref] = {"data":soundset, "error":""}
+	text.objects[id] = actor
+	var ui := GameplayUI.new()
+	ui.generation = int(current.generation)
+	ui.area_id = int(current.areaId)
+	ui.native_connection_query = func(): return current.connection
+	ui.text = text
+	ui.alloy_party = true
+	ui.chat = Chat.new()
+	ui.add_child(ui.chat)
+	ui.chat.setup(ui)
+	var captions: Array = []
+	ui.quick_chat_received.connect(func(scope: Dictionary, metadata: Dictionary, body: String, raw: PackedByteArray):
+		captions.append({"metadata":metadata, "body":body, "raw":raw})
+		check(speech.quick_chat(scope, metadata, body, raw).is_empty(), "Quick Chat caption accepted"))
+	# Withhold the position until after caption admission. Audio keeps the
+	# pending voice request, but must not repeat the caption on another tick.
+	for frame in [quick.heard, quick.hidden, quick.self]:
+		voices.receive_raw(frame, ui.receive_quick_chat_caption)
+		voices.advance()
+		voices.advance()
+		flush(current)
+		check(ui.chat._pending.size() == 1, "Only the visible peer is logged")
+	check(voices.queue.size() == 3 and not voices.queue.any(func(q): return q.has("caption")), "Voice requests survive caption release")
+	check(captions.size() == 3 and delivered.size() == 3, "One popup per voice including hidden log and self without roster")
+	if captions.size() == 3 and delivered.size() == 3:
+		check(captions[0].metadata == quick.heard.events[0].nativeTextEvent and captions[0].body == expected.get_string_from_ascii(), "Original SSF scope and body")
+		check(captions[0].raw == expected and delivered[0].bytes == expected and delivered[1].bytes == expected, "Hidden log preserves peer bytes")
+		check(delivered[2].bytes == captions[2].raw and captions[2].raw.slice(-tlk.bytes.size()) == tlk.bytes and captions[2].raw != expected, "Unbracketed self keeps original bytes")
+		for line in delivered:
+			check(line.channel == -1 and line.forced == 1.0 and line.event.witness == [id, int(actor.nativeLifetime), int(actor.clientKnownLifetime)], "SSF channel and speaker identity")
+	var replaced := actor.duplicate()
+	replaced.clientKnownLifetime += 1
+	text.objects[id] = replaced
+	voices.receive_raw(quick.stale, ui.receive_quick_chat_caption)
+	voices.advance()
 	flush(current)
-	check(delivered.size() == 1 and delivered[0].channel == -1 and delivered[0].bytes == raw and delivered[0].forced == 1.0, "SSF bytes without another chat channel")
+	check(captions.size() == 3 and delivered.size() == 3, "Late Quick Chat cannot bind to a replacement")
 	speech.clear()
 	flush(current)
-	check(delivered.size() == 1 and speech._delivered.is_empty(), "Clear releases speech receipts")
+	check(delivered.size() == 3 and speech._delivered.is_empty(), "Clear releases speech receipts")
+	voices.close()
+	effects.free()
+	world.free()
+	ui.close()
+	ui.free()
 
 func _initialize() -> void:
 	var args := {}
@@ -145,6 +217,6 @@ func _initialize() -> void:
 	text.close()
 	var out := FileAccess.open(args["--report"], FileAccess.WRITE)
 	out.store_string(JSON.stringify({"success":failures.is_empty(), "checks":checks, "failures":failures,
-			"scope":"NWNAnalog speech inputs for CX from 75 original sender packets, installed TLK, delayed disclosure and retirement. No rendering or live server."}) + "\n")
+			"scope":"NWNAnalog speech inputs for CX from 75 original sender packets and a Quick Chat packet with installed Wizard SSF, TLK, delayed disclosure and retirement. No rendering or live server."}) + "\n")
 	out.close()
 	quit(0 if failures.is_empty() else 1)
