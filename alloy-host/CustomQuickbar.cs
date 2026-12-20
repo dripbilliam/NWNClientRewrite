@@ -19,6 +19,8 @@ public static unsafe partial class LiveClient
     {
         if (!HasGuiRuntime) return;
         UiHostService.InstallStandalone(log);
+        // The CX quickbar service also controls the stock HUD's compass.
+        QuickbarKnobs.Enabled.V = true;
         QuickbarService.InstallStandalone(log, new QuickbarInput
         {
             Press = index => CurrentBar().Emit("press", index),
@@ -299,7 +301,6 @@ internal sealed partial class CustomQuickbar : IDisposable
         if (banks is < 1 or > QuickbarLayout.Sets || !float.IsFinite(size + gap + x + y) ||
             size is < .5f or > 2f || gap is < 0 or > 12 || (x != -1 || y != -1) && (x is < 0 or > 1 || y is < 0 or > 1))
             throw new InvalidDataException("Invalid CX quickbar settings.");
-        QuickbarKnobs.Enabled.V = true;
         QuickbarKnobs.Replace.V = true;
         QuickbarKnobs.Rows.V = banks;
         QuickbarKnobs.Arrange.V = side ? QuickbarKnobs.SideBySide : QuickbarKnobs.Stacked;

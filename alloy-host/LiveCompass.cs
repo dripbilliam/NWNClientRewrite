@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Services.Quickbar;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
@@ -6,6 +8,24 @@ using CX.Framework;
 using CX.Graphics.Rhi;
 
 namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    [UnmanagedCallersOnly]
+    public static int HudCompass(int generation, long owner, int show, int width, byte* font)
+    {
+        try
+        {
+            var area = QuickbarOwner(generation, owner);
+            if (QuickbarService.StandaloneCompass(InputBit(show)))
+                area.ShowCompass(width, Text(font));
+            else
+                area.ReleaseCompass();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}
 
 internal sealed partial class LiveArea
 {
@@ -140,6 +160,9 @@ internal sealed partial class LiveArea
         }
 
         const string font = "ttf fnt_default 14";
+        if (QuickbarService.StandaloneCompass(false) || !QuickbarService.StandaloneCompass(true) ||
+            !QuickbarService.StandaloneCompass(true) || QuickbarService.StandaloneCompass(false))
+            throw new InvalidDataException("CX did not apply the standalone compass setting.");
         bool refused = false;
         try { ShowCompass(0, font); }
         catch (InvalidOperationException) { refused = true; }

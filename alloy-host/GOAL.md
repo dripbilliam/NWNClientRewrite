@@ -258,6 +258,8 @@ The user approved four more narrowly scoped standalone chat inputs on the separa
 - Supply the current chat keys and clipboard callbacks to the chat settings editor only. Preserve other editors, the original game and the existing editing logic.
 - Supply actual window foreground state to CX's optional chat notifications and use the existing poll and session teardown. Preserve the default off setting. Do not emit desktop notifications in tests.
 
+The user subsequently approved only the standalone compass visibility connection on the separate branch for entry 39. Supply the client's preference to QuickbarService.ApplyCompass and return its applied visibility to the current standalone HUD for both bar modes. Preserve the original visibility rule and original game path.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -268,23 +268,72 @@ static func _item_buttons(check, world, visit: Dictionary) -> String:
 			return ""
 	return "CX did not record both cleric item spell textures"
 
+# The preference belongs to the HUD, even with a hidden stock strip.
+# The last GuiPass submission belongs only to the last admitted view.
+static func _compass(check, world, visit: Dictionary, mode: String) -> String:
+	var bar = check.session.gameplay_ui.desktop.quickbar
+	var renderer = check.session._alloy_renderer
+	var before: int = renderer.stats().presents
+	for frame in 120:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Compass owner changed"
+		if is_instance_valid(bar.compass) or bar.is_processing(): return "Godot compass still active"
+		var state: Dictionary = renderer.stats()
+		if state.presents < before + 2: continue
+		var compass: Variant = state.get("compass")
+		if mode == "off":
+			if compass != null: return "Compass stayed live after disabling the setting"
+			visit.compassCheck.off = true
+			return ""
+		if not compass is Dictionary or compass.requests < 2 or compass.issued == null: continue
+		var stock: Variant = state.get("quickbar")
+		if (mode == "custom") != (state.get("cxBar") is Dictionary) or (mode == "stock") != (stock is Dictionary):
+			continue
+		if compass.owner != world.controlled_id or not compass.attached or compass.runs != 1 \
+				or compass.width != 80 or compass.height <= 75 or compass.length != 12 or compass.issued < 4 \
+				or compass.vertices <= 0 or not str(compass.heading).ends_with("°") or compass.time < 0 or compass.time > 12 \
+				or compass.x + compass.width != roundi(bar.get_viewport().get_visible_rect().size.x) \
+				or state.partyPanel.issued != null or (stock is Dictionary and stock.issued != null):
+			return "Unexpected live compass submission " + str(compass)
+		var proof: Dictionary = visit.compassCheck
+		if proof.has("custom") and proof.custom.scene != compass.scene:
+			return "Changing the bar replaced the compass owner"
+		proof[mode] = compass
+		return ""
+	return "No live compass draw for " + mode
+
 static func run(check, world, visit: Dictionary) -> String:
 	var bar = check.session.gameplay_ui.desktop.quickbar
 	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
 		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
 	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
 	var issue := ""
+	# The entry snapshot already contains the nullable live compass state.
+	visit.compassCheck = {}
 	# Exercise view changes through the ordinary game settings API. Leave
 	# the preference file and server-owned shortcut assignments untouched.
 	for banks in [1, 3, 2]:
 		bar.set_quickbar_layout(banks, banks == 2, 0.85 if banks == 2 else 1.0, false, false, Vector2(-1,-1), {}, true)
-		bar.set_quickbar_extras(false, 2.0, false, false, false)
+		bar.set_quickbar_extras(false, 2.0, false, false, banks == 2)
 		issue = await _custom(check, world, visit, banks, banks == 2)
+		if banks == 2 and issue.is_empty(): issue = await _compass(check, world, visit, "custom")
 		if banks == 1 and issue.is_empty(): issue = await _custom_inputs(check, world, visit)
 		if not issue.is_empty(): return issue
 	var id := int(bar.quickbar_id)
 	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1,-1), {}, true)
+	bar.set_quickbar_extras(false, 0.0, false, false, true)
+	issue = await _compass(check, world, visit, "stock")
+	if not issue.is_empty(): return issue
+	_hide(bar, true)
+	issue = await _compass(check, world, visit, "hidden")
+	if not issue.is_empty(): return issue
+	var expired: Variant = ClassDB.class_call_static(&"NwnAlloy", &"hud_compass", int(visit.generation) - 1,
+		world.controlled_id, 0, 0, "")
+	if not expired is String or not "Stale quickbar player" in expired: return "Accepted stale compass settings"
+	visit.compassCheck.staleRejected = true
 	bar.set_quickbar_extras(false, 0.0, false, false, false)
+	issue = await _compass(check, world, visit, "off")
+	if not issue.is_empty(): return issue
 	if (await _wait_panel(check, world, visit, 0)).is_empty(): return "Missing stock view after CX settings change"
 	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_bar_bounds", visit.generation, world.controlled_id, id, -1)
 	if not stale is String or stale.is_empty(): return "Accepted retired CX custom controls"

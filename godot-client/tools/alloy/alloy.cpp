@@ -134,6 +134,7 @@ struct Client {
  int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
+ int (*hud_compass)(int, int64_t, int, int, const char*);
  int (*hud_codepage)(const int32_t*, int);
  int (*note_panel)(int, int, int, const char*);
  int (*note_control)(int, int, int, const char*, const char*, double, double, double, double, double, const char*, const char*, double, double, double, double, double, double);
@@ -360,6 +361,7 @@ void bind_client() {
  bind("PickWorld", api.pick_world);
  bind("CastSight", api.cast_sight);
  bind("PartyPanel", api.party_panel);
+ bind("HudCompass", api.hud_compass);
  bind("HudCodepage", api.hud_codepage);
  bind("NotePanel", api.note_panel);
  bind("NoteControl", api.note_control);
@@ -872,7 +874,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarOpen, QuickbarOrigin, QuickbarButton, QuickbarBounds, QuickbarPick, QuickbarClose,
                 QuickbarIcon,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
-                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
+                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -987,6 +989,7 @@ Method methods[] = {
  {Op::CastGround, "cast_ground", "ilvva", {"generation", "surface_mask", "from", "to", "point"}},
  {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
+ {Op::HudCompass, "hud_compass", "iliis", {"generation", "owner", "show", "width", "font"}},
  {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
  {Op::HudCodepage, "hud_codepage", "I", {"codepoints"}},
  {Op::NotePanel, "note_panel", "iiis", {"generation", "view", "serial", "model"}},
@@ -1500,6 +1503,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
+  case Op::HudCompass:
+   rc = client.hud_compass(integers[0], signed64, integers[2], integers[3], text[0].c_str());
+   break;
   case Op::PartyPanel:
    rc = client.party_panel(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
                            text[0].c_str(), text[1].c_str(), numbers[8]);

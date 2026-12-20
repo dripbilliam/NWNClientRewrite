@@ -102,7 +102,7 @@ func set_quickbar_extras(hover_bind: bool, spacing: float, hide_bar: bool, hidde
 	if not quickbar_hover_bind or quickbar_hidden: cancel_hover_binding()
 	if not is_instance_valid(cells): return
 	update_bind_button()
-	update_compass_visibility()
+	if not alloy_quickbar: update_compass_visibility()
 	if quickbar_id >= 0 and (was_custom != custom_quickbar() or (refresh_layout and not quickbar_hidden)): render(shown_page)
 	elif refresh_placement: place()
 	if quickbar_hidden or not is_instance_valid(native_skin): admit_shortcuts()
@@ -345,7 +345,7 @@ func _finish_setup(navigation: Control) -> void:
 		hover_bind_button.pressed.connect(toggle_hover_binding)
 		navigation.add_child(hover_bind_button)
 		update_bind_button()
-	setup_compass()
+		setup_compass()
 	set_process(false)
 	get_viewport().size_changed.connect(place)
 	get_viewport().gui_focus_changed.connect(func(control):
@@ -360,7 +360,7 @@ func reset() -> void:
 	quickbar_id = -1
 	shortcut_input_admitted = false
 	cancel_hover_binding()
-	update_compass_visibility()
+	if not alloy_quickbar: update_compass_visibility()
 	selected_index = -1
 	page = 0
 	shown_page = page
@@ -435,7 +435,7 @@ func receive(message: Dictionary) -> void:
 		secondary_textures.clear()
 		quickbar_id = int(message.quickbarId)
 		rows = message.rows
-		update_compass_visibility()
+		if not alloy_quickbar: update_compass_visibility()
 		render(shown_page)
 		if quickbar_hidden or not is_instance_valid(native_skin): admit_shortcuts()
 		elif native_skin.admission_ready(): native_skin.try_admit()

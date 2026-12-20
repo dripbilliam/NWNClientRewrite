@@ -73,7 +73,7 @@ func configure(viewport: Window) -> String:
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
-			&"party_panel", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
+			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
@@ -632,6 +632,10 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
 	if not _accept(PartyScroll.sync(party, _generation)): return false
 	if not _accept(QuickbarPanel.sync(ui, world, _generation)): return false
+	var shortcuts = ui.desktop.quickbar
+	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_compass", _generation, player.id,
+			int(shortcuts.quickbar_id >= 0 and shortcuts.quickbar_show_compass), roundi(_root.get_visible_rect().size.x),
+			bar.dialog_font)): return false
 	ui.desktop.map_frame.alloy_pick = _pick_map
 	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
