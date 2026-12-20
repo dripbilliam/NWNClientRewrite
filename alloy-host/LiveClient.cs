@@ -295,6 +295,13 @@ public static unsafe partial class LiveClient
             _area = new LiveArea(catalog, generation, width, height, transition);
             _area.StartPoses(_log!);
             GameGate.InModule = true;
+            if (CX.Ui.UiHostService.StandaloneActive)
+            {
+                if (CX.Ui.KnobPanelService.StandaloneWindow != null)
+                    throw new InvalidOperationException("A settings window survived its previous area.");
+                // The stock service registers directly with UiHost, without installing engine hooks.
+                new CX.Ui.KnobPanelService().Initialize(_log!, null!);
+            }
             GrassField.HostBegin(_area.Scene);
             AttachGlow(_area);
             FrameSnapshot.OwnNoise();
@@ -455,8 +462,12 @@ public static unsafe partial class LiveClient
             if (_area == null) return;
             try
             {
-                try { ReleaseSpells(); }
-                finally { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
+                try { CX.Ui.KnobPanelService.ReleaseStandalone(); }
+                finally
+                {
+                    try { ReleaseSpells(); }
+                    finally { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
+                }
                 _modelCheck?.ObserveScene(_area.Scene);
             }
             finally
