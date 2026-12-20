@@ -18,7 +18,16 @@ var _pixel: Callable
 var _failure := ""
 var _buttons: Array = []
 var title: HudButton
-var details_origin := Vector2.ZERO
+const Details = preload("res://tools/alloy/cx_character_details.gd")
+var details: Details
+
+func dialog_font_changed() -> void:
+	if details != null: _record = -1
+
+func _release_details() -> void:
+	if details != null:
+		details.close()
+		details = null
 
 func _init(owner_ui) -> void:
 	desktop = owner_ui
@@ -46,6 +55,7 @@ func attach(skin) -> void:
 
 func cancel_input() -> void:
 	_pressed = -1
+	if details != null: details.cancel_input()
 	if not is_instance_valid(desktop): return
 	if is_instance_valid(desktop.sheet): desktop.sheet.dragging = false
 	if is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.resizing = false
@@ -122,9 +132,10 @@ func _statistics(skin) -> String:
 	for row in skin.vital_captions(model):
 		error = _field(row[0], row[1])
 		if not error.is_empty(): return error
-	var list: Variant = _bounds(9)
-	if not list is Rect2: return str(list)
-	details_origin = list.position
+	var payload := Rules.record_detail_bytes(model.details)
+	if payload.is_empty() or payload.has(0): return "Invalid character details for the current code page"
+	error = ClassDB.class_call_static(BACKEND, &"sheet_details", _generation, view, skin.detail_font, payload)
+	if not error.is_empty(): return error
 	if not level.is_empty():
 		var bounds: Variant = _bounds(8)
 		if not bounds is Rect2: return str(bounds)
@@ -144,6 +155,7 @@ func sync(generation: int, pixel: Callable) -> String:
 	if not skin.failure.is_empty(): return skin.failure
 	if not skin.jobs.is_empty(): return ""
 	if view < 0 or _record != panel.view_id or _subject != subject:
+		_release_details()
 		_publication += 1
 		var result: String = ClassDB.class_call_static(BACKEND, &"sheet_open", generation, _publication,
 				desktop.actor_id, subject, skin.record_caption())
@@ -180,6 +192,9 @@ func sync(generation: int, pixel: Callable) -> String:
 		skin.footer.size = footer.size
 		_height = height
 	_pixel = pixel
+	if panel.page == 0:
+		if details == null: details = Details.new(skin, generation, view, pick, _bounds)
+		return details.sync()
 	return ""
 
 func release(generation: int) -> String:
@@ -188,6 +203,7 @@ func release(generation: int) -> String:
 	var error: String = ClassDB.class_call_static(BACKEND, &"sheet_close", generation, view)
 	if not error.is_empty(): return error
 	cancel_input()
+	_release_details()
 	view = -1
 	_record = -1
 	_subject = -1
@@ -195,6 +211,7 @@ func release(generation: int) -> String:
 	return ""
 
 func close() -> void:
+	_release_details()
 	if is_instance_valid(desktop) and is_instance_valid(desktop.owner_ui) and is_instance_valid(desktop.owner_ui.inventory):
 		var tips = desktop.owner_ui.inventory.item_tooltips
 		for button in _buttons:

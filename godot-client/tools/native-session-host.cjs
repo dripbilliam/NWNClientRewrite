@@ -712,6 +712,48 @@ async function finish(reason){
      stats(sheet.statistics[0])&&sheet.statistics[1]===null&&sheet.statistics[2]===null&&stats(sheet.statistics[3])&&
      Array.isArray(sheet.coverage)&&sheet.coverage.length===2&&sheet.coverage.every(row=>
       ['armorClass','experience','nextExperience','currentHP','maximumHP'].every(k=>typeof row?.[k]==='boolean')));
+    const details=sheet?.details;
+    const receipt=body=>{
+     const d=body?.details,rail=d?.scrollbar;
+     if(!d||!fresh(d.list)||!fresh(d.text)||d.parent!==body.page||d.model!=='ctl_chrsht_lstbx'||
+        ![d.scene,d.camera].every(n=>Number.isSafeInteger(n)&&n!==0)||d.step!==20||d.top!==0||
+        !['ttf fnt_default 14','ttf fnt_default_hr 16'].includes(d.font)||
+        !Number.isFinite(d.total)||!Number.isFinite(d.viewport)||d.viewport<=0||d.total<=0||
+        !Number.isSafeInteger(d.lines)||d.lines<8||!Number.isSafeInteger(d.visibleLines)||d.visibleLines<1||d.visibleLines>d.lines||
+        !Number.isSafeInteger(d.vertices)||d.vertices<=0||typeof d.payload!=='string'||
+        !rail||rail.parent!==d.list||!fresh(rail.up)||!fresh(rail.down)||!fresh(rail.bar)||!resident(rail.thumbPart)||
+        !['up','down'].includes(rail.upClip)||!['up','down'].includes(rail.downClip))return false;
+     // CX reports the joined native document. Match the raw RGB tag, a
+     // nonempty localised label and its terminator before any field value.
+     const bytes=Buffer.from(d.payload,'base64');
+     if(bytes.length!==d.inputBytes||bytes.toString('base64')!==d.payload||bytes.includes(0))return false;
+     const lines=bytes.toString('latin1').split('\n');
+     return lines.length>8&&lines.filter(row=>/^<c\xaa\xaa\xaa>.+: <\/c>/.test(row)).length>=8;
+    };
+    const motion=()=>{
+     const samples=details.samples;
+     if(!Array.isArray(samples)||samples.length!==4||!Array.isArray(details.hits)||
+        details.hits.length!==3||details.hits[0]!==9||details.hits[2]!==9)return false;
+     const [start,wheel,arrow,end]=samples;
+     const fonts=details.fonts;
+     if(!Array.isArray(fonts)||fonts.length!==2||!fonts.every((f,i)=>f&&fresh(f.document)&&
+        Number.isSafeInteger(f.view)&&f.view>(i?fonts[0].view:end?.view)&&f.view<sheet.views[1]&&
+        Number.isSafeInteger(f.vertices)&&f.vertices>0&&['ttf fnt_default 14','ttf fnt_default_hr 16'].includes(f.name))||
+        fonts[0].name===fonts[1].name||fonts[1].name!==sheet.statistics[0].details.font)return false;
+     if(!samples.every(row=>row&&row.view===start.view&&row.document===start.document&&row.height===start.height&&
+        row.total===start.total&&row.step===20&&Number.isSafeInteger(row.vertices)&&row.vertices>0&&
+        [row.thumbY,row.top,row.height,row.total].every(Number.isFinite)))return false;
+     const max=start.total-start.height,afterWheel=Math.min(max,3*start.step);
+     const which=max-afterWheel<1?13:14,afterArrow=Math.max(0,Math.min(max,wheel.top+(which===14?20:-20)));
+     return start.height>0&&max>0&&Number.isFinite(details.resizedHeight)&&details.resizedHeight>0&&Number.isSafeInteger(start.view)&&start.view>=sheet.views[0]&&start.view<sheet.views[1]&&
+      Number.isSafeInteger(start.document)&&start.document!==0&&start.document!==sheet.statistics[3].details.text&&
+      (start.view!==sheet.views[0]||start.document===sheet.statistics[0].details.text)&&
+      Math.abs(start.height-details.resizedHeight-20)<0.1&&start.top===0&&end.top===0&&
+      details.hits[1]===which&&Math.abs(wheel.top-afterWheel)<=0.6&&Math.abs(arrow.top-afterArrow)<=0.6&&
+      wheel.thumbY>start.thumbY&&(which===14?arrow.thumbY>wheel.thumbY:arrow.thumbY<wheel.thumbY)&&Math.abs(end.thumbY-start.thumbY)<0.1;
+    };
+    report.sheetDetailsVerified=!!(report.sheetStatisticsVerified&&details?.stalePage===true&&details.staleClose===true&&
+     details.detached===true&&Array.isArray(sheet.views)&&receipt(sheet.statistics[0])&&receipt(sheet.statistics[3])&&motion());
     const verified=Number.isSafeInteger(owner)&&sheet?.owner===owner&&sheet.subject===owner&&
      [sheet.scene,sheet.camera].every(id=>Number.isSafeInteger(id)&&id!==0)&&typeof sheet.caption==='string'&&sheet.caption.length>0&&
      exact(sheet.models,['pnl_chrsht','ctl_btn_x','ctl_chr_btn_tab1','ctl_chr_btn_tab2','ctl_chr_btn_tab3','ctl_chrsht_resiz'])&&
@@ -720,8 +762,8 @@ async function finish(reason){
      Array.isArray(sheet.presents)&&sheet.presents.length===4&&sheet.presents.every(n=>Number.isSafeInteger(n)&&n>0)&&
      Number.isFinite(sheet.height)&&sheet.height>20&&sheet.resizedHeight===sheet.height-20&&sheet.restoredHeight===sheet.height&&
      sheet.closed===true&&sheet.stale===true&&sheet.detached===true&&last?.characterSheet===null;
-    if(!verified||!report.sheetWireVerified||!report.sheetStatisticsVerified)
-     report.failure??='Incomplete character sheet root, statistics, page requests or release';
+    if(!verified||!report.sheetWireVerified||!report.sheetStatisticsVerified||!report.sheetDetailsVerified)
+     report.failure??='Incomplete character sheet root, statistics, detail scrolling, page requests or release';
    }
    const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&

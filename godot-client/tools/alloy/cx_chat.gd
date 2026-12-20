@@ -214,8 +214,9 @@ func _receive() -> String:
 func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	var desktop = ui.desktop
 	var sheet = desktop.sheet_frame
-	if not wheel and is_instance_valid(sheet) and sheet.alloy_header != null and sheet.alloy_header.pick(point) >= 0:
-		return true
+	if is_instance_valid(sheet) and sheet.alloy_header != null:
+		var slot: int = sheet.alloy_header.pick(point)
+		if slot >= 0 and (not wheel or slot in [9, 11, 12, 13, 14]): return true
 	var map = desktop.map_frame
 	if is_instance_valid(map) and map.layout_ready and map.panel.is_visible_in_tree() and map.alloy_view >= 0:
 		# CX supplies the scroll viewport bounds. Unmarked terrain has no pin ID.

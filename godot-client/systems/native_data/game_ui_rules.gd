@@ -131,7 +131,7 @@ func feat_uses(actor: Dictionary,id: int) -> Variant:
 	var uses: Dictionary=actor.get("playerState",{}).get("featUses",{})
 	if not feats(actor).has(id): return 0
 	return uses.get(str(id),uses.get(id,100 if number(cell(row("feat",id),"UsesPerDay"),0)==0 else 0))
-func record(actor: Dictionary,identity: String,hands: Dictionary={}) -> Dictionary:
+func record(actor: Dictionary,identity: String,hands: Dictionary={},engine_text:=false) -> Dictionary:
 	var replicated: Dictionary=actor.get("replicated",{}); var stats: Dictionary=replicated.get("stats",{}); var inv: Dictionary=actor.get("inventoryStats",{}); var player: Dictionary=actor.get("playerState",{}); var combat: Dictionary=inv.get("combatInformation",{})
 	var base_values: Array=inv.get("fields76",[])
 	var abilities:=RecordValues.abilities(inv.get("fields70",player.get("abilities",{}).get("current",[])),inv.get("fields7d",[]),int(base_values[6]) if base_values.size()>6 else 0,text.tables)
@@ -142,7 +142,7 @@ func record(actor: Dictionary,identity: String,hands: Dictionary={}) -> Dictiona
 	if law>=0 and good>=0: alignment=text.raw({"strRef":112+(2 if law<31 else 0 if law>69 else 1)*3+(2 if good<31 else 0 if good>69 else 1)})
 	var race:=str(stats.get("fieldD28",""))
 	if race.is_empty() and stats.has("racialType"): race=title("racialtypes",number(stats.racialType))
-	var hp: Dictionary=replicated.get("hitPoints",{}); var details:=record_combat(actor,inv,combat,hands)
+	var hp: Dictionary=replicated.get("hitPoints",{}); var details:=record_combat(actor,inv,combat,hands,engine_text)
 	var bab: Variant=null
 	if inv.has("field9b"):
 		bab=RecordValues.signed8(int(inv.field9b))
@@ -153,7 +153,7 @@ func record(actor: Dictionary,identity: String,hands: Dictionary={}) -> Dictiona
 
 # CCharPageChar1409b6380 reads the creature's equipment slots and the
 # received combat buffer. An empty hand and an undisclosed item are distinct.
-func record_combat(actor: Dictionary,inv: Dictionary,combat: Dictionary,hands: Dictionary) -> Array:
+func record_combat(actor: Dictionary,inv: Dictionary,combat: Dictionary,hands: Dictionary,engine_text:=false) -> Array:
 	if not combat.has("field0"): return []
 	var main: Variant=hands.get(16)
 	var off: Variant=hands.get(32)
@@ -177,7 +177,7 @@ func record_combat(actor: Dictionary,inv: Dictionary,combat: Dictionary,hands: D
 		rows.append({"label":text.raw({"strRef":58313}),"value":record_damage(combat,weapon,is_off)})
 		for node in combat.get("group1",[]):
 			if not record_combat_node(node,is_off,main_armed): continue
-			var detail:=record_extra_damage(node)
+			var detail:=record_extra_damage(node,engine_text)
 			if not detail.is_empty(): rows.append(detail)
 	return rows
 
@@ -219,7 +219,7 @@ func record_damage(combat: Dictionary,weapon: Variant,offhand: bool) -> Variant:
 	var range_text: String="20" if threat<=1 else "%d-20" % (21-threat)
 	return "%s (%s %s / x%d)" % [damage,text.raw({"strRef":58312}).strip_edges(),range_text,critical]
 
-func record_extra_damage(node: Dictionary) -> Dictionary:
+func record_extra_damage(node: Dictionary,engine_text:=false) -> Dictionary:
 	var amount:=RecordValues.signed8(number(node.get("field0"),0))
 	var damage_kind:=row("damagetypes",number(node.get("field1")))
 	var amount_text: String=record_signed(amount) if amount<6 else text.raw({"strRef":number(cell(row("iprp_damagecost",amount),"GameString"))})
@@ -228,9 +228,6 @@ func record_extra_damage(node: Dictionary) -> Dictionary:
 	if not amount_text.begins_with("-") and not amount_text.contains("+") and amount!=0: amount_text="+"+amount_text
 	var group:=row("damagetypegroups",number(cell(damage_kind,"DamageTypeGroup")))
 	var rgb:=Vector3i(number(cell(group,"ColorR")),number(cell(group,"ColorG")),number(cell(group,"ColorB")))
-	var span: Dictionary={"text":damage_text}
-	if rgb.x>=0 and rgb.y>=0 and rgb.z>=0:
-		span.color="#"+Color8(clampi(rgb.x,1,255),clampi(rgb.y,1,255),clampi(rgb.z,1,255)).to_html(false)
 	var qualifiers:=PackedStringArray()
 	var moral:=number(node.get("field3"),0)
 	var ethical:=number(node.get("field4"),0)
@@ -239,7 +236,29 @@ func record_extra_damage(node: Dictionary) -> Dictionary:
 	if ethical!=0: qualifiers.append(text.raw({"strRef":265 if ethical==4 else 266 if ethical==5 else 264}))
 	if race!=28: qualifiers.append(text.raw({"strRef":number(cell(row("racialtypes",race),"NamePlural"))}))
 	var suffix: String=" "+text.raw({"strRef":7603})+" "+" ".join(qualifiers) if not qualifiers.is_empty() else ""
+	var colored:=rgb.x>=0 and rgb.y>=0 and rgb.z>=0
+	if colored: rgb=rgb.clampi(1,255)
+	if engine_text:
+		if colored: damage_text="<c"+String.chr(rgb.x)+String.chr(rgb.y)+String.chr(rgb.z)+">"+damage_text+"</c>"
+		return {"value":amount_text+" "+damage_text+suffix}
+	var span: Dictionary={"text":damage_text}
+	if colored: span.color="#"+Color8(rgb.x,rgb.y,rgb.z).to_html(false)
 	return {"parts":[{"text":amount_text+" "},span,{"text":suffix}]}
+
+static func record_detail_label(label: String) -> String:
+	return label.strip_edges().trim_suffix(":")+": " if not label.is_empty() else ""
+
+# Supply the active game code page and raw, nonzero RGB bytes directly to
+# the engine text object. CX processes the commands during layout and draw.
+static func record_detail_bytes(rows: Array) -> PackedByteArray:
+	var lines:=PackedStringArray()
+	var gray:="<c"+String.chr(170).repeat(3)+">"
+	for row in rows:
+		var label:=record_detail_label(str(row.get("label","")))
+		var prefix:="" if label.is_empty() else gray+label+"</c>"
+		lines.append(prefix+Numbers.text(row.get("value")))
+	var result:=preload("res://systems/native_data/native_text_encoding.gd").encode("\n".join(lines),0,true,true)
+	return result.get("bytes",PackedByteArray())
 
 static func record_signed(value: int) -> String:
 	return "+%d" % value if value>0 else str(value)

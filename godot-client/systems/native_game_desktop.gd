@@ -742,7 +742,7 @@ func refresh_sheet() -> void:
 	var foreign:=not sheet_context.is_empty();var identity:=str(generation)+":"+str(displayed.id)
 	if foreign:identity+=":"+str(sheet_context.actorLifetime)+":"+str(sheet_context.targetLifetime)
 	elif not _self_sheet.is_empty():identity+=":"+str(_self_sheet.actorLifetime)+":"+str(_self_sheet.nativeLifetime)
-	var model:=rules.record(displayed,identity,sheet_hands(displayed) if sheet.page==0 else {});var entries:Array=rules.record_entries(displayed,sheet.page) if sheet.page>0 else []
+	var model:=rules.record(displayed,identity,sheet_hands(displayed) if sheet.page==0 else {},sheet.alloy_inputs!=null);var entries:Array=rules.record_entries(displayed,sheet.page) if sheet.page>0 else []
 	if foreign:
 		# Original nonself record hides progression. The controlled armor/mode
 		# buffer is not the NPC's current armor result; leave unproved data null.

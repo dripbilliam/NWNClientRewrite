@@ -48,7 +48,7 @@ var prewarmed_page_keys: Array=[]
 func configure(target,catalog,cache_path: String,text,painter,dialog_fonts=null,large_dialog_font: bool=false,alloy_desktop=null) -> void:
 	if alloy_desktop!=null: alloy_header=preload("res://tools/alloy/cx_character_header.gd").new(alloy_desktop)
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text; icon_catalog=catalog; ui_assets=catalog.ui_asset_owner()
-	detail_fonts=dialog_fonts if dialog_fonts!=null else frame.fonts
+	if alloy_header==null: detail_fonts=dialog_fonts if dialog_fonts!=null else frame.fonts
 	set_large_dialog_font(large_dialog_font)
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.visibility_changed.connect(func():if not panel.visible: stop_resize())
@@ -64,6 +64,9 @@ func set_large_dialog_font(large: bool) -> void:
 	var choice:=DialogFonts.font_name(large)
 	if closed or detail_font==choice: return
 	detail_font=choice
+	if alloy_header!=null:
+		alloy_header.dialog_font_changed()
+		return
 	detail_fonts.request(choice)
 	if layout_ready and panel.wanted and panel.page==0 and not panel.state.is_empty(): panel.render()
 func _process(_delta: float) -> void:
@@ -102,9 +105,10 @@ func art_failure() -> String:
 	var font_failures: Variant=frame.fonts.get("failed")
 	if font_failures is Dictionary and font_failures.has("fnt_galahad14"):
 		return "Original character-sheet font could not be prepared: fnt_galahad14"
-	var dialog_failures: Variant=detail_fonts.get("failed")
-	if panel.page==0 and dialog_failures is Dictionary and dialog_failures.has(detail_font):
-		return "Original character-sheet font could not be prepared: "+detail_font
+	if alloy_header==null and panel.page==0:
+		var dialog_failures: Variant=detail_fonts.get("failed")
+		if dialog_failures is Dictionary and dialog_failures.has(detail_font):
+			return "Original character-sheet font could not be prepared: "+detail_font
 	for key in prewarmed_page_keys:
 		if frame.art.failed.has(key): return "Original character-sheet page could not be prepared: "+str(key)
 	for data in image_requests.values():
@@ -128,7 +132,7 @@ func display_ready() -> bool:
 	if closed or not failure.is_empty() or not layout_ready or panel.state.is_empty(): return false
 	if alloy_header!=null and not alloy_header.current_record(panel.view_id): return false
 	if frame.fonts.has_method("request") and not frame.fonts.fonts.has("fnt_galahad14"): return false
-	if panel.page==0 and not detail_fonts.fonts.has(detail_font): return false
+	if alloy_header==null and panel.page==0 and not detail_fonts.fonts.has(detail_font): return false
 	for key in prewarmed_page_keys:
 		if not frame.art.textures.has(key): return false
 	for data in image_requests.values():
@@ -245,9 +249,7 @@ func render() -> void:
 	if alloy_header==null:
 		panel.notice.hide()
 		for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
-	if alloy_header!=null and panel.page==0:
-		details_list(panel.state.model,alloy_header.details_origin)
-		return
+	if alloy_header!=null and panel.page==0: return
 	var background: String="pnl_chrsht_char" if panel.page==0 else "pnl_chrsht_skils"
 	var page_bounds := Rect2(0,0,definition.size.x,background_height)
 	frame.brighten_dividers(image(background,page_root,page_bounds,"gui_boxes_ingame",page_bounds), true)
@@ -300,7 +302,7 @@ func details_list(model: Dictionary,origin: Vector2) -> void:
 	var spans: Array=[]
 	for row in model.get("details",[]):
 		if not spans.is_empty(): spans.append({"text":"\n"})
-		if str(row.get("label","")).length()>0: spans.append({"text":str(row.label).strip_edges().trim_suffix(":")+": ","color":"#"+DETAIL_CAPTION_COLOR.to_html(false)})
+		if str(row.get("label","")).length()>0: spans.append({"text":preload("res://systems/native_data/game_ui_rules.gd").record_detail_label(str(row.label)),"color":"#"+DETAIL_CAPTION_COLOR.to_html(false)})
 		spans.append_array(row.get("parts",[{"text":panel.value(row.get("value"))}]))
 	Text.set_text(text,{"spans":spans})
 func entries() -> void:

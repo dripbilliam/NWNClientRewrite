@@ -5,10 +5,8 @@ const BACKEND := &"NwnAlloy"
 const NotePanel = preload("res://systems/native_map_note_editor.gd").NotePanel
 const Lease = preload("res://systems/native_data/modal_lease.gd")
 const Capture = preload("res://systems/native_data/modal_button_capture.gd")
-const Scrollbar = preload("res://systems/native_scrollbar.gd")
+const Scrollbar = preload("res://tools/alloy/cx_text_scroll.gd")
 const Rail = preload("res://systems/native_data/scrollbar_layout.gd")
-const Thumb = preload("res://systems/native_data/gui_scroll_range.gd")
-const PartyScroll = preload("res://tools/alloy/party_scroll.gd")
 const Codec = preload("res://systems/native_data/native_text_encoding.gd")
 const BUTTONS := ["okbutton", "cancelbutton", "deletebutton"]
 
@@ -43,7 +41,6 @@ var _view := -1
 var _bound := -1
 var _pixel: Callable
 var _selecting := false
-var _updating_range := false
 
 func configure(frame, layout: Dictionary) -> void:
 	owner_frame = frame
@@ -130,21 +127,7 @@ func _make_bar(stage: Control) -> void:
 	# come from CX's TextDoc. No text container or art is rendered here.
 	bar = Scrollbar.new()
 	stage.add_child(bar)
-	bar.alloy_input = true
-	bar.alloy_pick = _bar_hit
-	bar.range_control = VScrollBar.new()
-	bar.range_control.hide()
-	bar.add_child(bar.range_control)
-	bar.mouse_filter = Control.MOUSE_FILTER_STOP
-	bar.set_process(false)
-	for direction in ["up", "down"]:
-		var arrow := _button("pb_scrl_" + direction)
-		bar.add_child(arrow)
-		bar.bind_arrow(arrow, direction)
-	bar.watch_range()
-	bar.range_control.value_changed.connect(_scrolled)
-	bar.register_capture()
-	bar.hide()
+	bar.bind_document(_bar_hit, _button("pb_scrl_up"), _button("pb_scrl_down"), _scrolled)
 
 func _admission_changed(admitted: bool) -> void:
 	if not admitted:
@@ -348,33 +331,15 @@ func _scroll() -> String:
 	var height := float(metrics[2])
 	if height <= 0 or metrics[3] < 0 or metrics[0] < 0 or metrics[1] < 0:
 		return "Invalid CX note line metrics"
-	_updating_range = true
-	bar.line_step = height
-	bar.range_control.max_value = metrics[0]
-	# VisibleLines counts present lines (even zero). The page itself is the
-	# full editable rectangle published by the StringGob.
-	bar.range_control.page = edit.size.y
-	bar.range_control.value = metrics[1]
-	bar.refresh()
-	_updating_range = false
-	var maximum := bar.maximum()
-	var thumb := Thumb.thumb(ceili(maximum) + 1, bar.visible_units(), span)
-	var travel := Rail.thumb_travel(span, thumb.pixels)
-	var offset := Rail.thumb_position(travel, bar.range_control.value, maximum)
-	var issue: String = ClassDB.class_call_static(BACKEND, &"note_scroll", _generation, _view, _bound,
-			thumb.time, offset, PartyScroll._clip(bar.up), PartyScroll._clip(bar.down))
-	if not issue.is_empty(): return issue
-	var bounds: Array[Rect2] = []
-	for tag in ["scrollbar_simple", "thumb", "pb_scrl_up", "pb_scrl_down", "track"]:
-		var rect: Variant = _bounds(tag)
-		if not rect is Rect2: return "Missing CX note " + tag + " • " + str(rect)
-		bounds.append(rect)
-	if not bar.apply_alloy_bounds(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], travel):
-		return "Invalid CX note scrollbar bounds"
-	return ""
+	bar.set_document_range(metrics, edit.size.y)
+	return bar.pose_document(span, _publish_scroll, _bounds,
+			["scrollbar_simple", "thumb", "pb_scrl_up", "pb_scrl_down", "track"])
+
+func _publish_scroll(time: float, offset: float, up: String, down: String) -> String:
+	return ClassDB.class_call_static(BACKEND, &"note_scroll", _generation, _view, _bound, time, offset, up, down)
 
 func _scrolled(value: float) -> void:
-	if not _updating_range and allows_pointer_capture(): _send("scroll", "", roundi(value))
+	if not bar.updating_range and allows_pointer_capture(): _send("scroll", "", roundi(value))
 
 func _bar_hit(owner_serial: int, at: Vector2) -> String:
 	return hit(at) if owner_serial == _bound else ""

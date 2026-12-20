@@ -155,8 +155,8 @@ internal sealed partial class LiveArea
     {
         Vector4 rect;
         if (index == 6) return new(0, 0, _sheetWidth, _sheetDefaultHeight);
-        if (index == 9) rect = StatisticsListBounds();
-        else if (index == 7)
+        if (index is >= 9 and <= 15) return DetailBounds(index);
+        if (index == 7)
         {
             Vector3 origin = PanelHook(_sheetPanel, "pages") / TextObjects.UnitPerPixel;
             rect = new(origin.X, -origin.Y, _sheetWidth - origin.X, _sheetHeight + origin.Y);
@@ -187,25 +187,30 @@ internal sealed partial class LiveArea
         return rect;
     }
 
-    internal unsafe void PlaceSheet(int x, int y, int height, int page, int pressed)
+    // Gob::SetPartPosition takes a world position. CX moves the authored hook
+    // and composes the control, including any children attached to the hook.
+    private static unsafe void SetSheetHookY(DbId obj, string hook, float y)
     {
-        if (page == 0 ? _sheetCharacter.IsNull || _sheetFields.Count != SheetFieldNames.Count : !_sheetCharacter.IsNull)
+        Vector3 at = PanelHook(obj, hook);
+        at.Y = y;
+        nint shell = Facade.ObjectShell(obj);
+        var set = (delegate* unmanaged<nint, nint, EVec, EQuat, int>)GobSlot(shell, 39);
+        fixed (byte* name = System.Text.Encoding.UTF8.GetBytes(hook + "\0"))
+            if (set(shell, (nint)name, EVec.From(at), EQuat.Identity) == 0)
+                throw new InvalidOperationException($"CX refused character sheet hook {hook}.");
+        DbAnim.ComposeFor(obj);
+    }
+
+    internal void PlaceSheet(int x, int y, int height, int page, int pressed)
+    {
+        if (page == 0 ? _sheetCharacter.IsNull || _sheetFields.Count != SheetFieldNames.Count || _detailList.IsNull : !_sheetCharacter.IsNull)
             throw new InvalidOperationException("Missing, incomplete or unexpected character statistics page.");
         if ((uint)page > 2 || (pressed == 8 ? _sheetLevel.IsNull : pressed is < -1 or > 4) ||
             height <= -PanelHook(_sheetPanel, "pages").Y / TextObjects.UnitPerPixel)
             throw new InvalidDataException("Invalid character sheet page, press or height.");
         if (height != _sheetHeight)
         {
-            // Move the original dummy through Gob::SetPartPosition. CX keeps
-            // the resize control attached, including its nested mesh parts.
-            Vector3 hook = PanelHook(_sheetPanel, "resizebar");
-            hook.Y = -height * TextObjects.UnitPerPixel;
-            nint shell = Facade.ObjectShell(_sheetPanel);
-            var set = (delegate* unmanaged<nint, nint, EVec, EQuat, int>)GobSlot(shell, 39);
-            fixed (byte* name = "resizebar\0"u8)
-                if (set(shell, (nint)name, EVec.From(hook), EQuat.Identity) == 0)
-                    throw new InvalidOperationException("CX refused the character sheet resize hook.");
-            DbAnim.ComposeFor(_sheetPanel);
+            SetSheetHookY(_sheetPanel, "resizebar", -height * TextObjects.UnitPerPixel);
             DbAnim.ComposeFor(_sheetControls[4]);
             HitFeed.Fold();
         }
@@ -215,6 +220,7 @@ internal sealed partial class LiveArea
             DbCamera.SetViewPort(_sheetCamera, x, y, _sheetWidth, height);
             DbCamera.SetPosition(_sheetCamera, new Vector3(0, -height * TextObjects.UnitPerPixel, 10));
             DbAnim.ComposeFor(SceneDb.CamObj[_sheetCamera.Index]);
+            if (page == 0) PlaceSheetDetails(x, y, height);
             _sheetPresents = 0;
             _sheetIssued = null;
         }
@@ -233,6 +239,9 @@ internal sealed partial class LiveArea
     {
         if (!_sheetPlaced || _sheetPresents == 0) return -1;
         DbId hit = CastPanel(_sheetScene, _sheetCamera, x, y, out int part);
+        if (!hit.IsNull && hit == _sheetControls[4]) return 4;
+        int detail = PickSheetDetails(x, y, hit, part);
+        if (detail >= 0) return detail;
         if (hit.IsNull) return -1;
         if (hit == _sheetLevel || hit == _sheetLevelCaption) return 8;
         if (hit == _sheetTitle || (hit == _sheetPanel && part == DbAnim.PartByName(_sheetPanel, "plane37"))) return 5;
@@ -250,7 +259,11 @@ internal sealed partial class LiveArea
                 SceneDb.ObjAttachTo[id.Index] != parent)
                 throw new InvalidOperationException($"Detached character sheet control {i}.");
         }
+        if (_sheetPage == 0) RequireDetails(false);
         RequestGuiView(_sheetScene, _sheetCamera);
+        // SeamDraw visits views in submission order. Put the clipped text
+        // over its parent page, as for the board in the map panel.
+        if (_sheetPage == 0 && _detailHeight > 0) RequestGuiView(_detailScene, _detailCamera);
     }
 
     internal void ReleaseSheet()

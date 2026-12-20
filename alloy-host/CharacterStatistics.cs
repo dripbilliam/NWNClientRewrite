@@ -67,6 +67,7 @@ internal sealed partial class LiveArea
                     model = SceneDb.ObjModel[id.Index]?.Name, icon = SheetImage(part), recipe = SceneDb.PartRecipe[part]
                 };
             }).ToArray(),
+            details = SheetDetailStats(),
             fields = _sheetFields.Select(row =>
             {
                 TextDoc doc = TextObjects.Of(row.Value)!;
@@ -165,14 +166,6 @@ internal sealed partial class LiveArea
         catch { TextObjects.Destroy(label); throw; }
     }
 
-    private Vector4 StatisticsListBounds()
-    {
-        if (_sheetCharacter.IsNull) throw new InvalidOperationException("Missing character statistics list.");
-        Vector3 p = PanelHook(_sheetPanel, "pages") / TextObjects.UnitPerPixel;
-        Vector3 list = PanelHook(_sheetCharacter, "list") / TextObjects.UnitPerPixel;
-        return new(list.X - p.X, p.Y - list.Y, _sheetWidth - list.X, _sheetDefaultHeight + list.Y);
-    }
-
     private void CheckStatisticsImages(bool requireRecipe)
     {
         if (!_sheetPlaced || _sheetPage != 0) return;
@@ -206,6 +199,7 @@ internal sealed partial class LiveArea
 
     private void ReleaseStatistics()
     {
+        ReleaseSheetDetails();
         foreach (DbId label in _sheetFields.Values) TextObjects.Destroy(label);
         _sheetFields.Clear();
         if (SceneDb.Objects.Valid(_sheetLevelCaption)) TextObjects.Destroy(_sheetLevelCaption);
