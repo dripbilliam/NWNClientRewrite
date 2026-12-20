@@ -57,30 +57,43 @@ static func parse(layouts: Dictionary,source: Dictionary) -> Dictionary:
 	result.merge({"main":entry(models,"pnl_jnl_panel",Vector2.ZERO),"title":controls.entries.title,"close":controls.entries.xbutton,"tabs":tabs})
 	return result
 
-# The page contents can be attached independently of the original panel shell.
+# Notes still use the installed edit model and its own GUI. Neither the
+# quest page nor any panel model is needed to resolve the editor's hooks.
+static func parse_notes(layouts: Dictionary,source: Dictionary,origin: Vector2) -> Dictionary:
+	if not layouts.has("jnl_page_notes"): return {"error":"Missing original journal GUI: jnl_page_notes"}
+	if not source.has("edit_jnl_348x408"): return {"error":"Missing original journal model: edit_jnl_348x408"}
+	var notes:=Gui.elements(layouts.jnl_page_notes,source,origin)
+	if not str(notes.error).is_empty(): return notes
+	if not notes.entries.has("textbox"): return {"error":"Missing original journal control: textbox"}
+	var textbox: Dictionary=notes.entries.textbox
+	if textbox.get("resource")!="edit_jnl_348x408": return {"error":"Missing original journal edit model"}
+	for hook in ["text0","text1","scrollmin","scrollmax"]:
+		if not textbox.model.hooks.has(hook): return {"error":"Missing original journal attachment: edit_jnl_348x408/"+hook}
+	return {"error":"","notes":textbox,"notes_view":box(textbox.model,"text0","text1",textbox.offset)}
+
 static func parse_pages(layouts: Dictionary,source: Dictionary,width: float,origin: Vector2) -> Dictionary:
-	for name in PAGE_GUIS:
-		if not layouts.has(name): return {"error":"Missing original journal GUI: "+name}
-	var models: Dictionary={}
+	if not layouts.has("jnl_page_quest"): return {"error":"Missing original journal GUI: jnl_page_quest"}
+	var result:=parse_notes(layouts,source,origin)
+	if not str(result.error).is_empty(): return result
+	var models: Dictionary={"edit_jnl_348x408":result.notes.model}
 	for name in PAGE_RESOURCES:
+		if models.has(name): continue
 		if not source.has(name): return {"error":"Missing original journal model: "+name}
 		models[name]=Model.model(source[name])
 		if not str(models[name].error).is_empty(): return {"error":str(models[name].error)}
-	for pair in [["pnl_jnl_page1",["view0","view1","treeview","scrollmin","scrollmax"]],["ctl_jnl_questbtn",["text","nextlink"]],["ctl_jnl_entrytxt",["text0","text1","nextlink"]],["edit_jnl_348x408",["text0","text1","scrollmin","scrollmax"]]]:
+	for pair in [["pnl_jnl_page1",["view0","view1","treeview","scrollmin","scrollmax"]],["ctl_jnl_questbtn",["text","nextlink"]],["ctl_jnl_entrytxt",["text0","text1","nextlink"]]]:
 		for hook in pair[1]:
 			if not models[pair[0]].hooks.has(hook): return {"error":"Missing original journal attachment: "+pair[0]+"/"+hook}
 	var page: Dictionary=models.pnl_jnl_page1
 	var sorting:=Gui.elements(layouts.jnl_page_quest,source,origin)
-	var notes:=Gui.elements(layouts.jnl_page_notes,source,origin)
-	for parsed in [sorting,notes]:
-		if not str(parsed.error).is_empty(): return parsed
-	for pair in [[sorting,["dateradio","nameradio","priorityradio"]],[notes,["textbox"]]]:
-		for tag in pair[1]:
-			if not pair[0].entries.has(tag): return {"error":"Missing original journal control: "+tag}
+	if not str(sorting.error).is_empty(): return sorting
+	for tag in ["dateradio","nameradio","priorityradio"]:
+		if not sorting.entries.has(tag): return {"error":"Missing original journal control: "+tag}
 	var sort_labels: Array=[]
 	for child in layouts.jnl_page_quest.get("Obj_ChildList",[]):
 		var tag:=str(child.get("Obj_Tag","")).to_lower()
 		for label in child.get("Obj_ChildList",[]):
 			var offset: Vector2=sorting.entries[tag].offset+Vector2(float(label.get("Obj_Label_X",0)),-float(label.get("Obj_Label_Y",0)))*100.0
 			sort_labels.append({"rect":Rect2(offset,Vector2(float(label.get("Obj_Label_Width",0)),float(label.get("Obj_Label_Height",0)))*100.0),"caption":label.get("Obj_Caption",{})})
-	return {"error":"","models":models,"size":Vector2(width,origin.y+page.bounds.end.y),"page_origin":origin,"page":entry(models,"pnl_jnl_page1",origin),"sort":sorting.entries,"sort_labels":sort_labels,"quest_view":box(page,"view0","view1",origin),"quest_tree":origin+page.hooks.treeview,"quest_bar":{"model":page,"offset":origin,"caption":{"AurString_Font":FONT}},"notes":notes.entries.textbox,"notes_view":box(notes.entries.textbox.model,"text0","text1",notes.entries.textbox.offset)}
+	result.merge({"models":models,"size":Vector2(width,origin.y+page.bounds.end.y),"page_origin":origin,"page":entry(models,"pnl_jnl_page1",origin),"sort":sorting.entries,"sort_labels":sort_labels,"quest_view":box(page,"view0","view1",origin),"quest_tree":origin+page.hooks.treeview,"quest_bar":{"model":page,"offset":origin,"caption":{"AurString_Font":FONT}}})
+	return result

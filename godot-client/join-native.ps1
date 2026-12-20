@@ -101,7 +101,8 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   }
  }
  if($associateTrial -or $effectTrial -or $journalTrial){
-  $moduleHash=if($journalTrial){'534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'}
+  $moduleHash=if($journalTrial -and $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1'){'A0FFA191009EAFE2636F4EA48A869A024A459CF1828143EACFF7695E42A5B1FD'}
+              elseif($journalTrial){'534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'}
               elseif($effectTrial){'4CA09495E6A6F39602061CED22C5088AD17598738F5B2A2AF430CBC4DCC0B5CC'}
               else{'B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'}
   if((Get-FileHash -LiteralPath (Join-Path $activeHome "modules/$trialModule.mod")).Hash -ne $moduleHash -or

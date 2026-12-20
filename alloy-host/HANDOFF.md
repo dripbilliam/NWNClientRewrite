@@ -518,3 +518,8 @@ Each label is the original audit classification. A status is a work state. The f
 | 72 | Graphics menu and quality changes | Partial | Open |
 | 73 | Conditional passes and reference-image parity | Verify | Open |
 | 74 | Performance attribution | Verify | Open |
+
+## Deferred visual issues
+
+- **#39, journal sort captions.** In the isolated GodotJournal2 runs the first visible line of the CX label reported `Dat` and `Nam` for the Date and Name controls. The complete localized input reached the CX documents, and picking changed the selected sort. Check the visible captions during Phase 2.
+- **#39, independent Godot journal.** The manual placement run `journalui-f-body` differed in the journal rectangle when a character sheet was behind the journal. The remaining 44 checks passed. Revisit the overlap in Phase 2.

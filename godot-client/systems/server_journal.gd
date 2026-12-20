@@ -32,18 +32,15 @@ func setup(storage: String = "user://native-menu-layout.cfg", alloy := false) ->
 		configure("Journal", "journal", Vector2(250, 100), storage)
 		navigation = HBoxContainer.new(); content.add_child(navigation)
 	for index in 4:
-		var button: Button = HudButton.new() if alloy and index < 3 else Button.new()
+		var button: Button = HudButton.new() if alloy else Button.new()
 		if not alloy: button.text = ["Quests", "Completed", "Notes", "Messages"][index]
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func(): choose(index))
-		if alloy and index == 3:
-			# The Messages footer belongs to the page content.
-			add_child(button)
-			button.hide()
-		else:
-			navigation.add_child(button)
+		navigation.add_child(button)
 		tabs.append(button)
-	if not alloy:
+	if alloy:
+		set_meta("native_window_extras",[weakref(tabs[3])])
+	else:
 		scroll = ScrollContainer.new(); scroll.custom_minimum_size = Vector2(580, 450); scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; content.add_child(scroll)
 		body = VBoxContainer.new(); body.size_flags_horizontal = Control.SIZE_EXPAND_FILL; scroll.add_child(body)
 	close_requested.connect(close_journal); reset()
@@ -62,9 +59,7 @@ func open() -> void:
 	if wanted: present_if_ready(); return
 	journal_lifetime += 1
 	wanted = true
-	if alloy_inputs != null:
-		native_skin.request_pages()
-	else:
+	if alloy_inputs == null:
 		remove_meta("native_journal_failure"); clear_body(); body.add_child(Text.label({"text": "Waiting for the server journal…"}, 550))
 		present_if_ready()
 	request.emit({"kind": "journal-open", "page":page, "journalLifetime":journal_lifetime})
@@ -87,7 +82,7 @@ func present_if_ready() -> void:
 
 func close_journal() -> void:
 	var was_wanted := wanted
-	if alloy_inputs != null and is_instance_valid(native_skin): native_skin.alloy_header.cancel_input()
+	if alloy_inputs != null and is_instance_valid(native_skin): native_skin.reset_view()
 	scroll_restore_revision += 1
 	wanted = false; hide()
 	if was_wanted: request.emit({"kind": "journal-close", "journalLifetime":journal_lifetime})
@@ -99,6 +94,13 @@ func choose(index: int) -> void:
 func receive(message: Dictionary) -> void:
 	if message.kind == "journal-closed": reset(); return
 	if not wanted or message.kind != "journal-view": return
+	if alloy_inputs != null:
+		page = int(message.page)
+		view_id = int(message.viewId)
+		state = message.duplicate(true)
+		if page == 2: native_skin.request_pages()
+		native_skin.render()
+		return
 	# The visible scroll offset can still belong to the outgoing page until layout settles.
 	if not scroll_restore_pending:
 		if is_instance_valid(native_skin) and native_skin.layout_ready and page != 2:
@@ -108,7 +110,6 @@ func receive(message: Dictionary) -> void:
 	scroll_restore_pending = false
 	page = int(message.page); view_id = int(message.viewId); state = message.duplicate(true); remove_meta("native_journal_failure"); clear_body()
 	if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.render(); present_if_ready(); return
-	if alloy_inputs != null: return
 	for index in tabs.size(): tabs[index].disabled = index == page
 	for entry in state.entries:
 		body.add_child(Text.label(entry.title, 550)); body.add_child(Text.label(entry.description, 550)); body.add_child(HSeparator.new())

@@ -234,7 +234,13 @@ struct Client {
  int (*effect_close)(int, int64_t, int64_t);
  int (*journal_open)(int, int, int64_t, int, int*);
  int (*journal_bounds)(int, int, int, float*);
- int (*journal_window)(int, int, int, int, int, const char*);
+ int (*journal_window)(int, int, int, int, int, int, int, const char*);
+ int (*journal_label_ref)(int, int, int, int*);
+ int (*journal_label)(int, int, int, const char*);
+ int (*journal_row)(int, int, int, int, int, int, const uint8_t*, int, const uint8_t*, int);
+ int (*journal_rows)(int, int, int, int, int, int, int, float*);
+ int (*journal_span)(int, int, int, double, float*);
+ int (*journal_scroll)(int, int, int, double, double, const char*, const char*);
  int (*journal_pick)(int, int, int, int, int*);
  int (*journal_close)(int, int);
  int (*sheet_open)(int, int, int64_t, int64_t, const char*);
@@ -525,6 +531,12 @@ void bind_client() {
  bind("EffectPick", api.effect_pick);
  bind("EffectClose", api.effect_close);
  bind("JournalOpen", api.journal_open);
+ bind("JournalLabelRef", api.journal_label_ref);
+ bind("JournalLabel", api.journal_label);
+ bind("JournalRow", api.journal_row);
+ bind("JournalRows", api.journal_rows);
+ bind("JournalSpan", api.journal_span);
+ bind("JournalScroll", api.journal_scroll);
  bind("JournalBounds", api.journal_bounds);
  bind("JournalWindow", api.journal_window);
  bind("JournalPick", api.journal_pick);
@@ -1122,6 +1134,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 JournalOpen, JournalBounds, JournalWindow, JournalPick, JournalClose,
+                JournalLabelRef, JournalLabel, JournalRow, JournalRows, JournalSpan, JournalScroll,
                 SheetOpen, SheetCharacter, SheetField, SheetDetails, SheetEntries,
                 SheetRow, SheetRows, SheetRowSpan, SheetRowScroll, SheetDrag,
                 SheetDescription, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
@@ -1334,7 +1347,13 @@ Method methods[] = {
  {Op::EffectClose, "effect_close", "iul", {"generation", "owner", "view"}},
  {Op::JournalOpen, "journal_open", "iiui", {"generation", "view", "owner", "page"}},
  {Op::JournalBounds, "journal_bounds", "iii", {"generation", "view", "index"}},
- {Op::JournalWindow, "journal_window", "iiiiis", {"generation", "view", "x", "y", "pressed", "caption"}},
+ {Op::JournalWindow, "journal_window", "iiiiiiis", {"generation", "view", "x", "y", "pressed", "hover", "sort", "caption"}},
+ {Op::JournalLabelRef, "journal_label_ref", "iii", {"generation", "view", "slot"}},
+ {Op::JournalLabel, "journal_label", "iiis", {"generation", "view", "slot", "caption"}},
+ {Op::JournalRow, "journal_row", "iiiiiiBB", {"generation", "view", "page", "index", "expanded", "unread", "title", "detail"}},
+ {Op::JournalRows, "journal_rows", "iiiiiii", {"generation", "view", "page", "count", "requested_top", "pressed", "hover"}},
+ {Op::JournalSpan, "journal_span", "iiif", {"generation", "view", "page", "time"}},
+ {Op::JournalScroll, "journal_scroll", "iiiffss", {"generation", "view", "page", "time", "offset", "up", "down"}},
  {Op::JournalPick, "journal_pick", "iiii", {"generation", "view", "x", "y"}},
  {Op::JournalClose, "journal_close", "ii", {"generation", "view"}},
  {Op::SheetOpen, "sheet_open", "iiuus", {"generation", "view", "owner", "subject", "caption"}},
@@ -2377,7 +2396,27 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::JournalWindow:
-   rc = client.journal_window(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
+   rc = client.journal_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], text[0].c_str());
+   break;
+  case Op::JournalLabelRef: {
+   int ref{};
+   rc = client.journal_label_ref(integers[0], integers[1], integers[2], &ref);
+   if (!rc) result.emplace(static_cast<int64_t>(ref));
+   break;
+  }
+  case Op::JournalRow: {
+   Variant title(args[6]), detail(args[7]);
+   auto n = Variant(title, "size", nullptr, 0).integer();
+   auto m = Variant(detail, "size", nullptr, 0).integer();
+   if (n < 0 || m < 0 || n > INT32_MAX || m > INT32_MAX) return "Invalid journal byte count";
+   PackedBytes a(title), b(detail);
+   rc = client.journal_row(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+                           n ? byte_at(a.data, 0) : nullptr, static_cast<int>(n),
+                           m ? byte_at(b.data, 0) : nullptr, static_cast<int>(m));
+   break;
+  }
+  case Op::JournalLabel:
+   rc = client.journal_label(integers[0], integers[1], integers[2], text[0].c_str());
    break;
   case Op::SheetOpen:
    rc = client.sheet_open(integers[0], integers[1], object_ids[2], object_ids[3], text[0].c_str());
@@ -2419,11 +2458,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                                  length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
    break;
   }
+  case Op::JournalRows:
   case Op::SheetRows:
   case Op::SheetDetailMetrics: {
    std::array<float, 4> value{};
-   rc = method.op == Op::SheetRows
-        ? client.sheet_rows(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], value.data())
+   auto rows = method.op == Op::JournalRows ? client.journal_rows : client.sheet_rows;
+   rc = method.op != Op::SheetDetailMetrics
+        ? rows(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], value.data())
         : client.sheet_detail_metrics(integers[0], integers[1], integers[2], integers[3], value.data());
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
@@ -2431,17 +2472,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
+  case Op::JournalSpan:
   case Op::SheetRowSpan:
   case Op::SheetDetailSpan: {
-   auto span = method.op == Op::SheetRowSpan ? client.sheet_row_span : client.sheet_detail_span;
+   auto span = method.op == Op::JournalSpan ? client.journal_span : method.op == Op::SheetRowSpan ? client.sheet_row_span : client.sheet_detail_span;
    float value{};
    rc = span(integers[0], integers[1], integers[2], numbers[3], &value);
    if (!rc) result.emplace(static_cast<double>(value));
    break;
   }
+  case Op::JournalScroll:
   case Op::SheetRowScroll:
   case Op::SheetDetailScroll: {
-   auto scroll = method.op == Op::SheetRowScroll ? client.sheet_row_scroll : client.sheet_detail_scroll;
+   auto scroll = method.op == Op::JournalScroll ? client.journal_scroll : method.op == Op::SheetRowScroll ? client.sheet_row_scroll : client.sheet_detail_scroll;
    rc = scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
    break;
   }
@@ -2747,6 +2790,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
+       method.op == Op::JournalLabelRef || method.op == Op::JournalRows || method.op == Op::JournalSpan ||
        method.op == Op::JournalOpen || method.op == Op::JournalBounds || method.op == Op::JournalPick ||
        method.op == Op::SheetBounds || method.op == Op::SheetPick ||
        method.op == Op::SheetRows || method.op == Op::SheetRowSpan ||

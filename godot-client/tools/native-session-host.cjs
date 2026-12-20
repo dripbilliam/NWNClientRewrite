@@ -445,13 +445,72 @@ async function finish(reason){
      panel?.owner===trial.actor&&positive(panel.lifetime)&&positive(panel.panel)&&positive(panel.scene)&&positive(panel.title)&&
      Number.isSafeInteger(panel.view)&&panel.view>=0&&positive(panel.presents)&&typeof panel.caption==='string'&&
      panel.caption.length>0&&panel.titleRef===10562&&panel.closed===true&&exact(panel.pages,index?[0]:[0,1,2,3,0])&&
-     exact(panel.hits,index?[4,0]:[4,2,3,1,0])&&Array.isArray(panel.views)&&panel.views.length>=panel.pages.length&&
+     exact(panel.hits,index?[4,0]:[4,9,10,8,32,2,3,7,1,0])&&Array.isArray(panel.views)&&panel.views.length>=panel.pages.length&&
      panel.views[0]===panel.view&&panel.views.every((v,i)=>Number.isSafeInteger(v)&&(!i||v>panel.views[i-1]))&&
      Array.isArray(panel.buttons)&&panel.buttons.length===4&&panel.buttons.every((b,i)=>
       b?.index===i&&b.model===models[i]&&positive(b.button)&&b.parent===(i<2?panel.panel:panel.buttons[i-1].button)&&
       b.clip===(i===0?'up':i===1?'checkedup':'uncheckedup')))&&
      panels[1].lifetime>panels[0].lifetime&&panels[1].view>panels[0].view&&panels[1].panel!==panels[0].panel&&
      panels[1].scene!==panels[0].scene&&panels[1].moved===true;
+    const pictured=n=>Number.isSafeInteger(n)&&n>=0;
+    function journalBody(panel,index){
+     const pages=panel.pagesShown;
+     if(!Array.isArray(pages)||pages.length!==panel.views.length)return false;
+     const sorts=[],stages=[];
+     for(const [i,show] of pages.entries()){
+      const {page,body,rows,rail}=show??{};
+      if(show?.view!==panel.views[i]||!(show.presents>=2)||!panel.pages.includes(page)||!body)return false;
+      const control=(b,slot,model,parent,ref)=>b?.index===slot&&positive(b.button)&&positive(b.text)&&b.parent===parent&&
+       b.model===model&&pictured(b.recipe)&&positive(b.vertices)&&b.labelRef===ref&&typeof b.caption==='string'&&b.caption.length>0;
+      if(!control(body.messages,7,'ctl_btn_pre_116',panel.panel,-1)||body.messages.caption!=='Messages'||
+         !Array.isArray(body.buttons)||body.buttons.length!==(page<2?3:0))return false;
+      if(page<2){
+       if(![0,1,2].includes(body.sort)||!body.buttons.every((b,j)=>control(b,8+j,'ctl_btn_xch',body.panel,[6325,154,6326][j])&&
+          (body.sort===j?['checkedup','checkedhilite']:['uncheckedup','hilite']).includes(b.clip)))return false;
+       if(page===0&&sorts.at(-1)!==body.sort)sorts.push(body.sort);
+      }else if(body.sort!==-1)return false;
+      if(page===2){
+       if(body.panel!==0||rows!==null||rail!==null)return false;
+       continue;
+      }
+      if(!positive(body.panel)||body.model!=='pnl_jnl_page1'||body.parent!==panel.panel||!pictured(body.recipe)||
+         !positive(rows?.scene)||rows.scene===panel.scene||!positive(rows.camera)||!positive(rows.viewport)||
+         rows.step!==36||rows.top!==0||!Array.isArray(rows.items)||!positive(rail?.bar)||rail.parent!==body.panel||
+         !positive(rail.up)||!positive(rail.down)||!pictured(rail.thumbPart))return false;
+      if(!rows.items.length){if(rows.total!==0)return false;continue;}
+      if(index!==0||page>1||rows.items.length!==1)return false;
+      const item=rows.items[0];
+      if(item?.index!==0||item.model!=='ctl_jnl_questbtn'||!pictured(item.recipe)||!positive(item.button)||
+         item.parent!==body.panel||!positive(item.title)||!positive(item.titleVertices)||item.link!==rows.total||
+         item.titlePayload!==Buffer.from('NATIVE_JOURNAL_QUEST').toString('base64'))return false;
+      if(item.unread!==(stages.length!==1)||!['encouraged','checkedup','hilite','checkedhilite'].includes(item.clip))return false;
+      if(item.expanded===false){
+       if(page!==0||item.link!==40||item.detail!==0||item.text!==0||item.textVertices!==0||item.textPayload!==''||item.height!==0)return false;
+       stages.push(0);
+      }else{
+       if(item.expanded!==true||!positive(item.detail)||!positive(item.text)||!positive(item.textVertices)||
+          !(item.height>0)||item.link!==Math.round(60+Math.min(1536,item.height))||typeof item.textPayload!=='string')return false;
+       const match=/NATIVE_JOURNAL_STAGE_([123])$/.exec(Buffer.from(item.textPayload,'base64').toString('latin1'));
+       if(!match||(page===1)!==(match[1]==='3'))return false;
+       stages.push(Number(match[1]));
+      }
+     }
+     const shown=pages.map(p=>p.page).filter((p,i)=>!i||p!==pages[i-1].page);
+     return exact(shown,panel.pages)&&exact(sorts,index?[0]:[0,1,2,0])&&exact(stages,index?[]:[0,1,2,3]);
+    }
+    function journalWheel(){
+     const steps=trial.wheel;
+     if(!Array.isArray(steps))return false;
+     const overflow=panels[0].pagesShown.filter(p=>p.rows&&p.rows.total>p.rows.viewport);
+     if(report.journalOverflow===false)return steps.length===0&&overflow.length===0;
+     if(report.journalOverflow!==true||steps.length!==3||overflow.length!==1)return false;
+     const [start,down,up]=steps,{rows,view}=overflow[0];
+     return steps.every(s=>s?.view===view&&s.scene===rows.scene&&positive(s.present)&&Number.isFinite(s.thumb)&&Number.isFinite(s.first))&&
+      start.present<down.present&&down.present<up.present&&start.top===0&&up.top===0&&down.top===Math.min(rows.step*3,rows.total-rows.viewport)&&
+      down.thumb>start.thumb&&up.thumb===start.thumb&&up.first===start.first&&Math.abs(start.first-down.first-down.top)<0.6&&
+      Buffer.from(rows.items[0].textPayload,'base64').toString('latin1').endsWith('Journal scroll test\n'.repeat(30)+'NATIVE_JOURNAL_STAGE_2');
+    }
+    report.journalBodyVerified=!!(shell&&panels.every(journalBody)&&journalWheel());
     // The window subscribes before the open callback. The close callback
     // precedes unsubscribe. A page change must not emit another pair.
     report.journalWireVerified=!!(shell&&area?.generation===trial.generation&&sends.length===4&&wire.length===8&&
@@ -468,13 +527,13 @@ async function finish(reason){
      updates.some(row=>current(row)&&row.request===0&&row.operation===9&&row.loaded&&row.entries===0)&&
      stages.every((state,i)=>updates.some(row=>current(row)&&row.request===i+1&&row.loaded&&row.state===state&&
       (state===0?row.operation===7&&row.entries===0:row.operation===6&&row.entries===1&&row.completed===(state===3)&&row.priority===3))));
-    if(!report.journalWireVerified||!report.journalQuestVerified||report.endpoint!=='127.0.0.1:5135'||report.publicConnections!==0||
+    if(!report.journalBodyVerified||!report.journalWireVerified||!report.journalQuestVerified||report.endpoint!=='127.0.0.1:5135'||report.publicConnections!==0||
        trial.kind!=='journal'||trial.endpoint!==report.endpoint||trial.functional_only!==true||trial.step!=='disconnected'||
        trial.success!==true||trial.legacyIdle!==true||trial.stale!==true||trial.failure||
        last?.generation!==-1||last.journal!==null||last.textures!==0||last.actors!==0||last.tiles!==0||last.faults!==0||
        report.failure||value.failure||!value.success||!value.clean_exit||!value.protocol_finish_ack||value.workers_remaining!==0||
        report.nativeExit!==0||report.forcedNativeStop){
-     report.success=false;report.failure??='Isolated journal shell, subscription, quest or teardown incomplete';
+     report.success=false;report.failure??='Isolated journal, CX controls and rows, subscription, quest or teardown incomplete';
     }
    }else if(effectFixture){
     const trial=report.alloyEffectFixture=value.alloy_live_check??null,last=trial?.final;
@@ -1218,7 +1277,8 @@ async function finish(reason){
  let associateReader;
  if(hudFixture){
   const fixture=journalFixture?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=journalFixture?'534bd3868fe3bf8c751e215a7ac3ae12df5aa21857490b8157ea5a3a6cd88f0e':
+  const hash=journalFixture&&process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'?'a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd':
+   journalFixture?'534bd3868fe3bf8c751e215a7ac3ae12df5aa21857490b8157ea5a3a6cd88f0e':
    effectFixture?'4ca09495e6a6f39602061ced22c5088ad17598738f5b2a2af430cbc4dcc0b5cc':
    'b586c212c5f7c77a2d17accd3754cb3991efceb2cf523fae7a3b9af26007e490';
   for(const name of ['modules/'+fixture+'.mod','client/nwm/'+fixture+'.nwm']){
@@ -1226,6 +1286,7 @@ async function finish(reason){
    if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==hash)
     throw Error('Expected the isolated authored '+fixture+' module in both catalogs');
   }
+  if(journalFixture)report.journalOverflow=hash==='a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd';
   startup.userDirectory=path.join(fixtureHome,'client');
   startup.settingsDirectory=startup.userDirectory;
   startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};

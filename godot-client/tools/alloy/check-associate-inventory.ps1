@@ -3,8 +3,10 @@ param(
  [ValidatePattern('^alloy-join-functional-gui39[a-z0-9-]{1,48}$')]
  [string]$Run,
  [switch]$EffectIcons,
- [switch]$Journal
+ [switch]$Journal,
+ [switch]$JournalOverflow
 )
+if($JournalOverflow){$Journal=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
@@ -46,8 +48,25 @@ if((Test-Path -LiteralPath $trial) -or (Test-Path -LiteralPath (Join-Path $root 
 }
 $null=New-Item -ItemType Directory -Path $trial
 $null=New-Item -ItemType Directory -Path (Join-Path $trial 'modules'),(Join-Path $trial 'client/nwm')
-foreach($name in "modules/$module.mod","client/nwm/$module.nwm"){
- [IO.File]::Copy($fixture,(Join-Path $trial $name),$false)
+if($JournalOverflow){
+ @"
+import {readFile, writeFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const [tool,original,trial]=process.argv.slice(2);
+const {journalOverflow}=await import(pathToFileURL(tool));
+const variant=journalOverflow(await readFile(original));
+if(createHash('sha256').update(variant).digest('hex')!=='a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd')
+ throw Error('Unexpected authored overflow module');
+for(const name of ['modules/GodotJournal2.mod','client/nwm/GodotJournal2.nwm'])
+ await writeFile(join(trial,name),variant,{flag:'wx'});
+"@ | node --input-type=module - (Join-Path $client 'tools/native-journal-fixture.mjs') $fixture $trial
+ if($LASTEXITCODE){throw 'Could not prepare the isolated journal overflow fixture.'}
+}else{
+ foreach($name in "modules/$module.mod","client/nwm/$module.nwm"){
+  [IO.File]::Copy($fixture,(Join-Path $trial $name),$false)
+ }
 }
 @"
 [server.identity]
@@ -60,7 +79,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
@@ -94,7 +113,10 @@ try{
  }while($true)
  $env:NWNANALOG_ALLOY_HUD_CHECK='1'
  $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
- if($Journal){$env:NWNANALOG_ALLOY_JOURNAL_CHECK='1'}
+ if($Journal){
+  $env:NWNANALOG_ALLOY_JOURNAL_CHECK='1'
+  $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW=if($JournalOverflow){'1'}else{'0'}
+ }
  elseif($EffectIcons){$env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK='1'}
  else{$env:NWNANALOG_ALLOY_ASSOCIATE_CHECK='1'}
  Write-Output "Isolated $label check $Run"
@@ -103,7 +125,7 @@ try{
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
  if($Journal){
   if($report.success -ne $true -or $report.alloyJournalCheck.success -ne $true -or
-     $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true){
+     $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true -or $report.journalBodyVerified -ne $true){
    throw 'Incomplete journal panel, quest or subscription proof.'
   }
  }elseif($EffectIcons){

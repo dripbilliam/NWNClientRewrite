@@ -3,16 +3,19 @@ extends RefCounted
 # jnl_panel.gui, instantiates its header and returns the picked control.
 const BACKEND := &"NwnAlloy"
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
+const Rows = preload("res://tools/alloy/cx_journal_rows.gd")
+var rows: Rows
 var view := -1
 var title: HudButton
 var _frame
-var _buttons: Array = []
+var _buttons := {}
 var _generation := -1
 var _owner := -1
 var _record := -1
 var _lifetime := -1
 var _publication := 0
 var _pressed := -1
+var _hover := -1
 var _height := 0
 var _caption := ""
 var _pixel: Callable
@@ -24,15 +27,32 @@ func _init(frame) -> void:
 	title = HudButton.new()
 	panel.alloy_inputs.add_child(title)
 	title.gui_input.connect(panel._title_input)
-	_buttons = [panel.close_button, panel.tabs[0], panel.tabs[1], panel.tabs[2], title]
-	for slot in _buttons.size():
+	_buttons = {0: panel.close_button, 1: panel.tabs[0], 2: panel.tabs[1], 3: panel.tabs[2], 4: title, 7: panel.tabs[3]}
+	for mode in 3:
+		var radio := HudButton.new()
+		radio.pressed.connect(_sort.bind(mode))
+		panel.alloy_inputs.add_child(radio)
+		_buttons[8 + mode] = radio
+	for slot in _buttons:
 		var button: HudButton = _buttons[slot]
 		button.slot = slot
 		button.hit = pick
-		if slot < 4:
+		if slot != 4:
 			button.button_down.connect(_down.bind(slot))
 			button.button_up.connect(_up.bind(slot))
-		if slot in [1, 2, 3]: frame.desktop.owner_ui.inventory.item_tooltips.register_control(button)
+		if slot >= 7:
+			button.mouse_entered.connect(_enter.bind(slot))
+			button.mouse_exited.connect(_exit.bind(slot))
+		if slot in [1, 2, 3, 7]: frame.desktop.owner_ui.inventory.item_tooltips.register_control(button)
+
+func _sort(mode: int) -> void:
+	if is_instance_valid(_frame) and current_record(_frame.panel.view_id): _frame.sort_by(mode)
+
+func _enter(slot: int) -> void:
+	_hover = slot
+
+func _exit(slot: int) -> void:
+	if _hover == slot: _hover = -1
 
 func _down(slot: int) -> void:
 	_pressed = slot
@@ -41,9 +61,11 @@ func _up(slot: int) -> void:
 	if _pressed == slot: _pressed = -1
 
 func cancel_input() -> void:
+	_hover = -1
+	if rows != null: rows.cancel_input()
 	_pressed = -1
 	if is_instance_valid(_frame) and is_instance_valid(_frame.panel): _frame.panel.dragging = false
-	for button: HudButton in _buttons:
+	for button: HudButton in _buttons.values():
 		if is_instance_valid(button):
 			var previous := button.disabled
 			button.disabled = true
@@ -64,10 +86,20 @@ func pick(point: Vector2) -> int:
 	_failure = str(result)
 	return -1
 
+func _bounds(slot: int) -> Variant:
+	return ClassDB.class_call_static(BACKEND, &"journal_bounds", _generation, view, slot)
+
+func _clear_page() -> void:
+	_pixel = Callable()
+	cancel_input()
+	if rows != null:
+		rows.close()
+		rows = null
+
 func _open(generation: int) -> String:
 	var desktop = _frame.desktop
 	var panel = _frame.panel
-	_pixel = Callable()
+	_clear_page()
 	_publication += 1
 	var reference: Variant = ClassDB.class_call_static(BACKEND, &"journal_open", generation, _publication,
 			desktop.actor_id, panel.page)
@@ -77,21 +109,42 @@ func _open(generation: int) -> String:
 	_owner = desktop.actor_id
 	_lifetime = panel.journal_lifetime
 	_record = panel.view_id
+	_frame.layout_ready = false
 	_caption = "Messages" if panel.page == 3 else desktop.owner_ui.text.raw({"strRef":reference})
 	panel.set_caption(_caption)
-	var rects: Array[Rect2] = []
-	for slot in 7:
-		var rect: Variant = ClassDB.class_call_static(BACKEND, &"journal_bounds", _generation, view, slot)
+	return ""
+
+func _activate() -> String:
+	var panel = _frame.panel
+	var rects := {}
+	for slot in _buttons.keys() + [5, 6, 12]:
+		if slot >= 8 and slot <= 10 and panel.page >= 2:
+			_buttons[slot].hide()
+			continue
+		var rect: Variant = _bounds(slot)
 		if not rect is Rect2: return str(rect)
 		if not rect.is_finite() or not rect.has_area(): return "Invalid CX journal bounds for slot " + str(slot)
-		rects.append(rect)
+		rects[slot] = rect
+		if not _buttons.has(slot): continue
+		var button: HudButton = _buttons[slot]
+		button.position = rect.position
+		button.size = rect.size
+		button.show()
+		if slot < 7: continue
+		var label := "Messages"
+		if slot >= 8:
+			var ref: Variant = ClassDB.class_call_static(BACKEND, &"journal_label_ref", _generation, view, slot)
+			if not ref is int: return str(ref)
+			label = _frame.text_owner.raw({"strRef":ref})
+		var error: String = ClassDB.class_call_static(BACKEND, &"journal_label", _generation, view, slot, label)
+		if not error.is_empty(): return error
 	_height = roundi(rects[5].size.y)
-	if not _frame.layout_ready:
-		var issue: String = _frame.activate_alloy(rects[5].size, rects[6].position)
+	var issue: String = _frame.activate_alloy(rects[12].size, rects[6].position, rects[5].size)
+	if not issue.is_empty(): return issue
+	if panel.page != 2:
+		rows = Rows.new(_frame, _generation, view, pick, _bounds)
+		issue = rows.open(_frame)
 		if not issue.is_empty(): return issue
-	for slot in _buttons.size():
-		_buttons[slot].position = rects[slot].position
-		_buttons[slot].size = rects[slot].size
 	panel.present_if_ready()
 	return ""
 
@@ -104,20 +157,27 @@ func sync(generation: int, pixel: Callable) -> String:
 	if desktop.closed or desktop.generation != generation or not panel.wanted or panel.view_id < 0:
 		return release(generation)
 	if not _frame.failure.is_empty(): return _frame.failure
-	if not _frame.jobs.is_empty(): return ""
 	if view >= 0 and (_lifetime != panel.journal_lifetime or _owner != desktop.actor_id):
 		var error := release(generation)
 		if not error.is_empty(): return error
 	if not current_record(panel.view_id):
 		var error := _open(generation)
 		if not error.is_empty(): return error
+	if not _frame.layout_ready:
+		if panel.page == 2 and not _frame.jobs.is_empty():
+			panel.hide()
+			return ""
+		var error := _activate()
+		if not error.is_empty(): return error
 	if not panel.is_visible_in_tree():
 		if _pixel.is_valid(): return release(generation)
 		return ""
 	var origin: Vector2 = panel.get_global_transform_with_canvas().origin
 	var bottom := roundi(panel.get_viewport().get_visible_rect().size.y) - roundi(origin.y) - _height
+	var sort: int = _frame.model.modes[panel.page] if panel.page < 2 else -1
 	var placed: String = ClassDB.class_call_static(BACKEND, &"journal_window", _generation, view,
-			roundi(origin.x), bottom, _pressed, _caption)
+			roundi(origin.x), bottom, _pressed, _hover, sort, _caption)
+	if placed.is_empty() and rows != null: placed = rows.sync()
 	if placed.is_empty(): _pixel = pixel
 	return placed
 
@@ -126,10 +186,9 @@ func release(generation: int) -> String:
 	if generation != _generation: return "Stale journal generation"
 	var error: String = ClassDB.class_call_static(BACKEND, &"journal_close", generation, view)
 	if not error.is_empty(): return error
-	_pixel = Callable()
+	_clear_page()
 	view = -1
 	_owner = -1
 	_record = -1
 	_lifetime = -1
-	cancel_input()
 	return ""

@@ -17,9 +17,30 @@ export async function createNativeJournalFixture(home,base){
  }
  code.push(...entries.get('godot_chat:2010').subarray(13));const body=Buffer.from(code);for(const p of patches)body.writeInt32BE(p.next-p.jump,p.jump+2);const ncs=Buffer.alloc(13+body.length);ncs.write('NCS V1.0');ncs[8]=0x42;ncs.writeUInt32BE(ncs.length,9);ncs.set(body,13);parseNcs(ncs);entries.set('godot_chat:2010',ncs);
  const module='GodotJournal2',ifo=typedGff(parseGff(entries.get('module:2014')).root);ifo.fields.Mod_Name=field(12,'Godot Native Journal');ifo.fields.Mod_Tag=field(10,module);entries.set('module:2014',writeGff('IFO ',ifo));
+ const out=packJournal(entries);
+ for(const dir of ['modules','client/nwm']){await fs.mkdir(path.join(home,dir),{recursive:true});const file=path.join(home,dir,module+'.'+(dir==='modules'?'mod':'nwm'));try{assert.equal(hash(await fs.readFile(file)),hash(out));}catch(error){if(error.code!=='ENOENT')throw error;await fs.writeFile(file,out,{flag:'wx'});}}
+ return{module,port:5125,sha256:hash(out),baseline:base.sha256,journal:{tag:'native_journal',states:[1,2,3],removed:0},scope:'Authored JRL and chat actions invoke original-server AddJournalQuestEntry/RemoveJournalQuestEntry. Actual journal replication; no fabricated client state or original profile changes.'};
+}
+
+function packJournal(entries){
  const count=entries.size,keys=160,resources=keys+24*count,start=resources+8*count,out=Buffer.alloc(start+[...entries.values()].reduce((n,v)=>n+v.length,0));out.write('MOD V1.0');out.writeUInt32LE(count,16);out.writeUInt32LE(160,20);out.writeUInt32LE(keys,24);out.writeUInt32LE(resources,28);let at=start;
  for(const[index,[key,value]]of[...entries].entries()){const split=key.lastIndexOf(':');out.write(key.slice(0,split),keys+24*index,16,'ascii');out.writeUInt32LE(index,keys+24*index+16);out.writeUInt16LE(Number(key.slice(split+1)),keys+24*index+20);out.writeUInt32LE(at,resources+8*index);out.writeUInt32LE(value.length,resources+8*index+4);out.set(value,at);at+=value.length;}
  assert.equal(parseErf(out).entries.size,count);assert.equal(parseGff(entries.get('module:2056')).root.Categories[0].EntryList[2].End,1);
- for(const dir of ['modules','client/nwm']){await fs.mkdir(path.join(home,dir),{recursive:true});const file=path.join(home,dir,module+'.'+(dir==='modules'?'mod':'nwm'));try{assert.equal(hash(await fs.readFile(file)),hash(out));}catch(error){if(error.code!=='ENOENT')throw error;await fs.writeFile(file,out,{flag:'wx'});}}
- return{module,port:5125,sha256:hash(out),baseline:base.sha256,journal:{tag:'native_journal',states:[1,2,3],removed:0},scope:'Authored JRL and chat actions invoke original-server AddJournalQuestEntry/RemoveJournalQuestEntry. Actual journal replication; no fabricated client state or original profile changes.'};
+ return out;
+}
+
+// Test-only variant of the authored journal. The original server still runs
+// the same scripts and transmits the quest text, including the extra lines.
+export function journalOverflow(input) {
+ assert.equal(hash(input),'534bd3868fe3bf8c751e215a7ac3ae12df5aa21857490b8157ea5a3a6cd88f0e');
+ const entries=new Map(parseErf(input).entries);
+ const jrl=typedGff(parseGff(entries.get('module:2056')).root);
+ const states=jrl.fields.Categories.value[0].fields.EntryList.value;
+ assert.equal(states[1].fields.ID.value,2);
+ states[1].fields.Text=field(12,'Journal scroll test\n'.repeat(30)+'NATIVE_JOURNAL_STAGE_2');
+ entries.set('module:2056',writeGff('JRL ',jrl));
+ const out=packJournal(entries);
+ const actual=parseErf(out).entries;
+ for(const [name,bytes] of entries)assert.deepEqual(Buffer.from(actual.get(name)),Buffer.from(bytes));
+ return out;
 }

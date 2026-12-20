@@ -44,9 +44,9 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int JournalWindow(int generation, int view, int x, int y, int pressed, byte* caption)
+    public static int JournalWindow(int generation, int view, int x, int y, int pressed, int hover, int sort, byte* caption)
     {
-        try { JournalArea(generation, view).PlaceJournal(x, y, pressed, Text(caption)); return 0; }
+        try { JournalArea(generation, view).PlaceJournal(x, y, pressed, hover, sort, Text(caption)); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -87,6 +87,7 @@ internal sealed partial class LiveArea
         panel = _journalPanel.Value, title = _journalTitle.Value, titleRef = _journalTitleRef,
         vertices = TextObjects.Of(_journalTitle)!.QuadVerts, caption = CompassCaption(TextObjects.Of(_journalTitle)!),
         page = _journalPage, presents = _journalPresents, issued = _journalIssued,
+        body = JournalPageStats, rows = JournalRowsStats, rail = _journalRail.Stats,
         buttons = _journalButtons.Select((button, index) => new
         {
             index, button = button.Value, parent = SceneDb.ObjAttachTo[button.Index].Value,
@@ -199,6 +200,7 @@ internal sealed partial class LiveArea
         {
             if (_journalScene.IsNull) CreateJournalHeader();
             if (_journalView == view) { RequireJournal(view); return _journalTitleRef; }
+            RetireJournalContent();
             (_journalView, _journalOwner, _journalPage) = (view, owner, page);
             RequireJournal(view);
             JournalClips(-1);
@@ -215,6 +217,7 @@ internal sealed partial class LiveArea
                 MathF.Round((hi.X - lo.X) / unit), MathF.Round((hi.Y - lo.Y) / unit));
             if (!float.IsFinite(_journalExtent.LengthSquared()) || _journalExtent.Z <= 0 || _journalExtent.W <= 0)
                 throw new InvalidDataException("Invalid CX journal extent.");
+            OpenJournalPage();
             _journalPlaced = false;
             _journalPresents = 0;
             _journalIssued = null;
@@ -226,6 +229,9 @@ internal sealed partial class LiveArea
     internal Vector4 JournalBounds(int slot)
     {
         if (slot == 5) return new(0, 0, _journalExtent.Z, _journalExtent.W);
+        if (slot is >= 7 and <= 10 or 12 or 16) return JournalPageBounds(slot);
+        if (slot is >= 17 and <= 22) return JournalRailBounds(slot - 16);
+        if (slot >= 32) return JournalRowBounds(slot - 32);
         Vector4 rect;
         if (slot == 6)
         {
@@ -253,9 +259,9 @@ internal sealed partial class LiveArea
         return rect;
     }
 
-    internal void PlaceJournal(int x, int y, int pressed, string caption)
+    internal void PlaceJournal(int x, int y, int pressed, int hover, int sort, string caption)
     {
-        if (pressed is < -1 or > 3 || string.IsNullOrWhiteSpace(caption))
+        if (pressed is not (>= -1 and <= 3 or >= 7 and <= 10) || string.IsNullOrWhiteSpace(caption))
             throw new InvalidDataException("Invalid journal caption or button state.");
         if (!_journalPlaced || CompassCaption(TextObjects.Of(_journalTitle)!) != caption)
         {
@@ -273,6 +279,8 @@ internal sealed partial class LiveArea
             _journalIssued = null;
         }
         JournalClips(pressed);
+        PlaceJournalPage(pressed, hover, sort);
+        if (_journalPage != 2) PlaceJournalRows(x, y);
         _journalPlaced = true;
     }
 
@@ -280,7 +288,17 @@ internal sealed partial class LiveArea
     {
         if (!_journalPlaced || _journalPresents == 0) return -1;
         var hit = CastPanel(_journalScene, _journalCamera, x, y, out int part);
+        if (_journalPage != 2)
+        {
+            int rail = JournalRailPick(hit, part);
+            if (rail >= 0) return rail;
+            int row = PickJournalRow(x, y);
+            if (row >= 0) return 32 + row;
+            if (JournalRowViewportHit(x, y)) return 16;
+        }
         if (hit.IsNull) return -1;
+        int control = PickJournalPage(hit);
+        if (control >= 0) return control;
         if (hit == _journalTitle || hit == _journalPanel && part == DbAnim.PartByName(_journalPanel, "plane80"))
             return 4;
         return Array.IndexOf(_journalButtons, hit);
@@ -290,12 +308,22 @@ internal sealed partial class LiveArea
     {
         if (!_journalPlaced) return;
         RequireJournal(_journalView);
+        RequireJournalPage();
         RequestGuiView(_journalScene, _journalCamera);
+        if (_journalPage != 2) RequestJournalRows();
+    }
+
+    private void RetireJournalContent()
+    {
+        _journalPlaced = false;
+        ReleaseJournalRows();
+        _journalRail.Release();
+        ReleaseJournalPage();
     }
 
     internal void ReleaseJournal()
     {
-        _journalPlaced = false;
+        RetireJournalContent();
         if (SceneDb.Objects.Valid(_journalTitle)) TextObjects.Destroy(_journalTitle);
         for (int i = _journalButtons.Length - 1; i >= 0; --i)
         {

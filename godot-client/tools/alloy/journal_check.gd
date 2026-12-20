@@ -11,7 +11,7 @@ var _panel
 var _skin
 
 func _ready() -> void:
-	result.merge({"kind":"journal", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "states":[], "panels":[]}, true)
+	result.merge({"kind":"journal", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "wheel":[], "states":[], "panels":[]}, true)
 	super._ready()
 	if not is_processing(): return
 	if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_JOURNAL_CHECK") != "1" \
@@ -47,16 +47,22 @@ func _open() -> void:
 	if not _panel.wanted:
 		_fail("Journal open was rejected")
 		return
-	_receipt = {"owner":result.actor, "lifetime":_panel.journal_lifetime, "closed":false, "pages":[], "views":[], "hits":[]}
+	_receipt = {"owner":result.actor, "lifetime":_panel.journal_lifetime, "closed":false, "pages":[], "views":[], "hits":[], "pagesShown":[]}
 	result.panels.append(_receipt)
 	_advance("journal open")
 
 func _legacy_idle() -> bool:
 	if _panel.window_column != null or _panel.body != null or _panel.scroll != null or _skin.title != null \
 			or _skin.layouts.has("jnl_panel") or _skin.models.has("pnl_jnl_panel") or _skin.definition.has("main"): return false
-	for name in MODELS:
-		if _skin.models.has(name): return false
-	for button in [_panel.close_button, _skin.alloy_header.title] + _panel.tabs.slice(0,3):
+	if _skin.quest_scroll != null or _skin.quest_bar != null or _skin.quest_bar_host != null or _skin.page_image != null \
+			or _skin.tree != null or not _skin.row_controls.is_empty() or not _skin.sort_controls.is_empty(): return false
+	if not _skin.jobs.is_empty(): return false
+	for name in _skin.layouts:
+		if name != "jnl_page_notes": return false
+	for name in _skin.models:
+		if name not in ["edit_jnl_348x408", "scrollbar_simple", "pb_scrl_up", "pb_scrl_down"]: return false
+	if result.panels.size() == 1 and 2 not in _receipt.pages and _panel.page != 2 and _skin.assets != null: return false
+	for button in _skin.alloy_header._buttons.values():
 		if button.text != "" or button.icon != null or _skin.frame.button_geometry.has(button.get_instance_id()): return false
 	return true
 
@@ -78,13 +84,16 @@ func _header(current: Dictionary) -> String:
 		for field in ["view","scene","panel","title","titleRef","caption","presents","buttons"]: _receipt[field] = current[field]
 	elif current.scene != _receipt.scene or current.panel != _receipt.panel or current.title != _receipt.title:
 		return "A page change replaced the journal shell"
-	if _receipt.views.is_empty() or _receipt.views.back() != current.view: _receipt.views.append(current.view)
+	if _receipt.views.is_empty() or _receipt.views.back() != current.view:
+		_receipt.views.append(current.view)
+		_receipt.pagesShown.append({"view":current.view, "page":page, "presents":current.presents,
+				"body":current.body, "rows":current.rows, "rail":current.rail})
 	if _receipt.pages.is_empty() or _receipt.pages.back() != page: _receipt.pages.append(page)
 	return ""
 
 func _hit(slot: int) -> String:
 	var driver = _skin.alloy_header
-	var button: Button = _panel.close_button if slot == 0 else (driver.title if slot == 4 else _panel.tabs[slot - 1])
+	var button: Button = driver.rows._buttons[slot - 32] if slot >= 32 else driver._buttons[slot]
 	var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 	var window: Window = session.root
 	Pointer._move(window, point)
@@ -109,7 +118,9 @@ func _hit(slot: int) -> String:
 	elif slot != 4:
 		Hud._button(window, point, true)
 		Hud._button(window, point, false)
-		if (slot == 0 and _panel.wanted) or (slot != 0 and _panel.page != slot - 1):
+		if (slot == 0 and _panel.wanted) or (slot in [1,2,3] and _panel.page != slot - 1) \
+				or (slot == 7 and _panel.page != 3) or (slot in [8,9,10] and _skin.model.modes[_panel.page] != slot - 8) \
+				or (slot == 32 and not _skin.model.records[KEY].expanded):
 			return "The picked control did not receive the journal action " + str(slot)
 	return ""
 
@@ -118,7 +129,43 @@ func _send_stage(number: int) -> void:
 	result.fixtureRequests += 1
 	_advance("quest " + str(number), 30)
 
-func _act() -> String:
+func _ready_page(current: Dictionary) -> bool:
+	var body: Dictionary = current.body
+	if body.messages.recipe < 0 or body.messages.vertices <= 0: return false
+	if current.page == 2: return true
+	if body.recipe < 0 or current.rows == null or current.rail == null: return false
+	for radio in body.buttons:
+		if radio.recipe < 0 or radio.vertices <= 0: return false
+	for item in current.rows.items:
+		if item.recipe < 0 or item.titleVertices <= 0 or (item.expanded and item.textVertices <= 0): return false
+	return true
+
+func _scroll(current: Dictionary) -> String:
+	var rows: Dictionary = current.rows
+	var driver = _skin.alloy_header
+	var thumb: Variant = driver._bounds(19)
+	var first: Variant = driver._bounds(32)
+	var box: Variant = driver._bounds(16)
+	if not thumb is Rect2 or not first is Rect2 or not box is Rect2: return "Missing CX scroll bounds"
+	var point: Vector2 = _panel.get_global_transform_with_canvas() * box.get_center()
+	var window: Window = session.root
+	Pointer._move(window, point)
+	if driver.pick(point) != 16 or window.gui_get_hovered_control() != driver.rows.body \
+			or not _skin.desktop.owner_ui.chat._stock_gui_hit(point, true): return "Missing CX journal wheel hit"
+	var expected := mini(rows.total - rows.viewport, 3 * int(rows.step)) if step == "scroll down" else 0
+	if not result.wheel.is_empty() and result.wheel.back().present >= current.presents: return ""
+	if rows.top != expected: return "Unexpected journal scroll offset " + str([rows.top,expected])
+	result.wheel.append({"view":current.view,"present":current.presents,"top":rows.top,
+			"thumb":thumb.position.y, "first":first.position.y, "scene":rows.scene})
+	if step == "scroll up":
+		_send_stage(3)
+	else:
+		var down := step == "quest 2"
+		preload("res://tools/alloy/sheet_check.gd")._wheel(window, point, MOUSE_BUTTON_WHEEL_DOWN if down else MOUSE_BUTTON_WHEEL_UP)
+		_advance("scroll down" if down else "scroll up")
+	return ""
+
+func _act(current: Dictionary) -> String:
 	var journal: Dictionary = _skin.desktop.state.get("journal", {})
 	if not journal.get("loaded", false): return ""
 	var record: Dictionary = _skin.model.records.get(KEY, {}).get("source", {})
@@ -129,18 +176,38 @@ func _act() -> String:
 			if not record.is_empty() or not entries.is_empty() or _panel.page != 0: return "Nonempty isolated journal"
 			issue = _hit(4)
 			if not issue.is_empty(): return issue
-			if result.panels.size() == 1: _send_stage(1)
-			else: _advance("journal moved")
+			if result.panels.size() == 2:
+				_advance("journal moved")
+			else:
+				issue = _hit(9)
+				if issue.is_empty(): _advance("name sort")
+		"name sort", "priority sort", "date sort":
+			if current.body.sort != {"name sort":1, "priority sort":2, "date sort":0}[step]:
+				return "CX did not check the requested sort button"
+			if step == "date sort":
+				_send_stage(1)
+			else:
+				issue = _hit(10 if step == "name sort" else 8)
+				if issue.is_empty(): _advance("priority sort" if step == "name sort" else "date sort")
 		"journal moved":
 			return _close_header()
-		"quest 1", "quest 2":
-			var stage := 1 if step == "quest 1" else 2
+		"quest 1", "expanded", "quest 2":
+			var stage := 2 if step == "quest 2" else 1
 			if record.get("state") != stage or entries.size() != 1: return ""
 			var row: Dictionary = entries[0]
-			if row.title.text != "NATIVE_JOURNAL_QUEST" or row.priority != 3 or not row.description.text.contains("NATIVE_JOURNAL_STAGE_" + str(stage)):
+			if row.title != "NATIVE_JOURNAL_QUEST" or row.priority != 3 or not row.description.contains("NATIVE_JOURNAL_STAGE_" + str(stage)):
 				return "Unexpected authored journal stage " + str(row)
-			result.states.append(stage)
-			_send_stage(stage + 1)
+			if current.rows.items.size() != 1 or current.rows.items[0].expanded != (step != "quest 1"):
+				return "Expected one posted CX quest with its current expansion state"
+			if step == "quest 1":
+				issue = _hit(32)
+				if issue.is_empty(): _advance("expanded")
+			else:
+				result.states.append(stage)
+				if stage == 2 and current.rows.total > current.rows.viewport: return _scroll(current)
+				_send_stage(stage + 1)
+		"scroll down", "scroll up":
+			return _scroll(current)
 		"quest 3":
 			if not record.get("completed", false) or not entries.is_empty(): return ""
 			issue = _hit(2)
@@ -155,10 +222,8 @@ func _act() -> String:
 			issue = _hit(3)
 			if issue.is_empty(): _advance("notes tab")
 		"notes tab":
-			# The extra Messages action is outside the three installed tabs.
-			_panel.tabs[3].pressed.emit()
-			if _panel.page != 3: return "Messages action did not switch pages"
-			_advance("messages page")
+			issue = _hit(7)
+			if issue.is_empty(): _advance("messages page")
 		"messages page":
 			issue = _hit(1)
 			if issue.is_empty(): _advance("quest tab")
@@ -174,6 +239,11 @@ func _close_header() -> String:
 func _closed(current: Variant) -> void:
 	if current != null or _panel.visible or _skin.alloy_header.view != -1: return
 	for old in _receipt.views:
+		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"journal_rows",
+				session.epoch, int(old), 0, 0, 0, -1, -1)
+		if not stale is String or stale.is_empty():
+			_fail("A retired view accepted a row update")
+			return
 		var picked: Variant = ClassDB.class_call_static(&"NwnAlloy", &"journal_pick", session.epoch, int(old), 0, 0)
 		if not picked is String or picked.is_empty():
 			_fail("A retired journal still accepts picks")
@@ -241,6 +311,9 @@ func _process(delta: float) -> void:
 	if not current is Dictionary or current.view != _skin.alloy_header.view or current.presents < 2 \
 			or not _skin.alloy_header.current_record(_panel.view_id) or not _panel.is_visible_in_tree() \
 			or not _skin.display_ready() or state.chat.keyboard or state.chat.editing: return
+	if not _ready_page(current):
+		if current.presents >= 120: _fail("Missing CX journal page after presentation " + str(current))
+		return
 	var issue := _header(current)
-	if issue.is_empty(): issue = _act()
+	if issue.is_empty(): issue = _act(current)
 	if not issue.is_empty(): _fail(issue)

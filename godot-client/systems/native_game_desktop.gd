@@ -1446,11 +1446,17 @@ func prepare_spell(message: Dictionary) -> void:
 func refresh_journal(page: int=0) -> void:
 	serial+=1; var entries: Array=[]; var data: Dictionary=state.get("journal",{})
 	journal_frame.observe()
-	if page<2: entries=journal_frame.model.rows(page,owner_ui.text,actor_id,(journal_frame.minutes_per_hour*1440000)&0xffffffff)
+	var engine_text: bool=journal.alloy_inputs!=null
+	if page<2: entries=journal_frame.model.rows(page,owner_ui.text,actor_id,(journal_frame.minutes_per_hour*1440000)&0xffffffff,engine_text)
 	elif page==3:
 		for entry in data.get("worldEntries",[]):
 			var source: Dictionary=entry[1] if entry is Array else entry; var row:=source.duplicate(true)
-			row.key="world:"+str(entry[0] if entry is Array else source.get("id",0)); row.title=owner_ui.text.rich(source.get("title",{"text":str(source.get("tag","Journal entry"))}),actor_id); row.description=owner_ui.text.rich(source.get("description",{"strRef":source.get("strRef",-1)}),actor_id); entries.append(row)
+			row.key="world:"+str(entry[0] if entry is Array else source.get("id",0))
+			var title: Dictionary=source.get("title",{"text":str(source.get("tag","Journal entry"))})
+			var description: Dictionary=source.get("description",{"strRef":source.get("strRef",-1)})
+			row.title=owner_ui.text.resolve(title,actor_id) if engine_text else owner_ui.text.rich(title,actor_id)
+			row.description=owner_ui.text.resolve(description,actor_id) if engine_text else owner_ui.text.rich(description,actor_id)
+			entries.append(row)
 	journal.receive({"kind":"journal-view","viewId":serial,"page":page,"entries":entries,"loaded":data.get("loaded",false)})
 func refresh_players() -> void:
 	serial+=1; var rows: Array=[]

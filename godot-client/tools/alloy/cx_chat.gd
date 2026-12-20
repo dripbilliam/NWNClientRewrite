@@ -214,7 +214,9 @@ func _receive() -> String:
 func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	var desktop = ui.desktop
 	var journal = desktop.journal_frame
-	if not wheel and is_instance_valid(journal) and journal.alloy_header != null and journal.alloy_header.pick(point) >= 0: return true
+	if is_instance_valid(journal) and journal.alloy_header != null:
+		var journal_slot: int = journal.alloy_header.pick(point)
+		if journal_slot >= 0 and (not wheel or journal_slot >= 16): return true
 	var sheet = desktop.sheet_frame
 	if is_instance_valid(sheet) and sheet.alloy_header != null:
 		var slot: int = sheet.alloy_header.pick(point)

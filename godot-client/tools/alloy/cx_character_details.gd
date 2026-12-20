@@ -1,12 +1,14 @@
 extends RefCounted
-## Input for one published character record. CX owns the list, document,
-## clipping camera, scrollbar models and all hits. Only the accepted top
-## survives a trip to another page, alongside that record's other scrolls.
+## Shared input for CX documents and clipped lists. Only the accepted top
+## survives a page change. CX owns each viewport, scrollbar model and hit.
 const BACKEND := &"NwnAlloy"
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
 const Scrollbar = preload("res://tools/alloy/cx_text_scroll.gd")
 const Rail = preload("res://systems/native_data/scrollbar_layout.gd")
-var _key: String
+var _key: Variant
+var _positions: Dictionary
+var _span_method: StringName
+var _scroll_method: StringName
 var _page: int
 var _body_slot: int
 
@@ -37,11 +39,23 @@ var _pick: Callable
 var _bounds: Callable
 var _requested := -1
 
-func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable, rows := false) -> void:
+func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable, rows := false, journal := false) -> void:
 	_panel = skin.panel
 	_page = _panel.page
 	_body_slot = 16 if rows else 9
-	_key = "0:details" if _page == 0 else str(_page) + (":entries" if rows else ":description")
+	var stage: Control
+	if journal:
+		_key = _page
+		_positions = _panel.positions
+		_span_method = &"journal_span"
+		_scroll_method = &"journal_scroll"
+		stage = _panel.alloy_inputs
+	else:
+		_key = "0:details" if _page == 0 else str(_page) + (":entries" if rows else ":description")
+		_positions = _panel.scrolls
+		_span_method = &"sheet_row_span" if rows else &"sheet_detail_span"
+		_scroll_method = &"sheet_row_scroll" if rows else &"sheet_detail_scroll"
+		stage = skin.stage
 	_record = _panel.view_id
 	_generation = generation
 	_view = view
@@ -52,10 +66,10 @@ func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable,
 	body.slot = _body_slot
 	body.clip_contents = rows
 	body.hide()
-	skin.stage.add_child(body)
+	stage.add_child(body)
 	body.gui_input.connect(_wheel.bind(body))
 	bar = ListBar.new()
-	skin.stage.add_child(bar)
+	stage.add_child(bar)
 	bar.alloy_owner = view
 	bar.bind_document(_bar_hit, _arrow(_body_slot + 4, "pb_scrl_up"), _arrow(_body_slot + 5, "pb_scrl_down"), _scrolled)
 
@@ -84,31 +98,30 @@ func _scrolled(value: float) -> void:
 		_requested = roundi(value)
 
 func _publish_scroll(time: float, offset: float, up: String, down: String) -> String:
-	var method := &"sheet_row_scroll" if _body_slot == 16 else &"sheet_detail_scroll"
-	return ClassDB.class_call_static(BACKEND, method, _generation, _view, _page, time, offset, up, down)
+	return ClassDB.class_call_static(BACKEND, _scroll_method, _generation, _view, _page, time, offset, up, down)
 
 func _metrics(top: int) -> Variant:
 	return ClassDB.class_call_static(BACKEND, &"sheet_detail_metrics", _generation, _view, _page, top)
 
 func sync() -> String:
-	var top := _requested if _requested >= 0 else int(_panel.scrolls.get(_key, 0))
+	var top := _requested if _requested >= 0 else int(_positions.get(_key, 0))
 	var metrics: Variant = _metrics(top)
-	if not metrics is Array or metrics.size() != 4: return "Missing CX character detail metrics • " + str(metrics)
+	if not metrics is Array or metrics.size() != 4: return "Missing CX document metrics • " + str(metrics)
 	if metrics[3] == 0:
 		cancel_input()
 		body.hide()
 		bar.hide()
 		bar.alloy_bounds_ready = false
 		return ""
-	if metrics[0] < 0 or (metrics[0] == 0 and _page == 0) or metrics[1] < 0 or metrics[2] < 0 \
+	if metrics[0] < 0 or (metrics[0] == 0 and _page == 0 and _body_slot != 16) or metrics[1] < 0 or metrics[2] < 0 \
 			or (metrics[2] == 0 and (_body_slot != 16 or metrics[0] > 0)) or metrics[3] < 0:
-		return "Invalid CX character detail metrics"
+		return "Invalid CX document metrics"
 	var box: Variant = _bounds.call(_body_slot)
-	if not box is Rect2 or not box.has_area(): return "Invalid CX character viewport • " + str(box)
+	if not box is Rect2 or not box.has_area(): return "Invalid CX document viewport • " + str(box)
 	body.position = box.position
 	body.size = box.size
 	body.show()
-	_panel.scrolls[_key] = roundi(metrics[1])
+	_positions[_key] = roundi(metrics[1])
 	_requested = -1
 	if metrics[2] == 0:
 		bar.lose_pointer_capture()
@@ -116,11 +129,10 @@ func sync() -> String:
 		bar.alloy_bounds_ready = false
 		return ""
 	var hooks: Variant = _bounds.call(_body_slot + 1)
-	if not hooks is Rect2 or hooks.size.y <= 0.0: return "Invalid CX character scroll hooks • " + str(hooks)
+	if not hooks is Rect2 or hooks.size.y <= 0.0: return "Invalid CX document scroll hooks • " + str(hooks)
 	var size_time := Rail.size_time(Rail.size_pixels(hooks.size.y))
-	var span_method := &"sheet_row_span" if _body_slot == 16 else &"sheet_detail_span"
-	var span: Variant = ClassDB.class_call_static(BACKEND, span_method, _generation, _view, _page, size_time)
-	if not span is float or not is_finite(span) or span <= 0.0: return "Missing CX character rail • " + str(span)
+	var span: Variant = ClassDB.class_call_static(BACKEND, _span_method, _generation, _view, _page, size_time)
+	if not span is float or not is_finite(span) or span <= 0.0: return "Missing CX document rail • " + str(span)
 	bar.set_document_range(metrics, metrics[3])
 	return bar.pose_document(span, _publish_scroll, _bounds, range(_body_slot + 2, _body_slot + 7))
 
