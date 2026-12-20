@@ -20,11 +20,11 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int ExamineOpen(int generation, int view, long owner, long target, int revision, int item)
+    public static int ExamineOpen(int generation, int view, long owner, long target, int revision, int form)
     {
         try
         {
-            ExamineArea(generation).OpenExamine(view, owner, target, revision, InputBit(item));
+            ExamineArea(generation).OpenExamine(view, owner, target, revision, form);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -154,9 +154,17 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    // examine_basic and examine_item share their root. Only the item GUI
-    // contains the merchant control. Slots correspond to original GUI tags.
+    // The client supplies which original GUI was requested. No synthetic
+    // X or Identify control exists in CSpellInfoPanel's three-child form.
+    private enum ExamineForm { Basic, Item, Information }
+    private ExamineForm _examForm;
+    private bool _examItem => _examForm == ExamineForm.Item;
+    private bool ExamInformation => _examForm == ExamineForm.Information;
+    private int FirstExamButton => ExamInformation ? 1 : 0;
+    private int LastExamButton => _examItem ? 2 : 1;
     private static readonly string[] ExamineTags = ["XButton", "CloseButton", "IdentifyButton", "Name", "Description"];
+    private string ExamineTag(int slot) => ExamInformation && slot == 3 ? "Title" :
+        ExamInformation && slot == 4 ? "EditBox" : ExamineTags[slot];
     private readonly DbId[] _examControls = new DbId[5], _examLabels = new DbId[5];
     private readonly int[] _examRefs = new int[5];
     private readonly SheetRail _examRail = new();
@@ -164,7 +172,7 @@ internal sealed partial class LiveArea
     private Vector4 _examExtent;
     private int _examView = -1, _examRevision, _examIdentify, _examPresents;
     private long _examOwner, _examTarget;
-    private bool _examItem, _examPlaced;
+    private bool _examPlaced;
     private int? _examIssued;
     private DbId ExamList => _examControls[4];
     private DbId ExamBody => _examLabels[4];
@@ -178,7 +186,7 @@ internal sealed partial class LiveArea
             SceneDb.CamScene[_examTextCamera.Index] != _examTextScene || !SceneDb.Objects.Valid(_examPanel) ||
             SceneDb.ObjScene[_examPanel.Index] != _examScene)
             throw new InvalidOperationException("Stale Examine window.");
-        for (int i = 0; i < 5; ++i)
+        for (int i = FirstExamButton; i < 5; ++i)
         {
             if (i == 2 && !_examItem) continue;
             if (i != 3) RequireChild(_examControls[i], _examPanel, _examScene);
@@ -193,10 +201,10 @@ internal sealed partial class LiveArea
         }
     }
 
-    internal void OpenExamine(int view, long owner, long target, int revision, bool item)
+    internal void OpenExamine(int view, long owner, long target, int revision, int form)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (view < 0 || view <= _examView || target is < 0 or > uint.MaxValue || revision < 0 ||
+        if (!Enum.IsDefined((ExamineForm)form) || view < 0 || view <= _examView || target is < 0 or > uint.MaxValue || revision < 0 ||
             !HasPlayerPanel(owner) || !GuiPass.Capturing)
             throw new InvalidOperationException("Invalid Examine admission.");
         ReleaseExamine();
@@ -204,22 +212,22 @@ internal sealed partial class LiveArea
         _examTarget = target;
         _examRevision = revision;
         _examView = view;
-        _examItem = item;
+        _examForm = (ExamineForm)form;
         try
         {
-            GffStruct root = JournalGui(item ? "examine_item" : "examine_basic");
+            GffStruct root = JournalGui(ExamInformation ? "cg_spellinfo" : _examItem ? "examine_item" : "examine_basic");
             string model = JournalName(root, "Obj_ResRef"), parent = JournalName(root, "Obj_Tag");
             if (root.Get("Obj_Type")?.Integer != 3) throw new InvalidDataException("Invalid Examine GUI root.");
             var controls = JournalChildren(root);
             (_examScene, _examCamera) = MapScene(model.ToUpperInvariant());
             _examPanel = PartyControl(model, _examScene);
-            for (int slot = 0; slot < 5; slot++)
+            for (int slot = FirstExamButton; slot < 5; slot++)
             {
-                if (slot == 2 && !item) continue;
-                if (!controls.TryGetValue(ExamineTags[slot], out var source) ||
+                if (slot == 2 && !_examItem) continue;
+                if (!controls.TryGetValue(ExamineTag(slot), out var source) ||
                     !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase) ||
                     source.Get("Obj_Type")?.Integer != (slot switch { 0 => 1, 3 => 5, 4 => 8, _ => 9 }))
-                    throw new InvalidDataException($"Invalid Examine control {ExamineTags[slot]}.");
+                    throw new InvalidDataException($"Invalid Examine control {ExamineTag(slot)}.");
                 DbId control = _examPanel;
                 if (slot != 3)
                 {
@@ -256,10 +264,14 @@ internal sealed partial class LiveArea
         {
             TextSlots.AttachToPart(label, parent, JournalAnchor(parent, JournalName(source, "Obj_Parent_Hook")), 1);
             PvpOffset(label, source, "Obj_Label_");
-            // Like the original game window, the dynamic title uses the space up to the X control.
-            HitFeed.Fold();
-            float width = SceneDb.HitObjBMin[_examControls[0].Index].X - SceneDb.ObjPos[label.Index].X - 8 * TextObjects.UnitPerPixel;
-            TextSlots.SetMaxWidth(label, Math.Max(JournalNumber(source, "Obj_Label_Width"), width));
+            float width = JournalNumber(source, "Obj_Label_Width");
+            if (!ExamInformation)
+            {
+                // Only the two stock Examine forms extend the title up to X.
+                HitFeed.Fold();
+                width = Math.Max(width, SceneDb.HitObjBMin[_examControls[0].Index].X - SceneDb.ObjPos[label.Index].X - 8 * TextObjects.UnitPerPixel);
+            }
+            TextSlots.SetMaxWidth(label, width);
             TextSlots.SetMaxHeight(label, JournalNumber(source, "Obj_Label_Height"));
         }
         else if (TextSlots.AttachCornersToObjects(label, parent, "text0", "text1") == 0)
@@ -312,7 +324,8 @@ internal sealed partial class LiveArea
 
     internal void PlaceExamine(int x, int y, int pressed, int hover, int identify)
     {
-        if (pressed is < -1 or > 2 || hover is < -1 or > 2 || identify is < 0 or > 2 || !_examItem && identify != 0)
+        bool ButtonOrNone(int slot) => slot == -1 || slot >= FirstExamButton && slot <= LastExamButton;
+        if (!ButtonOrNone(pressed) || !ButtonOrNone(hover) || identify is < 0 or > 2 || !_examItem && identify != 0)
             throw new InvalidDataException("Invalid Examine window input.");
         if (!_examPlaced || x != SceneDb.CamViewX[_examCamera.Index] || y != SceneDb.CamViewY[_examCamera.Index])
         {
@@ -339,7 +352,7 @@ internal sealed partial class LiveArea
             }
         }
         _examIdentify = identify;
-        for (int slot = 0; slot < (_examItem ? 3 : 2); slot++)
+        for (int slot = FirstExamButton; slot <= LastExamButton; slot++)
             SetScrollClip(_examControls[slot], slot == 2 && identify != 2 ? "disabled" :
                 pressed == slot ? "down" : slot > 0 && hover == slot ? "hilite" : "up");
         if (!_examPlaced) HitFeed.Fold();
@@ -378,7 +391,7 @@ internal sealed partial class LiveArea
         }
         else
         {
-            if (slot is < 0 or > 2 || slot == 2 && !_examItem) throw new ArgumentOutOfRangeException(nameof(slot));
+            if (slot < FirstExamButton || slot > LastExamButton) throw new ArgumentOutOfRangeException(nameof(slot));
             HitFeed.Sync();
             int index = _examControls[slot].Index;
             rect = SheetBox(SceneDb.HitObjBMin[index], SceneDb.HitObjBMax[index]);
@@ -417,13 +430,18 @@ internal sealed partial class LiveArea
             if (_examScene.IsNull) return null;
             var doc = ExamDocument;
             Vector4 metrics = DocumentMetrics(doc, 14, ExamineHeight);
-            int count = _examItem ? 3 : 2;
+            int count = LastExamButton - FirstExamButton + 1;
+            TexId imageTexture = default;
+            int imageRecipe = _examPresents > 0 && !_examImage.IsNull
+                ? ResidentPanelRecipe(_examImage, out imageTexture) : -1;
             int Recipe(DbId id) => _examPresents > 0 ? ResidentPanelRecipe(id) : -1;
             string Caption(DbId id) => PanelTextString(EditSelect.Joined(TextObjects.Of(id)!));
             return new
             {
                 owner = _examOwner, target = _examTarget, view = _examView, revision = _examRevision,
-                item = _examItem, identify = _examIdentify, panel = _examPanel.Value, recipe = Recipe(_examPanel),
+                item = _examItem, information = ExamInformation, identify = _examIdentify,
+                panel = _examPanel.Value, recipe = Recipe(_examPanel), model = SceneDb.ObjModel[_examPanel.Index]?.Name,
+                listModel = SceneDb.ObjModel[ExamList.Index]?.Name,
                 scene = _examScene.Value, camera = _examCamera.Value, x = SceneDb.CamViewX[_examCamera.Index], y = SceneDb.CamViewY[_examCamera.Index],
                 textScene = _examTextScene.Value, textCamera = _examTextCamera.Value, list = ExamList.Value,
                 body = ExamBody.Value, lines = doc.LineCount, vertices = doc.QuadVerts,
@@ -431,8 +449,9 @@ internal sealed partial class LiveArea
                 payload = Convert.ToBase64String(EditSelect.Joined(doc)), title = Caption(_examLabels[3]),
                 presents = _examPresents, issued = _examIssued,
                 image = _examImage.IsNull ? null : new { id = _examImage.Value, model = SceneDb.ObjModel[_examImage.Index]?.Name,
-                    recipe = Recipe(_examImage), parent = SceneDb.ObjAttachTo[_examImage.Index].Value },
-                buttons = Enumerable.Range(0, count).Select(slot =>
+                    recipe = imageRecipe, parent = SceneDb.ObjAttachTo[_examImage.Index].Value,
+                    resref = imageTexture.IsNull ? null : TexRegistry.ResrefOf(imageTexture) },
+                buttons = Enumerable.Range(FirstExamButton, count).Select(slot =>
                 {
                     DbId button = _examControls[slot];
                     return new { slot, button = button.Value, parent = SceneDb.ObjAttachTo[button.Index].Value,
@@ -469,7 +488,7 @@ internal sealed partial class LiveArea
         _examIssued = null;
         _examOwner = _examTarget = -1;
         _examRevision = -1;
-        _examItem = false;
+        _examForm = default;
         // Retain the publication counter to reject late messages after close.
     }
 }

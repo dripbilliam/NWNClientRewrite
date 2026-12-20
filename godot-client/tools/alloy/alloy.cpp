@@ -1441,7 +1441,7 @@ Method methods[] = {
  {Op::InviteWindow, "invite_window", "iiiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "checked_state", "pending"}},
  {Op::InvitePick, "invite_pick", "iiii", {"generation", "view", "x", "y"}},
  {Op::InviteClose, "invite_close", "ii", {"generation", "view"}},
- {Op::ExamineOpen, "examine_open", "iiuuii", {"generation", "view", "owner", "target", "revision", "item"}},
+ {Op::ExamineOpen, "examine_open", "iiuuii", {"generation", "view", "owner", "target", "revision", "form"}},
  {Op::ExamineBounds, "examine_bounds", "iii", {"generation", "view", "slot"}},
  {Op::ExamineRef, "examine_ref", "iii", {"generation", "view", "slot"}},
  {Op::ExamineLabel, "examine_label", "iiiB", {"generation", "view", "slot", "bytes"}},

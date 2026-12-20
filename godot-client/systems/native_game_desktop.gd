@@ -2196,6 +2196,7 @@ func shortcut_menu(index: int,point: Vector2) -> void:
 	var began:=Time.get_ticks_usec() if is_instance_valid(radial) else 0;retire_shortcut_context()
 	owner_ui.inventory.item_context.cancel()
 	shortcut_context={"generation":generation,"area":area_id,"actor":actor_id,"index":index,"binding":quick_bindings[index].duplicate(true)}
+	if owner_ui.alloy_party: shortcut_context.actionActor=world_action_target(actor_id)
 	var binding: Dictionary=shortcut_context.binding;var type:=int(binding.get("type",0));shortcut_rules.rules=rules
 	if type==1:
 		var identity:=shortcut_context.duplicate(true)
@@ -2216,7 +2217,12 @@ func finish_shortcut_timing(index: int,type: int,began: int,count: int) -> void:
 	Timing.finish("ui_shortcut_root_ms",began)
 func shortcut_scope_valid(value: Dictionary) -> bool:
 	var index:=int(value.get("index",-1))
-	return not closed and value.get("generation") == generation and value.get("area")==area_id and value.get("actor")==actor_id and objects.has(actor_id) and index>=0 and index<mini(36,quick_bindings.size()) and quick_bindings[index]==value.get("binding")
+	if closed or value.get("generation")!=generation or value.get("area")!=area_id or value.get("actor")!=actor_id or not objects.has(actor_id):return false
+	if index<0 or index>=mini(36,quick_bindings.size()) or quick_bindings[index]!=value.get("binding"):return false
+	if not value.has("actionActor"):return true
+	# A new header can arrive between a button press and the control refresh.
+	var accepted: Array=state.get("quickbar",quick_bindings)
+	return index<accepted.size() and accepted[index]==value.binding and not value.actionActor.is_empty() and value.actionActor==world_action_target(actor_id)
 func retire_current_radial(expected_request_id: int) -> bool:
 	if closed or expected_request_id<=0 or expected_request_id!=radial_request_id(): return false
 	cancel()

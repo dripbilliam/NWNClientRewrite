@@ -15,8 +15,8 @@ static func _native_only(ui, panel, skin) -> bool:
 		if not panel.find_children("*", type, true, false).is_empty(): return false
 	return true
 
-static func _controls(native: Dictionary, item: bool) -> String:
-	var expected := [0, 1, 2] if item else [0, 1]
+static func _controls(native: Dictionary, item: bool, information: bool) -> String:
+	var expected := [1] if information else [0, 1, 2] if item else [0, 1]
 	# This trial has no merchant. CX owns Identify but its artwork stays hidden.
 	if native.identify != 0: return "Unexpected Identify action without an active store"
 	for button in native.buttons:
@@ -39,6 +39,11 @@ static func _controls(native: Dictionary, item: bool) -> String:
 
 static func _window(native: Dictionary, record: Dictionary, kind: String) -> String:
 	var item := kind == "item"
+	var information := kind in ["spell", "shortcut"]
+	if native.information != information: return "Unexpected Examine GUI for " + kind
+	if information and (native.model != "pnl_cg_spinfo" or native.listModel != "ctl_cg_spinfo" \
+			or native.buttons.size() != 1 or native.buttons[0].model != "ctl_btn_pre_176"):
+		return "Missing installed CG_SPELLINFO controls"
 	if native.item != item or native.title != record.cx_title or native.title.is_empty() \
 			or native.panel == 0 or native.recipe < 0 or native.scene == 0 or native.camera == 0 \
 			or native.textScene == 0 or native.textCamera == 0 or native.list == 0 or native.body == 0 \
@@ -49,13 +54,14 @@ static func _window(native: Dictionary, record: Dictionary, kind: String) -> Str
 		return "Missing native Examine scrollbar"
 	if not record.cx_body.is_empty() and (native.lines <= 0 or native.vertices <= 0 or native.total <= 0):
 		return "The disclosed Examine document has no CX glyphs for " + kind
-	if item or not record.get("cx_portrait", "").is_empty():
+	if item or not record.get("cx_portrait", "").is_empty() or record.get("cx_icon", "") not in ["", "****"]:
 		if native.image == null or native.image.id == 0 or native.image.model.is_empty() \
 				or native.image.parent != native.panel or native.image.recipe < 0 \
-				or (not item and native.image.model != "ctl_portr_64x128"):
+				or (information and (native.image.model != "gui_icon_0x0l" or str(native.image.resref).to_lower() != str(record.cx_icon).to_lower())) \
+				or (not information and not item and native.image.model != "ctl_portr_64x128"):
 			return "Missing CX Examine image for " + kind
 	elif native.image != null: return "Unexpected Examine artwork for " + kind
-	return _controls(native, item)
+	return _controls(native, item, information)
 
 static func creature(check, world, visit: Dictionary, id: int, click: Callable) -> String:
 	var session = check.session

@@ -345,7 +345,11 @@ internal sealed partial class LiveArea
         => _pvpPlaced && _pvpPresents > 0 ? ResidentPanelRecipe(model, partName) : -1;
 
     private static int ResidentPanelRecipe(DbId model, string? partName = null)
+        => ResidentPanelRecipe(model, out _, partName);
+
+    private static int ResidentPanelRecipe(DbId model, out TexId texture, string? partName = null)
     {
+        texture = default;
         if (!SceneDb.Objects.Valid(model)) return -1;
         int first = partName == null ? SceneDb.ObjPartFirst[model.Index] : JournalAnchor(model, partName);
         int count = partName == null ? SceneDb.ObjPartCount[model.Index] : 1;
@@ -354,7 +358,9 @@ internal sealed partial class LiveArea
             int recipe = SceneDb.PartRecipe[p];
             if (recipe < 0 || !SceneDb.PartEnabled[p] || SceneDb.PartMerged[p]) continue;
             var tex = SceneDb.PartTex(p, recipe, 0);
-            if (!tex.IsNull && TexRegistry.StateOf(tex) == TexState.Resident) return recipe;
+            if (tex.IsNull || TexRegistry.StateOf(tex) != TexState.Resident) continue;
+            texture = tex;
+            return recipe;
         }
         return -1;
     }

@@ -127,10 +127,16 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 							or world.instances.get(target) != owner or not session.registry.bounds.has(target) \
 							or not session._alloy_renderer.owns_prop(target, owner):
 						return "Lost the selected placeable while waiting for " + source
-					point = session.camera.unproject_position(session.registry.bounds[target].get_center())
-					hit = session.registry.pick(session.camera, point)
-					var covered: bool = session.hud.blocks_pointer(point)
-					if hit.get("id", -1) == target and not covered: break
+					# A walking actor may cover the centre for the entire wait.
+					# Aim at other heights on that same object. Only a real, visible
+					# hit on the original instance can dispatch its menu.
+					var box: AABB = session.registry.bounds[target]
+					var fraction: float = [0.0, 0.25, -0.25, 0.4, -0.4][attempt % 5]
+					var aim := box.get_center() + Vector3.UP * box.size.y * fraction
+					point = session.camera.unproject_position(aim)
+					var covered: bool = session.camera.is_position_behind(aim) or not window.get_visible_rect().has_point(point) or session.hud.blocks_pointer(point)
+					hit = {} if covered else session.registry.pick(session.camera, point)
+					if hit.get("id", -1) == target and session.registry.target_reveal_admitted(target, owner): break
 					if attempt == 179:
 						return "Placeable %d blocked during %s • hit %s, HUD %s" % [target, source, hit.get("id", -1), covered]
 					await RenderingServer.frame_post_draw
@@ -167,6 +173,10 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 			if desktop.radial_active() or desktop.radial_request_id() != 0 or desktop.quickbar.suppress_chords.call() \
 					or session._alloy_renderer.stats().inventory.menu != null:
 				return "Escape retained the " + source + " menu"
+			if source == "quickbar":
+				var info_error: String = await preload("res://tools/alloy/shortcut_info_check.gd").run(
+						check, world, visit, _button, _menu_click)
+				if not info_error.is_empty(): return info_error
 			break
 	return "No action menu selection"
 

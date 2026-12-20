@@ -8,6 +8,7 @@ var view_id := -1
 var state: Dictionary = {}
 var admission_pending := false
 var admission_failure := ""
+var _saved_position := Vector2.ZERO
 var modal_lease = preload("res://systems/native_data/modal_lease.gd").new()
 var button_capture = preload("res://systems/native_data/modal_button_capture.gd").new()
 
@@ -74,6 +75,7 @@ func _exit_tree() -> void:
 	close_modal_owner()
 
 func _retire() -> void:
+	if information(): position = _saved_position
 	view_id = -1
 	admission_pending = false
 	admission_failure = ""
@@ -90,10 +92,75 @@ func present(message: Dictionary) -> void:
 	reset()
 	if message.get("close", false): return
 	state = message.duplicate(true)
+	if information(): _saved_position = position
 	view_id = state.revision
 	if state.type == "item": state.item_identity = native_skin.item_identity(state.targetId)
 	admission_pending = true
 	if not state.has("cx_body"): _body()
+
+func information() -> bool:
+	return state.get("type") in ["shortcut", "spell"]
+
+func _clamp() -> void:
+	if information():
+		position = ((get_viewport_rect().size - size) * 0.5).round().max(Vector2.ZERO)
+	else:
+		super._clamp()
+
+# CSpellInfoPanel and the quickbar's read-only feat, skill and mode dialogs
+# use the same installed GUI. Only the latter depend on a live quickslot.
+func _present_information(record: Dictionary) -> void:
+	var ui = native_skin.owner_ui
+	ui.begin_examine_request(ui.desktop.INVALID)
+	ui.examine_message.clear()
+	ui.revision += 1
+	record.revision = ui.revision
+	record.text_revision = ui.text.revision
+	present(record)
+
+func present_shortcut(value: Dictionary, model: Dictionary) -> void:
+	var desktop = native_skin.owner_ui.desktop
+	if not model.get("ready", false) or not value.has("actionActor") or not desktop.shortcut_scope_valid(value): return
+	_present_information({"kind":"examine", "type":"shortcut", "targetId":value.index, "shortcut":value,
+			"cx_title":model.name, "cx_body":model.description,
+			"cx_icon":desktop.shortcut_dialogs.information_icon(value, model)})
+
+func present_spell(spell: int) -> void:
+	var ui = native_skin.owner_ui
+	var rules = ui.desktop.rules
+	var caster: Dictionary = ui.desktop.world_action_target(ui.controlled_id)
+	if caster.is_empty(): return
+	_present_information({"kind":"examine", "type":"spell", "targetId":spell,
+			"caster":caster, "owner":ui.controlled_id, "generation":ui.generation,
+			"cx_title":rules.title("spells", spell), "cx_icon":rules.icon("spells", spell),
+			"cx_body":ui.text.resolve(rules._description_source("spells", spell), -1)})
+
+func _owner_current() -> bool:
+	var ui = native_skin.owner_ui
+	var desktop = ui.desktop
+	if ui.closed or not is_instance_valid(desktop) or desktop.closed or desktop.actor_id != ui.controlled_id: return false
+	if state.type == "shortcut": return desktop.shortcut_scope_valid(state.shortcut)
+	return state.owner == ui.controlled_id and state.generation == ui.generation \
+			and state.caster == desktop.world_action_target(state.owner)
+
+func current_information() -> bool:
+	return not information() or (_owner_current() and state.text_revision == native_skin.owner_ui.text.revision)
+
+func refresh_information() -> void:
+	if not information(): return
+	# Owner withdrawal takes precedence over a simultaneous language refresh.
+	if not _owner_current():
+		reset()
+		return
+	var ui = native_skin.owner_ui
+	if state.text_revision == ui.text.revision: return
+	if state.type == "spell":
+		present_spell(state.targetId)
+	else:
+		var scope: Dictionary = state.shortcut
+		var model: Dictionary = ui.desktop.shortcut_rules.information(scope.binding)
+		reset()
+		present_shortcut(scope, model)
 
 func admit_ready() -> void:
 	if not admission_pending or state.is_empty(): return

@@ -1,8 +1,9 @@
 extends Node
-## Server records and local spell details share the game's two Examine forms.
+## Use the installed Examine forms and the original spell information GUI.
 ## Controls below own pointer capture only. CX reads the original GUI, lays
 ## out the native bytes, scrolls, picks, and holds all image and text objects.
 const BACKEND := &"NwnAlloy"
+enum Form { BASIC, ITEM, INFORMATION }
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const ItemIcon = preload("res://systems/native_data/item_icon.gd")
@@ -67,7 +68,7 @@ func _same_item() -> bool:
 func _attached(id: int) -> bool:
 	return not _closed and id >= 0 and id == view and _generation == owner_ui.generation \
 			and _owner == owner_ui.controlled_id and _record == panel.view_id \
-			and _target == panel.state.get("targetId", -1) and _same_item()
+			and _target == panel.state.get("targetId", -1) and _same_item() and panel.current_information()
 
 func pick(point: Vector2) -> int:
 	if not _attached(view) or not panel.allows_pointer_capture() or not _pixel.is_valid(): return -1
@@ -104,6 +105,11 @@ func _image() -> String:
 		model = Models.presentation_model(selected, size)
 		var issue := Icons._layers(selected, names, rows)
 		if not issue.is_empty(): return issue
+	elif panel.information():
+		var icon := str(panel.state.cx_icon)
+		if icon in ["", "****"]: return ""
+		model = "gui_icon_0x0l"
+		names.append(icon)
 	else:
 		var portrait := str(panel.state.get("cx_portrait", ""))
 		if portrait.is_empty(): return ""
@@ -140,8 +146,9 @@ func _invoke(slot: int, id: int) -> void:
 func _open(generation: int) -> String:
 	_publication += 1
 	var item: bool = panel.state.type == "item"
+	var form := Form.INFORMATION if panel.information() else Form.ITEM if item else Form.BASIC
 	var issue: String = ClassDB.class_call_static(BACKEND, &"examine_open", generation, _publication,
-			owner_ui.controlled_id, panel.state.targetId, panel.view_id, int(item))
+			owner_ui.controlled_id, panel.state.targetId, panel.view_id, form)
 	if not issue.is_empty(): return issue
 	view = _publication
 	_generation = generation
@@ -157,7 +164,7 @@ func _open(generation: int) -> String:
 	panel.custom_minimum_size = extent.size
 	panel.size = extent.size
 	for slot in [0,1,2,3]:
-		if slot == 2 and not item: continue
+		if slot == 0 and panel.information() or slot == 2 and not item: continue
 		if slot == 1 or slot == 2:
 			var ref: Variant = ClassDB.class_call_static(BACKEND, &"examine_ref", generation, view, slot)
 			if not ref is int: return str(ref)
@@ -173,7 +180,7 @@ func _open(generation: int) -> String:
 		button.slot = slot
 		button.hit = pick
 		if slot == 3:
-			button.gui_input.connect(panel._title_input)
+			if not panel.information(): button.gui_input.connect(panel._title_input)
 		else:
 			panel.bind_pointer_button(button)
 			button.button_down.connect(_down.bind(slot, view))
@@ -239,6 +246,7 @@ func _place(pixel: Callable) -> String:
 func sync_frame(generation: int, pixel: Callable) -> String:
 	if _closed: return ""
 	if not _failure.is_empty(): return _failure
+	panel.refresh_information()
 	if not _same_item(): panel.reset()
 	if view >= 0 and not _attached(view):
 		var error := release(generation)

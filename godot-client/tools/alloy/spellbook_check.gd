@@ -184,7 +184,8 @@ static func _examine_and_target(run, world, visit: Dictionary, cx) -> String:
 		var state: Dictionary = ui.examine.state
 		var source: String = ui.text.resolve(desktop.rules._description_source("spells", LIGHT), -1)
 		if state.get("type") != "spell" or state.get("targetId") != LIGHT or state.revision <= before \
-				or state.cx_title != desktop.rules.title("spells", LIGHT) or source.is_empty() or state.cx_body != source:
+				or state.cx_title != desktop.rules.title("spells", LIGHT) or source.is_empty() or state.cx_body != source \
+				or state.cx_icon.is_empty() or state.cx_icon != desktop.rules.icon("spells", LIGHT):
 			return "CX examination did not reach the installed Light description"
 		proof.examined = {"spell":state.targetId, "title":state.cx_title, "revision":state.revision}
 		proof.examineView = {}

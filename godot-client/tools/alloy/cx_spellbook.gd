@@ -197,12 +197,7 @@ func _dispatch(row: Array) -> String:
 		"sound": ui.gui_sound_requested.emit(row[9])
 		"copy": DisplayServer.clipboard_set(row[9])
 		"examine":
-			ui.begin_examine_request(Inputs.INVALID)
-			ui.examine_message.clear()
-			ui.revision += 1
-			ui.examine.present({"kind":"examine","type":"spell","targetId":spell,"revision":ui.revision,
-				"cx_title":desktop.rules.title("spells", spell), "cx_portrait":"",
-				"cx_body":ui.text.resolve(desktop.rules._description_source("spells", spell), -1)})
+			ui.examine.present_spell(spell)
 		"memorize":
 			desktop.command({"kind":"native-prepare","classIndex":index,"spellId":spell,
 				"slot":slot,"domainLevel":domain,"metamagic":meta})
