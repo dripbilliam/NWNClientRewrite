@@ -72,7 +72,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
-			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
+			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
@@ -193,7 +193,12 @@ static func publish_keyhole_inputs(generation: int, free_camera: bool, cutscene:
 	return ClassDB.class_call_static(BACKEND, &"keyhole_inputs", generation, int(free_camera), int(cutscene),
 		int(values.enabled), int(policy.draw_requested), values["min-diameter"], values["max-diameter"], values["min-z-offset"])
 
-func _begin(world) -> bool:
+func sync_shiny_water(enabled: bool) -> bool:
+	# Edits outside an area are read from the preferences on the next admission.
+	if not _owner_id: return true
+	return _accept(ClassDB.class_call_static(BACKEND, &"shiny_water", _generation, int(enabled)))
+
+func _begin(world, shiny_water: bool) -> bool:
 	if not _started:
 		var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, _root.get_window_id())
 		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle, int(get_tree().native_point_shadow_limit()))):
@@ -209,7 +214,7 @@ func _begin(world) -> bool:
 	_frames = 0
 	if not _accept(world.terrain.begin_alloy_area(_generation, _profile)):
 		return false
-	return _bind_objects(world)
+	return sync_shiny_water(shiny_water) and _bind_objects(world)
 
 func _bind_objects(world) -> bool:
 	_placeable_lights = world.placeable_lights
@@ -1032,7 +1037,11 @@ func _process(delta: float) -> void:
 		retire()
 		if not _fault.is_empty(): return
 	if not is_instance_valid(world.terrain) or world.terrain.definition.is_empty(): return
-	if not _owner_id and not _begin(world): return
+	var settings = session.get("render_settings")
+	if not is_instance_valid(settings):
+		_accept("Missing session render settings")
+		return
+	if not _owner_id and not _begin(world, settings.stock_shiny_water): return
 	if not _sync_weather_placement(session.acknowledged): return
 	# The registry and the terrain definition can arrive in either order.
 	if not is_instance_valid(_transition_targets):
@@ -1041,10 +1050,6 @@ func _process(delta: float) -> void:
 		if not _accept(targets.bind_alloy(_generation)): return
 		targets.alloy_failed.connect(_accept)
 		_transition_targets = targets
-	var settings = session.get("render_settings")
-	if not is_instance_valid(settings):
-		_accept("Missing session grass settings")
-		return
 	if _grass_mode != settings.stock_grass_mode or _grass_distance != settings.stock_grass_distance \
 			or _grass_density != settings.grass_density_scale or _grass_wind != settings.grass_wind_scale \
 			or _grass_parting != settings.grass_character_parting:

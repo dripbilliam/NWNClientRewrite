@@ -269,6 +269,7 @@ internal sealed partial class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
+        ReleaseShinyWater();
         GrassField.HostEnd(Scene);
         WorldShaderInputs.ReleaseHostCamera(Camera);
         if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;

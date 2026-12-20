@@ -5,17 +5,17 @@ extends "res://tools/alloy/tile_flames_check.gd"
 const MODULE := "res://../.cache/alloy-host/denseperf/modules/DensePerf.mod"
 const NOISE := "solid_noise"
 const ABSENT := "absent_noise_042"
-# #42 tests acquisition and release independently of the #47 water-class input.
-# The default run additionally requires actual CX water draws.
-var _catalog_only := OS.get_cmdline_user_args().has("--catalog-only")
 var _ids: Array[int] = []
 
 func _released() -> bool:
 	var state := _stats()
 	var noise: Dictionary = state.waterNoise
-	return _check(not noise.asked and noise.id == 0 and noise.image == 0 and not noise.resident
+	return _check(not noise.shiny and not noise.asked and noise.id == 0 and noise.image == 0 and not noise.resident
 			and not noise.failed and state.generation == -1 and state.textureReferences == 0
 			and state.faults == 0 and state.presents == 0, "water reference outside live catalog " + str(noise))
+
+func _shiny(generation: int, value: int) -> String:
+	return ClassDB.class_call_static(BACKEND, &"shiny_water", generation, value)
 
 func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 	var missing := name == "dense_b"
@@ -32,16 +32,27 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(area.area.Flags), 0, 0,
 			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
 	if not _check(error.is_empty(), "river light " + error): return false
-	var draws := int(_stats().waterNoise.draws)
+	var initial := _stats()
+	var draws := int(initial.waterNoise.draws)
 	var image := 0
-	# The first frame may initiate the load. The environment check drains
-	# arrivals before returning. Require two more passes on the same owner.
-	for frame in 3:
+	# The first frame may initiate the load. Require two settled passes on,
+	# then two off, then two on again without replacing the scene or texture.
+	for frame in 7:
+		var enabled := frame < 3 or frame >= 5
+		if frame in [0, 3, 5]:
+			error = _shiny(generation, int(enabled))
+			if not _check(error.is_empty(), "Shiny Water change " + error): return false
+		if frame == 1:
+			if not _check(not _shiny(generation - 1, 0).is_empty(), "accepted stale Shiny Water setting"): return false
+		if frame == 4:
+			for invalid in [-1, 2]:
+				if not _check(not _shiny(generation, invalid).is_empty(), "accepted invalid Shiny Water setting " + str(invalid)): return false
 		error = ClassDB.class_call_static(BACKEND, &"check_environment_frame", generation)
 		if not _check(error.is_empty(), "river submission " + error): return false
 		var state := _stats()
 		var noise: Dictionary = state.waterNoise
-		if not _check(state.generation == generation and state.tiles == 100 and state.faults == 0
+		if not _check(state.worldScene > 0 and state.worldScene == initial.worldScene and noise.shiny == enabled
+				and state.generation == generation and state.tiles == 100 and state.faults == 0
 				and state.presents == 0 and noise.asked and noise.id > 0 and noise.name == NOISE,
 				"missing native noise owner " + str(noise)): return false
 		if frame == 0:
@@ -54,8 +65,8 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 					"water used missing or stale wave field " + str(noise)): return false
 		elif not _check(not noise.failed and noise.resident and image > 0,
 				"missing resident noise " + str(noise)): return false
-		elif not _catalog_only and frame > 0 and not _check(noise.draws > draws,
-				"missing CX water draw " + str(noise)): return false
+		elif frame > 0 and not _check((noise.draws > draws) if enabled else (noise.draws == draws),
+				"CX water draws disagree with Shiny Water " + str(noise)): return false
 		draws = int(noise.draws)
 		print("CX water generation ", generation, " frame ", frame, " ", JSON.stringify(noise))
 	return _check(not stream._stock_water_companions and stream._pending_stock_water_parts.is_empty()
@@ -93,5 +104,5 @@ func _initialize() -> void:
 			and OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1", "headless installed catalog required"):
 		_run_water(install)
 	if not _failed and _check(_finished and _ids.size() == 3, "water catalog sequence incomplete"):
-		print("Alloy water noise catalog verified" if _catalog_only else "Alloy water noise ownership verified")
+		print("Alloy water noise ownership verified")
 	quit(1 if _failed else 0)

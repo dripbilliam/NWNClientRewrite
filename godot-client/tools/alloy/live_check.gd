@@ -516,6 +516,52 @@ func _check_window_changes(visit: Dictionary) -> bool:
 		return false
 	return true
 
+# Exercise the real options panel on the isolated server. Cancel restores the
+# previous preference without writing to the user's settings file.
+func _check_water_changes(visit: Dictionary) -> bool:
+	var renderer = session._alloy_renderer
+	var world = session.world
+	var original: bool = session.render_settings.stock_shiny_water
+	var panel = session.stock_options
+	_advance("shiny water settings", 15)
+	session.open_render_settings()
+	var toggle: BaseButton = panel.controls.stock_shiny_water
+	var issue := ""
+	visit.waterChanges = []
+	if not panel.visible or toggle.disabled or toggle.button_pressed != original \
+			or not panel.controls.water_wave_quality.disabled or not panel.controls.water_reflection_quality.disabled:
+		issue = "Expected CX Shiny Water without Godot water quality controls"
+	for enabled: bool in [not original, original]:
+		if not issue.is_empty(): break
+		if enabled == original:
+			panel.controls.cancel.pressed.emit()
+		else:
+			toggle.button_pressed = enabled
+		var start: int = renderer.stats().presents
+		for i in 90:
+			await get_tree().process_frame
+			if session.closing or not _same_visit(world, visit) or renderer != session._alloy_renderer:
+				issue = "Area changed during water settings check"
+				break
+			var state: Dictionary = renderer.stats()
+			if state.presents < start + 3: continue
+			var noise: Dictionary = state.waterNoise
+			if noise.shiny != enabled or session.render_settings.stock_shiny_water != enabled \
+					or noise.id != visit.waterNoise.id or not noise.resident or noise.failed \
+					or session._stock_water_factory != null or session._stock_water_installed_profile:
+				issue = "Live water setting or ownership changed unexpectedly " + str(noise)
+			else:
+				visit.waterChanges.append(noise)
+			break
+	if is_instance_valid(panel) and panel.visible: panel.request_cancel()
+	if session.closing or not is_processing(): return false
+	if issue.is_empty() and (visit.waterChanges.size() != 2 or panel.visible):
+		issue = "Shiny Water toggle and Cancel did not both reach the live area"
+	if not issue.is_empty():
+		_fail(issue)
+		return false
+	return true
+
 # Exercise only the session's in-memory options, after all timed phases.
 # Keep saved preferences and the timed workload unchanged.
 func _check_grass_changes(visit: Dictionary) -> bool:
@@ -1045,7 +1091,8 @@ func _process(_delta: float) -> void:
 			current.area_id = session.world.area_id
 			var noise: Dictionary = current.waterNoise
 			if not noise.asked or noise.id <= 0 or noise.failed or not noise.resident or noise.image <= 0 \
-					or noise.name != "solid_noise" or session._stock_water_factory != null or session._stock_water_installed_profile:
+					or noise.name != "solid_noise" or noise.shiny != session.render_settings.stock_shiny_water \
+					or session._stock_water_factory != null or session._stock_water_installed_profile:
 				_fail("Expected only CX to hold the installed water texture " + str(noise))
 				return
 			if not result.visits.is_empty() and (noise.id == result.visits[0].waterNoise.id \
@@ -1126,6 +1173,8 @@ func _process(_delta: float) -> void:
 						return
 				_capture_client(current, "rejoined")
 				if not await _check_grass_changes(current): return
+				if renderer.functional_check and result.endpoint == "127.0.0.1:5135":
+					if not await _check_water_changes(current): return
 				_advance("disconnect")
 		"walk setup":
 			var initial: Dictionary = session.keyboard_context()
@@ -1484,7 +1533,7 @@ func _process(_delta: float) -> void:
 				_fail("The retired CX spellbook is still bound")
 				return
 			var noise: Dictionary = current.waterNoise
-			if noise.asked or noise.id != 0 or noise.image != 0 or noise.resident or noise.failed:
+			if noise.shiny or noise.asked or noise.id != 0 or noise.image != 0 or noise.resident or noise.failed:
 				_fail("CX retained the retired water texture " + str(noise))
 				return
 			if current.get("catalog") != null:

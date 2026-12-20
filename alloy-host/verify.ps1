@@ -167,7 +167,8 @@ if ($WindowWorld) {
             try {
                 $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
                 Invoke-AlloyClientCheck 'dense_terrain_inputs_check' 'DensePerf physical terrain samples collected'
-                Invoke-AlloyClientCheck 'water_noise_check' 'Alloy water noise catalog verified' @('--','--catalog-only') '-catalog'
+                Invoke-AlloyClientCheck 'shiny_water_options_check' 'Shiny Water options verified'
+                Invoke-AlloyClientCheck 'water_noise_check' 'Alloy water noise ownership verified'
                 Invoke-AlloyClientCheck 'startup_ownership_check' 'Alloy startup ownership verified'
                 Invoke-AlloyClientCheck 'grass_inputs_check' 'Alloy DensePerf grass atlas ownership verified'
                 & node "$project/tools/alloy/transition_inputs.mjs"

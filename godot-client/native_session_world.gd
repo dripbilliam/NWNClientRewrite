@@ -289,6 +289,7 @@ func configure_area_environment() -> void:
 		weakref(environment), weakref(world), epoch)
 	if is_instance_valid(_stock_legacy_lighting):_stock_legacy_lighting.bind_environment(environment)
 	refresh_stock_ambient_occlusion_availability()
+	if is_instance_valid(_alloy_renderer): return
 	_stock_water_generation = -1
 	set_stock_water_receiver_ready(false)
 	var factory := stock_water_profile_factory
@@ -475,7 +476,7 @@ func native_world_catalog_ready() -> void:
 	configure_stock_legacy_lighting_profile(catalog)
 	configure_keyhole_profile(catalog)
 	configure_depth_of_field_profile(catalog)
-	configure_stock_water_profile(catalog)
+	if not is_instance_valid(_alloy_renderer): configure_stock_water_profile(catalog)
 	if is_instance_valid(native_output) and is_instance_valid(render_settings):
 		if native_output.stock_hdr_bloom_viewport_supported(root, native_output_settings.get("enabled", false)):
 			native_output.configure_stock_hdr_bloom_profile(catalog)
@@ -1426,6 +1427,7 @@ func native_clock_post_receive()->void:
 		phase_began = FrameProfile.begin()
 		native_visibility_runtime.advance()
 		FrameProfile.finish("root_post_receive_visibility_ms", phase_began)
+	if is_instance_valid(_alloy_renderer): return
 	phase_began = FrameProfile.begin()
 	var water_available := false
 	if (epoch >= 0 and _stock_water_generation == epoch and is_instance_valid(world)
@@ -1846,9 +1848,13 @@ func run() -> void:
 	start_stock_general_work()
 	render_settings.shader_quality_editable = stock_shader_quality_profile_supported()
 	render_settings.shader_quality_changed.connect(set_stock_shader_quality)
-	render_settings.stock_shiny_water_changed.connect(set_stock_water_requested)
-	render_settings.water_quality_changed.connect(apply_water_quality)
-	set_stock_water_requested(render_settings.stock_shiny_water)
+	if is_instance_valid(_alloy_renderer):
+		render_settings.use_alloy_shiny_water()
+		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
+	else:
+		render_settings.stock_shiny_water_changed.connect(set_stock_water_requested)
+		render_settings.water_quality_changed.connect(apply_water_quality)
+		set_stock_water_requested(render_settings.stock_shiny_water)
 	render_settings.set_weather_surfaces_available(render_pool.weather_surface_supported)
 	render_settings.weather_surfaces_changed.connect(apply_weather_surfaces)
 	render_settings.weather_surfaces_quality_changed.connect(apply_weather_surfaces_quality)
@@ -1915,7 +1921,7 @@ func run() -> void:
 	chat_options.bind_stock_preferences(render_settings)
 	window_settings=WindowSettings.new(); host.add_child(window_settings); window_settings.configure(root,render_settings.preference_path,stock_frame_limit_context,sound_profile)
 	window_settings.changed.connect(publish_ui_scale)
-	window_settings.msaa_changed.connect(stock_water_msaa_changed)
+	if not is_instance_valid(_alloy_renderer): window_settings.msaa_changed.connect(stock_water_msaa_changed)
 	render_settings.window_settings=window_settings
 	_configure_scene_render_scale()
 	# This overlay advances its FPS batches even when hidden.
@@ -2090,7 +2096,7 @@ func run() -> void:
 		render_menu.pregame.source_ready.connect(func(_painter, text, source, _cache):
 			stock_options.localize_stock_captions(text)
 			configure_stock_legacy_lighting_profile(source,true)
-			configure_stock_water_pregame_profile(source))
+			if not is_instance_valid(_alloy_renderer): configure_stock_water_pregame_profile(source))
 		render_menu.pregame.source_ready.connect(func(_painter, _text, source, _cache):
 			if not initialized and not catalog_loading:
 				configure_spell_targeting_profile(source)

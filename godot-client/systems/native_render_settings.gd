@@ -371,6 +371,7 @@ var stock_shiny_water := true
 var water_wave_quality := 0
 var water_reflection_quality := 0
 var stock_shiny_water_available := false
+var alloy_shiny_water := false
 var stock_shiny_water_receiver_ready := false
 var weather_surfaces_enabled := false
 var weather_surfaces_low_cost := false
@@ -2341,6 +2342,10 @@ func set_shader_quality_available(available: bool) -> void:
 	shader_quality_available = available
 	stock_values_changed.emit()
 
+func use_alloy_shiny_water() -> void:
+	alloy_shiny_water = true
+	set_stock_shiny_water_availability(true, false)
+
 func set_stock_shiny_water_availability(available: bool, receiver_ready: bool) -> void:
 	if available == stock_shiny_water_available and receiver_ready == stock_shiny_water_receiver_ready: return
 	stock_shiny_water_available = available
@@ -2416,12 +2421,15 @@ func _apply_weather_surfaces_low_cost(enabled: bool) -> void:
 	weather_surfaces_quality_changed.emit(enabled)
 	stock_values_changed.emit()
 
+func water_quality_editable() -> bool:
+	return stock_shiny_water_available and stock_shiny_water and not alloy_shiny_water
+
 func set_water_wave_quality(value: int) -> void:
-	if not stock_edit_originals.is_empty() and stock_shiny_water_available and stock_shiny_water:
+	if not stock_edit_originals.is_empty() and water_quality_editable():
 		_apply_water_quality(_water_quality(value), water_reflection_quality)
 
 func set_water_reflection_quality(value: int) -> void:
-	if not stock_edit_originals.is_empty() and stock_shiny_water_available and stock_shiny_water:
+	if not stock_edit_originals.is_empty() and water_quality_editable():
 		_apply_water_quality(water_wave_quality, _water_quality(value))
 
 static func _water_quality(value: Variant) -> int:

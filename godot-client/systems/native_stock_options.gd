@@ -808,15 +808,19 @@ func refresh_values() -> void:
 	controls.stock_shiny_water.disabled = not water_available
 	controls.stock_shiny_water_reset.disabled = not water_available
 	var water_help := ""
-	if not water_available:
+	if preferences.alloy_shiny_water:
+		water_help = "Alloy updates shiny water surfaces immediately. Materials with an explicit water effect keep it."
+	elif not water_available:
 		water_help = ("Shiny Water is unavailable with the current MSAA level and renderer." if values.msaa_samples > 0
 			else "Requires compatible native water materials and the packaged scene clock.")
 	elif not preferences.stock_shiny_water_receiver_ready:
 		water_help = "Applies when the active area has compatible water rendering."
 	controls.stock_shiny_water.tooltip_text = water_help
-	var water_quality_editable := water_available and preferences.stock_shiny_water
+	var water_quality_editable := preferences.water_quality_editable()
 	var water_detail_help := "Choose a detail level to enable enhanced water on supported areas."
-	if not water_available:
+	if preferences.alloy_shiny_water:
+		water_detail_help = "Wave and reflection detail settings are unavailable with Alloy."
+	elif not water_available:
 		water_detail_help = water_help
 	elif not preferences.stock_shiny_water:
 		water_detail_help = "Enable Shiny Water to change water detail."

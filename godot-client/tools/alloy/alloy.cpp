@@ -75,6 +75,7 @@ struct Client {
  int (*check_cover_open)(int, double, double, double);
  int (*check_keyhole_frame)(int, int);
  int (*area_sky)(int, int, int, const char*, const char*, const char*, const char*);
+ int (*shiny_water)(int, int);
  int (*sky_alpha)(int, double, int);
  int (*check_scene_sky)(int, int, int, const char*, const char*, const char*, const char*);
  int (*area_fog)(int, double, double, double, double, double, double, double, double);
@@ -435,6 +436,7 @@ void bind_client() {
  bind("CheckCoverOpen", api.check_cover_open);
  bind("CheckKeyholeFrame", api.check_keyhole_frame);
  bind("AreaSky", api.area_sky);
+ bind("ShinyWater", api.shiny_water);
  bind("SkyAlpha", api.sky_alpha);
  bind("CheckSceneSky", api.check_scene_sky);
  bind("TileTime", api.tile_time);
@@ -1230,7 +1232,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
@@ -1310,6 +1312,7 @@ Method methods[] = {
  {Op::CheckCoverOpen, "check_cover_open", "ifff", {"generation", "x", "y", "z"}},
  {Op::CheckKeyholeFrame, "check_keyhole_frame", "ii", {"generation", "expected_open"}},
  {Op::AreaSky, "area_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
+ {Op::ShinyWater, "shiny_water", "ii", {"generation", "enabled"}},
  {Op::SkyAlpha, "sky_alpha", "ifi", {"generation", "value", "mode"}},
  {Op::CheckSceneSky, "check_scene_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
  {Op::AreaFog, "area_fog", "iffffffff", {"generation", "red", "green", "blue", "amount",
@@ -1745,6 +1748,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                            numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9],
                            numbers[10], numbers[11], numbers[12], numbers[13], numbers[14], numbers[15]);
    break;
+  case Op::ShinyWater: rc = client.shiny_water(integers[0], integers[1]); break;
   case Op::SkyAlpha: rc = client.sky_alpha(integers[0], numbers[1], integers[2]); break;
   case Op::TilesetEnvironment:
    if (text[0].find('\0') != std::string::npos) return "Embedded NUL in environment CResRef";
