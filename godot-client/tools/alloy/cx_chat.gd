@@ -213,6 +213,9 @@ func _receive() -> String:
 # notch. Do not include CX windows or NUI in the stock GUI hit.
 func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	var desktop = ui.desktop
+	var sheet = desktop.sheet_frame
+	if not wheel and is_instance_valid(sheet) and sheet.alloy_header != null and sheet.alloy_header.pick(point) >= 0:
+		return true
 	var map = desktop.map_frame
 	if is_instance_valid(map) and map.layout_ready and map.panel.is_visible_in_tree() and map.alloy_view >= 0:
 		# CX supplies the scroll viewport bounds. Unmarked terrain has no pin ID.

@@ -57,6 +57,9 @@ var quickbar_frame
 var sheet
 var sheet_frame
 var sheet_context: Dictionary={}
+# A self record keeps its own disclosure. sheet_context denotes an associate
+# throughout gameplay (including level-up and shortcut permissions).
+var _self_sheet: Dictionary={}
 var book
 var book_frame
 var alloy_spells
@@ -180,9 +183,9 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	if not quickbar.alloy_quickbar:
 		for button in quickbar.pages[0].get_parent().get_children():
 			if not button is Button or not quickbar.pages.has(button): button.hide()
-	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty():panel("level-up"))
+	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout,ui.alloy_party); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty() and _self_sheet_valid():panel("level-up"))
 	sheet.rendered.connect(bind_sheet_art)
-	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont))
+	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont),self if ui.alloy_party else null)
 	if ui.alloy_party:
 		alloy_spells=preload("res://tools/alloy/cx_spellbook.gd").new()
 		add_child(alloy_spells)
@@ -319,7 +322,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		if is_instance_valid(book_frame): book_frame.retire_entry_icons()
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
-		sheet_context.clear()
+		sheet_context.clear();_self_sheet.clear()
 		for view in [party,quickbar,sheet,book,journal,area_map,players,buffs,radial,level_up,action_queue]:
 			if is_instance_valid(view): view.reset()
 		Timing.finish("snapshot_ui_desktop_views_ms",began); began=Timing.begin()
@@ -341,7 +344,8 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	refresh_dm_scene_capture()
 	if is_instance_valid(level_owner):level_owner.observe_received()
 	if not world_context.is_empty() and not world_scope_valid():cancel()
-	if not sheet_context.is_empty() and not sheet_scope_valid():retire_sheet_target()
+	if (not sheet_context.is_empty() and not sheet_scope_valid()) or (not _self_sheet.is_empty() and not _self_sheet_valid()):
+		retire_sheet_target()
 	var roster: Array=[controlled]
 	for member in header.get("party",[]):
 		var id:=int(member.get("id",INVALID)) if member is Dictionary else int(member)
@@ -651,27 +655,43 @@ func panel(id: String) -> void:
 		"level-up": level_up.open()
 func sheet_scope_valid() -> bool:
 	return not closed and RecordTarget.valid(sheet_context,get_instance_id(),generation,area_id,actor_id,objects) and RecordTarget.admission(actor_id,int(sheet_context.target),objects,state).available
+func _begin_self_sheet() -> bool:
+	if not owner_ui.alloy_party: return true
+	if not _self_sheet.is_empty(): return _self_sheet_valid()
+	var lifetime: Variant=RecordTarget.lifetime(objects,actor_id,area_id)
+	if closed or lifetime==null: return false
+	_self_sheet={"target":actor_id,"actorLifetime":lifetime,"targetLifetime":lifetime,"nativeLifetime":actor().get("nativeLifetime")}
+	return true
+func _self_sheet_valid() -> bool:
+	if not owner_ui.alloy_party: return true
+	return not closed and not _self_sheet.is_empty() and _self_sheet.target==actor_id \
+		and _self_sheet.actorLifetime==RecordTarget.lifetime(objects,actor_id,area_id) \
+		and _self_sheet.nativeLifetime==actor().get("nativeLifetime")
 func sheet_character() -> Dictionary:
-	if sheet_context.is_empty():return actor()
+	if sheet_context.is_empty():return actor() if _self_sheet_valid() else {}
 	return objects.get(int(sheet_context.target),{}) if sheet_scope_valid() else {}
 func current_sheet_target() -> Variant:
 	if closed or not is_instance_valid(sheet) or not sheet.wanted:return null
 	if not sheet_context.is_empty():return int(sheet_context.target) if sheet_scope_valid() else null
+	if not _self_sheet_valid():return null
 	var current:=actor()
 	return actor_id if not current.is_empty() and current.get("id")==actor_id and current.get("objectType")==5 and current.get("replicationRemoved")!=true and current.get("destroyed")!=true else null
 func sheet_request_scope() -> Dictionary:
-	# close_sheet emits after wanted=false; retain its exact foreign lease until
+	# close_sheet emits after wanted=false; retain its exact lease until
 	# this synchronous request has captured both disclosure tokens.
+	if sheet_context.is_empty() and owner_ui.alloy_party:
+		return RecordTarget.request_scope(_self_sheet) if _self_sheet_valid() else {}
 	if sheet_context.is_empty():return {"targetId":actor_id} if not actor().is_empty() else {}
 	return RecordTarget.request_scope(sheet_context) if sheet_scope_valid() else {}
 func retire_sheet_target() -> void:
-	if sheet_context.is_empty():return
-	sheet_context.clear();signatures.erase("sheet")
+	if sheet_context.is_empty() and _self_sheet.is_empty():return
+	sheet_context.clear();_self_sheet.clear();signatures.erase("sheet")
 	if is_instance_valid(sheet):sheet.reset()
 func force_self_character_record() -> bool:
 	if closed or not is_instance_valid(sheet) or actor().is_empty():return false
+	if not _self_sheet.is_empty() and not _self_sheet_valid():retire_sheet_target()
 	if sheet.wanted and sheet_context.is_empty() and current_sheet_target()==actor_id:return true
-	if not owner_ui.panel_ready("character"):return false
+	if not owner_ui.panel_ready("character") or not _begin_self_sheet():return false
 	var retarget:=not sheet_context.is_empty();sheet_context.clear();signatures.erase("sheet")
 	if retarget:sheet.page=0
 	if sheet.wanted:input_request({"kind":"sheet-page","page":sheet.page})
@@ -688,7 +708,7 @@ func open_character_record(target_id: int) -> bool:
 	var same:bool=sheet.wanted and current_sheet_target()==target_id
 	if same:return true
 	if not owner_ui.panel_ready("character"):return false
-	sheet_context=scope
+	_self_sheet.clear();sheet_context=scope
 	sheet.page=0;signatures.erase("sheet")
 	if sheet.wanted:input_request({"kind":"sheet-page","page":0})
 	else:sheet.open()
@@ -717,10 +737,11 @@ func sheet_hands(displayed: Dictionary) -> Dictionary:
 func refresh_sheet() -> void:
 	var displayed:=sheet_character()
 	if displayed.is_empty():
-		if not sheet_context.is_empty():retire_sheet_target()
+		retire_sheet_target()
 		return
 	var foreign:=not sheet_context.is_empty();var identity:=str(generation)+":"+str(displayed.id)
 	if foreign:identity+=":"+str(sheet_context.actorLifetime)+":"+str(sheet_context.targetLifetime)
+	elif not _self_sheet.is_empty():identity+=":"+str(_self_sheet.actorLifetime)+":"+str(_self_sheet.nativeLifetime)
 	var model:=rules.record(displayed,identity,sheet_hands(displayed) if sheet.page==0 else {});var entries:Array=rules.record_entries(displayed,sheet.page) if sheet.page>0 else []
 	if foreign:
 		# Original nonself record hides progression. The controlled armor/mode
@@ -732,7 +753,7 @@ func inspect_sheet_entry(message: Dictionary) -> void:
 	if not sheet.wanted or int(message.get("viewId",-1))!=sheet.view_id or int(message.get("page",-1))!=sheet.page or sheet.page not in [1,2]: return
 	var scope:=sheet_request_scope()
 	if scope.is_empty():
-		if not sheet_context.is_empty():retire_sheet_target()
+		retire_sheet_target()
 		return
 	var id:=int(message.get("entryId",-1))
 	if not sheet.entry_data.has(id): return
@@ -1291,15 +1312,20 @@ func input_request(message: Dictionary) -> void:
 	match kind:
 		"sheet-open","sheet-page":
 			if kind=="sheet-page" and (not sheet.wanted or message.has("viewId") and int(message.viewId)!=sheet.view_id):return
+			if kind=="sheet-open" and sheet_context.is_empty() and owner_ui.alloy_party:
+				if not sheet.wanted:return
+				if not _begin_self_sheet():
+					_self_sheet.clear();signatures.erase("sheet");sheet.reset()
+					return
 			var scope:=sheet_request_scope()
 			if scope.is_empty():
-				if not sheet_context.is_empty():retire_sheet_target()
+				retire_sheet_target()
 				return
 			sheet.page=int(message.get("page",0)); command({"kind":"native-panel","panel":"character","open":true,"page":sheet.page}.merged(scope)); refresh_sheet()
 		"sheet-close":
 			var scope:=sheet_request_scope()
 			if not scope.is_empty():command({"kind":"native-panel","panel":"character","open":false}.merged(scope))
-			sheet_context.clear();signatures.erase("sheet")
+			sheet_context.clear();_self_sheet.clear();signatures.erase("sheet")
 		"sheet-select": inspect_sheet_entry(message)
 		"spellbook-open","spellbook-query":
 			book_class=int(message.get("classIndex",book_class)); book_level=int(message.get("level",book_level)); book_meta=int(message.get("metamagic",book_meta)); family_path.clear(); family_domain=false; refresh_book()
@@ -1336,7 +1362,7 @@ func input_request(message: Dictionary) -> void:
 		"quickbar-assign":
 			if not book.loadouts.active() and int(message.viewId)==book.view_id and book.rows.has(int(message.entryId)) and book.rows[int(message.entryId)].canDrag: assign(int(message.index),book.rows[int(message.entryId)].binding)
 		"sheet-assign":
-			if int(message.viewId)==sheet.view_id:
+			if int(message.viewId)==sheet.view_id and (not owner_ui.alloy_party or current_sheet_target()==actor_id):
 				for entry in sheet.state.entries:
 					if int(entry.entryId)==int(message.entryId) and entry.canDrag: assign(int(message.index),entry.binding)
 		"inventory-shortcut":
@@ -2183,7 +2209,7 @@ func quickbar_drag_binding(data: Dictionary) -> Dictionary:
 			if is_instance_valid(book) and int(data.viewId) == book.view_id and not book.loadouts.active() and book.rows.has(entry_id) and book.rows[entry_id].canDrag:
 				return book.rows[entry_id].binding
 		"record-entry":
-			if sheet.can_drag(data):
+			if sheet.can_drag(data) and (not owner_ui.alloy_party or current_sheet_target()==actor_id):
 				for entry in sheet.state.entries:
 					if int(entry.entryId) == entry_id: return entry.binding
 		"native-inventory-item":
@@ -2350,7 +2376,7 @@ func close() -> void:
 	if level_owner!=null:level_owner.close()
 	if is_instance_valid(alloy_menu): cancel()
 	if is_instance_valid(alloy_spells): alloy_spells.close()
-	closed=true; cancel_target(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear()
+	closed=true; cancel_target(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear(); _self_sheet.clear()
 	rules.party_indicators.reset()
 	party_details.reset()
 	if preparation!=null: preparation.reset()

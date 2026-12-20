@@ -231,6 +231,11 @@ struct Client {
  int (*effect_bounds)(int, int64_t, int64_t, int, float*);
  int (*effect_pick)(int, int64_t, int64_t, int, int, int*);
  int (*effect_close)(int, int64_t, int64_t);
+ int (*sheet_open)(int, int, int64_t, int64_t, const char*);
+ int (*sheet_bounds)(int, int, int, float*);
+ int (*sheet_window)(int, int, int, int, int, int, int);
+ int (*sheet_pick)(int, int, int, int, int*);
+ int (*sheet_close)(int, int);
  int (*map_panel)(int, int, int64_t, const char*, int, int, int);
  int (*map_bounds)(int, int, const char*, float*);
  int (*map_viewport)(int, int, int, int, int, int);
@@ -500,6 +505,11 @@ void bind_client() {
  bind("EffectBounds", api.effect_bounds);
  bind("EffectPick", api.effect_pick);
  bind("EffectClose", api.effect_close);
+ bind("SheetOpen", api.sheet_open);
+ bind("SheetBounds", api.sheet_bounds);
+ bind("SheetWindow", api.sheet_window);
+ bind("SheetPick", api.sheet_pick);
+ bind("SheetClose", api.sheet_close);
  bind("MapPanel", api.map_panel);
  bind("MapBounds", api.map_bounds);
  bind("MapViewport", api.map_viewport);
@@ -1074,6 +1084,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarIcon,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
+                SheetOpen, SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
@@ -1280,6 +1291,11 @@ Method methods[] = {
  {Op::EffectBounds, "effect_bounds", "iuli", {"generation", "owner", "view", "index"}},
  {Op::EffectPick, "effect_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::EffectClose, "effect_close", "iul", {"generation", "owner", "view"}},
+ {Op::SheetOpen, "sheet_open", "iiuus", {"generation", "view", "owner", "subject", "caption"}},
+ {Op::SheetBounds, "sheet_bounds", "iii", {"generation", "view", "index"}},
+ {Op::SheetWindow, "sheet_window", "iiiiiii", {"generation", "view", "x", "y", "height", "page", "pressed"}},
+ {Op::SheetPick, "sheet_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::SheetClose, "sheet_close", "ii", {"generation", "view"}},
  {Op::MapPanel, "map_panel", "iilsiii", {"generation", "view", "owner", "frame", "columns", "rows", "pixels"}},
  {Op::MapBounds, "map_bounds", "iis", {"generation", "view", "model"}},
  {Op::MapViewport, "map_viewport", "iiiiii", {"generation", "view", "x", "y", "pan_x", "pan_y"}},
@@ -2295,6 +2311,27 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::EffectClose:
    rc = client.effect_close(integers[0], id, signed64);
    break;
+  case Op::SheetOpen:
+   rc = client.sheet_open(integers[0], integers[1], object_ids[2], object_ids[3], text[0].c_str());
+   break;
+  case Op::SheetBounds: {
+   std::array<float, 4> rect{};
+   rc = client.sheet_bounds(integers[0], integers[1], integers[2], rect.data());
+   if (!rc) result.emplace(rect);
+   break;
+  }
+  case Op::SheetWindow:
+   rc = client.sheet_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::SheetPick: {
+   int slot{};
+   rc = client.sheet_pick(integers[0], integers[1], integers[2], integers[3], &slot);
+   if (!rc) result.emplace(static_cast<int64_t>(slot));
+   break;
+  }
+  case Op::SheetClose:
+   rc = client.sheet_close(integers[0], integers[1]);
+   break;
   case Op::QuickbarOpen:
    rc = client.quickbar_open(integers[0], id, signed64, integers[3], integers[4], integers[5], text[0].c_str());
    break;
@@ -2574,6 +2611,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
+       method.op == Op::SheetBounds || method.op == Op::SheetPick ||
        method.op == Op::MapBounds ||
        method.op == Op::PartyMember || method.op == Op::PartyScrollSpan ||
        method.op == Op::PartyAnchor || method.op == Op::PartyBounds) {

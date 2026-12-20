@@ -1,0 +1,146 @@
+extends RefCounted
+# The gameplay panel owns the server record and window placement. CX owns
+# the installed panel, its attachments, glyphs, clipping and pointer hits.
+const BACKEND := &"NwnAlloy"
+const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
+
+var desktop
+var view := -1
+var _generation := -1
+var _publication := 0
+var _record := -1
+var _subject := -1
+var _pressed := -1
+var _height := -1
+var _pixel: Callable
+var _failure := ""
+var _buttons: Array = []
+var title: HudButton
+
+func _init(owner_ui) -> void:
+	desktop = owner_ui
+
+func attach(skin) -> void:
+	var panel = skin.panel
+	skin.footer = HudButton.new()
+	skin.stage.add_child(skin.footer)
+	title = HudButton.new()
+	skin.stage.add_child(title)
+	title.gui_input.connect(panel._title_input)
+	_buttons = [panel.close_button] + panel.tabs + [skin.footer, title]
+	for index in _buttons.size():
+		var button: HudButton = _buttons[index]
+		button.hit = pick
+		button.slot = index
+		if index < 5:
+			button.button_down.connect(_press.bind(index))
+			button.button_up.connect(_up.bind(index))
+		if index in [1, 2, 3]: desktop.owner_ui.inventory.item_tooltips.register_control(button)
+
+func cancel_input() -> void:
+	_pressed = -1
+	if not is_instance_valid(desktop): return
+	if is_instance_valid(desktop.sheet): desktop.sheet.dragging = false
+	if is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.resizing = false
+	for button: HudButton in _buttons:
+		if is_instance_valid(button):
+			var disabled := button.disabled
+			button.disabled = true
+			button.disabled = disabled
+
+func _press(index: int) -> void:
+	_pressed = index
+
+func _up(index: int) -> void:
+	if _pressed == index: _pressed = -1
+
+func pick(point: Vector2) -> int:
+	if view < 0 or not _pixel.is_valid() or not is_instance_valid(desktop) or desktop.closed \
+			or _generation != desktop.generation or desktop.sheet.view_id != _record \
+			or not desktop.sheet.is_visible_in_tree() or desktop.current_sheet_target() != _subject: return -1
+	var at: Vector2i = _pixel.call(point)
+	if at.x < 0: return -1
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"sheet_pick", _generation, view, at.x, at.y)
+	if result is int: return result
+	_failure = str(result)
+	return -1
+
+func _bounds(index: int) -> Variant:
+	return ClassDB.class_call_static(BACKEND, &"sheet_bounds", _generation, view, index)
+
+func _layout(skin) -> String:
+	var rects: Array[Rect2] = []
+	for index in 8:
+		var rect: Variant = _bounds(index)
+		if not rect is Rect2: return str(rect)
+		rects.append(rect)
+	skin.definition.merge({"size":rects[6].size, "page_origin":rects[7].position,
+			"page_size":rects[7].size, "footer":{"rect":rects[4]}}, true)
+	skin.activate()
+	for index in _buttons.size():
+		_buttons[index].position = rects[index].position
+		_buttons[index].size = rects[index].size
+	return ""
+
+func sync(generation: int, pixel: Callable) -> String:
+	if not _failure.is_empty(): return _failure
+	if not is_instance_valid(desktop) or desktop.closed or generation != desktop.generation:
+		return release(generation)
+	var skin = desktop.sheet_frame
+	var panel = desktop.sheet
+	var subject: Variant = desktop.current_sheet_target()
+	if subject == null or panel.view_id < 0 or panel.state.is_empty(): return release(generation)
+	if not skin.failure.is_empty(): return skin.failure
+	if not skin.jobs.is_empty(): return ""
+	if view < 0 or _record != panel.view_id or _subject != subject:
+		_publication += 1
+		var result: String = ClassDB.class_call_static(BACKEND, &"sheet_open", generation, _publication,
+				desktop.actor_id, subject, skin.record_caption())
+		if not result.is_empty(): return result
+		view = _publication
+		_generation = generation
+		_record = panel.view_id
+		_subject = subject
+		_pixel = Callable()
+		_height = -1
+		if not skin.layout_ready:
+			result = _layout(skin)
+			if not result.is_empty(): return result
+	if not panel.is_visible_in_tree():
+		if _pixel.is_valid(): return release(generation)
+		return ""
+	var at: Vector2 = panel.get_global_transform_with_canvas().origin
+	var height := roundi(panel.size.y)
+	var bottom := roundi(panel.get_viewport().get_visible_rect().size.y) - roundi(at.y) - height
+	var error: String = ClassDB.class_call_static(BACKEND, &"sheet_window", generation, view,
+			roundi(at.x), bottom, height, panel.page, _pressed)
+	if not error.is_empty(): return error
+	if _height != height:
+		var footer: Variant = _bounds(4)
+		if not footer is Rect2: return str(footer)
+		skin.footer.position = footer.position
+		skin.footer.size = footer.size
+		_height = height
+	_pixel = pixel
+	return ""
+
+func release(generation: int) -> String:
+	if view < 0: return ""
+	if _generation != generation: return "Stale character sheet generation"
+	var error: String = ClassDB.class_call_static(BACKEND, &"sheet_close", generation, view)
+	if not error.is_empty(): return error
+	cancel_input()
+	view = -1
+	_record = -1
+	_subject = -1
+	_pixel = Callable()
+	return ""
+
+func close() -> void:
+	if is_instance_valid(desktop) and is_instance_valid(desktop.owner_ui) and is_instance_valid(desktop.owner_ui.inventory):
+		var tips = desktop.owner_ui.inventory.item_tooltips
+		for button in _buttons:
+			if is_instance_valid(tips) and is_instance_valid(button) and button.slot in [1, 2, 3]:
+				tips.unregister_control(button)
+	_buttons.clear()
+	desktop = null

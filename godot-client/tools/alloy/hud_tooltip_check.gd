@@ -70,6 +70,8 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 			break
 	if slot < 0: return "No non-item Wizard shortcut"
 	var trial := OS.get_environment("NWNANALOG_ALLOY_SELF_CHECK") == "1"
+	if OS.get_environment("NWNANALOG_ALLOY_SHEET_CHECK") == "1" and not trial:
+		return "The character sheet check requires the isolated SelfActions trial"
 	var sources := ["portrait", "keyboard", "quickbar"]
 	if trial:
 		if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
@@ -206,7 +208,11 @@ static func _self_sheet(check, world, visit: Dictionary, source: String, request
 				return "Placeable self pin did not open the controlled player's record"
 			proof.actor = desktop.current_sheet_target()
 			proof.view = desktop.sheet.view_id
-			desktop.sheet.close_sheet()
+			if OS.get_environment("NWNANALOG_ALLOY_SHEET_CHECK") == "1":
+				issue = await preload("res://tools/alloy/sheet_check.gd").run(check, world, visit, _button)
+				if not issue.is_empty(): return issue
+			else:
+				desktop.sheet.close_sheet()
 			await RenderingServer.frame_post_draw
 			if not check._same_visit(world, visit) or session.closing or desktop.sheet.wanted \
 					or desktop.current_sheet_target() != null:

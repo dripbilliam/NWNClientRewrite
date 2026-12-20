@@ -8,7 +8,7 @@ import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPrepa
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
 import {cancelActionRequest,dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
-import {effectIconGuiRequest} from '../../../src/network_hud_input.js';
+import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 
@@ -39,6 +39,33 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
  `,['session','send','report','alloyLiveTrial','alloyRenderer'],{filename:'actual-native-action-dispatch.cjs'});
  return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial,alloyRenderer);
 }
+
+test('CX character record sends scoped pages and rejects old clicks after the same actor ID returns',async t=>{
+ const {s,sent}=harness(),replies=[],report={},actor=s.world.registry.get(PC),disclosures=s.world.entityDisclosures;
+ const key='NWNANALOG_ALLOY_SHEET_CHECK',previous=process.env[key];
+ t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;return s.disconnect();});
+ process.env[key]='1';
+ const dispatch=nativeActions(s,replies,report,true);
+ const prior=disclosures.token(actor);
+ const request={kind:'native-panel',panel:'character',open:true,page:0,connection:1,generation:s.areaGeneration,
+  areaId:AREA,actorId:PC,targetId:PC,recordActorLifetime:prior,recordTargetLifetime:prior};
+ await dispatch(request);
+ assert.equal(replies.shift().accepted,true);
+ assert.deepEqual(sent[0],[...characterSheetRequest({targetId:PC,page:0})]);
+ disclosures.observeAccepted([{action:'delete',id:PC}],s.world.registry);
+ const current=disclosures.token(actor);
+ assert.notEqual(current,prior);
+ for(const change of [{page:1},{open:false},{recordActorLifetime:current},{recordTargetLifetime:current}]){
+  await dispatch({...request,...change});
+  assert.equal(replies.shift().accepted,false);
+ }
+ assert.equal(sent.length,1);
+ await dispatch({...request,recordActorLifetime:current,recordTargetLifetime:current,page:2});
+ assert.equal(replies.shift().accepted,true);
+ assert.equal(sent.length,2);
+ assert.deepEqual(sent[1],[...characterSheetRequest({targetId:PC,page:2})]);
+ assert.deepEqual(report.alloySheetSends.map(r=>[r.actorLifetime,r.subjectLifetime,r.page]),[[prior,prior,0],[current,current,2]]);
+});
 
 test('effect clicks require the current actor, disclosure and icon addition and send only the native effect ID',async t=>{
  const {s,sent}=harness(),replies=[],report={},actor=s.world.registry.get(PC),lifetimes=s.world.entityDisclosures;

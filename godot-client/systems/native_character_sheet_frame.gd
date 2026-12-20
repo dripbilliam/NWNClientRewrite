@@ -11,6 +11,9 @@ const PAGE_FOOTER_INSET:=11.0 # In-game CPanelCharSheet resize callback14088aa90
 const DETAIL_ROW_HEIGHT:=20 # CCharPageChar1409b3440 sets CGuiListBox's item height.
 const DETAIL_CAPTION_COLOR:=Color8(170,170,170)
 var panel
+var alloy_header
+var alloy_view: int:
+	get: return alloy_header.view if alloy_header!=null else -1
 var frame
 var detail_fonts
 var detail_font: String
@@ -42,13 +45,14 @@ var icon_catalog
 var ui_assets
 var icon_warm_targets: Array=[]
 var prewarmed_page_keys: Array=[]
-func configure(target,catalog,cache_path: String,text,painter,dialog_fonts=null,large_dialog_font: bool=false) -> void:
+func configure(target,catalog,cache_path: String,text,painter,dialog_fonts=null,large_dialog_font: bool=false,alloy_desktop=null) -> void:
+	if alloy_desktop!=null: alloy_header=preload("res://tools/alloy/cx_character_header.gd").new(alloy_desktop)
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text; icon_catalog=catalog; ui_assets=catalog.ui_asset_owner()
 	detail_fonts=dialog_fonts if dialog_fonts!=null else frame.fonts
 	set_large_dialog_font(large_dialog_font)
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.visibility_changed.connect(func():if not panel.visible: stop_resize())
-	for name in Plan.RESOURCES:
+	for name in Plan.PAGE_RESOURCES if alloy_header!=null else Plan.RESOURCES:
 		var id: int=assets.request(name,2002,"actor-model" if name=="scrollbar_simple" else "mdl-original")
 		if id<0: failure=str(assets.failure); return
 		jobs[id]=name
@@ -73,11 +77,12 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty(): failure=name+": "+str(result.error); return
 	models[name]=result.value
 	if not jobs.is_empty() or not failure.is_empty(): return
-	definition=Plan.parse(models)
+	definition=Plan.parse(models,alloy_header!=null)
 	if not str(definition.error).is_empty(): failure=str(definition.error); return
-	activate()
+	if alloy_header==null: activate()
 func sheet_buttons() -> Array:
-	var result: Array=[panel.close_button,panel.level_button,footer]+panel.tabs+panel.entry_nodes.values()
+	var result: Array=[panel.level_button]+panel.entry_nodes.values()
+	if alloy_header==null: result.append_array([panel.close_button,footer]+panel.tabs)
 	for bar in bars:
 		if is_instance_valid(bar): result.append_array([bar.up,bar.down])
 	return result
@@ -167,25 +172,34 @@ func activate() -> void:
 	for name in ["pnl_chrsht_char","pnl_chrsht_skils"]:
 		prewarmed_page_keys.append(frame.art.request_model(name,"",{},0,"gui_boxes_ingame",[],Rect2(0,0,definition.size.x,background_height)))
 	prewarmed_page_keys.append(frame.art.request_model("pnl_chrsht_char","",{},0,"gui_shield",[],Rect2(3,211,32,32)))
-	layout_ready=true; panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=definition.size; panel.size=definition.size
+	layout_ready=true
+	if alloy_header==null: panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
+	panel.custom_minimum_size=definition.size; panel.size=definition.size
 	window_height=definition.size.y
-	stage=control(panel,Rect2(Vector2.ZERO,definition.size)); stage.clip_contents=true
-	backdrop = frame.add_menu_backdrop(stage, Rect2(Vector2.ZERO, definition.size))
-	frame.brighten_dividers(image("pnl_chrsht",stage,definition.models.pnl_chrsht.bounds), true)
-	frame.label(panel.heading,{"rect":definition.title,"caption":Plan.LEFT_CAPTION},stage); panel.heading.mouse_filter=Control.MOUSE_FILTER_STOP
-	frame.button(panel.close_button,definition.close,stage,models,false)
-	var group:=ButtonGroup.new()
+	if alloy_header!=null:
+		stage=panel.alloy_inputs
+		alloy_header.attach(self)
+	else:
+		stage=control(panel,Rect2(Vector2.ZERO,definition.size))
+		backdrop = frame.add_menu_backdrop(stage, Rect2(Vector2.ZERO, definition.size))
+		frame.brighten_dividers(image("pnl_chrsht",stage,definition.models.pnl_chrsht.bounds), true)
+		frame.label(panel.heading,{"rect":definition.title,"caption":Plan.LEFT_CAPTION},stage); panel.heading.mouse_filter=Control.MOUSE_FILTER_STOP
+		frame.button(panel.close_button,definition.close,stage,models,false)
+		var group:=ButtonGroup.new()
+		for index in 3:
+			var button: Button=panel.tabs[index]; frame.button(button,definition.tabs[index],stage,models,false,true); button.toggle_mode=true
+			button.button_group=group
+		footer=frame.create_button(definition.footer,stage,models)
+	stage.clip_contents=true
 	for index in 3:
-		var button: Button=panel.tabs[index]; frame.button(button,definition.tabs[index],stage,models,false,true); button.toggle_mode=true
-		button.button_group=group
-		button.tooltip_text=text_owner.raw({"strRef":[0x2940,0x147,0x146][index]})
-	footer=frame.create_button(definition.footer,stage,models); footer.gui_input.connect(footer_input)
+		panel.tabs[index].tooltip_text=text_owner.raw({"strRef":[0x2940,0x147,0x146][index]})
+	footer.gui_input.connect(footer_input)
 	var level_entry:=Plan.entry(definition.models,"ctl_chrsht_lvlup",definition.page_origin+definition.models.pnl_chrsht_char.hooks.levelupbutton)
 	frame.button(panel.level_button,level_entry,stage,models,false); frame.button_caption(panel.level_button,text_owner.raw({"strRef":0x209a}))
 	page_root=control(stage,Rect2(definition.page_origin,definition.page_size)); page_root.clip_contents=true
 	# Header/tab artwork remains above the page, which starts below their hooks.
-	stage.move_child(page_root, 1)
-	panel.notice.hide()
+	stage.move_child(page_root, 0 if alloy_header!=null else 1)
+	if alloy_header==null: panel.notice.hide()
 	panel.custom_minimum_size.y=definition.page_origin.y+definition.footer.rect.size.y
 	if not panel.settings_path.is_empty():
 		var config:=ConfigFile.new()
@@ -218,12 +232,16 @@ func scroll(key: String,resource: String,parent: Control,offset: Vector2,font: S
 	var bar:=Bar.new(); parent.add_child(bar); bar.configure(frame,models,entry,target,DETAIL_ROW_HEIGHT); bars.append(bar)
 	if height>=0: resizable_scrolls[key]={"scroll":target,"bar":bar,"entry":entry,"bottom":"text1"}
 	return target
-func render() -> void:
-	if closed or not layout_ready: return
+func record_caption() -> String:
 	var record_title: String=text_owner.raw({"strRef":0xf182})
 	if record_title.is_empty(): record_title="Character Record"
-	panel.set_caption(record_title+", "+str(panel.state.model.get("name","—"))); panel.notice.hide()
-	for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
+	return record_title+", "+str(panel.state.model.get("name","—"))
+func render() -> void:
+	if closed or not layout_ready: return
+	panel.set_caption(record_caption())
+	if alloy_header==null:
+		panel.notice.hide()
+		for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
 	var background: String="pnl_chrsht_char" if panel.page==0 else "pnl_chrsht_skils"
 	var page_bounds := Rect2(0,0,definition.size.x,background_height)
 	frame.brighten_dividers(image(background,page_root,page_bounds,"gui_boxes_ingame",page_bounds), true)
@@ -341,8 +359,9 @@ func set_height(value: float) -> void:
 	var unit_scale:=maxf(0.001,panel.get_global_transform_with_canvas().get_scale().y)
 	var maximum:=maxf(minimum,(panel.get_viewport_rect().size.y-panel.global_position.y)/unit_scale)
 	window_height=clampf(roundf(value),minimum,maximum); panel.size=Vector2(definition.size.x,window_height); stage.size=panel.size; page_root.size=Vector2(definition.size.x,maxf(0,window_height-definition.page_origin.y))
-	backdrop.size = panel.size
-	var data: Dictionary=frame.button_geometry[footer.get_instance_id()]; data.offset=definition.footer.offset+Vector2(0,window_height-definition.size.y); data.rect=definition.footer.rect; data.rect.position.y+=window_height-definition.size.y; frame.update_button(footer.get_instance_id())
+	if alloy_header==null:
+		backdrop.size = panel.size
+		var data: Dictionary=frame.button_geometry[footer.get_instance_id()]; data.offset=definition.footer.offset+Vector2(0,window_height-definition.size.y); data.rect=definition.footer.rect; data.rect.position.y+=window_height-definition.size.y; frame.update_button(footer.get_instance_id())
 	for key in resizable_scrolls:
 		var view: Dictionary=resizable_scrolls[key]; var entry: Dictionary=view.entry; var bottom: float=window_height-definition.page_origin.y-entry.offset.y-PAGE_FOOTER_INSET
 		entry.model.hooks[view.bottom].y=bottom; entry.model.hooks.scrollmax.y=bottom-14
@@ -363,6 +382,7 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	stop_resize(); closed=true; clear_page()
+	if alloy_header!=null: alloy_header.close()
 	for target in icon_warm_targets:
 		if is_instance_valid(frame) and is_instance_valid(frame.art): frame.art.unbind(target)
 		if is_instance_valid(target): target.queue_free()

@@ -25,37 +25,63 @@ var level_button: Button
 var native_skin
 var selection_timings:={"count":0,"last_ms":0.0,"max_ms":0.0,"text_ms":0.0,"selection_ms":0.0,"entry":-1,"characters":0}
 
-func setup(storage: String = "user://native-menu-layout.cfg") -> void:
-	configure("Character Record", "character-sheet", Vector2(110, 80), storage)
-	custom_minimum_size = Vector2(740, 650)
-	var navigation := HBoxContainer.new(); content.add_child(navigation)
+const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
+var alloy_inputs: Control
+
+func setup(storage: String = "user://native-menu-layout.cfg", alloy := false) -> void:
+	var navigation: Control
+	if alloy:
+		configure_placement("Character Record", "character-sheet", Vector2(110, 80), storage)
+		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		alloy_inputs = Control.new()
+		alloy_inputs.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(alloy_inputs)
+		navigation = alloy_inputs
+		close_button = HudButton.new()
+		close_button.pressed.connect(request_window_close)
+		navigation.add_child(close_button)
+	else:
+		configure("Character Record", "character-sheet", Vector2(110, 80), storage)
+		custom_minimum_size = Vector2(740, 650)
+		navigation = HBoxContainer.new()
+		content.add_child(navigation)
 	for index in 3:
-		var button := Button.new(); button.text = ["Character", "Skills", "Feats"][index]; button.focus_mode = Control.FOCUS_NONE
+		var button: Button = HudButton.new() if alloy else Button.new()
+		if not alloy: button.text = ["Character", "Skills", "Feats"][index]
+		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func():
 			if view_id >= 0: request.emit({"kind": "sheet-page", "viewId": view_id, "page": index}))
 		navigation.add_child(button); tabs.append(button)
 	level_button = Button.new(); level_button.text = "Level Up"; level_button.focus_mode = Control.FOCUS_NONE; level_button.pressed.connect(func(): level_requested.emit()); navigation.add_child(level_button); level_button.hide()
-	body = VBoxContainer.new(); content.add_child(body)
-	notice = Label.new(); notice.add_theme_font_size_override("font_size", 12); content.add_child(notice)
+	if not alloy:
+		body = VBoxContainer.new(); content.add_child(body)
+		notice = Label.new(); notice.add_theme_font_size_override("font_size", 12); content.add_child(notice)
 	close_requested.connect(close_sheet)
 	reset()
 
 func reset() -> void:
+	if alloy_inputs != null and is_instance_valid(native_skin): native_skin.alloy_header.cancel_input()
 	wanted = false; view_id = -1; page = 0
 	if is_instance_valid(level_button): level_button.hide()
 	state.clear(); selected.clear(); scrolls.clear(); clear_body(); hide()
 
 func clear_body() -> void:
 	if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.clear_page()
-	for child in body.get_children(): body.remove_child(child); child.queue_free()
+	if is_instance_valid(body):
+		for child in body.get_children(): body.remove_child(child); child.queue_free()
 	image_nodes.clear(); entry_nodes.clear(); entry_data.clear(); active_scrolls.clear(); description = null; displayed_description.clear()
 
 func open() -> void:
-	wanted = true; notice.text = "Waiting for server character details…"; present_if_ready()
+	wanted = true
+	if is_instance_valid(notice): notice.text = "Waiting for server character details…"
+	present_if_ready()
 	request.emit({"kind": "sheet-open", "page": page})
 
 func present_if_ready() -> void:
 	if not wanted: hide(); return
+	if alloy_inputs != null and (not is_instance_valid(native_skin) or not native_skin.failure.is_empty()):
+		hide()
+		return
 	if is_instance_valid(native_skin):
 		if not native_skin.failure.is_empty():
 			window_column.show()
@@ -65,6 +91,7 @@ func present_if_ready() -> void:
 	show(); move_to_front()
 
 func close_sheet() -> void:
+	if alloy_inputs != null and is_instance_valid(native_skin): native_skin.alloy_header.cancel_input()
 	save_scrolls(); wanted = false; hide(); request.emit({"kind": "sheet-close"})
 
 func save_scrolls() -> void:
@@ -74,17 +101,21 @@ func receive(message: Dictionary) -> void:
 	match message.kind:
 		"sheet-closed":
 			wanted = false; view_id = -1; state.clear(); clear_body(); hide()
-		"sheet-notice": notice.text = str(message.text)
+		"sheet-notice":
+			if is_instance_valid(notice): notice.text = str(message.text)
 		"sheet-view":
 			if not wanted: return
 			save_scrolls()
 			if not state.is_empty() and state.model.identity != message.model.identity:
 				# The header controls survive a subject change. Retire a held
 				# press before release can act on the replacement record.
-				for button: Button in tabs + [close_button]:
-					var was_disabled := button.disabled
-					button.disabled = true
-					button.disabled = was_disabled
+				if alloy_inputs != null:
+					native_skin.alloy_header.cancel_input()
+				else:
+					for button: Button in tabs + [close_button]:
+						var was_disabled := button.disabled
+						button.disabled = true
+						button.disabled = was_disabled
 				selected.clear(); scrolls.clear()
 			state = message.duplicate(true); view_id = int(message.viewId); page = int(message.page)
 			render()
@@ -115,6 +146,9 @@ func picture(key: String, size_hint: Vector2) -> TextureRect:
 
 func render() -> void:
 	clear_body()
+	if alloy_inputs != null and (not is_instance_valid(native_skin) or not native_skin.layout_ready):
+		hide()
+		return
 	for row in state.get("entries",[]): entry_data[int(row.entryId)]=row
 	var model: Dictionary = state.model
 	if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.render()
@@ -125,7 +159,7 @@ func render() -> void:
 		else: entries()
 		level_button.visible = page == 0 and wanted and bool(state.get("canLevelUp", false))
 	for key in active_scrolls: active_scrolls[key].set_deferred("scroll_vertical", int(scrolls.get(str(page) + ":" + key, 0)))
-	notice.text = "Select a skill or feat to read its description. Drag available entries to the quickbar." if page > 0 else ("Level-up available on the server." if state.get("canLevelUp", false) else "")
+	if is_instance_valid(notice): notice.text = "Select a skill or feat to read its description. Drag available entries to the quickbar." if page > 0 else ("Level-up available on the server." if state.get("canLevelUp", false) else "")
 	_clamp()
 	rendered.emit()
 	present_if_ready()

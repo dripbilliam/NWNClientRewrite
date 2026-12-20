@@ -91,6 +91,7 @@ func configure(viewport: Window) -> String:
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"action_queue_art", &"action_queue_open", &"action_queue_button", &"action_queue_bounds", &"action_queue_pick", &"action_queue_close",
 			&"effect_open", &"effect_button", &"effect_bounds", &"effect_pick", &"effect_close",
+			&"sheet_open", &"sheet_bounds", &"sheet_window", &"sheet_pick", &"sheet_close",
 			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
@@ -589,6 +590,10 @@ func _sync_blind_lights(world) -> bool:
 
 func _release_hud_strips(ui) -> String:
 	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
+	var skin = ui.desktop.sheet_frame
+	if is_instance_valid(skin) and skin.alloy_header != null:
+		var reason: String = skin.alloy_header.release(_generation)
+		if not reason.is_empty(): return reason
 	for strip in [ui.desktop.buffs, ui.desktop.action_queue]:
 		if is_instance_valid(strip):
 			var error: String = strip.release(_generation)
@@ -718,6 +723,7 @@ func _sync_party_panel(ui, world) -> bool:
 			bar.dialog_font)): return false
 	ui.desktop.map_frame.alloy_pick = _pick_map
 	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
+	if not _accept(ui.desktop.sheet_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
 func _sync_members(party, art) -> bool:

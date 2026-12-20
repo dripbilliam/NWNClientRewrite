@@ -121,7 +121,7 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && _effectScene.IsNull && !_queuePublished ? (int?)DbGui.LastIssued : null,
+        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_sheetPlaced && !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && _effectScene.IsNull && !_queuePublished ? (int?)DbGui.LastIssued : null,
         tooltip = PartyTipStats(), vk = GuiPassVk.Stats(), members = MemberStats(), leader = _leaderEntry,
         memberScene = _memberScene.Value, scroll = PartyScrollStats,
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
@@ -274,14 +274,20 @@ internal sealed partial class LiveArea
         if (!_effectScene.IsNull)
         {
             ++_effectPresents;
-            _effectIssued = !_queuePublished && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _effectIssued = !_queuePublished && !_sheetPlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;
         }
         if (_queuePublished)
         {
             ++_queuePresents;
             // LastIssued belongs only to the last stock GUI view in this presentation.
-            _queueIssued = !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _queueIssued = !_sheetPlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+                ? DbGui.LastIssued : null;
+        }
+        if (_sheetPlaced)
+        {
+            ++_sheetPresents;
+            _sheetIssued = !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;
         }
         if (!_mapScene.IsNull) ++_mapPresents;
@@ -383,6 +389,7 @@ internal sealed partial class LiveArea
         ReleasePartyTip();
         ReleaseCompass();
         ReleaseMapPanel();
+        ReleaseSheet();
         ReleaseActionQueue();
         ReleaseActionArt();
         ReleaseEffects();
@@ -433,6 +440,7 @@ internal sealed partial class LiveArea
         RequestQuickbarView();
         RequestEffectView();
         RequestActionQueueView();
+        RequestSheetView();
         RequestCompassView();
         RequestMapView();
         RequestNoteView();

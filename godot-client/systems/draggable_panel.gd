@@ -32,7 +32,7 @@ func set_caption(caption: String) -> void:
 	if heading != null:
 		heading.text = caption
 
-func configure(caption: String, key: String, initial: Vector2, storage: String = "user://native-menu-layout.cfg") -> void:
+func configure_placement(caption: String, key: String, initial: Vector2, storage: String) -> void:
 	title = caption
 	layout_key = key
 	settings_path = storage
@@ -40,6 +40,13 @@ func configure(caption: String, key: String, initial: Vector2, storage: String =
 	position = initial
 	custom_minimum_size = Vector2(300, 140)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	if not settings_path.is_empty():
+		var config := ConfigFile.new()
+		if config.load(settings_path) == OK:
+			position = config.get_value("positions", layout_key, initial)
+
+func configure(caption: String, key: String, initial: Vector2, storage: String = "user://native-menu-layout.cfg") -> void:
+	configure_placement(caption, key, initial, storage)
 	var column := VBoxContainer.new()
 	window_column=column
 	add_child(column)
@@ -62,10 +69,6 @@ func configure(caption: String, key: String, initial: Vector2, storage: String =
 	content = VBoxContainer.new()
 	column.add_child(content)
 	apply_native_theme(MenuStyle.for_tree(get_tree() if is_inside_tree() else null))
-	if not settings_path.is_empty():
-		var config := ConfigFile.new()
-		if config.load(settings_path) == OK:
-			position = config.get_value("positions", layout_key, initial)
 
 func _ready() -> void:
 	add_to_group("native_client_windows")

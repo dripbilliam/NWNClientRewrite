@@ -108,6 +108,10 @@ const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
 const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
 const hudFixture=associateTrial||effectFixture;
+const sheetTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1';
+if(sheetTrial&&(hudFixture||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
+   process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||!process.argv.includes('--server=127.0.0.1:5135')))
+ throw Error('The character sheet check requires the isolated functional HUD self-action trial on 5135');
 if(effectFixture&&(associateTrial||process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
  throw Error('Use the dedicated effect fixture separately from other HUD visits');
 if(hudFixture&&(chatTrial||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
@@ -671,6 +675,24 @@ async function finish(reason){
     last?.effectBar===null);
    const expiryComplete=process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK!=='1'||(
     process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'&&require('./alloy/effect_receipts.cjs').denseExpiry(rejoined,report.alloyEffectUpdates));
+   if(sheetTrial){
+    const sheet=first?.characterSheet,owner=first?.controlled?.id;
+    const exact=(values,expected)=>Array.isArray(values)&&values.length===expected.length&&expected.every((v,i)=>values[i]===v);
+    const sent=(report.alloySheetSends??[]).filter(row=>row.connection===first?.connection&&
+     row.generation===first.generation&&row.areaId===first.area_id);
+    report.sheetWireVerified=exact(sent.map(row=>row.page),[0,1,2,0,-1])&&sent.every((row,i)=>
+     row.sent===true&&row.open===(i<4)&&row.actorId===owner&&row.owner===owner&&row.subject===owner&&
+     Number.isSafeInteger(row.actorLifetime)&&row.actorLifetime>0&&row.actorLifetime===row.subjectLifetime&&row.actorLifetime===sent[0].actorLifetime);
+    const verified=Number.isSafeInteger(owner)&&sheet?.owner===owner&&sheet.subject===owner&&
+     [sheet.scene,sheet.camera].every(id=>Number.isSafeInteger(id)&&id!==0)&&typeof sheet.caption==='string'&&sheet.caption.length>0&&
+     exact(sheet.models,['pnl_chrsht','ctl_btn_x','ctl_chr_btn_tab1','ctl_chr_btn_tab2','ctl_chr_btn_tab3','ctl_chrsht_resiz'])&&
+     exact(sheet.pages,[0,1,2,0])&&exact(sheet.picks,[4,2,3,1,0])&&sheet.titleHit===true&&sheet.superseded===3&&
+     Array.isArray(sheet.views)&&sheet.views.length===4&&sheet.views.every((v,i)=>Number.isSafeInteger(v)&&v>=0&&(!i||v>sheet.views[i-1]))&&
+     Array.isArray(sheet.presents)&&sheet.presents.length===4&&sheet.presents.every(n=>Number.isSafeInteger(n)&&n>0)&&
+     Number.isFinite(sheet.height)&&sheet.height>20&&sheet.resizedHeight===sheet.height-20&&sheet.restoredHeight===sheet.height&&
+     sheet.closed===true&&sheet.stale===true&&sheet.detached===true&&last?.characterSheet===null;
+    if(!verified||!report.sheetWireVerified)report.failure??='Incomplete character sheet root, page requests or release';
+   }
    const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
@@ -1933,6 +1955,10 @@ async function finish(reason){
     if(message.kind==='native-panel'&&message.panel==='effect'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'&&result?.sent===true)
      (report.alloyEffectSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:input.actorId,effectId:input.effectId,effectSerial:input.effectSerial,clientKnownLifetime:input.clientKnownLifetime,sent:true});
+    if(message.kind==='native-panel'&&message.panel==='character'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1'&&result?.sent===true)
+     (report.alloySheetSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
+      actorId:message.actorId,owner:input.actorId,subject:input.targetId,actorLifetime:input.recordActorLifetime,
+      subjectLifetime:input.recordTargetLifetime,open:input.open,page:input.open?input.page:-1,sent:true});
     if(levelSourceObservation)levelSourceHarness.result(levelSourceObservation,session,lobby.connection,result,levelReply);
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
     send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});
