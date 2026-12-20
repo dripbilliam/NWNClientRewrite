@@ -194,6 +194,7 @@ func _exercise() -> void:
 	for index in _actor.equipment_models[16]:
 		_check(plan[index].anchor == "rhand" and not plan[index].get("nativeCompoundFallback", true),
 			"lost an original sword piece " + str(index))
+	var bound: bool = _actor.rigs.alloy_actor_bound(WIZARD_ID)
 	var initial := _actor.to_local(hand.global_position)
 	var origin := _actor.global_position
 	_check(_actor.rigs.playback_state(WIZARD_ID, 0).clip == "pause1", "initial idle clip")
@@ -221,6 +222,15 @@ func _exercise() -> void:
 			if _world.instances.has(id): _world.instances[id].rigs._update(1.0/60)
 		_after_tick(frame)
 		if _failed: return
+		if bound:
+			# CreatureCheck reads CX's moving hand and all three weapon attachments.
+			# The retired gameplay rig must stay idle even as the wearer moves.
+			var body: Dictionary = _actor.rigs.entities[WIZARD_ID].models[0]
+			if not _check(_actor.rigs.alloy_actor_bound(WIZARD_ID)
+					and initial.is_equal_approx(_actor.to_local(hand.global_position))
+					and body.stock_body_owner._gob.runsE0.is_empty()
+					and (not is_instance_valid(body.player) or not body.player.is_playing()),
+					"lost native ownership or advanced the gameplay rig at " + str(frame)): return
 	_check(_actor.global_position.distance_to(origin) > 0.5, "walk path did not advance")
 	for index in _actor.equipment_models[16]:
 		var root_part: Node3D = _actor.rigs.node_for(WIZARD_ID, index, "root")
@@ -231,8 +241,9 @@ func _exercise() -> void:
 	# The inherited a_ba walk has two authored events at 0.3 and two at 0.8.
 	_check(state.clip == "walk" and state.time > 0.3 and state.time < 0.8
 		and _cues.count([WIZARD_ID,"snd_footstep",state.serial]) == 2, "walk playback %s %s" % [state,_cues])
-	_check(initial.distance_to(_actor.to_local(hand.global_position)) > 0.001,
-		"hand did not move relative to the wearer")
+	if not bound:
+		_check(initial.distance_to(_actor.to_local(hand.global_position)) > 0.001,
+			"hand did not move relative to the wearer")
 
 func _run() -> void:
 	_world.area_id = AREA_ID

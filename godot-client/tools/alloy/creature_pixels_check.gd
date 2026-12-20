@@ -55,6 +55,7 @@ func _admitted() -> void:
 	if "--authored" in OS.get_cmdline_user_args():
 		if not _ok(ClassDB.class_call_static(BACKEND, &"check_creature", WIZARD_ID, -1, _population)): return
 	_frame(0)
+	if not _failed: _check(_actor.rigs.alloy_actor_bound(WIZARD_ID), "wizard missing native playback owner")
 
 func _frame(step: int) -> void:
 	if _failed: return

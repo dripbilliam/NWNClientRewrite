@@ -38,12 +38,16 @@ func _creature(id: int) -> Dictionary:
 	row.replicated.visualTransform = {"legacy":{"channels":[{"value":WEARER_SCALE}]}}
 	return row
 
+func _left_hand() -> Vector3:
+	return _actor.to_local(_actor.physical_part("lhand").global_position)
+
 func _swap(stage: String) -> bool:
 	var previous := _actor.get_instance_id()
 	var before: Dictionary = _actor.rigs.playback_state(WIZARD_ID, 0)
 	var origin: Vector3 = _motion.render
 	var heading: Vector3 = _motion.orientation
-	var last_hand := _actor.to_local(_actor.physical_part("lhand").global_position)
+	var last_hand := _left_hand()
+	if _failed: return false
 	var old_key: String = _world.desired[WIZARD_ID].key
 	var row: Dictionary = _world.desired[WIZARD_ID].object.duplicate(true)
 	row.appearance.equipment = _gear(stage)
@@ -68,8 +72,14 @@ func _swap(stage: String) -> bool:
 	var movement: Dictionary = _world.motion.objects[WIZARD_ID]
 	print("Equipment ", stage, " swap ", origin, " -> ", movement.render, " distance ",
 		origin.distance_to(movement.render), " walk ", before, " -> ", after, " time change ", after.time - before.time)
-	if not _check(before.clip == "walk" and after.clip == before.clip and is_equal_approx(after.time, before.time)
-			and last_hand.distance_to(_actor.to_local(_actor.physical_part("lhand").global_position)) < 0.0001,
+	if not _check(before.clip == "walk" and after.clip == before.clip and is_equal_approx(after.time, before.time),
+			stage + " lost active walk before publication"): return false
+	# Sample the same playback system on both sides of the zero-time replacement.
+	_equipment_tick(0.0)
+	if _failed: return false
+	var published: Dictionary = _actor.rigs.playback_state(WIZARD_ID, 0)
+	if not _check(published.clip == before.clip and is_equal_approx(published.time, before.time)
+			and last_hand.distance_to(_left_hand()) < 0.0001,
 			stage + " lost active walk or pose at equipment handover"): return false
 	return _check(is_same(_motion, movement) and origin.is_equal_approx(movement.render)
 		and heading.is_equal_approx(movement.orientation) and movement.active and movement.animation == 2
@@ -136,10 +146,10 @@ func _models(stage: String) -> void:
 				and not mesh.has_meta("collision_body"), stage + " unexpected Godot equipment draw or pick body"): break
 
 func _walk_stage(stage: String) -> void:
-	_equipment_tick(0.0)
+	if stage == "shield": _equipment_tick(0.0)
 	if _failed: return
-	var hand := _actor.physical_part("lhand")
-	var initial := _actor.to_local(hand.global_position)
+	var initial := _left_hand()
+	if _failed: return
 	var excursion := 0.0
 	var origin := _actor.global_position
 	_cues.clear()
@@ -156,7 +166,7 @@ func _walk_stage(stage: String) -> void:
 		_equipment_tick(tick)
 		if _failed: return
 		# One complete walk loop can return the hand to its starting point.
-		excursion = maxf(excursion, initial.distance_to(_actor.to_local(hand.global_position)))
+		excursion = maxf(excursion, initial.distance_to(_left_hand()))
 		state = _actor.rigs.playback_state(WIZARD_ID, 0)
 		# Shorten the last tick using the measured gait speed, never the clip
 		# clock itself. A retained walk can cross the loop before this sample.
@@ -166,7 +176,7 @@ func _walk_stage(stage: String) -> void:
 		if is_equal_approx(state.time, POSE): break
 		if speed > 0.0 and state.time < POSE:
 			tick = minf(tick, 0.95 * (POSE - state.time) / speed)
-	var local := _actor.to_local(hand.global_position)
+	var local := _left_hand()
 	print("Equipment ", stage, " walk ", state, " cues ", _cues, " render ", _motion.render, " hand ", local, " excursion ", excursion)
 	_check(state.clip == "walk" and is_equal_approx(state.time, POSE)
 		and _cues.count([WIZARD_ID,"snd_footstep",state.serial]) == (2 if stage == "shield" else 4),

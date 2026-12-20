@@ -36,6 +36,14 @@ func _equipment_tick(delta: float) -> void:
 	var state: Dictionary = _actor.rigs.playback_state(WIZARD_ID, 0)
 	_ok(ClassDB.class_call_static(BACKEND, &"check_outfit", WIZARD_ID, "tick", state.clip, state.time, delta))
 
+func _left_hand() -> Vector3:
+	if not _check(_presenter.owns_actor(WIZARD_ID, _actor) and _actor.rigs.alloy_actor_bound(WIZARD_ID),
+			"unbound equipment wearer"): return Vector3.INF
+	var pose: Array = _actor.rigs.alloy_actor_part_pose(WIZARD_ID, 0, "lhand")
+	if not _check(pose.size() == 7, "missing native left hand " + _actor.rigs.alloy_error): return Vector3.INF
+	# Heading and scale are fixed throughout this straight walk.
+	return Vector3(pose[0], pose[1], pose[2]) - _motion.render
+
 func _equipment_stage(stage: String) -> void:
 	if _failed: return
 	if not _check(_presenter.owns_actor(WIZARD_ID, _actor), "lost publication " + stage): return

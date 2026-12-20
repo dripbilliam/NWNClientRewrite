@@ -256,6 +256,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'creature_owner_check' 'Alloy creature model ownership verified'
             Invoke-AlloyClientCheck 'equipment_failure_check' 'Held equipment failure scope verified'
             Invoke-AlloyClientCheck 'equipment_failure_check' 'Held equipment failure scope verified' @('--', '--model-template=recipe') '-recipe'
+            Invoke-AlloyClientCheck 'creature_gameplay_check' 'Installed creature gameplay verified' @('--', '--crowd', '--skins', '--authored') '-unbound'
             Invoke-AlloyClientCheck 'creature_pixels_check' 'Alloy installed creature pixels verified' @('--', '--crowd', '--skins', '--authored') '-authored'
             Invoke-AlloyClientCheck 'creature_pixels_check' 'Alloy installed creature pixels verified' @('--', '--crowd', '--skins')
             Invoke-AlloyClientCheck 'equipment_clock_check' 'Equipment clock guards verified'
@@ -264,6 +265,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'actor_part_pose_check' 'Alloy projectile actor part poses verified'
             Invoke-AlloyClientCheck 'playback_gameplay_check' 'Alloy bound actor gameplay playback verified' @('--', '--bound') '-bound'
             Invoke-AlloyClientCheck 'playback_gameplay_check' 'Alloy bound actor gameplay playback verified' @('--', '--bound', '--churn') '-bound-churn'
+            Invoke-AlloyClientCheck 'equipment_gameplay_check' 'Installed equipment gameplay verified' @() '-unbound'
             Invoke-AlloyClientCheck 'equipment_pixels_check' 'Alloy equipment pixels verified'
             Invoke-AlloyClientCheck 'pose_clock_check' 'Alloy pose clock verified'
             Invoke-AlloyClientCheck 'pose_gameplay_check' 'Installed Godot actor pose verified' @('--', '--godot') '-godot'
