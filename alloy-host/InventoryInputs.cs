@@ -134,6 +134,7 @@ internal sealed class InventoryConnection
         finally
         {
             Menu = null;
+            menu.UnbindSelf();
             // An external store item can have an icon but no repository membership.
             if (menu.InventoryItem && !Input.Items.ContainsKey(menu.Target)) Icons.Remove(menu.Target);
         }

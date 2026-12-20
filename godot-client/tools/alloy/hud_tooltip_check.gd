@@ -50,7 +50,8 @@ static func _button(window: Window, at: Vector2, down: bool, button: MouseButton
 
 
 # Run on isolated DensePerf before the first inventory window is shown. Exercise
-# all non-inventory roots with real owners. Only Examine may reach the server.
+# all non-inventory roots with real owners. The opt-in self trial also opens
+# and closes the controlled player's character record before Examine.
 static func action_menus(check, world, visit: Dictionary, target: int) -> String:
 	var session = check.session
 	var ui = session.gameplay_ui
@@ -68,7 +69,15 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 			slot = index
 			break
 	if slot < 0: return "No non-item Wizard shortcut"
-	for source in ["portrait", "keyboard", "quickbar", "placeable"]:
+	var trial := OS.get_environment("NWNANALOG_ALLOY_SELF_CHECK") == "1"
+	var sources := ["portrait", "keyboard", "quickbar"]
+	if trial:
+		if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
+				or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1" or actor == target:
+			return "Self pin check requires isolated DensePerf and a separate placeable"
+		sources.append_array(["pinSheet", "useSheet", "unpinPlaceable", "unpinCreature", "restoredCreature"])
+	sources.append("placeable")
+	for source in sources:
 		if not check._same_visit(world, visit) or not _legacy_inventory_idle(ui) \
 				or desktop.radial != null or desktop.radial_active() or ui.inventory.item_context.active() \
 				or ui.inventory.alloy_inventory.opened or not is_instance_valid(desktop.alloy_menu):
@@ -76,7 +85,7 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 		var expected := actor
 		var kind := "Creature"
 		match source:
-			"portrait":
+			"portrait", "pinSheet", "unpinCreature", "restoredCreature":
 				var row: Dictionary = party.rows[0]
 				var button: Button = party.cards[row.entryId].get_node("Box/Portrait")
 				var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
@@ -103,7 +112,7 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 				Tips._move(window, point)
 				_button(window, point, true, MOUSE_BUTTON_RIGHT)
 				_button(window, point, false, MOUSE_BUTTON_RIGHT)
-			"placeable":
+			"placeable", "useSheet", "unpinPlaceable":
 				kind = "Placeable"
 				expected = target
 				var point: Vector2 = session.camera.unproject_position(session.registry.bounds[target].get_center())
@@ -125,6 +134,16 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 			if menu.kind != kind or menu.target != expected or menu.item != 0 or menu.headerIcon \
 					or menu.depth != 1 or menu.rows <= 0 or menu.actionIcons <= 0:
 				return "Incorrect native " + source + " menu: " + str(menu)
+			if source in ["pinSheet", "useSheet", "unpinPlaceable", "unpinCreature"]:
+				var issue := await _self_sheet(check, world, visit, source, request, menu)
+				if not issue.is_empty(): return issue
+				if source == "useSheet": break
+			if trial and source in ["restoredCreature", "placeable"]:
+				if menu.points.any(func(p): return p.get("self") == "self:sheet") \
+						or menu.context != null or not menu.testProfile:
+					return "CX retained a self pin after Unpin on " + kind
+				if source == "restoredCreature" and menu.labels != evidence.portrait.labels:
+					return "CX did not restore the original portrait actions"
 			if source == "placeable":
 				return _menu_click(window, ui, menu, 0, 549, false)
 			preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
@@ -135,6 +154,85 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 				return "Escape retained the " + source + " menu"
 			break
 	return "No action menu selection"
+
+static func _pin_click(window: Window, desktop, hit: Dictionary, button: MouseButton) -> String:
+	var point := window.get_final_transform().affine_inverse() * Vector2(hit.x, hit.y)
+	if hit.disabled or not desktop.alloy_menu.blocks_pointer(point): return "Unavailable CX self pin row"
+	Tips._move(window, point)
+	_button(window, point, true, button)
+	_button(window, point, false, button)
+	return ""
+
+# CX keeps a distinct editing popup above the root. Read the currently drawn
+# level afresh after each click, including the relayout following a change.
+static func _self_sheet(check, world, visit: Dictionary, source: String, request: int, root: Dictionary) -> String:
+	var session = check.session
+	var ui = session.gameplay_ui
+	var desktop = ui.desktop
+	var window: Window = session.root
+	var label: String = ui.text.raw({"strRef":1059})
+	var adding := source == "pinSheet"
+	var using_pin := source == "useSheet"
+	if not root.testProfile or root.context != null or desktop.sheet.wanted or label.is_empty():
+		return "Self pin trial needs a private profile, clean menu and closed sheet"
+	var previous_view: int = desktop.sheet.view_id
+	var row: Dictionary = {}
+	for index in root.points.size():
+		var hit: Dictionary = root.points[index]
+		if adding:
+			if hit.get("self") == "self:sheet": return "CX already had a self pin before the trial"
+			if hit.slot != 0: continue
+		elif hit.get("self") != "self:sheet": continue
+		if not row.is_empty() or hit.child or root.labels[index] != label:
+			return "Unexpected CX Character Sheet entry on " + root.kind
+		row = hit
+	if row.is_empty(): return "Missing CX Character Sheet row for " + source
+	var proof := {"target":root.target, "row":row, "contexts":[]}
+	visit.actionMenus[source + "Proof"] = proof
+	var issue := _pin_click(window, desktop, row, MOUSE_BUTTON_LEFT if using_pin else MOUSE_BUTTON_RIGHT)
+	if not issue.is_empty(): return issue
+	var actions := ["Also show on", "Everywhere (as self)"] if adding else ["Unpin"]
+	var step := 0
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or session.closing or ui != session.gameplay_ui \
+				or not _legacy_inventory_idle(ui) or desktop.radial != null:
+			return "Lost CX self pin ownership during " + source
+		var menu: Variant = session._alloy_renderer.stats().inventory.menu
+		if using_pin:
+			if not desktop.sheet.wanted or desktop.sheet.view_id <= 0 or desktop.sheet.view_id == previous_view: continue
+			if menu != null or desktop.radial_active() or desktop.radial_request_id() != 0 \
+					or desktop.current_sheet_target() != world.controlled_id or not desktop.sheet_context.is_empty():
+				return "Placeable self pin did not open the controlled player's record"
+			proof.actor = desktop.current_sheet_target()
+			proof.view = desktop.sheet.view_id
+			desktop.sheet.close_sheet()
+			await RenderingServer.frame_post_draw
+			if not check._same_visit(world, visit) or session.closing or desktop.sheet.wanted \
+					or desktop.current_sheet_target() != null:
+				return "Controlled character record did not close"
+			proof.closed = true
+			return ""
+		if menu == null or not menu.testProfile or menu.kind != root.kind or menu.target != root.target \
+				or not desktop.is_current() or request != desktop.radial_request_id() or desktop.sheet.wanted:
+			return "Lost private CX pin menu during " + source
+		if step == actions.size():
+			if menu.context != null or menu.vertices <= 0: continue
+			var pins: Array = menu.points.filter(func(p): return p.get("self") == "self:sheet")
+			if pins.size() != int(adding) or (adding and pins[0].disabled):
+				return "Unexpected CX self pin count or availability after " + source
+			proof.pins = pins.size()
+			return ""
+		var popup: Variant = menu.context
+		if popup == null or popup.depth != step + 1 or popup.vertices <= 0: continue
+		var index: int = popup.labels.find(actions[step])
+		if index < 0 or popup.points[index].child != (step + 1 < actions.size()):
+			return "Missing CX self pin command " + actions[step]
+		proof.contexts.append(popup)
+		issue = _pin_click(window, desktop, popup.points[index], MOUSE_BUTTON_LEFT)
+		if not issue.is_empty(): return issue
+		step += 1
+	return "Interrupted self pin trial"
 
 # Use CX's row and hit, and verify
 # the localized action before pressing anything. Never choose a mutation.

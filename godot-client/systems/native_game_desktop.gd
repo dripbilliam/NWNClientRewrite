@@ -81,6 +81,7 @@ var _menu_view:=0
 var _menu_root: Array=[]
 var _menu_callbacks: Dictionary={}
 var _menu_waits_for_classes:=false
+var _self_request: Dictionary={}
 var target: Dictionary={}
 var target_prompt: Label
 var script_pointer:=RefCounted.new()
@@ -298,6 +299,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	retain_replaced_raw_state(raw_objects)
 	Timing.finish("snapshot_ui_desktop_retain_ms",began); began=Timing.begin()
 	if epoch!=generation or area!=area_id or controlled!=actor_id:
+		clear_self_action()
 		if is_instance_valid(book_frame): book_frame.retire_entry_icons()
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
@@ -1653,7 +1655,7 @@ func open_radial(hit: Dictionary,point: Vector2) -> void:
 	_open_root({"title":owner_ui.text.name(null,radial_target) if radial_target>=0 else "Ground","entries":entries,"center":portrait if not portrait.is_empty() else "ir_examine","portraitCenter":not portrait.is_empty()},point,root_kind)
 func party_commands(id: int=-1) -> Array:
 	var result: Array=[]
-	for row in PARTY_COMMANDS: result.append(entry(result.size(),str(row[1]),"power",str(row[2]),{"binding":{"type":42,"intParam":int(row[0])}}))
+	for row in PARTY_COMMANDS: result.append(entry(result.size(),str(row[1]),"power",str(row[2]),{"handler":"creature:chat","binding":{"type":42,"intParam":int(row[0])}}))
 	if id>=0:
 		var type:=int(objects.get(id,{}).get("replicated",{}).get("field908",0))
 		for command_id in [-9] if type==2 else [-8] if type==3 else [-18,-19,-20] if type==1 else []:
@@ -1669,7 +1671,7 @@ func spell_entries(menu: Dictionary,target_mask: int=0) -> Array:
 	ctx.targetBit=8 if target_mask==8 else 4 if radial_target<0 or radial_target==INVALID else (1 if radial_target==actor_id else 2) if int(object.get("objectType",0))==5 else {6:8,10:16,9:32,7:64}.get(int(object.get("objectType",0)),0)
 	var result:=spell_rules.menu(ctx,menu)
 	for at in result.size():
-		if result[at].has("epicFeat"): result[at]=decorate_feat(feat_rules.leaf(ctx,int(result[at].epicFeat)),int(result[at].slot),ctx)
+		if result[at].has("epicFeat"): result[at]=decorate_feat(feat_rules.leaf(ctx,int(result[at].epicFeat)),int(result[at].slot),ctx,true)
 	return result.filter(func(value):return not value.is_empty())
 func spell_radial(binding: Dictionary,path: Array,target_mask: int=0,uses: Variant=null) -> Dictionary:
 	var id:=int(binding.intParam); var children: Array=[]
@@ -1682,7 +1684,7 @@ func spell_radial(binding: Dictionary,path: Array,target_mask: int=0,uses: Varia
 				children.append(value)
 	if target_mask and children.is_empty() and (Rules.number(Rules.cell(rules.row("spells",id),"TargetType"),0)&target_mask)==0: return {}
 	var disabled: bool=not pending_shortcuts.has("index") and (not radial_spell_allowed(id) or uses!=null and int(uses)<1)
-	var extra: Dictionary={"children":children} if not children.is_empty() else {"binding":binding}
+	var extra: Dictionary={"children":children} if not children.is_empty() else {"handler":"spell:sla","binding":binding}
 	extra.disabled=disabled; extra.uses=uses
 	return entry(0,rules.title("spells",id),"branch" if not children.is_empty() else "power",rules.icon("spells",id),extra)
 func radial_spell_allowed(id: int) -> bool:
@@ -1748,10 +1750,10 @@ func ability_entries(menu: Dictionary) -> Array:
 	var ctx:=feat_context(); var result: Array=[]; var kind:=str(menu.get("kind",""))
 	if kind in ["abilities","ability-classes"]:
 		if kind=="abilities":
-			result=[entry(0,owner_ui.text.raw({"strRef":84543}),"power","ir_craft",{"binding":{"type":3,"intParam":22}}),entry(1,owner_ui.text.raw({"strRef":342}),"power","isk_taunt",{"binding":{"type":3,"intParam":18},"disabled":not ctx.assignment and ctx.self})]
+			result=[entry(0,owner_ui.text.raw({"strRef":84543}),"power","ir_craft",{"handler":"creature:skill","binding":{"type":3,"intParam":22}}),entry(1,owner_ui.text.raw({"strRef":342}),"power","isk_taunt",{"handler":"creature:skill","binding":{"type":3,"intParam":18},"disabled":not ctx.assignment and ctx.self})]
 			for activity_id in [0,1]:
 				var activity: Dictionary=ability_rules.activity(actor(),activity_id)
-				result.append(entry(2 if activity_id==0 else 6,owner_ui.text.raw({"strRef":int(activity.labelRef)}),"activity",str(activity.icon),{"activityId":activity_id,"binding":{"type":10,"intParam":activity_id},"disabled":not ctx.assignment and not ctx.self}))
+				result.append(entry(2 if activity_id==0 else 6,owner_ui.text.raw({"strRef":int(activity.labelRef)}),"activity",str(activity.icon),{"handler":"creature:mode","activityId":activity_id,"binding":{"type":10,"intParam":activity_id},"disabled":not ctx.assignment and not ctx.self}))
 		if not ensure_ability_tables():
 			if _menu_request>0: _menu_waits_for_classes=true
 			result.append(entry(4,"Preparing class abilities…","none","IR_MORE_SP_AB",{"disabled":true}))
@@ -1770,7 +1772,7 @@ func ability_entries(menu: Dictionary) -> Array:
 			if source.has("next"):
 				var next:=menu.duplicate(); next.start=int(source.next); result.append(entry(7,"More special abilities","branch","IR_MORE_SP_AB",{"menu":next}))
 			elif source.get("domain",false):
-				var id:=int(source.featId); result.append(entry(int(source.slot),rules.title("feat",id,"FEAT"),"power",rules.icon("feat",id),{"binding":FeatRadial.binding(id),"uses":source.uses,"disabled":source.disabled}))
+				var id:=int(source.featId); result.append(entry(int(source.slot),rules.title("feat",id,"FEAT"),"power",rules.icon("feat",id),{"handler":"creature:feat","binding":FeatRadial.binding(id),"uses":source.uses,"disabled":source.disabled}))
 			else: result.append(decorate_feat(feat_rules.leaf(ctx,int(source.featId)),int(source.slot),ctx))
 	elif kind=="innate":
 		for source in ability_rules.innate_page(actor(),int(menu.get("start",0))):
@@ -1791,7 +1793,7 @@ func feat_entries() -> Array:
 	return result
 func feat_radial(id: int) -> Dictionary:
 	var ctx:=feat_context(); return decorate_feat(feat_rules.leaf(ctx,id),0,ctx)
-func decorate_feat(value: Dictionary,slot: int,ctx: Dictionary) -> Dictionary:
+func decorate_feat(value: Dictionary,slot: int,ctx: Dictionary,spell_menu: bool=false) -> Dictionary:
 	if value.is_empty(): return {}
 	var id:=int(value.featId); var label:=rules.title("feat",id,"FEAT"); var icon:=str(value.get("icon",rules.icon("feat",id)))
 	if value.has("labelRef"):
@@ -1799,9 +1801,11 @@ func decorate_feat(value: Dictionary,slot: int,ctx: Dictionary) -> Dictionary:
 		if not resolved.is_empty(): label=resolved
 	if value.get("submenu",false):
 		var children: Array=[]
-		for child in feat_rules.variants(ctx,id): children.append(decorate_feat(child,int(child.slot),ctx))
+		for child in feat_rules.variants(ctx,id): children.append(decorate_feat(child,int(child.slot),ctx,spell_menu))
 		return entry(slot,label,"branch",icon,{"children":children})
-	return entry(slot,label,"power",icon,{"binding":{"type":38} if value.action=="associate.possessFamiliar" else FeatRadial.binding(id,int(value.auxiliary)),"uses":value.uses,"disabled":bool(value.disabled)})
+	var result:=entry(slot,label,"power",icon,{"binding":{"type":38} if value.action=="associate.possessFamiliar" else FeatRadial.binding(id,int(value.auxiliary)),"uses":value.uses,"disabled":bool(value.disabled)})
+	if value.action!="associate.possessFamiliar": result.handler="spell:sfeat" if spell_menu else "creature:feat"
+	return result
 func special_attacks() -> Array:
 	var ctx:=feat_context(); var result: Array=[]
 	for value in feat_rules.special(ctx): result.append(decorate_special(value,ctx))
@@ -1811,14 +1815,18 @@ func decorate_special(value: Dictionary,ctx: Dictionary) -> Dictionary:
 		var children: Array=[]
 		for child in value.children: children.append(decorate_special(child,ctx))
 		return entry(int(value.slot),owner_ui.text.raw({"strRef":int(value.labelRef)}),"branch",str(value.icon),{"children":children})
-	if value.get("kind","")=="parry": return entry(int(value.slot),rules.title("skills",10),"mode",str(value.icon),{"binding":{"type":3,"intParam":10},"modeId":2,"disabled":value.disabled})
+	if value.get("kind","")=="parry": return entry(int(value.slot),rules.title("skills",10),"mode",str(value.icon),{"handler":"creature:skill","binding":{"type":3,"intParam":10},"modeId":2,"disabled":value.disabled})
 	return decorate_feat(value,int(value.slot),ctx)
-func use_radial_feat(binding: Dictionary) -> void:
-	var selection:=feat_rules.select(feat_context(),int(binding.intParam))
+func use_radial_feat(binding: Dictionary,self_point: Variant=null) -> void:
+	var context:=feat_context() if self_point==null else feat_rules.context(actor(),actor_id)
+	var selection:=feat_rules.select(context,int(binding.intParam))
 	match str(selection.mode):
 		"mode": cancel_target(); command({"kind":"native-mode","modeId":int(selection.modeId)})
 		"target": begin_target(FeatRadial.binding(int(selection.featId),int(selection.auxiliary)))
-		"use": target=FeatRadial.binding(int(selection.featId),int(selection.auxiliary)); cast_target(radial_target,radial_position)
+		"use":
+			target=FeatRadial.binding(int(selection.featId),int(selection.auxiliary))
+			if self_point==null: cast_target(radial_target,radial_position)
+			else: cast_target(actor_id,self_point)
 func item_binding(binding: Dictionary) -> Dictionary:
 	var result:=binding.duplicate(true); var item: Dictionary=objects.get(int(binding.get("itemId",-1)),{}).get("item",{}); var packed:=int(result.get("intParam",16711935)); var base:=rules.row("baseitems",int(item.get("baseItem",-1)))
 	if packed&255==255 and Rules.number(Rules.cell(base,"QBBehaviour"),0) in [1,2]:
@@ -1912,11 +1920,83 @@ func get_slots(parent_id: int) -> Array:
 	for item in actions:
 		radial_serial+=1
 		_menu_callbacks[radial_serial]=item
-		var count: Variant=item.get("uses")
-		var param: int=int(item.get("command",item.get("binding",{}).get("intParam",0)))
-		slots.append([int(item.slot),str(item.label),str(item.icon),"" if count==null else str(count),
-			int(item.get("disabled",false)),str(item.action),param,int(item.has("menu") or item.has("children")),radial_serial])
+		slots.append(menu_slot(item,radial_serial))
 	return slots
+
+# Only the gameplay owner knows which menu member a leaf invokes. CX owns
+# the persisted key, the packed spell id and the decision to offer a pin.
+func menu_slot(item: Dictionary,callback_id: int,from_item: bool=false) -> Array:
+	var binding: Dictionary=item.get("binding",{})
+	var count: Variant=item.get("uses")
+	var handler:=str(item.action if pending_shortcuts.has("index") else item.get("handler",item.action))
+	var param:=int(item.get("payload" if from_item else "command",binding.get("intParam",0)))
+	var child:=bool(item.get("submenu",false)) or item.has("menu") or item.has("children")
+	return [int(item.slot),str(item.label),str(item.icon),"" if count==null else str(count),
+		int(item.get("disabled",false)),handler,param,int(child),callback_id,int(binding.get("classIndex",0)),
+		int(binding.get("domainLevel",0)),int(binding.get("metamagic",0)),int(binding.get("spontaneous",0))]
+
+# The subject of a pinned self action is independent of the held menu.
+# Retain the player admission, never the held target or a callback into it.
+func _self_scope(id: int) -> Array:
+	if closed or id!=actor_id or not is_instance_valid(alloy_menu) or not is_instance_valid(owner_ui): return []
+	var player=owner_ui.inventory.alloy_inventory
+	if not is_instance_valid(player) or not player._current() or player.player!=id or player.generation!=generation: return []
+	var lifetime: Variant=world_member_lifetime(id)
+	if lifetime==null: return []
+	var source: Dictionary=objects[id].get("replicated",{})
+	var position: Variant=source.get("position")
+	if not source.get("stats") is Dictionary or not position is Array or position.size()!=3: return []
+	return [generation,area_id,id,player.view,lifetime,objects[id].get("nativeLifetime")]
+
+func _self_leaf(key: String,param: int,spell: int,class_index: int,domain: int,meta: int,spontaneous: int) -> Dictionary:
+	if key in ["cast","sla","sfeat"] and not spell_rules.target_allowed({"targetBit":1},param&65535): return {}
+	match key:
+		"cast","sla":
+			if spell!=(param&65535): return {}
+			var binding:={"type":2 if key=="cast" else 44,"intParam":spell,"domainLevel":domain}
+			if key=="cast":
+				binding.classIndex=class_index
+				binding.metamagic=meta
+				binding.spontaneous=spontaneous
+			return {"action":"power","binding":binding}
+		"feat","sfeat":
+			if feat_rules.remaining(feat_rules.context(actor(),actor_id),param&65535)==0: return {}
+			return {"action":"power","binding":FeatRadial.binding(param,param>>16)}
+		"chat":
+			if not shortcut_rules.command(param).is_empty(): return {"action":"power","binding":{"type":42,"intParam":param}}
+		"skill":
+			if not rules.row("skills",param&255).is_empty(): return {"action":"power","binding":{"type":3,"intParam":param}}
+		"mode":
+			if param in [0,1]: return {"action":"activity","activityId":param}
+			if param==2: return {"action":"mode","modeId":param}
+		"emote":
+			if not shortcut_rules.emote(param).is_empty(): return {"action":"world-emote","binding":{"type":8,"intParam":param}}
+		"rest": return {"action":"rest"}
+		"sheet": return {"action":"panel","panel":"character"}
+	return {}
+
+func self_action(actor: int,key: String,param: int,spell: int,class_index: int,domain: int,meta: int,spontaneous: int,activate: int) -> int:
+	var scope:=_self_scope(actor)
+	if scope.is_empty() or activate not in [0,1]: return 0
+	if _self_leaf(key,param,spell,class_index,domain,meta,spontaneous).is_empty(): return 0
+	if activate==1:
+		if not _self_request.is_empty(): return 0
+		_self_request={"scope":scope,"key":key,"param":param,"spell":spell,"classIndex":class_index,
+			"domain":domain,"meta":meta,"spontaneous":spontaneous}
+	return 1
+
+func clear_self_action() -> void:
+	_self_request={}
+
+func dispatch_self_action() -> bool:
+	var pending:=_self_request
+	clear_self_action()
+	if pending.is_empty() or pending.scope!=_self_scope(actor_id): return false
+	var leaf:=_self_leaf(pending.key,pending.param,pending.spell,pending.classIndex,pending.domain,pending.meta,pending.spontaneous)
+	if leaf.is_empty(): return false
+	var point: Array=actor().replicated.position
+	_dispatch_radial(leaf,Vector3(point[0],point[2],-point[1]))
+	return true
 
 func dispatch_leaf(id: int) -> bool:
 	if not _menu_callbacks.has(id): return false
@@ -1970,8 +2050,8 @@ func radial_select(message: Dictionary) -> void:
 	if item.has("menu"): show_radial(item.menu,true); return
 	if item.has("children"): show_radial({"title":item.label,"entries":item.children,"center":item.icon},true); return
 	_dispatch_radial(item)
-func _dispatch_radial(item: Dictionary) -> void:
-	if pending_shortcuts.has("index") and item.has("binding"): assign(int(pending_shortcuts.index),item.binding)
+func _dispatch_radial(item: Dictionary,self_point: Variant=null) -> void:
+	if self_point==null and pending_shortcuts.has("index") and item.has("binding"): assign(int(pending_shortcuts.index),item.binding)
 	else:
 		match str(item.action):
 			"associate-record":open_character_record(int(item.targetId))
@@ -2000,8 +2080,11 @@ func _dispatch_radial(item: Dictionary) -> void:
 			"barter-remove": owner_ui.barter.remove_item(radial_target)
 			"mode": cancel_target(); command({"kind":"native-mode","modeId":int(item.modeId)})
 			"power":
-				if int(item.binding.get("type",0))==4: use_radial_feat(item.binding)
+				if int(item.binding.get("type",0))==4: use_radial_feat(item.binding,self_point)
 				elif int(item.binding.get("type",0)) in [38,39,42]: activate(item.binding)
+				elif self_point!=null:
+					if int(item.binding.type)==3 and int(item.binding.intParam)==10: begin_target(item.binding)
+					else: target=item.binding.duplicate(); cast_target(actor_id,self_point)
 				elif radial_target<0: begin_target(item.binding)
 				else: target=item.binding.duplicate(); cast_target(radial_target,radial_position)
 			"panel": panel(str(item.panel))
@@ -2018,7 +2101,7 @@ func _dispatch_radial(item: Dictionary) -> void:
 			"clear":
 				if pending_shortcuts.has("index"): assign(int(pending_shortcuts.index),{"type":0})
 			"move": command({"kind":"walk","position":[radial_position.x,-radial_position.z,radial_position.y]})
-	cancel()
+	if self_point==null: cancel()
 func barter_item_menu(id: int,point: Vector2,removable: bool) -> void:
 	owner_ui.inventory.item_context.open_trade(owner_ui.barter,id,point)
 func shortcut_menu(index: int,point: Vector2) -> void:
@@ -2223,6 +2306,7 @@ func snapshot() -> Dictionary:
 	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_art":area_map.board.art.size(),"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"radial_skin":radial.skin_snapshot() if is_instance_valid(radial) else {},"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
 func close() -> void:
 	if closed: return
+	clear_self_action()
 	if is_instance_valid(dm_creator): dm_creator.dismiss()
 	if is_instance_valid(dm_chooser): dm_chooser.dismiss()
 	self_cast_confirmation_query=Callable()

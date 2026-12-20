@@ -13,11 +13,42 @@ internal sealed unsafe class ItemMenuConnection
     internal readonly uint Target;
     internal readonly bool InventoryItem;
     internal int Selection;
+    private delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> _self;
+
+    internal void BindSelf(uint actor, delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> callback)
+    {
+        if (callback == null) throw new ArgumentNullException(nameof(callback));
+        SelfActions.BindStandalone(actor, SelfAction);
+        _self = callback;
+    }
+
+    internal void UnbindSelf()
+    {
+        if (_self == null) return;
+        _self = null;
+        SelfActions.UnbindStandalone();
+    }
+
+    private bool SelfAction(uint actor, string key, long param, bool activate)
+    {
+        ushort spell = 0;
+        byte cls = 0, domain = 0, meta = 0;
+        bool spontaneous = false;
+        if (key is "cast" or "sla")
+            RustHost.SpellUnpackId(param, out spell, out cls, out domain, out meta, out spontaneous);
+        fixed (byte* name = System.Text.Encoding.UTF8.GetBytes(key + "\0"))
+        {
+            int accepted = _self(Source, actor, name, param, spell, cls, domain, meta, spontaneous ? 1 : 0, activate ? 1 : 0);
+            if ((uint)accepted > 1) throw new InvalidOperationException("Lost the live self-action source.");
+            if (activate && accepted == 1) Selection = -2; // Dispatch after CX releases the held menu.
+            return accepted == 1;
+        }
+    }
     private readonly delegate* unmanaged<long, int, nint,
-        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int>, int> _slots;
+        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> _slots;
 
     internal ItemMenuConnection(uint target, bool inventoryItem, long source, delegate* unmanaged<long, int, nint,
-        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int>, int> slots)
+        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots)
     {
         Source = source;
         Target = target;
@@ -49,15 +80,18 @@ internal sealed unsafe class ItemMenuConnection
 
     [UnmanagedCallersOnly]
     private static int Add(nint state, int slot, byte* label, byte* icon, byte* count, int disabled,
-                           byte* handler, long param, int child, int action)
+                           byte* handler, long param, int child, int action, int cls, int domain, int meta, int spontaneous)
     {
         try
         {
             var read = (Read)GCHandle.FromIntPtr(state).Target!;
             if ((uint)slot >= RadialTree.SlotCount || action <= 0 || read.Rows.Any(s => s.Index == slot)) return -1;
             var menu = read.Menu;
+            string method = Marshal.PtrToStringUTF8((nint)handler)!;
+            if (method is "spell:cast" or "spell:sla")
+                param = RustHost.SpellPackId(checked((ushort)param), checked((byte)cls), checked((byte)domain), checked((byte)meta), spontaneous != 0);
             read.Rows.Add(new Slot(slot, Marshal.PtrToStringUTF8((nint)label)!, Marshal.PtrToStringUTF8((nint)icon)!,
-                Marshal.PtrToStringUTF8((nint)count)!, disabled != 0, Marshal.PtrToStringUTF8((nint)handler)!, param,
+                Marshal.PtrToStringUTF8((nint)count)!, disabled != 0, method, param,
                 child != 0 ? null : () => menu.Selection = action,
                 child != 0 ? () => menu.Slots(action) : null));
             return 0;
@@ -79,7 +113,8 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int CxMenuOpen(int generation, uint owner, long view, uint target, long source,
         int x, int y, byte* title, byte* server, int rootKind, int inventoryItem, delegate* unmanaged<long, int, nint,
-        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int>, int> slots)
+        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots,
+        delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> self)
     {
         try
         {
@@ -98,6 +133,7 @@ public static unsafe partial class LiveClient
                     _chat.NameOf(local) is not { Length: > 0 } character)
                     throw new InvalidOperationException("Missing CX menu server or character identity.");
                 string identity = address + PlayerIdentity.Sep + character;
+                menu.BindSelf(owner, self);
                 var root = menu.Slots(0);
                 if (hasItem)
                     RadialService.OpenStandaloneItem(target, Text(title), identity, x, y, root);

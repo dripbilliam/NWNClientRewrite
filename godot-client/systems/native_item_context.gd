@@ -257,11 +257,11 @@ func get_slots(parent_id: int) -> Array:
 	for value in _actions(current_row(),page):
 		serial+=1
 		_commands[serial]=value
-		var count: Variant=value.get("uses")
-		var param: int=int(value.get("payload",value.get("binding",{}).get("intParam",0)))
-		slots.append([int(value.slot),str(value.label),str(value.icon),"" if count==null else str(count),
-			int(value.disabled),str(value.action),param,int(value.submenu),serial])
+		slots.append(inventory.alloy_inventory.ui.desktop.menu_slot(value,serial,true))
 	return slots
+func self_action(actor_id: int,key: String,param: int,spell: int,class_index: int,domain: int,meta: int,spontaneous: int,activate: int) -> int:
+	if not is_current(): return 0
+	return inventory.alloy_inventory.ui.desktop.self_action(actor_id,key,param,spell,class_index,domain,meta,spontaneous,activate)
 func dispatch_leaf(id: int) -> bool:
 	if not _commands.has(id): return false
 	if not is_current(): cancel(); return false

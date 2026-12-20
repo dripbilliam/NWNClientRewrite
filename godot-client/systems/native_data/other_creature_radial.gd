@@ -52,7 +52,7 @@ func project(controlled:Dictionary,clicked:Dictionary,context:Dictionary) -> Dic
 		if not admission is Dictionary or admission.get("available")!=true or not admission.get("value") is bool:
 			missing.append("controlled.native-skill-admission."+str(skill));continue
 		if not admission.value:continue
-		var value:=row(5 if skill==13 else 4,"isk_pocket" if skill==13 else "isk_aniemp",282 if skill==13 else 269,"world-skill",{"binding":{"type":3,"intParam":skill}})
+		var value:=row(5 if skill==13 else 4,"isk_pocket" if skill==13 else "isk_aniemp",282 if skill==13 else 269,"world-skill",{"handler":"creature:skill","binding":{"type":3,"intParam":skill}})
 		if skill==0:
 			var racial_type:Variant=source.get("stats",{}).get("racialType")
 			if Base.integer(racial_type,65535):value.disabled=int(racial_type) not in [8,9,19]

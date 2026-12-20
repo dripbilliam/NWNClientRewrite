@@ -19,6 +19,8 @@ internal sealed partial class LiveArea
             return null;
         var menu = RadialService.StandaloneMenu;
         var level = menu.Level(menu.Depth - 1);
+        var context = RadialService.StandaloneContext;
+        int contextVertices = 0;
         var popup = UiHostService.Windows(UiLayer.Popup);
         var squares = menu.Icons;
         int vertices = 0, icons = 0, actionIcons = 0;
@@ -35,7 +37,11 @@ internal sealed partial class LiveArea
                 float x = .5f * (popup.Verts[a] + popup.Verts[b]) + cmd.OffX;
                 float y = .5f * (popup.Verts[a + 1] + popup.Verts[b + 1]) + cmd.OffY;
                 if (!RadialService.OwnsStandaloneWindow(UiHost.HitTest(x, y))) continue;
-                if (cmd.Kind == UiDrawKind.Text) vertices += 6;
+                if (cmd.Kind == UiDrawKind.Text)
+                {
+                    if (context.Open && context.ItemAt(context.Depth - 1, x, y) >= 0) contextVertices += 6;
+                    else vertices += 6;
+                }
                 if (cmd.Kind is not (UiDrawKind.Icon or UiDrawKind.IconPlt) || cmd.Tex == 0) continue;
                 // CX fits the item layers about the same centre as the recorded menu square.
                 // A window skin quad or a neighbouring popup is not evidence of an item draw.
@@ -56,14 +62,37 @@ internal sealed partial class LiveArea
         {
             item = RadialService.StandaloneItemId, target = RadialService.StandaloneTarget,
             kind = RadialService.StandaloneKind.ToString(), depth = menu.Depth, rows = level.Items.Length, vertices, icons,
-            headerIcon, actionIcons,
+            headerIcon, actionIcons, testProfile = IsPrivateMenuTrial(),
+            context = context.Open ? new
+            {
+                depth = context.Depth, vertices = contextVertices,
+                labels = context.Level(context.Depth - 1).Items.Select(row => row.Label).ToArray(),
+                points = context.Level(context.Depth - 1).Items.Select((row, i) => new
+                {
+                    x = (int)(context.Level(context.Depth - 1).X + .5f * context.Level(context.Depth - 1).W),
+                    y = (int)(context.RowTop(context.Depth - 1, i) + .5f * context.ItemH),
+                    child = row.HasChildren, disabled = row.Disabled
+                }).ToArray()
+            } : null,
             labels = level.Items.Select(row => row.Label).ToArray(),
             points = level.Items.Select((row, index) => new
             {
                 x = (int)(level.X + level.W * .5f), y = (int)(menu.RowTop(menu.Depth - 1, index) + menu.ItemH * .5f),
+                self = row.Tag is RadialRowTag { Pin.IsSelf: true } tag ? tag.Pin.Fn : "",
                 slot = row.Tag is int slot ? slot : -1, child = row.HasChildren, disabled = row.Disabled
             }).ToArray()
         };
+    }
+
+    // Pin edits are permitted only in this run's fresh, isolated CX profile.
+    private static bool IsPrivateMenuTrial()
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SELF_CHECK") != "1" ||
+            Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SELF_PROFILE") is not { Length: > 0 } expected ||
+            !Path.IsPathFullyQualified(expected)) return false;
+        var folder = new DirectoryInfo(expected);
+        return folder.Parent?.Name == "trial-profiles" && folder.Name.StartsWith("alloy-join-functional-gui39", StringComparison.Ordinal)
+            && string.Equals(Path.GetFullPath(Settings.Path), Path.Combine(folder.FullName, Settings.FileName), StringComparison.OrdinalIgnoreCase);
     }
 
     private object? WindowStats(InventoryConnection? inv, object? associate = null)

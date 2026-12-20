@@ -40,6 +40,10 @@ func _open(point: Vector2, target_id: int, kind: int, inventory_item: bool, titl
 
 func cancel() -> void:
 	if not active: return
+	_close()
+	if is_instance_valid(_cx.ui.desktop): _cx.ui.desktop.clear_self_action()
+
+func _close() -> void:
 	active = false
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_menu_close",
 			_cx.generation, _cx.player, _cx.view, _commands)
@@ -62,7 +66,16 @@ func receive() -> String:
 	var action: Variant = ClassDB.class_call_static(BACKEND, &"cx_menu_event",
 			_cx.generation, _cx.player, _cx.view, _commands)
 	if not action is int: return str(action)
-	if action < 0:
+	if action == -2:
+		# CX resolved the player action while the original menu was held.
+		# Leave the CX input callback before calling any gameplay controls.
+		_close()
+		var desktop = _cx.ui.desktop
+		var accepted: bool = _failure.is_empty() and desktop.dispatch_self_action()
+		desktop.clear_self_action()
+		_commands.cancel()
+		if not accepted and _failure.is_empty(): return "Rejected CX self action after menu release"
+	elif action < 0:
 		_commands.cancel()
 	elif action > 0:
 		cancel()

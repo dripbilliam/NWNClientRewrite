@@ -27,7 +27,8 @@ using ReadFn = int (*)(const char*, int, const uint8_t**);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
-using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int);
+using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
+using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
 using KindFn = int (*)(const char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
@@ -163,7 +164,7 @@ struct Client {
  int (*cx_chat_close)(int64_t);
  int (*cx_inv_begin)(int, uint32_t, int64_t, const int32_t*, int, const char**, int, uint32_t, int, int);
  int (*cx_inv_end)(int, uint32_t, int64_t);
- int (*cx_menu_open)(int, uint32_t, int64_t, uint32_t, int64_t, int, int, const char*, const char*, int, int, ItemSlots);
+ int (*cx_menu_open)(int, uint32_t, int64_t, uint32_t, int64_t, int, int, const char*, const char*, int, int, ItemSlots, SelfAction);
  int (*cx_menu_event)(int, uint32_t, int64_t, int64_t, int*);
  int (*cx_menu_close)(int, uint32_t, int64_t, int64_t);
  int (*cx_menu_hit)(int, uint32_t, int64_t, int64_t, int, int, int*);
@@ -600,6 +601,21 @@ std::optional<Variant> menu_owner;
 
 // Read the actual gameplay commands on demand, including child slots requested by
 // CX during navigation or pin validation. Only the current session can supply them.
+int self_action(int64_t source, uint32_t actor, const char* key, int64_t param, int spell,
+                int cls, int domain, int meta, int spontaneous, int activate) noexcept {
+ try {
+  if (GetCurrentThreadId() != owner_thread || !menu_owner || !key ||
+      static_cast<int64_t>(object_id(menu_owner->data)) != source || !object_from_id(source)) return -1;
+  Variant player(static_cast<int64_t>(actor)), handler(key), raw(param), id(static_cast<int64_t>(spell)),
+          class_index(static_cast<int64_t>(cls)), domain_level(static_cast<int64_t>(domain)),
+          metamagic(static_cast<int64_t>(meta)), convert(static_cast<int64_t>(spontaneous)), fire(static_cast<int64_t>(activate));
+  GDExtensionConstVariantPtr args[] = {player.data, handler.data, raw.data, id.data, class_index.data,
+                                     domain_level.data, metamagic.data, convert.data, fire.data};
+  const auto value = Variant(*menu_owner, "self_action", args, 9).integer();
+  return value == 0 || value == 1 ? static_cast<int>(value) : -1;
+ } catch (...) { return -1; }
+}
+
 int item_slots(int64_t owner, int parent, void* state, ItemSlot emit) noexcept {
  try {
   if (GetCurrentThreadId() != owner_thread || !menu_owner ||
@@ -612,16 +628,20 @@ int item_slots(int64_t owner, int parent, void* state, ItemSlot emit) noexcept {
   if (count < 0 || count > 8) return -1;
   for (int i = 0; i < count; ++i) {
    Variant row(slots, i);
-   if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(row, "size", nullptr, 0).integer() != 9) return -1;
+   if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(row, "size", nullptr, 0).integer() != 13) return -1;
    Variant slot(row, 0), label(row, 1), icon(row, 2), uses(row, 3), disabled(row, 4), verb(row, 5),
-           param(row, 6), child(row, 7), action(row, 8);
+           param(row, 6), child(row, 7), action(row, 8), cls(row, 9), domain(row, 10), meta(row, 11), spontaneous(row, 12);
    if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING || type_of(icon.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
        type_of(uses.data) != GDEXTENSION_VARIANT_TYPE_STRING || type_of(verb.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+       cls.integer() < 0 || cls.integer() > 255 || domain.integer() < 0 || domain.integer() > 255 ||
+       meta.integer() < 0 || meta.integer() > 255 || spontaneous.integer() < 0 || spontaneous.integer() > 1 ||
        slot.integer() < 0 || slot.integer() >= 8 || action.integer() <= 0 || action.integer() > INT32_MAX ||
        disabled.integer() < 0 || disabled.integer() > 1 || child.integer() < 0 || child.integer() > 1) return -1;
    if (emit(state, static_cast<int>(slot.integer()), Text(label.data).bytes().c_str(), Text(icon.data).bytes().c_str(),
             Text(uses.data).bytes().c_str(), static_cast<int>(disabled.integer()), Text(verb.data).bytes().c_str(),
-            param.integer(), static_cast<int>(child.integer()), static_cast<int>(action.integer()))) return -1;
+            param.integer(), static_cast<int>(child.integer()), static_cast<int>(action.integer()),
+            static_cast<int>(cls.integer()), static_cast<int>(domain.integer()), static_cast<int>(meta.integer()),
+            static_cast<int>(spontaneous.integer()))) return -1;
   }
   return static_cast<int>(count);
  } catch (...) { return -1; }
@@ -1792,7 +1812,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (menu_owner || !object_from_id(object_id(args[4]))) return "Invalid CX menu source";
    menu_owner.emplace(args[4]);
    rc = client.cx_menu_open(integers[0], object_ids[1], signed64, object_ids[3],
-       static_cast<int64_t>(object_id(args[4])), integers[5], integers[6], text[0].c_str(), text[1].c_str(), integers[9], integers[10], item_slots);
+       static_cast<int64_t>(object_id(args[4])), integers[5], integers[6], text[0].c_str(), text[1].c_str(), integers[9], integers[10], item_slots, self_action);
    if (rc) menu_owner.reset();
    break;
   }

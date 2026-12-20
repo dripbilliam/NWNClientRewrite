@@ -87,7 +87,7 @@ func root(ctx: Dictionary) -> Array:
 			var id:=int(ids[at])
 			if id<0: continue
 			if rules.row("spells",id).is_empty(): note("Received override spell is unavailable: "+str(id)); continue
-			result.append(item(at+1,rules.title("spells",id),rules.icon("spells",id),{"binding":{"type":2,"intParam":id,"classIndex":0,"metamagic":0,"domainLevel":0,"spontaneous":0}}))
+			result.append(item(at+1,rules.title("spells",id),rules.icon("spells",id),{"handler":"spell:cast","binding":{"type":2,"intParam":id,"classIndex":0,"metamagic":0,"domainLevel":0,"spontaneous":0}}))
 		return result
 	for index in mini(8,classes(actor).size()):
 		if number(class_row(actor,index),"SpellCaster")!=0: casters.append(index)
@@ -166,7 +166,7 @@ func spell_entry(ctx: Dictionary,slot: int,id: int,binding: Dictionary,uses: int
 		value.disabled=not ctx.assignment and (uses==0 or not target_allowed(ctx,id)); return value
 	var convert:=converted(ctx.actor,int(binding.classIndex),int(binding.intParam),uses,bool(ctx.assignment)); var selected:=binding.merged({"intParam":id,"spontaneous":int(convert)},true)
 	var available:=ready_conversion(ctx.actor,int(binding.classIndex),level) if convert else uses>0
-	return item(slot,title,icon,{"binding":selected,"uses":"S" if convert else uses,"disabled":not ctx.assignment and (not target_allowed(ctx,id) or not available)})
+	return item(slot,title,icon,{"handler":"spell:cast","binding":selected,"uses":"S" if convert else uses,"disabled":not ctx.assignment and (not target_allowed(ctx,id) or not available)})
 func family(ctx: Dictionary,descriptor: Dictionary) -> Array:
 	var result: Array=[]; var parent:=int(descriptor.parent); var source: Dictionary=rules.row("spells",parent); var path: Array=descriptor.get("path",[])
 	if path.size()>16: note("Spell family nesting exceeds verified storage"); return []

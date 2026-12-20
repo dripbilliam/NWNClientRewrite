@@ -62,7 +62,7 @@ func normal_self(controlled: Dictionary,context: Dictionary={}) -> Dictionary:
 	if not role.entry.is_empty():entries.append(role.entry)
 	var combat:=combat_action(controlled,controlled)
 	if combat.available and not str(combat.action).is_empty():entries.append(row(2,str(combat.icon),int(combat.ref),str(combat.action)))
-	entries.append(row(0,"IR_CHARSHEET",1059,"panel",{"panel":"character"}))
+	entries.append(row(0,"IR_CHARSHEET",1059,"panel",{"panel":"character","handler":"creature:sheet"}))
 	entries.append(branch(1,"IR_CAST",557,"spell-root"))
 	entries.append(branch(7,"IR_EMOTES",1025,"world-emotes"))
 	entries.append(branch(3,"IR_XATTACK",1055,"world-attacks"))
@@ -85,6 +85,7 @@ func emotes(page: int,first_class: int,controlled: Dictionary) -> Array:
 			if page>0:entry.disabled=not known or (int(value)&16)!=0
 		else:
 			entry.action="world-emote"
+			entry.handler="creature:emote"
 			entry.disabled=not known or (int(value)&16)!=0
 			entry.availability="received" if known else "unavailable"
 	return result

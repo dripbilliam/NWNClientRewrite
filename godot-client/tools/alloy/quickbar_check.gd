@@ -249,13 +249,31 @@ static func _item_menus(check, world, visit: Dictionary) -> String:
 	var keyboard = preload("res://tools/alloy/chat_check.gd")
 	var receipts := []
 	visit.cleric.menus = receipts
-	for index in [4, 5, 6]:
-		var button: Button = bar.buttons[index]
-		var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
+	var awaiting := [4, 5, 6]
+	var changes := {}
+	visit.cleric.newMembership = changes
+	while not awaiting.is_empty():
+		var index: int = awaiting[0]
+		# The first inventory response can replace the button controls. Only
+		# press a button that belongs to the current presented CX bar.
 		var binding: Dictionary = desktop.quick_bindings[index].duplicate(true)
-		if not button.call(&"_has_point", button.size * 0.5) or menu_owner.wheel != null \
-				or desktop.radial != null or menu_owner.active() or desktop.radial_active():
-			return "Missing CX quickbar slot or competing menu at " + str(index)
+		var point := Vector2.ZERO
+		var views := []
+		for attempt in 90:
+			await RenderingServer.frame_post_draw
+			if not check._same_visit(world, visit) or desktop.quick_bindings[index] != binding:
+				return "Lost live shortcut " + str(index)
+			if menu_owner.wheel != null or desktop.radial != null or menu_owner.active() or desktop.radial_active():
+				return "Competing menu at " + str(index)
+			var button: Button = bar.buttons.get(index)
+			var cx: Variant = check.session._alloy_renderer.stats().get("cxBar")
+			if not views.has(bar.quickbar_id): views.append(bar.quickbar_id)
+			if is_instance_valid(button) and bar.shortcut_input_admitted and cx is Dictionary \
+					and cx.active and cx.visible and cx.view == bar.quickbar_id and cx.owner == world.controlled_id \
+					and button.call(&"_has_point", button.size * 0.5):
+				point = button.get_global_transform_with_canvas() * (button.size * 0.5)
+				break
+			if attempt == 89: return "Missing CX hit for shortcut %d on views %s" % [index, views]
 		var disclosure := []
 		for field in ["itemId","secondaryItemId"]:
 			var oid := int(binding.get(field, -1))
@@ -279,6 +297,22 @@ static func _item_menus(check, world, visit: Dictionary) -> String:
 			await RenderingServer.frame_post_draw
 			if not check._same_visit(world, visit): return "Cleric menu lost session"
 			var menu: Variant = check.session._alloy_renderer.stats().inventory.menu
+			if menu == null and not menu_owner.active():
+				# The first repository reply replaces a shortcut-only admission.
+				# Prove that the old click was retired. Exercise the new record
+				# with its own press only on that single server transition.
+				var arrived := []
+				for old in disclosure:
+					var now: Dictionary = ui.inventory.objects.get(old.item, {})
+					if old.admission == null and now.get("inventoryAdmission") != null and now.get("inventoryLocationStatus") == "current" \
+							and old.lifetime == now.get("clientKnownLifetime") and now.inventoryLocation.get("ownerId") == world.controlled_id:
+						arrived.append({"prior":old,"location":now.inventoryLocation,"admission":now.inventoryAdmission})
+				if arrived.is_empty() or changes.has(index) or desktop.quick_bindings[index] != binding or bar.suppress_chords.call():
+					var now: Dictionary = ui.inventory.objects.get(binding.itemId, {})
+					return "Lost CX shortcut %d without a fresh player admission, before %s, after %s" % [
+						index, disclosure, [now.get("inventoryLocation"), now.get("inventoryAdmission"), now.get("inventoryLocationStatus"), now.get("clientKnownLifetime")]]
+				changes[index] = arrived
+				break
 			if menu == null or menu.vertices <= 0:
 				if frame == 79: return "No recorded CX menu for item shortcut " + str(index)
 				continue
@@ -286,8 +320,10 @@ static func _item_menus(check, world, visit: Dictionary) -> String:
 					or not menu.headerIcon or menu.actionIcons <= 0 or not bar.suppress_chords.call() \
 					or menu.labels[0] != menu_owner.item_title():
 				return "Wrong CX shortcut menu at %d: %s" % [index, menu]
-			receipts.append({"slot":index,"disclosure":disclosure,"menu":menu})
+			receipts.append({"slot":index,"views":views,"disclosure":disclosure,"menu":menu})
 			break
+		if not menu_owner.active(): continue
+		awaiting.pop_front()
 		keyboard._key(window, KEY_ESCAPE)
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or desktop.quick_bindings[index] != binding \

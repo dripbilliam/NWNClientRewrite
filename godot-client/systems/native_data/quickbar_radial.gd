@@ -37,7 +37,7 @@ func commands() -> Array:
 	# sectors0/1/7 require separate party count/index ownership, not guessed IDs.
 	var result: Array=[]
 	for source in COMMANDS:
-		result.append(row(int(source[0]),str(source[1]),int(source[2]),"power",{"binding":{"type":42,"intParam":int(source[3])}}))
+		result.append(row(int(source[0]),str(source[1]),int(source[2]),"power",{"handler":"creature:chat","binding":{"type":42,"intParam":int(source[3])}}))
 	return result
 func command(id: int) -> Dictionary:
 	for source in COMMANDS:

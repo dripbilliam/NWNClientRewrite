@@ -13,11 +13,11 @@ internal sealed partial class LiveArea
     // Borrow the same Examine row as the live menu. Selection is a local receipt, never a server send.
     [UnmanagedCallersOnly]
     private static unsafe int HelmSlots(long view, int parent, nint state,
-        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int> add)
+        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int> add)
     {
         if (view <= 0 || parent != 0) return -1;
         fixed (byte* label = "Examine\0"u8, icon = "ir_examine\0"u8, count = "\0"u8, handler = "examine\0"u8)
-            return add(state, 0, label, icon, count, 0, handler, 0, 0, 1) == 0 ? 1 : -1;
+            return add(state, 0, label, icon, count, 0, handler, 0, 0, 1, 0, 0, 0, 0) == 0 ? 1 : -1;
     }
 
     private unsafe void CheckItemMenuLifetime(VkBackend vk, InventoryConnection inv, ExtenderLog log)
