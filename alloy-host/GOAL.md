@@ -260,6 +260,8 @@ The user approved four more narrowly scoped standalone chat inputs on the separa
 
 The user subsequently approved only the standalone compass visibility connection on the separate branch for entry 39. Supply the client's preference to QuickbarService.ApplyCompass and return its applied visibility to the current standalone HUD for both bar modes. Preserve the original visibility rule and original game path.
 
+The user separately approved the actual stock GUI hit input for standalone chat and the existing CX RoutePress and RouteWheel paths for that case on the separate branch. Preserve server window handling, pointer motion, grab handling and the original game path.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -209,6 +209,28 @@ func _receive() -> String:
 				return "Unexpected CX chat event"
 	return ""
 
+# UiInputService uses different stock controls for a press and for a wheel
+# notch. Do not include CX windows or NUI in the stock GUI hit.
+func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
+	var desktop = ui.desktop
+	var map = desktop.map_frame
+	if is_instance_valid(map) and map.layout_ready and map.panel.is_visible_in_tree() and map.alloy_view >= 0:
+		# CX supplies the scroll viewport bounds. Unmarked terrain has no pin ID.
+		if map.panel.scroll.get_global_rect().has_point(point): return true
+		if not wheel and (map.drag_header.get_global_rect().has_point(point) or map.alloy_pick.call(point) != ""):
+			return true
+	var party = desktop.party
+	if not wheel:
+		return party.blocks_pointer(point) or (desktop.quickbar_frame.cx_bar == null and desktop.quickbar.blocks_pointer(point))
+	if not party.is_visible_in_tree() or not desktop.party_frame.layout_ready or party.rows.size() < 2: return false
+	if party.scroll.call(&"_has_point", party.scroll.get_global_transform_with_canvas().affine_inverse() * point):
+		return true
+	var rail = desktop.party_frame.member_bar
+	if not is_instance_valid(rail) or not rail.is_visible_in_tree() or not rail.input_ready(): return false
+	for control: Control in [rail, rail.up, rail.down]:
+		if control.call(&"_has_point", control.get_global_transform_with_canvas().affine_inverse() * point): return true
+	return false
+
 func _input(event: InputEvent) -> void:
 	if not active() or not _focused or not _failure.is_empty() or not ui.presentation_admitted \
 			or ui.playing_options_active or ui.modal_order.has_live_top(): return
@@ -241,8 +263,9 @@ func _input(event: InputEvent) -> void:
 				_: return
 		if bar != null and bar.pointer_input(event): return
 		var at := Vector2i((get_viewport().get_final_transform() * event.position).floor())
+		var stock := down and _stock_gui_hit(event.position, wheel != 0)
 		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
-			button, int(down), at.x, at.y, wheel, int(event.shift_pressed))
+			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
 		if bar != null and bar == ui.desktop.quickbar_frame.cx_bar:
 			_failure = bar._receive()
 			if not _failure.is_empty(): return

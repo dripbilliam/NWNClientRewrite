@@ -31,6 +31,83 @@ static func _activate(party, button: Button) -> void:
 		event.pressed = down
 		button.get_viewport().push_input(event, true)
 
+# The stock map and the CX chat surface use different input routes. Put the
+# real close button under chat's gear and the board under its scrollable body.
+# No saved window changes or extra map commands.
+static func _close_under_chat(check, world, visit: Dictionary, state: Dictionary) -> String:
+	var session = check.session
+	var desktop = session.gameplay_ui.desktop
+	var panel = desktop.area_map
+	var skin = desktop.map_frame
+	var button: Button = skin.buttons.xbutton
+	var chat: Dictionary = state.chat
+	var window: Window = session.root
+	var transform := window.get_final_transform().affine_inverse()
+	var gear := transform * Vector2(chat.x + chat.w - chat.gear / 2, chat.y + chat.gear / 2)
+	var before: Vector2 = panel.position
+	var center := button.get_global_transform_with_canvas() * (button.size * 0.5)
+	panel.position += (gear - center).round()
+	var issue := await _overlap(check, world, visit, state, button)
+	if is_instance_valid(panel): panel.position = before
+	return issue
+
+static func _overlap(check, world, visit: Dictionary, state: Dictionary, button: Button) -> String:
+	var session = check.session
+	var ui = session.gameplay_ui
+	var desktop = ui.desktop
+	var panel = desktop.area_map
+	var window: Window = session.root
+	var renderer = session._alloy_renderer
+	var ready := false
+	for frame in 60:
+		await RenderingServer.frame_post_draw
+		if session.closing or not check._same_visit(world, visit): return "HUD retired during overlap"
+		var current: Dictionary = renderer.stats()
+		if current.presents >= state.presents + 2 and current.get("mapPanel") is Dictionary \
+				and current.mapPanel.scene == state.mapPanel.scene:
+			ready = true
+			break
+	if not ready: return "No updated CX map under chat"
+	var press := button.get_global_transform_with_canvas() * (button.size * 0.5)
+	var wheel: Vector2 = panel.scroll.get_global_rect().get_center()
+	if not ui.chat.blocks_pointer(press) or not ui.chat.blocks_pointer(wheel) \
+			or not button.call(&"_has_point", button.size * 0.5) or not ui.chat._stock_gui_hit(press, false) \
+			or ui.chat._stock_gui_hit(press, true) or not ui.chat._stock_gui_hit(wheel, true):
+		return "Missing chat or stock input for %s and %s" % [press, wheel]
+	var proof := {"gear":[press.x,press.y], "board":[wheel.x,wheel.y], "wheel":0}
+	visit.map.chatOverlap = proof
+	var observe := func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
+			proof.wheel += 1
+	panel.board.gui_input.connect(observe)
+	# The Windows display server emits both edges for each wheel notch.
+	# The viewport holds the board's mouse focus until the release.
+	for down in [true, false]:
+		var edge := InputEventMouseButton.new()
+		edge.position = wheel
+		edge.global_position = wheel
+		edge.pressed = down
+		edge.button_index = MOUSE_BUTTON_WHEEL_UP
+		window.push_input(edge, true)
+	panel.board.gui_input.disconnect(observe)
+	if proof.wheel != 1: return "CX did not release the wheel to the underlying map"
+	proof.edges = []
+	var edges := func(event: InputEvent):
+		if event is InputEventMouseButton: proof.edges.append(event.pressed)
+	button.gui_input.connect(edges)
+	_activate(desktop.party, button)
+	button.gui_input.disconnect(edges)
+	var chat: Dictionary = renderer.stats().chat
+	proof.press = {"visible":panel.visible,
+		"wanted":panel.wanted, "settings":chat.panel != null, "keyboard":chat.keyboard, "sent":chat.sent - state.chat.sent,
+		"stockPresses":chat.stockPresses-state.chat.stockPresses, "stockWheels":chat.stockWheels-state.chat.stockWheels,
+		"stockConsumed":chat.stockConsumed-state.chat.stockConsumed}
+	if proof.edges != [true, false] or panel.visible or panel.wanted or chat.panel != null or chat.keyboard or chat.sent != state.chat.sent \
+			or proof.press.stockPresses != 1 or proof.press.stockWheels != 1 or proof.press.stockConsumed != 0:
+		return "Stock map and chat overlap failed " + str(proof)
+	proof.closed = true
+	return ""
+
 static func _check_native(desktop, scope: Array, state: Dictionary, disclosed: Array[int]) -> String:
 	var skin = desktop.map_frame
 	var panel = desktop.area_map
@@ -167,7 +244,15 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 			var note_issue: String = await preload("res://tools/alloy/map_note_check.gd").run(check, world, visit)
 			if not note_issue.is_empty(): return note_issue
 			state = renderer.stats()
-			_activate(desktop.party, skin.buttons.xbutton)
+			if OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") == "1" and check.result.functional_only \
+					and check.result.endpoint == "127.0.0.1:5135":
+				var overlap := await _close_under_chat(check, world, visit, state)
+				if not overlap.is_empty(): return overlap
+			else:
+				_activate(desktop.party, skin.buttons.xbutton)
+			# The overlap check waits for live frames before it clicks. The
+			# retirement boundary is the synchronous close, after those frames.
+			state = renderer.stats()
 		else:
 			var image: Image = session.root.get_texture().get_image()
 			if image == null or image.is_empty() or image.save_png(str(session.args.report).trim_suffix(".json") + suffix) != OK:

@@ -154,7 +154,7 @@ struct Client {
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
  int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
  int (*cx_chat_key)(int, int64_t, int, int, int, int, const char*, const char*, int*);
- int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int*);
+ int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_chat_hit)(int, int64_t, int, int, int*);
  int (*cx_chat_tell)(int, int64_t, const char*, int);
  int (*cx_chat_event)(int, int64_t, void*, void (*)(void*, const char*, int, int64_t, const char*, const char*));
@@ -1010,7 +1010,7 @@ Method methods[] = {
  {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
  {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
  {Op::CxChatKey, "cx_chat_key", "iliiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "entered", "paste" }},
- {Op::CxChatPointer, "cx_chat_pointer", "iliiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift" }},
+ {Op::CxChatPointer, "cx_chat_pointer", "iliiiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift", "stock_gui" }},
  {Op::CxChatHit, "cx_chat_hit", "ilii", {"generation", "view", "x", "y" }},
  {Op::CxChatTell, "cx_chat_tell", "ilsi", {"generation", "view", "name", "account" }},
  {Op::CxChatEvent, "cx_chat_event", "il", {"generation", "view" }},
@@ -1635,7 +1635,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxChatPointer: {
    int handled{};
    rc = client.cx_chat_pointer(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
-                               integers[6], integers[7], &handled);
+                               integers[6], integers[7], integers[8], &handled);
    if (!rc) result.emplace(static_cast<int64_t>(handled));
    break;
   }

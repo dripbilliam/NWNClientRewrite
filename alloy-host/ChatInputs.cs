@@ -141,12 +141,18 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxChatPointer(int generation, long view, int button, int down, int x, int y, int wheel, int shift, int* result)
+    public static int CxChatPointer(int generation, long view, int button, int down, int x, int y, int wheel, int shift, int stockGui, int* result)
     {
         try
         {
-            Chat(generation, view);
-            bool handled = ChatService.StandalonePointer(button, InputBit(down), x, y, wheel, InputBit(shift));
+            var chat = Chat(generation, view);
+            bool handled = ChatService.StandalonePointer(button, InputBit(down), x, y, wheel, InputBit(shift), InputBit(stockGui));
+            if (stockGui != 0)
+            {
+                if (wheel != 0) ++chat.StockWheels;
+                else ++chat.StockPresses;
+                if (handled) ++chat.StockConsumed;
+            }
             *result = (handled ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
             return 0;
         }
@@ -221,6 +227,7 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
     private string[] _online = [];
     private uint? _local;
     internal int Delivered, Sent, FocusEvents;
+    internal int StockPresses, StockWheels, StockConsumed;
     internal string Paste = "";
     public bool Focused { get; internal set; }
     internal bool? Foreground { get; set; }
@@ -373,6 +380,7 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
             view = View, delivered = Delivered, lines = ChatService.LineCount, roster = _players.Count,
             areaReads = _areaReads, creatures = _areaCount, namedVisible = _namedVisible, channelLabels = _labels,
             sent = Sent, focusEvents = FocusEvents, textCommands, skinCommands, portraits,
+            stockPresses = StockPresses, stockWheels = StockWheels, stockConsumed = StockConsumed,
             active = ChatService.StandaloneAreaActive, keyboard = ChatService.WantsKey,
             editing = ChatService.IsTyping, length = ChatService.Edit.Length,
             panel, gear = ChatWindow.GearW, foreground = !CX.Framework.DesktopNotify.Background,
