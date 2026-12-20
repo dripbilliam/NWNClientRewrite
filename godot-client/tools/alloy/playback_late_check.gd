@@ -46,9 +46,6 @@ func _playback_tick(stage: String, delta: float) -> void:
 	# frames so the blade and robe have the same reflection inputs.
 	if _strike_ticks < REVEAL_TICK:
 		if not _draw_playback("hidden" if stage == "strike" else stage, delta): return
-	if stage == "run" and _run_ticks == 80:
-		# Withdraw before receive_combat delivers the moving melee request.
-		if _check(_actor.set_renderer_disclosure_opacity(0.0), "withdrawal"): _sync_disclosure(false, 0.0)
 	if _strike_ticks < REVEAL_TICK: return
 	if reveal and not _check_sealed(): return
 	var label := "late" if reveal else "continued"
@@ -61,6 +58,23 @@ func _playback_tick(stage: String, delta: float) -> void:
 	_check_worn(draw, label)
 	_wrist_trace.append(draw.hand)
 	if reveal: print("Late admission at strike tick ", _strike_ticks, " body ", draw.body, " robe ", draw.robe)
+
+# Check the lead-in against CX before withdrawal. With stride active the
+# body and robe can finish at different phases. Each must resume its own run.
+func _before_strike() -> void:
+	if not _check(_run_ticks == 80 and _members.size() == 2, "incomplete run before withdrawal"): return
+	var snapshots := []
+	for index in [0, _robe]:
+		var rows := _native_runs(index)
+		if not _check(rows.size() == 1 and rows[0][0] == "run", "run before withdrawal " + str(rows)): return
+		snapshots.append(rows[0])
+	if not _check(_actor.set_renderer_disclosure_opacity(0.0), "withdrawal"): return
+	if not _sync_disclosure(false, 0.0): return
+	for index in _members.size():
+		var owner = _members[index]
+		var row: Array = snapshots[index]
+		if not _check(owner.base_active and owner.clip == row[0] and owner.speed == row[2] and owner.time == row[3],
+				"lost CX run on withdrawal " + str([index,row,owner.clip,owner.speed,owner.time])): return
 
 func _playback_removed() -> void:
 	if _presenter == null: return

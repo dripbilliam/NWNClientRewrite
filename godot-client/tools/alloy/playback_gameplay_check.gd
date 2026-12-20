@@ -209,6 +209,9 @@ func _base(clip: String, speed: float, phase: float) -> int:
 			and absf(error) < 0.0001, "expected %s %s @ %s, got %s" % [clip,speed,phase,[member.clip,member.speed,member.time]])
 	return state.serial
 
+func _before_strike() -> void:
+	pass
+
 func _exercise() -> void:
 	var models: Array = _actor.rigs.entities[WIZARD_ID].models
 	for index in models.size():
@@ -256,6 +259,8 @@ func _exercise() -> void:
 	var run := _base("run", 1.2, 0.0)
 	if not _check(_cues.size() == 8 and _cues.count([WIZARD_ID,"snd_footstep",run]) == 8,
 			"two running cycles"): return
+	_before_strike()
+	if _failed: return
 	_cues.clear()
 	# The target is undisclosed. Observe the attacker's actual authored Hit
 	# callbacks without creating a stand-in victim or synthesizing damage.
