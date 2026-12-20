@@ -738,10 +738,13 @@ func refresh_sheet(only_if_changed:=false) -> void:
 	# inputs now so a later quickbar update cannot retire the active rows.
 	var hands:=sheet_hands(displayed) if sheet.page==0 else {}
 	var replicated: Dictionary=displayed.get("replicated",{})
+	# Portraits can arrive alone (object update bit 32). Only page 0 owns
+	# the image, and its resource is independent of the text/ability model.
+	var portrait_changed: bool=sheet.page==0 and changed("sheet_portrait",sheet_portrait())
 	var revised:=changed("sheet",[sheet.page,displayed.id,sheet_context,displayed.get("inventoryStats",{}),
 		replicated.get("name"),replicated.get("stats",{}),replicated.get("hitPoints",{}),
 		displayed.get("playerState",{}),hands,rules.text.revision])
-	if only_if_changed and not revised: return
+	if only_if_changed and not revised and not portrait_changed: return
 	var foreign:=not sheet_context.is_empty();var identity:=str(generation)+":"+str(displayed.id)
 	if foreign:identity+=":"+str(sheet_context.actorLifetime)+":"+str(sheet_context.targetLifetime)
 	elif not _self_sheet.is_empty():identity+=":"+str(_self_sheet.actorLifetime)+":"+str(_self_sheet.nativeLifetime)
@@ -756,7 +759,7 @@ func refresh_sheet(only_if_changed:=false) -> void:
 	var can_level: bool=not foreign and displayed.get("playerState",{}).get("combat",{}).get("canLevelUp",false)
 	# Player visibility can change while a shortcut is held. Keep the current
 	# CX view only if its entire disclosure (including identity) is unchanged.
-	if engine_text and only_if_changed and sheet.view_id>=0 and sheet.state.get("page")==sheet.page \
+	if engine_text and only_if_changed and not portrait_changed and sheet.view_id>=0 and sheet.state.get("page")==sheet.page \
 			and sheet.state.model==model and sheet.state.entries==entries and sheet.state.canLevelUp==can_level:
 		return
 	serial+=1; sheet.receive({"kind":"sheet-view","viewId":serial,"page":sheet.page,"model":model,"canLevelUp":can_level,"entries":entries})

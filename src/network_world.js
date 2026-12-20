@@ -869,6 +869,9 @@ export class NetworkWorld {
      // Keep the last supplied BOOL even if a later packet omits the field.
      const highlightAdmission=state.light?.field264??(record.action==='create'&&o.objectType===GAME_OBJECT_TYPE.placeable?state.field264:undefined);
      if(highlightAdmission!==undefined)o.replicated.nativeHighlightAdmission=Boolean(highlightAdmission);
+     // U/32 replaces the whole portrait. A numeric WORD carries no CResRef.
+     // Keep the explicit empty name so roster data cannot revive an old one.
+     if(state.portrait!==undefined&&state.portrait<=0xfffd)state.portraitRef='';
      Object.assign(o.replicated,state);
      // Original item primary+16c/+170 and object subobject+124/+128 are the
      // same storage. Retain the latest received value across G/A/U and24/5.

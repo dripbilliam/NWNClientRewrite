@@ -95,8 +95,9 @@ try{
    throw 'Incomplete effect icon receipt or wire proof.'
   }
  }elseif($report.success -ne $true -or $report.alloyAssociateCheck.success -ne $true -or
-    $report.associateWireVerified -ne $true -or $report.playerMoveWireVerified -ne $true){
-  throw 'Incomplete player move, restoration or associate inventory wire proof.'
+    $report.associateWireVerified -ne $true -or $report.playerMoveWireVerified -ne $true -or
+    $report.associateSheetVerified -ne $true -or $report.associateSheetSelectionsVerified -ne $true){
+  throw 'Incomplete player move, restoration, companion inventory or character record proof.'
  }
 }finally{
  foreach($name in $previous.Keys){[Environment]::SetEnvironmentVariable($name,$previous[$name],'Process')}

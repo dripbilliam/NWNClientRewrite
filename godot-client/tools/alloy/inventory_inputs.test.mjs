@@ -9,6 +9,9 @@ import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
 import {cancelActionRequest,dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
+import {NativeMessageWriter} from '../../../src/native_message.js';
+import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
+import {NetworkWorld} from '../../../src/network_world.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 
@@ -42,6 +45,44 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
  `,['session','send','report','alloyLiveTrial','alloyRenderer'],{filename:'actual-native-action-dispatch.cjs'});
  return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial,alloyRenderer);
 }
+
+test('a numeric portrait update retires the previous custom resource on the same creature',()=>{
+ const world=new NetworkWorld(),id=0x80000004;
+ function receive(tag,fields){
+  const w=new NativeMessageWriter(1);
+  w.create(64,0xffffffff,1);
+  w.setPrefix(Uint8Array.of(80,5,1));
+  w.writeByte(tag.charCodeAt(0));w.writeByte(5);w.writeObjectIdClient(id);
+  fields(w);
+  const message=decodeServerGameMessage(w.getWriteMessage().data,{clientBuild:{number:8193,revision:37,postfix:17}});
+  assert.equal(message.complete,true);
+  assert.equal(message.records.length,1);
+  world.apply(message);
+  return message.records[0].state;
+ }
+ receive('A',w=>{
+  for(const v of [1,2,0,1,0,0])w.writeFloat(v);
+  w.writeWord(0);w.writeInt(0);w.writeInt(0);
+ });
+ const creature=world.registry.get(id);
+ const portrait=(value,name)=>receive('U',w=>{
+  w.writeDword(32);w.writeWord(value);
+  if(name){const ref=Buffer.alloc(16);ref.write(name);w.writeCResRef(ref);}
+ });
+ portrait(0xffff,'po_custom');
+ assert.equal(creature.replicated.portraitRef,'po_custom');
+ receive('U',w=>{w.writeDword(0x800);w.writeByte(2);});
+ assert.equal(creature.replicated.portraitRef,'po_custom');
+ world.takeRawWorldObjectChanges();
+ assert.deepEqual(portrait(0),{portrait:0});
+ assert.deepEqual(world.takeRawWorldObjectChanges(),new Set([id]));
+ assert.equal(world.registry.get(id),creature);
+ assert.equal(creature.replicated.portrait,0);
+ assert.equal(creature.replicated.portraitRef,'');
+ assert.equal(creature.replicated.damageLevel,2);
+ portrait(0xfffe,'po_next');
+ assert.equal(creature.replicated.portraitRef,'po_next');
+});
 
 test('CX character record sends scoped pages and rejects old clicks after the same actor ID returns',async t=>{
  const {s,sent}=harness(),replies=[],report={},actor=s.world.registry.get(PC),disclosures=s.world.entityDisclosures;

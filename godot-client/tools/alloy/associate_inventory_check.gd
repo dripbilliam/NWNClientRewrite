@@ -371,10 +371,15 @@ func _process(delta: float) -> void:
 				_fail("CX did not consume Escape on the remaining player inventory")
 		"player close":
 			if inv.open or inv.associate != null or ui.inventory.ui.wanted: return
-			var issue := _record_check.open(ui.desktop, result.actor, _speaker)
-			if not issue.is_empty():
-				_fail(issue)
+			_advance("associate menu", 18)
+		"associate menu":
+			var progress := _record_check.open(self, world, _visit, result.actor, _speaker)
+			result.currentMenu = _record_check._menu
+			if progress.is_empty(): return
+			if progress != "opened":
+				_fail(progress)
 				return
+			result.erase("currentMenu")
 			result.associateSheet = _record_check.proof
 			_advance("associate record", 18)
 		"associate record":
@@ -383,7 +388,7 @@ func _process(delta: float) -> void:
 			var issue := ""
 			if proof.pages.size() == 3 and not proof.closed:
 				issue = _record_check.retired(ui.desktop, current, session.epoch, false)
-				if issue.is_empty() and proof.closed: issue = _record_check.open(ui.desktop, result.actor, _speaker)
+				if issue.is_empty() and proof.closed: _advance("associate menu", 18)
 			else:
 				issue = _record_check.page(session.root, ui.desktop, current, session.epoch, HudCheck._button)
 			if not issue.is_empty():

@@ -473,7 +473,33 @@ async function finish(reason){
     const sheet=trial?.associateSheet,pages=sheet?.pages,area=report.areas?.[0];
     const requests=wire.filter(row=>row.kind==='sheet'),sends=report.alloySheetSends??[];
     const positive=n=>Number.isSafeInteger(n)&&n>0;
+    const menus=sheet?.menus;
+    const hit=(menu,depth,slot)=>menu?.kind==='Creature'&&menu.depth===depth&&menu.target===owner&&
+     menu.item===0&&menu.context===null&&positive(menu.vertices)&&positive(menu.actionIcons)&&
+     Array.isArray(menu.points)&&menu.points.some(p=>p.slot===slot&&p.disabled===false&&p.child===(depth===1));
+    report.associateMenuVerified=!!(Array.isArray(menus)&&menus.length===2&&menus.every((m,i)=>
+     m?.origin==='portrait'&&m.opened===true&&m.focused===true&&m.owner===sheet.actor&&m.target===owner&&
+     m.actorLifetime===sheet.actorLifetime&&m.targetLifetime===sheet.targetLifetime&&positive(m.member)&&
+     positive(m.scene)&&positive(m.model)&&positive(m.request)&&(!i||m.request!==menus[0].request)&&
+     hit(m.root,1,7)&&hit(m.child,2,0)));
     const playerClose=wire.findIndex((row,i)=>i>close&&row.kind==='window'&&!row.open&&row.owner===trial?.actor);
+    // Both selection packets must target the disclosed henchman on the
+    // matching tab, with successful, lifetime-checked dispatcher completions.
+    const selections=report.alloySheetSelections??[],events=report.alloySheetWire??[];
+    report.associateSheetSelectionsVerified=!!(area&&Array.isArray(pages)&&pages.length===4&&
+     report.associateMenuVerified&&selections.length===2&&events.length===2&&[20,45].every((definition,i)=>{
+      const shown=pages[i+1],selection=shown?.selection,click=selections[i],packet=events[i];
+      return selection?.definition===definition&&positive(selection.descriptionBytes)&&positive(selection.presents)&&
+       selection.dragBlocked===true&&selection.nativeDenied===true&&selection.view===shown.view&&
+       selection.presents===shown.presents&&positive(selection.before)&&selection.before<shown.presents&&shown.rows===[19,1][i]&&shown.icons===shown.rows&&
+       Array.isArray(shown.definitions)&&shown.definitions.length===shown.rows&&shown.definitions[0]===definition&&
+       new Set(shown.definitions).size===shown.rows&&[click,packet].every(row=>row.connection===area.connection&&
+        row.generation===area.generation&&row.areaId===area.id&&row.owner===sheet.actor&&row.subject===owner&&
+        row.definition===definition)&&click.actorId===sheet.actor&&click.panel===['skill','feat'][i]&&
+       click.sent===true&&click.open===true&&click.actorLifetime===sheet.actorLifetime&&
+       click.subjectLifetime===sheet.targetLifetime&&packet.event===i+3&&packet.page===i+1&&packet.valid===true&&
+       packet.position.length===3&&packet.position.every(n=>n===0);
+     }));
     report.associateSheetVerified=!!(sheet&&sheet.actor===trial.actor&&sheet.target===owner&&
      positive(sheet.actorLifetime)&&positive(sheet.targetLifetime)&&area?.generation===trial.generation&&
      playerClose>close&&wire.indexOf(requests[0])>playerClose&&requests.length===5&&sends.length===5&&
@@ -483,14 +509,16 @@ async function finish(reason){
        sent.actorId===sheet.actor&&sent.owner===sheet.actor&&sent.subject===owner&&
        sent.actorLifetime===sheet.actorLifetime&&sent.subjectLifetime===sheet.targetLifetime&&
        sent.connection===area.connection&&sent.areaId===area.id&&sent.generation===area.generation;
-     })&&Array.isArray(pages)&&pages.length===4&&[0,1,2,0].every((page,i)=>{
+     })&&report.associateSheetSelectionsVerified&&[0,1,2,0].every((page,i)=>{
       const shown=pages[i];
       return shown?.owner===sheet.actor&&shown.subject===owner&&shown.page===page&&shown.level===false&&
        Number.isSafeInteger(shown.view)&&shown.view>=0&&(!i||shown.view>pages[i-1].view)&&
        positive(shown.panel)&&positive(shown.scene)&&positive(shown.presents)&&
-       typeof shown.caption==='string'&&shown.caption.length>0&&Number.isSafeInteger(shown.rows)&&shown.rows>=0&&
-       Number.isSafeInteger(shown.icons)&&shown.icons>=0;
-     })&&pages[3].panel!==pages[2].panel&&pages.slice(1,3).some(shown=>shown.rows>0&&shown.icons>0)&&
+       typeof shown.caption==='string'&&shown.caption.includes('Native Speaker')&&
+       (i===3||shown.panel===pages[0].panel&&shown.scene===pages[0].scene)&&
+       (page!==0||shown.rows===0&&shown.icons===6&&Array.isArray(shown.scores)&&shown.scores.length===6&&
+        shown.scores.every((score,k)=>score===[12,12,12,10,10,10][k]));
+     })&&pages[3].panel!==pages[2].panel&&pages[3].scene!==pages[2].scene&&
      sheet.closed===true&&sheet.retired===true&&sheet.protected===true&&sheet.stale===true&&
      trial.legacyIdle===true&&last?.characterSheet===null);
     const complete=report.associateWireVerified&&report.playerMoveWireVerified&&report.associateSheetVerified&&
@@ -1339,7 +1367,7 @@ async function finish(reason){
   const config=sessionConfigs.get(current),descriptor={install,language:activeLanguage,archives,nwsync,customTlk:tlk?{name:tlk.name,path:typeof tlk.resource==='string'?tlk.resource:null}:null,profileDirectory:config?.userDirectory??userDirectory,modsDirectory:config?.modsDirectory??startup.settings.modsDirectory,disabledMods:config?.disabledMods??startup.settings.disabledMods};if(config?.modProfilePlan)descriptor.modProfilePlan=config.modProfilePlan;if(creationCheck)report.creationResourceSources=structuredClone(descriptor);return descriptor;
  };
  const creationSelectionCodec=creationCheck?await import('../../src/network_character_selection.js'):null;
- const SheetReader=sheetTrial?(await import('../../src/native_message.js')).NativeMessageReader:null;
+ const SheetReader=sheetTrial?(await import('../../src/native_message.js')).NativeMessageReader:associateReader;
  const sessionConfigs=new WeakMap(),sessionPersistence=new WeakMap();
  let uiScalePercent,chatSwearFilterEnabled,gameObjectCacheBits;
  let inventoryReopen=null,interruptedInventoryReopen=null;
@@ -1439,13 +1467,13 @@ async function finish(reason){
    const originalSend=current.peer.sendGameMessage.bind(current.peer);report.combatPresentationWireSent=[];
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===6&&[2,18,20].includes(bytes[2])&&report.combatPresentationWireSent.length<32)report.combatPresentationWireSent.push({at:Date.now(),minor:bytes[2],controlledId:current.world.localObjectId,bytes:[...bytes]});return originalSend(bytes,...options);};
   }
-  if(sheetTrial){
-   // Observe GUI selections and shortcut assignments during the isolated sheet trial.
+  if(sheetTrial||associateTrial){
+   // Both trials inspect native GUI selections. Only the player may bind shortcuts.
    // Completed session requests are recorded independently.
    const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=(bytes,...options)=>{
     const page=report.alloySheetSends?.at(-1)?.page;
-    if((page===1||page===2)&&bytes[0]===112&&bytes[1]===30&&bytes[2]===2){
+    if(sheetTrial&&(page===1||page===2)&&bytes[0]===112&&bytes[1]===30&&bytes[2]===2){
      const reader=new SheetReader(1);
      if(reader.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1)===1){
       const index=reader.readByte(),type=reader.readByte(),definition=type===3||type===4?reader.readInt():null;
@@ -1460,7 +1488,8 @@ async function finish(reason){
       if(event===3||event===4){
        const definition=reader.readWord(),subject=reader.readObjectIdClient(),position=[reader.readFloat(),reader.readFloat(),reader.readFloat()];
        (report.alloySheetWire??=[]).push({connection,generation:current.areaGeneration,areaId:current.world.areaId,
-        owner:current.world.localObjectId,event,definition,subject,position,valid:reader.messageReadOverflow()===0&&reader.messageReadUnderflow()===0});
+        owner:current.world.localObjectId,event,definition,subject,position,...(associateTrial?{page}:{}),
+        valid:reader.messageReadOverflow()===0&&reader.messageReadUnderflow()===0});
       }
      }
     }
@@ -2215,7 +2244,8 @@ async function finish(reason){
      (report.alloySheetDrops??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       owner:input.actorId,page:report.alloySheetSends.at(-1).page,index:input.index,type:result.button.type,
       definition:result.button.intParam??null,sent:true});
-    if(message.kind==='native-panel'&&['skill','feat'].includes(message.panel)&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1'&&result?.sent===true)
+    if(message.kind==='native-panel'&&['skill','feat'].includes(message.panel)&&alloyLiveTrial&&result?.sent===true&&
+       (process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1'||process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1'))
      (report.alloySheetSelections??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:message.actorId,owner:input.actorId,subject:input.targetId,actorLifetime:input.recordActorLifetime,
       subjectLifetime:input.recordTargetLifetime,open:input.open,panel:input.panel,definition:input.panel==='skill'?input.skillId:input.featId,sent:true});

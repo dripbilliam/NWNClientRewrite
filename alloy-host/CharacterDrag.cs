@@ -26,6 +26,8 @@ internal sealed partial class LiveArea
     {
         RequireSheetEntries(page);
         if (entry == -1) { ReleaseSheetDrag(); return; }
+        if (_sheetSubject != _sheetOwner)
+            throw new InvalidOperationException("A companion record is read-only.");
         RequireRows(page, true);
         if ((uint)entry >= _sheetRows.Count || width < 1 || height < 1 ||
             (uint)x >= width || (uint)y >= height || (_dragScene.IsNull ? _sheetPresents == 0 : entry != _dragEntry))
