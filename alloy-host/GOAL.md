@@ -294,6 +294,8 @@ Small #40 standalone GobGlow attachment and release exception under the pre-chan
 
 Small #41 standalone runtime and shader-table binding exception under the pre-change push rule. AlloyRenderer.Initialize reads GLRender's runtime and four table pointers solely from the original executable's exports. DbKeyhole.Standalone accepts camera data and the two numeric arrays but cannot bind those arrays or the runtime to the renderer. After a verified push, let the separate CX branch bind and release the same five native inputs for a real world camera using the renderer's own initialization path. Use the same I/F arrays as DbKeyhole and keep V/V4 bound for the camera's lifetime. Runtime follows the live camera owner. Preserve DbKeyhole.Write, shader upload, scriptable slots, shader sources and original startup. Remove the two host partials' private writes.
 
+Small #42 standalone catalog-release exception under the pre-change push rule. FrameSnapshot.OwnNoise latches a private TexId and a one-shot request for solid_noise. Closing the texture registry cannot reset either, even after a failed load. The host currently writes both fields through a partial class. After a verified push, let the standalone TexRegistry.Catalog lifetime notify FrameSnapshot when its source is detached or replaced. FrameSnapshot releases its own ID and clears its request, with read-only access to that ID and request state for verification. Leave acquisition, selection, water rendering, shaders and the original game path intact.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
