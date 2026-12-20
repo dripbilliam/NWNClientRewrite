@@ -261,6 +261,17 @@ struct Client {
  decltype(note_input) edit_popup_input;
  decltype(note_pointer) edit_popup_pointer;
  decltype(note_text) edit_popup_text;
+ int (*store_open)(int, int, int64_t, int, int, int, int);
+ int (*store_label)(int, int, int, const char*);
+ int (*store_item)(int, int, int, int64_t, int, int, int, int, int, const char*, const char**, int, const int32_t*, int);
+ int (*store_window)(int, int, int, int, int, int, int, int, int);
+ int (*store_drag)(int, int, int, int, int, int, int);
+ int (*store_bounds)(int, int, int, float*);
+ int (*store_pick)(int, int, int, int, int*);
+ int (*store_close)(int, int);
+ int (*store_metrics)(int, int, int, float*);
+ int (*store_span)(int, int, double, float*);
+ int (*store_scroll)(int, int, double, double, const char*, const char*);
  int (*examine_open)(int, int, int64_t, int64_t, int, int);
  int (*examine_bounds)(int, int, int, float*);
  int (*examine_ref)(int, int, int, int*);
@@ -605,6 +616,17 @@ void bind_client() {
  bind("EditPopupInput", api.edit_popup_input);
  bind("EditPopupPointer", api.edit_popup_pointer);
  bind("EditPopupText", api.edit_popup_text);
+ bind("StoreOpen", api.store_open);
+ bind("StoreLabel", api.store_label);
+ bind("StoreItem", api.store_item);
+ bind("StoreWindow", api.store_window);
+ bind("StoreDrag", api.store_drag);
+ bind("StoreBounds", api.store_bounds);
+ bind("StorePick", api.store_pick);
+ bind("StoreClose", api.store_close);
+ bind("StoreMetrics", api.store_metrics);
+ bind("StoreSpan", api.store_span);
+ bind("StoreScroll", api.store_scroll);
  bind("ExamineOpen", api.examine_open);
  bind("ExamineBounds", api.examine_bounds);
  bind("ExamineRef", api.examine_ref);
@@ -1228,6 +1250,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 EditPopupOpen, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
+                StoreOpen, StoreLabel, StoreItem, StoreWindow, StoreDrag, StoreBounds, StorePick, StoreClose, StoreMetrics, StoreSpan, StoreScroll,
                 ExamineOpen, ExamineBounds, ExamineRef, ExamineLabel, ExamineImage, ExamineWindow,
                 ExaminePick, ExamineClose, ExamineMetrics, ExamineSpan, ExamineScroll,
                 JournalOpen, JournalBounds, JournalWindow, JournalPick, JournalClose,
@@ -1472,6 +1495,17 @@ Method methods[] = {
  {Op::EditPopupInput, "edit_popup_input", "iiissii", {"generation", "view", "serial", "action", "text", "value", "mods"}},
  {Op::EditPopupPointer, "edit_popup_pointer", "iiiiis", {"generation", "view", "serial", "x", "y", "mode"}},
  {Op::EditPopupText, "edit_popup_text", "iiii", {"generation", "view", "serial", "selected"}},
+ {Op::StoreOpen, "store_open", "iiuiiii", {"generation", "view", "owner", "serial", "tab", "page", "pages"}},
+ {Op::StoreLabel, "store_label", "iiis", {"generation", "view", "slot", "caption"}},
+ {Op::StoreItem, "store_item", "iiiuiiiiisaI", {"generation", "view", "slot", "item", "x", "y", "width", "height", "stack", "model", "names", "rows"}},
+ {Op::StoreWindow, "store_window", "iiiiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "flags", "confirm_x", "confirm_y"}},
+ {Op::StoreDrag, "store_drag", "iiiiiii", {"generation", "view", "slot", "x", "y", "width", "height"}},
+ {Op::StoreBounds, "store_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::StorePick, "store_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::StoreMetrics, "store_metrics", "iii", {"generation", "view", "top"}},
+ {Op::StoreSpan, "store_span", "iif", {"generation", "view", "time"}},
+ {Op::StoreScroll, "store_scroll", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
+ {Op::StoreClose, "store_close", "ii", {"generation", "view"}},
  {Op::ExamineOpen, "examine_open", "iiuuii", {"generation", "view", "owner", "target", "revision", "form"}},
  {Op::ExamineBounds, "examine_bounds", "iii", {"generation", "view", "slot"}},
  {Op::ExamineRef, "examine_ref", "iii", {"generation", "view", "slot"}},
@@ -2579,6 +2613,18 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::EditPopupClose:
    rc = client.edit_popup_close(integers[0], integers[1]);
    break;
+  case Op::StoreOpen:
+   rc = client.store_open(integers[0], integers[1], object_ids[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::StoreWindow:
+   rc = client.store_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], integers[7], integers[8]);
+   break;
+  case Op::StoreDrag:
+   rc = client.store_drag(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::StoreClose:
+   rc = client.store_close(integers[0], integers[1]);
+   break;
   case Op::ExamineOpen:
    rc = client.examine_open(integers[0], integers[1], object_ids[2], object_ids[3], integers[4], integers[5]);
    break;
@@ -2610,11 +2656,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.pvp_row(integers[0], integers[1], integers[2], object_ids[3], integers[4], integers[5],
                        integers[6], integers[7], text[0].c_str(), text[1].c_str(), text[2].c_str());
    break;
+  case Op::StoreMetrics:
   case Op::ExamineMetrics:
   case Op::PvpRows: {
    std::array<float, 4> value{};
-   rc = method.op == Op::ExamineMetrics
-        ? client.examine_metrics(integers[0], integers[1], integers[2], value.data())
+   rc = method.op != Op::PvpRows
+        ? (method.op == Op::ExamineMetrics ? client.examine_metrics : client.store_metrics)(integers[0], integers[1], integers[2], value.data())
         : client.pvp_rows(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
                           integers[6], integers[7], value.data());
    if (!rc) {
@@ -2623,17 +2670,21 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
+  case Op::StoreSpan:
   case Op::ExamineSpan:
   case Op::PvpSpan: {
    float value{};
-   auto span = method.op == Op::ExamineSpan ? client.examine_span : client.pvp_span;
+   auto span = method.op == Op::StoreSpan ? client.store_span :
+                 method.op == Op::ExamineSpan ? client.examine_span : client.pvp_span;
    rc = span(integers[0], integers[1], numbers[2], &value);
    if (!rc) result.emplace(static_cast<double>(value));
    break;
   }
+  case Op::StoreScroll:
   case Op::ExamineScroll:
   case Op::PvpScroll: {
-   auto scroll = method.op == Op::ExamineScroll ? client.examine_scroll : client.pvp_scroll;
+   auto scroll = method.op == Op::StoreScroll ? client.store_scroll :
+                 method.op == Op::ExamineScroll ? client.examine_scroll : client.pvp_scroll;
    rc = scroll(integers[0], integers[1], numbers[2], numbers[3], text[0].c_str(), text[1].c_str());
    break;
   }
@@ -2666,11 +2717,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                            m ? byte_at(b.data, 0) : nullptr, static_cast<int>(m));
    break;
   }
+  case Op::StoreLabel:
   case Op::EditPopupLabel:
   case Op::InviteLabel:
   case Op::PvpLabel:
   case Op::JournalLabel:
-   rc = (method.op == Op::EditPopupLabel ? client.edit_popup_label :
+   rc = (method.op == Op::StoreLabel ? client.store_label :
+                 method.op == Op::EditPopupLabel ? client.edit_popup_label :
                  method.op == Op::InviteLabel ? client.invite_label :
                  method.op == Op::PvpLabel ? client.pvp_label : client.journal_label)(integers[0], integers[1], integers[2], text[0].c_str());
    break;
@@ -2744,6 +2797,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
    break;
   }
+  case Op::StoreBounds:
   case Op::ExamineBounds:
   case Op::EditPopupBounds:
   case Op::InviteBounds:
@@ -2751,7 +2805,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::JournalBounds:
   case Op::SheetBounds: {
    std::array<float, 4> rect{};
-   auto bounds = method.op == Op::ExamineBounds ? client.examine_bounds : method.op == Op::EditPopupBounds ? client.edit_popup_bounds :
+   auto bounds = method.op == Op::StoreBounds ? client.store_bounds :
+                 method.op == Op::ExamineBounds ? client.examine_bounds : method.op == Op::EditPopupBounds ? client.edit_popup_bounds :
                  method.op == Op::InviteBounds ? client.invite_bounds :
                  method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
    rc = bounds(integers[0], integers[1], integers[2], rect.data());
@@ -2761,6 +2816,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::SheetWindow:
    rc = client.sheet_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
+  case Op::StorePick:
   case Op::ExaminePick:
   case Op::EditPopupPick:
   case Op::InvitePick:
@@ -2768,7 +2824,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::JournalPick:
   case Op::SheetPick: {
    int slot{};
-   auto pick = method.op == Op::ExaminePick ? client.examine_pick : method.op == Op::EditPopupPick ? client.edit_popup_pick :
+   auto pick = method.op == Op::StorePick ? client.store_pick :
+                 method.op == Op::ExaminePick ? client.examine_pick : method.op == Op::EditPopupPick ? client.edit_popup_pick :
                  method.op == Op::InvitePick ? client.invite_pick :
                  method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
    rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
@@ -2804,9 +2861,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.quickbar_close(integers[0], id, signed64);
    break;
   case Op::ActionQueueArt:
+  case Op::StoreItem:
   case Op::ExamineImage:
   case Op::QuickbarIcon: {
-   Variant refs(args[method.op == Op::ActionQueueArt ? 2 : method.op == Op::ExamineImage ? 3 : 6]);
+   Variant refs(args[method.op == Op::ActionQueueArt ? 2 : method.op == Op::ExamineImage ? 3 : method.op == Op::StoreItem ? 10 : 6]);
    const auto n = Variant(refs, "size", nullptr, 0).integer();
    if (n < 0 || n > INT32_MAX) return "Invalid Alloy icon texture count";
    std::vector<std::string> names(static_cast<size_t>(n));
@@ -2819,6 +2877,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    if (method.op == Op::ActionQueueArt) {
     rc = client.action_queue_art(integers[0], id, pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n));
+    break;
+   }
+   if (method.op == Op::StoreItem) {
+    PackedInput rows(args[11], as_indices);
+    rc = client.store_item(integers[0], integers[1], integers[2], object_ids[3], integers[4], integers[5],
+                           integers[6], integers[7], integers[8], text[0].c_str(),
+                           pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
+                           rows.count ? index_at(rows.data, 0) : nullptr, rows.count);
     break;
    }
    if (method.op == Op::ExamineImage) {
@@ -3068,6 +3134,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
+       method.op == Op::StoreBounds || method.op == Op::StorePick ||
+       method.op == Op::StoreMetrics || method.op == Op::StoreSpan ||
        method.op == Op::ExamineRef || method.op == Op::ExamineBounds || method.op == Op::ExaminePick ||
        method.op == Op::ExamineMetrics || method.op == Op::ExamineSpan ||
        method.op == Op::InviteRef || method.op == Op::InviteBounds || method.op == Op::InvitePick ||

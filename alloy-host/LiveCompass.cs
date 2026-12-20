@@ -48,7 +48,7 @@ internal sealed partial class LiveArea
             {
                 owner = _partyOwner, scene = _compassScene.Value, camera = _compassCamera.Value,
                 requests = _compassViews, time, length,
-                issued = !_popupPlaced && !_examPlaced && !_invitePlaced && _compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+                issued = !_storePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                     ? (int?)DbGui.LastIssued : null,
                 heading = _compassRequested ? CompassCaption(doc) : null, vertices = doc.QuadVerts,
                 x = SceneDb.CamViewX[_compassCamera.Index], runs = DbAnim.RunCount(_compassDial),

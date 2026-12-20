@@ -109,6 +109,7 @@ func _inventory_subject(row: Dictionary) -> Dictionary:
 	if row.channel!="C": actions.erase("container_owned")
 	return {"cell":[row.get("slot"),row.get("x"),row.get("y")],"price":row.get("price"),
 		"item":source.get("item"),"location":null if is_instance_valid(alloy_menu) else source.get("inventoryLocation"),
+		"merchantAdmission":source.get("inventoryAdmission") if row.channel=="M" else null,
 		"actorLifetime":inventory.objects.get(inventory.controlled_id,{}).get("clientKnownLifetime"),
 		"lifetime":source.get("clientKnownLifetime"),"equipmentOwner":source.get("equipmentOwnerId"),
 		"container":inventory.container_serial if row.channel=="C" else -1,"actions":actions}
@@ -202,7 +203,7 @@ func context(row: Dictionary) -> Dictionary:
 	var first_ring:=128 if int(row.get("slotMask",0))&128 else 256; var filled:=false
 	for equipped in inventory.inventories.get("I",{}).get("entries",[]):
 		if int(equipped.get("slot",0))==first_ring: filled=true
-	return {"channel":row.channel,"owned":int(location.get("ownerId",-1))==inventory.controlled_id,"slots":int(row.get("slotMask",Rules.number(Rules.cell(base,"EquipableSlots"),0))),"stack":int(row.get("stack",1)),"store":inventory.store.get("open",false),"container":Rules.number(Rules.cell(base,"Container"),0)!=0,"container_open":container_id==int(row.itemId),"container_owned":container_owned,"learning":learning,"ring_filled":filled,"pending":row.get("pending",false)}
+	return {"channel":row.channel,"owned":location.get("ownerId")==inventory.controlled_id,"slots":int(row.get("slotMask",Rules.number(Rules.cell(base,"EquipableSlots"),0))),"stack":int(row.get("stack",1)),"store":inventory.store.get("open",false),"container":Rules.number(Rules.cell(base,"Container"),0)!=0,"container_open":container_id==int(row.itemId),"container_owned":container_owned,"learning":learning,"ring_filled":filled,"pending":row.get("pending",false)}
 func _actions(row: Dictionary,page: Dictionary) -> Array:
 	var values: Array=[]; var source:=item(); var ctx:=context(row)
 	match str(page.kind):

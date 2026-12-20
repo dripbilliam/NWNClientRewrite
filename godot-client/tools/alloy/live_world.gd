@@ -602,6 +602,10 @@ func _release_hud_strips(ui, suspend := false) -> String:
 	if is_instance_valid(dialogs) and is_instance_valid(dialogs.edit):
 		var issue: String = dialogs.edit.suspend(_generation) if suspend else dialogs.edit.release(_generation)
 		if not issue.is_empty(): return issue
+	if is_instance_valid(ui.inventory) and is_instance_valid(ui.inventory.store_skin):
+		var store = ui.inventory.store_skin
+		var store_error: String = store.suspend(_generation) if suspend else store.release(_generation)
+		if not store_error.is_empty(): return store_error
 	if is_instance_valid(ui.examine_skin):
 		var examine_error: String = ui.examine_skin.release(_generation)
 		if not examine_error.is_empty(): return examine_error
@@ -753,6 +757,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ui.desktop.sheet_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.journal_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.alloy_header.sync(_generation, _hud_pixel)): return false
+	if not _accept(ui.inventory.store_skin.sync_frame(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.popup.alloy.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.examine_skin.sync_frame(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.shortcut_dialogs.edit.sync_frame(_generation, _hud_pixel)): return false

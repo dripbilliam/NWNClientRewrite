@@ -1058,6 +1058,17 @@ export class NetworkGameSession extends EventEmitter {
  async storeInput({areaId,areaGeneration,actorId,storeGeneration,operation,itemId,panel,page,x,y,sourceCell,identifyPrice}){
   const world=this.world,actor=this.controlledActor(areaId,areaGeneration),store=world.store,item=world.registry.get(itemId),location=item?.inventoryLocation;
   if(actor.id!==actorId||!store?.open||store.generation!==storeGeneration)throw new Error('Native store request is stale');
+  if(world.cxInventory&&operation==='buy'){
+   // Stock has no disclosed merchant owner ID. Match the uninterrupted
+   // membership and terms the player saw, even if the item ID was reused.
+   if(sourceCell?.channel!=='M'||location?.channel!=='M'||item.inventoryLocationStatus!=='current'||
+      !Number.isSafeInteger(sourceCell.inventoryAdmission)||sourceCell.inventoryAdmission<=0||
+      sourceCell.inventoryAdmission!==item.inventoryAdmission||sourceCell.x!==location.x||sourceCell.y!==location.y||
+      sourceCell.stack!==(item.item?.stackSize??item.item?.field454??1)||
+      !Number.isSafeInteger(sourceCell.cost)||sourceCell.cost!==item.item?.cost||
+      !world.inventories.get('M')?.entries.some(row=>row.id===itemId&&row.x===location.x&&row.y===location.y))
+    throw Error('Merchant stock selection changed');
+  }
   if(world.cxInventory&&operation==='sell'&&sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,actor.id);
   if(world.cxInventory&&operation==='identify'){
    if(sourceCell?.inventoryAdmission===undefined)throw Error('Inventory selection changed');

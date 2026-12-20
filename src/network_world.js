@@ -762,7 +762,7 @@ export class NetworkWorld {
        // addSerial counts every receipt. An admission instead follows one
        // uninterrupted membership, even if the server refreshes the row.
        const where=item.inventoryLocation;
-       if(!['R','I','C','A','B','i','r'].includes(channel)){
+       if(!['R','I','C','M','A','B','i','r'].includes(channel)){
         if(item.inventoryAdmission!=null)item.inventoryAdmission=null;
        }else if(item.inventoryAdmission==null||item.replicationRemoved||item.inventoryLocationStatus!=='current'||
                 where?.channel!==channel||where.ownerId!==ownerId||view.entries[index]?.id!==record.id){
@@ -789,7 +789,7 @@ export class NetworkWorld {
       item.inventoryLocation={channel,ownerId,...position};
       // CX observes the actual AddItem receipt, even for a refresh that
       // repeats the same cell. Stage the counter with the packet's view.
-      if(this.cxInventory&&['R','I','C','A','B','r','i'].includes(channel)){
+      if(this.cxInventory&&['R','I','C','M','A','B','r','i'].includes(channel)){
        view.addSerial=(view.addSerial??0)+1;
        item.inventoryLocation.addSerial=view.addSerial;
       }

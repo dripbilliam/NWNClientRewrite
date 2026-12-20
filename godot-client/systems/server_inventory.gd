@@ -738,6 +738,7 @@ func render() -> void:
 	if scene_icon_backend_selected: sync_scene_icon_host()
 
 func render_store(store: Dictionary) -> void:
+	if cx_inventory: return
 	if store.get("open", false) and not is_instance_valid(store_panel):
 		store_panel = preload("res://systems/server_store.gd").new()
 		store_panel.setup(self, layout_storage)
@@ -910,7 +911,7 @@ func position_scene_icon(entry: int) -> bool:
 	return host.bind_slot(str(entry),str(row.key),row.bundle,anchor,backpack_item_alpha(entry))
 
 func install_scene_icon(view: int,entry: int,key: String,bundle: Dictionary) -> bool:
-	if view!=view_id or not is_instance_valid(store_icon_host if cx_inventory else scene_host) or not items.has(entry) or key.is_empty() or bundle.is_empty(): return false
+	if cx_inventory or view!=view_id or not is_instance_valid(scene_host) or not items.has(entry) or key.is_empty() or bundle.is_empty(): return false
 	scene_icon_bindings[entry]={"key":key,"bundle":bundle}
 	if buttons.has(entry):
 		buttons[entry].image.texture=null; buttons[entry].caption.hide()
@@ -955,7 +956,7 @@ func _equipment_icon_hidden(entry: int) -> bool:
 	return not equipment.visible or (is_instance_valid(overview) and overview.visible and not overview.equipment_host.visible)
 
 func select_item(id: int) -> void:
-	if backpack_reopen_pending or cx_inventory and not items.has(id): return
+	if backpack_reopen_pending or cx_inventory: return
 	if examine_mode and items.has(id):
 		examine_mode=false
 		if item_controls.has("examine"): item_controls.examine.set_pressed_no_signal(false)

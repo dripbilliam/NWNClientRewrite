@@ -342,6 +342,48 @@ test('CX owns the away and return requests, including repeated replies to the sa
  assert.equal(h.sent.length,4);
 });
 
+test('a CX purchase needs the same disclosed merchant membership, cell, cost and stack',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000112;
+ t.after(()=>s.disconnect());
+ const w=s.world;
+ w.cxInventory=true;
+ w.apply({kind:'store-open',panel:0,sellRate:100,gold:500});
+ const scope={areaId:AREA,areaGeneration:2,actorId:PC,storeGeneration:w.store.generation,operation:'buy',itemId};
+ const add={action:'inventory',channel:'M',operation:'A',id:itemId,x:1,y:0,item:{baseItem:1,field454:2,cost:17}};
+ const remove={action:'inventory',channel:'M',operation:'D',id:itemId};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const raw=new RawCombatEvents();
+ const cell=()=>{
+  const item=w.registry.get(itemId);
+  const row=w.entityDisclosures.transportRow(item,raw.object(item));
+  return {channel:'M',x:1,y:0,cost:17,stack:2,inventoryAdmission:row.inventoryAdmission};
+ };
+ const buy=sourceCell=>s.storeInput({...scope,sourceCell});
+ await update(add);
+ const held=cell();
+ assert.ok(Number.isSafeInteger(held.inventoryAdmission)&&held.inventoryAdmission>0);
+ await update(add);
+ assert.deepEqual(cell(),held);
+ await assert.rejects(buy(),/stock selection changed/);
+ for(const change of [{channel:'R'},{x:2},{y:1},{stack:1},{cost:18},{inventoryAdmission:0}])
+  await assert.rejects(buy({...held,...change}),/stock selection changed/);
+ await update(remove,add);
+ const fresh=cell();
+ assert.notEqual(fresh.inventoryAdmission,held.inventoryAdmission);
+ await assert.rejects(buy(held),/stock selection changed/);
+ assert.equal(sent.length,0);
+ assert.equal((await buy(fresh)).sent,true);
+ assert.deepEqual(sent[0].slice(0,3),[112,7,1]);
+ assert.equal(w.store.gold,500);
+ assert.equal(w.registry.get(itemId).inventoryLocation.channel,'M');
+ await s.storeInput({...scope,operation:'panel',panel:1});
+ await assert.rejects(buy(fresh),/stock selection changed/);
+ await update(add);
+ assert.notEqual(cell().inventoryAdmission,fresh.inventoryAdmission);
+ await assert.rejects(buy(fresh),/stock selection changed/);
+ assert.equal(sent.length,2);
+});
+
 test('a withdrawn drag cannot act on the same item re-admitted in the same cell',async t=>{
  const {s,sent,deliver}=harness(),itemId=0x80000102,partner=0x80000103;
  t.after(()=>s.disconnect());

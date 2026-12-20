@@ -215,6 +215,10 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	if is_instance_valid(ui.examine_skin) and ui.examine.allows_pointer_capture():
 		var examine_slot: int = ui.examine_skin.pick(point)
 		return examine_slot >= 0 and (not wheel or examine_slot >= 9)
+	var merchant = ui.inventory.store_skin
+	if is_instance_valid(merchant) and merchant.allows_pointer_capture():
+		var stock_slot: int = merchant.pick(point)
+		if stock_slot >= 0 and (not wheel or stock_slot == 9 or stock_slot >= 32): return true
 	var desktop = ui.desktop
 	var players = desktop.players_frame
 	if is_instance_valid(players) and players.alloy_header != null:

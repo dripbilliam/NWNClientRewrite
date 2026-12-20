@@ -413,15 +413,12 @@ func _target(point: Vector2) -> String:
 		var hit: int = skin.alloy_pick.call(point)
 		if hit >= 0: slot = hit
 	var tag := 0
-	var store = inventory.ui.store_panel
+	var store = inventory.store_skin
 	var store_drag := {}
-	if is_instance_valid(store) and store.is_visible_in_tree():
-		if store.repository.is_visible_in_tree() and store.repository.get_global_rect().has_point(point):
-			tag = STORE_TAG
-		var data: Dictionary = inventory.ui.active_item_drag()
-		if not data.is_empty():
-			var row: Dictionary = inventory.valid_item(data)
-			if row.get("channel") == "M": store_drag = row
+	if not _associate and is_instance_valid(store) and store.is_visible_in_tree():
+		var picked: int = store.pick(point)
+		if picked == 9 or picked >= 32: tag = STORE_TAG
+		store_drag = store.active_drag()
 	if is_instance_valid(ui.barter) and ui.barter.active():
 		var grid = ui.barter.view.grids.get("B")
 		if is_instance_valid(grid) and grid.is_visible_in_tree() and grid.get_global_rect().has_point(point):
@@ -550,6 +547,7 @@ func _action(event: Array) -> String:
 			inventory.send_command(command)
 		"Buy", "sell":
 			if not inventory.store.get("open", false): return ""
+			if _associate or not inventory.store_skin.accepts_drop(kind, id): return ""
 			var request := {"kind":"native-store", "operation":"buy" if kind == "Buy" else "sell",
 					"itemId":id, "storeGeneration":int(inventory.store.generation)}
 			if kind == "Buy" and x != 255:

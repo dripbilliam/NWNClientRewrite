@@ -308,8 +308,13 @@ func configure_stock_window_slots() -> void:
 	if not alloy_party:
 		desktop.book_frame.native_slot_windows_changed.connect(watch_stock_memorization, CONNECT_DEFERRED)
 		watch_stock_memorization()
-	controls.child_entered_tree.connect(func(child: Node):
-		if child == inventory.ui.store_panel: watch_stock_store.call_deferred(child))
+	if alloy_party:
+		# CX owns its inventory window independently of the stock panel slots.
+		stock_window_slots.watch(inventory.store_skin, StockWindowSlots.REGULAR_PRIORITY, Callable(), Callable(), null,
+			func() -> int: return int(inventory.store.get("generation", -1)))
+	else:
+		controls.child_entered_tree.connect(func(child: Node):
+			if child == inventory.ui.store_panel: watch_stock_store.call_deferred(child))
 	stock_window_slots.set_enabled(true)
 
 func watch_stock_memorization() -> void:
@@ -332,8 +337,11 @@ func set_manual_minimap_placement(enabled: bool) -> void:
 func stock_window_eviction_ready() -> bool:
 	if closed or not presentation_admitted or playing_options_active or get_viewport().gui_is_dragging(): return false
 	if alloy_party and (inventory.alloy_inventory.dragging or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return false
-	var store = inventory.ui.store_panel
-	if is_instance_valid(store) and store.selection.visible: return false
+	if alloy_party:
+		var merchant = inventory.store_skin
+		if is_instance_valid(merchant) and (merchant.has_pointer_capture() or
+				is_instance_valid(merchant.confirmation) and merchant.confirmation.visible): return false
+	elif is_instance_valid(inventory.ui.store_panel) and inventory.ui.store_panel.selection.visible: return false
 	for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
 		if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
 	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
