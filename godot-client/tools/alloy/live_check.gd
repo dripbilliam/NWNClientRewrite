@@ -232,7 +232,7 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		"hits":hits, "layoutModels":desktop.party_frame.layout_models,
 		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
 		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":true}
-	_advance("party tooltip", 14)
+	_advance("party tooltip", 65)
 	issue = await PartyTipCheck.run(self, visit)
 	if session.closing or not is_processing(): return false
 	if not issue.is_empty():

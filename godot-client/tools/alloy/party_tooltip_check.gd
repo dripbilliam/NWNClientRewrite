@@ -1,9 +1,8 @@
 extends RefCounted
 ## The ordinary DensePerf HUD after closing the area map. All pointer events
 ## stay in this viewport. The live check owns cancellation and the deadline.
-const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
+const PartyLayout = preload("res://systems/native_data/party_bar_layout.gd")
 const Bubbles = preload("res://systems/native_data/radial_text.gd")
-const MODEL := "pb_but_map"
 
 static func _move(window: Window, point: Vector2) -> void:
 	var motion := InputEventMouseMotion.new()
@@ -23,6 +22,22 @@ static func _godot_clear(tips) -> bool:
 		and (not is_instance_valid(router.plain_panel) or not router.plain_panel.visible)
 
 static func run(check, visit: Dictionary) -> String:
+	var ui = check.session.gameplay_ui
+	var party = ui.desktop.party
+	var results := {}
+	visit.partyTooltips = results
+	for action in party.actions:
+		var row: Array = PartyLayout.ACTIONS[action.id]
+		var control: Button = party.action_buttons[action.index]
+		var issue := await _hover(check, visit, control, row[0], ui.text.raw({"strRef":int(row[2])}))
+		if not issue.is_empty() or check.session.closing or not check.is_processing(): return issue
+	var player: Dictionary = party.rows[0]
+	var portrait: Button = party.cards[player.entryId].get_node("Box/Portrait")
+	var caption := str(player.label)
+	if player.health is Dictionary: caption += " %d/%d" % [player.health.current, player.health.maximum]
+	return await _hover(check, visit, portrait, "pb_portrait", caption)
+
+static func _hover(check, visit: Dictionary, button: Button, model: String, label: String) -> String:
 	var session = check.session
 	var renderer = session._alloy_renderer
 	var world = session.world
@@ -31,19 +46,17 @@ static func run(check, visit: Dictionary) -> String:
 	var desktop = ui.desktop
 	var party = desktop.party
 	var tips = desktop.party_frame.frame.tooltips
-	var button := MapCheck._button(party)
-	var label: String = ui.text.raw({"strRef":0x1b7c})
-	var result := {"success":false, "waiting":"clear prior hover", "model":MODEL,
+	var result := {"success":false, "waiting":"clear prior hover", "model":model,
 		"owner":party.actor_id, "triggered":false, "submitted":0, "cleared":0}
-	visit.partyTooltip = result
+	visit.partyTooltips[model] = result
 	if not check._same_visit(world, visit) or not party.alloy_party or not is_instance_valid(button) \
 			or not is_instance_valid(tips) or tips.closed or not is_instance_valid(tips.router) \
-			or button.get("model_name") != MODEL or not button.get("bounds_ready") \
+			or button.get("model_name") != model or not button.get("bounds_ready") \
 			or label.is_empty() or button.tooltip_text != label or not button.get_meta("native_tooltip_managed", false):
-		return "Missing current map button or localized tooltip"
+		return "Missing current party button or localized tooltip for " + model
 	var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 	if not button.call(&"_has_point", button.size * 0.5) or button.call(&"_get_tooltip", button.size * 0.5) != "":
-		return "Map button requires CX hit and no engine tooltip"
+		return "Party control requires CX hit and no engine tooltip for " + model
 	var initial: Dictionary = renderer.stats()
 	if not initial.get("partyPanel") is Dictionary: return "Missing CX party scene before tooltip"
 	var scene: int = initial.partyPanel.scene
@@ -59,7 +72,7 @@ static func run(check, visit: Dictionary) -> String:
 				or not is_instance_valid(ui) or ui != session.gameplay_ui or not is_instance_valid(desktop) \
 				or desktop != ui.desktop or not is_instance_valid(party) or party != desktop.party \
 				or desktop.area_map.visible or desktop.area_map.wanted or not is_instance_valid(button) \
-				or button != MapCheck._button(party) or not is_instance_valid(tips) or tips.closed:
+				or not party.is_ancestor_of(button) or not is_instance_valid(tips) or tips.closed:
 			return "Party tooltip lost its owner or the map reopened"
 		var stats: Dictionary = renderer.stats()
 		var panel: Variant = stats.get("partyPanel")
@@ -72,7 +85,7 @@ static func run(check, visit: Dictionary) -> String:
 		var shown: Dictionary = tips.router.displayed
 		var native: Variant = panel.tooltip
 		if not _godot_clear(tips) or button.tooltip_text != label:
-			return "Godot tooltip displayed or stale UI label while checking " + MODEL
+			return "Godot tooltip displayed or stale UI label while checking " + model
 		if not hovering:
 			if window.gui_get_hovered_control() == button or not info.is_empty() or shown.get("alloy_party",false):
 				return "Party tooltip remained selected after viewport motion"
@@ -87,26 +100,26 @@ static func run(check, visit: Dictionary) -> String:
 				if result.cleared < 2: continue
 				result.erase("waiting")
 				result.success = true
-				print("ALLOY live • party tooltip • ",result)
+				print("ALLOY live • native tooltip • ", model, " • ", result.bubble)
 				return ""
 			result.waiting = "normal hover trigger"
 			hovering = true
 			_move(window, point)
 			continue
-		if window.gui_get_hovered_control() != button: return "Viewport hover missed the native map control"
+		if window.gui_get_hovered_control() != button: return "Viewport hover missed the native control " + model
 		if info.is_empty():
 			if result.triggered or native != null: return "CX tooltip disagrees with router selection"
 			continue
 		if shown.get("control") != button or shown.get("owner") != button.get_instance_id() \
 				or not shown.get("alloy_party",false) or shown.has("rich") or shown.has("comparison") \
-				or info.model != MODEL or info.label != label or info.below or info.point != Vector2(Vector2i(point)):
-			return "Incorrect map tooltip ownership, raw label or trigger point " + str(info)
+				or info.model != model or info.label != label or info.below or info.point != Vector2(Vector2i(point)):
+			return "Incorrect party tooltip ownership, raw label or trigger point " + str(info)
 		result.triggered = true
 		result.waiting = "submitted native bubble and text"
 		if native == null:
 			if result.submitted > 0: return "CX lost an active party tooltip"
 			continue
-		if not native is Dictionary or native.model != MODEL or native.scene == 0 or native.scene == panel.scene \
+		if not native is Dictionary or native.model != model or native.scene == 0 or native.scene == panel.scene \
 				or not Bubbles.BUBBLES.any(func(row): return row[2] == native.bubble):
 			return "Unexpected native tooltip scene " + str(native)
 		if native.vertices <= 0 or not native.atlas or native.issued < 2:
