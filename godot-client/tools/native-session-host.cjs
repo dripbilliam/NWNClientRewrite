@@ -427,7 +427,7 @@ async function finish(reason){
    const lighting=visit=>{
     const s=visit.shadows,n=s?.requested,l=visit.lighting;
     return l?.latched===true&&l.ambient===true&&l.diffuse===true&&l.sun===true&&l.sunShadows===true&&
-     s?.cascades===4&&Number.isSafeInteger(s.sunViews)&&s.sunViews>0&&s.sunFrames===visit.frames-1&&
+     s?.cascades===4&&Number.isSafeInteger(s.sunViews)&&s.sunViews>0&&s.sunFrames===visit.frames&&
      [l.ambientR,l.diffuseR,l.directionZ,l.radius,l.inverse,l.factor,l.dayDim].every(x=>Number.isFinite(x)&&x>0)&&
      visit.fogVerified===true&&l.fog===true&&l.followsPlayer===true&&visit.environmentVerified===true&&
      Number.isSafeInteger(l.areaFlags)&&l.areaFlags>=-2147483648&&l.areaFlags<=2147483647&&

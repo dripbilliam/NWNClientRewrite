@@ -31,6 +31,7 @@ var _lit_frames_before_walk := 0
 var _departures_before_walk := 0
 var _lit_frames_before_camera := 0
 var _sun_frames_before_walk := 0
+var _sun_frames_before_camera := 0
 var _start_alloy := Vector3.ZERO
 var _walk_poses := {}
 var _walk_clips := {}
@@ -540,6 +541,7 @@ func _process(_delta: float) -> void:
 			if not _dense_lights(current): return
 			_shadow_min = session.native_point_shadow_limit()
 			_lit_frames_before_camera = int(current.shadows.framesAtBudget)
+			_sun_frames_before_camera = int(current.shadows.sunFrames)
 			_shadow_samples = 0
 			_grass_refresh_start = -1
 			_start_frames = int(current.frames)
@@ -595,8 +597,12 @@ func _process(_delta: float) -> void:
 			current.environmentVerified = true
 			var shadows: Dictionary = current.shadows
 			if not current.lighting.sunShadows or int(shadows.cascades) != 4 or int(shadows.sunViews) <= 0 \
-					or int(shadows.sunFrames) != int(current.frames) - 1:
-				_fail("Expected all DensePerf sun cascades after the first bounds upload")
+					or int(shadows.sunFrames) != int(current.frames) \
+					or int(shadows.sunFrames) - _sun_frames_before_camera != samples:
+				result.sun_failure = {"enabled": current.lighting.sunShadows, "cascades": shadows.cascades,
+					"views": shadows.sunViews, "fresh": shadows.sunFrames, "frames": current.frames,
+					"start_fresh": _sun_frames_before_camera, "start_frames": _start_frames}
+				_fail("DensePerf needs all four sun cascades on every presented frame")
 				return
 			current.cameraFramesAtBudget = int(shadows.framesAtBudget) - _lit_frames_before_camera
 			if int(current.cameraFramesAtBudget) != (samples if requested > 0 else 0) or _shadow_min != requested or _shadow_samples < 120 \

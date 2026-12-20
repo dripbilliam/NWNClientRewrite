@@ -86,7 +86,7 @@ function completeCheck(){
    latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:49,placeableLights:48,
   localOwners:{placed:48,invalid:0,player:[{program:302,model:'fx_light_clr'}]},
-  shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
+  shadows:{cascades:4,sunViews:29,sunFrames:frames,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,
     spell_preview:{active:true,cleared:true,type:2,shape:1,spell:58,sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1},
@@ -341,7 +341,8 @@ test('both Alloy visits need camera movement, active area, visible draws and fau
    {lighting:null},{lighting:{...visits[index].lighting,latched:false}},{lighting:{...visits[index].lighting,sun:false}},
    {lighting:{...visits[index].lighting,dayDim:1}},{lighting:{...visits[index].lighting,diffuseR:0}},
    {shadows:{...visits[index].shadows,cascades:3}},{shadows:{...visits[index].shadows,sunViews:0}},
-   {shadows:{...visits[index].shadows,sunFrames:visits[index].frames-2}},
+   {shadows:{...visits[index].shadows,sunFrames:visits[index].frames-1}},
+   {shadows:{...visits[index].shadows,sunFrames:visits[index].frames+1}},
    {shadows:{...visits[index].shadows,areaDrawCalls:0}},{shadows:{...visits[index].shadows,boundMaps:0}},{height:0},{width:0},
    {player:false},{controlled:null},{playingActors:0},{actors:0},{publishedActors:0},{actorParts:2},{pieces:0},{plt:0},
    {draws:0},{draws:1.5},{frames:1,presents:1},{presents:0},{presents:127},{camera_degrees:1},
