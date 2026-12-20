@@ -592,6 +592,9 @@ var target_selection_enabled := false
 var target_selection: Dictionary = {}
 var target_options := preload("res://systems/native_data/target_selection_options.gd").new()
 var chat_enhancements_enabled := false
+# The startup-selected Alloy spellbook owns its settings in the CX profile.
+var alloy_spellbook := false
+const GODOT_SPELLBOOK_TOGGLES := ["spellbook_enhancements_enabled", "quickcast_enabled", "quickcast_target_hints"]
 var spellbook_enhancements_enabled := false
 var quickcast_enabled := false
 var quickcast_target_hints := false
@@ -834,8 +837,9 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	targeting_feedback_mode = saved_targeting_feedback if saved_targeting_feedback is int and saved_targeting_feedback in [0,1,2] else 2
 	var saved_class_sort: Variant=config.get_value("ui.chargen","sort-classes",true)
 	sort_creation_classes=saved_class_sort if saved_class_sort is bool else true
-	var saved_spell_sort: Variant=config.get_value("ui.spellbook","sort-spells",true)
-	sort_spellbook_spells=saved_spell_sort if saved_spell_sort is bool else true
+	if not alloy_spellbook:
+		var saved_spell_sort: Variant=config.get_value("ui.spellbook","sort-spells",true)
+		sort_spellbook_spells=saved_spell_sort if saved_spell_sort is bool else true
 	var saved_invite: Variant=config.get_value("ui.party.invite-popup","enabled","")
 	if saved_invite is bool:
 		party_invite_popup=saved_invite
@@ -988,6 +992,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("enhancements","quickbar_position_locked",false)
 	quickbar_position_locked=value if value is bool else false
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
+		if alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES: continue
 		var default_enabled: bool = key == "recover_invalid_visuals"
 		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, default_enabled)
 		set(key, value if value is bool else default_enabled)
@@ -1043,7 +1048,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
-		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS))
+		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS, alloy_spellbook))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
 	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
@@ -1053,6 +1058,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	dust_light_bounds_toggle.set_pressed_no_signal(show_dust_light_bounds)
 	dust_light_bounds_toggle.toggled.connect(set_show_dust_light_bounds)
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
+		if alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES: continue
 		var toggle: CheckBox = built.nodes[key + "_toggle"]
 		toggle.set_pressed_no_signal(bool(get(key)))
 		toggle.toggled.connect(_set_client_feature_toggle.bind(key))
@@ -1085,7 +1091,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		persist("audio_crossfade_duration", duration, "enhancements")
 		area_mix_changed.emit())
 	nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
-	target_options.bind(built.nodes, target_selection, set_target_selection)
+	target_options.bind(built.nodes, target_selection, set_target_selection, alloy_spellbook)
 	for field: String in overhead_enhancements:
 		var control: Control = built.nodes["overhead_" + field]
 		if control is CheckBox:
@@ -1677,7 +1683,6 @@ func stock_values() -> Dictionary:
 		"render_cloaks": render_cloaks_enabled,
 		"generate_plt_with_shaders": generate_plt_with_shaders,
 		"sort_creation_classes": sort_creation_classes,
-		"sort_spellbook_spells": sort_spellbook_spells,
 		"party_invite_popup": party_invite_popup,
 		"can_click_self": can_click_self,
 		"display_loadscreen_hints_in_chatlog": display_loadscreen_hints_in_chatlog,
@@ -1734,6 +1739,7 @@ func stock_values() -> Dictionary:
 		"mouse_scale_enabled": mouse_scale_enabled,
 		"mouse_scale": mouse_scale
 	}.merged(camera_limits)
+	if not alloy_spellbook: values.sort_spellbook_spells = sort_spellbook_spells
 	values.merge(self_cast_confirmation)
 	for field: String in KEYHOLE_KEYS:
 		values[field] = keyhole_preferences[KEYHOLE_KEYS[field]]
@@ -1980,7 +1986,7 @@ func set_sort_creation_classes(enabled: bool) -> void:
 	stock_values_changed.emit()
 
 func set_sort_spellbook_spells(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or sort_spellbook_spells==enabled: return
+	if not stock_edit_originals.has("sort_spellbook_spells") or sort_spellbook_spells==enabled: return
 	sort_spellbook_spells=enabled
 	stock_values_changed.emit()
 
@@ -2797,7 +2803,7 @@ func cancel_stock_edit() -> void:
 	set_render_cloaks(stock_edit_originals.render_cloaks)
 	set_generate_plt_with_shaders(stock_edit_originals.generate_plt_with_shaders)
 	set_sort_creation_classes(stock_edit_originals.sort_creation_classes)
-	set_sort_spellbook_spells(stock_edit_originals.sort_spellbook_spells)
+	if not alloy_spellbook: set_sort_spellbook_spells(stock_edit_originals.sort_spellbook_spells)
 	set_party_invite_popup(stock_edit_originals.party_invite_popup)
 	set_can_click_self(stock_edit_originals.can_click_self)
 	set_display_loadscreen_hints_in_chatlog(stock_edit_originals.display_loadscreen_hints_in_chatlog)
@@ -2892,6 +2898,7 @@ func commit_stock_edit() -> Error:
 		var load_error := saved.load(preference_path)
 		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
 		for field: String in STOCK_CONFIG_KEYS:
+			if alloy_spellbook and field == "sort_spellbook_spells": continue
 			# An outdoor density edit must keep the torch preset from an older shared-density profile.
 			var keep_migrated_dust: bool = field == "atmosphere_torch_dust_density" \
 				and current.atmosphere_density != stock_edit_originals.atmosphere_density
@@ -2975,6 +2982,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
+	if alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES: return
 	set(key, enabled)
 	persist(key, enabled, CLIENT_FEATURE_TOGGLE_SECTIONS[key])
 	match key:

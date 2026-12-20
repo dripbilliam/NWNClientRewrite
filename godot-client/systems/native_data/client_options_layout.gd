@@ -9,7 +9,8 @@ const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66
 enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
 static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float,
-		render_scales: Array, upscalers: Array) -> Array:
+		render_scales: Array, upscalers: Array, alloy_spellbook: bool = false) -> Array:
+	var items_title := "Items" if alloy_spellbook else "Items and spells"
 	var water_choices := [["Original", 0], ["Low", 1], ["Medium", 2], ["High", 3]]
 	var shadows: Array = [label("Soft shadows")]
 	for field: String in ShadowTuning.ROWS:
@@ -84,9 +85,10 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 	return [control("column","sections",{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"size_flags_vertical":Control.SIZE_EXPAND_FILL},[
 		control("column", "enhancements", {"name": "Enhancements"}, [
 			label("Enhancements"),
-			control("column", "enhancements_group_items_spells", {"name": "Items and spells"}, [
-				label("Items and spells"),
+			control("column", "enhancements_group_items_spells", {"name": items_title}, [
+				label(items_title),
 				control("column", "enhancements_inventory", {"name": "Inventory"}, inventory),
+			] + ([] if alloy_spellbook else [
 				control("column", "enhancements_spellbook", {"name": "Spellbook"}, [
 					label("Spellbook"),
 					help_check("spellbook_enhancements_enabled_toggle", "Enable spell search and memorization loadouts",
@@ -96,7 +98,7 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					help_check("quickcast_target_hints_toggle", "Show Quickcast target hints",
 						"Shows what kinds of targets each spell accepts. The normal spell cursor and server still validate the target."),
 				]),
-			]),
+			])),
 			control("column", "enhancements_group_controls_camera", {"name": "Controls and camera"}, [
 				label("Controls and camera"),
 				control("column", "enhancements_context", {"name": "Context menus"}, [
@@ -126,7 +128,7 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					label("Target selection"),
 					help_check("target_selection_enabled_toggle", "Enable target selection shortcuts",
 						"Adds separate shortcuts for cycling, clearing and locking targets. Held Tab continues to highlight the world."),
-				] + TargetOptions.definition()),
+				] + TargetOptions.definition(alloy_spellbook)),
 				control("column", "enhancements_camera", {"name": "Camera controls"}, [
 					label("Camera controls"),
 					help_check("camera_profiles_enabled_toggle", "Use separate camera profiles",

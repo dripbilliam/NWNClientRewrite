@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Framework;
 using CX.Services.Spellbook;
+using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -32,7 +33,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (_spells != null || _ui == 0 || _area?.Generation != generation || !_area.InventoryOwner(player) ||
-                view == 0 || target == null || windowKey == null || keys == null || count != 19 || string.IsNullOrWhiteSpace(Text(character)))
+                view == 0 || target == null || windowKey == null || keys == null || count != 21 || string.IsNullOrWhiteSpace(Text(character)))
                 throw new InvalidOperationException("Invalid CX spellbook session.");
             _spells = new(generation, view, player, Text(character), new ReadOnlySpan<uint>(keys, count), target, windowKey);
             return 0;
@@ -180,7 +181,7 @@ public static unsafe partial class LiveClient
         try
         {
             var session = Spellbook(generation, view);
-            if (count != 12 || state == null || position == null || !float.IsFinite(position[0] + position[1] + position[2]) ||
+            if (count != 11 || state == null || position == null || !float.IsFinite(position[0] + position[1] + position[2]) ||
                 session.ClassesReceived != session.Input.Classes.Length)
                 throw new InvalidDataException("Incomplete CX spellbook state.");
             session.Input.PlayerPos = new(position[0], position[1], position[2]);
@@ -198,7 +199,7 @@ public static unsafe partial class LiveClient
             input.MouseY = state[8];
             input.Clicks = state[9];
             session.StockSlot = state[10];
-            session.Activate(_log!, state[11] != 0);
+            session.Activate(_log!);
             SpellbookService.SyncStandaloneInput();
             return 0;
         }
@@ -219,7 +220,11 @@ public static unsafe partial class LiveClient
                 case 1: SpellbookService.ToggleSpellbook(); break;
                 case 2: SpellbookService.ToggleQuickcast(); break;
                 case 3: SpellbookService.OpenRadialAt(x, y); break;
-                case 4: if (SpellbookService.StandaloneHit(x, y)) *value = 1; break;
+                case 4:
+                    var hit = UiHost.HitTest(x, y);
+                    if (hit != null && (hit == KnobPanelService.StandaloneWindow || SpellbookService.OwnsStandaloneWindow(hit)))
+                        *value = 1;
+                    break;
                 case 5: case 6: case 7: case 8: case 9:
                     if (SpellbookService.StandaloneMouseChord(command - 4, x, y)) *value = 1;
                     break;
@@ -241,9 +246,24 @@ public static unsafe partial class LiveClient
             session.Paste = Text(paste);
             try
             {
-                bool used = SpellbookService.StandaloneKey(checked((uint)key));
-                if (SpellbookService.StandaloneTyping && Text(text) is { Length: > 0 } typed)
-                    used |= SpellbookService.StandaloneText(typed);
+                bool used;
+                if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true)
+                {
+                    var input = session.Window;
+                    used = false;
+                    if (input.Focused && !input.Modal && GameGate.InGame)
+                    {
+                        if (key != 0) used = UiHost.DispatchKey(checked((uint)key), input.Modifiers);
+                        if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true && text != null && *text != 0)
+                            used |= UiHost.DispatchText((nint)text);
+                    }
+                }
+                else
+                {
+                    used = SpellbookService.StandaloneKey(checked((uint)key));
+                    if (SpellbookService.StandaloneTyping && Text(text) is { Length: > 0 } typed)
+                        used |= SpellbookService.StandaloneText(typed);
+                }
                 *result = session.Flags | (used ? 1 : 0);
             }
             finally { session.Paste = ""; }
@@ -288,7 +308,7 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     internal bool Installed { get; private set; }
     private readonly delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> _lookup;
     private readonly delegate* unmanaged<long, byte*, int> _windowKey;
-    private bool _quickcast;
+    private readonly KnobPanel.WindowKeys _settingsKeys;
 
     internal SpellbookConnection(int generation, long view, uint player, string character, ReadOnlySpan<uint> key,
         delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> lookup,
@@ -328,6 +348,7 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             CopyText = text => { Events.Enqueue(new("copy", Text: text)); return true; },
             PasteText = () => Paste
         };
+        _settingsKeys = new(Window, Window.Escape, Window.Return, Window.KpEnter, key[19], key[20], () => Window.Modifiers);
     }
 
     private int WindowKey(string name)
@@ -372,29 +393,26 @@ internal sealed unsafe class SpellbookConnection : IDisposable
         };
     }
 
-    internal void Activate(ExtenderLog log, bool quickcast)
+    internal void Activate(ExtenderLog log)
     {
-        if (!Installed || _quickcast != quickcast)
-        {
-            // Let the registered owners release their menu and keyboard claims
-            // before the setting can suppress the corresponding draw callbacks.
-            if (Installed && !quickcast)
-            {
-                if (SpellbookService.StandaloneRadial.Open) SpellbookService.OpenRadialAt(0, 0);
-                if (SpellbookService.StandaloneQuickcast.Open) SpellbookService.StandaloneQuickcast.OnClose!();
-            }
-            SpellbookKnobs.QuickcastEnabled.V = quickcast;
-            SpellbookKnobs.RadialEnabled.V = quickcast;
-            _quickcast = quickcast;
-        }
         if (Installed) return;
         SpellbookKnobs.Enabled.V = true;
-        SpellbookService.InstallStandalone(log, Input, Window);
-        Installed = true;
+        KnobPanelService.StandaloneKeys(_settingsKeys);
+        try
+        {
+            SpellbookService.InstallStandalone(log, Input, Window);
+            Installed = true;
+        }
+        catch
+        {
+            KnobPanelService.StandaloneKeys(null);
+            throw;
+        }
     }
 
     internal int Flags =>
-        (SpellbookService.StandaloneKeyboard ? 2 : 0) | (SpellbookService.StandaloneTyping ? 4 : 0) |
+        (SpellbookService.StandaloneKeyboard || KnobPanelService.StandaloneWindow?.WantsKeyboard == true ? 2 : 0) |
+        (SpellbookService.StandaloneTyping || KnobPanelService.StandalonePanel?.Editing == true ? 4 : 0) |
         (SpellbookService.StandaloneBook.Open ? 8 : 0) | (SpellbookService.StandaloneQuickcast.Open ? 16 : 0) |
         (SpellbookService.StandaloneRadial.Open ? 32 : 0) | (SpellbookService.StandaloneContext.Open ? 64 : 0);
 
@@ -415,7 +433,11 @@ internal sealed unsafe class SpellbookConnection : IDisposable
 
     public void Dispose()
     {
-        if (Installed) SpellbookService.ReleaseStandalone();
+        if (Installed)
+        {
+            try { KnobPanelService.StandaloneKeys(null); }
+            finally { SpellbookService.ReleaseStandalone(); }
+        }
         Installed = false;
         Events.Clear();
     }

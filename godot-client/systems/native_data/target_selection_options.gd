@@ -24,7 +24,7 @@ var _mouse_capture: MouseCapture
 var _key_service: Keys
 var _translate: Callable
 
-static func definition() -> Array:
+static func definition(alloy_spellbook: bool = false) -> Array:
 	var rows: Array = []
 	for role: String in ROLES:
 		rows.append(Controls.control("row", "", {}, [
@@ -34,6 +34,7 @@ static func definition() -> Array:
 			}),
 		]))
 	for key: String in DISPLAYS:
+		if alloy_spellbook and key == "quickcast": continue
 		rows.append(Controls.control("check", "target_selection_" + key, {
 			"text": DISPLAYS[key][0], "tooltip_text": DISPLAYS[key][1],
 		}))
@@ -65,7 +66,7 @@ func set_key_service(service: Keys, translation: Callable = Callable()) -> void:
 		_key_service.target_conflicts_changed.connect(_refresh)
 	_refresh()
 
-func bind(nodes: Dictionary, values: Dictionary, changed: Callable) -> void:
+func bind(nodes: Dictionary, values: Dictionary, changed: Callable, alloy_spellbook: bool = false) -> void:
 	if is_instance_valid(_mouse_capture):
 		_mouse_capture.set_process_input(false)
 		_mouse_capture.queue_free()
@@ -83,6 +84,7 @@ func bind(nodes: Dictionary, values: Dictionary, changed: Callable) -> void:
 		button.gui_input.connect(_key.bind(role))
 		button.focus_exited.connect(_end.bind(role))
 	for key: String in DISPLAYS:
+		if alloy_spellbook and key == "quickcast": continue
 		var button: CheckBox = nodes["target_selection_" + key]
 		button.set_pressed_no_signal(_values[key])
 		button.toggled.connect(func(value: bool): _publish(key, value))

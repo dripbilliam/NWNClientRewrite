@@ -36,7 +36,9 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 			return "Lost native spellbook session during %s: %s" % [label, panel]
 		proof.last = panel
 		if state.presents < before + 2 or not renderer.world_presented(world, visit.epoch): continue
-		if label not in ["restored", "preferenceOff"] and not cx.quickcast_enabled: return "Run-only Quickcast input was lost"
+		var settings: Variant = panel.check.settings
+		if not settings is Dictionary or not settings.radial or settings.quickcast != (label != "preferenceOff"):
+			return "Unexpected CX spell preferences during " + label
 		if int(panel.flags) != flags or cx.keyboard != bool(flags & KEYS) or cx.opened != bool(flags & BOOK) \
 				or panel.events != 0 or not cx.desktop.target.is_empty():
 			return "Unexpected spellbook state during %s flags=%d pending=%d draws=%s" % [label, panel.flags, panel.events, panel.draws]
@@ -463,6 +465,70 @@ static func _hotkeys(run, world, visit: Dictionary, cx) -> String:
 	Keyboard._key(root, KEY_K, 0, true)
 	return await _sample(run, world, visit, cx, "chordWheelClosed", 0)
 
+static func _settings_sample(run, world, visit: Dictionary, cx, label: String, quickcast: bool, typing := false) -> String:
+	var flags := KEYS | (QUICKCAST if quickcast else 0) | (4 if typing else 0)
+	var issue := await _sample(run, world, visit, cx, label, flags, 1 if quickcast else -1)
+	if not issue.is_empty(): return issue
+	var panel: Dictionary = visit.spellbook.last.check
+	var settings: Dictionary = panel.settings
+	if not panel.testProfile or panel.menu != null or not settings.open or not settings.keyboard \
+			or not settings.suppress or settings.editing != typing or settings.vertices <= 0:
+		return "CX settings lost its private profile, draw or input owner during " + label
+	return ""
+
+static func _settings(run, world, visit: Dictionary, cx) -> String:
+	var root: Window = run.session.root
+	var proof: Dictionary = visit.spellbook
+	if not proof.last.check.testProfile: return "Spell settings require the isolated CX trial profile"
+	var icons := _light_points(proof.last)
+	if icons.size() != 1: return "Expected one visible Wizard Light in Quickcast"
+	var issue := await _menu(run, world, visit, cx, icons[0], "settingsMenu", QUICKCAST)
+	if not issue.is_empty(): return issue
+	var action := _row(proof.last.check.menu, "settings")
+	if action.is_empty() or not _click(cx, action, MOUSE_BUTTON_LEFT): return "CX missed Spellbook Settings"
+	issue = await _settings_sample(run, world, visit, cx, "settingsOpen", true)
+	if not issue.is_empty(): return issue
+	var initial: Dictionary = proof.last.check.settings
+	# The value cell starts a numeric draft. Escape must discard it without
+	# closing the owning settings window or changing the spellbook size.
+	if not initial.value is Dictionary or not initial.value.hit or not _click(cx, initial.value, MOUSE_BUTTON_LEFT):
+		return "CX missed the spellbook size field"
+	issue = await _settings_sample(run, world, visit, cx, "settingsEdit", true, true)
+	if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_2, 50)
+	issue = await _settings_sample(run, world, visit, cx, "settingsTyped", true, true)
+	if not issue.is_empty(): return issue
+	if proof.last.check.settings.draft != "2": return "Missing spellbook size draft"
+	Keyboard._key(root, KEY_ESCAPE)
+	issue = await _settings_sample(run, world, visit, cx, "settingsCancelEdit", true)
+	if not issue.is_empty(): return issue
+	if proof.last.check.settings.draft != "" or proof.last.check.settings.size != initial.size:
+		return "Escape committed the spellbook size edit"
+	# Disable the open Quickcast through its real toggle, then restore it
+	# through a fresh hit in the same panel. No direct preference writes.
+	for label in ["preferenceOff", "preferenceOn"]:
+		var toggle: Variant = proof.last.check.settings.toggle
+		if not toggle is Dictionary or not toggle.hit or not _click(cx, toggle, MOUSE_BUTTON_LEFT):
+			return "CX missed the Quickcast setting during " + label
+		issue = await _settings_sample(run, world, visit, cx, label, false)
+		if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_ESCAPE)
+	issue = await _sample(run, world, visit, cx, "settingsClosed", 0)
+	if not issue.is_empty(): return issue
+	var closed: Dictionary = proof.last.check.settings
+	if closed.open or closed.keyboard or closed.suppress or closed.editing or closed.vertices != 0 \
+			or closed.size != initial.size or closed.quickcast != initial.quickcast:
+		return "CX retained the settings window or a changed preference"
+	for point: Dictionary in [initial.toggle, icons[0]]:
+		var at := root.get_final_transform().affine_inverse() * Vector2(point.x + 0.5, point.y + 0.5)
+		if cx.blocks_pointer(at): return "Closed settings or Quickcast retained its pointer"
+	issue = await _command(run, world, visit, cx, "/qc")
+	if not issue.is_empty(): return issue
+	issue = await _sample(run, world, visit, cx, "settingsRestored", QUICKCAST, 1)
+	if not issue.is_empty(): return issue
+	if _light_points(proof.last).size() != 1: return "Restored Quickcast lost its Light control"
+	return ""
+
 static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	var root: Window = run.session.root
 	cx.desktop.panel("spells")
@@ -488,6 +554,10 @@ static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	if not issue.is_empty(): return issue
 	issue = await _sample(run, world, visit, cx, "quickcast", QUICKCAST, 1)
 	if not issue.is_empty(): return issue
+	if OS.get_environment("NWNANALOG_ALLOY_SELF_CHECK") == "1" and run._character == run.CHARACTER \
+			and run.result.visits.size() == 1 and visit.epoch == run.result.visits[0].epoch:
+		issue = await _settings(run, world, visit, cx)
+		if not issue.is_empty(): return issue
 	if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and run._character == run.CHARACTER \
 			and run.result.visits.size() == 2 and is_same(visit, run.result.visits[1]):
 		issue = await _examine_and_target(run, world, visit, cx)
@@ -511,15 +581,18 @@ static func _exercise(run, world, visit: Dictionary, cx) -> String:
 			and run.result.visits.size() == 1 and visit.epoch == run.result.visits[0].epoch:
 		issue = await _hotkeys(run, world, visit, cx)
 		if not issue.is_empty(): return issue
-	# Turning off the client preference while both windows are open must
-	# release CX's viewport grab and keyboard claim as well as stop drawing.
+	# The wheel still takes precedence over an open Quickcast. Release
+	# their independent grabs without changing either preference.
 	cx.window(cx.QUICKCAST)
 	cx.window(cx.RADIAL, Vector2i(root.get_final_transform() * center))
-	if cx.window(0) != (QUICKCAST | RADIAL | KEYS): return "Could not arm the live disable check"
-	cx.quickcast_enabled = false
-	issue = await _sample(run, world, visit, cx, "preferenceOff", 0)
+	if cx.window(0) != (QUICKCAST | RADIAL | KEYS): return "Could not open wheel over Quickcast"
+	Keyboard._key(root, KEY_ESCAPE)
+	issue = await _sample(run, world, visit, cx, "wheelOverQuickcastClosed", QUICKCAST, 1)
 	if not issue.is_empty(): return issue
-	if cx.blocks_pointer(center): return "Disabled CX wheel retained pointer capture"
+	cx.window(cx.QUICKCAST)
+	issue = await _sample(run, world, visit, cx, "bothClosed", 0)
+	if not issue.is_empty(): return issue
+	if cx.blocks_pointer(center): return "Closed CX wheel retained pointer capture"
 	return ""
 
 static func check(run, world, visit: Dictionary) -> String:
@@ -541,24 +614,19 @@ static func check(run, world, visit: Dictionary) -> String:
 	if not is_instance_valid(cx) or not _current(run, world, visit, cx, cx.view) or cx.view == 0 \
 			or cx.window(0) != 0 or not desktop.target.is_empty() or desktop.radial_active():
 		return "Missing or already occupied live spellbook"
-	var saved: bool = cx.quickcast_enabled
 	proof.view = str(cx.view)
-	proof.quickcastEnabled = saved
-	# Change the current input only. Wait for the ordinary HUD sync and
-	# presentation before exercising the CX buttons, then restore it.
-	cx.quickcast_enabled = true
 	var issue := await _sample(run, world, visit, cx, "enabled", 0)
+	if issue.is_empty(): proof.quickcastEnabled = proof.last.check.settings.quickcast
 	if issue.is_empty(): issue = await _exercise(run, world, visit, cx)
 	if not issue.is_empty() and _current(run, world, visit, cx, int(proof.view)):
 		var flags: int = cx.window(0)
 		if flags & RADIAL: cx.window(cx.RADIAL)
 		if flags & QUICKCAST: cx.window(cx.QUICKCAST)
 		if flags & BOOK: cx.toggle_book()
-	if is_instance_valid(cx): cx.quickcast_enabled = saved
 	if not issue.is_empty(): return issue
 	issue = await _sample(run, world, visit, cx, "restored", 0)
 	if not issue.is_empty(): return issue
-	if cx.quickcast_enabled != saved: return "Spellbook check did not restore the active preference"
+	if proof.last.check.settings.quickcast != proof.quickcastEnabled: return "Quickcast preference was not restored"
 	proof.erase("waiting")
 	proof.erase("last")
 	proof.success = true

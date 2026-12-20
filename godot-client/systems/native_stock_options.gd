@@ -60,7 +60,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	var viewport_size := get_viewport_rect().size
 	var initial := (viewport_size - fitted_size(viewport_size)) * 0.5
 	configure("Game Options", "native-stock-options", initial, layout_path)
-	var pages := Layout.pages()
+	var pages := Layout.pages(preferences.alloy_spellbook)
 	var built := MenuBuilder.build(content, Layout.definition(pages))
 	assert(str(built.error).is_empty(), str(built.error))
 	controls = built.nodes
@@ -156,7 +156,6 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"render_cloaks": preferences.set_render_cloaks,
 		"generate_plt_with_shaders": preferences.set_generate_plt_with_shaders,
 		"sort_creation_classes": preferences.set_sort_creation_classes,
-		"sort_spellbook_spells": preferences.set_sort_spellbook_spells,
 		"party_invite_popup": preferences.set_party_invite_popup,
 		"can_click_self": preferences.set_can_click_self,
 		"display_loadscreen_hints_in_chatlog": preferences.set_display_loadscreen_hints_in_chatlog,
@@ -213,6 +212,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"mouse_scale_enabled": preferences.set_mouse_scale_enabled,
 		"mouse_scale": preferences.set_mouse_scale
 	}
+	if not preferences.alloy_spellbook: setters.sort_spellbook_spells = preferences.set_sort_spellbook_spells
 	for field: String in Layout.CameraLimits.DEFAULTS:
 		setters[field]=preferences.set_camera_limit.bind(field)
 	for field: String in Layout.KEYHOLE_ROWS:

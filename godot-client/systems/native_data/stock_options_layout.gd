@@ -179,7 +179,7 @@ const DEFAULTS := {
 	"mouse_scale": MouseCursor.SCALE_DEFAULT
 }
 
-static func pages() -> Array:
+static func pages(alloy_spellbook: bool = false) -> Array:
 	# The stock ConfigWindow registers values 1–4. A connected client
 	# has no in-process server for the stock change callback to update.
 	var difficulty := choice("host_difficulty", [["Easy", 1], ["Normal", 2], ["D&D Hardcore Rules", 3], ["Very Difficult", 4]])
@@ -438,8 +438,10 @@ static func pages() -> Array:
 			label("Sorting"),
 			setting("ui.chargen.sort-classes", edit_row("Sort Character Creation Classes",
 				check("sort_creation_classes", "")), "Sort Character Creation Classes", "Sorting"),
+		] + ([] if alloy_spellbook else [
 			setting("ui.spellbook.sort-spells", edit_row("Sort Spellbook Spells",
 				check("sort_spellbook_spells", "")), "Sort Spellbook Spells", "Sorting"),
+		]) + [
 			control("label", "radial_menu_group", {"text": "Radial Menu"}),
 			setting("ui.radial.spellcasting.always-show-as-subradial", edit_row("Spellcasting Always Show As Subradial",
 				check("group_spells", "")), "Spellcasting Always Show As Subradial", "Radial Menu"),

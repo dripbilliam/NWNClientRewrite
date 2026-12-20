@@ -755,7 +755,7 @@ func native_gameplay_ui_ready() -> void:
 	apply_target_selection_preferences()
 	apply_drawer_customization_preferences()
 	apply_chat_enhancements()
-	apply_spellbook_enhancements()
+	if not render_settings.alloy_spellbook: apply_spellbook_enhancements()
 	apply_window_appearance()
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
@@ -968,9 +968,7 @@ func apply_chat_enhancements() -> void:
 
 func apply_spellbook_enhancements() -> void:
 	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.desktop): return
-	if is_instance_valid(gameplay_ui.desktop.alloy_spells):
-		gameplay_ui.desktop.alloy_spells.quickcast_enabled = render_settings.quickcast_enabled
-		return
+	if is_instance_valid(gameplay_ui.desktop.alloy_spells): return
 	if not is_instance_valid(gameplay_ui.desktop.book): return
 	var enabled: bool = render_settings.spellbook_enhancements_enabled
 	gameplay_ui.desktop.book.set_spellbook_enhancements_enabled(enabled)
@@ -1831,6 +1829,7 @@ func run() -> void:
 	login_profiles_layer=CanvasLayer.new(); login_profiles_layer.layer=60; host.add_child(login_profiles_layer)
 	login_profiles=preload("res://systems/native_login_profiles.gd").new(); login_profiles_layer.add_child(login_profiles); login_profiles.setup(str(args.get("menu-layout","user://native-menu-layout.cfg"))); login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
+	render_settings.alloy_spellbook = is_instance_valid(_alloy_renderer)
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and not StockShadowSessionView.renderer_supported(args):
 		render_settings.configure_forward_plus_point_shadows(_apply_native_point_shadow_limit, args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
@@ -2058,7 +2057,7 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.door_checks.refresh_display())
 	render_settings.chat_enhancements_changed.connect(apply_chat_enhancements)
-	render_settings.spellbook_enhancements_changed.connect(apply_spellbook_enhancements)
+	if not render_settings.alloy_spellbook: render_settings.spellbook_enhancements_changed.connect(apply_spellbook_enhancements)
 	render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
 	render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
 	render_settings.nui_scrolling_changed.connect(apply_nui_scrolling)
@@ -2658,7 +2657,8 @@ func receive_profiled(message: Dictionary) -> void:
 			await super.receive(message)
 			if initialized and not closing and int(message.connection)==session_connection:
 				gameplay_ui.creator.sort_classes_query=func() -> bool: return render_settings.sort_creation_classes
-				gameplay_ui.desktop.sort_spells_query=func() -> bool: return render_settings.sort_spellbook_spells
+				if not render_settings.alloy_spellbook:
+					gameplay_ui.desktop.sort_spells_query=func() -> bool: return render_settings.sort_spellbook_spells
 				gameplay_ui.desktop.players_frame.popup.bind_preferences(render_settings)
 				var shadow_updates: Array[Callable] = [
 					gameplay_ui.conversation_skin.set_text_shadow,
@@ -2839,7 +2839,7 @@ func receive_profiled(message: Dictionary) -> void:
 				apply_drawer_customization_preferences()
 			if render_settings.chat_enhancements_enabled:
 				apply_chat_enhancements()
-			if render_settings.spellbook_enhancements_enabled or render_settings.quickcast_enabled:
+			if not render_settings.alloy_spellbook and (render_settings.spellbook_enhancements_enabled or render_settings.quickcast_enabled):
 				apply_spellbook_enhancements()
 			if phase == "playing": remember_hud_transfer_character()
 			update_local_server_option_scope(message.state)

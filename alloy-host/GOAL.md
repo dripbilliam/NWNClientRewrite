@@ -302,6 +302,8 @@ Small #44 standalone settings window draw and release exception under the pre-ch
 
 Small #44 standalone settings keyboard input under the same pre-change push rule. KnobPanel.Edit and its waiting key row compare SDL constants for Escape, Enter, editing and function keys. KnobPanelService polls SDL modifiers. NWNAnalog already supplies actual key codes, clipboard callbacks and held modifiers through the spell window, but the panel has no access to them. Emulating SDL or rewriting the key events in the host would be a translation layer. After this verified checkpoint, allow only the service's own standalone panel to read those same live inputs and release them on detach. Preserve the existing UiHost dispatcher, field editing, waiting, confirmation, control actions, stock defaults and all other panel instances. Key name and conflict lookups remain separate.
 
+Small #44 standalone settings draw observation correction under the pre-change push rule. The existing standalone counter reads only the last overlay batch. In native skin mode KnobPanel.Emit submits its body and clears that batch before returning, so an empty tooltip gives zero even for a full panel. After verifying the checkpoint, measure the existing service's own contribution to the active UiHost layer's recorded vertex count around Emit and DrawBatch. Keep drawing, recording, artwork and all other windows unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -24,6 +24,7 @@ public static unsafe partial class LiveClient
     private static ModelLifetimeCheck? _modelCheck;
     private static object? _modelRetirement;
     private static LiveArea? _area;
+    private static PlayerItemIcons? _settingsIcons;
     internal static LiveArea? FrameArea => _area;
     private static VkBackend? _vk;
     private static SecondaryWindow? _window;
@@ -301,6 +302,9 @@ public static unsafe partial class LiveClient
                     throw new InvalidOperationException("A settings window survived its previous area.");
                 // The stock service registers directly with UiHost, without installing engine hooks.
                 new CX.Ui.KnobPanelService().Initialize(_log!, null!);
+                // Live settings and spell windows share CX skin textures. Their catalog
+                // must outlive a player inventory or chat closed first on a disconnect.
+                if (_ui != 0) _settingsIcons = new PlayerItemIcons(_area);
             }
             GrassField.HostBegin(_area.Scene);
             AttachGlow(_area);
@@ -466,7 +470,15 @@ public static unsafe partial class LiveClient
                 finally
                 {
                     try { ReleaseSpells(); }
-                    finally { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
+                    finally
+                    {
+                        try { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
+                        finally
+                        {
+                            _settingsIcons?.Dispose();
+                            _settingsIcons = null;
+                        }
+                    }
                 }
                 _modelCheck?.ObserveScene(_area.Scene);
             }

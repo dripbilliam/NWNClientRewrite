@@ -4,7 +4,7 @@ const BACKEND := &"NwnAlloy"
 const Inputs = preload("res://tools/alloy/cx_spell_data.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const KEYS := [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER, KEY_BACKSPACE, KEY_DELETE, KEY_TAB, KEY_LEFT,
-	KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_F2, KEY_A, KEY_C, KEY_E, KEY_Q, KEY_V, KEY_X]
+	KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_F2, KEY_A, KEY_C, KEY_E, KEY_Q, KEY_V, KEY_X, KEY_F1, KEY_F12]
 const BOOK := 1
 const QUICKCAST := 2
 const RADIAL := 3
@@ -15,7 +15,6 @@ var view := 0
 var installed := false
 var opened := false
 var keyboard := false
-var quickcast_enabled := false
 var desktop
 var ui
 var _data
@@ -125,7 +124,7 @@ func _state(point: Vector2, event: InputEventWithModifiers = null, covered := fa
 		int(covered), int(event.shift_pressed if event != null else Input.is_key_pressed(KEY_SHIFT)),
 		int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
 		int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)), at.x, at.y,
-		2 if event is InputEventMouseButton and event.double_click else 1, slot, int(quickcast_enabled)])
+		2 if event is InputEventMouseButton and event.double_click else 1, slot])
 	return ClassDB.class_call_static(BACKEND, &"cx_spell_state", generation, view, int(targets[0]),
 		int(targets[1]), _data.player_position(), state)
 

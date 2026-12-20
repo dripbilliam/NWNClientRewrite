@@ -72,9 +72,44 @@ internal static class SpellbookCheck
         {
             level, player = snap.PlayerOid, slots, entries, known, points, menu = Menu(menu),
             noTarget = snap.Target.Kind == SpellTargetKind.None && !snap.Target.Valid,
-            testProfile = LiveArea.IsPrivateMenuTrial(),
+            testProfile = LiveArea.IsPrivateMenuTrial(), settings = SettingsPanel(),
             qcKey = SpellbookKnobs.QuickcastKey.V, radKey = SpellbookKnobs.RadialKey.V,
             book = new { x = book.X, y = book.Y, w = book.W, h = book.H }
+        };
+    }
+
+    private static object? SettingsPanel()
+    {
+        if (KnobPanelService.StandalonePanel is not { } panel ||
+            KnobPanelService.StandaloneWindow is not { } window) return null;
+
+        // Observe the panel's own controls and clipping. Never position a row,
+        // invoke its handler or read the contents of unrelated editor fields.
+        var toggle = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.QuickcastEnabled));
+        var size = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.Size));
+        object? Point(KnobPanel.Row? row, bool value)
+        {
+            if (!panel.Open || panel.Collapsed || row == null || panel.Greyed(row)) return null;
+            float top = panel.RowTop(row);
+            float x0, x1, y0, y1;
+            if (value) panel.ValueRect(row, top, out x0, out x1, out y0, out y1);
+            else panel.BoxRect(row, top, out x0, out x1, out y0, out y1);
+            int x = (int)((x0 + x1) * .5f), y = (int)((y0 + y1) * .5f);
+            return new
+            {
+                x, y, label = row.Text, hit = panel.List.Contains(x, y) && !panel.List.OverBar(x, y) &&
+                    y >= top && y < top + row.H && ReferenceEquals(UiHost.HitTest(x, y), window)
+            };
+        }
+        return new
+        {
+            open = panel.Open, keyboard = window.WantsKeyboard && UiHost.AnyKeyboardOwner,
+            suppress = window.SuppressChords && UiHost.AnySuppressChords,
+            vertices = KnobPanelService.StandaloneVertices,
+            quickcast = SpellbookKnobs.QuickcastEnabled.V, radial = SpellbookKnobs.RadialEnabled.V,
+            size = SpellbookKnobs.Size.V, editing = panel.Editing,
+            draft = size != null && panel.EditingRow(size) && LiveArea.IsPrivateMenuTrial() ? panel.EditText : "",
+            toggle = Point(toggle, false), value = Point(size, true)
         };
     }
 
