@@ -65,6 +65,7 @@ export class NetworkGameSession extends EventEmitter {
  #dmChooserAreas = null;
  #dmObjectDebug = null;
  #ordinaryConnection = false;
+ #merchantExamines = new Map();
 
  constructor({peer,identity,build,resources,language,openModule,onDiagnostic=()=>{},decodeMessage=decodeServerGameMessage,loadRules=loadNetworkObjectRules,loginWaypoint='',persistCharacter=null,characterExportTimeoutMs=15000,serverInfo=null,localVaultAllowed=true,preparePortal=null,portalTimeoutMs=15000,gameObjectCacheBits,stockMovementSequence=false}){
   super();loginWaypointResponse(loginWaypoint);this.loginWaypoint=loginWaypoint;this.deviceEchoReplies=0;this.loginWaypointRequests=0;this.tlkOverrideMessages=0;Object.assign(this,{peer,identity,build,resources,language,openModule,onDiagnostic,decodeMessage,loadRules});
@@ -262,6 +263,18 @@ export class NetworkGameSession extends EventEmitter {
   if(message.kind==='device-echo-request'){await this.peer.sendGameMessage(deviceEchoResponse(message.data));if(!this.closed){this.deviceEchoReplies++;this.publish();}return;}
   if(message.kind==='login-waypoint-request'){this.loginWaypointRequests++;const response=loginWaypointResponse(this.loginWaypoint);if(response)this.loginWaypoint='';if(response)await this.peer.sendGameMessage(response);if(!this.closed)this.publish();return;}
   if(message.kind==='tlk-overrides')this.tlkOverrideMessages++;
+  if(message.kind==='client-area')this.#merchantExamines.clear();
+  if(this.world.cxInventory&&message.kind==='examine'&&message.type==='item'&&!message.close){
+   // 27/2 identifies the target, but has no inventory serial. Guard only
+   // requested stock before world.apply can update a replacement's item.
+   const pending=this.#merchantExamines.get(message.targetId);
+   if(pending){
+    const request=pending.shift();
+    if(!pending.length)this.#merchantExamines.delete(message.targetId);
+    if(this.world.localObjectId!==request.actorId||this.world.merchantAdmission(message.targetId)!==request.admission)return;
+    message={...message,merchantAdmission:request.admission};
+   }
+  }
   const nativeNuiLayout=message.major===55&&(message.minor===1&&message.kind==='nui-create'&&message.format===1||
    message.minor===5&&message.kind==='nui-layout')&&this.nativeNuiLayoutRecovery?.()===true;
   if(nativeNuiLayout&&message.kind==='nui-create')this.world.nui.admitNativeInlineCreate(message);
@@ -849,9 +862,25 @@ export class NetworkGameSession extends EventEmitter {
   }else throw Error('Invalid level-up operation');
   return new Promise((resolve,reject)=>{const pending={operation,actorId,areaId,areaGeneration,resolve,reject};this.pendingLevelUp=pending;pending.timer=setTimeout(()=>{if(this.pendingLevelUp!==pending)return;this.levelUpUncertain=true;reject(Error('The server has not confirmed level-up; waiting for its reply'));},15000);Promise.resolve().then(async()=>{if(operation==='begin')await this.peer.sendGameMessage(characterSheetRequest({targetId:actor.id,page:0}));await this.peer.sendGameMessage(packet);}).catch(error=>{if(this.pendingLevelUp!==pending)return;clearTimeout(pending.timer);this.pendingLevelUp=null;reject(error);});});
  }
- async examine({areaId,areaGeneration,actorId,targetId}){
+ async examine({areaId,areaGeneration,actorId,targetId,merchantAdmission}){
   const actor=this.controlledActor(areaId,areaGeneration),target=this.world.registry.get(targetId);if(actor.id!==actorId||!target||target.replicationRemoved||![5,6,7,9,10].includes(target.objectType)||!(target.areaId===areaId||target.objectType===6&&(target.inventoryLocation?.ownerId===actor.id||target.equipmentOwnerId===actor.id||target.inventoryLocation?.channel==='C'&&target.inventoryLocation.ownerId===this.world.containers.get('C')||target.inventoryLocation?.channel==='M'&&this.world.store?.open&&this.world.inventories.get('M')?.entries.some(v=>v.id===targetId)||this.world.barter?.open&&['A','B'].includes(target.inventoryLocation?.channel)&&this.world.inventories.get(target.inventoryLocation.channel)?.entries.some(v=>v.id===targetId))))throw new Error('Native examination target is stale or unavailable');
-  await this.peer.sendGameMessage(examineRequest({targetId}));return{sent:true};
+  if(!this.world.cxInventory||target.inventoryLocation?.channel!=='M'){
+   if(this.world.cxInventory&&merchantAdmission!==undefined)throw Error('Merchant examination selection changed');
+   this.#merchantExamines.delete(targetId);
+   await this.peer.sendGameMessage(examineRequest({targetId}));return{sent:true};
+  }
+  const admission=this.world.merchantAdmission(targetId);
+  if(admission===null||merchantAdmission!==undefined&&merchantAdmission!==admission)throw Error('Merchant examination selection changed');
+  const pending=this.#merchantExamines.get(targetId)??[],request={admission,actorId};
+  pending.push(request);
+  this.#merchantExamines.set(targetId,pending);
+  try{await this.peer.sendGameMessage(examineRequest({targetId}));return{sent:true};}
+  catch(error){
+   const at=pending.indexOf(request);
+   if(at>=0)pending.splice(at,1);
+   if(!pending.length&&this.#merchantExamines.get(targetId)===pending)this.#merchantExamines.delete(targetId);
+   throw error;
+  }
  }
  async mapInput({areaId,areaGeneration,actorId,operation,reference,position,text}){
   const actor=this.controlledActor(areaId,areaGeneration),area=this.world.registry.get(areaId)?.state;
@@ -1096,7 +1125,7 @@ export class NetworkGameSession extends EventEmitter {
      world.store!==store||!store.open)return{sent:true};
   if(operation==='close')world.apply({kind:'store-close'});
   else{
-   world.inventories.get('M').entries=[];
+   world.clearStoreView();
    if(operation==='panel'){store.panel=panel;store.page=0;}
    else store.page=page;
   }
@@ -1434,6 +1463,7 @@ export class NetworkGameSession extends EventEmitter {
   this.#dmObjectDebug?.clear();
   this.#dmObjectDebug = null;
   this.setDebugAssertObserver(null);
+  this.#merchantExamines.clear();
   this.portalTransfer.dispose();if(this.pendingLevelUp){clearTimeout(this.pendingLevelUp.timer);this.pendingLevelUp.reject(Error('Connection closed before level-up completed'));this.pendingLevelUp=null;}this.levelUpDraft=null;this.closed=true;this.phase='closed';if(this.nativeNuiLayoutRecovery)this.world.nui.clear();this.resources.close?.();if(this.pendingCharacterExport){clearTimeout(this.pendingCharacterExport.timer);this.pendingCharacterExport.reject(new Error('Connection closed before the character export completed'));this.pendingCharacterExport=null;}this.character?.fill(0);this.character=null;this.resolver=null;this.objectRules={};this.identity.dispose();this.build.dispose();this.emit('state',this.state());this.emit('closed');
  }
 }

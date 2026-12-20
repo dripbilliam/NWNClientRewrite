@@ -1455,7 +1455,12 @@ func item_action(message: Dictionary) -> void:
 	var id:=int(row.itemId); var operation:=str(message.get("operation","activate"))
 	notice_text=""
 	if operation=="power": ability_requested.emit(id); return
-	if operation=="examine": send_command({"kind":"examine","targetId":id}); return
+	if operation=="examine":
+		var request_item := {"kind":"examine","targetId":id}
+		if alloy_session and row.channel == "M":
+			request_item.merchantAdmission = objects[id].inventoryAdmission
+		send_command(request_item)
+		return
 	if pending.has(id): return
 	if operation=="open": _send_item_use(id,row); return
 	if operation == "merge":

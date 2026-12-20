@@ -112,7 +112,7 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CxMenuOpen(int generation, uint owner, long view, uint target, long source,
-        int x, int y, byte* title, byte* server, int rootKind, int inventoryItem, delegate* unmanaged<long, int, nint,
+        int x, int y, byte* title, byte* server, int rootKind, int inventoryItem, int merchantView, delegate* unmanaged<long, int, nint,
         delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots,
         delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> self)
     {
@@ -122,7 +122,8 @@ public static unsafe partial class LiveClient
             bool hasItem = InputBit(inventoryItem);
             var kind = (RootKind)rootKind;
             if (inv.Menu != null || source == 0 || slots == null || !Enum.IsDefined(kind) || kind == RootKind.Unknown ||
-                (hasItem && (target == InventoryModel.Invalid || kind != RootKind.Item)))
+                (hasItem && (target == InventoryModel.Invalid || kind != RootKind.Item)) ||
+                merchantView < -1 || merchantView >= 0 && (!hasItem || inv.Input.Items.ContainsKey(target)))
                 throw new InvalidOperationException("Invalid CX menu admission.");
             var menu = new ItemMenuConnection(target, hasItem, source, slots);
             inv.Menu = menu;
@@ -135,6 +136,9 @@ public static unsafe partial class LiveClient
                 string identity = address + PlayerIdentity.Sep + character;
                 menu.BindSelf(owner, self);
                 var root = menu.Slots(0);
+                // Acquire the stock header inside the same rollback scope as
+                // the CX menu. CloseMenu retires it on rejection and on close.
+                if (merchantView >= 0) StoreArea(generation, merchantView).AdmitStoreMenuIcon(inv, target);
                 if (hasItem)
                     RadialService.OpenStandaloneItem(target, Text(title), identity, x, y, root);
                 else

@@ -1488,7 +1488,7 @@ async function finish(reason){
  if(macroTrial)sourceFiles.push('tools/alloy/macro_receipts.cjs','../src/network_quickbar.js');
  if(playersFixture)sourceFiles.push('tools/alloy/players_receipts.cjs');
  if(invitationFixture)sourceFiles.push('tools/alloy/invitation_receipts.cjs');
- if(storeFixture)sourceFiles.push('tools/alloy/store_receipts.cjs','../src/network_store.js');
+ if(storeFixture)sourceFiles.push('tools/alloy/store_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
  if(identifyFixture)sourceFiles.push('tools/alloy/identify_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
  if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
   sourceFiles.push('tools/alloy/effect_receipts.cjs');
@@ -2647,7 +2647,8 @@ async function finish(reason){
    }else await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
    if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,true);
   }
-  else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId});
+  else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId,
+    merchantAdmission:alloyRenderer?message.merchantAdmission:undefined});
   else if(message.kind==='chat'){
    if(hudFixture){
     if(playersFixture)throw Error('No chat sends in the Players test');

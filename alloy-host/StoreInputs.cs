@@ -33,7 +33,7 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int StoreItem(int generation, int view, int slot, long item, int x, int y, int width, int height, int stack,
-        byte* model, byte** names, int count, int* rows, int rowCount)
+        byte* model, byte** names, int count, int* rows, int rowCount, int kind, int rotate)
     {
         try
         {
@@ -42,7 +42,7 @@ public static unsafe partial class LiveClient
             string[] layers = new string[count];
             for (int i = 0; i < count; ++i) layers[i] = Text(names[i]);
             StoreArea(generation, view).SetStoreItem(slot, item, x, y, width, height, stack, Text(model), layers,
-                new ReadOnlySpan<int>(rows, rowCount));
+                new ReadOnlySpan<int>(rows, rowCount), (CX.Services.Radial.IconKind)kind, InputBit(rotate));
             return 0;
         }
         catch (Exception error) { return Fail(error); }

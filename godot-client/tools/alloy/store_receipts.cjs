@@ -23,11 +23,36 @@ function location(world, id, channel) {
   admission:obj.inventoryAdmission, cost:obj.item.cost};
 }
 
+function sameStock(a, b) {
+ return a?.channel === 'M' && b?.channel === 'M' && a.owner === null && b.owner === null &&
+  positive(a.admission) && a.admission === b.admission && a.item === b.item && a.baseItem === 16 &&
+  b.baseItem === 16 && a.x === b.x && a.y === b.y && a.cost === b.cost;
+}
+
 function attach(report, session, connection, Reader) {
  if (report.storeProof) throw Error('Unexpected second Store trial connection');
- const p = report.storeProof = {dragPurchase:process.env.NWNANALOG_ALLOY_STORE_DRAG === '1', commands:[], requests:[], wire:[], grants:[], transactions:[], gold:[]};
+ const dragPurchase = process.env.NWNANALOG_ALLOY_STORE_DRAG === '1';
+ const menuPurchase = process.env.NWNANALOG_ALLOY_STORE_MENU === '1';
+ if (dragPurchase && menuPurchase) throw Error('Choose only one merchant trial');
+ const p = report.storeProof = {dragPurchase, menuPurchase, commands:[], requests:[], wire:[], grants:[], transactions:[], gold:[]};
  const original = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
+  // Keep the store history indexed by its seven 7/* requests. The one
+  // 6/5 + 27/2 exchange must complete after navigation and before the buy.
+  if (bytes[0] === 112 && bytes[1] === 6 && bytes[2] === 5) {
+   const e = p.examine, r = new Reader(1);
+   if (!menuPurchase || !e || e.wire || p.wire.length !== 4 || p.requests.length !== 4 ||
+       session.world.players.size !== 1 || e.generation !== session.areaGeneration ||
+       r.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1) !== 1)
+    throw Error('Unexpected merchant examination');
+   const item = r.readObjectIdClient();
+   if (r.messageReadOverflow() || r.messageReadUnderflow() || item !== e.source.item ||
+       !sameStock(e.source, location(session.world,item,'M'))) throw Error('Merchant Examine target changed');
+   e.wire = {...scope(session,connection), major:6, minor:5, item, wireCount:p.wire.length, sent:false};
+   const result = await original(bytes, ...options);
+   e.wire.sent = true;
+   return result;
+  }
   if (bytes[0] !== 112 || bytes[1] !== 7) return original(bytes, ...options);
   const i = p.wire.length, op = p.requests[i], minor = bytes[2];
   if (minor !== minors[i] || !op || session.world.players.size !== 1 || op.generation !== session.areaGeneration)
@@ -73,10 +98,21 @@ function request(report, session, connection, message) {
   return;
  }
  const store = world.store, i = p.requests.length;
- if (message.kind !== 'native-store' || !p.store || !store?.open || store.generation !== p.store.storeGeneration ||
-     message.storeGeneration !== store.generation || p.commands.length !== 2 || p.duplicateStore ||
-     i >= operations.length || message.operation !== operations[i] || p.wire.length !== i)
-  throw Error('Unexpected Store trial command or merchant lifetime');
+ if (!p.store || !store?.open || store.generation !== p.store.storeGeneration ||
+     p.commands.length !== 2 || p.duplicateStore || p.wire.length !== i)
+  throw Error('Unexpected Store trial merchant lifetime');
+ if (message.kind === 'examine' && p.menuPurchase) {
+  const source = location(world,message.targetId,'M');
+  if (p.examine || i !== 4 || !positive(message.merchantAdmission) || message.merchantAdmission !== source?.admission ||
+      store.panel !== p.store.tab || store.page !== 0 || gold !== p.commands[1].gold ||
+      !source || !p.first.includes(source.item) || p.prior.includes(source.item) ||
+      !p.grants.some(g => g.wireCount === 4 && sameStock(source,g)))
+   throw Error('Expected one examination of the live merchant cloth before buying');
+  p.examine = {...current, merchantAdmission:message.merchantAdmission, requestId:message.requestId, storeGeneration:store.generation, source};
+  return;
+ }
+ if (message.kind !== 'native-store' || message.storeGeneration !== store.generation ||
+     i >= operations.length || message.operation !== operations[i]) throw Error('Unexpected Store trial command');
  const op = {...current, operation:message.operation, requestId:message.requestId,
   storeGeneration:store.generation, sent:false};
  if (i < 4) {
@@ -93,6 +129,11 @@ function request(report, session, connection, message) {
       !p.grants.some(r => r.item === obj.item && r.channel === 'M' && r.wireCount === 4) ||
       store.panel !== p.store.tab || store.page !== 0 || gold !== p.commands[1].gold)
    throw Error('Expected one newly disclosed finite cloth');
+  if (p.menuPurchase && (!p.examine?.wire?.sent || !p.examine.reply || p.unexpectedExamine ||
+      !sameStock(obj,p.examine.source) || !sameStock(obj,p.examine.reply.source) ||
+      message.sourceCell?.channel !== 'M' || message.sourceCell.inventoryAdmission !== obj.admission ||
+      message.sourceCell.x !== obj.x || message.sourceCell.y !== obj.y || message.sourceCell.cost !== obj.cost))
+   throw Error('The menu must buy the same examined stock membership');
   if (p.dragPurchase ? !valid(message.x) || !valid(message.y) || message.x >= 10 || message.y >= 36 :
       message.x !== undefined || message.y !== undefined)
    throw Error('Expected the CX purchase destination for the selected trial');
@@ -126,7 +167,19 @@ function storeSent(report, session, operation, sent) {
 function receive(report, session, connection, message) {
  const p = report.storeProof, world = session.world;
  const current = {...scope(session,connection), wireCount:p.wire.length};
- if (message.kind === 'store-open') {
+ if (p.menuPurchase && message.kind === 'examine') {
+  const e = p.examine, source = location(world,message.targetId,'M');
+  if (!e?.wire || e.reply || message.type !== 'item' || message.major !== 27 || message.minor !== 2 ||
+      message.close || !message.identified || message.targetId !== e.source.item || p.wire.length !== 4 ||
+      p.requests.length !== 4 || world.players.size !== 1 || !world.store?.open ||
+      world.store.generation !== e.storeGeneration || message.merchantAdmission !== e.merchantAdmission ||
+      !sameStock(source,e.source)) {
+   p.unexpectedExamine = true;
+   return;
+  }
+  e.reply = {...current, major:message.major, minor:message.minor, item:message.targetId, source,
+   merchantAdmission:message.merchantAdmission, identified:!!message.identified, actor:message.actorId, storeGeneration:world.store.generation, gold:balance(world)};
+ } else if (message.kind === 'store-open') {
   if (p.store) p.duplicateStore = true;
   p.store = {...current, storeGeneration:world.store?.generation, tab:message.panel, gold:message.gold,
    price:message.identifyPrice, request:p.commands.length};
@@ -173,6 +226,49 @@ function nativeWindow(n, actor, modal = false) {
   n.buttons.slice(9).every(b => b.parent === c.panel && b.model === 'ctl_btn_pre_116');
 }
 
+function itemMenu(menu, item, slot) {
+ if (menu?.kind !== 'Item' || menu.target !== item || menu.item !== item || menu.depth !== 1 ||
+     !positive(menu.vertices) || !positive(menu.actionIcons) || menu.headerIcon !== true || menu.context !== null ||
+     !Array.isArray(menu.labels) || !Array.isArray(menu.points) || !positive(menu.rows) ||
+     menu.labels.length !== menu.rows || menu.points.length !== menu.rows) return false;
+ const index = menu.points.findIndex(p => p?.slot === slot);
+ if (index < 0 || !text(menu.labels[index])) return false;
+ const hit = menu.points[index];
+ return valid(hit.x) && valid(hit.y) && hit.disabled === false && hit.child === false;
+}
+
+function menuProof(p, check, actor, current) {
+ const e = p.examine, n = check.examine, buy = p.requests[4], wire = e?.wire, reply = e?.reply;
+ if (!current(e) || !current(wire) || !current(reply) || !sameStock(e.source,buy.source) ||
+     e.merchantAdmission !== buy.source.admission || reply.merchantAdmission !== e.merchantAdmission ||
+     !sameStock(reply.source,buy.source) || e.storeGeneration !== p.store.storeGeneration ||
+     reply.storeGeneration !== e.storeGeneration || e.gold !== buy.gold || reply.gold !== buy.gold ||
+     !positive(e.requestId) || e.requestId <= p.requests[3].requestId || e.requestId >= buy.requestId ||
+     wire.major !== 6 || wire.minor !== 5 || wire.item !== p.item || wire.sent !== true || wire.wireCount !== 4 ||
+     reply.major !== 27 || reply.minor !== 2 || reply.item !== p.item || reply.wireCount !== 4 ||
+     reply.identified !== true || reply.actor !== actor ||
+     !itemMenu(check.menuExamine,p.item,0) || !itemMenu(check.menuBuy,p.item,2) || !itemMenu(check.menuSell,p.item,2) ||
+     check.stockIconObserved !== true || check.stockIconReleased !== true ||
+     check.examinedClosed !== true || check.staleExamine !== true) return false;
+ // The two merchant menus offer the same item and actions. The third
+ // opens from its new player cell, where slot 2 is Sell instead of Buy.
+ const actionLabel = (menu,slot) => menu.labels[menu.points.findIndex(p => p?.slot === slot)];
+ if (actionLabel(check.menuExamine,0) !== actionLabel(check.menuBuy,0) ||
+     actionLabel(check.menuExamine,2) !== actionLabel(check.menuBuy,2) ||
+     actionLabel(check.menuBuy,2) === actionLabel(check.menuSell,2)) return false;
+ const image = n?.image, labels = n?.labels, buttons = n?.buttons;
+ return n?.owner === actor && n.target === p.item && n.item === true && n.identify === 1 && n.information === false &&
+  positive(n.view) && positive(n.revision) && positive(n.panel) && positive(n.scene) && positive(n.camera) &&
+  positive(n.textScene) && positive(n.textCamera) && positive(n.body) && positive(n.list) && positive(n.vertices) &&
+  positive(n.visible) && positive(n.viewport) && text(n.title) && text(n.payload) && positive(n.presents) &&
+  (n.issued === null || positive(n.issued)) && valid(n.recipe) && positive(image?.id) && image.parent === n.panel &&
+  valid(image.recipe) && text(image.model) && Array.isArray(buttons) && buttons.length === 3 &&
+  buttons.every((b,i) => b?.slot === i && b.parent === n.panel && positive(b.button) && text(b.model) &&
+    valid(b.recipe) && text(b.clip)) && buttons[2].clip === 'disabled' && Array.isArray(labels) &&
+  labels.length === 3 && labels.every((l,i) => l?.slot === i+1 && positive(l.text) &&
+    text(l.caption) && positive(l.vertices)) && labels[2].caption === n.title;
+}
+
 function verifyStore(report, value) {
  const trial = value?.alloy_live_check, check = trial?.store, last = trial?.final;
  const p = report?.storeProof, area = report?.areas?.[0];
@@ -186,8 +282,12 @@ function verifyStore(report, value) {
      trial.fixtureRequests !== 2 || report.fixtureRequests !== 2 || trial.generation !== area.generation ||
      !positive(trial.actor) || !positive(p.item) || check.item !== p.item || !positive(check.slot) ||
      check.cancelled !== true || check.closed !== true || check.stale !== true || check.dragRetired !== true ||
-     check.focused !== true || check.coveredDrop !== false || typeof p.dragPurchase !== 'boolean' ||
-     check.dragPurchase !== p.dragPurchase ||
+     check.focused !== true || typeof p.dragPurchase !== 'boolean' || check.dragPurchase !== p.dragPurchase ||
+     typeof p.menuPurchase !== 'boolean' || check.menuPurchase !== p.menuPurchase || p.unexpectedExamine ||
+     (p.menuPurchase ? p.dragPurchase || check.confirm || check.destination !== undefined ||
+       check.coveredDrop !== undefined || last?.examine !== null : check.coveredDrop !== false ||
+       p.examine || check.menuExamine || check.menuBuy || check.menuSell || check.examine ||
+       check.examinedClosed || check.staleExamine || check.stockIconObserved || check.stockIconReleased) ||
      last?.generation !== -1 || last.retired !== 1 || last.store !== null || last.inventory !== null ||
      last.catalog !== null || last.textureReferences !== 0 || last.textures !== 0 || last.actors !== 0 ||
      last.tiles !== 0 || last.faults !== 0) return false;
@@ -231,7 +331,8 @@ function verifyStore(report, value) {
  if (new Set([buy.source.admission, sell.source.admission, close.source.admission]).size !== 3) return false;
  const {windows, hits, slot, hover, cancel, confirm, source, resold} = check;
  const sequence = [2,1,4+wire[2].value,4+store.tab,slot,15];
- if (!p.dragPurchase) sequence.push(slot,14);
+ if (p.menuPurchase && !menuProof(p,check,trial.actor,current)) return false;
+ if (!p.dragPurchase && !p.menuPurchase) sequence.push(slot,14);
  sequence.push(0);
  const active = n => nativeWindow(n,trial.actor) && n.serial === store.storeGeneration;
  const hasCloth = n => n.items.some(s => s.item === p.item);
@@ -253,7 +354,7 @@ function verifyStore(report, value) {
       emptyCell.repoY < buy.y || emptyCell.repoY >= buy.y + sourceRow.height || bagDrag?.itemId !== p.item ||
       bagDrag.w !== sourceRow.width || bagDrag.h !== sourceRow.height) return false;
  } else if (held || bagDrag || emptyCell || check.cancelledDrag || check.cancelledDragCleared) return false;
- const prompts = p.dragPurchase ? [cancel] : [cancel,confirm];
+ const prompts = p.dragPurchase || p.menuPurchase ? [cancel] : [cancel,confirm];
  return Array.isArray(hits) && hits.length === sequence.length && hits.every((v,i) => v === sequence[i]) &&
   Array.isArray(windows) && windows.length === 5 && windows.every((n,i) => active(n) &&
     n.tab === (i===3 ? wire[2].value : store.tab) && n.page === (i===1 ? 1 : 0) &&
@@ -265,7 +366,7 @@ function verifyStore(report, value) {
   prompts.every(n => nativeWindow(n,trial.actor,true) && n.serial === store.storeGeneration && n.labels[5].caption.includes(String(check.price))) &&
   [hover,...prompts].every(n => n.items.some(s => s.slot === slot && s.item === p.item)) &&
   source?.kind === 'Cell' && source.item === p.item && positive(source.texture) && valid(source.x) && valid(source.y) &&
-  (check.destination === 9 || valid(check.destination) && check.destination >= 32) &&
+  (p.menuPurchase || check.destination === 9 || valid(check.destination) && check.destination >= 32) &&
   active(resold) && hasCloth(resold);
 }
 

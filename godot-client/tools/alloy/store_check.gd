@@ -1,6 +1,6 @@
 extends "res://tools/alloy/live_check.gd"
 ## The fixed solo GodotJournal2 fixture supplies a finite merchant and gold.
-## Buy one new cloth by confirmation or drag. Return only that same purchase.
+## Buy one new cloth by confirmation, drag or CX menu. Return only that same purchase.
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 var _visit := {}
@@ -14,13 +14,17 @@ var _pixel := Vector2i.ZERO
 var _operations: Array[String] = []
 var _drag_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_DRAG") == "1"
 var _drop_at := Vector2.INF
+var _menu_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_MENU") == "1"
+var _examine_count := 0
+var _examine_pixel := Vector2i.ZERO
+const MerchantExamine = preload("res://tools/alloy/examine_check.gd")
 
 func _ready() -> void:
 	result.merge({"kind":"store", "endpoint":"127.0.0.1:5135", "fixtureRequests":0,
-			"store":{"hits":[], "windows":[], "dragPurchase":_drag_purchase}}, true)
+			"store":{"hits":[], "windows":[], "dragPurchase":_drag_purchase, "menuPurchase":_menu_purchase}}, true)
 	super._ready()
 	if not is_processing(): return
-	if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") != "1" \
+	if _drag_purchase and _menu_purchase or not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") != "1" \
 			or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1":
 		_fail("Expected the isolated functional Store visit")
 
@@ -200,6 +204,7 @@ func _resell(inv, skin, inventory: Dictionary) -> String:
 			result.store.source = icon
 			break
 	if not start.is_finite(): return ""
+	if _menu_purchase: return _open_actions(inv, skin, start, "sell menu")
 	var rect: Rect2 = skin._bounds(9)
 	var canvas: Transform2D = skin.get_global_transform_with_canvas()
 	var finish: Vector2 = canvas * rect.get_center()
@@ -235,6 +240,91 @@ func _resell(inv, skin, inventory: Dictionary) -> String:
 	result.store.destination = slot
 	_advance("resold", 20)
 	return ""
+
+func _open_actions(inv, skin, at: Vector2, next: String) -> String:
+	var window: Window = session.root
+	var cx = inv.alloy_inventory
+	if not _focused(cx): return ""
+	var sell := next == "sell menu"
+	if _before.has(_item) or not _in(inv, "R" if sell else "M") or inv.pending.has(_item) \
+			or not at.is_finite() or window.gui_is_dragging() or cx.dragging or cx.keyboard \
+			or inv.item_context.active() or is_instance_valid(inv.item_context.wheel):
+		return "Missing exclusive CX ownership of the selected merchant item"
+	Pointer._move(window, at)
+	if sell:
+		if not cx.blocks_pointer(at): return "CX missed the purchased item"
+	elif skin.pick(at) != _slot or window.gui_get_hovered_control() != skin.buttons[_slot]:
+		return "CX missed the disclosed stock for right-click"
+	Hud._button(window, at, true, MOUSE_BUTTON_RIGHT)
+	Hud._button(window, at, false, MOUSE_BUTTON_RIGHT)
+	_advance(next, 15)
+	return ""
+
+func _merchant_menu(ui, state: Dictionary) -> String:
+	var inv = ui.inventory
+	var proof: Dictionary = result.store
+	var sell := step == "sell menu"
+	if _before.has(_item) or inv.pending.has(_item) or not _in(inv, "R" if sell else "M") \
+			or inv.gold.balance() != (proof.boughtGold if sell else proof.beforeGold) \
+			or _operations != (["page","page","panel","panel","buy"] if sell else ["page","page","panel","panel"]):
+		return "Unexpected merchant action or membership before menu selection"
+	if state.inventory == null or not state.inventory.open or state.inventory.owner != result.actor:
+		return "Merchant lost the CX player inventory"
+	var menu: Variant = state.inventory.menu
+	if step in ["examine menu", "buy menu", "sell menu"]:
+		if menu == null or menu.vertices <= 0 or not menu.headerIcon or menu.actionIcons <= 0: return ""
+		if menu.kind != "Item" or menu.item != _item or menu.target != _item or menu.depth != 1 \
+				or not inv.item_context.active() or not inv.item_context.is_current() or is_instance_valid(inv.item_context.wheel):
+			return "Wrong CX menu or stock item"
+		var examine := step == "examine menu"
+		if not sell:
+			if not state.store.menuItems is Array or not state.store.menuItems.any(func(id): return int(id) == _item):
+				return "CX held a stock menu without its RadialIcons entry"
+			if not examine: proof.stockIconObserved = true
+		var slot := 0 if examine else 2
+		var label := 549 if examine else (6381 if sell else 6380)
+		if examine: _examine_count = int(ui.stats.examines)
+		proof["menuExamine" if examine else ("menuSell" if sell else "menuBuy")] = menu
+		var issue := Hud._menu_click(session.root, ui, menu, slot, label, false)
+		if not issue.is_empty(): return issue
+		_advance("stock examine" if examine else ("resold" if sell else "purchased"), 20)
+		return ""
+	if menu != null or inv.item_context.active(): return "Merchant action retained its radial menu"
+	var panel = ui.examine
+	var skin = ui.examine_skin
+	var native: Variant = state.examine
+	if step == "stock examine":
+		if not panel.admission_failure.is_empty(): return panel.admission_failure
+		if native == null or not panel.allows_pointer_capture() or native.presents < 2 \
+				or native.view != skin.view or not ui.examine_pending.is_empty() or ui.stats.examines <= _examine_count: return ""
+		if not MerchantExamine._native_only(ui, panel, skin) or not native.item or native.owner != result.actor \
+				or native.target != _item or native.revision != panel.view_id or native.image == null \
+				or panel.state.type != "item" or panel.state.targetId != _item or native.title != panel.state.cx_title \
+				or panel.state.get("merchantAdmission") != inv.objects[_item].get("inventoryAdmission") \
+				or native.identify != 1 or not skin.buttons.has(2) or not skin.buttons[2].disabled:
+			return "Wrong CX merchant Examine target or Identify availability"
+		var rect: Rect2 = skin._bounds(1)
+		var at: Vector2 = panel.get_global_transform_with_canvas() * rect.get_center()
+		_examine_pixel = session._alloy_renderer._hud_pixel(at)
+		Pointer._move(session.root, at)
+		if _examine_pixel.x < 0 or skin.pick(at) != 1 or session.root.gui_get_hovered_control() != skin.buttons[1]:
+			return "Merchant Examine did not own the Close control"
+		proof.examine = native
+		Hud._button(session.root, at, true)
+		Hud._button(session.root, at, false)
+		_advance("stock examined", 15)
+		return ""
+	if native != null or skin.view >= 0: return ""
+	if panel.visible or panel.modal_lease.active or not panel.state.is_empty() or not skin.buttons.is_empty() or skin.document != null:
+		return "Merchant Examine retained a document or modal"
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"examine_pick", result.generation,
+			int(proof.examine.view), _examine_pixel.x, _examine_pixel.y)
+	if not stale is String or stale.is_empty(): return "Merchant Examine accepted an expired hit"
+	if not state.store.menuItems is Array or state.store.menuItems.any(func(id): return int(id) == _item):
+		return "Examine retained the released stock menu icon"
+	proof.examinedClosed = true
+	proof.staleExamine = true
+	return _open_actions(inv, inv.store_skin, _point(inv.store_skin, _slot), "buy menu")
 
 func _stages(ui, state: Dictionary) -> String:
 	var inv = ui.inventory
@@ -318,6 +408,8 @@ func _stages(ui, state: Dictionary) -> String:
 					_advance("hover", 15)
 					break
 				return ""
+	if step in ["examine menu", "stock examine", "stock examined", "buy menu", "sell menu"]:
+		return _merchant_menu(ui, state)
 	if step == "held purchase": return _drop_purchase(inv, skin, state)
 	if step == "cancelled drag":
 		if _operations != ["page","page","panel","panel"] or inv.pending.has(_item) \
@@ -341,6 +433,7 @@ func _stages(ui, state: Dictionary) -> String:
 		if step == "cancelled":
 			if native.confirmation != null or (is_instance_valid(skin.confirmation) and skin.confirmation.visible): return ""
 			proof.cancelled = true
+			if _menu_purchase: return _open_actions(inv, skin, _point(skin, _slot), "examine menu")
 			if _drag_purchase: return _drag_to_bag(inv, skin, state)
 			return _click(skin, _slot, "confirm purchase")
 		if native.confirmation == null or not is_instance_valid(skin.confirmation) or not skin.confirmation.visible or native.confirmation.vertices <= 0 \
@@ -365,6 +458,12 @@ func _stages(ui, state: Dictionary) -> String:
 		if not _in(inv, "M") or inv.pending.has(_item) or gold != proof.boughtGold + proof.credit \
 				or not native.items.any(func(row): return row.item == _item): return ""
 		if store.gold != 100000 + proof.price - proof.credit or store.get("lastTransaction", {}).get("itemId") != _item: return ""
+		if _menu_purchase and (state.inventory.menu != null or inv.item_context.active() or state.examine != null):
+			return "CX merchant menu survived the transaction"
+		if _menu_purchase:
+			if not native.menuItems is Array or native.menuItems.any(func(id): return int(id) == _item):
+				return "The returned stock retained the backpack or sale menu icon"
+			proof.stockIconReleased = true
 		proof.soldGold = gold
 		proof.resold = native
 		return _click(skin, 0, "merchant closed")

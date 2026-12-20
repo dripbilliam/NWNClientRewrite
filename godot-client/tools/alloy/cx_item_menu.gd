@@ -17,14 +17,21 @@ func open_at(point: Vector2, item_id: int) -> void:
 	if active or not _commands.is_current():
 		_failure = "Stale or duplicate CX item menu request"
 		return
-	if not _cx._published.has(item_id):
-		# A store or shortcut can disclose an item outside the player's repositories.
+	var merchant_view := -1
+	if _commands.current_row().get("channel") == "M":
+		# The stock scene already owns the exact resource names and palette.
+		merchant_view = _cx.inventory.store_skin.view
+		if merchant_view < 0:
+			_failure = "Expired merchant menu source"
+			return
+	elif not _cx._published.has(item_id):
+		# A shortcut can disclose an item outside the player's repositories.
 		var player: Dictionary = _cx.inventory.objects.get(_cx.player, {})
 		var gender := int(player.get("appearance", {}).get("gender", 0))
 		_failure = Icons.publish_item(_cx.ui, _cx.generation, _cx.player, _cx.view,
 				item_id, _commands.item(), gender, true)
 		if not _failure.is_empty(): return
-	_open(point, item_id, 6, true, _commands.item_title())
+	_open(point, item_id, 6, true, _commands.item_title(), merchant_view)
 
 func open_target(point: Vector2, target_id: int, kind: int, title: String, _keyboard: bool) -> void:
 	if active or not _commands.is_current():
@@ -32,10 +39,10 @@ func open_target(point: Vector2, target_id: int, kind: int, title: String, _keyb
 		return
 	_open(point, target_id, kind, false, title)
 
-func _open(point: Vector2, target_id: int, kind: int, inventory_item: bool, title: String) -> void:
+func _open(point: Vector2, target_id: int, kind: int, inventory_item: bool, title: String, merchant_view: int = -1) -> void:
 	var at: Vector2i = _cx._pixel(point)
 	_failure = ClassDB.class_call_static(BACKEND, &"cx_menu_open", _cx.generation, _cx.player, _cx.view,
-			target_id, _commands, at.x, at.y, title, _cx.server_address, kind, int(inventory_item))
+			target_id, _commands, at.x, at.y, title, _cx.server_address, kind, int(inventory_item), merchant_view)
 	active = _failure.is_empty()
 
 func cancel() -> void:

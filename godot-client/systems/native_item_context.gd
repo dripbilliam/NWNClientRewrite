@@ -64,7 +64,7 @@ func _membership(id: int) -> Array:
 		var shortcut_only: bool=raw==null and source.get("equipmentOwnerId")==null and source.get("inventoryLocationStatus")==null and source.get("areaId")==2130706432
 		if not shortcut_only and source.get("equipmentOwnerId")!=inventory.controlled_id and not (channel in ["I","R"] and location.get("ownerId")==inventory.controlled_id): return []
 	elif channel.is_empty(): return []
-	if channel in ["I","R","C","A","B"]:
+	if channel in ["I","R","C","M","A","B"]:
 		if source.get("inventoryAdmission")==null: return []
 		# A repeat disclosure can increment addSerial without withdrawing the item.
 		location.erase("addSerial")
@@ -162,7 +162,6 @@ func open_inventory(id: int,point: Vector2,powers_only: bool=false,radial_flags:
 		selection.radialFlags=radial_flags
 	inventory_subject=_inventory_subject(row).duplicate(true)
 	if is_instance_valid(alloy_menu):
-		if row.channel=="M": inventory.ui.select_item(id)
 		_open_alloy(row,point,powers_only)
 		return
 	wheel.set_drawer_context("item:powers" if powers_only else "item:%s" % str(row.get("channel", "")))

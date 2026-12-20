@@ -6,7 +6,7 @@ import {compileFunction} from 'node:vm';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
-import {cancelActionRequest,dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
+import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
 import {NativeMessageWriter} from '../../../src/native_message.js';
@@ -383,6 +383,87 @@ test('a CX purchase needs the same disclosed merchant membership, cell, cost and
  assert.notEqual(cell().inventoryAdmission,fresh.inventoryAdmission);
  await assert.rejects(buy(fresh),/stock selection changed/);
  assert.equal(sent.length,2);
+});
+
+test('merchant Examine replies follow the issued stock admission through page, panel and close',async t=>{
+ const {s,sent,deliver}=harness(),id=0x80000115,w=s.world;
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ w.apply({kind:'store-open',panel:0});
+ const scope={areaId:AREA,areaGeneration:2,actorId:PC},target={...scope,targetId:id};
+ const add={action:'inventory',channel:'M',operation:'A',id,x:1,y:0,item:{baseItem:16,identified:false,canUse:false}};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const item=()=>w.registry.get(id);
+ const examine=merchantAdmission=>s.examine({...target,merchantAdmission});
+ const response={kind:'examine',targetId:id,type:'item',actorId:PC,identified:true,canUse:true};
+ const received=[];
+ s.on('message',({message})=>{if(message.kind==='examine')received.push(message);});
+ await update({action:'inventory',channel:'M',operation:'P',pageCount:2},add);
+ const initial=item().inventoryAdmission;
+ await examine(initial);
+ assert.deepEqual(sent[0],[...examineRequest({targetId:id})]);
+ await update(add);
+ await deliver(response);
+ assert.deepEqual(received.pop(),{...response,merchantAdmission:initial});
+ assert.equal(item().item.identified,true);
+ for(const operation of ['page','panel','close']){
+  const previous=item().inventoryAdmission;
+  await examine(previous);
+  w.takeRawWorldObjectChanges();
+  await s.storeInput({...scope,storeGeneration:w.store.generation,operation,page:1,panel:1});
+  assert.ok(w.takeRawWorldObjectChanges().has(id));
+  assert.equal(item().inventoryAdmission,null);
+  assert.equal(item().inventoryLocation,null);
+  assert.equal(w.merchantAdmission(id),null);
+  if(operation==='close')w.apply({kind:'store-open',panel:0});
+  await update(add);
+  const current=item().inventoryAdmission;
+  assert.notEqual(current,previous);
+  const before=sent.length;
+  await assert.rejects(examine(previous),/selection changed/);
+  assert.equal(sent.length,before);
+  await examine(current);
+  await deliver(response);
+  assert.deepEqual(received,[]);
+  assert.equal(item().item.identified,false);
+  assert.equal(item().item.canUse,false);
+  await deliver(response);
+  assert.deepEqual(received.pop(),{...response,merchantAdmission:current});
+ }
+});
+
+test('a merchant Examine cannot follow stock into the backpack or affect other responses',async t=>{
+ const {s,deliver,sent}=harness(),id=0x80000116,w=s.world;
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ w.apply({kind:'store-open',panel:0});
+ const target={areaId:AREA,areaGeneration:2,actorId:PC,targetId:id};
+ const add={action:'inventory',operation:'A',id,x:1,y:0,item:{baseItem:16,identified:false}};
+ const update=channel=>deliver({kind:'object-updates',complete:true,records:[{...add,channel}]});
+ const received=[];
+ s.on('message',({message})=>{if(message.kind==='examine')received.push(message);});
+ await update('M');
+ const merchantAdmission=w.registry.get(id).inventoryAdmission;
+ await s.examine({...target,merchantAdmission});
+ await update('R');
+ const bag=w.registry.get(id).inventoryAdmission;
+ await assert.rejects(s.examine({...target,merchantAdmission}),/selection changed/);
+ assert.equal(sent.length,1);
+ await deliver({kind:'store-close'});
+ assert.equal(w.registry.get(id).inventoryLocation.channel,'R');
+ assert.equal(w.registry.get(id).inventoryAdmission,bag);
+ const response={kind:'examine',targetId:id,type:'item',actorId:PC,identified:true};
+ await deliver(response);
+ assert.deepEqual(received,[]);
+ assert.equal(w.registry.get(id).item.identified,false);
+ await s.examine(target);
+ await deliver(response);
+ assert.deepEqual(received.pop(),response);
+ assert.equal(w.registry.get(id).item.identified,true);
+ const unsolicited={...response,identified:false};
+ await deliver(unsolicited);
+ assert.deepEqual(received.pop(),unsolicited);
+ assert.equal(w.registry.get(id).item.identified,false);
 });
 
 test('CX sales require a current backpack or equipment admission before sending',async t=>{

@@ -990,7 +990,8 @@ func _profile_process(_delta: float) -> void:
 	var next: Dictionary=queue.pop_front()
 	if int(next.generation)!=generation: stats.stale_messages+=1; return
 	if next.has("examine_scope") and (next.examine_scope!=[area_id,controlled_id] or \
-			next.has("examine_item") and next.examine_item!=examine_skin.item_identity(int(next.message.targetId))):
+			next.has("examine_item") and next.examine_item!=examine_skin.item_identity(int(next.message.targetId)) or \
+			next.message.has("merchantAdmission") and not examine_skin.current_merchant_item(int(next.message.targetId),int(next.message.merchantAdmission))):
 		stats.stale_messages+=1
 		return
 	present(next.message,next.get("speechText",{})); stats.messages+=1
@@ -1326,7 +1327,9 @@ func present_examine(message: Dictionary) -> void:
 	var output:={"kind":"examine","type":message.type,"identified":bool(message.get("identified",true)),"targetId":id,"revision":revision,"warnings":[],"facts":[],"properties":[],"effects":[]}
 	output.close=bool(message.get("close",false)) or (message.type=="trap" and not message.get("success",false))
 	var title: String=text.name(message.get("name"),id)
-	if alloy_party: output.cx_title=title
+	if alloy_party:
+		output.cx_title=title
+		if message.has("merchantAdmission"): output.merchantAdmission=message.merchantAdmission
 	else: output.name=Rich.parse(title)
 	if message.has("description") and not (alloy_party and message.type=="item"):
 		output.description=_examine_text(text.resolve(message.description,id))

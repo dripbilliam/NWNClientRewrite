@@ -40,7 +40,7 @@ var _pixel: Callable
 var _pressed := -1
 var _hover := -1
 var _identify := 0
-var _retired_store := -1
+var _retired_store := []
 var _fee := ""
 var _body: Variant
 var _failure := ""
@@ -58,9 +58,17 @@ func item_identity(target: int) -> Array:
 	var source: Dictionary = owner_ui.inventory.objects.get(target, {})
 	return [source.get("nativeLifetime"), source.get("clientKnownLifetime"), source.get("inventoryAdmission")]
 
+func current_merchant_item(target: int, admission: int) -> bool:
+	var inv = owner_ui.inventory
+	if not inv.store.get("open", false) or [owner_ui.generation, inv.store.generation] == _retired_store: return false
+	if inv.objects.get(target, {}).get("inventoryAdmission") != admission: return false
+	var row: Dictionary = inv.valid_item({"entryId":target, "viewId":inv.view_serial})
+	return row.get("channel") == "M"
+
 func _same_item() -> bool:
 	if panel.state.get("type") != "item": return true
 	var target := int(panel.state.targetId)
+	if panel.state.has("merchantAdmission") and not current_merchant_item(target, panel.state.merchantAdmission): return false
 	var source: Dictionary = owner_ui.inventory.objects.get(target, {})
 	return source.get("item") is Dictionary and not source.get("replicationRemoved", false) \
 			and panel.state.item_identity == item_identity(target)
@@ -202,7 +210,7 @@ func sync() -> void:
 	var gold: int = inv.gold.balance()
 	var object: Dictionary = inv.objects.get(_target, {})
 	var known: bool = panel.state.get("identified", true) or object.get("item", {}).get("identified", false)
-	var offered: bool = store.get("open", false) and int(store.get("generation", -1)) != _retired_store
+	var offered: bool = store.get("open", false) and [owner_ui.generation, store.get("generation")] != _retired_store
 	_identify = 1 if offered else 0
 	_fee = ""
 	if offered and not known and price >= 0:
@@ -221,7 +229,9 @@ func sync() -> void:
 	buttons[2].disabled = _identify != 2
 
 func receive(message: Dictionary) -> void:
-	if message.kind == "store-close": _retired_store = int(owner_ui.inventory.store.get("generation", -1))
+	if message.kind == "store-close":
+		_retired_store = [owner_ui.generation, owner_ui.inventory.store.get("generation")]
+		if panel.state.has("merchantAdmission"): panel.reset()
 	sync()
 
 func _place(pixel: Callable) -> String:

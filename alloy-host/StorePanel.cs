@@ -3,6 +3,7 @@ using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
 using CX.Framework;
+using CX.Services.Radial;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -22,7 +23,7 @@ internal sealed partial class LiveArea
     private bool _storePlaced, _storeConfirmPlaced;
 
     private sealed record StoreStock(long Item, int X, int Y, int Width, int Height, int Stack,
-        DbId Image, DbId Count, string Model, string[] Names, int[] Rows);
+        DbId Image, DbId Count, string Model, string[] Names, int[] Rows, IconKind Kind, bool Rotate);
     private readonly List<StoreStock> _storeItems = new();
     private DbId _storeDragScene, _storeDragCamera, _storeDragImage;
     private int _storeDragSlot = -1;
@@ -179,9 +180,9 @@ internal sealed partial class LiveArea
         => (cell * 33 + span * 33 / 2 + span / 2) * TextObjects.UnitPerPixel;
 
     internal void SetStoreItem(int slot, long item, int x, int y, int width, int height, int stack,
-        string model, string[] names, ReadOnlySpan<int> rows)
+        string model, string[] names, ReadOnlySpan<int> rows, IconKind kind, bool rotate)
     {
-        if (_storePlaced || slot != 32 + _storeItems.Count || slot >= 132 || item is < 0 or 0x7f000000 or > uint.MaxValue ||
+        if (!Enum.IsDefined(kind) || _storePlaced || slot != 32 + _storeItems.Count || slot >= 132 || item is < 0 or 0x7f000000 or > uint.MaxValue ||
             _storeItems.Any(s => s.Item == item) || width is < 1 or > 10 || height is < 1 or > 10 ||
             x < 0 || x > 10 - width || y < 0 || y % 10 > 10 - height || stack < 1 ||
             model.Length is < 1 or > 16 || !model.StartsWith("gui_icon_", StringComparison.OrdinalIgnoreCase) ||
@@ -220,7 +221,7 @@ internal sealed partial class LiveArea
                 TextSlots.SetColorDefault(count, 1, 1, 1, 1);
                 SetStoreText(count, stack.ToString(System.Globalization.CultureInfo.InvariantCulture), false);
             }
-            _storeItems.Add(new(item, x, y, width, height, stack, image, count, model, names, rows.ToArray()));
+            _storeItems.Add(new(item, x, y, width, height, stack, image, count, model, names, rows.ToArray(), kind, rotate));
         }
         catch
         {
@@ -228,6 +229,14 @@ internal sealed partial class LiveArea
             DestroyModelObject(image);
             throw;
         }
+    }
+
+    internal void AdmitStoreMenuIcon(InventoryConnection inventory, uint item)
+    {
+        if (!_storePlaced || _storeConfirmPlaced || _storeOwner != inventory.Owner ||
+            _storeItems.Find(s => s.Item == item) is not { } stock)
+            throw new InvalidOperationException("Stale merchant item menu.");
+        inventory.Icons.Set(item, stock.Kind, stock.Width, stock.Height, stock.Rotate, stock.Names, stock.Rows);
     }
 
     private static DbId StoreImage(DbId scene, string model, string[] names, ReadOnlySpan<int> rows)
@@ -460,6 +469,14 @@ internal sealed partial class LiveArea
                 x = SceneDb.CamViewX[_storeCamera.Index], y = SceneDb.CamViewY[_storeCamera.Index],
                 grid = _storeControls[9].Value, pager = _storeControls[11].Value,
                 presents = _storePresents, issued = _storeIssued,
+                // Observe the actual RadialIcons catalog only for the isolated
+                // stock menu trial. The grid has distinct ObjectTex owners.
+                menuItems = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_MENU") == "1" &&
+                    Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_CHECK") == "1" &&
+                    RadialIcons.Standalone
+                    ? _storeItems.Where(s => RadialIcons.StandaloneItemCells(
+                          (uint)s.Item, out _, out _)).Select(s => s.Item).ToArray()
+                    : null,
                 buttons = StoreButtons.Where(Active).Select(slot =>
                 {
                     DbId button = _storeControls[slot];

@@ -204,7 +204,11 @@ export class NetworkWorld {
   if(message.kind==='spell-targeting-data'){this.spellTargetingOverrides.set(message.spellId,{...message});return true;}
   if(message.kind.startsWith('nui-')){this.nui??=new NuiState();return this.nui.apply(message);}
   if(message.kind==='store-open'){if(!this.store?.open){this.store={...structuredClone(message),open:true,generation:(this.store?.generation??0)+1,page:0};this.inventories.set('M',{entries:[],panel:message.panel,pageCount:1});}return true;}
-  if(message.kind==='store-close'){if(this.store)this.store.open=false;this.inventories.delete('M');return true;}
+  if(message.kind==='store-close'){
+   if(this.cxInventory)this.clearStoreView();
+   if(this.store)this.store.open=false;
+   this.inventories.delete('M');return true;
+  }
   if(message.kind==='store-transaction'){if(this.store){this.store.gold=message.gold;this.store.lastTransaction={itemId:message.itemId};}return true;}
   if(message.kind==='sound-object')return this.applySoundObject(message);
   if(message.kind==='custom-token'){setCustomToken(this.customTokens,message.id,scriptStringBytes(message.text));return true;}
@@ -348,7 +352,7 @@ export class NetworkWorld {
     if(record.objectType===GAME_OBJECT_TYPE.placeable&&old?.replicated)delete old.replicated.lightOn;
     if(old)Object.assign(old,record);else this.registry.addObjectAtPos(record.id,record);
    }
-   if(this.cxInventory)this.#releaseContainerItems();
+   if(this.cxInventory){this.#releaseContainerItems();this.clearStoreView();}
    this.#retireInvitation();
    this.#primaryContainerReceipt=null;
    retireNetworkBarter(this);this.scriptTargeting=null;this.containers.clear();this.inventories.delete('C');this.inventories.delete('c');this.store=null;this.inventories.delete('M');this.mapPins=new Map(area.mapPins.map(pin=>[pin.id,{...pin}]));this.areaId=area.id;this.entry={loadingScreen:entry.loadingScreen,position:entry.position,facing:entry.facing,flag:entry.flag};this.time={...area.time};return true;
@@ -389,6 +393,26 @@ export class NetworkWorld {
  // requesting the new panel. This is GUI membership, not item destruction:
  // canonical objects and their last replicated metadata remain cached.
  clearRepositoryView(self=true){const view=this.inventories.get(self?'R':'r');if(view)view.entries=[];}
+ // The page request retires the disclosed stock. Preserve the cached item
+ // and any new owner if a purchase has already moved it into a backpack.
+ clearStoreView(){
+  const view=this.inventories.get('M');
+  if(!view)return;
+  if(this.cxInventory)for(const {id} of view.entries){
+   const item=this.registry.get(id);
+   if(item?.inventoryLocation?.channel!=='M')continue;
+   revokeInventoryLocation(item);
+   this.#trackRawObject(id);
+  }
+  view.entries=[];
+ }
+ merchantAdmission(id){
+  const item=this.registry.get(id),where=item?.inventoryLocation;
+  if(!this.store?.open||where?.channel!=='M'||item.replicationRemoved||item.inventoryLocationStatus!=='current'||
+     !Number.isSafeInteger(item.inventoryAdmission)||item.inventoryAdmission<=0||
+     !this.inventories.get('M')?.entries.some(row=>row.id===id&&row.x===where.x&&row.y===where.y))return null;
+  return item.inventoryAdmission;
+ }
  // A primary opening survives inventory row refreshes and is replaced by status.
  primaryContainerReceipt(){return this.#primaryContainerReceipt;}
  #releaseContainerItems(){

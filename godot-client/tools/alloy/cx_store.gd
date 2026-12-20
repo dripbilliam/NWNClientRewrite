@@ -246,7 +246,8 @@ func _stock_input(event: InputEvent, slot: int, record: int) -> void:
 	if record != view or not allows_pointer_capture() or not event is InputEventMouseButton or not event.pressed: return
 	_inventory.item_tooltips.cancel()
 	if event.button_index == MOUSE_BUTTON_RIGHT and not _current(slot).is_empty():
-		_inventory.item_menu(items[slot], get_global_mouse_position())
+		var point: Vector2 = buttons[slot].get_global_transform_with_canvas() * event.position
+		_inventory.item_menu(items[slot], point)
 		buttons[slot].accept_event()
 
 func begin_drag(slot: int, record: int) -> Variant:
@@ -349,17 +350,22 @@ func _item(id: int, slot: int) -> String:
 	var row := _current(slot)
 	if row.is_empty(): return "Missing disclosed merchant cell %d" % id
 	var decoder := ItemIcon.new()
-	var plan := decoder.plan(_inventory.objects[id].item, _ui.text.tables, int(_scope.back()))
+	var item: Dictionary = _inventory.objects[id].item
+	var plan := decoder.plan(item, _ui.text.tables, int(_scope.back()))
 	if plan.is_empty(): return decoder.failure
 	var selected := decoder.select(plan, _ui.catalog)
 	if selected.is_empty(): return decoder.failure
 	var model := Models.presentation_model(selected, "normal")
+	var base := ItemIcon.row(_ui.text.tables, "baseitems", int(item.baseItem))
+	var kind := ItemIcon.number(base.get("ModelType"), -1)
+	var small := Models._small_presentation_for_plan(plan, item, _ui.text.tables)
+	if small.is_empty(): return "Missing merchant menu icon information"
 	var names: Array[String] = []
 	var palette := PackedInt32Array()
 	var issue := Icons._layers(selected, names, palette)
 	if not issue.is_empty(): return issue
 	return ClassDB.class_call_static(BACKEND, &"store_item", _generation, view, slot, id, int(row.x),
-			int(row.y), int(row.width), int(row.height), int(row.stack), model, names, palette)
+			int(row.y), int(row.width), int(row.height), int(row.stack), model, names, palette, kind, int(small == "small_r"))
 
 func _open(generation: int, scope: Array, stock: Array) -> String:
 	_clear_controls()

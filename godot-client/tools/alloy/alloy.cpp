@@ -178,7 +178,7 @@ struct Client {
  int (*cx_chat_close)(int64_t);
  int (*cx_inv_begin)(int, uint32_t, int64_t, const int32_t*, int, const char**, int, uint32_t, int, int);
  int (*cx_inv_end)(int, uint32_t, int64_t);
- int (*cx_menu_open)(int, uint32_t, int64_t, uint32_t, int64_t, int, int, const char*, const char*, int, int, ItemSlots, SelfAction);
+ int (*cx_menu_open)(int, uint32_t, int64_t, uint32_t, int64_t, int, int, const char*, const char*, int, int, int, ItemSlots, SelfAction);
  int (*cx_menu_event)(int, uint32_t, int64_t, int64_t, int*);
  int (*cx_menu_close)(int, uint32_t, int64_t, int64_t);
  int (*cx_menu_hit)(int, uint32_t, int64_t, int64_t, int, int, int*);
@@ -263,7 +263,7 @@ struct Client {
  decltype(note_text) edit_popup_text;
  int (*store_open)(int, int, int64_t, int, int, int, int);
  int (*store_label)(int, int, int, const char*);
- int (*store_item)(int, int, int, int64_t, int, int, int, int, int, const char*, const char**, int, const int32_t*, int);
+ int (*store_item)(int, int, int, int64_t, int, int, int, int, int, const char*, const char**, int, const int32_t*, int, int, int);
  int (*store_window)(int, int, int, int, int, int, int, int, int);
  int (*store_drag)(int, int, int, int, int, int, int);
  int (*store_bounds)(int, int, int, float*);
@@ -1414,7 +1414,7 @@ Method methods[] = {
  {Op::CxChatClose, "cx_chat_close", "l", {"view" }},
  {Op::CxInvBegin, "cx_inv_begin", "iulIauii", {"generation", "owner", "view", "keys", "words", "controlled", "serial", "receipt"}},
  {Op::CxInvEnd, "cx_inv_end", "iul", {"generation", "owner", "view"}},
- {Op::CxMenuOpen, "cx_menu_open", "iuluoiissii", {"generation", "owner", "view", "target", "commands", "x", "y", "title", "server", "root_kind", "inventory_item"}},
+ {Op::CxMenuOpen, "cx_menu_open", "iuluoiissiii", {"generation", "owner", "view", "target", "commands", "x", "y", "title", "server", "root_kind", "inventory_item", "merchant_view"}},
  {Op::CxMenuEvent, "cx_menu_event", "iulo", {"generation", "owner", "view", "commands"}},
  {Op::CxMenuClose, "cx_menu_close", "iulo", {"generation", "owner", "view", "commands"}},
  {Op::CxMenuHit, "cx_menu_hit", "iuloii", {"generation", "owner", "view", "commands", "x", "y"}},
@@ -1497,7 +1497,7 @@ Method methods[] = {
  {Op::EditPopupText, "edit_popup_text", "iiii", {"generation", "view", "serial", "selected"}},
  {Op::StoreOpen, "store_open", "iiuiiii", {"generation", "view", "owner", "serial", "tab", "page", "pages"}},
  {Op::StoreLabel, "store_label", "iiis", {"generation", "view", "slot", "caption"}},
- {Op::StoreItem, "store_item", "iiiuiiiiisaI", {"generation", "view", "slot", "item", "x", "y", "width", "height", "stack", "model", "names", "rows"}},
+ {Op::StoreItem, "store_item", "iiiuiiiiisaIii", {"generation", "view", "slot", "item", "x", "y", "width", "height", "stack", "model", "names", "rows", "kind", "rotate"}},
  {Op::StoreWindow, "store_window", "iiiiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "flags", "confirm_x", "confirm_y"}},
  {Op::StoreDrag, "store_drag", "iiiiiii", {"generation", "view", "slot", "x", "y", "width", "height"}},
  {Op::StoreBounds, "store_bounds", "iii", {"generation", "view", "slot"}},
@@ -2306,7 +2306,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (menu_owner || !object_from_id(object_id(args[4]))) return "Invalid CX menu source";
    menu_owner.emplace(args[4]);
    rc = client.cx_menu_open(integers[0], object_ids[1], signed64, object_ids[3],
-       static_cast<int64_t>(object_id(args[4])), integers[5], integers[6], text[0].c_str(), text[1].c_str(), integers[9], integers[10], item_slots, self_action);
+       static_cast<int64_t>(object_id(args[4])), integers[5], integers[6], text[0].c_str(), text[1].c_str(), integers[9], integers[10], integers[11], item_slots, self_action);
    if (rc) menu_owner.reset();
    break;
   }
@@ -2884,7 +2884,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     rc = client.store_item(integers[0], integers[1], integers[2], object_ids[3], integers[4], integers[5],
                            integers[6], integers[7], integers[8], text[0].c_str(),
                            pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
-                           rows.count ? index_at(rows.data, 0) : nullptr, rows.count);
+                           rows.count ? index_at(rows.data, 0) : nullptr, rows.count, integers[12], integers[13]);
     break;
    }
    if (method.op == Op::ExamineImage) {
