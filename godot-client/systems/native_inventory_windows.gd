@@ -101,7 +101,11 @@ func drain() -> void:
 					value.set_displayed_owner(int(event.ownerId),int(record.serial),int(record.receiptSerial))
 					if not is_instance_valid(value.alloy_inventory):
 						value.signature="";value.refresh()
-				"deactivate":value.item_context.cancel();value.stack_dialog.cancel();value.gold.cancel();value.ui.present_received(false);stats.closes+=1
+				"deactivate":
+					if not value.alloy_session:
+						value.item_context.cancel();value.stack_dialog.cancel();value.gold.cancel()
+					value.ui.present_received(false)
+					stats.closes+=1
 				"containerClose":stats.unported_container_closes+=1
 				_:pass # Godot children are already attached; independent windows coexist.
 func _process(_delta: float) -> void:

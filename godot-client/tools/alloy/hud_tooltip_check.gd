@@ -26,12 +26,16 @@ static func _legacy_inventory_idle(ui) -> bool:
 		if not panel.deferred_window or panel.visible or panel.is_processing_input() \
 				or panel.equipment != null or panel.repository != null or panel.scene_host != null \
 				or panel.loot_window != null or not panel.buttons.is_empty() or not panel.pages.is_empty() \
-				or owner.stack_dialog.assets != null or owner.gold.assets != null \
+				or panel.native_frame != null or panel.native_equipment != null or owner.equipment_skin != null \
 				or owner.is_processing() or owner.stats.views != 0 or not owner.views.is_empty() \
-				or not owner.prewarm_items.is_empty() or owner.frame_skin.assets != null \
-				or not owner.frame_skin.jobs.is_empty() or owner.equipment_skin.assets != null \
-				or not owner.equipment_skin.jobs.is_empty():
+				or not owner.prewarm_items.is_empty():
 			return false
+		if owner == ui.inventory:
+			if owner.stack_dialog.assets != null or owner.gold.assets != null \
+					or owner.frame_skin.get_script() != preload("res://systems/native_gameplay_painter.gd"): return false
+		elif owner.frame_skin != null or owner.icons != null or owner.item_tooltips != null \
+				or owner.store_skin != null or owner.stack_dialog != null or owner.gold != null \
+				or owner.item_context != null or panel.item_count_fonts != null: return false
 	return true
 
 static func _button(window: Window, at: Vector2, down: bool) -> void:

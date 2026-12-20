@@ -162,7 +162,7 @@ func render(store: Dictionary) -> void:
 		button.size = repository.item_size(row)
 		repository.add_child(button)
 		if native_skin!=null and native_skin.built():
-			native_skin.frame.decorate_item(button,repository,row)
+			if is_instance_valid(inventory.native_frame): inventory.native_frame.decorate_item(button,repository,row)
 			var id:=int(row.entryId)
 			button.mouse_entered.connect(func():
 				if native_skin!=null: native_skin.hover_item(id))

@@ -44,12 +44,6 @@ func _observe_entry(world, ui, state: Dictionary) -> void:
 		data.actor = desktop.actor_id
 		data.players = desktop.state.get("players", []).size()
 		data.objects = desktop.objects.size()
-		data.names = []
-		for id in desktop.objects:
-			var row: Dictionary = desktop.objects[id]
-			if int(row.get("objectType", 0)) == 5 and not row.get("replicationRemoved", false):
-				data.names.append(ui.text.name(null, int(id)))
-		data.names.sort()
 	var chat: Variant = state.get("chat")
 	if chat is Dictionary: data.chat = [chat.active, chat.roster, chat.view]
 	var inv: Variant = state.get("inventory")
@@ -222,11 +216,16 @@ func _process(delta: float) -> void:
 		return
 	var inv: Variant = state.get("inventory")
 	var chat: Variant = state.get("chat")
-	if not inv is Dictionary or inv.owner != result.actor or inv.view != result.playerView or inv.open \
-			or not chat is Dictionary or chat.view != _chat_view or ui.inventory.alloy_inventory.opened:
+	if not inv is Dictionary or inv.owner != result.actor or inv.view != result.playerView or inv.readOnly \
+			or not chat is Dictionary or chat.view != _chat_view or ui.inventory.alloy_inventory.opened != inv.open:
 		_fail("The disclosed window displaced its player or chat owner")
 		return
 	if chat.keyboard or chat.editing: return
+	if step in ["alternate open", "alternate page", "alternate close"]:
+		if not inv.open or inv.page != result.primaryPage or inv.slots != result.primarySlots \
+				or inv.rows != result.primaryRows:
+			_fail("The associate affected the controlled player's inventory")
+			return
 	var speaker: Dictionary = ui.desktop.objects.get(_speaker, {})
 	var data: Dictionary = speaker.get("replicated", {})
 	_observe({"master":data.get("master"), "type":data.get("field908"), "sent":chat.sent,
@@ -238,6 +237,15 @@ func _process(delta: float) -> void:
 			if inv.associate != null or ui.inventory_windows.alternate.window_receipt != _prior_receipt:
 				_fail("Unexpected alternate owner before command -19")
 				return
+			_advance("player inventory")
+			ui.desktop.panel("inventory")
+		"player inventory":
+			if not inv.open or inv.slots <= 0 or inv.rows <= 0 or inv.awaiting >= 0 or not inv.skin: return
+			if inv.associate != null or inv.icons.is_empty(): return
+			result.primarySlots = inv.slots
+			result.primaryRows = inv.rows
+			result.primaryPage = inv.page
+			result.playerItem = inv.icons[0].item
 			_advance("alternate open")
 			ui.desktop.command({"kind":"native-associate", "targetId":_speaker, "command":-19})
 		"alternate open", "alternate page":
@@ -249,7 +257,14 @@ func _process(delta: float) -> void:
 			if other.displayed_owner() != _speaker or other.window_receipt != result.receipt:
 				_fail("Alternate close lost its actual receipt or owner")
 				return
+			if not inv.icons.any(func(icon): return icon.item == result.playerItem): return
+			result.playerPreserved = true
 			result.closed = true
+			_advance("player close")
+			if not ui.inventory.alloy_inventory.key_input(KEY_ESCAPE, false, false, false, ""):
+				_fail("CX did not consume Escape on the remaining player inventory")
+		"player close":
+			if inv.open or inv.associate != null or ui.inventory.ui.wanted: return
 			_send_party_line(false, chat)
 		"associate removed":
 			if speaker.is_empty() or data.get("master") == result.actor or inv.associate != null: return

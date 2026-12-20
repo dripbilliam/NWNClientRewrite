@@ -324,7 +324,7 @@ func stock_window_eviction_ready() -> bool:
 	var store = inventory.ui.store_panel
 	if is_instance_valid(store) and store.selection.visible: return false
 	for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
-		if is_instance_valid(amount.modal) and amount.modal.visible: return false
+		if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
 	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
 		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty() \
 		and not desktop.book.carries_spell()
@@ -520,7 +520,7 @@ func startup_snapshot() -> Dictionary:
 	return result
 func set_inventory_backdrop_opacity(opacity: float) -> void:
 	inventory.frame_skin.set_backdrop_opacity(opacity)
-	inventory_windows.alternate.frame_skin.set_backdrop_opacity(opacity)
+	if not alloy_party: inventory_windows.alternate.frame_skin.set_backdrop_opacity(opacity)
 
 func desktop_world_header(header: Dictionary) -> Dictionary:
 	var ui: Dictionary = header.get("ui", {})

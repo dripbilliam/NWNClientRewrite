@@ -119,7 +119,7 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	window_role=role; text_owner=text
 	ui=Inventory.new()
 	ui.deferred_window=alloy_session
-	ui.alloy_player=alloy_session
+	ui.cx_inventory=alloy_session
 	parent.add_child(ui)
 	ui.item_commands_enabled=role=="primary"
 	ui.layout_storage=layout_storage
@@ -128,14 +128,24 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		alloy_inventory=preload("res://tools/alloy/cx_inventory.gd").new()
 		add_child(alloy_inventory)
 		alloy_inventory.setup(self, get_parent() if role=="primary" else get_parent().owner_ui)
+		set_process(false)
+		ui.presentation_status.connect(_alloy_visibility)
+		if role=="alternate": return
 	ui.request.connect(input_request)
 	ui.native_icon_gate=true
 	if not alloy_session: ui.set_backpack_search_enabled(backpack_search_enabled)
 	ui.continuous_backpack = window_role == "primary" and continuous_backpack_enabled
 	ui.backpack_search_changed.connect(_backpack_search_edited)
 	ui.retain_backpack_on_close = not alloy_session and role == "primary" and retained_item_icons
-	equipment_skin=preload("res://systems/native_inventory_equipment.gd").new(); add_child(equipment_skin); ui.native_equipment=equipment_skin; equipment_skin.configure(ui,catalog,cache_path)
-	frame_skin=preload("res://systems/native_inventory_frame.gd").new(); add_child(frame_skin); ui.native_frame=frame_skin; frame_skin.configure(ui,catalog,cache_path,text,equipment_skin)
+	if alloy_session:
+		# Merchant, character sheet and other panels still share artwork and fonts.
+		frame_skin=preload("res://systems/native_gameplay_painter.gd").new()
+		add_child(frame_skin)
+		frame_skin.configure_source(catalog,cache_path)
+	else:
+		equipment_skin=preload("res://systems/native_inventory_equipment.gd").new(); add_child(equipment_skin); ui.native_equipment=equipment_skin; equipment_skin.configure(ui,catalog,cache_path)
+		frame_skin=preload("res://systems/native_inventory_frame.gd").new(); add_child(frame_skin); ui.native_frame=frame_skin; frame_skin.configure(ui,catalog,cache_path,text,equipment_skin)
+	ui.item_count_fonts=frame_skin.fonts
 	ui.item_count_font_options=preload("res://systems/native_chat_options.gd").acquire(parent.get_viewport(),layout_storage)
 	item_tooltips=frame_skin.tooltips
 	if not item_tooltips.router.alloy_bound(): item_tooltips.prepare()
@@ -158,10 +168,7 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	else:
 		icons.keep_item_textures_on_gpu=true
 		icons.completed.connect(icon_ready)
-	if alloy_session:
-		set_process(false)
-		ui.presentation_status.connect(_alloy_visibility)
-		return
+	if alloy_session: return
 	ui.presentation_status.connect(func(phase):
 		if phase == &"server-close":
 			_stop_take_all()
@@ -1515,7 +1522,9 @@ func _queue_item_action(id: int, value: Dictionary) -> void:
 func item_menu(id: int,point: Vector2,radial_flags: int=-1) -> void:
 	item_context.open_inventory(id,point,false,radial_flags)
 func blocks_pointer(point: Vector2) -> bool:
-	if is_instance_valid(alloy_inventory) and alloy_inventory.blocks_pointer(point): return true
+	if is_instance_valid(alloy_inventory):
+		var hit: bool=alloy_inventory.blocks_pointer(point)
+		if hit or window_role=="alternate": return hit
 	return gold.blocks_pointer(point) or stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
 func receive(message: Dictionary) -> void:
 	# Powers are dispatched by the targeting system, outside item_action.
@@ -1605,6 +1614,12 @@ func receive(message: Dictionary) -> void:
 		_show_notice(notice_text)
 		stats.rejected_results += 1
 func snapshot() -> Dictionary:
+	if is_instance_valid(alloy_inventory):
+		var current:=stats.duplicate(true)
+		current.merge({"owner":displayed_owner(), "role":window_role, "wanted":ui.wanted,
+			"serial":window_serial, "receipt":window_receipt, "view":alloy_inventory.view,
+			"open":alloy_inventory.opened, "pending":pending.size(), "scope":"CX inventory"})
+		return current
 	stats.item_context=item_context.snapshot(); stats.stack_dialog=stack_dialog.snapshot()
 	if detailed_timings:stats.timings=timing_rows.duplicate(true)
 	var icon_state: Dictionary={"backend":"retained","prepared":icons.bundles.size(),"pending":icons.pending.size(),"failed":icons.failed.size(),"host_slots":ui.scene_host.slots.size() if is_instance_valid(ui.scene_host) else 0,"host_ready":ui.scene_host.presentation_ready() if is_instance_valid(ui.scene_host) else false,"host_failure":str(ui.scene_icon_failure)} if retained_item_icons else icons.snapshot()
@@ -1625,5 +1640,11 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	if is_instance_valid(alloy_inventory): alloy_inventory.close()
-	closed=true; item_tooltips.close(); item_context.close(); stack_dialog.close(); store_skin.close(); gold.close(); icons.close(); frame_skin.close(); equipment_skin.close(); ui.reset(); objects.clear(); inventories.clear(); containers.clear(); views.clear(); pending.clear(); icon_bindings.clear(); comparison_examines.clear()
+	closed=true
+	for service in [item_tooltips,item_context,stack_dialog,store_skin,gold,icons,frame_skin,equipment_skin]:
+		if is_instance_valid(service): service.close()
+	ui.reset()
+	if window_role=="alternate": objects={}
+	else: objects.clear()
+	inventories.clear(); containers.clear(); views.clear(); pending.clear(); icon_bindings.clear(); comparison_examines.clear()
 func _exit_tree() -> void: close()

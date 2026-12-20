@@ -438,7 +438,7 @@ async function finish(reason){
      trial.endpoint===report.endpoint&&Number.isSafeInteger(trial.actor)&&trial.actor!==owner&&trial.generation>=0&&
      trial.receipt>0&&trial.serial>0&&trial.view>0&&trial.view!==trial.playerView&&trial.readOnly===true&&
      trial.sword>0&&trial.sling>0&&trial.bullets>0&&trial.secondPage===1&&trial.fixtureRequests===2&&report.fixtureRequests===2&&
-     trial.legacyIdle===true&&trial.closed===true&&trial.removed===true&&
+     trial.legacyIdle===true&&trial.closed===true&&trial.removed===true&&trial.playerPreserved===true&&
      last?.generation===-1&&last.faults===0&&last.inventory===null&&last.textures===0&&last.actors===0&&last.tiles===0;
     if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
        value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){

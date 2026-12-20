@@ -28,7 +28,7 @@ var scene_icon_sealed:=false
 var scene_icon_failure:=""
 var view_id := -1
 var wanted := false
-var alloy_player := false
+var cx_inventory := false
 var alloy_notify := false
 var deferred_window := false
 var retain_backpack_on_close := false
@@ -79,14 +79,15 @@ var layout_storage := ""
 var native_equipment
 var native_frame
 var item_count_font_options
+var item_count_fonts
 func bind_item_count_font(label: Label) -> void:
-	if not is_instance_valid(native_frame) or not is_instance_valid(item_count_font_options): return
+	if not is_instance_valid(item_count_fonts) or not is_instance_valid(item_count_font_options): return
 	var high_resolution := bool(item_count_font_options.values.get(DialogFont.KEY,DialogFont.DEFAULT))
-	native_frame.fonts.track_item_count(label)
-	native_frame.fonts.bind(label,DialogFont.font_name(high_resolution))
+	item_count_fonts.track_item_count(label)
+	item_count_fonts.bind(label,DialogFont.font_name(high_resolution))
 
 func unbind_item_count_font(label: Label) -> void:
-	if is_instance_valid(native_frame) and is_instance_valid(item_count_font_options): native_frame.fonts.untrack_item_count(label)
+	if is_instance_valid(item_count_fonts) and is_instance_valid(item_count_font_options): item_count_fonts.untrack_item_count(label)
 var gold_owner
 var barter_owner
 var item_tooltips
@@ -440,7 +441,7 @@ func set_visibility_parent(parent: Control) -> void:
 		sync_scene_icon_host()
 
 func open() -> void:
-	if alloy_player:
+	if cx_inventory:
 		if not wanted:
 			wanted=true
 			alloy_notify=true
@@ -456,7 +457,7 @@ func present_received(opened: bool) -> void:
 	# Server13/1 is a visibility instruction, not a user input to echo back.
 	var changed := wanted != opened
 	wanted = opened
-	if alloy_player:
+	if cx_inventory:
 		alloy_notify=false
 		if changed: presentation_status.emit(&"server-open" if opened else &"server-close")
 		return
@@ -480,7 +481,7 @@ func present_received(opened: bool) -> void:
 	hide()
 
 func close_inventory() -> void:
-	if alloy_player:
+	if cx_inventory:
 		if wanted:
 			wanted=false
 			alloy_notify=true
@@ -909,7 +910,7 @@ func position_scene_icon(entry: int) -> bool:
 	return host.bind_slot(str(entry),str(row.key),row.bundle,anchor,backpack_item_alpha(entry))
 
 func install_scene_icon(view: int,entry: int,key: String,bundle: Dictionary) -> bool:
-	if view!=view_id or not is_instance_valid(store_icon_host if alloy_player else scene_host) or not items.has(entry) or key.is_empty() or bundle.is_empty(): return false
+	if view!=view_id or not is_instance_valid(store_icon_host if cx_inventory else scene_host) or not items.has(entry) or key.is_empty() or bundle.is_empty(): return false
 	scene_icon_bindings[entry]={"key":key,"bundle":bundle}
 	if buttons.has(entry):
 		buttons[entry].image.texture=null; buttons[entry].caption.hide()
@@ -930,7 +931,7 @@ func seal_scene_icon_view(expected: int) -> void:
 	scene_icon_sealed=true; try_admit_scene_icons()
 
 func try_admit_scene_icons() -> void:
-	if alloy_player: return
+	if cx_inventory: return
 	if retained_backpack or not scene_icon_sealed or not wanted or view_id<0: return
 	if not is_instance_valid(scene_host) or not scene_icon_failure.is_empty():
 		if not visible: presentation_status.emit(&"icon-bindings-unavailable")
@@ -954,7 +955,7 @@ func _equipment_icon_hidden(entry: int) -> bool:
 	return not equipment.visible or (is_instance_valid(overview) and overview.visible and not overview.equipment_host.visible)
 
 func select_item(id: int) -> void:
-	if backpack_reopen_pending or alloy_player and not items.has(id): return
+	if backpack_reopen_pending or cx_inventory and not items.has(id): return
 	if examine_mode and items.has(id):
 		examine_mode=false
 		if item_controls.has("examine"): item_controls.examine.set_pressed_no_signal(false)
