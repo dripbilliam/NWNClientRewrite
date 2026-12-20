@@ -180,7 +180,7 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> St
 	var report := {"controlled":id, "fields":actor.keys(), "targetTypes":{}, "hooks":{}, "named":0, "visible":0}
 	visit.plateInputs = report
 	var received: Dictionary = session_ui.text.objects.get(id, {})
-	if actor.is_empty() or not actor.visible or actor.type != 5 or actor.area != visit.area_id \
+	if actor.is_empty() or not actor.visible or actor.type != 5 or actor.area != visit.area_id or actor.connection != visit.connection \
 			or actor.nativeLifetime != received.get("nativeLifetime") or actor.knownLifetime != received.get("clientKnownLifetime") \
 			or actor.position != world.motion.objects[id].render or str(actor.get("name", "")).is_empty():
 		return "Missing controlled nameplate data " + str(report)
@@ -202,9 +202,12 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> St
 	report.wrongTypeRefused = true
 	for target in registry.tab_eligible_ids():
 		var facts := Source.object_facts(session_ui, world, target)
-		if facts.is_empty() or not facts.visible: continue
+		if facts.is_empty() or not facts.visible:
+			if world.alloy_placement_current(target, world.instances.get(target)):
+				return "Current placement has no matching speech witness for " + str(target)
+			continue
 		var source: Dictionary = session_ui.text.objects.get(target, {})
-		if facts.id != target or facts.area != visit.area_id or facts.type != source.get("objectType") \
+		if facts.id != target or facts.connection != visit.connection or facts.area != visit.area_id or facts.type != source.get("objectType") \
 				or facts.nativeLifetime != source.get("nativeLifetime") or facts.knownLifetime != source.get("clientKnownLifetime"):
 			return "Nameplate target does not match the current disclosure"
 		var kind := str(facts.type)

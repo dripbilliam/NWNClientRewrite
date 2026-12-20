@@ -20,6 +20,8 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 	if not is_instance_valid(ui) or ui.closed or not is_instance_valid(world) or world.closed or world.retiring \
 			or ui.generation < 0 or ui.generation != world.generation or ui.area_id < 0 or ui.area_id != world.area_id:
 		return {}
+	var current: Dictionary = ui.overhead_context()
+	if not Scope.integer(current.get("connection"), 0, Scope.MAX_SAFE): return {}
 	var source: Dictionary = ui.text.objects.get(id, {})
 	if source.get("id") != id or source.get("areaId") != world.area_id or source.get("replicationRemoved", false) \
 			or source.get("destroyed", false) or not Scope.integer(source.get("objectType"), 1, Scope.MAX_ID):
@@ -32,12 +34,16 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 		# Trigger ownership is with TransitionTargets, outside world.instances.
 		var target = ui.world_registry.native_owners.get(id) if is_instance_valid(ui.world_registry) else null
 		if is_instance_valid(target) and target.has_method("bound_generation") and target.bound_generation(id) == world.generation:
-			if not Anchor.matches_witness(target.get_parent().objects.get(id, {}), identity): return {}
+			if target.get_parent().get_parent() != world or not Anchor.matches_witness(target.get_parent().objects.get(id, {}), identity): return {}
 			visible = true
 	else:
 		var placed: Dictionary = world.desired.get(id, {}).get("object", {})
 		if not Anchor.matches_witness(placed, identity) or placed.get("objectType") != kind: return {}
-		visible = world.alloy_placement_current(id, world.instances.get(id))
+		var instance: Node3D = world.instances.get(id)
+		visible = world.alloy_placement_current(id, instance)
+		# Area numbers and object IDs can both be reused on reconnect.
+		if visible and (instance.get_meta(&"native_speech_scope", []) != [current.connection, world.generation, world.area_id] \
+				or instance.get_meta(&"native_speech_identity", []) != identity): return {}
 
 	var position: Variant
 	if kind == 5:
@@ -49,12 +55,16 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 		for axis in point:
 			if not (axis is int or axis is float) or not is_finite(axis): return {}
 		position = Vector3(point[0], point[1], point[2])
-	var facts := {"id": id, "nativeLifetime": identity[1], "knownLifetime": identity[2],
+	var facts := {"id": id, "connection":current.connection, "nativeLifetime": identity[1], "knownLifetime": identity[2],
 		"type": kind, "area": world.area_id, "position": position, "visible": visible}
-	if visible and kind in [5, 9]:
-		var key := &"native_nameplate_height" if kind == 5 else &"native_speech_height"
+	if visible and kind in [5, 6, 9]:
 		var owner: Node3D = world.instances[id]
-		if owner.has_meta(key): facts.height = owner.get_meta(key)
+		if kind == 6:
+			if owner.has_meta(&"native_item_popup_height") and Anchor.item_main_ready(owner) and Anchor.item_identity(source):
+				facts.height = owner.get_meta(&"native_item_popup_height")
+		else:
+			var key := &"native_nameplate_height" if kind == 5 else &"native_speech_height"
+			if owner.has_meta(key): facts.height = owner.get_meta(key)
 	var state: Dictionary = source.get("replicated", {})
 	var item: Dictionary = source.get("item", state.get("item", {}))
 	if kind == 5:
