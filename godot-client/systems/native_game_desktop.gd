@@ -1946,12 +1946,9 @@ func retire_shortcut_context(reset_wheel: bool=true) -> void:
 	if is_instance_valid(shortcut_dialogs):shortcut_dialogs.clear()
 # The quickbar needs coverage by other windows. Omit only its own CX hit
 # while asking the live desktop for the current pointer owner.
-var _checking_quickbar_cover := false
 func quickbar_covered(point: Vector2) -> bool:
-	_checking_quickbar_cover = true
-	var covered: bool = owner_ui.blocks_pointer(point)
-	_checking_quickbar_cover = false
-	return covered
+	# UiHost resolves its own windows, and CX receives NUI coverage separately.
+	return owner_ui.blocks_pointer(point, true)
 
 func quickbar_drag_binding(data: Dictionary) -> Dictionary:
 	var entry_id := int(data.get("entryId", -1))
@@ -1973,7 +1970,7 @@ func quickbar_drag_binding(data: Dictionary) -> Dictionary:
 			return owner_ui.inventory.item_context.binding(data)
 	return {}
 
-func blocks_pointer(point: Vector2) -> bool:
+func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(dm_creator_text_prompt) and dm_creator_text_prompt.active():return true
 	if is_instance_valid(dm_creator) and dm_creator.blocks_pointer(point):return true
 	if is_instance_valid(dm_chooser) and dm_chooser.blocks_pointer(point): return true
@@ -1988,7 +1985,7 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(book_frame) and book_frame.layout_ready and book_frame.blocks_pointer(point): return true
 	if is_instance_valid(journal_frame) and journal_frame.blocks_pointer(point): return true
 	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or radial.blocks_pointer(point): return true
-	if not _checking_quickbar_cover and quickbar.blocks_pointer(point): return true
+	if not for_cx_bar and quickbar.blocks_pointer(point): return true
 	for view in [sheet,book,journal,area_map,players,level_up]:
 		if view.visible and view.get_global_rect().has_point(point): return true
 	return false

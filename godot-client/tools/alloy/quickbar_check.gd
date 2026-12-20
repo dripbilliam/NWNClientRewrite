@@ -42,9 +42,9 @@ static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> 
 		state = check.session._alloy_renderer.stats()
 		var current: Variant = state.get("cxBar")
 		if state.presents >= before + 2 and current is Dictionary and current.presents >= 2 and current.active \
-				and current.visible and current.strips == banks and current.side == side and current.types.get("Icon", 0) > 0:
+				and current.pointer.Focused and current.visible and current.strips == banks and current.side == side and current.types.get("Icon", 0) > 0:
 			break
-		if frame == 149: return "CX quickbar was not recorded " + str(current)
+		if frame == 149: return "No focused, recorded CX quickbar " + str(current)
 	var native: Dictionary = state.cxBar
 	if state.get("quickbar") != null or not native.nativeSkin or not native.atlas or native.cmds <= 0 \
 			or native.vertices <= 0 or native.owner != world.controlled_id or native.view != bar.quickbar_id \
@@ -63,7 +63,8 @@ static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> 
 		if button.is_visible_in_tree():
 			var center: Vector2 = button.get_global_transform_with_canvas() * (button.size * 0.5)
 			var nui = desktop.owner_ui.nui
-			var covered: bool = (is_instance_valid(nui) and nui.blocks_pointer(center)) or desktop.quickbar_covered(center)
+			var covered: bool = (is_instance_valid(nui) and nui.blocks_pointer(center)) or desktop.quickbar_covered(center) \
+					or desktop.owner_ui.chat.blocks_pointer(center)
 			var accepted: bool = button.call(&"_has_point", button.size * 0.5)
 			if accepted == covered:
 				return "CX slot %d at %s, accepted %s despite coverage %s, %s" % [index, center, accepted, covered, native]

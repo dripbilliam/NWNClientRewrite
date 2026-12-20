@@ -156,8 +156,55 @@ static func _settings(check, world, visit: Dictionary, chat: Dictionary) -> Stri
 	if selected.is_empty() or selected.channelLabels != 63: return "CX did not request all six channel labels"
 	visit.chatInput.channelLabels = selected.channelLabels
 	var field := top + Vector2(rect[2] - 110, 170)
-	if not session.gameplay_ui.chat.blocks_pointer(window.get_final_transform().affine_inverse() * field):
-		return "The CX settings panel did not own its label field"
+	# Put one real bar slot under the label field. Only the CX window order
+	# can block this slot. Restore the in-memory HUD settings on every exit.
+	var bar = session.gameplay_ui.desktop.quickbar
+	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
+		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
+	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
+	bar.set_quickbar_layout(1, false, 1.0, true, true, Vector2(-1,-1), {}, true)
+	bar.set_quickbar_extras(false, 2.0, false, false, false)
+	var issue := await _overlap(check, world, visit, chat, field)
+	if check._same_visit(world, visit):
+		bar.set_quickbar_layout.callv(saved)
+		bar.set_quickbar_extras.callv(extras)
+		if (await _sample(check, world, visit, false, 0, chat.view)).is_empty() and issue.is_empty():
+			return "Chat did not recover after restoring the bar"
+	return issue
+
+static func _overlap(check, world, visit: Dictionary, chat: Dictionary, field: Vector2) -> String:
+	var session = check.session
+	var window: Window = session.root
+	var desktop = session.gameplay_ui.desktop
+	var bar = desktop.quickbar
+	var skin = desktop.quickbar_frame
+	var sample := await _sample(check, world, visit, false, 0, chat.view)
+	if sample.is_empty() or sample.panel == null or skin.cx_bar == null: return "No active bar under the settings panel"
+	var hud: Dictionary = session._alloy_renderer.stats().cxBar
+	var travel := Vector2(window.size) - Vector2(hud.width, hud.height)
+	var transform := window.get_final_transform()
+	var index := -1
+	for slot in bar.buttons:
+		var button: Button = bar.buttons[slot]
+		if not button.is_visible_in_tree(): continue
+		var center := transform * button.get_global_transform_with_canvas() * (button.size * 0.5)
+		var pos := (field - (center - Vector2(hud.x, hud.y))) / travel
+		if not Rect2(Vector2.ZERO, Vector2.ONE).has_point(pos): continue
+		index = int(slot)
+		bar.set_quickbar_layout(1, false, 1.0, true, true, pos, {}, true)
+		break
+	if index < 0: return "No reachable CX slot under the chat settings"
+	sample = await _sample(check, world, visit, false, 0, chat.view)
+	if sample.is_empty() or sample.panel == null or skin.cx_bar == null: return "Chat lost its placement before overlap"
+	var point := transform.affine_inverse() * field
+	var target: Button = bar.buttons[index]
+	var local := target.get_global_transform_with_canvas().affine_inverse() * point
+	if not Rect2(Vector2.ZERO, target.size).has_point(local) or not target.is_visible_in_tree():
+		return "CX did not position slot %d beneath %s (local %s)" % [index, field, local]
+	if desktop.quickbar_covered(point) or not session.gameplay_ui.chat.blocks_pointer(point) \
+			or skin.cx_bar.pick(point) != -1 or target.call(&"_has_point", local):
+		return "Overlapping chat and slot were not resolved solely by CX at " + str(field)
+	visit.chatInput.overlap = {"slot":index, "field":[field.x, field.y], "blocked":true}
 	_click(window, field)
 	var ready := false
 	for i in 30:
@@ -180,6 +227,11 @@ static func _settings(check, world, visit: Dictionary, chat: Dictionary) -> Stri
 	_key(window, KEY_ESCAPE)
 	var end := await _sample(check, world, visit, false, 0, chat.view)
 	if end.is_empty() or end.panel != null or end.sent != chat.sent: return "Chat settings failed to release input"
+	var after: Dictionary = session._alloy_renderer.stats().cxBar
+	if after.moving or after.dragging or after.binding or session.gameplay_ui.chat.blocks_pointer(point) \
+			or desktop.quickbar_covered(point) or skin.cx_bar.pick(point) != index or not target.call(&"_has_point", local):
+		return "Slot failed to recover after closing chat settings " + str(visit.chatInput.overlap)
+	visit.chatInput.overlap.restored = true
 	visit.chatInput.settingsCancelled = true
 	return ""
 

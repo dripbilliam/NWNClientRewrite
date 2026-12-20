@@ -1289,15 +1289,15 @@ func refresh_examine_properties() -> void:
 	if examine_message.get("type","")!="item" or not examine_message.get("identified",false) or not examine.visible: return
 	var details:=ItemPropertyText.project(examine_message.get("properties",[]),text,int(examine_message.get("actorId",controlled_id)))
 	if examine.refresh_properties(details.properties,details.warnings,int(examine_message.targetId),revision): request_examine_tables()
-func blocks_pointer(point: Vector2) -> bool:
+func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(desktop) and is_instance_valid(desktop.quick_chat) and desktop.quick_chat.blocks_pointer(point): return true
 	if not presentation_enabled: return inventory_revealed() and inventory.blocks_pointer(point)
 	if is_instance_valid(barter) and barter.blocks_pointer(point): return true
-	if is_instance_valid(nui) and nui.blocks_pointer(point): return true
-	if is_instance_valid(desktop) and desktop.blocks_pointer(point): return true
+	if not for_cx_bar and is_instance_valid(nui) and nui.blocks_pointer(point): return true
+	if is_instance_valid(desktop) and desktop.blocks_pointer(point, for_cx_bar): return true
 	if is_instance_valid(inventory) and inventory.blocks_pointer(point): return true
 	if is_instance_valid(inventory_windows) and inventory_windows.blocks_pointer(point): return true
-	if is_instance_valid(chat) and chat.blocks_pointer(point): return true
+	if not for_cx_bar and is_instance_valid(chat) and chat.blocks_pointer(point): return true
 	for control in [conversation,examine]:
 		if is_instance_valid(control) and control.visible and control.get_global_rect().has_point(point): return true
 	return false
