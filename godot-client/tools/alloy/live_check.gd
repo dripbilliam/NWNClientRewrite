@@ -107,10 +107,32 @@ func _same_visit(world, visit: Dictionary) -> bool:
 		and world.generation == visit.epoch and world.area_id == visit.area_id \
 		and world.controlled_id == int(visit.controlled.id)
 
+# The viewport holds just the HUD. For opt-in visual checks sample the
+# composed client rectangle only while the current visit owns the view.
+func _capture_client(visit: Dictionary, stage: String) -> void:
+	if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_CAPTURE_CHECK") != "1": return
+	var window: Window = session.root
+	var renderer = session._alloy_renderer
+	var world = session.world
+	var bounds := Rect2i(window.position, window.size)
+	var state: Dictionary = renderer.stats()
+	if not window.has_focus() or not _same_visit(world, visit) or not renderer.world_presented(world, visit.epoch) \
+			or not state.surfaceVisible or not state.surfaceAligned or state.generation != visit.epoch \
+			or bounds.size != Vector2i(state.width, state.height):
+		push_warning("Client capture skipped without a focused, aligned view at " + stage)
+		return
+	var image := DisplayServer.screen_get_image_rect(bounds)
+	var path := str(session.args.report).trim_suffix(".json") + "." + stage + ".png"
+	if image == null or image.get_size() != bounds.size or not window.has_focus() \
+			or bounds != Rect2i(window.position, window.size) or image.save_png(path) != OK:
+		push_warning("Client capture unavailable at " + stage)
+		return
+	visit.get_or_add("captures", {})[stage] = {"image":path.get_file(), "present":state.presents,
+		"width":bounds.size.x, "height":bounds.size.y}
+
 func _check_map(visit: Dictionary, suffix: String) -> bool:
 	var renderer = session._alloy_renderer
 	var world = session.world
-	visit.epoch = int(visit.generation)
 	_advance("map", 15)
 	var before: int = renderer.stats().presents
 	var issue: String = await MapCheck.run(self, world, visit, suffix)
@@ -220,6 +242,7 @@ func _check_window_changes(visit: Dictionary) -> bool:
 			last = int(state.presents)
 			stable += 1
 			if stable >= 24:
+				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,
@@ -728,6 +751,7 @@ func _process(_delta: float) -> void:
 			current.actorVerified = true
 			current.camera_degrees = rad_to_deg(_peak)
 			current.connection = session.session_connection
+			current.epoch = int(current.generation)
 			current.area_id = session.world.area_id
 			if _traveling:
 				if current.connection != previous_connection or int(current.retired) != 1 \
@@ -736,12 +760,12 @@ func _process(_delta: float) -> void:
 					return
 				result.visits[0].travel = current
 				if not await _check_map(current, ".travel.map.png"): return
+				_capture_client(current, "travel")
 				_traveling = false
 				_advance("disconnect")
 				return
 			var raster_folder := OS.get_environment("NWNANALOG_ALLOY_RASTER_CHECK")
 			if not raster_folder.is_empty():
-				current.epoch = int(current.generation)
 				_advance("indexed weapon texture", 30)
 				var issue: String = await preload("res://tools/alloy/raster_live_check.gd").run(self, current, raster_folder)
 				if session.closing or not is_processing(): return
@@ -751,7 +775,6 @@ func _process(_delta: float) -> void:
 			result.visits.append(current)
 			if result.visits.size() == 1:
 				if OS.get_environment("NWNANALOG_ALLOY_DISPLAY_CHECK") == "1":
-					current.epoch = int(current.generation)
 					if not await _check_window_changes(current): return
 				_phases = Phases.new(session)
 				_advance("wait for moving NPCs", 30)
@@ -769,6 +792,7 @@ func _process(_delta: float) -> void:
 				_advance("walk setup", 30)
 			else:
 				if not await _check_map(current, ".rejoined.map.png"): return
+				_capture_client(current, "rejoined")
 				if not await _check_grass_changes(current): return
 				_advance("disconnect")
 		"walk setup":
@@ -884,6 +908,7 @@ func _process(_delta: float) -> void:
 				return
 			result.visits[0].busy = busy
 			_phases = null
+			_capture_client(result.visits[0], "alloy")
 			_advance("moving target", 20)
 		"moving target", "spell preview", "clear preview", "pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":
 			var world = session.world
