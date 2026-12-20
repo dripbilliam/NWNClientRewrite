@@ -304,6 +304,8 @@ Small #44 standalone settings keyboard input under the same pre-change push rule
 
 Small #44 standalone settings draw observation correction under the pre-change push rule. The existing standalone counter reads only the last overlay batch. In native skin mode KnobPanel.Emit submits its body and clears that batch before returning, so an empty tooltip gives zero even for a full panel. After verifying the checkpoint, measure the existing service's own contribution to the active UiHost layer's recorded vertex count around Emit and DrawBatch. Keep drawing, recording, artwork and all other windows unchanged.
 
+Small #44 standalone spell widget closure under the same pre-change push rule. CX's Quickcast and radial settings call SpellbookService.Relayout. Turning a widget off stops drawing but the window remains open and its CX hit tests still accept input. The host used to close both from a shared Godot preference. With that duplicate disconnected, NWNAnalog receives no before-change event and OpenRadialAt returns once disabled. After the verified push let CX on the standalone branch close only a disabled open widget using its own existing close paths and keyboard release. Do not change the original executable or any layout, toggle, casting or hit-test rules.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
