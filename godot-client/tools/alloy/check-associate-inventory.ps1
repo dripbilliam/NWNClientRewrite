@@ -2,12 +2,21 @@
 param(
  [ValidatePattern('^alloy-join-functional-gui39[a-z0-9-]{1,48}$')]
  [string]$Run,
- [switch]$EffectIcons
+ [switch]$EffectIcons,
+ [switch]$Journal
 )
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
-if($EffectIcons){
+if($Journal -and $EffectIcons){throw 'Use a separate isolated trial for each fixture.'}
+if($Journal){
+ $module='GodotJournal2'
+ $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotJournal2.mod'
+ $hash='534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'
+ $folder='journal-trials'
+ $label='Journal'
+ $prefix='journal-'
+}elseif($EffectIcons){
  $module='GodotBuffs1'
  $fixture=Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotBuffs1.mod'
  $hash='4CA09495E6A6F39602061CED22C5088AD17598738F5B2A2AF430CBC4DCC0B5CC'
@@ -51,18 +60,19 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
 try{
- if($EffectIcons){
+ if($EffectIcons -or $Journal){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
    [Environment]::SetEnvironmentVariable($flag.Name,$null,'Process')
   }
  }else{
   [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK',$null,'Process')
+  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_JOURNAL_CHECK',$null,'Process')
  }
  $env:NWN_DO_NOT_NAT_PUNCH='1'
  $arguments=@('-userdirectory',('"'+$trial+'"'),'-port','5135','-publicserver','0','-servername',('"Owned Alloy '+$label+'"'),
@@ -84,13 +94,19 @@ try{
  }while($true)
  $env:NWNANALOG_ALLOY_HUD_CHECK='1'
  $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
- if($EffectIcons){$env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK='1'}
+ if($Journal){$env:NWNANALOG_ALLOY_JOURNAL_CHECK='1'}
+ elseif($EffectIcons){$env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK='1'}
  else{$env:NWNANALOG_ALLOY_ASSOCIATE_CHECK='1'}
  Write-Output "Isolated $label check $Run"
  & (Join-Path $client 'join-native.ps1') -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run $Run
  if($LASTEXITCODE -ne 0){throw "The $label client failed for $Run."}
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
- if($EffectIcons){
+ if($Journal){
+  if($report.success -ne $true -or $report.alloyJournalCheck.success -ne $true -or
+     $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true){
+   throw 'Incomplete journal panel, quest or subscription proof.'
+  }
+ }elseif($EffectIcons){
   if($report.success -ne $true -or $report.alloyEffectFixture.success -ne $true -or $report.effectWireVerified -ne $true){
    throw 'Incomplete effect icon receipt or wire proof.'
   }

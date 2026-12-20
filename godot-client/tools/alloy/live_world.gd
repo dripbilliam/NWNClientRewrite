@@ -91,6 +91,7 @@ func configure(viewport: Window) -> String:
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"action_queue_art", &"action_queue_open", &"action_queue_button", &"action_queue_bounds", &"action_queue_pick", &"action_queue_close",
 			&"effect_open", &"effect_button", &"effect_bounds", &"effect_pick", &"effect_close",
+			&"journal_open", &"journal_bounds", &"journal_window", &"journal_pick", &"journal_close",
 			&"sheet_open", &"sheet_character", &"sheet_field", &"sheet_details", &"sheet_entries", &"sheet_description",
 			&"sheet_row", &"sheet_rows", &"sheet_row_span", &"sheet_row_scroll", &"sheet_drag", &"sheet_detail_metrics",
 			&"sheet_detail_span", &"sheet_detail_scroll", &"sheet_bounds", &"sheet_window", &"sheet_pick", &"sheet_close",
@@ -592,6 +593,10 @@ func _sync_blind_lights(world) -> bool:
 
 func _release_hud_strips(ui) -> String:
 	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
+	var journal = ui.desktop.journal_frame
+	if is_instance_valid(journal) and journal.alloy_header != null:
+		var release_error: String = journal.alloy_header.release(_generation)
+		if not release_error.is_empty(): return release_error
 	var skin = ui.desktop.sheet_frame
 	if is_instance_valid(skin) and skin.alloy_header != null:
 		var reason: String = skin.alloy_header.release(_generation)
@@ -726,6 +731,7 @@ func _sync_party_panel(ui, world) -> bool:
 	ui.desktop.map_frame.alloy_pick = _pick_map
 	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.sheet_frame.alloy_header.sync(_generation, _hud_pixel)): return false
+	if not _accept(ui.desktop.journal_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
 func _sync_members(party, art) -> bool:

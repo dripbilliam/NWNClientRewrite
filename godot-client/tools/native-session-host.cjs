@@ -107,7 +107,11 @@ const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
 const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
-const hudFixture=associateTrial||effectFixture;
+const journalFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1';
+const hudFixture=associateTrial||effectFixture||journalFixture;
+if(journalFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
+   !['NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key)))
+ throw Error('Use the journal fixture separately from other HUD visits');
 const sheetTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1';
 if(sheetTrial&&(hudFixture||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
    process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||!process.argv.includes('--server=127.0.0.1:5135')))
@@ -163,7 +167,7 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
-const fixtureHome=path.join(root,'runtime-logs',effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
+const fixtureHome=path.join(root,'runtime-logs',journalFixture?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
 if(hudFixture&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated HUD trial name');
 const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
 const output=path.join(reportsDirectory,run+'.json'),nativeReport=path.join(reportsDirectory,run+'.native.json');
@@ -429,7 +433,50 @@ async function finish(reason){
    }
   }
   if(alloyLiveTrial){
-   if(effectFixture){
+   if(journalFixture){
+    const trial=report.alloyJournalCheck=value.alloy_live_check??null,last=trial?.final,panels=trial?.panels;
+    const sends=report.alloyJournalSends??[],wire=report.alloyJournalWire??[],updates=report.alloyJournalUpdates??[];
+    const area=report.areas?.[0],positive=n=>Number.isSafeInteger(n)&&n>0;
+    const current=row=>area&&row.connection===area.connection&&row.generation===area.generation&&
+     row.areaId===area.id&&row.actorId===trial?.actor;
+    const exact=(list,expected)=>Array.isArray(list)&&list.length===expected.length&&expected.every((n,i)=>list[i]===n);
+    const models=['ctl_btn_x','ctl_jnl_btn_tab','ctl_jnl_btn_tab2','ctl_jnl_btn_tab3'];
+    const shell=Array.isArray(panels)&&panels.length===2&&panels.every((panel,index)=>
+     panel?.owner===trial.actor&&positive(panel.lifetime)&&positive(panel.panel)&&positive(panel.scene)&&positive(panel.title)&&
+     Number.isSafeInteger(panel.view)&&panel.view>=0&&positive(panel.presents)&&typeof panel.caption==='string'&&
+     panel.caption.length>0&&panel.titleRef===10562&&panel.closed===true&&exact(panel.pages,index?[0]:[0,1,2,3,0])&&
+     exact(panel.hits,index?[4,0]:[4,2,3,1,0])&&Array.isArray(panel.views)&&panel.views.length>=panel.pages.length&&
+     panel.views[0]===panel.view&&panel.views.every((v,i)=>Number.isSafeInteger(v)&&(!i||v>panel.views[i-1]))&&
+     Array.isArray(panel.buttons)&&panel.buttons.length===4&&panel.buttons.every((b,i)=>
+      b?.index===i&&b.model===models[i]&&positive(b.button)&&b.parent===(i<2?panel.panel:panel.buttons[i-1].button)&&
+      b.clip===(i===0?'up':i===1?'checkedup':'uncheckedup')))&&
+     panels[1].lifetime>panels[0].lifetime&&panels[1].view>panels[0].view&&panels[1].panel!==panels[0].panel&&
+     panels[1].scene!==panels[0].scene&&panels[1].moved===true;
+    // The window subscribes before the open callback. The close callback
+    // precedes unsubscribe. A page change must not emit another pair.
+    report.journalWireVerified=!!(shell&&area?.generation===trial.generation&&sends.length===4&&wire.length===8&&
+     sends.every((send,i)=>{
+      const open=i%2===0,operation=open?10:11,subscription=wire[2*i+(open?0:1)],gui=wire[2*i+(open?1:0)];
+      return current(send)&&send.sent===true&&send.open===open&&send.lifetime===panels[i>>1].lifetime&&
+       current(subscription)&&subscription.kind==='subscription'&&subscription.operation===operation&&subscription.bytes===3&&
+       current(gui)&&gui.kind==='gui'&&gui.event===operation&&gui.selection===0&&gui.targetId===0x7f000000&&
+       gui.valid===true&&exact(gui.position,[0,0,0]);
+     }));
+    // Observe the applied original-server records, not the chat responses.
+    const stages=[1,2,3,0];
+    report.journalQuestVerified=!!(exact(trial?.states,stages)&&trial.fixtureRequests===4&&report.fixtureRequests===4&&
+     updates.some(row=>current(row)&&row.request===0&&row.operation===9&&row.loaded&&row.entries===0)&&
+     stages.every((state,i)=>updates.some(row=>current(row)&&row.request===i+1&&row.loaded&&row.state===state&&
+      (state===0?row.operation===7&&row.entries===0:row.operation===6&&row.entries===1&&row.completed===(state===3)&&row.priority===3))));
+    if(!report.journalWireVerified||!report.journalQuestVerified||report.endpoint!=='127.0.0.1:5135'||report.publicConnections!==0||
+       trial.kind!=='journal'||trial.endpoint!==report.endpoint||trial.functional_only!==true||trial.step!=='disconnected'||
+       trial.success!==true||trial.legacyIdle!==true||trial.stale!==true||trial.failure||
+       last?.generation!==-1||last.journal!==null||last.textures!==0||last.actors!==0||last.tiles!==0||last.faults!==0||
+       report.failure||value.failure||!value.success||!value.clean_exit||!value.protocol_finish_ack||value.workers_remaining!==0||
+       report.nativeExit!==0||report.forcedNativeStop){
+     report.success=false;report.failure??='Isolated journal shell, subscription, quest or teardown incomplete';
+    }
+   }else if(effectFixture){
     const trial=report.alloyEffectFixture=value.alloy_live_check??null,last=trial?.final;
     report.effectWireVerified=require('./alloy/effect_receipts.cjs').fixture(trial,report.alloyEffectUpdates);
     if(!report.effectWireVerified||report.endpoint!=='127.0.0.1:5135'||report.publicConnections!==0||
@@ -1170,8 +1217,9 @@ async function finish(reason){
  if(recordLoading){const parent=localCheck?os.tmpdir():path.join(startup.settingsDirectory,'native-loading-recordings');await fs.mkdir(parent,{recursive:true});recordingDirectory=await fs.mkdtemp(path.join(parent,localCheck?'nwn-native-loading-recording-':'capture-'));const {NativeLoadingRecording}=await import('./native-loading-recording.mjs');loadingRecording=new NativeLoadingRecording(recordingDirectory);report.recordingDirectory=recordingDirectory;console.log('NATIVE LOADING RECORDING: '+recordingDirectory);}
  let associateReader;
  if(hudFixture){
-  const fixture=effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=effectFixture?'4ca09495e6a6f39602061ced22c5088ad17598738f5b2a2af430cbc4dcc0b5cc':
+  const fixture=journalFixture?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
+  const hash=journalFixture?'534bd3868fe3bf8c751e215a7ac3ae12df5aa21857490b8157ea5a3a6cd88f0e':
+   effectFixture?'4ca09495e6a6f39602061ced22c5088ad17598738f5b2a2af430cbc4dcc0b5cc':
    'b586c212c5f7c77a2d17accd3754cb3991efceb2cf523fae7a3b9af26007e490';
   for(const name of ['modules/'+fixture+'.mod','client/nwm/'+fixture+'.nwm']){
    const file=path.join(fixtureHome,name);
@@ -1368,6 +1416,7 @@ async function finish(reason){
  };
  const creationSelectionCodec=creationCheck?await import('../../src/network_character_selection.js'):null;
  const SheetReader=sheetTrial?(await import('../../src/native_message.js')).NativeMessageReader:associateReader;
+ const JournalReader=journalFixture?(await import('../../src/native_message.js')).NativeMessageReader:null;
  const sessionConfigs=new WeakMap(),sessionPersistence=new WeakMap();
  let uiScalePercent,chatSwearFilterEnabled,gameObjectCacheBits;
  let inventoryReopen=null,interruptedInventoryReopen=null;
@@ -1424,6 +1473,26 @@ async function finish(reason){
   if(actionLobbyPagesCheck){
    report.lobbyPageWire={sent:[],received:[]};const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===49&&[1,2].includes(bytes[2]))report.lobbyPageWire.sent.push([...bytes]);return originalSend(bytes,...options);};
+  }
+  if(journalFixture){
+   const originalSend=current.peer.sendGameMessage.bind(current.peer);
+   current.peer.sendGameMessage=(bytes,...options)=>{
+    const scope={connection,generation:current.areaGeneration,areaId:current.world.areaId,actorId:current.world.localObjectId};
+    if(bytes[0]===112&&bytes[1]===28&&[10,11].includes(bytes[2]))
+     (report.alloyJournalWire??=[]).push({...scope,kind:'subscription',operation:bytes[2],bytes:bytes.length});
+    if(bytes[0]===112&&bytes[1]===53&&bytes[2]===1){
+     const reader=new JournalReader(1);
+     if(reader.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1)===1){
+      const event=reader.readWord();
+      if(event===10||event===11){
+       const selection=reader.readWord(),targetId=reader.readObjectIdClient(),position=[reader.readFloat(),reader.readFloat(),reader.readFloat()];
+       (report.alloyJournalWire??=[]).push({...scope,kind:'gui',event,selection,targetId,position,
+        valid:reader.messageReadOverflow()===0&&reader.messageReadUnderflow()===0});
+      }
+     }
+    }
+    return originalSend(bytes,...options);
+   };
   }
   if(associateTrial){
    const originalSend=current.peer.sendGameMessage.bind(current.peer);
@@ -1523,6 +1592,12 @@ async function finish(reason){
       combinedRequest:current.combinedInventoryRequest,complete:message.complete,
       counts:['I','R','C'].map(channel=>views.get(channel)?.entries?.length??0),total,rows});
     }
+   }
+   if(journalFixture&&message.kind==='journal'&&[6,7,9].includes(message.operation)){
+    const journal=current.world.journal,quest=journal.entries.get('native_journal');
+    (report.alloyJournalUpdates??=[]).push({connection,generation:areaGeneration,areaId:current.world.areaId,
+     actorId:current.world.localObjectId,operation:message.operation,request:report.fixtureRequests??0,
+     loaded:journal.loaded,entries:journal.entries.size,state:quest?.state??0,completed:!!quest?.completed,priority:quest?.priority});
    }
    if(associateTrial&&message.kind==='inventory-result'&&message.operation==='move'&&report.associateWire.length<64)
     report.associateWire.push({kind:'move-result',item:message.itemId,minor:message.minor,success:message.success,alternate:message.alternate});
@@ -2232,6 +2307,9 @@ async function finish(reason){
        actorId:input.actorId,widgetSerial:input.widgetSerial,clientKnownLifetime:input.clientKnownLifetime,
        actionId:input.actionId,groupId:input.groupId,requestId:input.requestId,sent:true});
     }
+    if(message.kind==='native-panel'&&message.panel==='journal'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1'&&result?.sent===true)
+     (report.alloyJournalSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
+      actorId:input.actorId,open:input.open,lifetime:input.journalLifetime,sent:true});
     if(message.kind==='native-panel'&&message.panel==='effect'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'&&result?.sent===true)
      (report.alloyEffectSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:input.actorId,effectId:input.effectId,effectSerial:input.effectSerial,clientKnownLifetime:input.clientKnownLifetime,sent:true});
@@ -2285,7 +2363,8 @@ async function finish(reason){
   else if(message.kind==='chat'){
    if(hudFixture){
     const count=report.fixtureRequests??0;
-    const commands=effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
+    const commands=journalFixture?[1,2,3,0].map(n=>'-native-journal-'+n):
+     effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
     if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
        message.recipient!==undefined||message.craftingRequestId!==undefined||count>=commands.length||
        message.text!==commands[count]){
@@ -2438,6 +2517,7 @@ async function finish(reason){
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
+ if(journalFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
  if(localCheck||menuCheck||denseRendererTrial||alloyLiveTrial)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');

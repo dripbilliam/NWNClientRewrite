@@ -2158,10 +2158,14 @@ func run() -> void:
 	if OS.get_cmdline_user_args().has("--alloy-live-check"):
 		var associate := OS.get_environment("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1"
 		var effects := OS.get_environment("NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK") == "1"
-		if associate and effects:
+		var journal := OS.get_environment("NWNANALOG_ALLOY_JOURNAL_CHECK") == "1"
+		if int(associate) + int(effects) + int(journal) > 1:
 			fail("Select a single isolated Alloy fixture")
 			return
-		var trial := "associate_inventory_check" if associate else ("effect_fixture_check" if effects else "live_check")
+		var trial := "live_check"
+		if associate: trial = "associate_inventory_check"
+		elif effects: trial = "effect_fixture_check"
+		elif journal: trial = "journal_check"
 		var live_check := load("res://tools/alloy/" + trial + ".gd") as GDScript
 		if not is_instance_valid(_alloy_renderer) or live_check == null or not live_check.can_instantiate():
 			fail("Alloy live check could not start")

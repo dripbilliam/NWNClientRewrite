@@ -1,0 +1,135 @@
+extends RefCounted
+# The journal owns the subscription and the selected page. Only CX opens
+# jnl_panel.gui, instantiates its header and returns the picked control.
+const BACKEND := &"NwnAlloy"
+const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
+var view := -1
+var title: HudButton
+var _frame
+var _buttons: Array = []
+var _generation := -1
+var _owner := -1
+var _record := -1
+var _lifetime := -1
+var _publication := 0
+var _pressed := -1
+var _height := 0
+var _caption := ""
+var _pixel: Callable
+var _failure := ""
+
+func _init(frame) -> void:
+	_frame = frame
+	var panel = frame.panel
+	title = HudButton.new()
+	panel.alloy_inputs.add_child(title)
+	title.gui_input.connect(panel._title_input)
+	_buttons = [panel.close_button, panel.tabs[0], panel.tabs[1], panel.tabs[2], title]
+	for slot in _buttons.size():
+		var button: HudButton = _buttons[slot]
+		button.slot = slot
+		button.hit = pick
+		if slot < 4:
+			button.button_down.connect(_down.bind(slot))
+			button.button_up.connect(_up.bind(slot))
+		if slot in [1, 2, 3]: frame.desktop.owner_ui.inventory.item_tooltips.register_control(button)
+
+func _down(slot: int) -> void:
+	_pressed = slot
+
+func _up(slot: int) -> void:
+	if _pressed == slot: _pressed = -1
+
+func cancel_input() -> void:
+	_pressed = -1
+	if is_instance_valid(_frame) and is_instance_valid(_frame.panel): _frame.panel.dragging = false
+	for button: HudButton in _buttons:
+		if is_instance_valid(button):
+			var previous := button.disabled
+			button.disabled = true
+			button.disabled = previous
+
+func current_record(id: int) -> bool:
+	return view >= 0 and id == _record and _frame.panel.wanted and _frame.panel.journal_lifetime == _lifetime \
+			and _frame.desktop.actor_id == _owner and _frame.desktop.generation == _generation
+
+func pick(point: Vector2) -> int:
+	if not _pixel.is_valid() or not is_instance_valid(_frame) or _frame.closed \
+			or not is_instance_valid(_frame.desktop) or _frame.desktop.closed or not is_instance_valid(_frame.panel) \
+			or not _frame.panel.is_visible_in_tree() or not current_record(_frame.panel.view_id): return -1
+	var at: Vector2i = _pixel.call(point)
+	if at.x < 0: return -1
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"journal_pick", _generation, view, at.x, at.y)
+	if result is int: return result
+	_failure = str(result)
+	return -1
+
+func _open(generation: int) -> String:
+	var desktop = _frame.desktop
+	var panel = _frame.panel
+	_pixel = Callable()
+	_publication += 1
+	var reference: Variant = ClassDB.class_call_static(BACKEND, &"journal_open", generation, _publication,
+			desktop.actor_id, panel.page)
+	if not reference is int: return str(reference)
+	_generation = generation
+	view = _publication
+	_owner = desktop.actor_id
+	_lifetime = panel.journal_lifetime
+	_record = panel.view_id
+	_caption = "Messages" if panel.page == 3 else desktop.owner_ui.text.raw({"strRef":reference})
+	panel.set_caption(_caption)
+	var rects: Array[Rect2] = []
+	for slot in 7:
+		var rect: Variant = ClassDB.class_call_static(BACKEND, &"journal_bounds", _generation, view, slot)
+		if not rect is Rect2: return str(rect)
+		if not rect.is_finite() or not rect.has_area(): return "Invalid CX journal bounds for slot " + str(slot)
+		rects.append(rect)
+	_height = roundi(rects[5].size.y)
+	if not _frame.layout_ready:
+		var issue: String = _frame.activate_alloy(rects[5].size, rects[6].position)
+		if not issue.is_empty(): return issue
+	for slot in _buttons.size():
+		_buttons[slot].position = rects[slot].position
+		_buttons[slot].size = rects[slot].size
+	panel.present_if_ready()
+	return ""
+
+func sync(generation: int, pixel: Callable) -> String:
+	if not _failure.is_empty(): return _failure
+	if not is_instance_valid(_frame) or _frame.closed or not is_instance_valid(_frame.desktop):
+		return release(generation)
+	var panel = _frame.panel
+	var desktop = _frame.desktop
+	if desktop.closed or desktop.generation != generation or not panel.wanted or panel.view_id < 0:
+		return release(generation)
+	if not _frame.failure.is_empty(): return _frame.failure
+	if not _frame.jobs.is_empty(): return ""
+	if view >= 0 and (_lifetime != panel.journal_lifetime or _owner != desktop.actor_id):
+		var error := release(generation)
+		if not error.is_empty(): return error
+	if not current_record(panel.view_id):
+		var error := _open(generation)
+		if not error.is_empty(): return error
+	if not panel.is_visible_in_tree():
+		if _pixel.is_valid(): return release(generation)
+		return ""
+	var origin: Vector2 = panel.get_global_transform_with_canvas().origin
+	var bottom := roundi(panel.get_viewport().get_visible_rect().size.y) - roundi(origin.y) - _height
+	var placed: String = ClassDB.class_call_static(BACKEND, &"journal_window", _generation, view,
+			roundi(origin.x), bottom, _pressed, _caption)
+	if placed.is_empty(): _pixel = pixel
+	return placed
+
+func release(generation: int) -> String:
+	if view < 0: return ""
+	if generation != _generation: return "Stale journal generation"
+	var error: String = ClassDB.class_call_static(BACKEND, &"journal_close", generation, view)
+	if not error.is_empty(): return error
+	_pixel = Callable()
+	view = -1
+	_owner = -1
+	_record = -1
+	_lifetime = -1
+	cancel_input()
+	return ""

@@ -213,6 +213,8 @@ func _receive() -> String:
 # notch. Do not include CX windows or NUI in the stock GUI hit.
 func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	var desktop = ui.desktop
+	var journal = desktop.journal_frame
+	if not wheel and is_instance_valid(journal) and journal.alloy_header != null and journal.alloy_header.pick(point) >= 0: return true
 	var sheet = desktop.sheet_frame
 	if is_instance_valid(sheet) and sheet.alloy_header != null:
 		var slot: int = sheet.alloy_header.pick(point)

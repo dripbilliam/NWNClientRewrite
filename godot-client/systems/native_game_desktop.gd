@@ -200,7 +200,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 		if get_tree().has_method("retain_world_diagnostics"):
 			entry_icon_gate=entry_spellbook_warmup_allowed
 		book_frame.configure(book,catalog,cache_path,ui.text,ui.inventory.frame_skin,refresh_book,entry_icon_gate)
-	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout); journal.request.connect(input_request)
+	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout,ui.alloy_party); journal.request.connect(input_request)
 	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self,catalog,cache_path)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
 	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self,catalog,cache_path)
@@ -574,7 +574,7 @@ func sync() -> void:
 	if is_instance_valid(book) and book.wanted and not book.loadouts.active() and changed("book", [effects.get("spellbooks", {}),
 		current.get("replicated", {}).get("stats", {}).get("classes", []), rules.feats(current)]):
 		refresh_book()
-	if journal.wanted and changed("journal",state.get("journal",{})): refresh_journal(journal.page)
+	if journal.wanted and changed("journal",[state.get("journal",{}),rules.text.revision,journal_frame.minutes_per_hour]): refresh_journal(journal.page)
 	if players.wanted and changed("players",[players_frame.rows(),current.get("replicated",{}).get("party",{})]): refresh_players()
 	if area_map.wanted: refresh_map()
 func party_position(id: int) -> Variant:

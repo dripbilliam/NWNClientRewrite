@@ -232,6 +232,11 @@ struct Client {
  int (*effect_bounds)(int, int64_t, int64_t, int, float*);
  int (*effect_pick)(int, int64_t, int64_t, int, int, int*);
  int (*effect_close)(int, int64_t, int64_t);
+ int (*journal_open)(int, int, int64_t, int, int*);
+ int (*journal_bounds)(int, int, int, float*);
+ int (*journal_window)(int, int, int, int, int, const char*);
+ int (*journal_pick)(int, int, int, int, int*);
+ int (*journal_close)(int, int);
  int (*sheet_open)(int, int, int64_t, int64_t, const char*);
  int (*sheet_character)(int, int, const char*, const char*);
  int (*sheet_field)(int, int, const char*, const char*, float, float, float);
@@ -519,6 +524,11 @@ void bind_client() {
  bind("EffectBounds", api.effect_bounds);
  bind("EffectPick", api.effect_pick);
  bind("EffectClose", api.effect_close);
+ bind("JournalOpen", api.journal_open);
+ bind("JournalBounds", api.journal_bounds);
+ bind("JournalWindow", api.journal_window);
+ bind("JournalPick", api.journal_pick);
+ bind("JournalClose", api.journal_close);
  bind("SheetOpen", api.sheet_open);
  bind("SheetCharacter", api.sheet_character);
  bind("SheetField", api.sheet_field);
@@ -1111,6 +1121,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarIcon,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
+                JournalOpen, JournalBounds, JournalWindow, JournalPick, JournalClose,
                 SheetOpen, SheetCharacter, SheetField, SheetDetails, SheetEntries,
                 SheetRow, SheetRows, SheetRowSpan, SheetRowScroll, SheetDrag,
                 SheetDescription, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
@@ -1321,6 +1332,11 @@ Method methods[] = {
  {Op::EffectBounds, "effect_bounds", "iuli", {"generation", "owner", "view", "index"}},
  {Op::EffectPick, "effect_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::EffectClose, "effect_close", "iul", {"generation", "owner", "view"}},
+ {Op::JournalOpen, "journal_open", "iiui", {"generation", "view", "owner", "page"}},
+ {Op::JournalBounds, "journal_bounds", "iii", {"generation", "view", "index"}},
+ {Op::JournalWindow, "journal_window", "iiiiis", {"generation", "view", "x", "y", "pressed", "caption"}},
+ {Op::JournalPick, "journal_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::JournalClose, "journal_close", "ii", {"generation", "view"}},
  {Op::SheetOpen, "sheet_open", "iiuus", {"generation", "view", "owner", "subject", "caption"}},
  {Op::SheetCharacter, "sheet_character", "iiss", {"generation", "view", "portrait", "level_caption"}},
  {Op::SheetField, "sheet_field", "iissfff", {"generation", "view", "hook", "text", "r", "g", "b"}},
@@ -2354,6 +2370,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::EffectClose:
    rc = client.effect_close(integers[0], id, signed64);
    break;
+  case Op::JournalOpen: {
+   int ref{};
+   rc = client.journal_open(integers[0], integers[1], object_ids[2], integers[3], &ref);
+   if (!rc) result.emplace(static_cast<int64_t>(ref));
+   break;
+  }
+  case Op::JournalWindow:
+   rc = client.journal_window(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
+   break;
   case Op::SheetOpen:
    rc = client.sheet_open(integers[0], integers[1], object_ids[2], object_ids[3], text[0].c_str());
    break;
@@ -2420,23 +2445,28 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
    break;
   }
+  case Op::JournalBounds:
   case Op::SheetBounds: {
    std::array<float, 4> rect{};
-   rc = client.sheet_bounds(integers[0], integers[1], integers[2], rect.data());
+   auto bounds = method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
+   rc = bounds(integers[0], integers[1], integers[2], rect.data());
    if (!rc) result.emplace(rect);
    break;
   }
   case Op::SheetWindow:
    rc = client.sheet_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
+  case Op::JournalPick:
   case Op::SheetPick: {
    int slot{};
-   rc = client.sheet_pick(integers[0], integers[1], integers[2], integers[3], &slot);
+   auto pick = method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
+   rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
    break;
   }
+  case Op::JournalClose:
   case Op::SheetClose:
-   rc = client.sheet_close(integers[0], integers[1]);
+   rc = (method.op == Op::JournalClose ? client.journal_close : client.sheet_close)(integers[0], integers[1]);
    break;
   case Op::QuickbarOpen:
    rc = client.quickbar_open(integers[0], id, signed64, integers[3], integers[4], integers[5], text[0].c_str());
@@ -2717,6 +2747,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
+       method.op == Op::JournalOpen || method.op == Op::JournalBounds || method.op == Op::JournalPick ||
        method.op == Op::SheetBounds || method.op == Op::SheetPick ||
        method.op == Op::SheetRows || method.op == Op::SheetRowSpan ||
        method.op == Op::SheetDetailMetrics || method.op == Op::SheetDetailSpan ||

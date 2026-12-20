@@ -13,6 +13,9 @@ var panel
 var frame
 var text_owner
 var assets
+var alloy_header
+var _page_catalog
+var _page_cache := ""
 var model:=Data.new()
 var notes:=Notes.new()
 var models: Dictionary={}
@@ -50,11 +53,26 @@ func configure(owner,catalog,cache_path: String) -> void:
 	desktop=owner; panel=owner.journal; panel.native_skin=self; frame=owner.owner_ui.inventory.frame_skin; text_owner=owner.owner_ui.text
 	var storage: String=panel.settings_path if not panel.settings_path.is_empty() else "user://native-menu-layout.cfg"
 	notes.configure(ProjectSettings.globalize_path(storage+".journal-notes"))
+	panel.visibility_changed.connect(owner_visibility)
+	if panel.alloy_inputs != null:
+		_page_catalog=catalog
+		_page_cache=cache_path
+		alloy_header=preload("res://tools/alloy/cx_journal.gd").new(self)
+		return
+	_prepare(catalog,cache_path,Plan.RESOURCES,["jnl_panel"]+Plan.PAGE_GUIS)
+
+func request_pages() -> void:
+	if closed or requested or alloy_header==null or not panel.wanted: return
+	requested=true
+	_prepare(_page_catalog,_page_cache,Plan.PAGE_RESOURCES,Plan.PAGE_GUIS)
+	_page_catalog=null
+
+func _prepare(catalog,cache_path: String,resources: Array,guis: Array) -> void:
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-	frame.art.loaded.connect(art_loaded); frame.fonts.loaded.connect(font_loaded); panel.visibility_changed.connect(owner_visibility)
+	frame.art.loaded.connect(art_loaded); frame.fonts.loaded.connect(font_loaded)
 	# Installed journal resources are independent of the server's journal rows.
-	for name in Plan.RESOURCES+["scrollbar_simple","pb_scrl_up","pb_scrl_down","ctl_btn_pre_116"]: jobs[assets.request(name,2002,"actor-model" if name in ["ctl_jnl_entrytxt","scrollbar_simple"] else "mdl-original")]=name
-	for name in ["jnl_panel","jnl_page_quest","jnl_page_notes"]: jobs[assets.request(name,2047,"gff")]="@"+name
+	for name in resources+["scrollbar_simple","pb_scrl_up","pb_scrl_down","ctl_btn_pre_116"]: jobs[assets.request(name,2002,"actor-model" if name in ["ctl_jnl_entrytxt","scrollbar_simple"] else "mdl-original")]=name
+	for name in guis: jobs[assets.request(name,2047,"gff")]="@"+name
 	if frame.fonts.has_method("request"): frame.fonts.request(Plan.FONT)
 func observe() -> bool:
 	var name: String=text_owner.name(null,desktop.actor_id)
@@ -74,8 +92,9 @@ func observe() -> bool:
 	return changed
 func _process(_delta: float) -> void:
 	if closed: return
-	if not requested and panel.wanted: requested=true
+	if alloy_header==null and not requested and panel.wanted: requested=true
 	if note_deadline>0 and Time.get_ticks_msec()>=note_deadline: note_deadline=0; notes.flush(); update_notice()
+	if alloy_header!=null and (not panel.wanted or not layout_ready): return
 	if layout_ready and panel.wanted and remeasure:
 		remeasure=false; layout_rows(); panel.present_if_ready()
 	if panel.wanted and not panel.visible:
@@ -87,10 +106,20 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty(): failure=name+": "+str(result.error); return
 	if name.begins_with("@"): layouts[name.substr(1)]=result.value.root
 	else: models[name]=result.value
-	if not jobs.is_empty() or not failure.is_empty(): return
+	if alloy_header!=null or not jobs.is_empty() or not failure.is_empty(): return
 	definition=Plan.parse(layouts,models)
 	if not str(definition.error).is_empty(): failure=str(definition.error); return
 	activate()
+func activate_alloy(header_size: Vector2,page_origin: Vector2) -> String:
+	if closed or alloy_header==null or not panel.wanted or not requested or not jobs.is_empty() or layout_ready:
+		return "Journal page activation outside its live window"
+	if not failure.is_empty(): return failure
+	if not header_size.is_finite() or not page_origin.is_finite() or header_size.x<=0 or header_size.y<=0:
+		return "Invalid Alloy journal header bounds"
+	definition=Plan.parse_pages(layouts,models,header_size.x,page_origin)
+	failure=str(definition.error)
+	if failure.is_empty(): activate()
+	return failure
 func control(parent: Control) -> Control:
 	var value:=Control.new(); parent.add_child(value); value.mouse_filter=Control.MOUSE_FILTER_IGNORE; return value
 func scroller(parent: Control,rect: Rect2) -> ScrollContainer:
@@ -127,7 +156,8 @@ func art_failure() -> String:
 		if is_instance_valid(bar) and not bar.failure.is_empty(): return "Original journal scrollbar could not be prepared: "+bar.failure
 	return ""
 func journal_buttons() -> Array:
-	var result: Array=[panel.close_button]+panel.tabs+sort_controls.filter(func(control):return control is Button)
+	var result: Array=[panel.tabs[3]] if alloy_header!=null else [panel.close_button]+panel.tabs
+	result.append_array(sort_controls.filter(func(control):return control is Button))
 	for row in row_controls: result.append(row.button)
 	for bar in [quest_bar,notes_bar]:
 		if is_instance_valid(bar): result.append_array([bar.up,bar.down])
@@ -149,20 +179,29 @@ func display_ready() -> bool:
 	return true
 func activate() -> void:
 	var utility_model:=Plan.Model.model(models.ctl_btn_pre_116); var utility_bounds: Rect2=utility_model.bounds
-	layout_ready=true; panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=definition.size; panel.size=definition.size; panel.visual_extent=Vector2(definition.size.x,definition.size.y+4+utility_bounds.size.y)
+	# Release the temporary column's minimum size before applying the model bounds.
+	if alloy_header==null:
+		panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
+	layout_ready=true; panel.custom_minimum_size=definition.size; panel.size=definition.size; panel.visual_extent=Vector2(definition.size.x,definition.size.y+4+utility_bounds.size.y)
 	stage=control(panel); stage.size=panel.size
-	image(picture(stage),"pnl_jnl_panel",definition.main.rect)
+	if alloy_header==null:
+		image(picture(stage),"pnl_jnl_panel",definition.main.rect)
+	else:
+		panel.move_child(stage,0)
 	page_image=picture(stage); image(page_image,"pnl_jnl_page1",definition.page.rect)
 	notes_image=picture(stage); image(notes_image,"edit_jnl_348x408",definition.notes.rect)
-	title=frame.create_label(definition.title,stage); title.text=text_owner.raw({"strRef":int(definition.title.caption.get("Obj_StrRef",10562))}); title.mouse_filter=Control.MOUSE_FILTER_STOP; title.gui_input.connect(panel._title_input)
-	frame.button(panel.close_button,definition.close,stage,models,false)
-	var group:=ButtonGroup.new()
-	for at in 3:
-		var button: Button=panel.tabs[at]; frame.button(button,definition.tabs[at],stage,models,false,true); button.toggle_mode=true; button.button_group=group; button.tooltip_text=text_owner.raw({"strRef":Plan.TAB_REFS[at]})
+	if alloy_header==null:
+		title=frame.create_label(definition.title,stage); title.text=text_owner.raw({"strRef":int(definition.title.caption.get("Obj_StrRef",10562))}); title.mouse_filter=Control.MOUSE_FILTER_STOP; title.gui_input.connect(panel._title_input)
+		frame.button(panel.close_button,definition.close,stage,models,false)
+		var group:=ButtonGroup.new()
+		for at in 3:
+			var button: Button=panel.tabs[at]; frame.button(button,definition.tabs[at],stage,models,false,true); button.toggle_mode=true; button.button_group=group
+	for at in 3: panel.tabs[at].tooltip_text=text_owner.raw({"strRef":Plan.TAB_REFS[at]})
 	# A separate replacement-only entry preserves received world messages.
 	# It is not represented as a fourth original page tab.
 	var parsed: Dictionary={"ctl_btn_pre_116":utility_model}; var utility:=Plan.entry(parsed,"ctl_btn_pre_116",Vector2(0,definition.size.y+4)-utility_bounds.position)
 	frame.button(panel.tabs[3],utility,stage,models,false); frame.button_caption(panel.tabs[3],"Messages"); panel.tabs[3].tooltip_text="Received server messages"
+	panel.tabs[3].show()
 	panel.set_meta("native_window_extras",[weakref(panel.tabs[3])])
 	quest_scroll=scroller(stage,definition.quest_view); tree=control(quest_scroll); tree.custom_minimum_size.x=definition.quest_view.size.x
 	quest_bar_host=control(stage); quest_bar=Bar.new(); quest_bar_host.add_child(quest_bar); quest_bar.configure(frame,models,definition.quest_bar,quest_scroll,36)
@@ -201,6 +240,7 @@ func update_notice() -> void:
 	if is_instance_valid(note_notice): note_notice.text=notes.failure; note_notice.visible=not notes.failure.is_empty()
 func owner_visibility() -> void:
 	if not panel.wanted: capture_notes(); notes.flush(); update_notice(); last_page=-1
+	elif alloy_header!=null and panel.is_visible_in_tree() and panel.page==2 and is_instance_valid(edit): edit.grab_focus()
 func clear_rows() -> void:
 	row_controls.clear()
 	for child in tree.get_children(): tree.remove_child(child); child.queue_free()
@@ -210,14 +250,15 @@ func render() -> void:
 	if last_page==2 and page!=2: capture_notes(); notes.flush(); update_notice()
 	page_image.visible=page!=2; notes_image.visible=page==2; quest_scroll.visible=page!=2; quest_bar_host.visible=page!=2; notes_scroll.visible=page==2; notes_bar_host.visible=page==2
 	for control in sort_controls: control.visible=page<2
-	for at in 4:
-		panel.tabs[at].disabled=false
-		if at<3: panel.tabs[at].set_pressed_no_signal(at==page)
+	if alloy_header==null:
+		for at in 4:
+			panel.tabs[at].disabled=false
+			if at<3: panel.tabs[at].set_pressed_no_signal(at==page)
+		title.text=text_owner.raw({"strRef":10562}) if page!=3 else "Messages"
 	for at in 3: sort_controls[at].set_pressed_no_signal(page<2 and at==model.modes[page])
-	title.text=text_owner.raw({"strRef":10562}) if page!=3 else "Messages"
 	clear_rows()
 	if page==2:
-		if last_page!=2: edit.grab_focus()
+		if last_page!=2 and (alloy_header==null or panel.is_visible_in_tree()): edit.grab_focus()
 	else:
 		var bound: int=panel.view_id
 		for row in panel.state.get("entries",[]):
@@ -258,12 +299,14 @@ func expand(key: String,bound: int) -> void:
 	elif not model.expand(key): return
 	desktop.refresh_journal(panel.page)
 func reset_view() -> void:
+	if alloy_header!=null: alloy_header.cancel_input()
 	capture_notes(); notes.flush(); note_deadline=0; last_page=-1
 	if layout_ready: clear_rows()
 func snapshot() -> Dictionary:
 	return {"ready":layout_ready,"failure":failure,"pending":jobs.size(),"records":model.records.size(),"rows":row_controls.size(),"notes_pending":notes.drafts.size(),"notes_writes":notes.writes,"notes_failure":notes.failure,"native_only":true,"full_journal_parity":false}
 func close() -> void:
 	if closed: return
+	_page_catalog=null
 	closed=true; capture_notes(); notes.flush(); jobs.clear(); image_requests.clear(); models.clear(); layouts.clear()
 	for bar in [quest_bar,notes_bar]:
 		if is_instance_valid(bar): bar.close()

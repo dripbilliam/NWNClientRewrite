@@ -51,11 +51,15 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
  $associateTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_ASSOCIATE_CHECK -ceq '1'
  $effectTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK -ceq '1'
+ $journalTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_JOURNAL_CHECK -ceq '1'
+ if($journalTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK'
+ })){throw 'The journal fixture cannot be combined with other Alloy checks.'}
  if($effectTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK'
  })){throw 'The effect icon fixture cannot be combined with other Alloy checks.'}
- $trialModule = if($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
- if(($associateTrial -or $effectTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
+ $trialModule = if($journalTrial){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
+ if(($associateTrial -or $effectTrial -or $journalTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$' -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off')){
   throw "This HUD check requires the dedicated isolated $trialModule launcher."
@@ -74,6 +78,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
   if($associateTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/associate-inventory-trials/$Run"}
   if($effectTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/effect-icon-trials/$Run"}
+  if($journalTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/journal-trials/$Run"}
   $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($trialHome)+')"(?=\s|$)'
  }
  $denseEndpoints=@(Get-NetUDPEndpoint -LocalPort $densePort -ErrorAction SilentlyContinue | Where-Object {$_.LocalAddress -in @('127.0.0.1','0.0.0.0')})
@@ -95,8 +100,9 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
    throw "The isolated $trialModule renderer trial process does not match its launch receipt."
   }
  }
- if($associateTrial -or $effectTrial){
-  $moduleHash=if($effectTrial){'4CA09495E6A6F39602061CED22C5088AD17598738F5B2A2AF430CBC4DCC0B5CC'}
+ if($associateTrial -or $effectTrial -or $journalTrial){
+  $moduleHash=if($journalTrial){'534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'}
+              elseif($effectTrial){'4CA09495E6A6F39602061CED22C5088AD17598738F5B2A2AF430CBC4DCC0B5CC'}
               else{'B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'}
   if((Get-FileHash -LiteralPath (Join-Path $activeHome "modules/$trialModule.mod")).Hash -ne $moduleHash -or
      (Get-FileHash -LiteralPath (Join-Path $activeHome "client/nwm/$trialModule.nwm")).Hash -ne $moduleHash -or
