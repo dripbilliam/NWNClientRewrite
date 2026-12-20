@@ -2,6 +2,8 @@ extends RefCounted
 
 const BACKEND := &"NwnAlloy"
 const ItemIcon := preload("res://systems/native_data/item_icon.gd")
+const ItemRadial := preload("res://systems/native_data/item_radial.gd")
+const Rules := preload("res://systems/native_data/game_ui_rules.gd")
 const Models := preload("res://systems/native_item_icon_scene_service.gd")
 const RECEIPTS := &"alloy_quickbar_icon_receipts"
 # The inventory icon constructor selects pal_armor02 for BOTH metal channels.
@@ -22,6 +24,35 @@ static func _layers(selected: Dictionary, names: Array[String], rows: PackedInt3
 			if value < 0 or value > 255: return "Invalid quickbar palette index"
 			rows.append(256 * ICON_BANKS[channel] + value)
 	return ""
+
+static func custom_spell_tables(desktop, generation: int, owner: int, view: int) -> String:
+	var bar = desktop.quickbar
+	if generation != desktop.generation or view != bar.quickbar_id or owner != desktop.actor_id:
+		return "Stale CX quickbar spell source"
+	if not bar.has_meta(RECEIPTS): bar.set_meta(RECEIPTS, {})
+	var sent: Dictionary = bar.get_meta(RECEIPTS)
+	var key := [generation, owner, view]
+	if sent.get("spells") == key: return ""
+	var tables: Dictionary = desktop.owner_ui.text.tables
+	var properties: Array = tables.get("iprp_spells", {}).get("orderedRows", [])
+	var spells: Array = tables.get("spells", {}).get("orderedRows", [])
+	if properties.is_empty() or spells.is_empty(): return "Missing CX quickbar spell tables"
+	var indices := PackedInt32Array()
+	for property in properties:
+		indices.append(Rules.number(Rules.cell(property, "SpellIndex"), -1))
+	var icons: Array[String] = []
+	var offsets := PackedInt32Array([0])
+	var children := PackedInt32Array()
+	# Physical table rows, including unused records, are the native spell IDs.
+	for spell in spells:
+		var icon: String = Rules.cell(spell, "IconResRef", "")
+		icons.append("" if icon == "****" else icon)
+		for child in ItemRadial.spell_child_slots(spell): children.append(child)
+		offsets.append(children.size())
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_bar_spell_tables",
+			generation, owner, view, indices, icons, offsets, children)
+	if error.is_empty(): sent["spells"] = key
+	return error
 
 static func custom_item(desktop, generation: int, owner: int, view: int, item_id: int) -> String:
 	var bar = desktop.quickbar
@@ -50,8 +81,15 @@ static func custom_item(desktop, generation: int, owner: int, view: int, item_id
 	var kind := ItemIcon.number(base.get("ModelType"), -1)
 	var size := Models._small_presentation_for_plan(plan, item, ui.text.tables)
 	if size.is_empty(): return "Unsupported CX quickbar icon"
+	var types := PackedInt32Array()
+	var subtypes := PackedInt32Array()
+	# The assignment addresses the full received property array, including nonspells.
+	for property in item.get("properties", []):
+		types.append(int(property.type))
+		subtypes.append(int(property.subtype))
 	error = ClassDB.class_call_static(BACKEND, &"cx_bar_item", generation, owner, view, item_id,
-			kind, plan.width, plan.height, int(size == "small_r"), names, rows)
+			kind, plan.width, plan.height, int(size == "small_r"), names, rows,
+			int(item.baseItem), types, subtypes)
 	if error.is_empty(): sent[receipt] = key
 	return error
 

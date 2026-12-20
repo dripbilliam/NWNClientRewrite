@@ -564,13 +564,22 @@ async function finish(reason){
     [target.x,target.y,target.z,target.sizeX,target.sizeY,target.range,target.r,target.g,target.b,target.a].every(Number.isFinite)&&
     target.sizeX>0&&target.a>0&&last?.targetPreview?.active===false&&
     last.targetPreview.type===0&&last.targetPreview.shape===0&&last.targetPreview.range===0;
-   const complete=released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const itemCheck=process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1',itemVisit=check?.item_visit,cleric=itemVisit?.cleric;
+   const itemComplete=itemCheck?functionalOnly&&itemVisit?.retired===3&&itemVisit.faults===0&&nativeMode(itemVisit)&&
+    Number.isSafeInteger(itemVisit.connection)&&itemVisit.connection>visits?.[1]?.connection&&
+    Number.isSafeInteger(itemVisit.generation)&&itemVisit.generation>0&&itemVisit.epoch===itemVisit.generation&&
+    itemVisit.area_id===first.area_id&&itemVisit.skipped===0&&itemVisit.tiles===100&&
+    !visits?.some(v=>v.connection===itemVisit.connection)&&cleric?.active===true&&cleric.items>=4&&cleric.spellRows>0&&
+    cleric.hits?.length===12&&Array.isArray(cleric.buttons)&&cleric.buttons.some(b=>b.index===4&&b.item>0&&b.second>0&&b.icon==='')&&
+    ['is_resurrec','is_flmstrike'].every((name,i)=>cleric.buttons.some(b=>b.index===5+i&&b.item>0&&b.second===0&&
+     b.param===0xff0000&&b.icon===name&&b.recorded===true)):itemVisit===undefined;
+   const complete=itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
-    last.retired===visits.length+1&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
+    last.retired===visits.length+1+Number(itemCheck)&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
     last.props===0&&last.propParts===0&&last.placeableLights===0&&last.surfaceVisible===false&&last.poseOwners===0&&
     last.shadows?.boundMaps===0&&last.shadows.currentBound===0&&last.shadows.departing===0&&last.shadows.cascades===0&&last.faults===0;
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
@@ -900,7 +909,9 @@ async function finish(reason){
   sourceFiles.push('tools/alloy/alloy.cpp','tools/alloy/alloy.gdextension','tools/alloy/live_world.gd',
    'tools/alloy/ensure-alloy.ps1','tools/alloy/gui-runtime.json','tools/alloy/build_gui_runtime.py',
    'tools/alloy/gui_truetype.cpp','tools/alloy/gui_truetype.def','.cache/alloy/alloy.dll');
-  if(alloyLiveTrial)sourceFiles.push('tools/alloy/live_check.gd','tools/alloy/live_phases.gd','tools/alloy/party_tooltip_check.gd');
+  for(const file of await fs.readdir(path.join(project,'tools/alloy'))){
+   if(file.endsWith('.gd')&&!sourceFiles.includes('tools/alloy/'+file))sourceFiles.push('tools/alloy/'+file);
+  }
   const host='../alloy-host',bin='../.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64';
   for(const dir of [host,bin]){
    for(const entry of await fs.readdir(path.join(project,dir),{withFileTypes:true})){

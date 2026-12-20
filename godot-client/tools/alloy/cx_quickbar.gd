@@ -26,6 +26,7 @@ var _shift := false
 var _ctrl := false
 var _alt := false
 var _drag_sent := false
+var _pointer := Vector2.INF
 
 func _init(source) -> void:
 	desktop = source
@@ -79,7 +80,9 @@ func sync(epoch: int) -> String:
 			var chord: Dictionary = keys.active.hotbar[index]
 			var key := int(chord.key)
 			var mods := int(chord.modifiers)
-			if mods & Bindings.META: return "CX quickbar does not support the Meta key modifier"
+			# CX handles Shift, Ctrl and Alt. Preserve Meta in Godot's native
+			# Key value through publication, dispatch and the bind callback.
+			if mods & Bindings.META: key |= KEY_MASK_META
 			var error: String = ClassDB.class_call_static(BACKEND, &"cx_bar_binding", generation, owner, view, index, key,
 				int(bool(mods & Bindings.SHIFT)), int(bool(mods & Bindings.CTRL)), int(bool(mods & Bindings.ALT)),
 				OS.get_keycode_string(key) if key else "")
@@ -99,6 +102,8 @@ func _slot(index: int, binding: Dictionary, row: Dictionary) -> String:
 	var param := int(binding.get("intParam", 0))
 	if param > 0x7fffffff: param -= 0x100000000
 	if type == 1:
+		var tables := Icons.custom_spell_tables(desktop, generation, owner, view)
+		if not tables.is_empty(): return tables
 		var equipment: Array = desktop.actor().get("clientEquipmentSlots", {}).values()
 		for field in ["itemId", "secondaryItemId"]:
 			var id := int(binding.get(field, 0))
@@ -114,7 +119,7 @@ func _slot(index: int, binding: Dictionary, row: Dictionary) -> String:
 		# in ability_radial.activity.
 		var flags: int = desktop.ability_rules.player_flags(desktop.actor())
 		if flags & int({0:1, 1:2, 5:512, 10:32768}.get(param, 0)): outline = 2
-	var icon := str(row.get("icon", ""))
+	var icon := "" if type == 1 else str(row.get("icon", ""))
 	if icon == "****": icon = ""
 	return ClassDB.class_call_static(BACKEND, &"cx_bar_slot", generation, owner, view, index, type, item, second, param,
 		int(type != 0 and not row.get("enabled", true)), outline, icon.to_lower(), Numbers.text(row.get("uses"), ""),
@@ -125,25 +130,34 @@ func _pixel(point: Vector2) -> Vector2i:
 
 func lost_focus() -> void:
 	if _focused and _current():
-		skin.failure = ClassDB.class_call_static(BACKEND, &"cx_bar_bind", generation, owner, view, 0)
+		skin.failure = _state(null, true)
+
+func pointer_left_window() -> void:
+	_pointer = Vector2.INF
+
+func _clear_held() -> void:
+	pointer_left_window()
 	_focused = false
 	_left = false
 	_shift = false
 	_ctrl = false
 	_alt = false
 
-func _state(event: InputEvent) -> String:
+func _state(event: InputEvent, focus_out := false) -> String:
 	var viewport: Viewport = panel.get_viewport()
-	var point: Vector2 = event.position if event is InputEventMouse else viewport.get_mouse_position()
-	var at := _pixel(point)
-	if not panel.get_window().has_focus():
-		lost_focus()
+	if focus_out or not panel.get_window().has_focus():
+		_clear_held()
 	elif not _focused:
 		_focused = true
 		_left = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		_shift = Input.is_key_pressed(KEY_SHIFT)
 		_ctrl = Input.is_key_pressed(KEY_CTRL)
 		_alt = Input.is_key_pressed(KEY_ALT)
+	if event is InputEventMouse: _pointer = event.position
+	# CX samples the window pointer when it records the bar. Keep the last
+	# delivered event between draws, including viewport-local input.
+	var point: Vector2 = _pointer if _pointer.is_finite() else viewport.get_mouse_position()
+	var at := _pixel(point)
 	if _focused and event is InputEventWithModifiers:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			_left = event.pressed
@@ -177,7 +191,9 @@ func _state(event: InputEvent) -> String:
 func pick(point: Vector2) -> int:
 	if not _current() or not skin.layout_ready or not panel.is_visible_in_tree(): return -1
 	var at := _pixel(point)
-	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_pick", generation, owner, view, at.x, at.y)
+	var nui: bool = is_instance_valid(ui.nui) and ui.nui.blocks_pointer(point)
+	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_pick", generation, owner, view, at.x, at.y,
+			int(nui), int(not nui and desktop.quickbar_covered(point)))
 	if hit is int: return hit
 	skin.failure = "CX quickbar pick failed: " + str(hit)
 	return -1
@@ -224,13 +240,14 @@ func input_event(event: InputEvent) -> void:
 		return
 	var handled: Variant = 0
 	if event is InputEventKey:
-		if not event.pressed or event.meta_pressed or panel.key_bindings.blocked(): return
+		if not event.pressed or panel.key_bindings.blocked(): return
 		if panel.key_bindings._enhancement_claims(event): return
 		var code := Bindings.physical(event)
 		if code <= 0: return
 		if not panel.quickbar_hidden or panel.quickbar_hidden_bindings:
-			handled = ClassDB.class_call_static(BACKEND, &"cx_bar_key", generation, owner, view, code,
-				OS.get_keycode_string(code), int(code in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META]),
+			var key := code | (KEY_MASK_META if event.meta_pressed else 0)
+			handled = ClassDB.class_call_static(BACKEND, &"cx_bar_key", generation, owner, view, key,
+				OS.get_keycode_string(key), int(code in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META]),
 				int(code == KEY_ESCAPE), int(code == KEY_BACKSPACE), int(code == KEY_DELETE))
 		# CX has resolved the hotbar already. Only test the independent
 		# spellbook command here (action_matches repeats hotbar lookup).
@@ -293,6 +310,9 @@ func _binding(event: Array) -> String:
 	var index := int(event[1])
 	var code := int(event[2])
 	var mods := (Bindings.SHIFT if event[3] else 0) | (Bindings.CTRL if event[4] else 0) | (Bindings.ALT if event[5] else 0)
+	if code & KEY_MASK_META:
+		mods |= Bindings.META
+		code &= ~KEY_MASK_META
 	var ticket: int = keys.begin()
 	var assigned: bool = keys.unbind("hotbar", index, ticket) if code == 0 else keys.assign("hotbar", index,
 		{"key":code, "modifiers":mods}, ticket)

@@ -243,6 +243,8 @@ The user approved three further #39 exceptions limited to the separate CX branch
 
 The user then approved only standalone lookup and resource lifetime for window skins through Skin.Exists and TextRig.ResolveSized. Use the attached catalog and CX texture IDs and dimensions. Preserve skin selection, layout and drawing.
 
+The user separately approved only the standalone item-spell inputs for QuickbarNative.ItemSpellIcon. Supply the real base item, active properties, spell rows and sub-spell IDs. Preserve CX suppression, property checks and sub-spell selection.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

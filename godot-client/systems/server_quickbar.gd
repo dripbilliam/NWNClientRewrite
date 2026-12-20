@@ -574,6 +574,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT and is_instance_valid(native_skin) and native_skin.cx_bar != null:
+		native_skin.cx_bar.pointer_left_window()
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		cancel_hover_binding()
 		if is_instance_valid(native_skin) and native_skin.cx_bar != null: native_skin.cx_bar.lost_focus()

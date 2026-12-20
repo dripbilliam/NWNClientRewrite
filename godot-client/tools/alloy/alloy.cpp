@@ -151,12 +151,16 @@ struct Client {
  int (*cx_bar_state)(int, int64_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int);
  int (*cx_bar_close)(int, int64_t, int64_t);
  int (*cx_bar_bounds)(int, int64_t, int64_t, int, float*);
- int (*cx_bar_pick)(int, int64_t, int64_t, int, int, int*);
+ int (*cx_bar_pick)(int, int64_t, int64_t, int, int, int, int, int*);
  int (*cx_bar_key)(int, int64_t, int64_t, int, const char*, int, int, int, int, int*);
  int (*cx_bar_mouse)(int, int64_t, int64_t, int, int, int, int, int*);
  int (*cx_bar_bind)(int, int64_t, int64_t, int);
  int (*cx_bar_event)(int, int64_t, int64_t, char*, int*, int*, float*);
- int (*cx_bar_item)(int, int64_t, int64_t, int64_t, int, int, int, int, const char**, int, const int32_t*, int);
+ int (*cx_bar_item)(int, int64_t, int64_t, int64_t, int, int, int, int, const char**, int, const int32_t*, int,
+                    int, const int32_t*, const int32_t*, int);
+ int (*cx_bar_spell_tables)(int, int64_t, int64_t, const int32_t*, int, const char**, int, const int32_t*, int,
+                            const int32_t*, int);
+ int (*check_cx_bar_spell)(int, int64_t, int64_t, int, int, int, int, const char*);
  int (*quickbar_open)(int, int64_t, int64_t, int, int, int, const char*);
  int (*quickbar_origin)(int, int64_t, int64_t, int, int);
  int (*quickbar_button)(int, int64_t, int64_t, int, const char*, const char*, const char*, int);
@@ -370,6 +374,8 @@ void bind_client() {
  bind("CxBarBind", api.cx_bar_bind);
  bind("CxBarEvent", api.cx_bar_event);
  bind("CxBarItem", api.cx_bar_item);
+ bind("CxBarSpellTables", api.cx_bar_spell_tables);
+ bind("CheckCxBarSpell", api.check_cx_bar_spell);
  bind("QuickbarOpen", api.quickbar_open);
  bind("QuickbarOrigin", api.quickbar_origin);
  bind("QuickbarButton", api.quickbar_button);
@@ -545,6 +551,10 @@ struct PackedInput {
   if (length < 0 || length > INT32_MAX) throw std::runtime_error("Alloy trigger array length exceeds Int32");
   count = static_cast<int>(length);
   convert(data, value.data);
+ }
+ const int32_t* indices() const {
+  if (kind != GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) throw std::runtime_error("Expected Int32 array");
+  return count ? index_at(data, 0) : nullptr;
  }
  ~PackedInput() { destructor(kind)(data); }
  PackedInput(const PackedInput&) = delete;
@@ -785,7 +795,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 CxBarMouse,
                 CxBarBind,
                 CxBarEvent,
-                CxBarItem,
+                CxBarItem, CxBarSpellTables, CheckCxBarSpell,
                 QuickbarOpen, QuickbarOrigin, QuickbarButton, QuickbarBounds, QuickbarPick, QuickbarClose,
                 QuickbarIcon,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
@@ -925,12 +935,14 @@ Method methods[] = {
  {Op::CxBarState, "cx_bar_state", "iuliiiiiiiiiiiiiii", {"generation", "owner", "view", "mouse_x", "mouse_y", "left", "shift", "ctrl", "alt", "focused", "typing", "modal", "nui_covered", "gui_covered", "has_creature", "ai_active", "options_open", "dragging"}},
  {Op::CxBarClose, "cx_bar_close", "iul", {"generation", "owner", "view"}},
  {Op::CxBarBounds, "cx_bar_bounds", "iuli", {"generation", "owner", "view", "index"}},
- {Op::CxBarPick, "cx_bar_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
+ {Op::CxBarPick, "cx_bar_pick", "iuliiii", {"generation", "owner", "view", "x", "y", "nui_covered", "gui_covered"}},
  {Op::CxBarKey, "cx_bar_key", "iulisiiii", {"generation", "owner", "view", "key", "name", "modifier", "escape", "backspace", "del"}},
  {Op::CxBarMouse, "cx_bar_mouse", "iuliiii", {"generation", "owner", "view", "button", "down", "x", "y"}},
  {Op::CxBarBind, "cx_bar_bind", "iuli", {"generation", "owner", "view", "active"}},
  {Op::CxBarEvent, "cx_bar_event", "iul", {"generation", "owner", "view"}},
- {Op::CxBarItem, "cx_bar_item", "iuluiiiiaI", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows"}},
+ {Op::CxBarItem, "cx_bar_item", "iuluiiiiaIiII", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows", "base_item", "property_types", "property_subtypes"}},
+ {Op::CheckCxBarSpell, "check_cx_bar_spell", "iuliiiis", {"generation", "owner", "view", "base_item", "property", "subtype", "param", "expected"}},
+ {Op::CxBarSpellTables, "cx_bar_spell_tables", "iulIaII", {"generation", "owner", "view", "spell_indices", "icons", "offsets", "children"}},
  {Op::QuickbarOpen, "quickbar_open", "iuliiis", {"generation", "owner", "view", "page", "width", "height", "font"}},
  {Op::QuickbarOrigin, "quickbar_origin", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::QuickbarButton, "quickbar_button", "iulisssi", {"generation", "owner", "view", "index", "clip", "caption", "count", "enabled"}},
@@ -1517,7 +1529,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CxBarPick: {
    int value{};
-   rc = client.cx_bar_pick(integers[0], id, signed64, integers[3], integers[4], &value);
+   rc = client.cx_bar_pick(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6], &value);
    if (!rc) result.emplace(static_cast<int64_t>(value));
    break;
   }
@@ -1561,10 +1573,31 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     names[i] = Text(key.data).bytes();
     pointers[i] = names[i].c_str();
    }
-   PackedInput rows(args[9], as_indices);
+   PackedInput rows(args[9], as_indices), props(args[11], as_indices), subs(args[12], as_indices);
+   if (props.count != subs.count) return "Mismatched active item property columns";
    rc = client.cx_bar_item(integers[0], id, signed64, object_ids[3], integers[4], integers[5], integers[6],
-      integers[7], pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
-      rows.count ? index_at(rows.data, 0) : nullptr, rows.count);
+      integers[7], pointers.data(), static_cast<int>(n), rows.indices(), rows.count,
+      integers[10], props.indices(), subs.indices(), props.count);
+   break;
+  }
+  case Op::CheckCxBarSpell:
+   rc = client.check_cx_bar_spell(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6], text[0].c_str());
+   break;
+  case Op::CxBarSpellTables: {
+   PackedInput spells(args[3], as_indices), offsets(args[5], as_indices), children(args[6], as_indices);
+   Variant refs(args[4]);
+   const auto n = Variant(refs, "size", nullptr, 0).integer();
+   if (n < 1 || n >= INT32_MAX || offsets.count != n + 1) return "Incomplete CX spell columns";
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> pointers(static_cast<size_t>(n));
+   for (int i = 0; i < n; ++i) {
+    Variant icon(refs, i);
+    if (type_of(icon.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected CX spell resource name";
+    names[i] = Text(icon.data).bytes();
+    pointers[i] = names[i].c_str();
+   }
+   rc = client.cx_bar_spell_tables(integers[0], id, signed64, spells.indices(), spells.count,
+      pointers.data(), static_cast<int>(n), offsets.indices(), offsets.count, children.indices(), children.count);
    break;
   }
   case Op::QuickbarOpen:

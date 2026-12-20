@@ -59,6 +59,25 @@ internal sealed partial class LiveArea
                 if (r.Z <= 0 || r.W <= 0 || QuickbarService.SlotAt(x, y) != i)
                     throw new InvalidOperationException($"CX quickbar cell {i} could not be picked at {r}.");
             }
+            // Drive the normal frame-polled slot drag and popup pass. Consume
+            // the callback here without sending a gameplay request.
+            var from = bar.Bounds(1);
+            var to = bar.Bounds(2);
+            bar.Input.MouseX = (int)(from.X + from.Z / 2);
+            bar.Input.MouseY = (int)(from.Y + from.W / 2);
+            bar.Input.Left = true;
+            Draw();
+            bar.Input.MouseX = (int)(to.X + to.Z / 2);
+            bar.Input.MouseY = (int)(to.Y + to.W / 2);
+            Draw();
+            var popup = UiHostService.Windows(UiLayer.Popup);
+            if (!QuickbarService.SlotDragging || !popup.Cmds.Take(popup.CmdN).Any(c => c.Kind == UiDrawKind.Icon))
+                throw new InvalidOperationException("Missing CX dragged shortcut icon.");
+            bar.Input.Left = false;
+            Draw();
+            if (QuickbarService.SlotDragging || !bar.Events.TryDequeue(out var swap) ||
+                swap.Name != "swap" || swap.Values![0] != 1 || swap.Values[1] != 2 || bar.Events.Count != 0)
+                throw new InvalidOperationException("Missing or duplicate CX swap callback.");
             if (!QuickbarService.StandaloneKey('B', "B", false, false, false, false) ||
                 !bar.Events.TryDequeue(out var press) || press.Name != "press" || press.Values![0] != 1)
                 throw new InvalidOperationException("Missing CX shortcut callback.");
@@ -97,12 +116,24 @@ internal sealed partial class LiveArea
                 !bar.Events.TryDequeue(out var move) || move.Name != "move" ||
                 move.Position != new Vector2(layout.X, layout.Y))
                 throw new InvalidOperationException("Missing CX grouped movement.");
+            gripX = (int)(layout.X + 2);
+            gripY = (int)(layout.Y + layout.H / 2);
+            if (!UiHost.DispatchMouseButton(true, 1, gripX, gripY) || !QuickbarService.StandaloneMoving)
+                throw new InvalidOperationException("Missing grip before lost focus.");
+            bar.Focus(false);
+            if (QuickbarService.StandaloneMoving || bar.Events.Count != 0 || bar.Input.Active)
+                throw new InvalidOperationException("CX kept a drag or committed movement after focus loss.");
+            Draw();
+            bar.Focus(true);
+            Draw();
+            if (!QuickbarService.CxShowing || QuickbarService.StandaloneMoving || bar.Bounds(1).Z <= 0)
+                throw new InvalidOperationException("CX did not resume after focus loss.");
             CloseCustomBar();
             long restored = Draw();
             if (restored != baseline || UiHost.Windows.Count != priorWindows || QuickbarService.CxActive ||
                 QuickbarService.StandaloneMoving || QuickbarService.StandaloneBinding || RadialIcons.Standalone)
                 throw new InvalidOperationException($"CX bar retained window or icon resources {baseline}/{shown}/{restored}.");
-            log.Info($"CX window verified: {baseline}/{shown}/{restored} GUI draws, 36 picks, Shift/Ctrl layout, key, focus, binding and grouped movement.");
+            log.Info($"CX window verified: {baseline}/{shown}/{restored} GUI draws, 36 picks, Shift/Ctrl layout, key, focus, binding, slot drag, swap, grouped movement and lost focus.");
         }
         finally { CloseCustomBar(); }
 

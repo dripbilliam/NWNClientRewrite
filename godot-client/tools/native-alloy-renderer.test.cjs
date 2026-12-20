@@ -112,7 +112,7 @@ function completeCheck(){
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
-function receipt(overrides={},active=true,hostState={},functional=false,display=false){
+function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false){
  const finish=host.slice(host.indexOf('async function finish('));
  const check=finish.match(/  if\(alloyRenderer\)\{[\s\S]*?\n  \}\s*if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/);
  assert.ok(check);
@@ -122,6 +122,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
   workers_remaining:0,protocol_finish_ack:true,...overrides};
  const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
  if(display)env.NWNANALOG_ALLOY_DISPLAY_CHECK='1';
+ if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
  runInNewContext(check[0],{process:{env},alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
  return report;
 }
@@ -333,6 +334,26 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  const accepts=(check,enabled=true)=>receipt({alloy_live_check:check},true,{},enabled).success;
  assert.equal(accepts(functionalCheck()),true);
  assert.equal(accepts(functionalCheck(),false),false);
+ const withItems=functionalCheck();
+ withItems.final.retired=4;
+ withItems.item_visit={retired:3,connection:5,generation:1,epoch:1,area_id:2147483649,tiles:100,skipped:0,timing:null,faults:0,
+  cleric:{active:true,items:4,spellRows:840,hits:Array.from({length:12},(_,i)=>i),buttons:[
+   {index:4,item:17,second:18,icon:''},
+   {index:5,item:19,second:0,param:0xff0000,icon:'is_resurrec',recorded:true},
+   {index:6,item:20,second:0,param:0xff0000,icon:'is_flmstrike',recorded:true}]}};
+ const checksItems=c=>receipt({alloy_live_check:c},true,{},true,false,true).success;
+ assert.equal(checksItems(withItems),true);
+ assert.equal(accepts(withItems),false);
+ assert.equal(checksItems(functionalCheck()),false);
+ for(const change of [
+  c=>c.final.retired=3,c=>c.item_visit.timing={},c=>c.item_visit.connection=c.visits[0].connection,
+  c=>c.item_visit.epoch++,c=>c.item_visit.skipped++,c=>c.item_visit.area_id++,
+  c=>c.item_visit.cleric.buttons[0].second=0,c=>c.item_visit.cleric.buttons[1].icon='',
+  c=>c.item_visit.cleric.buttons[2].recorded=false]){
+   const changed=structuredClone(withItems);
+   change(changed);
+   assert.equal(checksItems(changed),false,String(change));
+ }
  assert.equal(accepts(completeCheck()),false);
  for(const change of [
   c=>c.visits[0].travel.timing={},c=>c.visits[1].timing={},

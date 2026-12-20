@@ -2,10 +2,13 @@ extends RefCounted
 ## Live DensePerf. Observe the installed wizard's three banks without firing
 ## a shortcut, writing settings or moving the desktop pointer.
 
-static func _modifier(bar, key: Key, pressed: bool) -> void:
+const TooltipCheck = preload("res://tools/alloy/party_tooltip_check.gd")
+
+static func _modifier(bar, key: Key, pressed: bool, ctrl_held: bool = false) -> void:
 	var event := InputEventKey.new()
 	event.physical_keycode = key
 	event.keycode = key
+	event.ctrl_pressed = ctrl_held
 	event.pressed = pressed
 	bar._input(event)
 
@@ -51,18 +54,219 @@ static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> 
 			or is_instance_valid(skin.assets) or bar.retained_item_icons or is_instance_valid(bar.hover_bind_button):
 		return "Missing CX quickbar window or retained Godot owner " + str(native)
 	var hits := []
+	var blocked := []
 	for index in bar.buttons:
 		var button = bar.buttons[index]
 		if is_instance_valid(button.image) or is_instance_valid(button.secondary_image) or is_instance_valid(button.caption) \
 				or is_instance_valid(button.counter) or button.get_child_count() or not button.text.is_empty():
 			return "Duplicate custom quickbar slot renderer " + str(index)
 		if button.is_visible_in_tree():
-			if not button.call(&"_has_point", button.size * 0.5):
-				return "CX quickbar missed slot %d at %s, %s" % [index, button.get_global_rect(), native]
-			hits.append(index)
-	if hits.size() != native.slots: return "Wrong number of live CX buttons " + str(hits)
-	visit.get_or_add("cxQuickbar", []).append({"hud":native, "hits":hits, "legacy":false})
+			var center: Vector2 = button.get_global_transform_with_canvas() * (button.size * 0.5)
+			var nui = desktop.owner_ui.nui
+			var covered: bool = (is_instance_valid(nui) and nui.blocks_pointer(center)) or desktop.quickbar_covered(center)
+			var accepted: bool = button.call(&"_has_point", button.size * 0.5)
+			if accepted == covered:
+				return "CX slot %d at %s, accepted %s despite coverage %s, %s" % [index, center, accepted, covered, native]
+			if covered: blocked.append(index)
+			else: hits.append(index)
+	if hits.is_empty() or hits.size() + blocked.size() != native.slots:
+		return "Wrong number of live CX buttons " + str([hits, blocked])
+	visit.get_or_add("cxQuickbar", []).append({"hud":native, "hits":hits, "blocked":blocked, "legacy":false})
 	return ""
+
+# The desk still owns gameplay input, but only CX selects a strip and its
+# eligible slots. Exercise the window with modifier keys alone, never F-keys.
+static func _held(check, world, visit: Dictionary, held: int, proof: Dictionary) -> String:
+	var renderer = check.session._alloy_renderer
+	var bar = check.session.gameplay_ui.desktop.quickbar
+	var before: int = renderer.stats().presents
+	for frame in 150:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or not is_instance_valid(bar) or bar.quickbar_id != proof.view:
+			return "Lost the controlled quickbar while holding a modifier"
+		var state: Dictionary = renderer.stats()
+		if state.presents < before + 2: continue
+		var native: Variant = state.get("cxBar")
+		if not native is Dictionary or state.generation != visit.generation or state.get("quickbar") != null \
+				or native.view != proof.view or native.owner != world.controlled_id or not native.active or not native.visible \
+				or native.binding or native.dragging or native.moving or native.slots != 12 or native.held != held:
+			return "Wrong CX quickbar page for held modifier %s: %s" % [held, native]
+		var hits := []
+		for index in 36:
+			var button = bar.buttons[index]
+			if button.is_visible_in_tree() != (index / 12 == held):
+				return "Incorrect native slot eligibility on page %s for %s" % [held, index]
+			if not button.is_visible_in_tree(): continue
+			if not button.call(&"_has_point", button.size * 0.5) or not button.tooltip_text.is_empty() \
+					or button.get_meta(&"native_tooltip_managed", false) or not button.payload.is_empty():
+				return "Missing native hit or duplicate slot tooltip/drag owner " + str(index)
+			hits.append(index)
+		if hits.size() != 12: return "Missing CX quickbar input controls"
+		if native.spellRows <= 0: return "Missing active CX spell rows"
+		proof.spellRows = native.spellRows
+		proof.itemRows = native.itemRows
+		proof.pages.append({"held":held, "hits":hits})
+		return ""
+	return "No native quickbar presentation after modifier"
+
+static func _hover_spell(check, world, visit: Dictionary, index: int, proof: Dictionary) -> String:
+	var window: Window = check.session.root
+	var renderer = check.session._alloy_renderer
+	var desktop = check.session.gameplay_ui.desktop
+	var bar = desktop.quickbar
+	var button: Button = bar.buttons[index]
+	var tips = desktop.quickbar_frame.frame.tooltips
+	var held := int(index / 12)
+	var center := button.get_global_transform_with_canvas() * (button.size * 0.5)
+	var away := window.get_visible_rect().get_center()
+	var baseline := -1
+	var previous: int = renderer.stats().presents
+	var result := {"slot":index, "held":held, "cleared":false}
+	proof.tooltip = result
+	# Wait through original Tooltip.Hover and Leave, including fade-out.
+	# The enclosing live check owns the deadline and cancellation.
+	for stage in ["before", "hover", "after"]:
+		var over: bool = stage == "hover"
+		var motion := InputEventMouseMotion.new()
+		motion.position = center if over else away
+		motion.global_position = motion.position
+		motion.shift_pressed = held == 1
+		motion.ctrl_pressed = held == 2
+		window.push_input(motion, true)
+		var settled := 0
+		while settled < 2:
+			await RenderingServer.frame_post_draw
+			if not check._same_visit(world, visit) or not is_instance_valid(button) or not button.is_visible_in_tree() \
+					or not is_instance_valid(tips) or tips.closed or not is_instance_valid(tips.router) \
+					or desktop != check.session.gameplay_ui.desktop or bar.quickbar_id != proof.view:
+				return "Lost the wizard shortcut during CX hover"
+			var state: Dictionary = renderer.stats()
+			if state.presents <= previous: continue
+			previous = state.presents
+			var native: Variant = state.get("cxBar")
+			if not native is Dictionary or state.generation != visit.generation or state.get("quickbar") != null \
+					or native.view != proof.view or native.owner != world.controlled_id or native.held != held \
+					or not native.visible or not native.active or native.binding or native.dragging or native.moving:
+				return "Unexpected CX hover owner " + str(native)
+			if (window.gui_get_hovered_control() == button) != over or button.call(&"_has_point", button.size * 0.5) != true:
+				return "Viewport motion missed the native wizard shortcut %s (%s)" % [index, stage]
+			if not tips.router.displayed.is_empty() or not TooltipCheck._godot_clear(tips) or not button.tooltip_text.is_empty():
+				return "Duplicate Godot quickbar tooltip during " + stage
+			result.observed = {"stage":stage, "input":native.pointer, "event":str(motion.position),
+					"viewport":str(window.get_mouse_position()), "requests":native.tipRequests,
+					"requestedSlot":native.tipIndex,"commands":native.popupCommands,"vertices":native.popupVertices}
+			if over:
+				if native.tipRequests > baseline and native.tipIndex != index:
+					return "CX requested a different shortcut tooltip " + str(native)
+				if native.tipRequests <= baseline or native.popupCommands <= 0 or native.popupVertices <= 0:
+					settled = 0
+					continue
+				result.requests = native.tipRequests - baseline
+				result.tipIndex = native.tipIndex
+				result.popupCommands = native.popupCommands
+				result.popupVertices = native.popupVertices
+			elif native.popupCommands != 0 or native.popupVertices != 0:
+				settled = 0
+				continue
+			elif stage == "before":
+				baseline = native.tipRequests
+			elif native.tipRequests != baseline + result.requests:
+				return "Quickbar tooltip text requested after leaving the bar"
+			settled += 1
+	result.cleared = true
+	return ""
+
+static func _custom_inputs(check, world, visit: Dictionary) -> String:
+	var desktop = check.session.gameplay_ui.desktop
+	var bar = desktop.quickbar
+	var proof := {"view":bar.quickbar_id, "pages":[]}
+	visit.cxQuickbarInput = proof
+	var source: String = preload("res://tools/alloy/quickbar_spell_check.gd").run(
+			desktop, visit.generation, world.controlled_id, bar.quickbar_id, proof)
+	if not source.is_empty(): return source
+	var issue := await _held(check, world, visit, 0, proof)
+	for held in [0, 1, 2]:
+		if not issue.is_empty(): return issue
+		var key: Key = KEY_SHIFT if held == 1 else KEY_CTRL
+		if held != 0:
+			_modifier(bar, key, true)
+			issue = await _held(check, world, visit, held, proof)
+		if issue.is_empty() and not proof.has("tooltip"):
+			for index in mini(36, desktop.quick_bindings.size()):
+				if not bar.buttons[index].is_visible_in_tree() or int(desktop.quick_bindings[index].get("type", 0)) != 2 \
+						or bar.rows[index].empty or str(bar.rows[index].label).strip_edges().is_empty(): continue
+				issue = await _hover_spell(check, world, visit, index, proof)
+				break
+		if not check._same_visit(world, visit): return "Changed quickbar visit during input check"
+		# Press Shift while Ctrl stays down and then release only Shift.
+		# The live QuickbarService gives Shift priority.
+		if held == 2 and issue.is_empty():
+			_modifier(bar, KEY_SHIFT, true, true)
+			issue = await _held(check, world, visit, 1, proof)
+			if not check._same_visit(world, visit): return "Changed visit with both modifiers held"
+			_modifier(bar, KEY_SHIFT, false, true)
+			if issue.is_empty(): issue = await _held(check, world, visit, 2, proof)
+			if not check._same_visit(world, visit): return "Changed visit while releasing Shift"
+		if held != 0:
+			_modifier(bar, key, false)
+			if issue.is_empty(): issue = await _held(check, world, visit, 0, proof)
+		if not issue.is_empty():
+			TooltipCheck.dismiss(check)
+			return issue
+	if not proof.has("tooltip"): return "No visible wizard spell with a gameplay label on the CX quickbar"
+	return ""
+
+# The installed cleric has a paired assignment and two single spell
+# items. Each ID must be the one disclosed by this connection.
+static func cleric(check, world, visit: Dictionary) -> String:
+	var desktop = check.session.gameplay_ui.desktop
+	var bar = desktop.quickbar
+	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
+		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
+	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
+	bar.set_quickbar_layout(1, false, 1.0, false, false, Vector2(-1,-1), {}, true)
+	bar.set_quickbar_extras(false, 2.0, false, false, false)
+	var issue := await _custom(check, world, visit, 1, false)
+	if issue.is_empty(): issue = await _item_buttons(check, world, visit)
+	if check._same_visit(world, visit):
+		bar.set_quickbar_layout.callv(saved)
+		bar.set_quickbar_extras.callv(extras)
+	return issue
+
+static func _item_buttons(check, world, visit: Dictionary) -> String:
+	var desktop = check.session.gameplay_ui.desktop
+	var expected := {4:"", 5:"is_resurrec", 6:"is_flmstrike"}
+	for frame in 150:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Changed world during cleric check"
+		var state: Dictionary = check.session._alloy_renderer.stats()
+		var native: Variant = state.get("cxBar")
+		if not native is Dictionary or native.owner != world.controlled_id or native.view != desktop.quickbar.quickbar_id \
+				or state.get("quickbar") != null or native.held != 0 or native.spellRows <= 0 or native.itemRows < 4 \
+				or native.view != visit.cxQuickbar[0].hud.view:
+			return "Missing live cleric quickbar inputs " + str(native)
+		var found := {}
+		var ids := {}
+		for row in native.itemButtons:
+			var index := int(row.index)
+			if not expected.has(index): continue
+			var binding: Dictionary = desktop.quick_bindings[index]
+			if row.item != binding.itemId or row.item <= 0 or row.icon != expected[index] \
+					or not desktop.objects.has(int(row.item)) or row.param != binding.intParam:
+				return "Unexpected CX cleric item " + str(row)
+			ids[int(row.item)] = true
+			if index == 4:
+				if row.second <= 0 or row.second != binding.secondaryItemId \
+						or not desktop.objects.get(int(row.second), {}).has("item"): return "Missing paired shield"
+				ids[int(row.second)] = true
+			elif row.second != 0 or row.param != 0xff0000 or not row.recorded:
+				continue
+			found[index] = row
+		if found.size() == expected.size() and ids.size() == 4:
+			visit.cleric = {"buttons":native.itemButtons, "icons":native.itemSpells, "spellRows":native.spellRows,
+				"items":native.itemRows,"active":true,"hits":visit.cxQuickbar[0].hits}
+			return ""
+	return "CX did not record both cleric item spell textures"
 
 static func run(check, world, visit: Dictionary) -> String:
 	var bar = check.session.gameplay_ui.desktop.quickbar
@@ -76,6 +280,7 @@ static func run(check, world, visit: Dictionary) -> String:
 		bar.set_quickbar_layout(banks, banks == 2, 0.85 if banks == 2 else 1.0, false, false, Vector2(-1,-1), {}, true)
 		bar.set_quickbar_extras(false, 2.0, false, false, false)
 		issue = await _custom(check, world, visit, banks, banks == 2)
+		if banks == 1 and issue.is_empty(): issue = await _custom_inputs(check, world, visit)
 		if not issue.is_empty(): return issue
 	var id := int(bar.quickbar_id)
 	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1,-1), {}, true)

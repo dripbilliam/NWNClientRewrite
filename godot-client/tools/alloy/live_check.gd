@@ -12,6 +12,9 @@ const PartyLayout = preload("res://systems/native_data/party_bar_layout.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
 const ENDPOINTS := ["127.0.0.1:5123", "127.0.0.1:5135"]
 const CHARACTER := "installed:wizard.bic"
+const CLERIC := "installed:cleric.bic"
+var _character := CHARACTER
+var _check_item_spells := false
 var session
 var result := {"success": false, "visits": []}
 var step := ""
@@ -71,6 +74,10 @@ func _ready() -> void:
 		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
 	result.functional_only = session._alloy_renderer.functional_check
+	_check_item_spells = OS.get_environment("NWNANALOG_ALLOY_ITEM_CHECK") == "1"
+	if _check_item_spells and not result.functional_only:
+		_fail("Item shortcuts require an untimed functional check")
+		return
 	result.screen = session.root.current_screen
 	_advance("main menu")
 
@@ -598,10 +605,10 @@ func _process(_delta: float) -> void:
 			var chooser = lobby.native_chooser
 			if not is_instance_valid(chooser) or not chooser.layout_ready or not chooser.is_visible_in_tree():
 				return
-			if not lobby.state.get("choices", []).any(func(row): return row.get("key") == CHARACTER):
-				_fail("Installed test wizard is unavailable")
+			if not lobby.state.get("choices", []).any(func(row): return row.get("key") == _character):
+				_fail("Missing installed character " + _character)
 				return
-			if not chooser.row_keys.has(CHARACTER):
+			if not chooser.row_keys.has(_character):
 				if not chooser.show_pregenerated and not chooser.pregen.disabled and filter_connection != lobby.connection:
 					filter_connection = lobby.connection
 					session.expose_local_fixture(chooser, lobby.connection)
@@ -613,7 +620,7 @@ func _process(_delta: float) -> void:
 				return
 			previous_connection = lobby.connection
 			_advance("enter world", 100)
-			lobby.choose_native(CHARACTER, true)
+			lobby.choose_native(_character, true)
 
 		"enter world", "travel":
 			if _traveling and session.session_connection != previous_connection:
@@ -682,6 +689,24 @@ func _process(_delta: float) -> void:
 				return
 			# DensePerf authors 80 placements with 48 enabled light objects.
 			if int(current.props) != 80 or int(current.placeableLights) != 48: return
+			if _character == CLERIC:
+				# The extra visit uses the cleric's original item bindings. Keep the
+				# wizard's lighting, movement, travel and rejoin assertions intact.
+				if current.retired != 3 or current.faults or session.session_connection != previous_connection:
+					_fail("Unexpected world owner on cleric entry")
+					return
+				current.connection = session.session_connection
+				current.epoch = int(current.generation)
+				current.area_id = world.area_id
+				result.item_visit = current
+				_advance("cleric shortcuts", 35)
+				var item_error: String = await preload("res://tools/alloy/quickbar_check.gd").cleric(self, world, current)
+				if session.closing or not is_processing(): return
+				if not item_error.is_empty():
+					_fail(item_error)
+					return
+				_advance("disconnect")
+				return
 			if not _dense_lights(current): return
 			_shadow_min = session.native_point_shadow_limit()
 			_lit_frames_before_camera = int(current.shadows.framesAtBudget)
@@ -1221,10 +1246,14 @@ func _process(_delta: float) -> void:
 			if int(current.props) != 0 or int(current.propParts) != 0 or renderer.prop_count() != 0:
 				_fail("Alloy retained objects from the previous visit")
 				return
-			if session.root.transparent_bg or current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != result.visits.size() + 1:
+			if session.root.transparent_bg or current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != result.visits.size() + 1 + int(result.has("item_visit")):
 				_fail("Previous area was not retired")
 				return
 			if result.visits.size() < 2:
+				_advance("main menu")
+				return
+			if _check_item_spells and _character != CLERIC:
+				_character = CLERIC
 				_advance("main menu")
 				return
 			result.final = current

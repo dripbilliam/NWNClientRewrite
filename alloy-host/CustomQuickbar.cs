@@ -27,7 +27,7 @@ public static unsafe partial class LiveClient
                 (mods & SdlKeymod.Shift) != 0 ? 1 : 0, (mods & SdlKeymod.Ctrl) != 0 ? 1 : 0,
                 (mods & SdlKeymod.LAlt) != 0 ? 1 : 0),
             Move = (x, y) => CurrentBar().Move(x, y),
-            TipText = index => CurrentBar().Tips[index]
+            TipText = index => CurrentBar().Tip(index)
         });
         Theme.Apply();
     }
@@ -100,11 +100,15 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CxBarItem(int generation, long owner, long view, long item, int kind, int width, int height,
-                                int rotate, byte** textures, int count, int* rows, int rowCount)
+                                int rotate, byte** textures, int count, int* rows, int rowCount,
+                                int baseItem, int* types, int* subTypes, int propertyCount)
     {
         try
         {
-            ActiveBar(generation, owner, view);
+            var bar = ActiveBar(generation, owner, view);
+            if (propertyCount < 0 || propertyCount > 0 && (types == null || subTypes == null))
+                throw new InvalidDataException("Invalid property columns.");
+            bar.SetProperties(checked((uint)item), baseItem, new(types, propertyCount), new(subTypes, propertyCount));
             if (textures == null || count is < 1 or > 6 || rowCount is < 0 or > 60 || (rowCount > 0 && rows == null))
                 throw new InvalidDataException("Invalid icon layer inputs.");
             var names = new string[count];
@@ -138,11 +142,11 @@ public static unsafe partial class LiveClient
         {
             var bar = ActiveBar(generation, owner, view);
             var input = bar.Input;
+            bar.Focus(InputBit(focused));
             input.MouseX = x;
             input.MouseY = y;
             input.Left = InputBit(left);
             input.Modifiers = Mods(shift, ctrl, alt);
-            input.Focused = InputBit(focused);
             input.Typing = InputBit(typing);
             input.Modal = InputBit(modal);
             input.NuiCovered = InputBit(nuiCovered);
@@ -171,18 +175,26 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxBarPick(int generation, long owner, long view, int x, int y, int* slot)
+    public static int CxBarPick(int generation, long owner, long view, int x, int y, int nuiCovered, int guiCovered, int* slot)
     {
         try
         {
-            ActiveBar(generation, owner, view);
+            var input = ActiveBar(generation, owner, view).Input;
             if (slot == null) throw new ArgumentNullException(nameof(slot));
             *slot = -1;
             if (QuickbarService.CxShowing && _area!.CameraPresented && _window?.Aligned == true)
             {
-                *slot = QuickbarService.SlotAt(x, y);
-                if (QuickbarService.OverBar(x, y) && (QuickbarService.SlotDragging || QuickbarService.StandaloneMoving ||
-                    (*slot == -1 && UiHost.HitTest(x,y) is { } win && QuickbarService.IsBar(win)))) *slot = -2;
+                // A hit query can be for a different point from the pointer
+                // being sampled during drawing. Supply coverage at that point.
+                var prior = (input.NuiCovered, input.GuiCovered);
+                try
+                {
+                    (input.NuiCovered, input.GuiCovered) = (InputBit(nuiCovered), InputBit(guiCovered));
+                    *slot = QuickbarService.SlotAt(x, y);
+                    if (QuickbarService.OverBar(x, y) && (QuickbarService.SlotDragging || QuickbarService.StandaloneMoving ||
+                        (*slot == -1 && UiHost.HitTest(x,y) is { } win && QuickbarService.IsBar(win)))) *slot = -2;
+                }
+                finally { (input.NuiCovered, input.GuiCovered) = prior; }
             }
             return 0;
         }
@@ -262,7 +274,7 @@ public static unsafe partial class LiveClient
     }
 }
 
-internal sealed class CustomQuickbar : IDisposable
+internal sealed partial class CustomQuickbar : IDisposable
 {
     internal readonly long Owner, View;
     internal readonly QuickbarInput Input;
@@ -273,7 +285,14 @@ internal sealed class CustomQuickbar : IDisposable
     private Vector2 _saved;
     private bool _placing;
     internal bool StateReady;
-    private int _presented;
+    private int _presented, _tipRequests, _tipIndex = -1;
+
+    internal string Tip(int index)
+    {
+        _tipIndex = index;
+        ++_tipRequests;
+        return Tips[index];
+    }
 
     internal void Emit(string type, params int[] values) => Events.Enqueue((type, values, default));
     internal void Move(float x, float y) => Events.Enqueue(("move", null, new Vector2(x, y)));
@@ -315,6 +334,8 @@ internal sealed class CustomQuickbar : IDisposable
     {
         bool drag = index == QuickbarNative.Buttons;
         if (!drag && (uint)index >= QuickbarNative.Buttons) throw new ArgumentOutOfRangeException(nameof(index));
+        if (!drag && slot.Type == QuickbarNative.TypeItem)
+            slot = slot with { Icon = QuickbarNative.ItemSpellIcon(slot.Item, slot.Item2, slot.Param, index, this) };
         var old = drag ? Input.Drag : Input.Slots[index];
         if (old.Icon != slot.Icon)
         {
@@ -336,6 +357,20 @@ internal sealed class CustomQuickbar : IDisposable
         Input.Slots[index] = slot;
         Tips[index] = tip;
         _submitted[index] = true;
+    }
+
+    internal void Focus(bool focused)
+    {
+        if (Input.Focused && !focused)
+        {
+            // Losing capture is not a drop. Let CX retire the pointer claim
+            // before reading the new button state, then publish on next draw.
+            if (Input.Left || QuickbarService.StandaloneMoving || QuickbarService.SlotDragging)
+                Input.Active = false;
+            else if (QuickbarService.StandaloneBinding)
+                QuickbarService.StopBinding();
+        }
+        Input.Focused = focused;
     }
 
     internal void Publish()
@@ -381,6 +416,33 @@ internal sealed class CustomQuickbar : IDisposable
         return default;
     }
 
+    // Observational only. A second shortcut elsewhere can use the same
+    // texture. Require a recorded native icon quad in this button.
+    private bool RecordedAt(int index, string icon)
+    {
+        var bounds = Bounds(index);
+        if (bounds.Z <= 0 || bounds.W <= 0) return false;
+        uint id = (uint)TextRig.ResolveTid(icon);
+        if (id == 0) return false;
+        foreach (var layer in UiHost.Layers)
+        {
+            var stream = UiHostService.Windows(layer);
+            for (int i = 0; i < stream.CmdN; ++i)
+            {
+                var cmd = stream.Cmds[i];
+                if (cmd.Kind != UiDrawKind.Icon || cmd.Tex != id) continue;
+                for (int v = cmd.First; v + 5 < cmd.First + cmd.Count; v += 6)
+                {
+                    int first = v * VertexBatch.Floats, opposite = (v + 2) * VertexBatch.Floats;
+                    float x = .5f * (stream.Verts[first] + stream.Verts[opposite]) + cmd.OffX;
+                    float y = .5f * (stream.Verts[first + 1] + stream.Verts[opposite + 1]) + cmd.OffY;
+                    if (x >= bounds.X && y >= bounds.Y && x < bounds.X + bounds.Z && y < bounds.Y + bounds.W) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     internal object Stats()
     {
         int cmds = 0, vertices = 0;
@@ -405,7 +467,17 @@ internal sealed class CustomQuickbar : IDisposable
             binding = QuickbarService.StandaloneBinding, moving = QuickbarService.StandaloneMoving,
             dragging = QuickbarService.SlotDragging, strips = layout.Strips, side = layout.SideBySide, slots = layout.Count,
             x = layout.X, y = layout.Y, width = layout.W, height = layout.H,
-            cmds, vertices, types, nativeSkin = Theme.IsNative
+            cmds, vertices, types, nativeSkin = Theme.IsNative && QuickbarService.StandaloneSkinArmed,
+            popupCommands = UiHostService.Windows(UiLayer.Popup).CmdN,
+            popupVertices = UiHostService.Windows(UiLayer.Popup).VertN,
+            tipRequests = _tipRequests, tipIndex = _tipIndex,
+            pointer = new { x = Input.MouseX, y = Input.MouseY, Input.Focused, Input.Modal, Input.GuiCovered, Input.NuiCovered, Input.Dragging },
+            itemButtons = Input.Slots.Select((s, i) => (slot: s, index: i))
+                .Where(p => p.slot.Type == QuickbarNative.TypeItem)
+                .Select(p => new { p.index, item = p.slot.Item, second = p.slot.Item2, param = p.slot.Param, icon = p.slot.Icon,
+                    recorded = p.slot.Icon.Length > 0 && RecordedAt(p.index, p.slot.Icon) }).ToArray(),
+            spellRows = _spells.Length, itemRows = _items.Count,
+            itemSpells = Input.Slots.Where(s => s.Type == QuickbarNative.TypeItem && s.Icon.Length > 0).Select(s => s.Icon).ToArray()
         };
     }
 
