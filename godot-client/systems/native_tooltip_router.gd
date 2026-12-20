@@ -3,6 +3,7 @@ const Timing=preload("res://systems/native_data/tooltip_timing.gd")
 const Preferences=preload("res://systems/native_data/tooltip_preferences.gd")
 const Managed=preload("res://systems/native_tooltip_control.gd")
 const StockSlider=preload("res://systems/native_option_slider.gd")
+const TooltipContent=preload("res://tools/alloy/tooltip_content.gd")
 const Appearance = preload("res://systems/native_data/window_appearance.gd")
 const META="native_tooltip_router"
 var policy:=Timing.new()
@@ -21,6 +22,7 @@ var is_instant := false
 var plain_claims: Array[Control]=[]
 var plain_panel: PanelContainer
 var plain_label: Label
+var _alloy_ui: WeakRef
 static func acquire(viewport: Viewport):
 	if viewport.has_meta(META):
 		var existing: Object=viewport.get_meta(META).get_ref()
@@ -28,6 +30,48 @@ static func acquire(viewport: Viewport):
 	var router=load("res://systems/native_tooltip_router.gd").new(); viewport.add_child(router); viewport.set_meta(META,weakref(router)); return router
 func _ready() -> void:
 	last_tick=Time.get_ticks_usec(); started=last_tick; pointer=Vector2i(get_viewport().get_mouse_position()); policy.configure(Preferences.delay_usec)
+
+func bind_alloy(ui: Node) -> void:
+	if alloy_bound() and _alloy_ui.get_ref()==ui: return
+	_reset_display()
+	_alloy_ui=weakref(ui)
+	ui.tree_exiting.connect(unbind_alloy.bind(ui),CONNECT_ONE_SHOT)
+
+func unbind_alloy(ui: Node) -> void:
+	if not alloy_bound() or _alloy_ui.get_ref()!=ui: return
+	_reset_display()
+	_alloy_ui=null
+	_retire_if_unused()
+
+func _reset_display() -> void:
+	apply_events(policy.remove(policy.active),{})
+	hide_displayed()
+	current={}
+	moved=true
+
+func alloy_bound() -> bool:
+	return _alloy_ui!=null
+
+func active_alloy_input(party: Control) -> Dictionary:
+	if closed or not alloy_bound() or not displayed.has("alloy_input"): return {}
+	var ui: Node=_alloy_ui.get_ref()
+	if not is_instance_valid(ui) or ui.is_queued_for_deletion() or not ui.is_ancestor_of(party): return {}
+	if not is_instance_valid(displayed.control) or not is_instance_valid(displayed.controller): return {}
+	var control: Control=displayed.control
+	if control.is_queued_for_deletion() or not control.is_visible_in_tree() or get_viewport().gui_is_dragging(): return {}
+	if displayed.get("alloy_party",false):
+		if party.active_alloy_tooltip().is_empty(): return {}
+	elif displayed.controller==self:
+		if not plain_claims.has(control) or plain_pointer_down or control.tooltip_text.strip_edges()!=displayed.text: return {}
+	elif displayed.controller.closed or not displayed.controller.controls.has(control.get_instance_id()):
+		return {}
+	elif control.has_method("current") and not control.current():
+		return {}
+	var tip: Dictionary=displayed.alloy_input.duplicate()
+	if not tip.is_empty() and not tip.has("error"):
+		tip.scale=absf(control.get_global_transform_with_canvas().get_scale().x)
+	return tip
+
 func register_controller(controller) -> void: controllers[controller.get_instance_id()]=weakref(controller)
 func register_control(controller,control: Control) -> bool:
 	if not is_instance_valid(control): return false
@@ -103,6 +147,7 @@ func set_plain_claims(controls: Array[Control]) -> void:
 	plain_claims=controls
 
 func show_content(info: Dictionary, point: Vector2) -> void:
+	if alloy_bound(): return
 	var control: Control=info.control
 	if not is_instance_valid(control) or not control.is_visible_in_tree(): return
 	if not is_instance_valid(plain_panel):
@@ -141,12 +186,12 @@ func apply_events(event: Dictionary,info: Dictionary) -> void:
 	if event.reset: started=Time.get_ticks_usec(); captured_delay=policy.delay
 	if int(event.trigger)!=0 and not info.is_empty():
 		displayed=info
-		if displayed.get("alloy_party",false):
-			# CX reads the label and trigger point directly from this admission.
+		if alloy_bound() or displayed.get("alloy_party",false):
 			displayed.point=Vector2(policy.point)
+			if alloy_bound(): displayed.alloy_input=TooltipContent.admit(displayed)
 		else: info.controller.show_content(info,Vector2(policy.point))
 func hide_displayed() -> void:
-	if not displayed.get("alloy_party",false) and is_instance_valid(displayed.get("controller")):
+	if not displayed.has("alloy_input") and not displayed.get("alloy_party",false) and is_instance_valid(displayed.get("controller")):
 		displayed.controller.hide_bubble()
 	displayed={}
 func cancel_controller(controller) -> void:
@@ -161,7 +206,9 @@ func remove_controller(controller) -> void:
 		if is_instance_valid(control) and control.has_meta("native_tooltip_controller") and control.get_meta("native_tooltip_controller").get_ref()==controller:
 			control.remove_meta("native_tooltip_controller"); control.remove_meta("native_tooltip_managed")
 	controller.controls.clear()
-	if controllers.is_empty() and not plain_enabled:
+	_retire_if_unused()
+func _retire_if_unused() -> void:
+	if controllers.is_empty() and not plain_enabled and not alloy_bound():
 		closed=true; hide_displayed()
 		if get_viewport().has_meta(META) and get_viewport().get_meta(META).get_ref()==self: get_viewport().remove_meta(META)
 		queue_free()

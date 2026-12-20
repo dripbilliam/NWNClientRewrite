@@ -14,6 +14,9 @@ const PartyLayout := preload("res://systems/native_data/party_bar_layout.gd")
 const BubbleText := preload("res://systems/native_data/nameplate_text.gd")
 const Tooltip := preload("res://systems/native_data/item_tooltip.gd")
 const PARTY_ACTION_ORDER := ["map", "inventory", "journal", "character", "options", "spells", "rest", "pvp"]
+const Bearing := preload("res://systems/native_data/party_locator.gd")
+const MapPanel := preload("res://tools/alloy/map_panel.gd")
+const PartyScroll := preload("res://tools/alloy/party_scroll.gd")
 const PartyHealth := preload("res://systems/native_data/party_health.gd")
 
 var _started := false
@@ -69,7 +72,10 @@ func configure(viewport: Window) -> String:
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
 			&"party_panel", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
-			&"measure_party_tip", &"party_tip",
+			&"measure_party_tip", &"party_tip", &"party_member", &"party_locator", &"party_roster",
+			&"party_scroll", &"party_scroll_span",
+			&"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
+			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -510,7 +516,8 @@ func _sync_blind_lights(world) -> bool:
 	_view_lights = live
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
-func _clear_party_panel() -> bool:
+func _clear_party_panel(ui) -> bool:
+	if not _accept(MapPanel.release(ui, _generation)): return false
 	_party_tip_input = {}
 	return _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, -1, 0, 0, 0, 0, "", "", 0.0))
 
@@ -549,20 +556,38 @@ func pick_party_control(owner: int, point: Vector2) -> String:
 		return ""
 	return reply
 
+func _pick_map(point: Vector2) -> String:
+	if not is_inside_tree() or not _owner_id: return ""
+	var session := get_tree()
+	var world = session.get("world")
+	if session.get("epoch") != _generation or not world_presented(world, _generation) \
+			or _current_party(session.gameplay_ui, world) == null: return ""
+	var skin = session.gameplay_ui.desktop.map_frame
+	if not skin.panel.visible or skin.alloy_view < 0 or skin.alloy_view != skin.panel.view_id: return ""
+	var pixel := _pointer_pixel(point, _root.get_final_transform(), _presented_size)
+	if pixel.x < 0: return ""
+	var hit: String = ClassDB.class_call_static(BACKEND, &"pick_map", _generation, skin.alloy_view, pixel.x, pixel.y)
+	if hit.begins_with("pick_map_error "):
+		_accept(hit)
+		return ""
+	return hit
+
 func _sync_party_panel(ui, world) -> bool:
 	var party = _current_party(ui, world, true)
-	if party == null: return _clear_party_panel()
+	if party == null: return _clear_party_panel(ui)
 	var player: Dictionary = party.rows[0]
 	if not ui.alloy_party or not party.alloy_player(player):
 		return _accept("Player panel still has a Godot artwork owner")
+	if ui.desktop.map_frame.alloy_view >= 0 and not ui.desktop.area_map.wanted:
+		if not _accept(MapPanel.release(ui, _generation)): return false
 	var layout = ui.desktop.party_frame
 	if not layout.layout_ready:
 		if not layout.failure.is_empty(): return _accept(layout.failure)
-		if not layout.jobs.is_empty(): return _clear_party_panel()
+		if not layout.jobs.is_empty(): return _clear_party_panel(ui)
 		# A real CX backing supplies the remaining member list anchors. Keep
 		# the panel out of the view list until the art and input gate opens.
 		var anchors := {}
-		for hook in ["portrait", "partymembers", "scrollmin"]:
+		for hook in ["portrait", "partymembers", "scrollmin", "nextlink"]:
 			var p: Variant = ClassDB.class_call_static(BACKEND, &"party_anchor", _generation, player.id, hook)
 			if not p is Vector3: return _accept(p)
 			anchors[hook] = Vector2(p.x, -p.y) * 100.0
@@ -570,7 +595,7 @@ func _sync_party_panel(ui, world) -> bool:
 		if not layout.layout_ready: return _accept(layout.failure)
 		return true
 	if party.art_pending or not party.is_visible_in_tree():
-		return _clear_party_panel()
+		return _clear_party_panel(ui)
 	var portrait: String = ui.desktop.art.portrait_resource(str(player.portraitKey))
 	if portrait.is_empty(): return _accept("Missing portrait for the controlled party member")
 	var clip := ""
@@ -584,7 +609,50 @@ func _sync_party_panel(ui, world) -> bool:
 	var rect := Rect2i(PartyLayout.panel_rect(_root.get_visible_rect()))
 	if not _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, player.id,
 			rect.position.x, rect.position.y, rect.size.x, rect.size.y, portrait, clip, sample)): return false
-	return _sync_party_buttons(party, player) and _sync_party_tooltip(party)
+	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
+	if not _accept(PartyScroll.sync(party, _generation)): return false
+	ui.desktop.map_frame.alloy_pick = _pick_map
+	if not _accept(MapPanel.sync(ui, world, _generation)): return false
+	return _sync_party_tooltip(party)
+
+func _sync_members(party, art) -> bool:
+	var leader := -1
+	var layout = party.native_skin
+	var context: Dictionary = {}
+	if party.rows.size() > 1 and layout.locator_context.is_valid():
+		context = layout.locator_context.call()
+	for row: Dictionary in party.rows:
+		var indicators: Dictionary = row.get("indicators", {})
+		var entry := int(row.entryId)
+		if indicators.get("leader", false): leader = entry
+		if row.self: continue
+		var portrait: String = art.portrait_resource(str(row.portraitKey))
+		var clip := ""
+		var sample := 0.0
+		var health: Variant = row.health
+		if health is Dictionary and health.has("current") and health.has("maximum"):
+			var pose := PartyHealth.sample(PartyHealth.percent(health), str(health.get("clip", "percentage")))
+			if not _accept(pose.error): return false
+			clip = pose.clip
+			sample = pose.time
+		var geometry: Variant = ClassDB.class_call_static(BACKEND, &"party_member", _generation, party.actor_id,
+				entry, row.id, portrait, str(row.label), layout.dialog_font, clip, sample, str(indicators.get("state", "")), int(row.available))
+		if not geometry is Array: return _accept(geometry)
+		if geometry.size() != 5 or not party.apply_alloy_member_bounds(entry, Rect2(geometry[0], geometry[1], geometry[2], geometry[3])):
+			return _accept("Missing CX party member control for entry %d" % entry)
+		clip = ""
+		sample = 0.0
+		if not context.is_empty():
+			var locator := Bearing.decide(int(indicators.get("area", 0x7f000000)) == int(context.area),
+					context.position.call(int(row.id)), context.actor, float(context.yaw), 0.0, false)
+			if locator.unknown: clip = "angleunknown"
+			elif locator.angle != null:
+				clip = "angle"
+				sample = Bearing.state_time(locator.angle, geometry[4])
+		if not _accept(ClassDB.class_call_static(BACKEND, &"party_locator", _generation, party.actor_id,
+				entry, row.id, clip, sample)): return false
+	return _accept(ClassDB.class_call_static(BACKEND, &"party_roster", _generation, party.actor_id,
+			party.rows.size() - 1, leader, party.scroll.scroll_vertical))
 
 func _sync_party_tooltip(party) -> bool:
 	var tip: Dictionary = party.active_alloy_tooltip()
@@ -710,6 +778,7 @@ func _sync_highlights(world, registry, camera: Camera3D) -> bool:
 
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
+	if is_inside_tree(): _accept(MapPanel.release(get_tree().get("gameplay_ui"), _generation))
 	_root.transparent_bg = false
 	var world = instance_from_id(_owner_id)
 	_owner_id = 0

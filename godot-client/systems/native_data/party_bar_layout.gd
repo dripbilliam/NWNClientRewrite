@@ -11,14 +11,9 @@ static func panel_rect(viewport: Rect2) -> Rect2:
 static func entry(models: Dictionary,name: String,offset: Vector2) -> Dictionary:
 	var rect: Rect2=models[name].bounds; rect.position+=offset
 	return {"resource":name,"model":models[name],"rect":rect,"offset":offset}
-# The leader icon, member list and scrollbar still need the panel anchors.
-# CX places and measures the player controls attached to its own panel.
+# In Alloy mode CX owns every panel model, including the member list.
 static func resources(alloy_party: bool) -> Array:
-	if not alloy_party: return RESOURCES
-	var required:=RESOURCES.duplicate()
-	for name in ["pnl_party_bar","ctl_playr_health","pb_portrait","ctl_btn_pb_lvlup"]: required.erase(name)
-	for row in ACTIONS.values(): required.erase(row[0])
-	return required
+	return [] if alloy_party else RESOURCES
 static func parse(source: Dictionary,alloy_party: bool=false,anchors: Dictionary={}) -> Dictionary:
 	var models: Dictionary={}
 	for name in resources(alloy_party):
@@ -27,11 +22,15 @@ static func parse(source: Dictionary,alloy_party: bool=false,anchors: Dictionary
 		if not str(models[name].error).is_empty(): return {"error":str(models[name].error)}
 	var hooks: Dictionary=anchors if alloy_party else models.pnl_party_bar.hooks
 	var required:=["portrait","partymembers","scrollmin"]
-	if not alloy_party: required.append_array(["health","scrollmax"])
+	if alloy_party: required.append("nextlink")
+	else: required.append_array(["health","scrollmax"])
 	for hook in required:
-		if not hooks.has(hook): return {"error":"Original party HUD attachment missing: "+hook}
-	for hook in ["partymember","health","text","nextlink","properties","pos"]:
-		if not models.pb_pnl_member.hooks.has(hook): return {"error":"Original member attachment missing: "+hook}
+		if not hooks.get(hook) is Vector2 or not hooks[hook].is_finite(): return {"error":"Original party HUD attachment missing: "+hook}
+	if alloy_party:
+		if hooks.nextlink.y<=0: return {"error":"Invalid CX party row height"}
+	else:
+		for hook in ["partymember","health","text","nextlink","properties","pos"]:
+			if not models.pb_pnl_member.hooks.has(hook): return {"error":"Original member attachment missing: "+hook}
 	var actions: Dictionary={}
 	for id in ACTIONS:
 		var row: Array=ACTIONS[id]
@@ -43,4 +42,6 @@ static func parse(source: Dictionary,alloy_party: bool=false,anchors: Dictionary
 	var anchor: Vector2=hooks.portrait
 	var portrait: Dictionary={"resource":"pb_portrait","offset":anchor} if alloy_party else entry(models,"pb_portrait",anchor)
 	var level: Dictionary={"resource":"ctl_btn_pb_lvlup"} if alloy_party else entry(models,"ctl_btn_pb_lvlup",anchor)
-	return {"error":"","models":models,"actions":actions,"portrait":portrait,"member_portrait":entry(models,"pb_mbr_pic",models.pb_pnl_member.hooks.partymember),"level":level,"row_height":models.pb_pnl_member.hooks.nextlink.y,"members":hooks.partymembers,"scrollmin":hooks.scrollmin}
+	var member: Dictionary={"resource":"pb_mbr_pic"} if alloy_party else entry(models,"pb_mbr_pic",models.pb_pnl_member.hooks.partymember)
+	var height: float=hooks.nextlink.y if alloy_party else models.pb_pnl_member.hooks.nextlink.y
+	return {"error":"","models":models,"actions":actions,"portrait":portrait,"member_portrait":member,"level":level,"row_height":height,"members":hooks.partymembers,"scrollmin":hooks.scrollmin}

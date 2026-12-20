@@ -121,8 +121,9 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        capture = GuiPass.Capturing, issued = _tipScene.IsNull ? (int?)DbGui.LastIssued : null,
-        tooltip = PartyTipStats(), vk = GuiPassVk.Stats(),
+        capture = GuiPass.Capturing, issued = _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull ? (int?)DbGui.LastIssued : null,
+        tooltip = PartyTipStats(), vk = GuiPassVk.Stats(), members = MemberStats(), leader = _leaderEntry,
+        memberScene = _memberScene.Value, scroll = PartyScrollStats,
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
     };
 
@@ -185,9 +186,7 @@ internal sealed partial class LiveArea
         if (_partyOwner != owner) RetirePartyPanel();
         AdmitPartyPanel();
         _partyOwner = owner;
-        int part = DbAnim.PartByName(_partyBacking, hook);
-        if (part < 0) throw new InvalidDataException($"Missing native party hook {hook}.");
-        return SceneDb.PartWorld[part].Translation;
+        return PanelHook(hook == "nextlink" ? MemberRoot() : _partyBacking, hook);
     }
 
     internal Vector4 PartyBounds(string model)
@@ -196,6 +195,8 @@ internal sealed partial class LiveArea
             SceneDb.CamScene[_partyCamera.Index] != _partyScene || !SceneDb.Objects.Valid(_partyBacking) ||
             SceneDb.ObjScene[_partyBacking.Index] != _partyScene)
             throw new InvalidOperationException("Missing CX party scene or camera.");
+        if (model is "track" or "thumb" or "scrollbar_simple" or "pb_scrl_up" or "pb_scrl_down")
+            return PartyScrollBounds(model);
         DbId control = model == "pb_portrait" ? _partyPortrait : _partyButtons.GetValueOrDefault(model);
         int o = control.Index;
         if (!SceneDb.Objects.Valid(control) || SceneDb.ObjScene[o] != _partyScene ||
@@ -208,24 +209,48 @@ internal sealed partial class LiveArea
         // HitFeed already includes every part transform and the parent attachment.
         // Return its box edges in panel-local pixels. Picking still uses SeamHit.
         HitFeed.Sync();
-        Vector3 lo = SceneDb.HitObjBMin[o], hi = SceneDb.HitObjBMax[o], eye = DbCamera.PosOf(_partyCamera);
+        return PanelBounds(SceneDb.HitObjBMin[o], SceneDb.HitObjBMax[o], model);
+    }
+
+    private Vector4 PanelBounds(Vector3 lo, Vector3 hi, string model)
+    {
+        Vector3 eye = DbCamera.PosOf(_partyCamera);
         Vector4 rect = new((lo.X - eye.X) * 100f, SceneDb.CamViewH[_partyCamera.Index] - (hi.Y - eye.Y) * 100f,
                            (hi.X - lo.X) * 100f, (hi.Y - lo.Y) * 100f);
-        if (!float.IsFinite(rect.LengthSquared()) || rect.Z <= 0f || rect.W <= 0f)
+        if (!float.IsFinite(rect.LengthSquared()) || rect.Z < 0f || (model != "track" && rect.Z == 0f) || rect.W <= 0f)
             throw new InvalidDataException($"Empty or invalid CX party bounds for {model}.");
         return rect;
     }
 
-    internal unsafe string PickPartyModel(int px, int py)
+    private static DbId CastPanel(DbId scene, DbId camera, int px, int py, out int part, DbId ignore = default)
+        => CastPanel(scene, camera, px, py, out part, out _, ignore);
+
+    private static DbId CastPanel(DbId scene, DbId camera, int px, int py, out int part, out Vector3 point, DbId ignore = default)
     {
-        if (_partyScene.IsNull || !SceneDb.Cameras.Valid(_partyCamera)) return "";
+        part = -1;
+        point = default;
+        if (!SceneDb.Scenes.Valid(scene) || !SceneDb.Cameras.Valid(camera)) return default;
         SeamFrame.Viewport(out float vx, out float vy, out float vw, out float vh);
-        GuiUpscale.Ask(_partyCamera, vx, vy, vw, vh, SeamFrame.GuiScale, out var up);
-        if (!DbCamera.PickSegment(_partyCamera, px, py, vx, vy, vw, vh, in up, out var from, out var to))
-            return "";
-        SeamHit.Cast(_partyScene, from, to, null, 0, out var obj);
-        if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != _partyScene) return "";
-        return SceneDb.ObjModel[obj.Index]?.Name ?? "";
+        GuiUpscale.Ask(camera, vx, vy, vw, vh, SeamFrame.GuiScale, out var up);
+        if (!DbCamera.PickSegment(camera, px, py, vx, vy, vw, vh, in up, out var from, out var to))
+            return default;
+        // A null-info CX pick with the actual part retained for scrollbar input.
+        HitFeed.Sync();
+        var query = HitQuery.Pick(scene, from, to);
+        if (!ignore.IsNull) { query.Ignore = [ignore]; query.IgnoreCount = 1; }
+        if (!HitTest.Cast(in query, out var hit) || !SceneDb.Objects.Valid(hit.Obj) ||
+            SceneDb.ObjScene[hit.Obj.Index] != scene) return default;
+        part = hit.Part;
+        point = hit.Point;
+        return hit.Obj;
+    }
+
+    internal string PickPartyModel(int px, int py)
+    {
+        DbId obj = CastPanel(_partyScene, _partyCamera, px, py, out int part);
+        if (!obj.IsNull && obj == _leaderIcon) return "pb_portrait";
+        if (!obj.IsNull && PickPartyScroll(obj, part) is string scroll) return scroll;
+        return MemberPick(px, py) ?? (obj.IsNull ? "" : SceneDb.ObjModel[obj.Index]?.Name ?? "");
     }
 
     internal void CheckPartyOwner(long controlled)
@@ -234,6 +259,8 @@ internal sealed partial class LiveArea
         if (_partyOwner != controlled || !GuiPass.Capturing)
             throw new InvalidOperationException("Party view no longer belongs to the controlled player.");
         CheckPartyPortrait(_partyImage, requireRecipe: false);
+        foreach (var row in _members)
+            if (row.Image.Length > 0) CheckPartyPortrait(row.Image, false, row.Portrait);
     }
 
     internal void PartyPresented()
@@ -242,6 +269,7 @@ internal sealed partial class LiveArea
         if (!GuiPass.Capturing || DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd'))
             throw new InvalidOperationException($"CX refused the live party view. {DbGui.Stats()} {GuiPass.Stats()}");
         ++_partyPresents;
+        if (!_mapScene.IsNull) ++_mapPresents;
     }
 
     private static unsafe DbId PartyControl(string name, DbId scene, DbId parent = default, string? hook = null)
@@ -338,6 +366,9 @@ internal sealed partial class LiveArea
     {
         if (_partyScene.IsNull) return;
         ReleasePartyTip();
+        ReleaseMapPanel();
+        ReleasePartyScroll();
+        ReleaseMembers();
         foreach (var button in _partyButtons.Values) DestroyModelObject(button);
         _partyButtons.Clear();
         if (SceneDb.Objects.Valid(_partyHealth)) DestroyModelObject(_partyHealth);
@@ -375,14 +406,16 @@ internal sealed partial class LiveArea
             gui.W != SceneDb.CamViewW[c] || gui.H != SceneDb.CamViewH[c] ||
             gui.CamPos != DbCamera.PosOf(_partyCamera))
             throw new InvalidOperationException("CX party panel view differs from its camera.");
+        if (_members.Count > 0) RequestGuiView(_memberScene, _memberCamera);
+        RequestMapView();
         RequestPartyTipView();
     }
 
     // Replace reports a matching slot before CX has resolved its resource. Check
     // the result after the registry settles and before requesting a frame.
-    private int CheckPartyPortrait(string portrait, bool requireRecipe)
+    private int CheckPartyPortrait(string portrait, bool requireRecipe, DbId member = default)
     {
-        int picture = _partyPortrait.Index;
+        int picture = (member.IsNull ? _partyPortrait : member).Index;
         int first = SceneDb.ObjPartFirst[picture], matched = 0;
         for (int p = first; p < first + SceneDb.ObjPartCount[picture]; ++p)
         {
@@ -429,6 +462,19 @@ internal sealed partial class LiveArea
         if (DbAnim.CurrentAnimation(_partyHealth) != clip || DbAnim.RunCount(_partyHealth) != 1 ||
             Math.Abs(time - sample) > .0001f || dynamicParts == 0)
             throw new InvalidDataException($"CX health pose missing at {clip}/{sample}.");
+    }
+
+    // DbGui records the list. Only the Vulkan counters also see refused
+    // submissions, unavailable vertex layouts and stand-in textures.
+    private static (long Submits, long Draws) GuiTotals()
+    {
+        string status = GuiPassVk.Stats();
+        if (status.Length == 0) return default;
+        var counts = System.Text.RegularExpressions.Regex.Match(status, @"^gui vk: (\d+) submits, (\d+) draws");
+        if (!counts.Success || status.Contains("REFUSED") || status.Contains("skipped") ||
+            status.Contains("no vertex layout") || status.Contains("stand-in texture"))
+            throw new InvalidDataException($"Invalid CX GUI submission. {status}");
+        return (long.Parse(counts.Groups[1].Value), long.Parse(counts.Groups[2].Value));
     }
 
     internal void CheckPartyPanelInputs(VkBackend vk, ExtenderLog log, int screenW, int screenH,
@@ -503,6 +549,9 @@ internal sealed partial class LiveArea
                 log.Info($"Party health disclosure verified. CX draws {complete}, {redacted}, {restored}.");
                 CheckPartyActions(complete);
                 CheckPartyFont(complete);
+                CheckPartyMembers(vk, log);
+                CheckPartyScroll(vk, log);
+                CheckMapPanel(vk, log);
             }
         }
         catch
@@ -602,19 +651,6 @@ internal sealed partial class LiveArea
                 vk.HostFrameHeld || vk.Presents != 0 || vk.Faults != 0 || AlloyGate.Failed)
                 throw new InvalidDataException("CX health disclosure submission failed.");
             return DbGui.LastIssued;
-        }
-
-        // DbGui records the list. Only the Vulkan counters also see refused
-        // submissions, unavailable vertex layouts and stand-in textures.
-        static (long Submits, long Draws) GuiTotals()
-        {
-            string status = GuiPassVk.Stats();
-            if (status.Length == 0) return default;
-            var counts = System.Text.RegularExpressions.Regex.Match(status, @"^gui vk: (\d+) submits, (\d+) draws");
-            if (!counts.Success || status.Contains("REFUSED") || status.Contains("skipped") ||
-                status.Contains("no vertex layout") || status.Contains("stand-in texture"))
-                throw new InvalidDataException($"Invalid CX GUI submission. {status}");
-            return (long.Parse(counts.Groups[1].Value), long.Parse(counts.Groups[2].Value));
         }
 
         void CheckRetirement()

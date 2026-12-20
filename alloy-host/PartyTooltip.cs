@@ -11,12 +11,12 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    private static LiveArea PartyTipOwner(int generation, long owner)
+    private static LiveArea PartyPanelOwner(int generation, long owner)
     {
         RequireOwner();
         if (_ui == 0 || _area is not { } area || area.Generation != generation ||
             !area.HasPlayerPanel(owner))
-            throw new InvalidOperationException("Stale party tooltip owner.");
+            throw new InvalidOperationException("Stale party panel owner.");
         return area;
     }
 
@@ -26,7 +26,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var area = PartyTipOwner(generation, owner);
+            var area = PartyPanelOwner(generation, owner);
             if (result == null) throw new ArgumentNullException(nameof(result));
             var (height, lines, overflow) = area.MeasurePartyTip(Text(model), Text(label), Text(font), width);
             result[0] = height;
@@ -43,7 +43,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var area = PartyTipOwner(generation, owner);
+            var area = PartyPanelOwner(generation, owner);
             string name = Text(bubble);
             if (name.Length == 0) area.ReleasePartyTip();
             else area.PlacePartyTip(name, x, y, width, height, screenW, screenH);
@@ -63,15 +63,15 @@ internal sealed partial class LiveArea
     internal (float Height, int Lines, bool Overflow) MeasurePartyTip(string model, string label, string font, int width)
     {
         if (_partyScene.IsNull || width <= 0 || label.Length == 0 || font.Length == 0 ||
-            model != "pb_portrait" && !_partyButtons.ContainsKey(model))
+            model != "pb_portrait" && !_partyButtons.ContainsKey(model) &&
+            !(model.StartsWith("pb_mbr_pic:", StringComparison.Ordinal) && int.TryParse(model.AsSpan(11), out int entry) &&
+              entry >= 1 && entry <= _members.Count))
             throw new InvalidDataException("Missing tooltip control or text.");
         if (!_tipScene.IsNull) ReleasePartyTip();
         try
         {
             // CX's StringGob consumes the same single-byte character indices
             // as its native font bake. Never silently replace unknown glyphs.
-            int invalid = label.AsSpan().IndexOfAnyExceptInRange((char)1, (char)255);
-            if (invalid >= 0) throw new InvalidDataException("Party tooltip needs the active game code page.");
             if (_tipText.IsNull)
             {
                 _tipText = TextObjects.Create(_partyScene, 32);
@@ -84,7 +84,7 @@ internal sealed partial class LiveArea
                 _tipModel = model;
                 _tipFont = font;
                 _tipContent = label;
-                _tipLabel = Encoding.Latin1.GetBytes(label);
+                _tipLabel = PanelTextBytes(label);
             }
             else if (_tipModel != model || _tipFont != font || label != _tipContent)
                 throw new InvalidOperationException("Tooltip changed during native layout.");
@@ -143,14 +143,7 @@ internal sealed partial class LiveArea
             !SceneDb.Objects.Valid(_tipArt) || !SceneDb.Objects.Valid(_tipText) ||
             SceneDb.ObjScene[_tipText.Index] != _tipScene || SceneDb.ObjScene[_tipArt.Index] != _tipScene)
             throw new InvalidOperationException("Party tooltip is missing its CX scene or controls.");
-        nint view = SceneDb.CamFacade[_tipCamera.Index];
-        if (view == 0 || Facade.CameraId(view) != _tipCamera)
-            throw new InvalidOperationException("Missing CX tooltip camera.");
-        ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(view);
-        var frame = RenderSnapshot.Building;
-        if (frame.ViewCount != 3 || DbFeed.ViewCount != 3 || frame.Views[2].World || frame.Views[2].Perspective ||
-            frame.Views[2].Scene != _tipScene || frame.Views[2].Camera != _tipCamera)
-            throw new InvalidOperationException("CX refused the tooltip view.");
+        RequestGuiView(_tipScene, _tipCamera);
     }
 
     internal void ReleasePartyTip()

@@ -3,7 +3,13 @@ const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/area_map_layout.gd")
 const Panbar=preload("res://systems/native_map_panbar.gd")
 const NoteEditor=preload("res://systems/native_map_note_editor.gd")
-const STATIC=["ctl_map_pinsrc","ctl_map_zoomin","ctl_map_zoomout","ctl_btn_x","ctl_map_panbar","pnl_lvlup_sum","ctl_lvlup_sum","ctl_btn_pre_116","scrollbar_simple","pb_scrl_up","pb_scrl_down"]
+const NOTE_MODELS=["pnl_lvlup_sum","ctl_lvlup_sum","ctl_btn_pre_116","scrollbar_simple","pb_scrl_up","pb_scrl_down","ctl_btn_x"]
+const STATIC=["ctl_map_pinsrc","ctl_map_zoomin","ctl_map_zoomout","ctl_map_panbar"]+NOTE_MODELS
+var alloy_view: int=-1
+var alloy_retired_view: int=-1
+var alloy_pick: Callable
+var alloy_explored: Array=[]
+var alloy_pins: Dictionary={}
 class PinSource extends Button:
 	var owner_ref: WeakRef
 	func _get_drag_data(_position: Vector2) -> Variant:
@@ -42,12 +48,16 @@ var claimed_adds: Dictionary={}
 func configure(owner,catalog,cache_path: String) -> void:
 	desktop=owner; panel=owner.area_map; panel.native_skin=self; frame=owner.owner_ui.inventory.frame_skin
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-	frame.art.loaded.connect(loaded); panel.board.pin_action.connect(pin_selected); panel.board.panned.connect(pan); panel.board.note_dropped.connect(drop_note); panel.board.drag_source=valid_drag
+	panel.board.alloy_view=owner.party.alloy_party
+	# The note editor has a separate lifetime from the map it annotates.
+	frame.art.loaded.connect(loaded)
+	panel.board.pin_action.connect(pin_selected); panel.board.panned.connect(pan); panel.board.note_dropped.connect(drop_note); panel.board.drag_source=valid_drag
 	# Prepare installed map resources before the first map view arrives.
-	for name in STATIC: request_model(name)
+	for name in (NOTE_MODELS if panel.board.alloy_view else STATIC): request_model(name)
 	jobs[assets.request("map_pin_text",2047,"gff")]="@map_pin_text"
-	for name in Plan.TOOLS.values():
-		for clip in ["up","hilite","down"]: frame.art.request_model(name,clip)
+	if not panel.board.alloy_view:
+		for name in Plan.TOOLS.values():
+			for clip in ["up","hilite","down"]: frame.art.request_model(name,clip)
 	var preview:=TextureRect.new(); add_child(preview); preview.hide(); desktop.art.bind(preview,"ir_buy")
 func scope() -> Array: return [desktop.generation,desktop.area_id,desktop.actor_id]
 func request_model(name: String) -> void:
@@ -57,6 +67,13 @@ func _process(_delta: float) -> void:
 	if closed: return
 	observe_pending()
 	if not panel.wanted or panel.board.columns<1: return
+	if panel.board.alloy_view:
+		if not failure.is_empty() or not NOTE_MODELS.all(func(name):return models.has(name)) or not layouts.has("map_pin_text"): return
+		if not is_instance_valid(editor):
+			editor=NoteEditor.new(); add_child(editor); editor.configure(self,layouts.map_pin_text,models)
+			if not editor.failure.is_empty(): report_failure(editor.failure); return
+		if display_ready() and auto_center: follow_player()
+		return
 	var missing_art:=art_failure()
 	if not missing_art.is_empty(): report_failure(missing_art); return
 	if layout_ready and shape_signature==[panel.board.columns,panel.board.rows,level]:
@@ -85,6 +102,8 @@ func art_failure() -> String:
 	return ""
 func display_ready() -> bool:
 	if closed or not failure.is_empty() or not layout_ready or shape_signature!=[panel.board.columns,panel.board.rows,level]: return false
+	if panel.board.alloy_view:
+		return alloy_view>=0 and alloy_view==panel.view_id and is_instance_valid(editor) and editor.layout_ready
 	if not desktop.art.textures.has("ir_buy"): return false
 	for request in image_requests.values():
 		if not frame.art.textures.has(request.key): return false
@@ -146,7 +165,7 @@ func map_changed() -> void:
 	if context!=now: pending.clear(); overlays.clear(); claimed_adds.clear(); context=now
 	close_editor(); auto_center=true; shape_signature=[]
 	panel.present_if_ready()
-	if layout_ready: panel.board.native_view=true; panel.board.zoom=Plan.PIXELS[level]; panel.board.resize_map(); desktop.prepare_map_level(level)
+	if layout_ready and not panel.board.alloy_view: panel.board.native_view=true; panel.board.zoom=Plan.PIXELS[level]; panel.board.resize_map(); desktop.prepare_map_level(level)
 func reset_view() -> void:
 	pending.clear(); overlays.clear(); claimed_adds.clear(); context=[]; close_editor(); auto_center=true; shape_signature=[]
 func report_failure(reason: String) -> void:

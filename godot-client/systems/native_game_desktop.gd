@@ -139,7 +139,10 @@ var spellbook_prime_generation := -1
 var spellbook_prime_actor := -1
 func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
 	dm_creator_layout=layout
-	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path); art.assets.completed.connect(map_prepared); art.loaded.connect(map_art_ready)
+	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path)
+	if not ui.alloy_party:
+		art.assets.completed.connect(map_prepared)
+		art.loaded.connect(map_art_ready)
 	party=preload("res://systems/server_party.gd").new(); party.alloy_party=ui.alloy_party
 	if party.alloy_party: party.alloy_party_pick=ui.alloy_party_pick
 	ui.controls.add_child(party); party.setup(); party.panel_requested.connect(panel)
@@ -474,7 +477,7 @@ func _process(_delta: float) -> void:
 		level_rules_waiting=false; level_owner.render()
 	if not theme_ready and owner_ui.skin_owner.announced:
 		theme_ready=true; radial.stage.theme=owner_ui.skin_owner.theme()
-	pump_map_art()
+	if not party.alloy_party: pump_map_art()
 	if (not preparation.pending.is_empty() or book.loadouts.active()) and (dirty or Time.get_ticks_msec()>=preparation_check_at):
 		preparation_check_at=Time.get_ticks_msec()+250
 		if preparation.observe(actor(),[generation,area_id,actor_id],Time.get_ticks_msec()) and not book.loadouts.active():
@@ -554,15 +557,15 @@ func sync_party() -> void:
 		for index in Rules.HUD_ACTIONS.size():
 			var source: Array=Rules.HUD_ACTIONS[index]; hud_actions.append({"index":index,"id":source[0],"label":source[1],"key":source[3]})
 		party.receive({"kind":"party-view","viewId":serial,"actorId":actor_id,"rows":party_rows,"actions":hud_actions})
-		for row in party_rows:
-			if party.alloy_player(row): continue
-			var button: Button=party.cards[int(row.entryId)].get_node("Box/Portrait"); art.bind_portrait(button.get_node("Image"),str(row.portraitKey)); button.text=""
-		for index in hud_actions.size():
-			if party.alloy_party or party_frame.layout_ready: continue
-			var button: Button=party.action_buttons[index]
-			for definition in [["up","normal"],["hilite","hover"],["down","pressed"]]:
-				var style:=StyleBoxTexture.new(); button.add_theme_stylebox_override(definition[1],style); art.bind(style,str(Rules.HUD_ACTIONS[index][2]),"texture",true,str(definition[0]))
-			button.text=""
+		if not party.alloy_party:
+			for row in party_rows:
+				var button: Button=party.cards[int(row.entryId)].get_node("Box/Portrait"); art.bind_portrait(button.get_node("Image"),str(row.portraitKey)); button.text=""
+			for index in hud_actions.size():
+				if party_frame.layout_ready: continue
+				var button: Button=party.action_buttons[index]
+				for definition in [["up","normal"],["hilite","hover"],["down","pressed"]]:
+					var style:=StyleBoxTexture.new(); button.add_theme_stylebox_override(definition[1],style); art.bind(style,str(Rules.HUD_ACTIONS[index][2]),"texture",true,str(definition[0]))
+				button.text=""
 	for index in party.action_buttons:
 		party.action_buttons[index].disabled=not owner_ui.panel_ready(str(Rules.HUD_ACTIONS[int(index)][0]))
 	owner_ui.mark_hud_started()
@@ -1356,19 +1359,20 @@ func refresh_map(reopening: bool=false) -> void:
 		for tile in area.get("tiles",[]): map_cells.append(map_cells.size())
 		var controls:={"pin":map_cells.size(),"hilite":map_cells.size()+1,"down":map_cells.size()+2,"player":map_cells.size()+3}
 		area_map.receive({"kind":"map-view","viewId":map_view,"width":int(area.get("width",0)),"height":int(area.get("height",0)),"cells":map_cells,"controls":controls})
-		for definition in [["pin","CTL_MAP_PIN","up"],["hilite","CTL_MAP_PIN","hilite"],["down","CTL_MAP_PIN","down"],["player","CTL_MAP_XMARKER","up"]]:
-			map_queue.append({"index":controls[definition[0]],"model":definition[1],"clip":definition[2],"overrides":{},"turn":0})
+		if not party.alloy_party:
+			for definition in [["pin","CTL_MAP_PIN","up"],["hilite","CTL_MAP_PIN","hilite"],["down","CTL_MAP_PIN","down"],["player","CTL_MAP_XMARKER","up"]]:
+				map_queue.append({"index":controls[definition[0]],"model":definition[1],"clip":definition[2],"overrides":{},"turn":0})
 		signatures.erase("map-exploration")
 	elif reopening:
 		# A fresh input lifetime leaves the area's prepared tiles and layout intact.
 		serial+=1; map_view=serial; area_map.view_id=map_view
-	if (rebuild or reopening) and map_set_job<0 and map_definition.is_empty():
+	if not party.alloy_party and (rebuild or reopening) and map_set_job<0 and map_definition.is_empty():
 		map_set_job=art.assets.request(str(area.get("tileset","")),2013,"bytes")
 	var pins:=map_pins(area,exploration)
 	if changed("map-exploration",[exploration,pins]):
 		var exploration_changed: bool=area_map.board.explored!=exploration
 		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins})
-		if exploration_changed: prepare_map_level(map_frame.level)
+		if exploration_changed and not party.alloy_party: prepare_map_level(map_frame.level)
 	refresh_map_marker()
 
 func refresh_map_marker() -> void:

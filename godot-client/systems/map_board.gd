@@ -17,6 +17,8 @@ var heading := 0.0
 var hovered := -1
 var pressed_pin := -1
 var native_view:=false
+var alloy_view:=false
+var alloy_pick: Callable
 var tile_banks: Dictionary={}
 var drag_source: Callable
 var moved:=false
@@ -71,6 +73,7 @@ func picture(index: int, at: Vector2, tile: bool=false) -> void:
 	draw_texture_rect(bank[index].texture,rect_for(bank[index],at,scale_value),false,Color(1,1,1,0.8 if native_view and tile else 1.0))
 
 func _draw() -> void:
+	if alloy_view: return
 	if not native_view: draw_rect(Rect2(Vector2.ZERO, size), Color(0.015, 0.018, 0.02))
 	if columns < 1: return
 	var offset := origin()
@@ -90,6 +93,14 @@ func _draw() -> void:
 		draw_set_transform(Vector2.ZERO)
 
 func pin_at(at: Vector2) -> int:
+	if alloy_view:
+		if not alloy_pick.is_valid(): return -1
+		var hit: String=alloy_pick.call(get_global_transform_with_canvas()*at)
+		if not hit.is_empty():
+			for index in pins.size():
+				var pin: Dictionary=pins[index]
+				if pin.visible and hit=="%d:%d" % [pin.type,pin.reference]: return index
+		return -1
 	for index in range(pins.size() - 1, -1, -1):
 		var pin: Dictionary = pins[index]
 		var rect:=Rect2(center(pin.point)-Vector2.ONE*8,Vector2.ONE*16) if pin.point!=null else Rect2()

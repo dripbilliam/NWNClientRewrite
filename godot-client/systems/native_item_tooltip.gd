@@ -34,7 +34,7 @@ func configure(_parent: Control,resources,path: String,painter) -> void:
 	catalog=resources; cache_path=path; frame=painter
 	router=Router.acquire(get_viewport()); router.register_controller(self); set_process(false)
 func prepare() -> void:
-	if closed or is_instance_valid(plate): return
+	if closed or is_instance_valid(plate) or (is_instance_valid(router) and router.alloy_bound()): return
 	source=Source.new(); add_child(source); source.configure(catalog,cache_path)
 	layer=CanvasLayer.new(); layer.layer=99; add_child(layer)
 	plate=Plate.new(); layer.add_child(plate); plate.configure(frame.art,frame.fonts,source); plate.resized.connect(reposition)
@@ -110,27 +110,32 @@ func _show_comparison(info: Dictionary) -> void:
 	var column_width := minf(235.0, maxf(1.0, (logical_width - 40.0) * 0.5))
 	comparison_left.size.x = column_width
 	comparison_right.size.x = column_width
-	_comparison_line(comparison_left, "Hovered item\n", Color.WHEAT)
-	Text.append(comparison_left, info.rich)
+	comparison_content(info, _comparison_line)
+	_layout_comparison()
+	comparison_panel.show()
+
+# Both presentations consume the same disclosed descriptions. Item names
+# retain their original, possibly colour-marked caption bytes.
+func comparison_content(info: Dictionary, write: Callable) -> void:
+	write.call(0, "Hovered item\n", Color.WHEAT)
+	write.call(0, info.rich)
 	var comparison: Dictionary = info.comparison
-	if not str(comparison.hovered_hand).is_empty(): _comparison_line(comparison_left, "\n" + str(comparison.hovered_hand))
-	_comparison_line(comparison_right, "Equipped\n", Color.WHEAT)
+	if not str(comparison.hovered_hand).is_empty(): write.call(0, "\n" + str(comparison.hovered_hand))
+	write.call(1, "Equipped\n", Color.WHEAT)
 	var entries: Array = comparison.equipped
 	for entry in entries:
 		var detail: Dictionary = entry.details
-		_comparison_line(comparison_right, str(entry.slot) + "\n", Color.WHEAT)
-		Text.append(comparison_right, entry.name)
+		write.call(1, str(entry.slot) + "\n", Color.WHEAT)
+		write.call(1, entry.name)
 		if not detail.hovered.is_empty() and entries.size() > 1:
-			_comparison_line(comparison_left, "\n\nCompared with " + str(entry.slot), Color.WHEAT)
+			write.call(0, "\n\nCompared with " + str(entry.slot), Color.WHEAT)
 		for line in detail.hovered:
-			_comparison_line(comparison_left, "\n" + line)
+			write.call(0, "\n" + line)
 		for line in detail.equipped:
-			_comparison_line(comparison_right, "\n" + line)
+			write.call(1, "\n" + line)
 		if not str(detail.note).is_empty():
-			_comparison_line(comparison_right, "\n" + str(detail.note), Color(0.66, 0.63, 0.57))
-		if entry != entries.back(): comparison_right.add_text("\n\n")
-	_layout_comparison()
-	comparison_panel.show()
+			write.call(1, "\n" + str(detail.note), Color(0.66, 0.63, 0.57))
+		if entry != entries.back(): write.call(1, "\n\n")
 
 func _comparison_font_loaded(font_name: String) -> void:
 	if font_name != Plate.FONT or not display_comparison: return
@@ -149,7 +154,11 @@ func _layout_comparison() -> void:
 	comparison_panel.size = Vector2(2.0 * column_width + 32.0, height + 16.0)
 	reposition()
 
-func _comparison_line(label: RichTextLabel, value: String, color: Color = Color(0.90, 0.88, 0.78)) -> void:
+func _comparison_line(column: int, value: Variant, color: Color = Color(0.90, 0.88, 0.78)) -> void:
+	var label := comparison_left if column == 0 else comparison_right
+	if value is Dictionary:
+		Text.append(label, value)
+		return
 	label.push_color(color)
 	label.add_text(value)
 	label.pop()
@@ -170,6 +179,7 @@ func clear_observation() -> void: target=null; elapsed=0.0
 func observe(info: Dictionary,seconds: float,delay: int) -> void:
 	target=weakref(info.control); elapsed=seconds; wait_usec=delay
 func show_content(info: Dictionary,point: Vector2) -> void:
+	if is_instance_valid(router) and router.alloy_bound(): return
 	prepare(); var rich: Dictionary=info.rich
 	display_control=weakref(info.control); anchor_point=point; display_below=bool(info.get("below",false)); last_signature=hash(rich)
 	if info.has("comparison"):

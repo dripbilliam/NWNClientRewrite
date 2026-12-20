@@ -26,12 +26,14 @@ var art_notice: Label
 # control in the current player's scene can claim a pointer event.
 class AlloyButton extends Button:
 	var owner_id: int
+	var entry_id: int
 	var model_name: String
 	var bounds_ready:=false
 	var pick: Callable
 
-	func _init(id: int, query: Callable) -> void:
+	func _init(id: int, query: Callable, entry: int=0) -> void:
 		owner_id=id
+		entry_id=entry
 		pick=query
 		visibility_changed.connect(func():
 			if not is_visible_in_tree(): bounds_ready=false)
@@ -52,42 +54,75 @@ class AlloyButton extends Button:
 		if not bounds_ready or not is_visible_in_tree() or not pick.is_valid(): return false
 		return pick.call(owner_id,get_global_transform_with_canvas()*local)==model_name
 
+# The scroll container owns the range and wheel events. Its invisible
+# content must not intercept clicks outside the native member controls.
+class AlloyScroll extends ScrollContainer:
+	func _has_point(local: Vector2) -> bool:
+		var panel=get_parent()
+		if not is_visible_in_tree() or panel.rows.size()<2 or not panel.alloy_party_pick.is_valid(): return false
+		var model: String=panel.alloy_party_pick.call(panel.actor_id,get_global_transform_with_canvas()*local)
+		return model.begins_with("pb_mbr_") or model.begins_with("pb_pnl_member") or model.begins_with("pb_nametag") or model.begins_with("ctl_party_health")
+
 func _button(row: Dictionary) -> Button:
-	if alloy_player(row): return AlloyButton.new(int(row.id),alloy_party_pick)
+	if alloy_party: return AlloyButton.new(actor_id,alloy_party_pick,int(row.entryId))
 	return Button.new()
 
 # Register the gameplay controls before presentation. Their availability and
 # button state drive CX admission, so the art gate cannot wait on their bounds.
 func prepare_alloy_button(control: AlloyButton,entry: Dictionary) -> void:
 	control.model_name=str(entry.resource)
+	if control.entry_id>0: control.model_name+=":"+str(control.entry_id)
 	control.bounds_ready=false
 
-func _alloy_card() -> Control:
+func _alloy_card(entry_id: int=0) -> Control:
 	if not alloy_party or not is_visible_in_tree() or art_pending or not art_error.is_empty(): return null
 	if not is_instance_valid(native_skin) or native_skin.closed or not native_skin.layout_ready: return null
 	if rows.is_empty() or not rows[0].self or not rows[0].available or int(rows[0].id)!=actor_id: return null
-	var card: Control=cards.get(int(rows[0].entryId))
-	if not is_instance_valid(card) or card.is_queued_for_deletion() or int(card.get_meta("object_id",-1))!=actor_id: return null
+	if entry_id<0 or entry_id>=rows.size() or int(rows[entry_id].entryId)!=entry_id: return null
+	var card: Control=cards.get(entry_id)
+	if not is_instance_valid(card) or card.is_queued_for_deletion() or int(card.get_meta("object_id",-1))!=int(rows[entry_id].id): return null
 	return card
 
 # The viewport router owns the sole active tooltip and its original trigger
 # point. A replaced card or a changed label immediately revokes that display.
 func active_alloy_tooltip() -> Dictionary:
-	var card:=_alloy_card()
-	if card==null or not is_instance_valid(native_skin.frame): return {}
+	if not alloy_party or not is_instance_valid(native_skin) or not is_instance_valid(native_skin.frame): return {}
 	var tips=native_skin.frame.tooltips
 	if not is_instance_valid(tips) or tips.closed or not is_instance_valid(tips.router) or tips.router.closed: return {}
 	var info: Dictionary=tips.router.displayed
 	if not info.get("alloy_party",false) or info.get("controller")!=tips or not is_instance_valid(info.get("control")): return {}
 	var control:=info.control as AlloyButton
 	if control==null or control.is_queued_for_deletion() or not control.is_visible_in_tree() or not control.bounds_ready: return {}
-	if control.owner_id!=actor_id or not card.is_ancestor_of(control) or not control.pick.is_valid(): return {}
+	var card:=_alloy_card(control.entry_id)
+	if card==null or control.owner_id!=actor_id or not card.is_ancestor_of(control) or not control.pick.is_valid(): return {}
 	if info.owner!=control.get_instance_id() or not tips.controls.has(info.owner): return {}
 	if info.model!=control.model_name or info.label!=control.tooltip_text: return {}
 	return {"model":info.model,"label":info.label,"point":info.point,"below":info.below}
 
+func active_alloy_tooltip_input() -> Dictionary:
+	if not alloy_party or not is_instance_valid(native_skin) or not is_instance_valid(native_skin.frame): return {}
+	var tips=native_skin.frame.tooltips
+	if not is_instance_valid(tips) or tips.closed or not is_instance_valid(tips.router): return {}
+	return tips.router.active_alloy_input(self)
+
+func _apply_bounds(card: Control,control: AlloyButton,rect: Rect2) -> bool:
+	if not rect.has_area() or not rect.position.is_finite() or not rect.end.is_finite(): return false
+	if control.owner_id!=actor_id or not control.is_visible_in_tree() or not card.is_ancestor_of(control): return false
+	if not control.bounds_ready or control.get_rect()!=rect:
+		native_skin.frame.relocate(control,control.get_parent_control(),rect)
+		control.bounds_ready=true
+	return true
+
+func apply_alloy_member_bounds(entry_id: int,rect: Rect2) -> bool:
+	if entry_id<=0: return false
+	var card:=_alloy_card(entry_id)
+	if card==null: return false
+	var control:=card.get_node_or_null("Box/Portrait") as AlloyButton
+	if control==null or control.entry_id!=entry_id or control.model_name!="pb_mbr_pic:"+str(entry_id): return false
+	return _apply_bounds(card,control,rect)
+
 func apply_alloy_bounds(model: String,rect: Rect2) -> bool:
-	if model.is_empty() or not rect.has_area() or not rect.position.is_finite() or not rect.end.is_finite(): return false
+	if model.is_empty(): return false
 	var card:=_alloy_card()
 	if card==null: return false
 	var controls:=action_buttons.values()
@@ -96,11 +131,7 @@ func apply_alloy_bounds(model: String,rect: Rect2) -> bool:
 	for candidate in controls:
 		var control:=candidate as AlloyButton
 		if not is_instance_valid(control) or control.model_name!=model: continue
-		if control.owner_id!=actor_id or not control.is_visible_in_tree() or not card.is_ancestor_of(control): return false
-		if not control.bounds_ready or control.get_rect()!=rect:
-			native_skin.frame.relocate(control,control.get_parent_control(),rect)
-			control.bounds_ready=true
-		return true
+		return _apply_bounds(card,control,rect)
 	return false
 
 func alloy_player(row: Dictionary) -> bool:
@@ -108,9 +139,14 @@ func alloy_player(row: Dictionary) -> bool:
 
 func setup() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scroll = ScrollContainer.new(); scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(scroll)
+	scroll = AlloyScroll.new() if alloy_party else ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS if alloy_party else Control.MOUSE_FILTER_IGNORE
+	if alloy_party: scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	add_child(scroll)
 	column = VBoxContainer.new(); column.add_theme_constant_override("separation", 5); column.mouse_filter = Control.MOUSE_FILTER_IGNORE; scroll.add_child(column)
-	art_notice=Label.new();add_child(art_notice);art_notice.position=Vector2(-230,0);art_notice.size=Vector2(300,48);art_notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;art_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE;art_notice.hide()
+	if not alloy_party:
+		art_notice=Label.new();add_child(art_notice);art_notice.position=Vector2(-230,0);art_notice.size=Vector2(300,48);art_notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;art_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE;art_notice.hide()
 	get_viewport().size_changed.connect(place); reset()
 func _process(_delta: float) -> void:
 	if not art_pending or not is_instance_valid(native_skin):set_process(false);return
@@ -124,6 +160,7 @@ func _process(_delta: float) -> void:
 		if is_instance_valid(native_skin.stage):native_skin.stage.hide()
 		visible=true;set_process(false)
 func request_art_admission() -> void:
+	if alloy_party: return
 	if rows.is_empty():hide();art_pending=false;set_process(false);return
 	art_pending=true;art_error="";art_notice.hide();hide();set_process(true)
 
@@ -143,17 +180,19 @@ func receive(message: Dictionary) -> void:
 	if message.kind == "party-view":
 		if int(message.viewId) <= view_id: return
 		var new_rows: Array=message.rows
-		var needs_art: bool=is_instance_valid(native_skin) and (not native_skin.layout_ready or art_pending or not visible or not art_error.is_empty() or new_rows.size()!=rows.size())
-		if is_instance_valid(native_skin) and not needs_art:
+		var owner_changed:=alloy_party and actor_id!=int(message.actorId)
+		var needs_art: bool=not alloy_party and is_instance_valid(native_skin) and (not native_skin.layout_ready or art_pending or not visible or not art_error.is_empty() or new_rows.size()!=rows.size())
+		if not alloy_party and is_instance_valid(native_skin) and not needs_art:
 			for row in new_rows:
 				var id:=int(row.entryId)
 				if not cards.has(id) or int(cards[id].get_meta("object_id",-1))!=int(row.id):needs_art=true;break
-				if not alloy_player(row) and str(cards[id].get_meta("portrait_key",""))!=str(row.get("portraitKey","")):needs_art=true;break
+				if str(cards[id].get_meta("portrait_key",""))!=str(row.get("portraitKey","")):needs_art=true;break
 				if id<rows.size() and not bool(row.self) and str(rows[id].get("indicators",{}).get("state",""))!=str(row.get("indicators",{}).get("state","")) and not str(row.get("indicators",{}).get("state","")).is_empty():needs_art=true;break
 		if needs_art:hide()
+		if owner_changed and is_instance_valid(native_skin): native_skin.reset_view()
 		view_id = int(message.viewId); actor_id = int(message.actorId); rows = message.rows; actions = message.actions
 		for entry_id in cards.keys():
-			if entry_id >= rows.size() or int(cards[entry_id].get_meta("object_id")) != int(rows[entry_id].id) or bool(cards[entry_id].get_meta("self")) != bool(rows[entry_id].self):
+			if owner_changed or entry_id >= rows.size() or int(cards[entry_id].get_meta("object_id")) != int(rows[entry_id].id) or bool(cards[entry_id].get_meta("self")) != bool(rows[entry_id].self):
 				if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.retire_card(cards[entry_id])
 				cards[entry_id].get_parent().remove_child(cards[entry_id]); cards[entry_id].queue_free(); cards.erase(entry_id)
 		action_buttons.clear()
@@ -165,7 +204,11 @@ func receive(message: Dictionary) -> void:
 				parent.add_child(cards[index])
 			if cards[index].get_parent()==column: column.move_child(cards[index], column.get_child_count() - 1)
 			update_card(row)
-		if needs_art:request_art_admission()
+		if alloy_party:
+			art_pending=not rows.is_empty() and (not is_instance_valid(native_skin) or not native_skin.layout_ready)
+			visible=not rows.is_empty() and not art_pending
+			if visible: native_skin.place()
+		elif needs_art:request_art_admission()
 		else:visible=not rows.is_empty()
 		call_deferred("place")
 	elif int(message.get("viewId", -2)) == view_id:
@@ -174,7 +217,7 @@ func receive(message: Dictionary) -> void:
 			for state in message.rows:
 				var index := int(state.entryId)
 				if index >= 0 and index < rows.size():
-					if is_instance_valid(native_skin) and not alloy_player(rows[index]) and not rows[index].health is Dictionary and state.health is Dictionary:first_health_art=true
+					if not alloy_party and is_instance_valid(native_skin) and not rows[index].health is Dictionary and state.health is Dictionary:first_health_art=true
 					rows[index].health = state.health; rows[index].canLevelUp = state.canLevelUp; update_card(rows[index])
 			if first_health_art:request_art_admission()
 			call_deferred("place")
@@ -190,20 +233,22 @@ func receive(message: Dictionary) -> void:
 			if message.kind == "party-label":
 				rows[index].label = str(message.label); update_card(rows[index])
 			elif message.kind == "party-portrait":
-				if alloy_player(rows[index]): return
+				if alloy_party: return
 				var texture := Images.png(str(message.image), 512)
 				if texture != null: cards[index].get_node("Box/Portrait/Image").texture = texture; cards[index].get_node("Box/Portrait").text = ""
 
 func make_card(row: Dictionary) -> PanelContainer:
-	var native_player:=alloy_player(row)
 	var card := PanelContainer.new(); card.name = "Member%s" % int(row.entryId); card.custom_minimum_size.x = 78; card.set_meta("object_id", int(row.id)); card.set_meta("self", bool(row.self))
-	if not native_player:
+	if not alloy_party:
 		var style := StyleBoxFlat.new(); style.bg_color = Color("111912f0"); style.border_color = Color("b6a16a"); style.set_border_width_all(1); style.set_content_margin_all(3); card.add_theme_stylebox_override("panel", style)
-	var box := VBoxContainer.new(); box.name = "Box"; box.add_theme_constant_override("separation", 2); box.mouse_filter = Control.MOUSE_FILTER_IGNORE; card.add_child(box)
+	var box: Control=Control.new() if alloy_party else VBoxContainer.new()
+	box.name = "Box"
+	if not alloy_party: box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE; card.add_child(box)
 	var button := _button(row); button.name = "Portrait"
-	if not native_player: button.custom_minimum_size = Vector2(64, 100 if row.self else 64)
+	if not alloy_party: button.custom_minimum_size = Vector2(64, 100 if row.self else 64)
 	button.focus_mode = Control.FOCUS_NONE; box.add_child(button)
-	if not native_player:
+	if not alloy_party:
 		button.text = "?"
 		var image := TextureRect.new(); image.name = "Image"; image.mouse_filter = Control.MOUSE_FILTER_IGNORE; image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; button.add_child(image); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var index := int(row.entryId)
@@ -215,15 +260,22 @@ func make_card(row: Dictionary) -> PanelContainer:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			if cards.get(index)==card and index < rows.size() and rows[index].available: portrait_menu.emit(index, button.get_global_transform_with_canvas()*event.position)
 			button.accept_event())
-	if not native_player:
+	if not alloy_party:
 		var health := ProgressBar.new(); health.name = "Health"; health.custom_minimum_size = Vector2(64, 15); health.mouse_filter = Control.MOUSE_FILTER_IGNORE; health.show_percentage = false; box.add_child(health)
 		var fill := StyleBoxFlat.new(); fill.bg_color = Color("9f302d"); health.add_theme_stylebox_override("fill", fill)
 		var hp := Label.new(); hp.name = "Text"; hp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; hp.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; hp.add_theme_font_size_override("font_size", 11); hp.add_theme_color_override("font_shadow_color", Color.BLACK); hp.add_theme_constant_override("shadow_offset_x", 1); hp.add_theme_constant_override("shadow_offset_y", 1); hp.mouse_filter = Control.MOUSE_FILTER_IGNORE; health.add_child(hp); hp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if row.self:
-		var grid := GridContainer.new(); grid.name = "Actions"; grid.columns = 2; grid.add_theme_constant_override("h_separation", 1); grid.add_theme_constant_override("v_separation", 1); box.add_child(grid)
+		var grid: Control=Control.new() if alloy_party else GridContainer.new()
+		grid.name = "Actions"
+		# In Alloy this is a layout parent only. Its transparent rectangle
+		# overlaps the portrait, whose child control owns the CX hit.
+		if alloy_party: grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if grid is GridContainer:
+			grid.columns = 2; grid.add_theme_constant_override("h_separation", 1); grid.add_theme_constant_override("v_separation", 1)
+		box.add_child(grid)
 		for action in actions:
 			var control := _button(row); control.name = "Action%s" % int(action.index)
-			if not native_player:
+			if not alloy_party:
 				control.custom_minimum_size = Vector2(34, 22); control.text = str(action.label).left(1)
 			control.tooltip_text = str(action.label) + (" (%s)" % str(action.key).to_upper() if action.key != null else ""); control.focus_mode = Control.FOCUS_NONE
 			control.pressed.connect(func():
@@ -232,16 +284,18 @@ func make_card(row: Dictionary) -> PanelContainer:
 				else: panel_requested.emit(str(action.id)))
 			grid.add_child(control)
 		var level := _button(row); level.name = "Level"
-		if not native_player:
+		if not alloy_party:
 			level.text = "Level Up"; level.add_theme_font_size_override("font_size", 11)
 		level.focus_mode = Control.FOCUS_NONE; level.pressed.connect(func(): if cards.get(index)==card and index<rows.size() and rows[index].available and rows[index].canLevelUp: panel_requested.emit("level-up")); box.add_child(level)
-	var label := Label.new(); label.name = "Name"; label.custom_minimum_size.x = 64; label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; label.add_theme_font_size_override("font_size", 11); label.mouse_filter = Control.MOUSE_FILTER_IGNORE; box.add_child(label)
+	if not alloy_party:
+		var label := Label.new(); label.name = "Name"; label.custom_minimum_size.x = 64; label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; label.add_theme_font_size_override("font_size", 11); label.mouse_filter = Control.MOUSE_FILTER_IGNORE; box.add_child(label)
 	return card
 
 func update_card(row: Dictionary) -> void:
 	var card: PanelContainer = cards[int(row.entryId)]; var box: Control = card.get_node("Box"); var button: Button = box.get_node("Portrait")
-	button.disabled = not row.available; button.tooltip_text = str(row.label) + ("" if row.available else " · not currently available"); card.modulate.a = 1.0 if row.available else 0.5; box.get_node("Name").text = str(row.label)
-	if not alloy_player(row):
+	button.disabled = not row.available; button.tooltip_text = str(row.label) + ("" if row.available else " · not currently available")
+	if not alloy_party:
+		card.modulate.a = 1.0 if row.available else 0.5; box.get_node("Name").text = str(row.label)
 		if card.get_meta("portrait_key", "") != str(row.portraitKey): card.set_meta("portrait_key", str(row.portraitKey)); button.get_node("Image").texture = null; button.text = "?"
 		var health: ProgressBar = box.get_node("Health"); var hp: Label = health.get_node("Text")
 		if row.health == null: health.value = 0; hp.text = "—"; health.tooltip_text = "Hit points have not been received"
@@ -264,12 +318,12 @@ func apply_art(index: int) -> void:
 
 func place() -> void:
 	if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.place(); return
-	if scroll == null: return
+	if alloy_party or scroll == null: return
 	var extent := get_viewport_rect().size
 	size = Vector2(94, maxf(0, extent.y - 64)); scroll.size = size; position = Vector2(maxf(0, extent.x - size.x), 8)
 
 func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(native_skin) and native_skin.layout_ready: return native_skin.blocks_pointer(point)
-	if not visible or not scroll.get_global_rect().has_point(point): return false
+	if alloy_party or not visible or not scroll.get_global_rect().has_point(point): return false
 	if scroll.get_v_scroll_bar().visible and scroll.get_v_scroll_bar().get_global_rect().has_point(point): return true
-	return cards.values().any(func(card): return not (alloy_party and bool(card.get_meta("self",false))) and card.get_global_rect().has_point(point))
+	return cards.values().any(func(card): return card.get_global_rect().has_point(point))

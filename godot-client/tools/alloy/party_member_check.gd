@@ -1,0 +1,130 @@
+extends RefCounted
+## Called once after the normal party tooltip trial on the isolated functional
+## server. A real prepared spell and associate command change the server roster.
+const Tips = preload("res://tools/alloy/party_tooltip_check.gd")
+const SUMMON := 181 # The installed wizard's Summon Creature VII.
+
+static func _scope(check, session, world, visit: Dictionary) -> bool:
+	if check.session != session or session.closing or not check._same_visit(world, visit) \
+			or not check.result.get("functional_only", false) or check.result.get("endpoint") != "127.0.0.1:5135" \
+			or OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") != "1": return false
+	var lobby = session.character_lobby
+	if not is_instance_valid(lobby) or lobby.connection != session.session_connection: return false
+	var state: Dictionary = lobby.state
+	var endpoint: Variant = state.get("endpoint")
+	return state.get("connected", false) and state.get("phase") == "playing" \
+			and state.get("selected") == "installed:wizard.bic" and endpoint is Dictionary \
+			and endpoint.get("host") == "127.0.0.1" and int(endpoint.get("port", 0)) == 5135
+
+static func _owned(desktop, id: int) -> bool:
+	var object: Dictionary = desktop.objects.get(id, {})
+	var data: Dictionary = object.get("replicated", {})
+	return object.get("objectType") == 5 and not object.get("replicationRemoved", false) \
+			and data.get("master") == desktop.actor_id and data.get("field908") == 4
+
+static func _ground(session, world) -> Variant:
+	var origin: Vector3 = world.instances[world.controlled_id].global_position
+	for direction in [Vector3.RIGHT, Vector3.FORWARD, Vector3.LEFT, Vector3.BACK]:
+		var at: Vector3 = origin + direction * 2.5
+		var hit: Variant = session.registry.cast_ground(at + Vector3.UP * 2, at + Vector3.DOWN * 2)
+		if hit is Vector3 and hit.is_finite(): return hit
+	return null
+
+static func run(check, session, world, visit: Dictionary) -> String:
+	if not _scope(check, session, world, visit): return "Party summon requires the isolated 5135 functional Wizard visit"
+	var desktop = session.gameplay_ui.desktop
+	var party = desktop.party
+	var layout = desktop.party_frame
+	var renderer = session._alloy_renderer
+	var actor: int = world.controlled_id
+	if desktop.actor_id != actor or party.actor_id != actor or not party.alloy_party or party.rows.size() != 1 \
+			or not desktop.target.is_empty() or not world.instances.has(actor) or visit.has("partyMember") \
+			or not visit.has("partyTooltips"): return "Expected the current solo Wizard after the party tooltip trial"
+	for id in desktop.objects:
+		if _owned(desktop, id): return "Refusing to replace an existing summon"
+	var start: Dictionary = renderer.stats()
+	var initial: Variant = start.get("partyPanel")
+	if not initial is Dictionary or initial.owner != actor or initial.scene == 0 or not initial.members.is_empty() \
+			or initial.memberScene != 0 or initial.scroll != null or is_instance_valid(layout.member_bar):
+		return "Expected a clean party before summoning"
+	var spell: Dictionary = desktop.rules.spell_row(desktop.actor(), SUMMON, 0, 7, 0)
+	if not spell.canCast or spell.family: return "Installed Wizard has no ready Summon Creature VII"
+	var point: Variant = _ground(session, world)
+	if point == null: return "No nearby CX terrain for the summon"
+	var result := {"spell":SUMMON, "before":spell.uses, "owner":actor, "waiting":"summon", "success":false}
+	visit.partyMember = result
+	desktop.begin_target(spell.binding)
+	if desktop.target.is_empty() or not desktop.target_cursor(-1, true).get("valid", false) \
+			or not desktop.world_click({"id":-1, "position":point}) or not desktop.target.is_empty():
+		return "The real Wizard did not dispatch the ground spell"
+	var previous: int = start.presents
+	var summoned := -1
+	var cleared := 0
+	var original_card: WeakRef
+	var original_rail: WeakRef
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not _scope(check, session, world, visit) or session.gameplay_ui.desktop != desktop \
+				or renderer != session._alloy_renderer or party != desktop.party or desktop.actor_id != actor:
+			return "Changed gameplay owner during the summon"
+		var stats: Dictionary = renderer.stats()
+		if stats.presents <= previous: continue
+		previous = stats.presents
+		var panel: Variant = stats.get("partyPanel")
+		if stats.faults != 0 or stats.generation != visit.generation or not panel is Dictionary \
+				or panel.owner != actor or not panel.capture or panel.scene != initial.scene:
+			return "Lost native player ownership during the summon"
+		if summoned >= 0:
+			if party.rows.size() != 1 or not panel.members.is_empty() or panel.memberScene != 0 \
+					or panel.scroll != null or panel.tooltip != null or party.cards.has(1) or is_instance_valid(layout.member_bar) \
+					or original_card.get_ref() != null or original_rail.get_ref() != null: continue
+			if not party.active_alloy_tooltip().is_empty() or not Tips._godot_clear(layout.frame.tooltips):
+				return "The removed member retained tooltip presentation"
+			cleared += 1
+			if cleared < 2: continue
+			result.erase("waiting")
+			result.cleared = cleared
+			result.success = true
+			print("ALLOY live • summoned member, portrait, rail, tooltip and removal verified")
+			return ""
+		if party.rows.size() == 1: continue
+		if party.rows.size() != 2: return "Unexpected additional party members during the summon"
+		var row: Dictionary = party.rows[1]
+		result.waiting = "available associate type 4 in the server roster"
+		if not row.available or not _owned(desktop, row.id): continue
+		result.waiting = "replicated spell use"
+		var remaining: int = desktop.rules.spell_uses(desktop.actor(), SUMMON, 0)
+		if remaining != int(spell.uses) - 1: continue
+		result.waiting = "native member and scrollbar"
+		if panel.members.size() != 1 or panel.memberScene == 0 or not panel.scroll is Dictionary: continue
+		var member: Dictionary = panel.members[0]
+		if member.id != row.id or member.entry != 1 or member.model == 0 or panel.memberScene == panel.scene \
+				or member.portrait != desktop.art.portrait_resource(str(row.portraitKey)) or member.label == null or member.label <= 0 \
+				or member.state != row.get("indicators", {}).get("state", ""): continue
+		if row.health is Dictionary and member.health != row.health.get("clip", "percentage"): continue
+		var card: Control = party.cards.get(1)
+		var bar = layout.member_bar
+		if not is_instance_valid(card) or not is_instance_valid(bar) or not bar.alloy_bounds_ready: continue
+		if not layout.models.is_empty() or not layout.layout_models.is_empty() or not layout.static_art_keys.is_empty() \
+				or not bar.alloy_input or bar.art_ready or bar.alloy_owner != actor or panel.scroll.span <= 0 \
+				or not bar.find_children("*", "TextureRect", true, false).is_empty() \
+				or not card.find_children("*", "TextureRect", true, false).is_empty() or card.has_node("Box/Name") \
+				or card.has_node("Box/NativeHealth") or card.has_node("Box/NativeLocator") or card.has_node("Box/NativeState"):
+			return "The member card or rail has another art owner"
+		for button: Button in [bar.up, bar.down]:
+			if not button.call(&"_has_point", button.size * 0.5): return "Native party arrow did not hit " + str(button.name)
+		summoned = int(row.id)
+		original_card = weakref(card)
+		original_rail = weakref(bar)
+		result.merge({"after":remaining, "member":member, "scene":panel.memberScene, "scroll":panel.scroll})
+		result.waiting = "member tooltip"
+		var label := str(row.label)
+		if row.health is Dictionary: label += " %d/%d" % [row.health.current, row.health.maximum]
+		var issue := await Tips._hover(check, visit, card.get_node("Box/Portrait"), "pb_mbr_pic:1", label)
+		if not _scope(check, session, world, visit) or session.gameplay_ui.desktop != desktop \
+				or party.rows.size() != 2 or party.rows[1].id != summoned or not _owned(desktop, summoned):
+			return "Lost the summoned member before dismissal"
+		result.waiting = "signed unsummon and roster removal"
+		desktop.command({"kind":"native-associate", "targetId":summoned, "command":-10})
+		if not issue.is_empty(): return issue
+	return "The isolated party summon did not finish"

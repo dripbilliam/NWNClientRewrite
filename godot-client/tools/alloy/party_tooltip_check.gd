@@ -106,7 +106,12 @@ static func _hover(check, visit: Dictionary, button: Button, model: String, labe
 			hovering = true
 			_move(window, point)
 			continue
-		if window.gui_get_hovered_control() != button: return "Viewport hover missed the native control " + model
+		if window.gui_get_hovered_control() != button:
+			var actual := window.gui_get_hovered_control()
+			result.miss = {"hovered":str(actual.get_path()) if actual else "", "point":str(point),
+				"rect":str(button.get_global_rect()), "pointer":str(window.get_mouse_position()),
+				"native":party.alloy_party_pick.call(party.actor_id, point), "focused":window.has_focus()}
+			return "Viewport hover missed the native control " + model + " " + str(result.miss)
 		if info.is_empty():
 			if result.triggered or native != null: return "CX tooltip disagrees with router selection"
 			continue

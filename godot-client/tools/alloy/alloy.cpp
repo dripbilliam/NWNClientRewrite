@@ -131,6 +131,21 @@ struct Client {
  int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
+ int (*map_panel)(int, int, int64_t, const char*, int, int, int);
+ int (*map_bounds)(int, int, const char*, float*);
+ int (*map_viewport)(int, int, int, int, int, int);
+ int (*map_tile)(int, int, int, const char*, int);
+ int (*map_button)(int, int, const char*, const char*);
+ int (*map_pin)(int, int, int, int64_t, double, double, const char*);
+ int (*map_player)(int, int, double, double, double);
+ int (*map_bar)(int, int, int, double, double, int);
+ int (*pick_map)(int, int, int, int, char*, int);
+ int (*close_map)(int, int);
+ int (*party_member)(int, int64_t, int, int64_t, const char*, const char*, const char*, const char*, double, const char*, int, float*);
+ int (*party_locator)(int, int64_t, int, int64_t, const char*, double);
+ int (*party_roster)(int, int64_t, int, int, int);
+ int (*party_scroll_span)(int, int64_t, double, float*);
+ int (*party_scroll)(int, int64_t, double, double, const char*, const char*);
  int (*party_button)(int, int64_t, const char*, const char*, const char*);
  int (*measure_party_tip)(int, int64_t, const char*, const char*, const char*, int, float*);
  int (*party_tip)(int, int64_t, const char*, int, int, int, int, int, int);
@@ -296,6 +311,21 @@ void bind_client() {
  bind("PickWorld", api.pick_world);
  bind("CastSight", api.cast_sight);
  bind("PartyPanel", api.party_panel);
+ bind("MapPanel", api.map_panel);
+ bind("MapBounds", api.map_bounds);
+ bind("MapViewport", api.map_viewport);
+ bind("MapTile", api.map_tile);
+ bind("MapButton", api.map_button);
+ bind("MapPin", api.map_pin);
+ bind("MapPlayer", api.map_player);
+ bind("MapBar", api.map_bar);
+ bind("PickMap", api.pick_map);
+ bind("CloseMap", api.close_map);
+ bind("PartyMember", api.party_member);
+ bind("PartyLocator", api.party_locator);
+ bind("PartyRoster", api.party_roster);
+ bind("PartyScrollSpan", api.party_scroll_span);
+ bind("PartyScroll", api.party_scroll);
  bind("PartyButton", api.party_button);
  bind("MeasurePartyTip", api.measure_party_tip);
  bind("PartyTip", api.party_tip);
@@ -677,7 +707,8 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, MeasurePartyTip, PartyTip, PartyAnchor, PartyBounds, PickParty,
+                MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
+                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasurePartyTip, PartyTip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -793,6 +824,21 @@ Method methods[] = {
  {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
  {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
+ {Op::MapPanel, "map_panel", "iilsiii", {"generation", "view", "owner", "frame", "columns", "rows", "pixels"}},
+ {Op::MapBounds, "map_bounds", "iis", {"generation", "view", "model"}},
+ {Op::MapViewport, "map_viewport", "iiiiii", {"generation", "view", "x", "y", "pan_x", "pan_y"}},
+ {Op::MapTile, "map_tile", "iiisi", {"generation", "view", "index", "texture", "orientation"}},
+ {Op::MapButton, "map_button", "iiss", {"generation", "view", "model", "clip"}},
+ {Op::MapPin, "map_pin", "iiiuffs", {"generation", "view", "kind", "reference", "x", "y", "clip"}},
+ {Op::MapPlayer, "map_player", "iifff", {"generation", "view", "x", "y", "heading"}},
+ {Op::MapBar, "map_bar", "iiiffi", {"generation", "view", "horizontal", "size_time", "thumb_time", "offset"}},
+ {Op::PickMap, "pick_map", "iiii", {"generation", "view", "x", "y"}},
+ {Op::CloseMap, "close_map", "ii", {"generation", "view"}},
+ {Op::PartyMember, "party_member", "iliussssfsi", {"generation", "owner", "entry", "id", "portrait", "label", "font", "clip", "sample", "state", "available"}},
+ {Op::PartyLocator, "party_locator", "iliusf", {"generation", "owner", "entry", "id", "clip", "sample"}},
+ {Op::PartyRoster, "party_roster", "iliii", {"generation", "owner", "count", "leader", "offset"}},
+ {Op::PartyScrollSpan, "party_scroll_span", "ilf", {"generation", "owner", "size_time"}},
+ {Op::PartyScroll, "party_scroll", "ilffss", {"generation", "owner", "thumb_time", "offset", "up", "down"}},
  {Op::PartyButton, "party_button", "ilsss", {"generation", "owner", "model", "hook", "clip"}},
  {Op::MeasurePartyTip, "measure_party_tip", "ilsssi", {"generation", "owner", "model", "label", "font", "width"}},
  {Op::PartyTip, "party_tip", "ilsiiiiii", {"generation", "owner", "bubble", "x", "y", "width", "height", "screen_w", "screen_h"}},
@@ -833,7 +879,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  double numbers[MaxArgs]{};
  int64_t signed64 = 0, id = 0, target = 0;
  // Keep every UTF-8 argument alive through the direct call, including empty piece fields.
- std::array<std::string, 4> text;
+ std::array<std::string, 5> text;
  size_t strings = 0;
  for (int i = 0; i < count; ++i) {
   auto value = const_cast<void*>(args[i]);
@@ -1248,6 +1294,67 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.party_panel(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
                            text[0].c_str(), text[1].c_str(), numbers[8]);
    break;
+  case Op::MapPanel:
+   rc = client.map_panel(integers[0], integers[1], signed64, text[0].c_str(), integers[4], integers[5], integers[6]);
+   break;
+  case Op::MapBounds: {
+   std::array<float, 4> rect{};
+   rc = client.map_bounds(integers[0], integers[1], text[0].c_str(), rect.data());
+   if (!rc) result.emplace(rect);
+   break;
+  }
+  case Op::MapViewport:
+   rc = client.map_viewport(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
+   break;
+  case Op::MapTile:
+   rc = client.map_tile(integers[0], integers[1], integers[2], text[0].c_str(), integers[4]);
+   break;
+  case Op::MapButton:
+   rc = client.map_button(integers[0], integers[1], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::MapPin:
+   rc = client.map_pin(integers[0], integers[1], integers[2], id, numbers[4], numbers[5], text[0].c_str());
+   break;
+  case Op::MapPlayer:
+   rc = client.map_player(integers[0], integers[1], numbers[2], numbers[3], numbers[4]);
+   break;
+  case Op::MapBar:
+   rc = client.map_bar(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5]);
+   break;
+  case Op::PickMap: {
+   char name[256]{};
+   rc = client.pick_map(integers[0], integers[1], integers[2], integers[3], name, sizeof(name));
+   if (!rc) { result.emplace(name); return {}; }
+   break;
+  }
+  case Op::CloseMap:
+   rc = client.close_map(integers[0], integers[1]);
+   break;
+  case Op::PartyMember: {
+   float geometry[5]{};
+   rc = client.party_member(integers[0], signed64, integers[2], id, text[0].c_str(), text[1].c_str(),
+                            text[2].c_str(), text[3].c_str(), numbers[8], text[4].c_str(), integers[10], geometry);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (float value : geometry) result->append(Variant(static_cast<double>(value)));
+   }
+   break;
+  }
+  case Op::PartyLocator:
+   rc = client.party_locator(integers[0], signed64, integers[2], id, text[0].c_str(), numbers[5]);
+   break;
+  case Op::PartyRoster:
+   rc = client.party_roster(integers[0], signed64, integers[2], integers[3], integers[4]);
+   break;
+  case Op::PartyScrollSpan: {
+   float span{};
+   rc = client.party_scroll_span(integers[0], signed64, numbers[2], &span);
+   if (!rc) result.emplace(static_cast<double>(span));
+   break;
+  }
+  case Op::PartyScroll:
+   rc = client.party_scroll(integers[0], signed64, numbers[2], numbers[3], text[0].c_str(), text[1].c_str());
+   break;
   case Op::PartyButton:
    rc = client.party_button(integers[0], signed64, text[0].c_str(), text[1].c_str(), text[2].c_str());
    break;
@@ -1338,6 +1445,7 @@ void call(void* userdata, GDExtensionClassInstancePtr, const GDExtensionConstVar
  }
  // A pick returns a model name or an empty string. Keep every diagnostic
  // distinct from those values without interpreting the resource names.
+ if (method.op == Op::PickMap) message.insert(0, "pick_map_error ");
  if (method.op == Op::PickParty) message.insert(0, "pick_party_error ");
  from_string(result, Text(message.c_str()).data);
 }
@@ -1384,6 +1492,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
   if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasurePartyTip ||
+       method.op == Op::MapBounds ||
+       method.op == Op::PartyMember || method.op == Op::PartyScrollSpan ||
        method.op == Op::PartyAnchor || method.op == Op::PartyBounds) {
    result.type = GDEXTENSION_VARIANT_TYPE_NIL;
    result.usage |= 131072; // PROPERTY_USAGE_NIL_IS_VARIANT: Array, Vector3, Rect2 or diagnostic String.

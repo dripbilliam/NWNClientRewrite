@@ -6,6 +6,7 @@ const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
+const PartyMemberCheck = preload("res://tools/alloy/party_member_check.gd")
 const PartyTipCheck = preload("res://tools/alloy/party_tooltip_check.gd")
 const PartyLayout = preload("res://systems/native_data/party_bar_layout.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
@@ -190,8 +191,8 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	var card: Node = party.cards.get(0)
 	var backing := preload("res://systems/native_item_icons.gd").model_key("pnl_party_bar", "")
 	if not ui.alloy_party or not party.alloy_party or not is_instance_valid(card) \
-			or desktop.party_frame.layout_models != PartyLayout.resources(true) or desktop.party_frame.models.size() != 10 \
-			or desktop.party_frame.static_art_keys.size() != 3 or backing in desktop.party_frame.static_art_keys \
+			or desktop.party_frame.layout_models != PartyLayout.resources(true) or not desktop.party_frame.models.is_empty() \
+			or not desktop.party_frame.static_art_keys.is_empty() or backing in desktop.party_frame.static_art_keys \
 			or card.has_node("Box/Portrait/Image") or card.has_node("Box/Health") or card.has_node("Box/NativeHealth"):
 		_fail("Godot still owns part of the Alloy player panel")
 		return false
@@ -888,6 +889,13 @@ func _process(_delta: float) -> void:
 				_advance("walk setup", 30)
 			else:
 				if not await _check_map(current, ".rejoined.map.png"): return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_MEMBER_CHECK") == "1":
+					_advance("party summon", 65)
+					var issue: String = await PartyMemberCheck.run(self, session, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				_capture_client(current, "rejoined")
 				if not await _check_grass_changes(current): return
 				_advance("disconnect")

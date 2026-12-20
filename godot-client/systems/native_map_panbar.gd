@@ -14,6 +14,24 @@ var pixels:=0.0
 var dragging:=false
 var grab:=0.0
 var closed:=false
+var alloy_pick: Callable
+var thumb_time:=0.0
+func configure_alloy(source: Range,is_horizontal: bool,pick: Callable) -> void:
+	range_control=source; horizontal=is_horizontal; alloy_pick=pick
+	mouse_filter=Control.MOUSE_FILTER_STOP; focus_mode=Control.FOCUS_NONE
+	range_control.changed.connect(refresh)
+	visibility_changed.connect(func():if not is_visible_in_tree(): dragging=false)
+func arrange_alloy(rect: Rect2) -> void:
+	position=rect.position; size=rect.size
+	length=size.x if horizontal else size.y
+	refresh()
+func alloy_pose() -> Array:
+	if not visible: return [0.0,0.0,-1]
+	return [(maxf(3.01,length)-3.0)/30.0,thumb_time,roundi(maxf(0,length-pixels)*clampf(range_control.value/maximum(),0,1)) if maximum()>0 else 0]
+func _has_point(at: Vector2) -> bool:
+	if not Rect2(Vector2.ZERO,size).has_point(at): return false
+	if is_instance_valid(frame): return true
+	return alloy_pick.is_valid() and alloy_pick.call(get_global_transform_with_canvas()*at)==("horizontalindicator" if horizontal else "verticalindicator")
 func configure(painter,source: Dictionary,range_owner: Range,is_horizontal: bool) -> void:
 	frame=painter; range_control=range_owner; horizontal=is_horizontal; rest_thumb=Geometry.model(source).hooks.thumb
 	mouse_filter=Control.MOUSE_FILTER_STOP; focus_mode=Control.FOCUS_NONE
@@ -32,6 +50,9 @@ func refresh() -> void:
 	visible=maximum()>0
 	if not visible: dragging=false; return
 	var plan:=RangePlan.thumb(ceili(maximum())+1,roundi(range_control.page),length); pixels=float(plan.pixels)
+	if not is_instance_valid(frame):
+		thumb_time=float(plan.time)
+		return
 	var poses: Array=[{"clip":"size","time":(maxf(3.01,length)-3.0)/30.0},{"clip":"thumbsize","time":float(plan.time)}]
 	var signature:=JSON.stringify([length,pixels])
 	if signature!=requested:

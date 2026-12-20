@@ -9,6 +9,12 @@ const Locator=preload("res://systems/native_party_locator.gd")
 const Bearing=preload("res://systems/native_data/party_locator.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const GuiIcons=preload("res://systems/native_item_icons.gd")
+# Keep the normal scroll capture and repeat policy. A native rail or
+# thumb hit is the only way this input-only control receives a press.
+class AlloyRail extends Bar:
+	func _has_point(local: Vector2) -> bool:
+		return alloy_hit(local) in ["scrollbar_simple","scrollbar_simple:thumb"]
+
 var panel
 var frame
 var text_owner
@@ -23,32 +29,39 @@ var failure:=""
 var stage: Control
 var member_bar
 var last_bar_height:=-1.0
+var rail_length:=0.0
 var leader: TextureRect
 var locator_context: Callable
 var static_art_keys: Array[String]=[]
-var layout_models: Array=Plan.RESOURCES
+var layout_models: Array=[]
 var dialog_fonts
 var dialog_options
 var dialog_font := Plan.FONT
 var pending_dialog_font := Plan.FONT
 func configure(target,catalog,cache_path: String,text,painter,font_options=null,font_owner=null) -> void:
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text
-	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-	dialog_fonts=font_owner if is_instance_valid(font_owner) else frame.fonts
-	dialog_fonts.loaded.connect(font_loaded)
+	if panel.alloy_party:
+		set_process(false)
+	else:
+		assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
+		dialog_fonts=font_owner if is_instance_valid(font_owner) else frame.fonts
+		dialog_fonts.loaded.connect(font_loaded)
 	dialog_options=font_options
 	if is_instance_valid(dialog_options):
 		dialog_options.settings_changed.connect(apply_dialog_preferences)
 		apply_dialog_preferences(dialog_options.values)
-	request_models()
+	if not panel.alloy_party: request_models()
 func apply_dialog_preferences(values: Dictionary) -> void:
 	var requested_font := DialogFont.font_name(bool(values.get(DialogFont.KEY,DialogFont.DEFAULT)))
 	if requested_font == pending_dialog_font: return
 	pending_dialog_font=requested_font
+	if panel.alloy_party:
+		dialog_font=requested_font
+		return
 	dialog_fonts.request(pending_dialog_font)
 	if dialog_fonts.fonts.has(pending_dialog_font): font_loaded(pending_dialog_font)
 func request_models() -> void:
-	if requested or closed:return
+	if requested or closed or panel.alloy_party:return
 	requested=true
 	layout_models=Plan.resources(panel.alloy_party)
 	for name in layout_models:
@@ -56,9 +69,7 @@ func request_models() -> void:
 		if id<0:failure=str(assets.failure);return
 		jobs[id]=name
 	for name in ["pnl_party_bar","pb_pnl_member","pb_nametag","ctl_party_leader"]:
-		if panel.alloy_party and name=="pnl_party_bar": continue
 		static_art_keys.append(frame.art.request_model(name,""))
-	if panel.alloy_party: return
 	for name in ["ctl_btn_pb_lvlup"]+Plan.ACTIONS.values().map(func(row):return str(row[0])):
 		for clip in ["up","hilite","down"]:static_art_keys.append(frame.art.request_model(str(name),clip))
 func _process(_delta: float) -> void:
@@ -71,21 +82,26 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty(): failure=name+": "+str(result.error); return
 	models[name]=result.value
 	if not jobs.is_empty() or not failure.is_empty(): return
-	if not panel.alloy_party: finish_layout({})
+	finish_layout({})
 
 func finish_layout(anchors: Dictionary) -> void:
+	if closed or layout_ready: return
 	definition=Plan.parse(models,panel.alloy_party,anchors)
 	if not str(definition.error).is_empty(): failure=str(definition.error); return
 	activate()
 func activate() -> void:
 	layout_ready=true; stage=Control.new(); panel.add_child(stage); stage.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	leader=image("ctl_party_leader",Vector2.ZERO,stage); leader.name="NativeLeader"; leader.hide()
+	if not panel.alloy_party:
+		leader=image("ctl_party_leader",Vector2.ZERO,stage); leader.name="NativeLeader"; leader.hide()
 	panel.column.add_theme_constant_override("separation",0)
 	for row in panel.rows:
 		var card: Control=panel.cards[int(row.entryId)]
 		if row.self: card.reparent(stage,false)
 		update_card(row)
 	place()
+	if panel.alloy_party:
+		panel.art_pending=false
+		panel.visible=not panel.rows.is_empty()
 func card_parent(row: Dictionary) -> Node: return stage if row.self else panel.column
 func manual_box(previous: Control) -> Control:
 	var parent: Node=previous.get_parent(); var name: String=previous.name; parent.remove_child(previous)
@@ -106,22 +122,21 @@ func action_button(button: Button,entry: Dictionary,parent: Control) -> void:
 	else: frame.button(button,entry,parent,models,false)
 func update_card(row: Dictionary) -> void:
 	if not layout_ready or closed or not panel.cards.has(int(row.entryId)): return
-	var native_player: bool=panel.alloy_player(row)
 	var card: PanelContainer=panel.cards[int(row.entryId)]; var box: Control=card.get_node("Box")
 	if not card.has_meta("native_party_frame"):
 		card.set_meta("native_party_frame",true); card.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); card.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		box=manual_box(box)
+		if not panel.alloy_party: box=manual_box(box)
 		var entry: Dictionary=definition.portrait if row.self else definition.member_portrait; var button: Button=box.get_node("Portrait")
 		card.custom_minimum_size=Vector2(80,definition.members.y) if row.self else Vector2(63,definition.row_height)
 		card.size=card.custom_minimum_size
-		if native_player:
+		if panel.alloy_party:
 			panel.prepare_alloy_button(button,entry)
 		else:
 			frame.relocate(button,box,entry.rect); button.add_theme_stylebox_override("normal",StyleBoxEmpty.new()); button.add_theme_stylebox_override("hover",StyleBoxEmpty.new()); button.add_theme_stylebox_override("pressed",StyleBoxEmpty.new()); button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new()); button.add_theme_font_size_override("font_size",1)
 			image("pnl_party_bar" if row.self else "pb_pnl_member",Vector2.ZERO,box)
 			var status:=Status.new(); status.name="NativeHealth"; box.add_child(status); status.configure(frame.art,"ctl_playr_health" if row.self else "ctl_party_health",definition.models.pnl_party_bar.hooks.health if row.self else definition.models.pb_pnl_member.hooks.health)
-		var name: Label=box.get_node("Name"); name.visible=not row.self
-		if not row.self:
+		if not panel.alloy_party and not row.self:
+			var name: Label=box.get_node("Name")
 			image("pb_nametag",definition.models.pb_pnl_member.hooks.text,box)
 			frame.label(name,{"rect":Rect2(Vector2.ZERO,Vector2(62,14)),"caption":{"AurString_AlignV":1.0}},box)
 			name.add_theme_color_override("font_color",Color(0.8,0.8,0.8))
@@ -129,16 +144,19 @@ func update_card(row: Dictionary) -> void:
 			var indicator:=image("pb_mbr_state",definition.models.pb_pnl_member.hooks.properties,box,false); indicator.name="NativeState"; box.move_child(indicator,box.get_child_count()-1); indicator.hide()
 			var locator:=Locator.new(); locator.name="NativeLocator"; box.add_child(locator); locator.configure(models.pb_mbr_pos,frame.art,definition.models.pb_pnl_member.hooks.pos)
 		if row.self:
-			var actions:=manual_box(box.get_node("Actions")); actions.size=Vector2(80,definition.members.y)
+			var actions: Control=box.get_node("Actions")
+			if not panel.alloy_party: actions=manual_box(actions)
+			actions.size=Vector2(80,definition.members.y)
 			for action in panel.actions:
 				if not definition.actions.has(str(action.id)): continue
 				var control: Button=actions.get_node("Action%s"%int(action.index)); var data: Dictionary=definition.actions[str(action.id)]; action_button(control,data,actions); control.tooltip_text=text_owner.raw({"strRef":int(data.tooltip)})
 			var level: Button=box.get_node("Level"); action_button(level,definition.level,box); level.tooltip_text=text_owner.raw({"strRef":0x209a})
-	if not native_player:
+	if not panel.alloy_party:
 		box.get_node("Health").hide()
 		box.get_node("NativeHealth").set_health(row.health)
 	var portrait: Button=box.get_node("Portrait"); portrait.tooltip_text=str(row.label)+( " %d/%d"%[row.health.current,row.health.maximum] if row.health is Dictionary else "")
 	if is_instance_valid(frame.tooltips): frame.tooltips.register_control(portrait)
+	if panel.alloy_party: return
 	if row.self: box.get_node("Name").hide()
 	else:
 		set_process(true)
@@ -176,6 +194,11 @@ func update_leader() -> void:
 func retire_card(card: Control) -> void:
 	if not is_instance_valid(card) or not card.has_node("Box"): return
 	var box: Control=card.get_node("Box")
+	if panel.alloy_party:
+		if is_instance_valid(frame) and is_instance_valid(frame.tooltips):
+			for control in box.find_children("*","Button",true,false):
+				frame.tooltips.unregister_control(control)
+		return
 	if is_instance_valid(leader) and leader.get_parent()==box:
 		leader.reparent(stage,false); leader.hide()
 	if box.has_node("NativeState"): frame.art.unbind(box.get_node("NativeState"))
@@ -201,6 +224,9 @@ func cohort_snapshot() -> Dictionary:
 	if not failure.is_empty():result.failures.append(failure)
 	if not layout_ready:
 		if result.failures.is_empty():result.pending.append("Original party HUD layout")
+		return result
+	if panel.alloy_party:
+		result.ready=result.failures.is_empty()
 		return result
 	if not is_instance_valid(frame) or not is_instance_valid(frame.art):result.failures.append("Party HUD artwork owner is unavailable");return result
 	if models.size()!=layout_models.size():result.failures.append("Original party HUD model cohort is incomplete")
@@ -244,7 +270,6 @@ func cohort_snapshot() -> Dictionary:
 				if status.picture.texture!=null and is_equal_approx(float(status.desired),float(status.published)) and str(status.desired_clip)==str(status.published_clip):result.images_ready+=1
 				else:result.pending.append("party-health:"+str(id))
 		if bool(row.self):
-			if panel.alloy_party: continue
 			for button in box.get_node("Actions").get_children()+[box.get_node("Level")]:
 				var data: Dictionary=frame.button_geometry.get(button.get_instance_id(),{})
 				if data.is_empty():continue
@@ -288,8 +313,15 @@ func place() -> void:
 	if count==0:
 		reset_view()
 		return
+	rail_length=maxf(3.01,height-26)
+	if panel.alloy_party:
+		if not is_instance_valid(member_bar):
+			member_bar=AlloyRail.new(); stage.add_child(member_bar)
+			member_bar.configure_alloy(panel,definition.row_height)
+		last_bar_height=height
+		return
 	var start: Vector2=definition.scrollmin
-	var hooks:={"scrollmin":start,"scrollmax":start+Vector2(0,maxf(3.01,height-26))}
+	var hooks:={"scrollmin":start,"scrollmax":start+Vector2(0,rail_length)}
 	var entry:={"offset":Vector2.ZERO,"hooks":hooks,"caption":{}}
 	if not is_instance_valid(member_bar):
 		member_bar=Bar.new(); stage.add_child(member_bar); member_bar.configure(frame,models,entry,panel.scroll,definition.row_height)
@@ -300,17 +332,17 @@ func reset_view() -> void:
 	if is_instance_valid(leader):
 		if leader.get_parent()!=stage: leader.reparent(stage,false)
 		leader.hide()
-	if is_instance_valid(member_bar): member_bar.close(); member_bar.queue_free(); member_bar=null
+	if is_instance_valid(member_bar):
+		member_bar.close(); member_bar.hide(); member_bar.queue_free(); member_bar=null
 	last_bar_height=-1
+	rail_length=0.0
 func blocks_pointer(point: Vector2) -> bool:
 	if not panel.visible: return false
+	if panel.alloy_party: return panel.alloy_party_pick.is_valid() and panel.alloy_party_pick.call(panel.actor_id,point)!=""
 	if is_instance_valid(member_bar) and member_bar.visible and member_bar.get_global_rect().has_point(point): return true
 	for row in panel.rows:
 		var card: Control=panel.cards.get(int(row.entryId))
 		if not is_instance_valid(card): continue
-		if panel.alloy_player(row):
-			if panel.alloy_party_pick.is_valid() and panel.alloy_party_pick.call(int(row.id),point)!="": return true
-			continue
 		if row.self and card.get_global_rect().has_point(point): return true
 		if not row.self and panel.scroll.get_global_rect().has_point(point) and card.get_global_rect().has_point(point): return true
 	return false

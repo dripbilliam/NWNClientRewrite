@@ -228,6 +228,11 @@ The user separately approved nine additional standalone changes after the direct
 
 The user separately approved standalone GuiPass startup and teardown on the separate CX branch for entry 39. Use the existing pinned window dimensions, stock registration and flush. Preserve the original startup, drawing logic, shaders, fonts and input.
 
+The user approved two further standalone inputs for entry 39 on the separate CX branch.
+
+- Feed the actual panel viewport and window scale to GuiUpscale, font baking and GUI animation. Preserve CX projection, picking, drawing, shaders and original-game startup.
+- Let Native.Codepoint use the standalone session's active 256-entry code page. Preserve the original font baker, supported character set and text implementation.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
