@@ -177,6 +177,10 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 				var info_error: String = await preload("res://tools/alloy/shortcut_info_check.gd").run(
 						check, world, visit, _button, _menu_click)
 				if not info_error.is_empty(): return info_error
+				if trial:
+					var macro_error: String = await preload("res://tools/alloy/macro_check.gd").run(
+							check, world, visit, _button, _menu_click)
+					if not macro_error.is_empty(): return macro_error
 			break
 	return "No action menu selection"
 

@@ -1324,7 +1324,7 @@ func _process(_delta: float) -> void:
 				_examines = int(ui.stats.examines)
 				if result.functional_only and result.endpoint == "127.0.0.1:5135" \
 						and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
-					_advance("action menus", 25)
+					_advance("action menus", 55)
 					var issue: String = await preload("res://tools/alloy/hud_tooltip_check.gd").action_menus(self, world, result.visits[0], _target)
 					if session.closing or not is_processing(): return
 					if not issue.is_empty():

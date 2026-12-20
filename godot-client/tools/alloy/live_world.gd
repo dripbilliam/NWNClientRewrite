@@ -596,8 +596,12 @@ func _sync_blind_lights(world) -> bool:
 	_view_lights = live
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
-func _release_hud_strips(ui) -> String:
+func _release_hud_strips(ui, suspend := false) -> String:
 	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
+	var dialogs = ui.desktop.shortcut_dialogs
+	if is_instance_valid(dialogs) and is_instance_valid(dialogs.edit):
+		var issue: String = dialogs.edit.suspend(_generation) if suspend else dialogs.edit.release(_generation)
+		if not issue.is_empty(): return issue
 	if is_instance_valid(ui.examine_skin):
 		var examine_error: String = ui.examine_skin.release(_generation)
 		if not examine_error.is_empty(): return examine_error
@@ -622,11 +626,13 @@ func _release_hud_strips(ui) -> String:
 	return ""
 
 func _clear_party_panel(ui, world) -> bool:
-	if not _accept(_release_hud_strips(ui)): return false
+	var suspended: bool = is_instance_valid(ui) and ui.gui_suspended and not ui.closed \
+			and ui.generation == _generation and ui.presentation_admitted
+	if not _accept(_release_hud_strips(ui, suspended)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
 		if not _accept(ui.desktop.alloy_spells.suspend(_generation, world)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
-		if ui.gui_suspended and not ui.closed and ui.generation == _generation and ui.presentation_admitted:
+		if suspended:
 			if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
 		elif not _accept(ui.inventory.alloy_inventory.retire()): return false
 	if not _accept(QuickbarPanel.release(ui, _generation)): return false
@@ -749,6 +755,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ui.desktop.players_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.popup.alloy.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.examine_skin.sync_frame(_generation, _hud_pixel)): return false
+	if not _accept(ui.desktop.shortcut_dialogs.edit.sync_frame(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
 func _sync_members(party, art) -> bool:

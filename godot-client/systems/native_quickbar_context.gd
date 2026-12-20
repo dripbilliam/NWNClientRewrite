@@ -12,10 +12,15 @@ var text_revision:=-1
 var closed:=false
 func configure(owner,catalog,cache_path: String) -> void:
 	desktop=owner;layer=101;surface=Control.new();add_child(surface);surface.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	if owner.owner_ui.alloy_party:
+		edit=preload("res://tools/alloy/cx_edit_popup.gd").new()
+		surface.add_child(edit)
+		edit.configure(self)
+		edit.finished.connect(edited)
+		return
 	var painter=owner.owner_ui.inventory.frame_skin
 	edit=preload("res://systems/native_generic_edit.gd").new();surface.add_child(edit);edit.configure(painter,owner.owner_ui.text,catalog,cache_path);edit.prepared.connect(dialog_prepared.bind(edit));edit.finished.connect(edited)
-	if not owner.owner_ui.alloy_party:
-		information=preload("res://systems/native_feat_popup.gd").new();information.configure_mode(true);surface.add_child(information);information.configure(painter,owner.owner_ui.text,catalog,cache_path);information.prepared.connect(dialog_prepared.bind(information));information.finished.connect(func(_accepted,_id,_ticket):clear())
+	information=preload("res://systems/native_feat_popup.gd").new();information.configure_mode(true);surface.add_child(information);information.configure(painter,owner.owner_ui.text,catalog,cache_path);information.prepared.connect(dialog_prepared.bind(information));information.finished.connect(func(_accepted,_id,_ticket):clear())
 	get_viewport().size_changed.connect(place)
 func dialog_prepared(panel) -> void:
 	place()
@@ -52,7 +57,12 @@ func edit_macro(value: Dictionary,part: String="new") -> void:
 func identity() -> Array:return [scope.get("generation"),scope.get("area"),scope.get("actor"),scope.get("index"),stage]
 func show_edit() -> void:
 	var line:=stage=="line"
-	edit.set_context(str(macro.get("commandLine" if line else "commandLabel","")),6628 if line else 6679,-1,identity());edit.start();edit.open();place()
+	var value:=str(macro.get("commandLine" if line else "commandLabel",""))
+	var prompt:=6628 if line else 6679
+	if desktop.owner_ui.alloy_party:
+		edit.open_stage(value,prompt,identity())
+		return
+	edit.set_context(value,prompt,-1,identity());edit.start();edit.open();place()
 func edited(accepted: bool,value: String,ticket: Array) -> void:
 	if closed or scope.is_empty() or ticket!=identity() or not desktop.shortcut_scope_valid(scope):clear();return
 	if not accepted:clear();return
@@ -64,6 +74,8 @@ func _process(_delta: float) -> void:
 	if stage=="information" and not scope.is_empty() and text_revision!=int(desktop.owner_ui.text.revision):
 		var value:=scope.duplicate(true);examine(value,desktop.shortcut_rules.information(value.binding))
 func blocks_pointer(point: Vector2) -> bool:
+	if closed:return false
+	if desktop.owner_ui.alloy_party:return edit.pick(point)>=0
 	for panel in [edit,information]:
 		if is_instance_valid(panel) and panel.wanted and panel.is_visible_in_tree() and panel.get_global_rect().has_point(point):return true
 	return false

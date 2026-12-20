@@ -251,6 +251,16 @@ struct Client {
  int (*invite_window)(int, int, int, int, int, int, int, int);
  int (*invite_pick)(int, int, int, int, int*);
  int (*invite_close)(int, int);
+ int (*edit_popup_open)(int, int, int64_t, int, int);
+ decltype(invite_bounds) edit_popup_bounds;
+ decltype(invite_ref) edit_popup_ref;
+ decltype(invite_label) edit_popup_label;
+ int (*edit_popup_window)(int, int, int, int, int, int, int);
+ decltype(invite_pick) edit_popup_pick;
+ decltype(invite_close) edit_popup_close;
+ decltype(note_input) edit_popup_input;
+ decltype(note_pointer) edit_popup_pointer;
+ decltype(note_text) edit_popup_text;
  int (*examine_open)(int, int, int64_t, int64_t, int, int);
  int (*examine_bounds)(int, int, int, float*);
  int (*examine_ref)(int, int, int, int*);
@@ -585,6 +595,16 @@ void bind_client() {
  bind("InviteWindow", api.invite_window);
  bind("InvitePick", api.invite_pick);
  bind("InviteClose", api.invite_close);
+ bind("EditPopupOpen", api.edit_popup_open);
+ bind("EditPopupBounds", api.edit_popup_bounds);
+ bind("EditPopupRef", api.edit_popup_ref);
+ bind("EditPopupLabel", api.edit_popup_label);
+ bind("EditPopupWindow", api.edit_popup_window);
+ bind("EditPopupPick", api.edit_popup_pick);
+ bind("EditPopupClose", api.edit_popup_close);
+ bind("EditPopupInput", api.edit_popup_input);
+ bind("EditPopupPointer", api.edit_popup_pointer);
+ bind("EditPopupText", api.edit_popup_text);
  bind("ExamineOpen", api.examine_open);
  bind("ExamineBounds", api.examine_bounds);
  bind("ExamineRef", api.examine_ref);
@@ -1207,6 +1227,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
+                EditPopupOpen, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
                 ExamineOpen, ExamineBounds, ExamineRef, ExamineLabel, ExamineImage, ExamineWindow,
                 ExaminePick, ExamineClose, ExamineMetrics, ExamineSpan, ExamineScroll,
                 JournalOpen, JournalBounds, JournalWindow, JournalPick, JournalClose,
@@ -1441,6 +1462,16 @@ Method methods[] = {
  {Op::InviteWindow, "invite_window", "iiiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "checked_state", "pending"}},
  {Op::InvitePick, "invite_pick", "iiii", {"generation", "view", "x", "y"}},
  {Op::InviteClose, "invite_close", "ii", {"generation", "view"}},
+ {Op::EditPopupOpen, "edit_popup_open", "iiuii", {"generation", "view", "owner", "slot", "serial"}},
+ {Op::EditPopupBounds, "edit_popup_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::EditPopupRef, "edit_popup_ref", "iii", {"generation", "view", "slot"}},
+ {Op::EditPopupLabel, "edit_popup_label", "iiis", {"generation", "view", "slot", "caption"}},
+ {Op::EditPopupWindow, "edit_popup_window", "iiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "focus"}},
+ {Op::EditPopupPick, "edit_popup_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::EditPopupClose, "edit_popup_close", "ii", {"generation", "view"}},
+ {Op::EditPopupInput, "edit_popup_input", "iiissii", {"generation", "view", "serial", "action", "text", "value", "mods"}},
+ {Op::EditPopupPointer, "edit_popup_pointer", "iiiiis", {"generation", "view", "serial", "x", "y", "mode"}},
+ {Op::EditPopupText, "edit_popup_text", "iiii", {"generation", "view", "serial", "selected"}},
  {Op::ExamineOpen, "examine_open", "iiuuii", {"generation", "view", "owner", "target", "revision", "form"}},
  {Op::ExamineBounds, "examine_bounds", "iii", {"generation", "view", "slot"}},
  {Op::ExamineRef, "examine_ref", "iii", {"generation", "view", "slot"}},
@@ -2002,10 +2033,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::JournalNoteFocus:
    rc = client.journal_note_focus(integers[0], integers[1], integers[2], text[0].c_str());
    break;
+  case Op::EditPopupInput:
   case Op::JournalNoteInput:
   case Op::NoteInput: {
    std::optional<Variant> copied;
-   auto input = method.op == Op::JournalNoteInput ? client.journal_note_input : client.note_input;
+   auto input = method.op == Op::EditPopupInput ? client.edit_popup_input :
+                 method.op == Op::JournalNoteInput ? client.journal_note_input : client.note_input;
    rc = input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(),
                           integers[5], integers[6], &copied, [](void* out, const char* copied_text) noexcept {
                             static_cast<std::optional<Variant>*>(out)->emplace(copied_text);
@@ -2016,15 +2049,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
+  case Op::EditPopupPointer:
   case Op::JournalNotePointer:
   case Op::NotePointer: {
-   auto pointer = method.op == Op::JournalNotePointer ? client.journal_note_pointer : client.note_pointer;
+   auto pointer = method.op == Op::EditPopupPointer ? client.edit_popup_pointer :
+                 method.op == Op::JournalNotePointer ? client.journal_note_pointer : client.note_pointer;
    rc = pointer(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
    break;
   }
+  case Op::EditPopupText:
   case Op::JournalNoteText:
   case Op::NoteText: {
-   auto read_text = method.op == Op::JournalNoteText ? client.journal_note_text : client.note_text;
+   auto read_text = method.op == Op::EditPopupText ? client.edit_popup_text :
+                 method.op == Op::JournalNoteText ? client.journal_note_text : client.note_text;
    int length{};
    rc = read_text(integers[0], integers[1], integers[2], integers[3], nullptr, 0, &length);
    if (rc) break;
@@ -2533,6 +2570,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::InviteClose:
    rc = client.invite_close(integers[0], integers[1]);
    break;
+  case Op::EditPopupOpen:
+   rc = client.edit_popup_open(integers[0], integers[1], object_ids[2], integers[3], integers[4]);
+   break;
+  case Op::EditPopupWindow:
+   rc = client.edit_popup_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::EditPopupClose:
+   rc = client.edit_popup_close(integers[0], integers[1]);
+   break;
   case Op::ExamineOpen:
    rc = client.examine_open(integers[0], integers[1], object_ids[2], object_ids[3], integers[4], integers[5]);
    break;
@@ -2598,11 +2644,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.journal_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], text[0].c_str());
    break;
   case Op::ExamineRef:
+  case Op::EditPopupRef:
   case Op::InviteRef:
   case Op::PvpRef:
   case Op::JournalLabelRef: {
    int ref{};
-   rc = (method.op == Op::ExamineRef ? client.examine_ref : method.op == Op::InviteRef ? client.invite_ref :
+   rc = (method.op == Op::ExamineRef ? client.examine_ref : method.op == Op::EditPopupRef ? client.edit_popup_ref :
+                 method.op == Op::InviteRef ? client.invite_ref :
                  method.op == Op::PvpRef ? client.pvp_ref : client.journal_label_ref)(integers[0], integers[1], integers[2], &ref);
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
@@ -2618,10 +2666,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                            m ? byte_at(b.data, 0) : nullptr, static_cast<int>(m));
    break;
   }
+  case Op::EditPopupLabel:
   case Op::InviteLabel:
   case Op::PvpLabel:
   case Op::JournalLabel:
-   rc = (method.op == Op::InviteLabel ? client.invite_label :
+   rc = (method.op == Op::EditPopupLabel ? client.edit_popup_label :
+                 method.op == Op::InviteLabel ? client.invite_label :
                  method.op == Op::PvpLabel ? client.pvp_label : client.journal_label)(integers[0], integers[1], integers[2], text[0].c_str());
    break;
   case Op::SheetOpen:
@@ -2695,12 +2745,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::ExamineBounds:
+  case Op::EditPopupBounds:
   case Op::InviteBounds:
   case Op::PvpBounds:
   case Op::JournalBounds:
   case Op::SheetBounds: {
    std::array<float, 4> rect{};
-   auto bounds = method.op == Op::ExamineBounds ? client.examine_bounds : method.op == Op::InviteBounds ? client.invite_bounds :
+   auto bounds = method.op == Op::ExamineBounds ? client.examine_bounds : method.op == Op::EditPopupBounds ? client.edit_popup_bounds :
+                 method.op == Op::InviteBounds ? client.invite_bounds :
                  method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
    rc = bounds(integers[0], integers[1], integers[2], rect.data());
    if (!rc) result.emplace(rect);
@@ -2710,12 +2762,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.sheet_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
   case Op::ExaminePick:
+  case Op::EditPopupPick:
   case Op::InvitePick:
   case Op::PvpPick:
   case Op::JournalPick:
   case Op::SheetPick: {
    int slot{};
-   auto pick = method.op == Op::ExaminePick ? client.examine_pick : method.op == Op::InvitePick ? client.invite_pick :
+   auto pick = method.op == Op::ExaminePick ? client.examine_pick : method.op == Op::EditPopupPick ? client.edit_popup_pick :
+                 method.op == Op::InvitePick ? client.invite_pick :
                  method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
    rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
@@ -2993,6 +3047,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
        method.op == Op::NoteBounds ||
        method.op == Op::NoteInput || method.op == Op::NoteText ||
+       method.op == Op::EditPopupInput || method.op == Op::EditPopupText ||
        method.op == Op::NoteMetrics ||
        method.op == Op::JournalNoteInput || method.op == Op::JournalNoteText || method.op == Op::JournalNoteMetrics ||
        method.op == Op::NoteScrollSpan ||
@@ -3016,6 +3071,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::ExamineRef || method.op == Op::ExamineBounds || method.op == Op::ExaminePick ||
        method.op == Op::ExamineMetrics || method.op == Op::ExamineSpan ||
        method.op == Op::InviteRef || method.op == Op::InviteBounds || method.op == Op::InvitePick ||
+       method.op == Op::EditPopupRef || method.op == Op::EditPopupBounds || method.op == Op::EditPopupPick ||
        method.op == Op::PvpRef || method.op == Op::PvpBounds || method.op == Op::PvpPick ||
        method.op == Op::PvpRows || method.op == Op::PvpSpan ||
        method.op == Op::JournalLabelRef || method.op == Op::JournalRows || method.op == Op::JournalSpan ||

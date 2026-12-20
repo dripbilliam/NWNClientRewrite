@@ -198,26 +198,33 @@ internal sealed partial class LiveArea
         // The game supplies invitation-specific strings for generic OK, Cancel and the tokenized message.
         _inviteRefs[slot] = slot switch { 0 => 0x104d6, 1 => 0x1051a, 4 => 0x104d8, _ => (int)reference };
         DbId text = _inviteLabels[slot] = TextObjects.Create(_inviteScene, 1);
+        ConfigureDialogText(text, source, caption, parent, slot >= 3, slot == 4);
+    }
+
+    // Captions on the installed utility dialogs are either freestanding
+    // label rectangles or the control model's own text0 / text1 hooks.
+    private static void ConfigureDialogText(DbId text, GffStruct source, GffStruct caption, DbId parent, bool label, bool wrap)
+    {
         if (text.IsNull || TextSlots.SetFont(text, JournalName(caption, "AurString_Font")) < 0)
-            throw new InvalidDataException($"Missing party invitation label or font {slot}.");
-        if (slot < 3)
+            throw new InvalidDataException($"Missing utility dialog label or font {JournalName(source, "Obj_Tag")}.");
+        if (!label)
         {
             if (DbAnim.PartByName(parent, "text0") < 0 || DbAnim.PartByName(parent, "text1") < 0 ||
                 TextSlots.AttachCornersToObjects(text, parent, "text0", "text1") == 0 ||
                 TextObjects.Of(text) is not { MaxWidth: > 0, MaxHeight: > 0 })
-                throw new InvalidDataException($"Missing party invitation button caption hooks {slot}.");
+                throw new InvalidDataException($"Missing utility dialog button caption hooks {JournalName(source, "Obj_Tag")}.");
         }
         else
         {
             float width = JournalNumber(source, "Obj_Label_Width"), height = JournalNumber(source, "Obj_Label_Height");
             if (source.Get("Obj_Type")?.Integer != 5 || width <= 0 || height <= 0)
-                throw new InvalidDataException($"Invalid party invitation text box {slot}.");
+                throw new InvalidDataException($"Invalid utility dialog text box {JournalName(source, "Obj_Tag")}.");
             TextSlots.AttachToPart(text, parent, JournalAnchor(parent, JournalName(source, "Obj_Parent_Hook")), 1);
             PvpOffset(text, source, "Obj_Label_");
             TextSlots.SetMaxWidth(text, width);
             TextSlots.SetMaxHeight(text, height);
         }
-        TextSlots.SetTextWrapping(text, slot == 4);
+        TextSlots.SetTextWrapping(text, wrap);
         TextSlots.SetAlignment(text, JournalNumber(caption, "AurString_AlignH"));
         TextSlots.SetAlignmentVertical(text, JournalNumber(caption, "AurString_AlignV"));
         TextSlots.SetColorDefault(text, JournalNumber(caption, "AurString_ColorR"), JournalNumber(caption, "AurString_ColorG"),
