@@ -78,6 +78,11 @@ func _ready() -> void:
 			or OS.get_environment("NWNANALOG_ALLOY_SPELLBOOK_CHECK") != "1"):
 		_fail("Spell actions require the isolated untimed spellbook check")
 		return
+	if OS.get_environment("NWNANALOG_ALLOY_QUEUED_LIGHT_CHECK") == "1" and (not result.functional_only \
+			or OS.get_environment("NWNANALOG_ALLOY_ACTION_QUEUE_CHECK") != "1" \
+			or OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1"):
+		_fail("Queued Lights need an isolated action queue run with both Wizard slots unspent")
+		return
 	_check_item_spells = OS.get_environment("NWNANALOG_ALLOY_ITEM_CHECK") == "1"
 	if _check_item_spells and not result.functional_only:
 		_fail("Item shortcuts require an untimed functional check")

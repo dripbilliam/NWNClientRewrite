@@ -637,7 +637,15 @@ async function finish(reason){
     sends[0].connection===rejoined.connection&&sends[0].generation===rejoined.generation&&sends[0].areaId===rejoined.area_id&&
     sends[0].actorId===queue.owner&&sends[0].clientKnownLifetime===queue.lifetime&&sends[0].widgetSerial===queue.serial&&
     sends[0].actionId===queue.type&&sends[0].groupId===queue.group&&sends[0].requestId===queue.request);
-   const complete=queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const lights=queue?.lights;
+   const lightsComplete=process.env.NWNANALOG_ALLOY_QUEUED_LIGHT_CHECK!=='1'||(
+    process.env.NWNANALOG_ALLOY_ACTION_QUEUE_CHECK==='1'&&lights?.success===true&&lights.before-lights.after===2&&
+    lights.first<lights.both&&lights.both<lights.promoted&&lights.icons?.length===2&&
+    lights.icons.every(icon=>icon.toLowerCase()==='is_light')&&lights.states?.length===4&&
+    lights.states.every((rows,i)=>rows.length===[1,2,1,0][i]&&rows.every(row=>row.type===4&&row.spell===100&&
+     !row.special&&row.target===queue.owner))&&lights.states[1][0].group!==lights.states[1][1].group&&
+    lights.states[1][0].widgetSerial===lights.states[0][0].widgetSerial&&lights.states[1][1].widgetSerial===lights.states[2][0].widgetSerial);
+   const complete=lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&

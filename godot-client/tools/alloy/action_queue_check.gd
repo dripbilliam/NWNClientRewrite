@@ -1,6 +1,7 @@
 extends RefCounted
-# Isolated second Wizard visit. Only send one ordinary ground waypoint, then
-# cancel that exact received action through the viewport, never via a signal.
+# Isolated second Wizard visit. Cancel the server's movement action through
+# its native viewport control. Optionally queue two prepared Lights on self.
+const LIGHT := 100
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Presenter = preload("res://tools/alloy/live_world.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
@@ -16,6 +17,113 @@ static func _ground(session, origin: Vector3) -> Dictionary:
 		if session.registry.alloy_ground_pending: return {}
 		if hit.get("id") == -1 and hit.get("position") is Vector3 and hit.position.is_finite(): return hit
 	return {}
+
+static func _spell_hit(session, queue, spell: Dictionary, panel: Dictionary, index: int) -> String:
+	if panel.owner != queue.native_owner or panel.scene == 0 or panel.view != queue.native_view \
+			or queue.rows.size() != panel.buttons.size() or queue.rows[index].widgetSerial != spell.widgetSerial:
+		return "Light was not submitted by the current CX queue"
+	var serial := int(spell.widgetSerial)
+	var slot: Dictionary = panel.buttons[index]
+	var button: Button = queue.buttons.get(serial)
+	if not is_instance_valid(button) or button.slot != index or slot.serial != serial or slot.button == 0 \
+			or str(slot.icon).to_lower() != "is_light" or slot.pending or slot.alpha != 1.0 or slot.iconAlpha != 1.0:
+		return "Wrong native slot or image for Light " + str(slot)
+	var root: Window = session.root
+	var point := (button.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, button.size)).get_center()
+	var pixel := Presenter._pointer_pixel(point, root.get_final_transform(), root.size)
+	var picked: Variant = ClassDB.class_call_static(&"NwnAlloy", &"action_queue_pick",
+		queue.native_generation, queue.native_owner, queue.native_view, pixel.x, pixel.y)
+	if picked != index or not queue.blocks_pointer(point):
+		return "CX missed the Light control at slot %d, got %s" % [index, str(picked)]
+	Pointer._move(root, point)
+	if root.gui_get_hovered_control() != button: return "Light did not own its native viewport hit"
+	return ""
+
+static func _cast_self(desktop, world, actor: int, light: Dictionary) -> String:
+	if not desktop.target.is_empty() or not world.instances.has(actor): return "Missing current self target"
+	desktop.begin_target(light.binding)
+	if not desktop.target.is_empty():
+		if not desktop.target_cursor(actor, false).get("valid", false) or not desktop.world_click({"id":actor,
+				"position":world.instances[actor].global_position}) or not desktop.target.is_empty():
+			return "Cannot queue the Wizard's prepared Light on self"
+	return ""
+
+static func _pair(check, world, visit: Dictionary, lifetime: Array) -> String:
+	var session = check.session
+	var desktop = session.gameplay_ui.desktop
+	var queue = desktop.action_queue
+	var actor: int = world.controlled_id
+	var light: Dictionary = desktop.rules.spell_row(desktop.actor(), LIGHT, 0, 0, 0)
+	if light.uses < 2 or light.family or light.icon.to_lower() != "is_light":
+		return "Need two prepared Light slots on the isolated Wizard"
+	var proof := {"waiting":"first Light", "before":light.uses, "states":[]}
+	visit.actionQueueCheck.lights = proof
+	var issue := _cast_self(desktop, world, actor, light)
+	if not issue.is_empty(): return issue
+	var prior: Array = []
+	var first: Dictionary = {}
+	var second: Dictionary = {}
+	var surviving: WeakRef
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or session.gameplay_ui.desktop != desktop or desktop.action_queue != queue \
+				or actor != desktop.actor_id or not Lifetime.matches(desktop.actor(), lifetime):
+			return "Lost controlled player during the queued spells"
+		var actions: Array = desktop.actor().get("playerState", {}).get("actionQueue", [])
+		var state: Dictionary = session._alloy_renderer.stats()
+		var panel: Variant = state.actionQueue
+		if state.generation != visit.epoch or state.faults or not queue.pending.is_empty(): return "Queued spell ownership changed"
+		if prior != actions:
+			if proof.states.size() >= 4: return "Unexpected extra server action during the Light trial"
+			prior = actions.duplicate(true)
+			proof.states.append(prior)
+			check._record()
+		if actions.is_empty():
+			if first.is_empty(): continue
+			if not proof.has("promoted"): return "Both Lights ended without a promotion"
+			var uses: int = desktop.rules.spell_uses(desktop.actor(), LIGHT, 0)
+			if uses != int(light.uses) - 2 or panel != null or surviving.get_ref() != null or not queue.buttons.is_empty(): continue
+			proof.after = uses
+			proof.success = true
+			proof.erase("waiting")
+			print("ALLOY live • two queued Lights, spell icon picks and promotion verified")
+			return ""
+		for action: Dictionary in actions:
+			if action.type != 4 or action.get("spell") != LIGHT or action.special or action.target != actor:
+				return "Unexpected action in Wizard's self casts " + str(action)
+		if not panel is Dictionary or panel.presents < 1 or panel.buttons.size() != actions.size() or panel.view != queue.native_view: continue
+		if first.is_empty():
+			if actions.size() != 1: return "Unexpected first Light count"
+			first = actions[0].duplicate(true)
+			issue = _spell_hit(session, queue, first, panel, 0)
+			if not issue.is_empty(): return issue
+			proof.first = panel.view
+			proof.waiting = "two concurrent Light slots"
+			issue = _cast_self(desktop, world, actor, light)
+			if not issue.is_empty(): return issue
+		elif second.is_empty():
+			if actions == [first]: continue
+			if actions.size() != 2 or actions[0] != first or actions[1].group == first.group \
+					or actions[1].widgetSerial <= first.widgetSerial or panel.view <= proof.first \
+					or panel.buttons[0].button == panel.buttons[1].button:
+				return "The two Lights were not independently queued"
+			second = actions[1].duplicate(true)
+			for i in 2:
+				issue = _spell_hit(session, queue, actions[i], panel, i)
+				if not issue.is_empty(): return issue
+			surviving = weakref(queue.buttons[int(second.widgetSerial)])
+			proof.both = panel.view
+			proof.icons = [panel.buttons[0].icon, panel.buttons[1].icon]
+			proof.waiting = "second Light promoted"
+		elif actions == [second] and not proof.has("promoted"):
+			if panel.view <= proof.both or queue.buttons.get(int(second.widgetSerial)) != surviving.get_ref() \
+					or queue.buttons.has(int(first.widgetSerial)): return "Wrong surviving Light identity"
+			issue = _spell_hit(session, queue, second, panel, 0)
+			if not issue.is_empty(): return issue
+			Pointer._move(session.root, session.root.get_visible_rect().get_center())
+			proof.promoted = panel.view
+			proof.waiting = "two server-confirmed spell uses"
+	return "Wizard spell queue interrupted"
 
 static func _click(session, queue, row: Dictionary, proof: Dictionary) -> String:
 	var window: Window = session.root
@@ -127,6 +235,8 @@ static func run(check, world, visit: Dictionary) -> String:
 			proof.success = true
 			proof.erase("waiting")
 			print("ALLOY live • movement queue, native hit, cancellation and withdrawal verified")
+			if OS.get_environment("NWNANALOG_ALLOY_QUEUED_LIGHT_CHECK") == "1":
+				return await _pair(check, world, visit, lifetime)
 			return ""
 		if actions.size() != 1 or actions[0].get("type") != 0 or actions[0].get("special") != false:
 			return "Refusing to cancel any action other than the isolated movement"
