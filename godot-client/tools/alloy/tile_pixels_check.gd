@@ -313,6 +313,18 @@ func _party_inputs(catalog: Catalog) -> bool:
 		if resource not in portraits and not catalog.raster_location(resource).is_empty(): portraits.append(resource)
 		if portraits.size() == 2: break
 	if not _check(portraits.size() == 2, "missing installed player portraits"): return false
+	# Portraits.sized returns the requested name even when no size exists.
+	# A PLT with a matching name must never count as a portrait raster.
+	var missing := Portraits.sized("po_nohud_", 3, catalog.has_resource)
+	if not _check(not Portraits.exists(missing, catalog.has_resource) and not catalog.has_resource(missing, 6),
+			"missing portrait unexpectedly installed"): return false
+	var palette_only := ""
+	for name in catalog.resource_names(6):
+		var key := str(name).to_lower()
+		if not Portraits.exists(key, catalog.has_resource) and not catalog.has_resource(key, 2072):
+			palette_only = key
+			break
+	if not _check(not palette_only.is_empty(), "missing PLT-only resource"): return false
 	var modes := [[{}, {}, {20:true}], [{21:true}, {20:true, 21:true}, {}]]
 	var levels := [[75.0, 25.0, 50.0], [0.0, 40.0, 100.0]]
 	var sizes := [Vector2i(640,360), Vector2i(1280,800), Vector2i(640,360)]
@@ -326,6 +338,11 @@ func _party_inputs(catalog: Catalog) -> bool:
 			var rect := Rect2i(PartyLayout.panel_rect(Rect2(Vector2.ZERO, Vector2(size))))
 			if not _check(rect == Rect2i(size.x - 80, 0, 80, size.y), "incorrect party layout"): return false
 			if index == 0:
+				var invalid_portrait: String = [palette_only, missing][cycle]
+				var rejected: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
+						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, invalid_portrait, pose.clip, pose.time)
+				if not _check(rejected.contains("Missing CX portrait raster " + invalid_portrait + "."),
+						"expected CX to reject portrait " + invalid_portrait + ", got " + rejected): return false
 				# Fail after admission and a real texture binding, then use the same area again.
 				var refused: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
 						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, portrait, "absent_hp", 0.0)
@@ -340,6 +357,7 @@ func _party_inputs(catalog: Catalog) -> bool:
 			var issue: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
 					size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, index, portrait, pose.clip, pose.time)
 			if not _check(issue.is_empty(), "party panel %d/%d " % [cycle,index] + issue): return false
+	print("Alloy party inputs and release verified. Native HUD drawing blocked, GuiPass unarmed.")
 	return true
 
 func _run(folder: String, install: String) -> void:

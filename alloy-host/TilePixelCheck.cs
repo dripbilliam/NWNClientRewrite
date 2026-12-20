@@ -114,11 +114,13 @@ internal static class TilePixelCheck
         return (FrameInputs.AreaAmbient, FrameInputs.AreaDiffuse, FrameInputs.AreaDiffuseDir);
     }
 
-    internal static byte[] ReadFrame(LiveArea area, VkBackend vk, Vector3 eye, Quaternion rotation, float fov, float delta = 0)
+    internal static byte[] ReadFrame(LiveArea area, VkBackend vk, Vector3 eye, Quaternion rotation, float fov,
+                                     float delta = 0, Action? checkTextures = null)
     {
         for (int i = 0; i < 1800; ++i)
         {
             if (!TexRegistry.TexturesReady()) { Thread.Sleep(1); continue; }
+            checkTextures?.Invoke();
             area.SetCamera(eye, rotation, fov);
             area.PresentCamera(0, Vector3.Zero);
             var image = AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, false, delta, false);

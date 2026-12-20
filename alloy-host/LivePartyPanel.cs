@@ -70,7 +70,8 @@ internal sealed partial class LiveArea
 
     private void SetPartyStatus(string portrait, string clip, float sample)
     {
-        if (ObjectTex.Replace(_partyPortrait, "gui_replace01", portrait) <= 0)
+        // The game's portrait selection admits DDS and TGA only. Auto also accepts PLT.
+        if (ObjectTex.Replace(_partyPortrait, "gui_replace01", portrait, kind: TexKind.Plain) <= 0)
             throw new InvalidDataException($"CX refused the party portrait {portrait}.");
         // A status change can sample a different point on the same frozen clip.
         if (DbAnim.PlayAnimation(_partyHealth, clip, 0, RunFlags.NoFadeIn | RunFlags.NoReuse, sample) == 0)
@@ -144,6 +145,32 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX party panel view differs from its camera.");
     }
 
+    // Replace reports a matching slot before CX has resolved its resource. Check
+    // the result after the registry settles and before requesting a frame.
+    private int CheckPartyPortrait(string portrait, bool requireRecipe)
+    {
+        int picture = _partyPortrait.Index;
+        int first = SceneDb.ObjPartFirst[picture], matched = 0;
+        for (int p = first; p < first + SceneDb.ObjPartCount[picture]; ++p)
+        {
+            if (SceneDb.PartTexId[p * 4] == 0) continue;
+            if (requireRecipe && SceneDb.PartRecipe[p] < 0)
+                throw new InvalidDataException($"No CX portrait recipe for {portrait}.");
+            var tex = SceneDb.PartTex(p, 0);
+            if (TexRegistry.ResrefOf(tex) != portrait)
+                throw new InvalidDataException($"Stale CX portrait {portrait}.");
+            if (!requireRecipe && TexRegistry.StateOf(tex) == TexState.Failed)
+                throw new InvalidDataException($"Missing CX portrait raster {portrait}.");
+            // The registry can share a previously acquired slot by resref.
+            TexRegistry.ExpectKind(tex, TexKind.Plain);
+            if (!TexRegistry.Resident(tex))
+                throw new InvalidDataException($"Nonresident CX portrait {portrait}.");
+            ++matched;
+        }
+        if (matched == 0) throw new InvalidDataException($"No bound CX portrait {portrait}.");
+        return matched;
+    }
+
     private void CheckPartyStatus(string portrait, string clip, float sample, ExtenderLog log)
     {
         void Attached(DbId child, string hook)
@@ -156,21 +183,10 @@ internal sealed partial class LiveArea
         }
         Attached(_partyPortrait, "portrait");
         Attached(_partyHealth, "health");
-        int picture = _partyPortrait.Index, health = _partyHealth.Index;
-        int first = SceneDb.ObjPartFirst[picture], matched = 0;
-        for (int p = first; p < first + SceneDb.ObjPartCount[picture]; ++p)
-        {
-            int recipe = SceneDb.PartRecipe[p];
-            if (recipe < 0 || SceneDb.PartTexId[p * 4] == 0) continue;
-            var tex = SceneDb.PartTex(p, recipe, 0);
-            if (tex.IsNull || !TexRegistry.Resident(tex) || TexRegistry.ResrefOf(tex) != portrait)
-                throw new InvalidDataException($"Missing or stale CX portrait {portrait}.");
-            ++matched;
-        }
-        if (matched == 0) throw new InvalidDataException($"No bound CX portrait {portrait}.");
+        int matched = CheckPartyPortrait(portrait, requireRecipe: true);
         DbAnim.GetAnimation(_partyHealth, clip, out float time, out float duration);
-        int dynamicParts = 0;
-        first = SceneDb.ObjPartFirst[health];
+        int health = _partyHealth.Index, dynamicParts = 0;
+        int first = SceneDb.ObjPartFirst[health];
         for (int p = first; p < first + SceneDb.ObjPartCount[health]; ++p)
         {
             int recipe = SceneDb.PartRecipe[p], range = DbAnim.DynRange(p);
@@ -193,6 +209,11 @@ internal sealed partial class LiveArea
             throw new InvalidDataException("Invalid party status input.");
         if (_partyScene.IsNull != (step == 0))
             throw new InvalidOperationException("Unexpected party panel lifetime before resize.");
+        // Standalone currently never installs GuiPass. Test only the unregistered
+        // refusal. Once startup is connected, require actual draws instead.
+        if (GuiPass.Armed || GuiPass.Screen(out _, out _) || AlloyGate.Failed ||
+            FrameRegistry.Global.Names(FramePhase.PrePresent).Contains("GuiPass.flush"))
+            throw new InvalidOperationException("Party input check requires the unregistered GUI pass.");
         PresentTarget.Ensure(screenW, screenH);
         if (step == 0) AdmitPartyPanel();
         DbId panel = _partyScene, camera = _partyCamera, body = _partyBacking;
@@ -200,6 +221,7 @@ internal sealed partial class LiveArea
         var portraitModel = SceneDb.ObjModel[picture.Index]!;
         var healthModel = SceneDb.ObjModel[health.Index]!;
         var model = SceneDb.ObjModel[body.Index]!;
+        int before = AlloyRenderer.FrameSeq;
         try
         {
             PlacePartyPanel(x, y, width, height);
@@ -214,15 +236,15 @@ internal sealed partial class LiveArea
                 _partyBacking != body || DbAnim.PartByName(body, "portrait") < 0 ||
                 DbAnim.PartByName(body, "health") < 0 || ModelCache.RefsOf(model) != 1)
                 throw new InvalidDataException("Invalid native party scene, control or model attachments.");
-            int before = AlloyRenderer.FrameSeq;
-            TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
+            TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40,
+                checkTextures: () => CheckPartyPortrait(portrait, requireRecipe: false));
             log.Info($"Party input {screenW}x{screenH} rect={x},{y},{width},{height}: {model.Name}, " +
                 $"parts={SceneDb.ObjPartCount[body.Index]}, camera={camera.Value}, scene={panel.Value}, " +
                 $"GUI capture={GuiPass.Capturing}, DbGui={DbGui.LastWhy}, issued={DbGui.LastIssued}.");
             if (AlloyRenderer.FrameSeq != before + 1 || vk.HostFrameHeld || vk.Presents != 0 || vk.Faults != 0 ||
-                (GuiPass.Capturing ? DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd')
-                                   : DbGui.LastWhy != 'p' || DbGui.LastIssued != 0))
-                throw new InvalidDataException("Unexpected native GUI view result.");
+                AlloyGate.Failed || GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) ||
+                DbGui.LastWhy != 'p' || DbGui.LastIssued != 0)
+                throw new InvalidDataException("Expected CX to refuse the unarmed GUI view.");
             CheckPartyStatus(portrait, clip, sample, log);
             SeamFrame.Viewport(out float vx, out float vy, out float vw, out float vh);
             GuiUpscale.Ask(camera, vx, vy, vw, vh, SeamFrame.GuiScale, out var up);
@@ -236,17 +258,24 @@ internal sealed partial class LiveArea
         }
         catch
         {
-            RetirePartyPanel();
+            CheckRetirement();
+            if (AlloyRenderer.FrameSeq == before)
+                log.Info($"Party input rejected before frame and released portrait={portrait} clip={clip}.");
             throw;
         }
         if (step != 2) return;
-        RetirePartyPanel();
-        if (DbKeyhole.Standalone?.Id != Camera || SceneDb.Scenes.Valid(panel) ||
-            SceneDb.Cameras.Valid(camera) || SceneDb.Objects.Valid(eye) ||
-            SceneDb.Objects.Valid(picture) || SceneDb.Objects.Valid(health) ||
-            ModelCache.RefsOf(portraitModel) != 0 || ModelCache.RefsOf(healthModel) != 0 ||
-            SceneDb.Objects.Valid(body) || ModelCache.RefsOf(model) != 0 || DbScene.World() != Scene)
-            throw new InvalidDataException("CX party panel retained scene, camera, control or model.");
-        log.Info("Party panel inputs and release verified.");
+        CheckRetirement();
+        log.Info("Party panel inputs and release verified. Native HUD drawing blocked, GuiPass unarmed.");
+
+        void CheckRetirement()
+        {
+            RetirePartyPanel();
+            if (DbKeyhole.Standalone?.Id != Camera || SceneDb.Scenes.Valid(panel) ||
+                SceneDb.Cameras.Valid(camera) || SceneDb.Objects.Valid(eye) ||
+                SceneDb.Objects.Valid(picture) || SceneDb.Objects.Valid(health) ||
+                ModelCache.RefsOf(portraitModel) != 0 || ModelCache.RefsOf(healthModel) != 0 ||
+                SceneDb.Objects.Valid(body) || ModelCache.RefsOf(model) != 0 || DbScene.World() != Scene)
+                throw new InvalidDataException("CX party panel retained scene, camera, control or model.");
+        }
     }
 }
