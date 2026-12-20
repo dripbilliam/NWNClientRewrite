@@ -38,14 +38,18 @@ static func retained_gpu_available() -> bool:
 		and Bounds.ensure_kernel() and ClassDB.class_has_method("NwnHighlightStream","prepare_rows_clipped")
 func make_bounds():return Bounds.new(_retained_gpu_default)
 func uses_part_descriptors() -> bool:return true
-func _init(retained_gpu_default: bool=false) -> void:
+func _init(retained_gpu_default: bool=false, cx_projection: bool=false) -> void:
 	_retained_gpu_default=retained_gpu_default
-	bounds=make_bounds();add_child(bounds);set_process(false)
+	alloy_projection=cx_projection
+	set_process(false)
+	if not alloy_projection:
+		bounds=make_bounds()
+		add_child(bounds)
 func configure(view: Camera3D) -> void:
 	camera=weakref(view) if is_instance_valid(view) else null
 	set_process(camera!=null and not alloy_projection)
 func configure_assets(assets: Node,catalog,pool: RefCounted) -> bool:
-	if closed or texture_source!=null:return false
+	if closed or alloy_projection or texture_source!=null:return false
 	texture_source=preload("res://systems/native_render/selection_highlight_texture.gd").new();add_child(texture_source)
 	texture_source.texture_prepared.connect(func(texture: Texture2D,sampler: Dictionary):
 		if not closed:
@@ -83,6 +87,7 @@ func register_entity(id: int,row: Dictionary,owner: Node3D,tab_color: Variant=nu
 	entries[id]={"owner":weakref(owner),"owner_id":owner.get_instance_id(),"lifetime":lifetime.duplicate(true),"indices":owner.renderer_alpha_model_indices(),"color":color,"hover_color":pointer_color,"layer":null,"retired_supported":Source.property(owner,"retired") is bool,"tab":false,"hover":false,"glow_registered":null}
 	revision+=1;stats.registrations+=1;return true
 func _register_glow(id: int) -> bool:
+	if alloy_projection:return false
 	var owner:=_owner(id)
 	if owner==null:return false
 	var entry: Dictionary=entries[id]
@@ -117,8 +122,8 @@ func _channel(id: int,slot: int,value: Variant) -> void:
 		entry["tab" if slot==2 else "hover"]=value!=null
 		if old_layer!=layer:
 			entry.layer=weakref(layer) if layer is RefCounted else null
-			if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
-		_sync_selection_style(id, entry)
+			if bounds!=null and bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+		if not alloy_projection:_sync_selection_style(id, entry)
 		if not entries.has(id) or not is_same(entries[id], entry): return
 		if entry.get("effect_scene",false) or entry.indices.size()==1 and entry.indices[0]==0:
 			var state: Variant=layer.models.get(0) if layer!=null and not layer.closed else null
@@ -142,7 +147,7 @@ func set_effect_highlight(id: int,owner: Node3D,value: Variant) -> bool:
 	if not entry.get("effect_scene",false) or old_reference==null or old_reference.get_ref()!=layer:
 		entry.layer=weakref(layer)
 		entry.effect_scene=true
-		if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+		if bounds!=null and bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
 		_glow_members_changed=true
 	_watch_scene_state(id,entry,state)
 	var accepted: bool=owner.set_renderer_effect_highlight(value,entry.indices)
@@ -153,7 +158,7 @@ func _watch_scene_state(id: int,entry: Dictionary,state) -> void:
 	var watcher: Dictionary=_scene_watchers.get(id,{})
 	if watcher.has("state"):
 		if watcher.state.get_ref()==state:return
-		if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+		if bounds!=null and bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
 	_unwatch_scene_state(id)
 	var listener:=_scene_membership_changed.bind(id,entry.owner_id)
 	state.scene_glow_membership_changed.connect(listener)
@@ -167,7 +172,7 @@ func _scene_membership_changed(id: int,owner_id: int) -> void:
 		_unwatch_scene_state(id)
 		return
 	_set_glow_membership(id,state.scene_glow_member)
-	if style == "outline" and state.scene_glow_member:
+	if not alloy_projection and style == "outline" and state.scene_glow_member:
 		var entry: Dictionary = entries[id]
 		var outline_drawn := _supports_outline(entry)
 		if entry.get("glow_outline_route") != outline_drawn:
@@ -279,7 +284,7 @@ func mark(ids: Array,hover: int=-1,tab_active: bool=true,hidden: Dictionary={}) 
 	tab_members=desired
 	var next_hover:=_resolve_hover(hover)
 	if not _set_hover(next_hover,epoch):return
-	_refresh_glow()
+	if not alloy_projection:_refresh_glow()
 	if not tab_active and tab_members.is_empty() and _tab_released_at>0:
 		Timing.finish("highlight_tab_release_ms",_tab_released_at)
 		Timing.count("count_highlight_tab_release_samples",1)
@@ -305,11 +310,12 @@ func mark_hover(hover: int) -> void:
 	if hovered==next_hover and (hovered<0 or entries[hovered].hover):return
 	if outline_hulls != null: outline_hulls.prune_expired()
 	marked_revision=-1
-	if _set_hover(next_hover,revision):_refresh_glow()
+	if _set_hover(next_hover,revision) and not alloy_projection:_refresh_glow()
 func set_style(value: String) -> void:
 	var next := "outline" if value == "outline" else "glow"
 	if closed or style == next: return
 	style = next
+	if alloy_projection:return
 	outline_hulls = OutlineHull.new() if style == "outline" else null
 	# These are the already selected owners. The setting does not enumerate
 	# the area, discover targets, or register geometry in a parallel layer.
@@ -351,6 +357,7 @@ func _supports_outline(entry: Dictionary) -> bool:
 func set_glow_enabled(enabled: bool) -> void:
 	if closed or glow_enabled==enabled:return
 	glow_enabled=enabled
+	if alloy_projection:return
 	if style == "glow": _sync_glow_selection()
 	_refresh_glow()
 
@@ -404,8 +411,11 @@ func forget(id: int) -> void:
 		var owner:=_owner(id)
 		if owner!=null:owner.set_renderer_effect_highlight(null,entry.indices)
 		if not entries.has(id) or not is_same(entries[id],entry):return
-	tab_members.erase(id);_tab_hidden_latches.erase(id);bounds.forget(id);entries.erase(id);revision+=1
+	tab_members.erase(id);_tab_hidden_latches.erase(id)
+	if bounds!=null:bounds.forget(id)
+	entries.erase(id);revision+=1
 func _process(delta: float) -> void:
+	if alloy_projection:return
 	var began:=Timing.begin()
 	if Timing.enabled:
 		Timing.count("count_selection_entities",0 if closed else bounds.selected.size())
@@ -447,7 +457,7 @@ func snapshot() -> Dictionary:
 		if entries[id].get("effect_scene",false):effect_members+=1
 	var outlined := 0
 	var fallback := 0
-	if style == "outline":
+	if not alloy_projection and style == "outline":
 		var active := tab_members.duplicate()
 		if hovered >= 0: active[hovered] = true
 		for id: int in active:
@@ -457,15 +467,17 @@ func snapshot() -> Dictionary:
 	return {"closed":closed,"entries":entries.size(),"effect_glow_members":effect_members,"phase":phase,
 		"style":style,"outline_targets":outlined,"outline_fallback_targets":fallback,
 		"outline_hulls":outline_hulls.snapshot() if outline_hulls!=null else {},
-		"stats":stats.duplicate(),"bounds":bounds.snapshot(),
+		"stats":stats.duplicate(),"bounds":bounds.snapshot() if bounds!=null else {},
 		"texture_source":texture_source.snapshot() if texture_source!=null else {"status":"unconfigured"},
-		"scope":"Native selection channels with retained Glow and a bounded optional outline pass"}
+		"scope":"Native selection channels for CX" if alloy_projection else "Native selection channels with retained Glow and a bounded optional outline pass"}
 func close() -> void:
 	if closed:return
 	# Channel publication can synchronously re-enter close via material signals.
 	closed=true;set_process(false)
 	for id in entries.keys():forget(int(id))
 	if texture_source!=null:texture_source.close()
-	_glow_members.clear();bounds.close();camera=null
+	_glow_members.clear()
+	if bounds!=null:bounds.close()
+	camera=null
 	outline_hulls = null
 func _exit_tree() -> void:close()

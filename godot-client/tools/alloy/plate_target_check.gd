@@ -84,10 +84,21 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 	if _hover != -1 or input.presented_hover != -1 or not _held or not _targets.has(target) or _sweeps != 1:
 		return "HUD did not independently clear pointer between Tab sweeps"
 	proof.coveredHover = _hover
-	while _sweeps < 2:
+	var renderer = session._alloy_renderer
+	var held_frames := 0
+	while _sweeps < 2 or not proof.has("tabGlow"):
 		await session.process_frame
 		if not check._same_visit(world, visit): return "Visit changed during Tab hold"
-		if _events > 90 or not input.tab: return "Held Tab did not refresh the world list"
+		held_frames += 1
+		if _events > 90 or held_frames > 90 or not input.tab: return "Held Tab did not refresh the world list and CX glow"
+		var state: Dictionary = renderer.stats()
+		var issue: String = check.glow_owner_error(state, int(visit.worldScene))
+		if not issue.is_empty(): return issue
+		var glow: Dictionary = state.glow
+		var selection = session.registry.native_highlight
+		if glow.resident and glow.texture == "fxpa_dot02" and glow.roots >= 2 and glow.quads > 0 \
+				and renderer.matches_tab(selection.tab_members, int(glow.roots)) and renderer.owns_glow(target):
+			proof.tabGlow = glow
 	if not _held or not _targets.has(target) or _targets != session.registry.tab_eligible_ids():
 		return "Tab feedback did not carry the live area sweep including %s" % target
 	var facts := Source.object_facts(session.gameplay_ui, world, target)

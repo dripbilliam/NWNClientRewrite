@@ -61,7 +61,7 @@ func configure_live_highlights(assets: Node,catalog,pool: RefCounted,enabled: bo
 	_eligible_dirty=true
 	if not native_highlight_enabled:
 		_retained_gpu_highlight_default=not alloy_pointer_bound and SelectionHighlight.retained_gpu_available()
-		whole_character_highlight_enabled=not _retained_gpu_highlight_default
+		whole_character_highlight_enabled=not alloy_pointer_bound and not _retained_gpu_highlight_default
 		native_highlight_enabled=true
 	set_hilite_enabled(enabled)
 	set_hilite_glow(glow)
@@ -139,8 +139,10 @@ func configure_highlight_assets(assets: Node,catalog,pool: RefCounted) -> void:
 	if not alloy_pointer_bound:native_highlight.configure_assets(assets,catalog,pool)
 func _ensure_native_highlight() -> void:
 	if native_highlight!=null:return
-	native_highlight=(preload("res://systems/native_render/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else SelectionHighlight.new(_retained_gpu_highlight_default))
-	native_highlight.alloy_projection=alloy_pointer_bound
+	if whole_character_highlight_enabled and not alloy_pointer_bound:
+		native_highlight=preload("res://systems/native_render/highlighting/whole_character_selection.gd").new()
+	else:
+		native_highlight=SelectionHighlight.new(_retained_gpu_highlight_default,alloy_pointer_bound)
 	add_child(native_highlight)
 	native_highlight.set_glow_enabled(hilite_glow)
 	native_highlight.set_style(_hilite_style)

@@ -77,7 +77,14 @@ func _projection(eye: Vector3, focus: Vector3, forward: Vector3) -> bool:
 	registry_test.configure_live_highlights(null, catalog, world.pool, true, true)
 	registry_test.configure_highlights(camera)
 	var selection = registry_test.native_highlight
-	var isolated: bool = selection.alloy_projection and not selection.is_processing() and selection.texture_source == null
+	registry_test.set_hilite_glow(false)
+	registry_test.set_hilite_style("outline")
+	var isolated: bool = selection.alloy_projection and selection.outline_hulls == null \
+		and selection.bounds == null and not selection.configure_assets(null, catalog, world.pool)
+	registry_test.set_hilite_style("glow")
+	registry_test.set_hilite_glow(true)
+	isolated = isolated and not selection.is_processing() and selection.texture_source == null \
+		and selection.get_child_count() == 0 and selection.snapshot().bounds.is_empty()
 	registry_test.free()
 	if not _require(isolated, "legacy selection projection remained active"): return false
 	if not _require(not ScreenPosition.world_point(camera,Vector3.ZERO).is_finite(), "unpresented projection used Godot"): return false

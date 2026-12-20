@@ -822,7 +822,15 @@ async function finish(reason){
    const examined=interaction?.resident===true&&Number.isSafeInteger(interaction.picked)&&interaction.picked>0&&
     interaction.picked===interaction.examined;
    const highlights=first?.highlights,hover=highlights?.hover,tab=highlights?.tab;
-   const highlighted=highlights?.cleared===true&&highlights.picked===interaction?.picked&&
+   const glowWorlds=[first,travel,visits?.[1]],start=highlights?.axisFirst,changed=highlights?.axisChanged;
+   const nativeGlow=glowWorlds.every(v=>Number.isSafeInteger(v?.worldScene)&&v.worldScene>0&&
+    v.glow?.scene===v.worldScene&&(!functionalOnly||v.glow.rejectedOwners===2))&&
+    new Set(glowWorlds.map(v=>v.worldScene)).size===3;
+   const highlighted=nativeGlow&&highlights?.detached===true&&highlights.scene===first.worldScene&&
+    highlights.cleared===true&&highlights.picked===interaction?.picked&&
+    [hover,tab].every(g=>g?.scene===first.worldScene&&g.texture==='fxpa_dot02')&&
+    [start,changed].every(g=>Number.isFinite(g?.axis)&&g.axis>0&&g.quads===hover.quads&&Number.isSafeInteger(g.present))&&
+    changed.present>start.present&&changed.axis!==start.axis&&
     hover?.roots===1&&hover.resident===true&&Number.isSafeInteger(hover.quads)&&hover.quads>0&&
     tab?.resident===true&&Number.isSafeInteger(tab.roots)&&tab.roots>=2&&Number.isSafeInteger(tab.quads)&&tab.quads>=2;
    const pick=first?.trigger_pick,exit=report.alloyTriggerSends?.[0];
@@ -1124,6 +1132,7 @@ async function finish(reason){
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
+    last.worldScene===0&&last.glow.scene===0&&last.glow.texture===''&&last.glow.axis===0&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
     last.retired===visits.length+1+Number(itemCheck)&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&

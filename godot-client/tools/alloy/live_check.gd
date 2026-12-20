@@ -132,6 +132,17 @@ func _same_visit(world, visit: Dictionary) -> bool:
 		and world.generation == visit.epoch and world.area_id == visit.area_id \
 		and world.controlled_id == int(visit.controlled.id)
 
+func glow_owner_error(state: Dictionary, scene: int) -> String:
+	var selection = session.registry.native_highlight
+	if not is_instance_valid(selection) or not selection.glow_enabled or selection.style != "glow":
+		return "Expected the normal DensePerf selection glow"
+	if not session.registry.alloy_pointer_bound or not selection.alloy_projection or selection.is_processing() \
+			or selection.bounds != null or selection.texture_source != null:
+		return "Godot highlight bounds, texture preparation or processing still active"
+	if scene <= 0 or state.worldScene != scene or state.glow.scene != scene or state.generation != session.epoch:
+		return "CX glow does not belong to the current world scene"
+	return ""
+
 # The viewport holds just the HUD. For opt-in visual checks sample the
 # composed client rectangle only while the current visit owns the view.
 func _capture_client(visit: Dictionary, stage: String) -> void:
@@ -1025,6 +1036,14 @@ func _process(_delta: float) -> void:
 			current.connection = session.session_connection
 			current.epoch = int(current.generation)
 			current.area_id = session.world.area_id
+			var glow_error := glow_owner_error(current, int(current.worldScene))
+			if not glow_error.is_empty():
+				_fail(glow_error)
+				return
+			if not result.visits.is_empty() and (current.worldScene == result.visits[0].worldScene \
+					or current.worldScene == result.visits[0].get("travel", {}).get("worldScene", 0)):
+				_fail("CX retained a retired highlight scene on area entry")
+				return
 			if _traveling:
 				if current.connection != previous_connection or int(current.retired) != 1 \
 						or current.area_id == result.visits[0].area_id or int(current.generation) <= result.visits[0].generation:
@@ -1286,23 +1305,42 @@ func _process(_delta: float) -> void:
 			if _checking_glow:
 				var registry = session.registry
 				var selection = registry.native_highlight
-				if not is_instance_valid(selection) or not selection.glow_enabled or selection.style != "glow":
-					_fail("Expected the normal DensePerf selection glow")
+				var state: Dictionary = renderer.stats()
+				var glow_error := glow_owner_error(state, int(result.visits[0].worldScene))
+				if not glow_error.is_empty():
+					_fail(glow_error)
+					return
+				if registry.native_owners.get(_target) != _target_owner or not registry.target_reveal_admitted(_target, _target_owner):
+					_fail("Highlight target is no longer the disclosed placeable")
 					return
 				var keys = session.world_input.key_bindings
-				var glow: Dictionary = renderer.stats().glow
+				var glow: Dictionary = state.glow
 				var evidence: Dictionary = result.visits[0].highlights
+				evidence.scene = state.worldScene
+				evidence.detached = true
 				if step == "hover" or step == "tab":
 					var tab := step == "tab"
 					if not tab: registry.mark([_target], _target, false)
-					var valid: bool = glow.resident and glow.quads > 0
+					var valid: bool = glow.resident and glow.texture == "fxpa_dot02" and glow.quads > 0
 					if tab:
 						valid = valid and glow.roots >= 2 and renderer.matches_tab(selection.tab_members, int(glow.roots)) \
 								and keys.highlight_policy.refresh > 0 and selection.hovered == -1
 					else:
-						valid = valid and glow.roots == 1 and renderer.owns_glow(_target) and selection.hovered == _target
+						valid = valid and glow.roots == 1 and renderer.owns_glow(_target) and selection.hovered == _target \
+								and is_finite(glow.axis) and glow.axis > 0
+						# Compare the same stationary placeable across distinct presented frames.
+						# A new root or mesh count cannot count as a pulse.
+						if not valid or _glow_frames == 0 or evidence.axisFirst.quads != glow.quads:
+							evidence.erase("axisChanged")
+							if valid:
+								evidence.axisFirst = {"axis":glow.axis,"quads":glow.quads,"present":state.presents}
+						elif state.presents > evidence.axisFirst.present and not is_equal_approx(glow.axis, evidence.axisFirst.axis):
+							evidence.axisChanged = {"axis":glow.axis,"quads":glow.quads,"present":state.presents}
 					_glow_frames = _glow_frames + 1 if valid else 0
 					if _glow_frames < 6 or Time.get_ticks_msec() - _ready_at < 1250: return
+					if not tab and not evidence.has("axisChanged"):
+						_fail("No change in the native glow axis at a fixed hover")
+						return
 					evidence[step] = glow
 					_glow_frames = 0
 					if tab:

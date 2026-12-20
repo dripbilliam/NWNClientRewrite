@@ -81,6 +81,7 @@ function completeCheck(){
   shadow_min:4,point_frames:120,instances_min:128,instances_max:129,wall_ms:stats,draw_ms:stats,publication_ms:stats};
  const sweep={...phase,peak_degrees:54,end_degrees:0};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
+  worldScene:11+retired,glow:{scene:11+retired,rejectedOwners:2},
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   entryPresented:true,surfaceVisible:true,surfaceAligned:true,poseArmed:true,poseOwners:140,
   map:{success:true,marker:true,view:1,prior_view:0,tiles:3,explored:3,presents:4,
@@ -99,7 +100,9 @@ function completeCheck(){
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,trigger_pick:{id:37,destination:[50,20,0]},
     spell_preview:{active:true,cleared:true,type:2,shape:1,spell:58,sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1},
-    highlights:{picked:42,cleared:true,hover:{roots:1,quads:21,resident:true},tab:{roots:128,quads:4036,resident:true}},
+    highlights:{picked:42,cleared:true,detached:true,scene:11,
+     axisFirst:{present:301,axis:0.5,quads:21},axisChanged:{present:305,axis:0.6,quads:21},
+     hover:{scene:11,texture:'fxpa_dot02',roots:1,quads:21,resident:true},tab:{scene:11,texture:'fxpa_dot02',roots:128,quads:4036,resident:true}},
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
     idle:phase,orbit:sweep,busy:{...sweep,server_distance:3,display_distance:3},
     walk:{...phase,ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},{...visit(3,368,2),grassChanges:[
@@ -108,7 +111,7 @@ function completeCheck(){
      {mode:0,active:false,patches:0,ground:false,casters:false,cascadeMask:0,sampledMask:0},
      visit(3,368,2).grass]}],
   final:{grass:{active:false,casters:false,castLive:true,held:0,pending:false,cascadeMask:0,sampledMask:0,reuseFrames:0,ground:false,materials:0,ready:0,classified:0,enrolled:0,faces:0,patches:0,
-   resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
+   resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},worldScene:0,glow:{scene:0,texture:'',axis:0,roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
@@ -123,7 +126,8 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
  if(display)env.NWNANALOG_ALLOY_DISPLAY_CHECK='1';
  if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
- runInNewContext(check[0],{process:{env},chatTrial,selfTellCheck,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
+ runInNewContext(check[0],{process:{env},chatTrial,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
+  identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
  return report;
 }
 
@@ -258,13 +262,20 @@ test('all three area maps require current player and area scope, revealed tiles 
 test('hover must match the examined object, Tab must draw multiple highlights and all glow must retire',()=>{
  const {highlights}=completeCheck().visits[0];
  const {hover,tab}=highlights;
- for(const fault of [null,{picked:43},{cleared:false},{hover:null},{hover:{...hover,roots:2}},{hover:{...hover,quads:0}},
+ for(const fault of [null,{picked:43},{cleared:false},{detached:false},{scene:12},{hover:{...hover,texture:''}},
+  {tab:{...tab,scene:12}},{axisFirst:null},{axisChanged:{...highlights.axisFirst,present:320}},
+  {axisChanged:{...highlights.axisChanged,present:301}},{axisChanged:{...highlights.axisChanged,quads:32}},{hover:null},{hover:{...hover,roots:2}},{hover:{...hover,quads:0}},
   {hover:{...hover,resident:false}},{tab:null},{tab:{...tab,roots:1}},{tab:{...tab,quads:1.5}},{tab:{...tab,resident:false}}]){
   const check=completeCheck();
   check.visits[0].highlights=fault&&{...highlights,...fault};
   assert.equal(receipt({alloy_live_check:check}).success,false);
  }
- for(const fault of [null,{roots:1},{quads:1},{resident:true}]){
+ for(const field of ['travel','rejoin']){
+  const check=completeCheck(),next=field==='travel'?check.visits[0].travel:check.visits[1];
+  next.glow.scene=next.worldScene=check.visits[0].worldScene;
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+ for(const fault of [null,{scene:11},{texture:'fxpa_dot02'},{axis:1},{roots:1},{quads:1},{resident:true}]){
   const check=completeCheck();
   check.final.glow=fault&&{...check.final.glow,...fault};
   assert.equal(receipt({alloy_live_check:check}).success,false);

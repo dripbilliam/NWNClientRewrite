@@ -137,7 +137,7 @@ public static unsafe partial class LiveClient
                 actorEventOwners = area?.ActorEventOwners ?? 0, actorEventDeliveries = area?.ActorEventDeliveries ?? 0,
                 cxCallbacks = CX.Alloy.Seam.CallbackList.Alive,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
-                grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
+                grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, worldScene = area?.Scene.Value ?? 0, glow = GlowStats(),
                 bake = new { pages = LightmapBake.VkLivePages, hasSet = LightmapBake.SetHash != 0, cubes = !CasterPass.VkBakeCubes.IsNull,
                     refused = LightmapBake.LoadRefusals, loaded = area?.AreaAcknowledged == true },
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.ShadowObservation.Stats(_timing != null),
@@ -281,7 +281,7 @@ public static unsafe partial class LiveClient
             _area.StartPoses(_log!);
             GameGate.InModule = true;
             GrassField.HostBegin(_area.Scene);
-            HostGlow.Begin(_area.Scene);
+            AttachGlow(_area);
             FrameSnapshot.OwnNoise();
             _timing = timing;
             _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
@@ -408,6 +408,8 @@ public static unsafe partial class LiveClient
             long previous = vk.Presents;
             if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
+            if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)
+                throw new InvalidOperationException($"CX could not load highlight texture '{glow}'.");
             area.PartyPresented();
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
@@ -444,7 +446,12 @@ public static unsafe partial class LiveClient
             }
             finally
             {
-                try { HostGlow.End(_area.Scene); }
+                try
+                {
+                    if (!GobGlow.StandaloneScene.IsNull) GobGlow.ReleaseStandalone(_area.Scene);
+                    if (GobGlow.TexName(out _, out string held) != 0 || held.Length != 0)
+                        throw new InvalidOperationException("CX retained the outgoing scene's glow texture.");
+                }
                 finally
                 {
                     try
