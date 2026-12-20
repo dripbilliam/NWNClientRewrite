@@ -253,6 +253,9 @@ public static unsafe partial class LiveClient
             Weather.ResetArea(awaitingPlacement: true);
             LightmapBake.BeginAreaLoad();
             TexRegistry.SessionSource = catalog;
+            // Travel can replace the catalog between two in-module frame latches.
+            // Give CX the same refresh event the original resource manager sends.
+            TextFontBake.RequestRefresh();
             AttachMaterialFeed(_log!);
             catalog.InstallModels();
             CX.Alloy.Seam.ObjectFns.ResourcePresent = catalog.HasModel;

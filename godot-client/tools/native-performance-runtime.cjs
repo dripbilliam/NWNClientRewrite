@@ -4,23 +4,30 @@ const relative=".tools/native-core/Godot_native_core_e_atlas_feet_chain_win64.ex
 const sha256="b0c0789aa404215f1009a55ea118a1474622709a3c94b477b18b1e3f4a4d381b",bytes=91127296;
 const proofRelative="tools/accepted-core-e-character-rig.json",proofSha256="2fa4c27ca6ea8acf1aa6e91bfbf9a1af214423107623d12ab36161f76cfca7e2";
 const nativeSha256="d6ab6777375f14b2b793e88ee534f42f7c8e49a822916dac2ba0acbf9d7cfee9";
+function guiRuntime(){return require('./alloy/gui-runtime.json');}
 function resolveRenderThread(requested='default'){
  if(!['default','safe','separate'].includes(requested))throw Error('Invalid native render thread selection');
  return {requested,arguments:requested==='default'?[]:['--render-thread',requested],scope:'Engine argument only; actual rendering thread IDs are verified separately.'};
 }
-function acceptedRenderCore(lightInput="builtin",enabled=true){
+function acceptedRenderCore(lightInput="builtin",enabled=true,alloy=false){
  const typed=enabled&&lightInput==="builtin",typedFlags=new Set(["--light-input-read=typed","--light-input-proof=segments","--light-dictionary-read=single","--light-input-lifetime=guarded","--light-member-read=indices"]);
  const flags=enabled?["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--light-input-read=typed","--light-input-proof=segments","--light-pair-layer-repair=exact","--light-pair-filter=consumers","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip","--light-dictionary-read=single","--light-input-lifetime=guarded"].filter(flag=>typed||!typedFlags.has(flag)):[];
- return {version:3,enabled,typed,flags,engineSha256:enabled?sha256:null,nativeKernelSha256:nativeSha256,policy:enabled?"accepted-normal-combined-e":"conservative-or-isolated",diagnosticTimers:false,scope:"Exact selected component bundle. Diagnostic timers OFF; explicit conservative and script-light choices retain their existing branches."};
+ return {version:3,enabled,typed,flags,engineSha256:enabled?(alloy?guiRuntime().sha256:sha256):null,nativeKernelSha256:nativeSha256,policy:enabled?"accepted-normal-combined-e":"conservative-or-isolated",diagnosticTimers:false,scope:"Exact selected component bundle. Diagnostic timers OFF; explicit conservative and script-light choices retain their existing branches."};
 }
-async function selectPerformanceRuntime(project,requested='standard'){
+async function selectPerformanceRuntime(project,requested='standard',alloy=false){
  if(!['standard','verified-native'].includes(requested))throw Error('Invalid native performance runtime');
+ if(alloy && requested!=='verified-native')throw Error('Alloy requires the native GUI client. Remove the explicit engine override.');
  if(requested==='standard')return null;
  if(typeof project!=='string'||!project.trim())throw Error('Performance runtime requires a project path');
- const resolved=path.resolve(project),executable=path.join(resolved,relative),stat=await fs.stat(executable);
- if(!stat.isFile()||stat.size!==bytes)throw Error('Verified native executable size changed');
+ // Both clients share the exact Core E component proof. The Alloy executable
+ // additionally provides stb_truetype to CX and has its own binary pin.
+ const gui=alloy?guiRuntime():null;
+ if(alloy && gui.baseSha256!==sha256)throw Error('Alloy GUI engine base differs');
+ const selected=alloy?gui:{relative,bytes,sha256};
+ const resolved=path.resolve(project),executable=path.join(resolved,selected.relative),stat=await fs.stat(executable);
+ if(!stat.isFile()||stat.size!==selected.bytes)throw Error('Verified native executable size changed');
  const digest=crypto.createHash('sha256');for await(const chunk of createReadStream(executable))digest.update(chunk);
- const actual=digest.digest('hex');if(actual!==sha256)throw Error('Verified native executable SHA256 changed');
+ const actual=digest.digest('hex');if(actual!==selected.sha256)throw Error('Verified native executable SHA256 changed');
  const proof=await fs.readFile(path.join(resolved,proofRelative));
  if(crypto.createHash('sha256').update(proof).digest('hex')!==proofSha256)throw Error('Accepted native bundle proof changed');
  const artifact=JSON.parse(proof);if(artifact.engineSha256!==sha256||artifact.engineBytes!==bytes||artifact.nativeKernelSha256!==nativeSha256||artifact.originalGameAssetsPacked!==false)throw Error('Accepted native bundle proof differs');
@@ -41,7 +48,7 @@ async function selectPerformanceRuntime(project,requested='standard'){
    {class:'NwnFramePacing',parent:'RefCounted',methods:[{name:'snapshot',arguments:1,static:true,returns:'Dictionary'}]},
    {class:'NwnParticleShadowAtlas',parent:'Object',methods:[{name:'snapshot',arguments:1,static:true,returns:'Dictionary'},{name:'light_resource_id',arguments:1,static:true}]}
   ],
-  selectionEvidence:{sourceClosure:artifact.engineBuildProof,revision:'verified-native-normal-bundle-e-shadow-atlas-rig',verification:'Exact engine/native SHA256, engine byte count and accepted component proof',executableBytes:bytes,sourceCommit:'ed1daf0bf001b61586d9930840f2f1394092c079',engineVersion:{major:4,minor:7,patch:2,status:'stable',build:'custom_build',hash:'unknown'},pathOverridesEnabled:true,sourcePolicy:'Caller current project supplied with --path and --script; normal-preset validation remains distinct from installed promotion',particleExtensionPolicy:'Exact Core E and native DLL with compiled movement and world effects',referenceEngineDescriptor:{relative:proofRelative,sha256:proofSha256}}
+  selectionEvidence:{sourceClosure:artifact.engineBuildProof,revision:alloy?'verified-native-core-e-alloy-gui':'verified-native-normal-bundle-e-shadow-atlas-rig',...(alloy?{guiRuntime:gui}:{}),verification:'Exact engine/native SHA256, engine byte count and accepted component proof',executableBytes:selected.bytes,sourceCommit:'ed1daf0bf001b61586d9930840f2f1394092c079',engineVersion:{major:4,minor:7,patch:2,status:'stable',build:'custom_build',hash:'unknown'},pathOverridesEnabled:true,sourcePolicy:'Caller current project supplied with --path and --script; normal-preset validation remains distinct from installed promotion',particleExtensionPolicy:'Exact Core E and native DLL with compiled movement and world effects',referenceEngineDescriptor:{relative:proofRelative,sha256:proofSha256}}
  };
 }
 module.exports={selectPerformanceRuntime,resolveRenderThread,acceptedRenderCore};

@@ -71,7 +71,10 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty(): failure=name+": "+str(result.error); return
 	models[name]=result.value
 	if not jobs.is_empty() or not failure.is_empty(): return
-	definition=Plan.parse(models,panel.alloy_party)
+	if not panel.alloy_party: finish_layout({})
+
+func finish_layout(anchors: Dictionary) -> void:
+	definition=Plan.parse(models,panel.alloy_party,anchors)
 	if not str(definition.error).is_empty(): failure=str(definition.error); return
 	activate()
 func activate() -> void:
@@ -98,7 +101,7 @@ func image(resource: String,offset: Vector2,parent: Control,bind_image: bool=tru
 	return result
 func action_button(button: Button,entry: Dictionary,parent: Control) -> void:
 	if panel.alloy_party:
-		panel.place_alloy_button(button,entry,parent)
+		panel.prepare_alloy_button(button,entry)
 		if is_instance_valid(frame.tooltips): frame.tooltips.register_control(button)
 	else: frame.button(button,entry,parent,models,false)
 func update_card(row: Dictionary) -> void:
@@ -112,7 +115,7 @@ func update_card(row: Dictionary) -> void:
 		card.custom_minimum_size=Vector2(80,definition.members.y) if row.self else Vector2(63,definition.row_height)
 		card.size=card.custom_minimum_size
 		if native_player:
-			panel.place_alloy_button(button,entry,box)
+			panel.prepare_alloy_button(button,entry)
 		else:
 			frame.relocate(button,box,entry.rect); button.add_theme_stylebox_override("normal",StyleBoxEmpty.new()); button.add_theme_stylebox_override("hover",StyleBoxEmpty.new()); button.add_theme_stylebox_override("pressed",StyleBoxEmpty.new()); button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new()); button.add_theme_font_size_override("font_size",1)
 			image("pnl_party_bar" if row.self else "pb_pnl_member",Vector2.ZERO,box)
@@ -285,7 +288,9 @@ func place() -> void:
 	if count==0:
 		reset_view()
 		return
-	var model: Dictionary=definition.models.pnl_party_bar.duplicate(true); model.hooks.scrollmax=model.hooks.scrollmin+Vector2(0,maxf(3.01,height-26)); var entry:={"offset":Vector2.ZERO,"model":model,"caption":{}}
+	var start: Vector2=definition.scrollmin
+	var hooks:={"scrollmin":start,"scrollmax":start+Vector2(0,maxf(3.01,height-26))}
+	var entry:={"offset":Vector2.ZERO,"hooks":hooks,"caption":{}}
 	if not is_instance_valid(member_bar):
 		member_bar=Bar.new(); stage.add_child(member_bar); member_bar.configure(frame,models,entry,panel.scroll,definition.row_height)
 	elif not is_equal_approx(height,last_bar_height): member_bar.relayout(entry)

@@ -41,6 +41,36 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int PartyAnchor(int generation, long owner, byte* hook, float* position)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _area is not { } area || area.Generation != generation || owner is < 0 or > uint.MaxValue)
+                throw new InvalidOperationException("Stale party layout owner.");
+            if (position == null) throw new ArgumentNullException(nameof(position));
+            area.PartyAnchor(owner, Text(hook)).CopyTo(new Span<float>(position, 3));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int PartyBounds(int generation, long owner, byte* model, float* result)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _area is not { } area || area.Generation != generation || !area.HasPlayerPanel(owner))
+                throw new InvalidOperationException("Stale party bounds owner.");
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            area.PartyBounds(Text(model)).CopyTo(new Span<float>(result, 4));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int PickParty(int generation, long owner, int x, int y, byte* dst, int capacity)
     {
         try
@@ -84,14 +114,15 @@ internal sealed partial class LiveArea
     private float _partySample;
     private int _partyPresents;
 
-    internal object? PartyStats => _partyScene.IsNull ? null : new
+    internal object? PartyStats => _partyScene.IsNull || _partyImage.Length == 0 ? null : new
     {
         owner = _partyOwner, scene = _partyScene.Value, camera = _partyCamera.Value,
         x = SceneDb.CamViewX[_partyCamera.Index], y = SceneDb.CamViewY[_partyCamera.Index],
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        capture = GuiPass.Capturing, issued = DbGui.LastIssued, vk = GuiPassVk.Stats(),
+        capture = GuiPass.Capturing, issued = _tipScene.IsNull ? (int?)DbGui.LastIssued : null,
+        tooltip = PartyTipStats(), vk = GuiPassVk.Stats(),
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
     };
 
@@ -147,6 +178,44 @@ internal sealed partial class LiveArea
         DbAnim.AnimateObject(button, 0);
     }
 
+    // The member list needs its attachment points before it can admit UI input.
+    // The same panel receives its portrait and view only after that admission.
+    internal Vector3 PartyAnchor(long owner, string hook)
+    {
+        if (_partyOwner != owner) RetirePartyPanel();
+        AdmitPartyPanel();
+        _partyOwner = owner;
+        int part = DbAnim.PartByName(_partyBacking, hook);
+        if (part < 0) throw new InvalidDataException($"Missing native party hook {hook}.");
+        return SceneDb.PartWorld[part].Translation;
+    }
+
+    internal Vector4 PartyBounds(string model)
+    {
+        if (!SceneDb.Scenes.Valid(_partyScene) || !SceneDb.Cameras.Valid(_partyCamera) ||
+            SceneDb.CamScene[_partyCamera.Index] != _partyScene || !SceneDb.Objects.Valid(_partyBacking) ||
+            SceneDb.ObjScene[_partyBacking.Index] != _partyScene)
+            throw new InvalidOperationException("Missing CX party scene or camera.");
+        DbId control = model == "pb_portrait" ? _partyPortrait : _partyButtons.GetValueOrDefault(model);
+        int o = control.Index;
+        if (!SceneDb.Objects.Valid(control) || SceneDb.ObjScene[o] != _partyScene ||
+            SceneDb.ObjAttachTo[o] != _partyBacking || SceneDb.ObjModel[o]?.Name != model)
+            throw new InvalidOperationException($"Missing attached CX party control {model}.");
+        if (SeamFrame.GuiScale != 1f || DbCamera.ViewAngleOf(_partyCamera) != 0f ||
+            DbCamera.RotOf(_partyCamera) != Quaternion.Identity)
+            throw new InvalidOperationException("Party bounds require the unscaled orthographic panel camera.");
+
+        // HitFeed already includes every part transform and the parent attachment.
+        // Return its box edges in panel-local pixels. Picking still uses SeamHit.
+        HitFeed.Sync();
+        Vector3 lo = SceneDb.HitObjBMin[o], hi = SceneDb.HitObjBMax[o], eye = DbCamera.PosOf(_partyCamera);
+        Vector4 rect = new((lo.X - eye.X) * 100f, SceneDb.CamViewH[_partyCamera.Index] - (hi.Y - eye.Y) * 100f,
+                           (hi.X - lo.X) * 100f, (hi.Y - lo.Y) * 100f);
+        if (!float.IsFinite(rect.LengthSquared()) || rect.Z <= 0f || rect.W <= 0f)
+            throw new InvalidDataException($"Empty or invalid CX party bounds for {model}.");
+        return rect;
+    }
+
     internal unsafe string PickPartyModel(int px, int py)
     {
         if (_partyScene.IsNull || !SceneDb.Cameras.Valid(_partyCamera)) return "";
@@ -161,7 +230,7 @@ internal sealed partial class LiveArea
 
     internal void CheckPartyOwner(long controlled)
     {
-        if (_partyScene.IsNull) return;
+        if (_partyScene.IsNull || _partyImage.Length == 0) return;
         if (_partyOwner != controlled || !GuiPass.Capturing)
             throw new InvalidOperationException("Party view no longer belongs to the controlled player.");
         CheckPartyPortrait(_partyImage, requireRecipe: false);
@@ -169,7 +238,7 @@ internal sealed partial class LiveArea
 
     internal void PartyPresented()
     {
-        if (_partyScene.IsNull) return;
+        if (_partyScene.IsNull || _partyImage.Length == 0) return;
         if (!GuiPass.Capturing || DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd'))
             throw new InvalidOperationException($"CX refused the live party view. {DbGui.Stats()} {GuiPass.Stats()}");
         ++_partyPresents;
@@ -268,6 +337,7 @@ internal sealed partial class LiveArea
     private void RetirePartyPanel()
     {
         if (_partyScene.IsNull) return;
+        ReleasePartyTip();
         foreach (var button in _partyButtons.Values) DestroyModelObject(button);
         _partyButtons.Clear();
         if (SceneDb.Objects.Valid(_partyHealth)) DestroyModelObject(_partyHealth);
@@ -286,7 +356,7 @@ internal sealed partial class LiveArea
     // boundary draws both, and owns layer ordering and the single present.
     internal unsafe void RequestPartyView()
     {
-        if (_partyScene.IsNull) return;
+        if (_partyScene.IsNull || _partyImage.Length == 0) return;
         if (!SceneDb.Scenes.Valid(_partyScene) || !SceneDb.Cameras.Valid(_partyCamera) ||
             !SceneDb.Objects.Valid(_partyBacking) || SceneDb.ObjScene[_partyBacking.Index] != _partyScene ||
             !SceneDb.Objects.Valid(_partyPortrait) || !SceneDb.Objects.Valid(_partyHealth))
@@ -305,6 +375,7 @@ internal sealed partial class LiveArea
             gui.W != SceneDb.CamViewW[c] || gui.H != SceneDb.CamViewH[c] ||
             gui.CamPos != DbCamera.PosOf(_partyCamera))
             throw new InvalidOperationException("CX party panel view differs from its camera.");
+        RequestPartyTipView();
     }
 
     // Replace reports a matching slot before CX has resolved its resource. Check
@@ -431,7 +502,7 @@ internal sealed partial class LiveArea
                 CheckPartyStatus(portrait, clip, sample, log);
                 log.Info($"Party health disclosure verified. CX draws {complete}, {redacted}, {restored}.");
                 CheckPartyActions(complete);
-                CheckPartyFont();
+                CheckPartyFont(complete);
             }
         }
         catch
@@ -447,7 +518,7 @@ internal sealed partial class LiveArea
 
         // Exercise the real label owner and the installed party font separately
         // from model controls. A failed SetFont cannot count as a text draw.
-        void CheckPartyFont()
+        void CheckPartyFont(int baseline)
         {
             const string name = "ttf fnt_default 14";
             var font = TextFontLoad.ParseName(name);
@@ -457,12 +528,32 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("CX could not admit the party label.");
             try
             {
+                TextSlots.SetPosition(text, new Vector3(.02f, -2.1f, 0));
+                TextSlots.SetMaxWidth(text, width * TextObjects.UnitPerPixel);
+                TextSlots.SetMaxHeight(text, 24 * TextObjects.UnitPerPixel);
+                if (TextSlots.SetFont(text, "ttf fnt_nohud 14") >= 0 || TextObjects.Of(text)?.Font != null)
+                    throw new InvalidOperationException("CX accepted a missing party font.");
                 int slot = TextSlots.SetFont(text, name);
                 log.Info($"Party label {name} catalog bytes={bytes?.Length ?? 0} reason={reason} font slot={slot}.");
-                if (slot < 0) log.Info("Party text drawing blocked. CX refused its TTF font.");
+                if (slot < 0 || bytes is not { Length: > 0 })
+                    throw new InvalidOperationException("CX refused the installed party TTF.");
+                TextSlots.SetText(text, "Map"u8);
+                HealthFrame(clip, sample); // The first present uploads the atlas.
+                int drawn = HealthFrame(clip, sample);
+                var doc = TextObjects.Of(text)!;
+                int first = doc.QuadVerts;
+                uint atlas = doc.Font!.Atlas;
+                if (first <= 0 || atlas == 0 || TextAtlas.VkImage((int)atlas).IsNull || drawn <= baseline)
+                    throw new InvalidOperationException($"Missing CX party text submission {first}/{atlas}/{drawn}.");
+                TextSlots.SetText(text, "Inventory"u8);
+                int updated = HealthFrame(clip, sample);
+                if (doc.QuadVerts <= first || updated <= baseline || doc.Font.Atlas != atlas)
+                    throw new InvalidOperationException("CX party label did not update in place.");
+                log.Info($"Party text drawing verified. Atlas {atlas}, vertices {first} to {doc.QuadVerts}, draws {baseline} to {updated}.");
             }
             finally { TextObjects.Destroy(text); }
-            if (SceneDb.Objects.Valid(text) || DbScene.Members(panel).IndexOf(text) >= 0)
+            if (SceneDb.Objects.Valid(text) || DbScene.Members(panel).IndexOf(text) >= 0 ||
+                HealthFrame(clip, sample) != baseline)
                 throw new InvalidOperationException("CX retained the party label.");
         }
 
@@ -476,7 +567,12 @@ internal sealed partial class LiveArea
                 string face = PickPartyModel(x + 44, y + height - 54);
                 DbId action = _partyButtons["pb_but_map"];
                 DbAnim.GetAnimation(action, state, out float time, out float length);
-                log.Info($"Party action {state} at {time}/{length}, draws={drawn}, hits={map}/{face}.");
+                var mb = PartyBounds("pb_but_map");
+                var pb = PartyBounds("pb_portrait");
+                log.Info($"Party action {state} at {time}/{length}, draws={drawn}, hits={map}/{face}, bounds={mb}/{pb}.");
+                if (mb.X > 21.5f || mb.X + mb.Z < 21.5f || mb.Y > 117.5f || mb.Y + mb.W < 117.5f ||
+                    pb.X > 44.5f || pb.X + pb.Z < 44.5f || pb.Y > 53.5f || pb.Y + pb.W < 53.5f)
+                    throw new InvalidDataException("CX bounds disagree with party hits.");
                 if (state != DbAnim.CurrentAnimation(action) || length < 0 || Math.Abs(time - length) > .0001f ||
                     map != "pb_but_map" || face != "pb_portrait" || PickPartyModel(x - 1, y + height - 118) != "" ||
                     (state != "up" && drawn <= baseline))

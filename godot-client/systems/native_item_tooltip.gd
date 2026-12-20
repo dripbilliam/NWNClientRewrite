@@ -57,7 +57,7 @@ func content(control: Control) -> Dictionary:
 	if control.has_method("native_tooltip_content"): value=control.native_tooltip_content()
 	else: value=label_content(control)
 	if value.is_empty(): return {}
-	if comparison_provider.is_valid():
+	if not value.get("alloy_party",false) and comparison_provider.is_valid():
 		var comparison: Dictionary = comparison_provider.call(control)
 		if not comparison.is_empty():
 			value.comparison = comparison

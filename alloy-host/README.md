@@ -129,6 +129,14 @@ Alloy worlds retain original MDL collision faces and the movement WOK. Ground se
 
 When graphical checks resume, `./alloy-host/verify.ps1 -WindowWorld -StagedDensePerf` explicitly mounts the staged MOD. The launcher checks the reported file digest and stores the log in the staging directory. Plain `-WindowWorld` still selects the existing server module. Neither option changes the live server.
 
+## Native HUD client
+
+The Alloy launch uses `Godot_alloy_gui_win64.exe`. Its build starts from the Core E link receipt and reproduces the accepted executable byte for byte in a private directory. The second link adds seven C exports from the existing stb_truetype distribution in `references/xoreos/external/imgui`. CX looks up these names on the main executable. CX owns font baking, layout, the Vulkan atlas, drawing and presentation. The separately selected Godot client retains its own engine and proof.
+
+`godot-client/tools/alloy/ensure-alloy.ps1` checks the executable against `gui-runtime.json` and builds a missing copy using `build_gui_runtime.py`. Rebuilding requires the local Win64 Core E toolchain and reconstruction under `godot-client/.cache/core-e-atlas-*`, the accepted link inputs under `godot-client/.cache/rig-parity-dec16`, and the pinned header. A missing dependency or mismatched build fails explicitly.
+
+The player panel and its button tooltips are a partial HUD handoff. Live coverage uses GUI scale 1 and single-byte text. The member list, map contents and remaining UI still require native integration. Use the installed tile check for CX label, model and teardown evidence and the untimed live check for button picking, viewport events and hover dismissal.
+
 ## Live DensePerf check
 
 With the local DensePerf server already running on UDP 5123, run this from the repository root.

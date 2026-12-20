@@ -2,10 +2,11 @@ extends RefCounted
 const Model=preload("res://systems/native_data/inventory_equipment_layout.gd")
 const Pose=preload("res://systems/native_data/gui_pose.gd")
 static func parse(model: Dictionary,entry: Dictionary,up_model: Dictionary,down_model: Dictionary,thumb_pixels: float=20) -> Dictionary:
+	var attachments: Dictionary=entry.hooks if entry.has("hooks") else entry.get("model",{}).get("hooks",{})
 	for hook in ["scrollmin","scrollmax"]:
-		if not entry.get("model",{}).get("hooks",{}).has(hook): return {"error":"Original edit scrollbar attachment is missing: "+hook}
-	var attachment: Vector2=entry.offset+entry.model.hooks.scrollmin
-	var target: Vector2=entry.offset+entry.model.hooks.scrollmax
+		if not attachments.has(hook): return {"error":"Original edit scrollbar attachment is missing: "+hook}
+	var attachment: Vector2=entry.offset+attachments.scrollmin
+	var target: Vector2=entry.offset+attachments.scrollmax
 	var size_pixels:=maxf(3.01,float(int(attachment.distance_to(target)+0.5)))
 	thumb_pixels=maxf(3.01,float(int(thumb_pixels+0.5)))
 	var poses: Array=[{"clip":"size","time":(size_pixels-3.0)/30.0},{"clip":"thumbsize","time":(thumb_pixels-3.0)/30.0}]

@@ -12,7 +12,14 @@ $binary = Join-Path $cache 'alloy.dll'
 $manifest = Join-Path $cache 'alloy-build.json'
 function Get-AlloyDigest([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
+$gui = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'gui-runtime.json') -Raw | ConvertFrom-Json
+$guiPath = Join-Path $project $gui.relative
+if (!(Test-Path -LiteralPath $guiPath -PathType Leaf) -and !$CheckOnly) {
+    & "$project/.cache/core-e-atlas-tools/python/python.exe" -B "$PSScriptRoot/build_gui_runtime.py"
+    if ($LASTEXITCODE) { throw 'The native client could not be linked with stb_truetype.' }
+}
 $pins = [ordered]@{
+    $guiPath = $gui.sha256
     "$project/.tools/Godot_v4.7.2-stable_win64_console.exe" = 'C8F0A6BC45A19B33541501E57F6F7CD972AB18453743266339D495CBBE846643'
     "$api/gdextension_interface.h" = '640B48188708BA0016F8D7ACE9E0E1D3279A41FA1226C59FF3193B15538BD254'
     "$headers/coreclr_delegates.h" = 'F1BE3DD52842835B1F824E28A070B9A9626ECD73B1572A1EF772AC07088E8775'

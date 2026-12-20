@@ -22,37 +22,86 @@ var art_pending:=false
 var art_error:=""
 var art_notice: Label
 
-# Godot retains focus, input routing and tooltips. Only an authored CX
+# Godot retains focus, input routing and tooltip timing. Only an authored CX
 # control in the current player's scene can claim a pointer event.
 class AlloyButton extends Button:
 	var owner_id: int
 	var model_name: String
+	var bounds_ready:=false
 	var pick: Callable
 
 	func _init(id: int, query: Callable) -> void:
 		owner_id=id
 		pick=query
+		visibility_changed.connect(func():
+			if not is_visible_in_tree(): bounds_ready=false)
 		for state in ["normal","hover","pressed","hover_pressed","disabled","focus"]:
 			add_theme_stylebox_override(state,StyleBoxEmpty.new())
 		add_theme_font_size_override("font_size",1)
 
 	func native_tooltip_content() -> Dictionary:
-		return preload("res://systems/native_item_tooltip.gd").label_content(self)
+		if not bounds_ready or tooltip_text.is_empty(): return {}
+		var id:=get_instance_id()
+		return {"alloy_party":true,"owner":id,"identity":[id,model_name,tooltip_text],
+			"model":model_name,"label":tooltip_text,"below":false}
 
 	func _get_tooltip(_position: Vector2) -> String:
-		return "" if get_meta("native_tooltip_managed",false) else tooltip_text
+		return ""
 
 	func _has_point(local: Vector2) -> bool:
-		if model_name.is_empty() or not is_visible_in_tree() or not pick.is_valid(): return false
+		if not bounds_ready or not is_visible_in_tree() or not pick.is_valid(): return false
 		return pick.call(owner_id,get_global_transform_with_canvas()*local)==model_name
 
 func _button(row: Dictionary) -> Button:
 	if alloy_player(row): return AlloyButton.new(int(row.id),alloy_party_pick)
 	return Button.new()
 
-func place_alloy_button(control: AlloyButton,entry: Dictionary,parent: Control) -> void:
+# Register the gameplay controls before presentation. Their availability and
+# button state drive CX admission, so the art gate cannot wait on their bounds.
+func prepare_alloy_button(control: AlloyButton,entry: Dictionary) -> void:
 	control.model_name=str(entry.resource)
-	native_skin.frame.relocate(control,parent,entry.rect)
+	control.bounds_ready=false
+
+func _alloy_card() -> Control:
+	if not alloy_party or not is_visible_in_tree() or art_pending or not art_error.is_empty(): return null
+	if not is_instance_valid(native_skin) or native_skin.closed or not native_skin.layout_ready: return null
+	if rows.is_empty() or not rows[0].self or not rows[0].available or int(rows[0].id)!=actor_id: return null
+	var card: Control=cards.get(int(rows[0].entryId))
+	if not is_instance_valid(card) or card.is_queued_for_deletion() or int(card.get_meta("object_id",-1))!=actor_id: return null
+	return card
+
+# The viewport router owns the sole active tooltip and its original trigger
+# point. A replaced card or a changed label immediately revokes that display.
+func active_alloy_tooltip() -> Dictionary:
+	var card:=_alloy_card()
+	if card==null or not is_instance_valid(native_skin.frame): return {}
+	var tips=native_skin.frame.tooltips
+	if not is_instance_valid(tips) or tips.closed or not is_instance_valid(tips.router) or tips.router.closed: return {}
+	var info: Dictionary=tips.router.displayed
+	if not info.get("alloy_party",false) or info.get("controller")!=tips or not is_instance_valid(info.get("control")): return {}
+	var control:=info.control as AlloyButton
+	if control==null or control.is_queued_for_deletion() or not control.is_visible_in_tree() or not control.bounds_ready: return {}
+	if control.owner_id!=actor_id or not card.is_ancestor_of(control) or not control.pick.is_valid(): return {}
+	if info.owner!=control.get_instance_id() or not tips.controls.has(info.owner): return {}
+	if info.model!=control.model_name or info.label!=control.tooltip_text: return {}
+	return {"model":info.model,"label":info.label,"point":info.point,"below":info.below}
+
+func apply_alloy_bounds(model: String,rect: Rect2) -> bool:
+	if model.is_empty() or not rect.has_area() or not rect.position.is_finite() or not rect.end.is_finite(): return false
+	var card:=_alloy_card()
+	if card==null: return false
+	var controls:=action_buttons.values()
+	controls.append(card.get_node_or_null("Box/Portrait"))
+	controls.append(card.get_node_or_null("Box/Level"))
+	for candidate in controls:
+		var control:=candidate as AlloyButton
+		if not is_instance_valid(control) or control.model_name!=model: continue
+		if control.owner_id!=actor_id or not control.is_visible_in_tree() or not card.is_ancestor_of(control): return false
+		if not control.bounds_ready or control.get_rect()!=rect:
+			native_skin.frame.relocate(control,control.get_parent_control(),rect)
+			control.bounds_ready=true
+		return true
+	return false
 
 func alloy_player(row: Dictionary) -> bool:
 	return alloy_party and bool(row.self)
@@ -151,7 +200,9 @@ func make_card(row: Dictionary) -> PanelContainer:
 	if not native_player:
 		var style := StyleBoxFlat.new(); style.bg_color = Color("111912f0"); style.border_color = Color("b6a16a"); style.set_border_width_all(1); style.set_content_margin_all(3); card.add_theme_stylebox_override("panel", style)
 	var box := VBoxContainer.new(); box.name = "Box"; box.add_theme_constant_override("separation", 2); box.mouse_filter = Control.MOUSE_FILTER_IGNORE; card.add_child(box)
-	var button := _button(row); button.name = "Portrait"; button.custom_minimum_size = Vector2(64, 100 if row.self else 64); button.focus_mode = Control.FOCUS_NONE; box.add_child(button)
+	var button := _button(row); button.name = "Portrait"
+	if not native_player: button.custom_minimum_size = Vector2(64, 100 if row.self else 64)
+	button.focus_mode = Control.FOCUS_NONE; box.add_child(button)
 	if not native_player:
 		button.text = "?"
 		var image := TextureRect.new(); image.name = "Image"; image.mouse_filter = Control.MOUSE_FILTER_IGNORE; image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; button.add_child(image); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -171,7 +222,10 @@ func make_card(row: Dictionary) -> PanelContainer:
 	if row.self:
 		var grid := GridContainer.new(); grid.name = "Actions"; grid.columns = 2; grid.add_theme_constant_override("h_separation", 1); grid.add_theme_constant_override("v_separation", 1); box.add_child(grid)
 		for action in actions:
-			var control := _button(row); control.name = "Action%s" % int(action.index); control.custom_minimum_size = Vector2(34, 22); control.text = "" if native_player else str(action.label).left(1); control.tooltip_text = str(action.label) + (" (%s)" % str(action.key).to_upper() if action.key != null else ""); control.focus_mode = Control.FOCUS_NONE
+			var control := _button(row); control.name = "Action%s" % int(action.index)
+			if not native_player:
+				control.custom_minimum_size = Vector2(34, 22); control.text = str(action.label).left(1)
+			control.tooltip_text = str(action.label) + (" (%s)" % str(action.key).to_upper() if action.key != null else ""); control.focus_mode = Control.FOCUS_NONE
 			control.pressed.connect(func():
 				if cards.get(index)!=card or index>=rows.size() or not rows[index].available: return
 				if str(action.id) == "rest": request.emit({"kind":"party-rest","viewId":view_id})

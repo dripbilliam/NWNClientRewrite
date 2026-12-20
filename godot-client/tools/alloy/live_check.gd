@@ -6,6 +6,7 @@ const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
+const PartyTipCheck = preload("res://tools/alloy/party_tooltip_check.gd")
 const PartyLayout = preload("res://systems/native_data/party_bar_layout.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
 const ENDPOINTS := ["127.0.0.1:5123", "127.0.0.1:5135"]
@@ -144,6 +145,10 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	if not _same_visit(world, visit) or renderer != session._alloy_renderer:
 		_fail("Alloy ownership changed while displaying the area map")
 		return false
+	PartyTipCheck.dismiss(self)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	if session.closing or not is_processing(): return false
 	var after: Dictionary = renderer.stats()
 	visit.map.presents = int(after.presents) - before
 	if after.generation != visit.generation or visit.map.presents < 2 or after.faults != 0:
@@ -174,7 +179,7 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		return false
 	var native: Variant = after.get("partyPanel")
 	if not native is Dictionary or native.owner != player.id or native.presents < 2 or not native.capture \
-			or native.issued < 4 or native.scene == 0 or native.camera == 0 or not native.visibleHealth \
+			or native.issued == null or native.issued < 4 or native.scene == 0 or native.camera == 0 or not native.visibleHealth \
 			or native.portrait != desktop.art.portrait_resource(str(player.portraitKey)) \
 			or native.health != player.health.get("clip", "percentage") \
 			or Rect2i(native.x, native.y, native.width, native.height) != Rect2i(panel) \
@@ -185,12 +190,23 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	var card: Node = party.cards.get(0)
 	var backing := preload("res://systems/native_item_icons.gd").model_key("pnl_party_bar", "")
 	if not ui.alloy_party or not party.alloy_party or not is_instance_valid(card) \
-			or desktop.party_frame.models.has("ctl_playr_health") or backing in desktop.party_frame.static_art_keys \
+			or desktop.party_frame.layout_models != PartyLayout.resources(true) or desktop.party_frame.models.size() != 10 \
+			or desktop.party_frame.static_art_keys.size() != 3 or backing in desktop.party_frame.static_art_keys \
 			or card.has_node("Box/Portrait/Image") or card.has_node("Box/Health") or card.has_node("Box/NativeHealth"):
 		_fail("Godot still owns part of the Alloy player panel")
 		return false
+	for model in ["pnl_party_bar", "ctl_playr_health", "pb_portrait", "ctl_btn_pb_lvlup"] + native.buttons.keys():
+		if model in desktop.party_frame.models or model in desktop.party_frame.layout_models:
+			_fail("Legacy player model layout still active " + str(model))
+			return false
+	for bad in [[visit.generation - 1, player.id, "pb_portrait"], [visit.generation, -1, "pb_portrait"],
+			[visit.generation, player.id, "pb_absent"]]:
+		var rejection: Variant = ClassDB.class_call_static(&"NwnAlloy", &"party_bounds", bad[0], bad[1], bad[2])
+		if not rejection is String or rejection.is_empty():
+			_fail("Accepted invalid party geometry " + str(bad))
+			return false
 	var button := card.get_node_or_null("Box/Portrait") as Button
-	if not button or button.disabled or not button.text.is_empty() or not button.get_global_rect().has_area() \
+	if not button or button.disabled or not button.get("bounds_ready") or not button.text.is_empty() or not button.get_global_rect().has_area() \
 			or not button.get_meta("native_tooltip_managed", false) or button.call("native_tooltip_content").is_empty():
 		_fail("Player portrait input no longer available")
 		return false
@@ -198,7 +214,7 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	for action in party.actions:
 		var control: Button = party.action_buttons.get(action.index)
 		var model: String = PartyLayout.ACTIONS[action.id][0]
-		if not control or not control.is_visible_in_tree() or control.get("model_name") != model \
+		if not control or not control.is_visible_in_tree() or not control.get("bounds_ready") or control.get("model_name") != model \
 				or desktop.party_frame.frame.button_geometry.has(control.get_instance_id()) \
 				or not control.get_meta("native_tooltip_managed", false) \
 				or not native.buttons.get(model, "") in ["up", "hilite", "down", "disabled"] \
@@ -213,9 +229,15 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		_fail("Missing native player controls " + str(native))
 		return false
 	visit.partyInput = {"owner":player.id, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
-		"hits":hits,
+		"hits":hits, "layoutModels":desktop.party_frame.layout_models,
 		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
 		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":true}
+	_advance("party tooltip", 14)
+	issue = await PartyTipCheck.run(self, visit)
+	if session.closing or not is_processing(): return false
+	if not issue.is_empty():
+		_fail(issue)
+		return false
 	return true
 
 # DensePerf has one light per slot. A fading light still binds its old map
@@ -311,7 +333,7 @@ func _check_window_changes(visit: Dictionary) -> bool:
 			stable += 1
 			if stable >= 24:
 				var hud: Variant = state.get("partyPanel")
-				if not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id or hud.issued < 4 \
+				if not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id or hud.issued == null or hud.issued < 4 \
 						or Rect2i(hud.x, hud.y, hud.width, hud.height) != Rect2i(PartyLayout.panel_rect(window.get_visible_rect())):
 					issue = "Lost the native player panel during " + stage + " " + str(hud)
 					break

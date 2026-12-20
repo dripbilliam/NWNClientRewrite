@@ -67,6 +67,9 @@ function resolvePerformanceOptions(argv=[],context={}){
   }
   if(!parsed.explicit.includes('render-thread'))parsed.values['render-thread']=validateValue(definitions.get('render-thread'),preset.values['render-thread']);
  }
+ // Isolated graphical Alloy checks need the same font exports as gameplay.
+ if(names.has('alloy-renderer')&&isolated&&!nativeRuntime.explicit&&!explicitStandard)
+  parsed.values['performance-runtime']='verified-native';
  // The visible legacy Profile switch still selects logging. Only explicit,
  // conflicting detailed-profiling input rejects; implicit normal OFF yields.
  if(argv.includes('--native-profile')){
@@ -78,7 +81,7 @@ function resolvePerformanceOptions(argv=[],context={}){
  }
  if(parsed.values['detailed-profiling']!=='saved')nativeArguments.push('--profile='+(parsed.values['detailed-profiling']==='on'?'true':'false'));
  const runtimePolicy=require('./native-performance-runtime.cjs');
- const renderCore=runtimePolicy.acceptedRenderCore(parsed.values['light-input-registry'],normalGameplay&&parsed.values['performance-runtime']==='verified-native');
+ const renderCore=runtimePolicy.acceptedRenderCore(parsed.values['light-input-registry'],normalGameplay&&parsed.values['performance-runtime']==='verified-native',names.has('alloy-renderer'));
  nativeArguments.push(...renderCore.flags);
  const thread=parsed.values['render-thread'];
  return {runtime:parsed.values['performance-runtime'],nativeRuntime,renderThread:thread,engineArguments:thread==='default'?[]:['--render-thread',thread],nativeArguments,renderCore,

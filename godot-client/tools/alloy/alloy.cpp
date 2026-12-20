@@ -132,6 +132,10 @@ struct Client {
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
  int (*party_button)(int, int64_t, const char*, const char*, const char*);
+ int (*measure_party_tip)(int, int64_t, const char*, const char*, const char*, int, float*);
+ int (*party_tip)(int, int64_t, const char*, int, int, int, int, int, int);
+ int (*party_anchor)(int, int64_t, const char*, float*);
+ int (*party_bounds)(int, int64_t, const char*, float*);
  int (*pick_party)(int, int64_t, int, int, char*, int);
  int (*draw)(int, int, int, double, int64_t, int, double, double, double, double);
  int (*hide_world)(int);
@@ -293,6 +297,10 @@ void bind_client() {
  bind("CastSight", api.cast_sight);
  bind("PartyPanel", api.party_panel);
  bind("PartyButton", api.party_button);
+ bind("MeasurePartyTip", api.measure_party_tip);
+ bind("PartyTip", api.party_tip);
+ bind("PartyAnchor", api.party_anchor);
+ bind("PartyBounds", api.party_bounds);
  bind("PickParty", api.pick_party);
  bind("Draw", api.draw);
  bind("HideWorld", api.hide_world);
@@ -323,7 +331,7 @@ GDExtensionInterfaceStringNewWithUtf8Chars make_string;
 GDExtensionInterfaceStringToUtf8Chars utf8;
 GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes, as_vector3;
 GDExtensionTypeFromVariantConstructorFunc as_vertices, as_indices;
-GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector3;
+GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector3, from_rect2;
 GDExtensionInterfaceVariantNewCopy copy_variant;
 GDExtensionInterfaceVariantConstruct construct_variant;
 GDExtensionInterfaceVariantDestroy destroy_variant;
@@ -377,6 +385,7 @@ struct Variant {
  explicit Variant(int64_t value) { from_int(data, &value); }
  explicit Variant(double value) { from_double(data, &value); }
  explicit Variant(float* xyz) { from_vector3(data, xyz); }
+ explicit Variant(std::array<float, 4>& rect) { from_rect2(data, rect.data()); }
  explicit Variant(GDExtensionVariantType kind) {
   GDExtensionCallError err{};
   construct_variant(kind, data, nullptr, 0, &err);
@@ -668,7 +677,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, PickParty,
+                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, MeasurePartyTip, PartyTip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -785,6 +794,10 @@ Method methods[] = {
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
  {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
  {Op::PartyButton, "party_button", "ilsss", {"generation", "owner", "model", "hook", "clip"}},
+ {Op::MeasurePartyTip, "measure_party_tip", "ilsssi", {"generation", "owner", "model", "label", "font", "width"}},
+ {Op::PartyTip, "party_tip", "ilsiiiiii", {"generation", "owner", "bubble", "x", "y", "width", "height", "screen_w", "screen_h"}},
+ {Op::PartyAnchor, "party_anchor", "ils", {"generation", "owner", "hook"}},
+ {Op::PartyBounds, "party_bounds", "ils", {"generation", "owner", "model"}},
  {Op::PickParty, "pick_party", "ilii", {"generation", "owner", "x", "y"}},
  {Op::Draw, "draw", "iiifuiffff", {"generation", "width", "height",
                                      "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z", "gui_scale"}},
@@ -1238,6 +1251,31 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PartyButton:
    rc = client.party_button(integers[0], signed64, text[0].c_str(), text[1].c_str(), text[2].c_str());
    break;
+  case Op::MeasurePartyTip: {
+   float metrics[3]{};
+   rc = client.measure_party_tip(integers[0], signed64, text[0].c_str(), text[1].c_str(), text[2].c_str(), integers[5], metrics);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (float value : metrics) result->append(Variant(static_cast<double>(value)));
+   }
+   break;
+  }
+  case Op::PartyTip:
+   rc = client.party_tip(integers[0], signed64, text[0].c_str(), integers[3], integers[4],
+                         integers[5], integers[6], integers[7], integers[8]);
+   break;
+  case Op::PartyAnchor: {
+   float position[3]{};
+   rc = client.party_anchor(integers[0], signed64, text[0].c_str(), position);
+   if (!rc) result.emplace(position);
+   break;
+  }
+  case Op::PartyBounds: {
+   std::array<float, 4> rect{};
+   rc = client.party_bounds(integers[0], signed64, text[0].c_str(), rect.data());
+   if (!rc) result.emplace(rect);
+   break;
+  }
   case Op::PickParty: {
    char name[256]{};
    rc = client.pick_party(integers[0], signed64, integers[2], integers[3], name, sizeof(name));
@@ -1345,9 +1383,10 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   }
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
-  if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose) {
+  if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasurePartyTip ||
+       method.op == Op::PartyAnchor || method.op == Op::PartyBounds) {
    result.type = GDEXTENSION_VARIANT_TYPE_NIL;
-   result.usage |= 131072; // PROPERTY_USAGE_NIL_IS_VARIANT: Array or diagnostic String.
+   result.usage |= 131072; // PROPERTY_USAGE_NIL_IS_VARIANT: Array, Vector3, Rect2 or diagnostic String.
   }
   register_method(library, owner.data, &binding);
   for (uint32_t i = 0; i < binding.argument_count; ++i)
@@ -1413,7 +1452,8 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  from_int = from_type(GDEXTENSION_VARIANT_TYPE_INT);
  from_double = from_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
  from_vector3 = from_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
- if (!as_int || !as_double || !as_string || !as_bytes || !as_vector3 || !from_string || !from_int || !from_double || !from_vector3) return false;
+ from_rect2 = from_type(GDEXTENSION_VARIANT_TYPE_RECT2);
+ if (!as_int || !as_double || !as_string || !as_bytes || !as_vector3 || !from_string || !from_int || !from_double || !from_vector3 || !from_rect2) return false;
  init->minimum_initialization_level = GDEXTENSION_INITIALIZATION_SCENE;
  init->userdata = nullptr;
  init->initialize = initialize;

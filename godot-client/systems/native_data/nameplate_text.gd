@@ -37,20 +37,30 @@ static func wrap_lines(text: String,width: float,metrics: Dictionary) -> Diction
 		lines.append(text.substr(start,consumed));ranges.append({"start":start,"length":consumed});start+=consumed
 	return {"lines":lines,"ranges":ranges,"wrap_result":result}
 
-static func choose(text: String,metrics: Dictionary,line_height: float,minimum_lines: int=1,indent: float=0.0) -> Dictionary:
-	var first_fit:=-1;var chosen:=-1;var prepared: Dictionary={}
-	for index in 14:
+# CGuiTextBubble selects an installed panel using StringGob results. In Alloy
+# mode the callback reads the actual CX font height, line count and overflow.
+static func bubble_index(minimum_lines: int,measure_width: Callable) -> int:
+	var first_fit:=-1
+	var measurements: Dictionary={}
+	for index in Bubbles.BUBBLES.size()-1:
 		var bubble: Array=Bubbles.BUBBLES[index]
-		var capacity:=int(F.f(float(bubble[1])/F.f(maxf(line_height,0.000001))))
-		if minimum_lines>capacity:continue
-		var width:=F.f(F.f(float(bubble[0])-indent)*F.f(0.01))
-		if not prepared.has(width):
-			prepared[width]=wrap_lines(text,width,metrics)
-			prepared[width].overflow=measure(text,width,metrics,false).overflow
-		if prepared[width].lines.size()>capacity:continue
-		if first_fit<0:first_fit=index
-		if not prepared[width].overflow:chosen=index;break
-	if chosen<0:chosen=first_fit if first_fit>=0 else 14
+		var pixels:=int(bubble[0])
+		if not measurements.has(pixels): measurements[pixels]=measure_width.call(pixels)
+		var result: Array=measurements[pixels]
+		if result.is_empty(): return -1
+		var capacity:=int(F.f(float(bubble[1])/F.f(maxf(float(result[0]),0.000001))))
+		if minimum_lines>capacity or int(result[1])>capacity: continue
+		if first_fit<0: first_fit=index
+		if not bool(result[2]): return index
+	return first_fit if first_fit>=0 else Bubbles.BUBBLES.size()-1
+
+static func choose(text: String,metrics: Dictionary,line_height: float,minimum_lines: int=1,indent: float=0.0) -> Dictionary:
+	var prepared: Dictionary={}
+	var chosen:=bubble_index(minimum_lines,func(pixels: int) -> Array:
+		var w:=F.f(F.f(float(pixels)-indent)*F.f(0.01))
+		prepared[w]=wrap_lines(text,w,metrics)
+		prepared[w].overflow=measure(text,w,metrics,false).overflow
+		return [line_height,prepared[w].lines.size(),prepared[w].overflow])
 	var bubble: Array=Bubbles.BUBBLES[chosen]
 	var width:=F.f(F.f(float(bubble[0])-indent)*F.f(0.01))
 	if not prepared.has(width):prepared[width]=wrap_lines(text,width,metrics)

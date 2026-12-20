@@ -53,7 +53,14 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 
 function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
     $log = Join-Path $out "$Name$LogSuffix.log"
-    & "$project/.tools/Godot_v4.7.2-stable_win64_console.exe" --headless --path $project --script "res://tools/alloy/$Name.gd" @Parameters 2>&1 |
+    $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
+    if ($Name -eq 'tile_pixels_check') {
+        # The text check uses the same stb_truetype exports as live HUDs.
+        $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
+        $exe = Join-Path $project $gui.relative
+        $Marker = 'Alloy tile pixels verified'
+    }
+    & $exe --headless --path $project --script "res://tools/alloy/$Name.gd" @Parameters 2>&1 |
         Tee-Object -FilePath $log | Select-Object -Last 1
     if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
         ($Marker -and !(Select-String -LiteralPath $log -SimpleMatch $Marker -Quiet))) {

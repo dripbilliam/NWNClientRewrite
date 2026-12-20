@@ -898,8 +898,9 @@ async function finish(reason){
  if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
  if(alloyRenderer){
   sourceFiles.push('tools/alloy/alloy.cpp','tools/alloy/alloy.gdextension','tools/alloy/live_world.gd',
-   'tools/alloy/ensure-alloy.ps1','.cache/alloy/alloy.dll');
-  if(alloyLiveTrial)sourceFiles.push('tools/alloy/live_check.gd','tools/alloy/live_phases.gd');
+   'tools/alloy/ensure-alloy.ps1','tools/alloy/gui-runtime.json','tools/alloy/build_gui_runtime.py',
+   'tools/alloy/gui_truetype.cpp','tools/alloy/gui_truetype.def','.cache/alloy/alloy.dll');
+  if(alloyLiveTrial)sourceFiles.push('tools/alloy/live_check.gd','tools/alloy/live_phases.gd','tools/alloy/party_tooltip_check.gd');
   const host='../alloy-host',bin='../.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64';
   for(const dir of [host,bin]){
    for(const entry of await fs.readdir(path.join(project,dir),{withFileTypes:true})){
@@ -1858,7 +1859,7 @@ async function finish(reason){
  const ticket=path.join(temporary,'ticket.json');await fs.writeFile(ticket,JSON.stringify({host:'127.0.0.1',port:server.address().port,token,preworkSources,featureSelection:performanceOptions.requested,localCharacterRoots:[path.join(install,'data/lcv'),path.join(vault.directory,'blobs')]}),{flag:'wx'});
  // Debug ordinary gameplay with the same engine selected for gameplay. Owned probes keep their existing engine selection.
  const useInstalledClient=Boolean(portableData)||!performanceOptions.nativeRuntime.explicit&&!nativeOverheadClocks&&(!performanceOptions.policy.isolated||(startupFeatureCheck&&!debuggerCheck));
- const ordinaryRuntime=(await require('./native-performance-runtime.cjs').selectPerformanceRuntime(project,performanceOptions.runtime))??await require('./native-engine-runtime.cjs').selectNativeRuntime(project,engineRuntime,enginePackage,useInstalledClient,Boolean(portableData));
+ const ordinaryRuntime=(await require('./native-performance-runtime.cjs').selectPerformanceRuntime(project,performanceOptions.runtime,alloyRenderer))??await require('./native-engine-runtime.cjs').selectNativeRuntime(project,engineRuntime,enginePackage,useInstalledClient,Boolean(portableData));
  const stockTracy=require('./native-stock-tracy-runtime.cjs');
  const tracyLaunch=await stockTracy.selectForLaunch(project,ordinaryRuntime,
   useInstalledClient&&engineRuntime==='editor'&&ordinaryRuntime.kind==='client'&&!portableData,process.env.APPDATA);

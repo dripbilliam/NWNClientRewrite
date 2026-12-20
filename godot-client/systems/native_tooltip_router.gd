@@ -140,9 +140,14 @@ func apply_events(event: Dictionary,info: Dictionary) -> void:
 	if int(event.finish)!=0: hide_displayed()
 	if event.reset: started=Time.get_ticks_usec(); captured_delay=policy.delay
 	if int(event.trigger)!=0 and not info.is_empty():
-		displayed=info; info.controller.show_content(info,Vector2(policy.point))
+		displayed=info
+		if displayed.get("alloy_party",false):
+			# CX reads the label and trigger point directly from this admission.
+			displayed.point=Vector2(policy.point)
+		else: info.controller.show_content(info,Vector2(policy.point))
 func hide_displayed() -> void:
-	if not displayed.is_empty() and is_instance_valid(displayed.get("controller")): displayed.controller.hide_bubble()
+	if not displayed.get("alloy_party",false) and is_instance_valid(displayed.get("controller")):
+		displayed.controller.hide_bubble()
 	displayed={}
 func cancel_controller(controller) -> void:
 	if current.get("controller")==controller:

@@ -37,12 +37,21 @@ test('Alloy builds only on request and prefers a secondary display for the owned
  assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)nativeArgs\.push\('--lobby-preferences='/);
 });
 
-test('Alloy and its live check preserve the normal runtime and remain opt-in',()=>{
+test('Alloy and its live check use the font-enabled client and retain normal gameplay flags',()=>{
  assert.deepEqual(forwarded(normal),[]);
  assert.deepEqual(forwarded(['--alloy-renderer']),['--alloy-renderer']);
  assert.deepEqual(forwarded(trial),['--alloy-renderer','--alloy-live-check']);
  assert.deepEqual(forwarded([...trial,'--native-shadow-lights=4','--detailed-profiling=on']),forwarded(trial));
- assert.deepEqual(resolvePerformanceOptions(trial),resolvePerformanceOptions(normal));
+ const gui=require('./alloy/gui-runtime.json'),base=resolvePerformanceOptions(normal);
+ assert.equal(base.renderCore.engineSha256,gui.baseSha256);
+ assert.notEqual(gui.sha256,gui.baseSha256);
+ const expected={...base,renderCore:{...base.renderCore,engineSha256:gui.sha256}};
+ assert.deepEqual(resolvePerformanceOptions(trial),expected);
+ assert.deepEqual(resolvePerformanceOptions([...normal,'--alloy-renderer']),expected);
+ const menu=resolvePerformanceOptions(['--menu-check','--alloy-renderer']);
+ assert.equal(menu.runtime,'verified-native');
+ assert.equal(menu.renderCore.enabled,false);
+ assert.equal(resolvePerformanceOptions(['--menu-check']).runtime,'standard');
  for(const option of ['--alloy-renderer','--alloy-live-trial']){
   assert.throws(()=>forwarded([...trial,option]),/Repeated/);
   assert.throws(()=>forwarded([option+'=true']),/bare switch/);
