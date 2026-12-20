@@ -3,8 +3,22 @@
 import fs from 'node:fs/promises';import path from 'node:path';import crypto from 'node:crypto';
 import {createInstalledNetworkSession} from '../../electron/installed_network_session.mjs';
 import {actionTestCharacter} from './native-actions-fixture.mjs';
-export async function startNativeBarterPeer({install,userDirectory,cdKey,publish,mainSession,port=5125,signal}){
- if(port!==5125)throw Error('Barter fixture is restricted to owned loopback5125');
+export async function startNativeBarterPeer(options){
+ if(options.port!==undefined&&options.port!==5125)throw Error('Barter fixture is restricted to owned loopback5125');
+ return startParticipant(options,5125);
+}
+
+// Only the isolated Players trial admits this second character. The
+// original barter test remains restricted to its own loopback port.
+export async function startPlayersParticipant(options){
+ if(process.env.NWNANALOG_ALLOY_PLAYERS_CHECK!=='1'||process.env.NWNANALOG_ALLOY_PLAYERS_PEER!=='1'||
+    !process.argv.includes('--alloy-live-trial')||!process.argv.includes('--local-only')||
+    !process.argv.includes('--server=127.0.0.1:5135')||!options.cdKey)
+  throw Error('Expected the dedicated two-player trial');
+ return startParticipant(options,5135);
+}
+
+async function startParticipant({install,userDirectory,cdKey,publish,mainSession,signal},port){
  let session,created,last='',disposed=false,ready=false,preparedItemId=null,stage='resources';
  const diagnostics=[],receivedChat=[],receivedHud=[],hudCommands=[];
  const cancel=()=>{disposed=true;void session?.disconnect().catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});
@@ -28,12 +42,15 @@ export async function startNativeBarterPeer({install,userDirectory,cdKey,publish
   stage='connect';await session.connect({host:'127.0.0.1',port,metadata:created.metadata,timeout:30000});stage='character-selection';await wait(()=>session.phase==='character-selection'&&session.resourceResult?.ready);
   const original=await fs.readFile(path.join(install,'data/lcv/fighter.bic')),hash=crypto.createHash('sha256').update(original).digest('hex'),character=await actionTestCharacter(original);
   stage='character-upload';await session.selectCharacter(character.bytes);character.bytes.fill(0);await wait(()=>session.phase==='area-loading');stage='area-ready';await session.areaReady(session.areaGeneration);await wait(()=>session.phase==='playing'&&session.world.registry.get(session.world.localObjectId)?.objectType===5);
+  if(port===5125){
   stage='inventory';const scope={areaId:session.world.areaId,areaGeneration:session.areaGeneration};await session.inventoryWindow({...scope,open:true});await session.inventoryPanel({...scope,panel:0});
   await wait(()=>session.world.inventories.get('I')?.entries.some(row=>row.slot===2)&&session.world.inventories.has('R'));
+  }
   stage='disclosed-players';await wait(()=>mainViewOfPeer()!==0x7f000000&&peerViewOfMain()!==0x7f000000);ready=true;
-  const api={snapshot,metadata:{originalCharacterSha256:hash,protocolOnly:true,endpoint:'127.0.0.1:5125'},async perform(operation,value){
+  const api={snapshot,metadata:{originalCharacterSha256:hash,protocolOnly:true,endpoint:'127.0.0.1:'+port},async perform(operation,value){
    if(disposed||session.phase!=='playing')throw Error('Owned barter peer is unavailable');
    const actorId=session.world.localObjectId,scope={actorId,areaId:session.world.areaId,areaGeneration:session.areaGeneration},state=session.world.barter;
+   if(port===5135&&(operation!=='attitude'||typeof value!=='boolean'))throw Error('Players peer only changes its own attitude');
    if(operation==='hud-command'){
     if(!['poison','disease','bubble-replace','bubble-prefix','bubble-suffix','bubble-clear','item-prefix','item-clear'].includes(value))throw Error('Unsupported owned HUD command');
     await session.chat({...scope,channel:1,text:'-native-hud-'+value});if(hudCommands.length>=32)hudCommands.shift();hudCommands.push({operation:value,at:Date.now()});update();return;
@@ -44,7 +61,10 @@ export async function startNativeBarterPeer({install,userDirectory,cdKey,publish
     await session.chat({...scope,channel:value.channel,text:value.text,...(value.channel===4?{playerId:player.playerId}:{})});update();return;
    }
    if(operation==='attitude'){
-    const player=[...session.world.players.values()].find(row=>row.objectId===peerViewOfMain());if(!player)throw Error('Owned attitude target is unavailable');await session.playerAttitude({...scope,playerId:player.playerId,likes:Boolean(value)});update();return;
+    const player=[...session.world.players.values()].find(row=>row.objectId===peerViewOfMain());
+    if(!player)throw Error('Owned attitude target is unavailable');
+    await session.playerAttitude({...scope,playerId:player.playerId,targetId:player.character?.id,likes:Boolean(value)});
+    update();return;
    }
    if(operation.startsWith('party-')){
     const action=operation.slice(6),targetId=peerViewOfMain(),player=[...session.world.players.values()].find(row=>row.objectId===targetId),flags=session.world.registry.get(actorId)?.replicated?.party??{};

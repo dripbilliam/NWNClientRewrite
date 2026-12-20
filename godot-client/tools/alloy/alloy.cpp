@@ -232,6 +232,18 @@ struct Client {
  int (*effect_bounds)(int, int64_t, int64_t, int, float*);
  int (*effect_pick)(int, int64_t, int64_t, int, int, int*);
  int (*effect_close)(int, int64_t, int64_t);
+ int (*pvp_open)(int, int, int64_t);
+ int (*pvp_bounds)(int, int, int, float*);
+ int (*pvp_ref)(int, int, int, int*);
+ int (*pvp_label)(int, int, int, const char*);
+ int (*pvp_action)(int, int, int, const char*, int);
+ int (*pvp_window)(int, int, int, int, int, int);
+ int (*pvp_pick)(int, int, int, int, int*);
+ int (*pvp_close)(int, int);
+ int (*pvp_row)(int, int, int, int64_t, int, int, int, int, const char*, const char*, const char*);
+ int (*pvp_rows)(int, int, int, int, int, int, int, int, float*);
+ int (*pvp_span)(int, int, double, float*);
+ int (*pvp_scroll)(int, int, double, double, const char*, const char*);
  int (*journal_open)(int, int, int64_t, int, int*);
  int (*journal_bounds)(int, int, int, float*);
  int (*journal_window)(int, int, int, int, int, int, int, const char*);
@@ -536,6 +548,18 @@ void bind_client() {
  bind("EffectBounds", api.effect_bounds);
  bind("EffectPick", api.effect_pick);
  bind("EffectClose", api.effect_close);
+ bind("PvpOpen", api.pvp_open);
+ bind("PvpBounds", api.pvp_bounds);
+ bind("PvpRef", api.pvp_ref);
+ bind("PvpLabel", api.pvp_label);
+ bind("PvpAction", api.pvp_action);
+ bind("PvpWindow", api.pvp_window);
+ bind("PvpPick", api.pvp_pick);
+ bind("PvpClose", api.pvp_close);
+ bind("PvpRow", api.pvp_row);
+ bind("PvpRows", api.pvp_rows);
+ bind("PvpSpan", api.pvp_span);
+ bind("PvpScroll", api.pvp_scroll);
  bind("JournalOpen", api.journal_open);
  bind("JournalNoteOpen", api.journal_note_open);
  bind("JournalNoteFocus", api.journal_note_focus);
@@ -1145,6 +1169,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarIcon,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
+                PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 JournalOpen, JournalBounds, JournalWindow, JournalPick, JournalClose,
                 JournalNoteOpen, JournalNoteFocus, JournalNoteInput, JournalNotePointer, JournalNoteText, JournalNoteMetrics,
                 JournalLabelRef, JournalLabel, JournalRow, JournalRows, JournalSpan, JournalScroll,
@@ -1358,6 +1383,18 @@ Method methods[] = {
  {Op::EffectBounds, "effect_bounds", "iuli", {"generation", "owner", "view", "index"}},
  {Op::EffectPick, "effect_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::EffectClose, "effect_close", "iul", {"generation", "owner", "view"}},
+ {Op::PvpOpen, "pvp_open", "iiu", {"generation", "view", "owner"}},
+ {Op::PvpBounds, "pvp_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::PvpRef, "pvp_ref", "iii", {"generation", "view", "slot"}},
+ {Op::PvpLabel, "pvp_label", "iiis", {"generation", "view", "slot", "caption"}},
+ {Op::PvpAction, "pvp_action", "iiisi", {"generation", "view", "slot", "icon", "enabled"}},
+ {Op::PvpWindow, "pvp_window", "iiiiii", {"generation", "view", "x", "y", "pressed", "hover"}},
+ {Op::PvpPick, "pvp_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::PvpClose, "pvp_close", "ii", {"generation", "view"}},
+ {Op::PvpRow, "pvp_row", "iiiuiiiisss", {"generation", "view", "index", "player_id", "own_likes", "incoming_likes", "member", "reaction", "name", "attitude", "reaction_label"}},
+ {Op::PvpRows, "pvp_rows", "iiiiiiii", {"generation", "view", "count", "top", "selected", "pressed", "hover", "locked"}},
+ {Op::PvpSpan, "pvp_span", "iif", {"generation", "view", "time"}},
+ {Op::PvpScroll, "pvp_scroll", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
  {Op::JournalOpen, "journal_open", "iiui", {"generation", "view", "owner", "page"}},
  {Op::JournalBounds, "journal_bounds", "iii", {"generation", "view", "index"}},
  {Op::JournalWindow, "journal_window", "iiiiiiis", {"generation", "view", "x", "y", "pressed", "hover", "sort", "caption"}},
@@ -2429,12 +2466,48 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
   }
+  case Op::PvpOpen:
+   rc = client.pvp_open(integers[0], integers[1], object_ids[2]);
+   break;
+  case Op::PvpAction:
+   rc = client.pvp_action(integers[0], integers[1], integers[2], text[0].c_str(), integers[4]);
+   break;
+  case Op::PvpWindow:
+   rc = client.pvp_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
+   break;
+  case Op::PvpRow:
+   rc = client.pvp_row(integers[0], integers[1], integers[2], object_ids[3], integers[4], integers[5],
+                       integers[6], integers[7], text[0].c_str(), text[1].c_str(), text[2].c_str());
+   break;
+  case Op::PvpRows: {
+   std::array<float, 4> value{};
+   rc = client.pvp_rows(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+                        integers[6], integers[7], value.data());
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (float n : value) result->append(Variant(static_cast<double>(n)));
+   }
+   break;
+  }
+  case Op::PvpSpan: {
+   float value{};
+   rc = client.pvp_span(integers[0], integers[1], numbers[2], &value);
+   if (!rc) result.emplace(static_cast<double>(value));
+   break;
+  }
+  case Op::PvpScroll:
+   rc = client.pvp_scroll(integers[0], integers[1], numbers[2], numbers[3], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::PvpClose:
+   rc = client.pvp_close(integers[0], integers[1]);
+   break;
   case Op::JournalWindow:
    rc = client.journal_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], text[0].c_str());
    break;
+  case Op::PvpRef:
   case Op::JournalLabelRef: {
    int ref{};
-   rc = client.journal_label_ref(integers[0], integers[1], integers[2], &ref);
+   rc = (method.op == Op::PvpRef ? client.pvp_ref : client.journal_label_ref)(integers[0], integers[1], integers[2], &ref);
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
   }
@@ -2449,8 +2522,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                            m ? byte_at(b.data, 0) : nullptr, static_cast<int>(m));
    break;
   }
+  case Op::PvpLabel:
   case Op::JournalLabel:
-   rc = client.journal_label(integers[0], integers[1], integers[2], text[0].c_str());
+   rc = (method.op == Op::PvpLabel ? client.pvp_label : client.journal_label)(integers[0], integers[1], integers[2], text[0].c_str());
    break;
   case Op::SheetOpen:
    rc = client.sheet_open(integers[0], integers[1], object_ids[2], object_ids[3], text[0].c_str());
@@ -2522,10 +2596,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
    break;
   }
+  case Op::PvpBounds:
   case Op::JournalBounds:
   case Op::SheetBounds: {
    std::array<float, 4> rect{};
-   auto bounds = method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
+   auto bounds = method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
    rc = bounds(integers[0], integers[1], integers[2], rect.data());
    if (!rc) result.emplace(rect);
    break;
@@ -2533,10 +2608,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::SheetWindow:
    rc = client.sheet_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
+  case Op::PvpPick:
   case Op::JournalPick:
   case Op::SheetPick: {
    int slot{};
-   auto pick = method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
+   auto pick = method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
    rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
    break;
@@ -2825,6 +2901,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
+       method.op == Op::PvpRef || method.op == Op::PvpBounds || method.op == Op::PvpPick ||
+       method.op == Op::PvpRows || method.op == Op::PvpSpan ||
        method.op == Op::JournalLabelRef || method.op == Op::JournalRows || method.op == Op::JournalSpan ||
        method.op == Op::JournalOpen || method.op == Op::JournalBounds || method.op == Op::JournalPick ||
        method.op == Op::SheetBounds || method.op == Op::SheetPick ||

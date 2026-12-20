@@ -91,6 +91,8 @@ func configure(viewport: Window) -> String:
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"action_queue_art", &"action_queue_open", &"action_queue_button", &"action_queue_bounds", &"action_queue_pick", &"action_queue_close",
 			&"effect_open", &"effect_button", &"effect_bounds", &"effect_pick", &"effect_close",
+			&"pvp_open", &"pvp_bounds", &"pvp_ref", &"pvp_label", &"pvp_action", &"pvp_window", &"pvp_pick", &"pvp_close",
+			&"pvp_row", &"pvp_rows", &"pvp_span", &"pvp_scroll",
 			&"journal_note_open", &"journal_note_focus", &"journal_note_input", &"journal_note_pointer", &"journal_note_text", &"journal_note_metrics",
 			&"journal_label_ref", &"journal_label", &"journal_row", &"journal_rows", &"journal_span", &"journal_scroll",
 			&"journal_open", &"journal_bounds", &"journal_window", &"journal_pick", &"journal_close",
@@ -595,6 +597,10 @@ func _sync_blind_lights(world) -> bool:
 
 func _release_hud_strips(ui) -> String:
 	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
+	var players = ui.desktop.players_frame
+	if is_instance_valid(players) and players.alloy_header != null:
+		var error: String = players.alloy_header.release(_generation)
+		if not error.is_empty(): return error
 	var journal = ui.desktop.journal_frame
 	if is_instance_valid(journal) and journal.alloy_header != null:
 		var release_error: String = journal.alloy_header.release(_generation)
@@ -734,6 +740,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.sheet_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.journal_frame.alloy_header.sync(_generation, _hud_pixel)): return false
+	if not _accept(ui.desktop.players_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
 func _sync_members(party, art) -> bool:

@@ -6,6 +6,8 @@ const Bar=preload("res://systems/native_scrollbar.gd")
 var desktop
 var panel
 var frame
+var alloy_header
+var help_text:=""
 var assets
 var models: Dictionary={}
 var layouts: Dictionary={}
@@ -32,18 +34,34 @@ var captured: Dictionary={}
 var popup
 func configure(owner,catalog,cache_path: String) -> void:
 	desktop=owner; panel=owner.players; panel.native_skin=self; frame=owner.owner_ui.inventory.frame_skin
-	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared); frame.art.loaded.connect(art_loaded); frame.fonts.loaded.connect(font_loaded)
+	popup=preload("res://systems/native_party_invitation.gd").new(); add_child(popup); popup.configure(self)
+	if panel.alloy_inputs!=null:
+		set_process(false)
+		popup.defer_sources(catalog,cache_path)
+		alloy_header=preload("res://tools/alloy/cx_players.gd").new(self)
+		return
 	panel.visibility_changed.connect(func():
 		if not panel.wanted:
-			captured.clear()
-			for id in pending.keys():
-				if not pending[id].get("popup",false): pending.erase(id)
-			if layout_ready: clear_cards())
-	popup=preload("res://systems/native_party_invitation.gd").new(); add_child(popup); popup.configure(self)
-	schedule_sources()
-func schedule_sources() -> void:
-	for name in Plan.RESOURCES+["scrollbar_simple","pb_scrl_up","pb_scrl_down","pnl_util_ok","ctl_btn_pre_118","ctl_btn_xch"]: request_model(name)
-	for name in ["ingame_pvp","party_invitation"]:
+			release_players())
+	schedule_sources(catalog,cache_path)
+
+# The invitation is a separate window. Only a received invitation requests
+# its remaining Godot resources in an Alloy session.
+func schedule_sources(catalog,cache_path: String) -> void:
+	if closed or assets!=null: return
+	var resources:=["pnl_util_ok","ctl_btn_pre_118","ctl_btn_xch"]
+	var guis:=["party_invitation"]
+	assets=Assets.new()
+	if alloy_header!=null:
+		popup.add_child(assets)
+	else:
+		add_child(assets)
+		resources=Plan.RESOURCES+["scrollbar_simple","pb_scrl_up","pb_scrl_down"]+resources
+		guis.push_front("ingame_pvp")
+		frame.fonts.loaded.connect(font_loaded)
+	assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared); frame.art.loaded.connect(art_loaded)
+	for name in resources: request_model(name)
+	for name in guis:
 		var id: int=assets.request(name,2047,"gff")
 		if id<0: fail(name+": "+str(assets.failure)); return
 		jobs[id]="@"+name
@@ -78,7 +96,11 @@ func prepared(id: int,result: Dictionary) -> void:
 	if name.begins_with("@"):
 		var key:=name.substr(1); layouts[key]=result.value.root; collect_models(layouts[key])
 	else: models[name]=result.value
-	if not jobs.is_empty() or not failure.is_empty() or layouts.size()<2: return
+	if not jobs.is_empty() or not failure.is_empty(): return
+	if alloy_header!=null:
+		popup.activate(layouts.party_invitation,models)
+		return
+	if layouts.size()<2: return
 	definition=Plan.parse(layouts.ingame_pvp,models)
 	if not str(definition.error).is_empty(): fail(str(definition.error)); return
 	activate(); popup.activate(layouts.party_invitation,models); call_deferred("try_admit")
@@ -95,7 +117,7 @@ func art_loaded(key: String,image: Texture2D,_bounds: Dictionary) -> void:
 	for entry in images.values():
 		var target: Object=entry.target.get_ref()
 		if entry.key==key and is_instance_valid(target) and not target.is_queued_for_deletion(): target.texture=image; target.show()
-	call_deferred("try_admit")
+	if alloy_header==null: call_deferred("try_admit")
 func font_loaded(_name: String) -> void: call_deferred("try_admit")
 func art_and_font_ready(node: Node) -> bool:
 	if node is Control and node.has_meta("native_font_resource"):
@@ -106,6 +128,7 @@ func art_and_font_ready(node: Node) -> bool:
 		if not art_and_font_ready(child): return false
 	return true
 func admission_ready() -> bool:
+	if alloy_header!=null: return not closed and layout_ready and panel.is_visible_in_tree()
 	if closed or rendering or not layout_ready or not popup.layout_ready or not failure.is_empty(): return false
 	if is_instance_valid(bar) and not bar.art_ready:
 		if not bar.failure.is_empty(): fail(bar.failure)
@@ -124,7 +147,7 @@ func admission_ready() -> bool:
 			if not frame.art.textures.has(key) or pair[0].texture!=frame.art.textures[key]: return false
 	return art_and_font_ready(stage) and art_and_font_ready(popup.panel)
 func try_admit() -> void:
-	if closed or not panel.wanted or panel.visible: return
+	if alloy_header!=null or closed or not panel.wanted or panel.visible: return
 	if admission_ready():
 		panel.show(); panel.move_to_front(); panel._clamp()
 func make_label(parent: Control,entry: Dictionary,value: String) -> Label:
@@ -175,15 +198,41 @@ func row_entry(source: Dictionary,origin: Vector2) -> Dictionary:
 func clear_cards() -> void:
 	for card in cards.values(): card.button.get_parent().remove_child(card.button); card.button.queue_free()
 	cards.clear()
+func _select_available() -> void:
+	selected=mini(selected,panel.rows.size()-1) if not panel.rows.is_empty() else -1
+	if selected<0 and not panel.rows.is_empty(): selected=panel.rows.size()-1
+func accept_players(view_id: int,entries: Array) -> void:
+	if closed or alloy_header==null or not panel.wanted: return
+	var previous:=selected_row()
+	panel.view_id=view_id
+	panel.rows=entries
+	selected=-1
+	if not previous.is_empty():
+		for index in entries.size():
+			var row: Dictionary=entries[index]
+			if row.playerId==previous.playerId and row.objectId==previous.objectId and row.characterId==previous.characterId and row.account==previous.account:
+				selected=index
+				break
+	_select_available()
+func reaction_ref(reaction_code: int) -> int:
+	return int({0:0x1918,1:0x1919,2:0x1917}.get(reaction_code,0x1076b))
+func reaction_color(reaction_code: int) -> Color:
+	return {0:Color(0.26,0.29,0.8),1:Color(0.16,0.59,0.06),2:Color(0.83,0.14,0.09)}.get(reaction_code,Color(0.5,0.5,0.5))
+func attitude_ref(member: bool) -> int:
+	return 0xf93b if member else 7999
+func pvp_caption() -> String:
+	var pvp:=int(desktop.state.get("area",{}).get("pvp",-1))
+	var refs: Dictionary={0:0x1f53,1:0x1f52,2:0x1f54}
+	if not refs.has(pvp): return ""
+	return desktop.owner_ui.text.raw({"strRef":0x1f51})+": "+desktop.owner_ui.text.raw({"strRef":refs[pvp]})
 func render() -> void:
-	if not layout_ready: return
+	if alloy_header!=null or not layout_ready: return
 	rendering=true
 	var present: Dictionary={}
 	for row in panel.rows: present[int(row.playerId)]=row
 	for id in cards.keys():
 		if not present.has(id): cards[id].button.get_parent().remove_child(cards[id].button); cards[id].button.queue_free(); cards.erase(id)
-	selected=mini(selected,panel.rows.size()-1) if not panel.rows.is_empty() else -1
-	if selected<0 and not panel.rows.is_empty(): selected=panel.rows.size()-1
+	_select_available()
 	for index in panel.rows.size():
 		var row: Dictionary=panel.rows[index]; var id:=int(row.playerId); var origin: Vector2=definition.view.position-definition.row_step*index
 		if not cards.has(id):
@@ -197,34 +246,50 @@ func render() -> void:
 			attitude.pressed.connect(func():if valid_card(card): attitude_click(id))
 		var card: Dictionary=cards[id]; var data: Dictionary=frame.button_geometry[card.button.get_instance_id()]; var entry:=row_entry(definition.row,origin); data.offset=entry.offset; data.rect=entry.rect; frame.update_button(card.button.get_instance_id())
 		card.name.text=row.label; card.button.set_pressed_no_signal(index==selected); reskin(card.button,"gui_ig_happyface" if row.incomingLikes!=0 else "gui_ig_madface")
-		card.attitude.set_pressed_no_signal(row.ownLikes==0); card.attitude.disabled=row.member or not pending.is_empty(); card.caption.text=desktop.owner_ui.text.raw({"strRef":0xf93b if row.member else 7999})
-		var refs: Dictionary={0:0x1918,1:0x1919,2:0x1917}; var colors: Dictionary={0:Color(0.26,0.29,0.8),1:Color(0.16,0.59,0.06),2:Color(0.83,0.14,0.09)}; card.reaction.text=desktop.owner_ui.text.raw({"strRef":int(refs.get(row.reaction,0x1076b))}); card.reaction.add_theme_color_override("font_color",colors.get(row.reaction,Color(0.5,0.5,0.5)))
+		card.attitude.set_pressed_no_signal(row.ownLikes==0); card.attitude.disabled=row.member or not pending.is_empty(); card.caption.text=desktop.owner_ui.text.raw({"strRef":attitude_ref(row.member)})
+		card.reaction.text=desktop.owner_ui.text.raw({"strRef":reaction_ref(row.reaction)}); card.reaction.add_theme_color_override("font_color",reaction_color(row.reaction))
 	tree.custom_minimum_size.y=maxf(0,definition.row.rect.position.y-definition.view.position.y+definition.row.rect.size.y+maxi(0,panel.rows.size()-1)*definition.row_step.y); update_actions()
-	var pvp:=int(desktop.state.get("area",{}).get("pvp",-1)); var refs: Dictionary={0:0x1f53,1:0x1f52,2:0x1f54}; pvp_label.text=desktop.owner_ui.text.raw({"strRef":0x1f51})+": "+desktop.owner_ui.text.raw({"strRef":refs[pvp]}) if refs.has(pvp) else ""
+	pvp_label.text=pvp_caption()
 	rendering=false; try_admit()
 func valid_card(card: Dictionary) -> bool: return panel.wanted and cards.get(card.id)==card and is_instance_valid(card.button) and card.button.is_inside_tree()
 func selected_row() -> Dictionary: return panel.rows[selected] if selected>=0 and selected<panel.rows.size() else {}
-func select_player(id: int,notify: bool) -> void:
+func select_player(id: int,notify: bool) -> bool:
+	if alloy_header!=null and (closed or not panel.wanted or not layout_ready or not panel.is_visible_in_tree()): return false
 	for index in panel.rows.size():
 		if int(panel.rows[index].playerId)!=id: continue
-		selected=index; render()
+		if alloy_header!=null and not rows().has(panel.rows[index]): return false
+		selected=index
+		if alloy_header==null: render()
 		if notify: send("native-players",{"operation":"select","playerId":id,"targetId":int(panel.rows[index].characterId)})
-		return
+		return true
+	return false
 func action_context() -> Dictionary:
-	var row:=selected_row(); return {"scope":scope(),"view":panel.view_id,"id":int(row.get("playerId",-1)),"target":int(row.get("objectId",-1)),"character":int(row.get("characterId",-1)),"inviter":invitation()}
-func update_actions() -> void:
+	var row:=selected_row(); return {"scope":scope(),"view":panel.view_id,"id":int(row.get("playerId",-1)),"target":int(row.get("objectId",-1)),"character":int(row.get("characterId",-1)),"inviter":invitation(),"lifetime":panel.players_lifetime,"leader":bool(flags().get("leader",false)),"member":bool(row.get("member",false))}
+func action_states() -> Dictionary:
 	var row:=selected_row(); var invited:=invitation()>=0; var member:=bool(row.get("member",false)); var leader:=bool(flags().get("leader",false))
-	var states: Dictionary={"invitebutton":["ir_accept",0x1051d,invited],"leavebutton":["ir_reject",0x1051c,invited],"transferbutton":["ir_ignore",0x1051b,invited],"tellbutton":["ir_chat",0x104db,not row.is_empty()]}
-	if not invited:
-		states.invitebutton=["ir_kick" if member else "ir_invite",0x42c if member else 0x42b,not row.is_empty() and (not member or leader)]
-		states.leavebutton=["ir_leave",0x42f,member]; states.transferbutton=["ir_transleader",0x18ef,member and leader]
+	var available:=pending.is_empty()
+	var states: Dictionary={}
+	if invited:
+		states.invitebutton={"icon":"ir_accept","tooltip":0x1051d,"enabled":available}
+		states.leavebutton={"icon":"ir_reject","tooltip":0x1051c,"enabled":available}
+		states.transferbutton={"icon":"ir_ignore","tooltip":0x1051b,"enabled":available}
+	else:
+		states.invitebutton={"icon":"ir_kick" if member else "ir_invite","tooltip":0x42c if member else 0x42b,"enabled":available and not row.is_empty() and (not member or leader)}
+		states.leavebutton={"icon":"ir_leave","tooltip":0x42f,"enabled":available and member}
+		states.transferbutton={"icon":"ir_transleader","tooltip":0x18ef,"enabled":available and member and leader}
+	states.tellbutton={"icon":"ir_chat","tooltip":0x104db,"enabled":available and not row.is_empty()}
+	return states
+func update_actions() -> void:
+	var states:=action_states()
 	for tag in states:
-		reskin(buttons[tag],states[tag][0]); buttons[tag].tooltip_text=desktop.owner_ui.text.raw({"strRef":int(states[tag][1])}); buttons[tag].disabled=not states[tag][2] or not pending.is_empty()
+		reskin(buttons[tag],states[tag].icon); buttons[tag].tooltip_text=desktop.owner_ui.text.raw({"strRef":states[tag].tooltip}); buttons[tag].disabled=not states[tag].enabled
 func invoke(tag: String) -> void:
-	if not panel.wanted or not layout_ready or not buttons.has(tag) or buttons[tag].disabled: return
-	var now:=action_context(); var began: Dictionary=captured.get(tag,now); captured.erase(tag)
-	if began!=now: return
+	if closed or not panel.wanted or not layout_ready: return
+	var now:=action_context(); var began: Dictionary=captured.get(tag,now if alloy_header==null else {}); captured.erase(tag)
+	if began!=now or not action_states().get(tag,{}).get("enabled",false): return
+	if alloy_header==null and (not buttons.has(tag) or buttons[tag].disabled): return
 	var row:=selected_row(); var invited:=invitation()>=0
+	if alloy_header!=null and (not panel.is_visible_in_tree() or (not row.is_empty() and not rows().has(row))): return
 	if tag=="tellbutton":
 		send("native-players",{"operation":"tell","playerId":int(row.playerId),"targetId":int(row.objectId)}); desktop.owner_ui.chat.prime_tell(row.label); return
 	var operation: String={"invitebutton":"accept","leavebutton":"reject","transferbutton":"ignore"}.get(tag,"") if invited else {"invitebutton":"kick" if row.get("member",false) else "invite","leavebutton":"leave","transferbutton":"transfer"}.get(tag,"")
@@ -234,30 +299,51 @@ func invoke(tag: String) -> void:
 	else: message.playerId=int(row.playerId); message.targetId=int(row.characterId)
 	send("native-party",message)
 func attitude_click(id: int) -> void:
-	if not pending.is_empty(): render(); return
-	select_player(id,true); var row:=selected_row()
+	if not pending.is_empty():
+		if alloy_header==null: render()
+		return
+	if not select_player(id,true): return
+	var row:=selected_row()
 	if row.get("member",false): return
-	send("native-player-attitude",{"playerId":id,"likes":int(row.ownLikes)==0}); render()
+	send("native-player-attitude",{"playerId":id,"targetId":int(row.characterId),"likes":int(row.ownLikes)==0})
+	if alloy_header==null: render()
 func send(kind: String,value: Dictionary,from_popup: bool=false) -> void:
 	serial+=1; var message:=value.duplicate(); message.kind=kind; message.requestId=serial; pending[serial]={"scope":scope(),"view":panel.view_id,"operation":value.get("operation",""),"popup":from_popup}; desktop.command(message)
-	if layout_ready: update_actions()
+	if alloy_header==null and layout_ready: update_actions()
+func set_help(value: String) -> void:
+	help_text=value
+	if is_instance_valid(help_label): help_label.text=value
 func receive(message: Dictionary) -> void:
 	var id:=int(message.get("requestId",-1))
 	if not pending.has(id): return
 	var current: Dictionary=pending[id]
 	if current.scope!=scope() or current.scope!=[int(message.get("generation",-1)),int(message.get("areaId",-1)),int(message.get("actorId",-1))]: return
 	pending.erase(id)
-	if not message.get("accepted",false): help_label.text=str(message.get("text","Player action could not be sent."))
-	render(); popup.receive(message)
+	if not message.get("accepted",false) and (current.popup or current.view==panel.view_id or alloy_header==null):
+		set_help(str(message.get("text","Player action could not be sent.")))
+	if alloy_header==null: render()
+	popup.receive(message)
+func release_players() -> void:
+	captured.clear()
+	for id in pending.keys():
+		if not pending[id].popup: pending.erase(id)
+	if alloy_header!=null:
+		alloy_header.cancel_input()
+		layout_ready=false
+		selected=-1
+		help_text=""
+	elif layout_ready: clear_cards()
 func reset_view() -> void:
-	pending.clear(); captured.clear(); selected=-1
-	if layout_ready: clear_cards()
+	release_players()
+	pending.clear(); selected=-1
 	if is_instance_valid(popup): popup.reset_view()
 func snapshot() -> Dictionary: return {"ready":layout_ready,"admitted":panel.visible,"art_ready":admission_ready(),"failure":failure,"pending_assets":jobs.size(),"rows":cards.size(),"selected":selected,"pending_actions":pending.size(),"native_only":true,"full_players_parity":false,"popup":popup.snapshot()}
 func close() -> void:
 	if closed: return
-	closed=true; reset_view(); images.clear(); jobs.clear(); assets.close(); popup.close()
+	closed=true; reset_view(); images.clear(); jobs.clear(); popup.close()
 	if is_instance_valid(bar): bar.close()
-	if frame.art.loaded.is_connected(art_loaded): frame.art.loaded.disconnect(art_loaded)
-	if frame.fonts.loaded.is_connected(font_loaded): frame.fonts.loaded.disconnect(font_loaded)
+	if not is_instance_valid(assets): return
+	assets.close()
+	if is_instance_valid(frame) and is_instance_valid(frame.art) and frame.art.loaded.is_connected(art_loaded): frame.art.loaded.disconnect(art_loaded)
+	if is_instance_valid(frame) and is_instance_valid(frame.fonts) and frame.fonts.loaded.is_connected(font_loaded): frame.fonts.loaded.disconnect(font_loaded)
 func _exit_tree() -> void: close()

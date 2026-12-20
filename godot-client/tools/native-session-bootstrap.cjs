@@ -38,6 +38,15 @@ app.whenReady().then(async()=>{
   const privateLogin=require('./private-login.cjs');barterPeerCdKey=await privateLogin.readPrivateKey(privateLogin.connectPrivatePipe(partnerPipe));
  }
  const status=await settings.status();
+ if(process.env.NWNANALOG_ALLOY_PLAYERS_PEER==='1'&&process.argv.includes('--alloy-live-trial')){
+  if(partnerPipe||loginPipe||!['--alloy-renderer','--local-only','--server=127.0.0.1:5135','--detailed-profiling=off',
+     '--native-shadow-lights=4'].every(arg=>process.argv.includes(arg))||process.argv.includes('--public-servers')||
+     !['PLAYERS_CHECK','HUD_CHECK','FUNCTIONAL_CHECK'].every(flag=>process.env['NWNANALOG_ALLOY_'+flag]==='1'))
+   throw Error('The second player requires the dedicated local Players test');
+  // Keep the main player selected. The second participant uses the other
+  // saved login only for this visit, through the existing session startup.
+  barterPeerCdKey=await settings.otherLocalPlayerKey();
+ }
  let userDirectory;for(const name of ['Neverwinter Nights.0','Neverwinter Nights']){const candidate=path.join(app.getPath('documents'),name);try{await fs.access(path.join(candidate,'nwsync/nwsyncmeta.sqlite3'));userDirectory=candidate;break;}catch{}}
  userDirectory??=path.join(app.getPath('documents'),'Neverwinter Nights');
  const args=process.argv.slice(2);let cdKey=privateTestKey;privateTestKey='';

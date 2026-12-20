@@ -17,9 +17,18 @@ var enabled:=true
 var preferences
 var layout_ready:=false
 var pending_id:=-1
+var _catalog
+var _cache_path:=""
 func configure(owner) -> void:
+	set_process(false)
 	owner_frame=owner; var config:=ConfigFile.new()
 	if config.load(owner.panel.settings_path)==OK: enabled=bool(config.get_value("ui","party_invite_popup",true))
+func defer_sources(catalog,cache_path: String) -> void:
+	_catalog=catalog
+	_cache_path=cache_path
+	set_process(true)
+func _process(_delta: float) -> void:
+	if is_instance_valid(owner_frame) and not owner_frame.closed: observe()
 func bind_preferences(value) -> void:
 	preferences=value
 	# The stock HUD copies the setting when initialized. Its own checkbox
@@ -39,7 +48,11 @@ func observe() -> void:
 		seen=int(notice.serial)
 		return
 	wanted=true
-	if not layout_ready: return
+	if not layout_ready:
+		if _catalog!=null:
+			owner_frame.schedule_sources(_catalog,_cache_path)
+			_catalog=null
+		return
 	seen=int(notice.serial); pending_id=-1; state={"scope":scope.duplicate(),"inviter":inviter,"notice":seen}; panel.show(); panel.move_to_front(); panel._clamp()
 	var resolved: String=owner_frame.desktop.owner_ui.text.resolve({"strRef":0x104d8},owner_frame.desktop.actor_id,{"localCustomTokens":{0:str(notice.get("name",""))}})
 	body.clear(); body.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER); Text.append(body,preload("res://systems/native_data/rich_text.gd").parse(resolved)); body.pop(); check_button.set_pressed_no_signal(not enabled)
@@ -79,7 +92,7 @@ func set_enabled(value: bool) -> void:
 		config.set_value("ui","party_invite_popup",value)
 		error=config.save(owner_frame.panel.settings_path)
 	if error!=OK:
-		check_button.set_pressed_no_signal(not enabled); owner_frame.help_label.text="Could not save the party invitation preference."; return
+		check_button.set_pressed_no_signal(not enabled); owner_frame.set_help("Could not save the party invitation preference."); return
 	enabled=value
 func reply(operation: String) -> void:
 	if not wanted or pending_id>=0 or state.get("scope",[])!=owner_frame.scope() or int(state.get("inviter",-1))!=owner_frame.invitation(): return
@@ -104,5 +117,7 @@ func _input(event: InputEvent) -> void:
 			if window==panel: reply("ignore"); get_viewport().set_input_as_handled()
 			return
 func close() -> void:
+	set_process(false)
+	_catalog=null
 	reset_view()
 	if is_instance_valid(panel): panel.queue_free()

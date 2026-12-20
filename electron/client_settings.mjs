@@ -95,7 +95,20 @@ export class ClientSettings{
  }
  async cdKey(){
   await this.#queue;
-  const s=await this.#load(),target=s.loginProfiles.find(p=>p.id===s.activeProfileId)??s;
+  const s=await this.#load();
+  return this.#loginKey(s,s.loginProfiles.find(p=>p.id===s.activeProfileId)??s);
+ }
+ // Local two-player launcher only. Never change the selected profile or
+ // expose a profile selector through the settings IPC broker.
+ async otherLocalPlayerKey(){
+  await this.#queue;
+  const s=await this.#load();
+  const players=s.loginProfiles.filter(p=>p.protectedCdKey);
+  if(players.length!==2||!players.some(p=>p.id===s.activeProfileId))
+   throw Error('The Players test requires two saved logins with one selected');
+  return this.#loginKey(s,players.find(p=>p.id!==s.activeProfileId));
+ }
+ async #loginKey(s,target){
   if(!target.protectedCdKey)throw Error('Save or enter a CD key before connecting');
   if(!this.#protectionAvailable(s.version))throw Error('Windows-protected key storage is unavailable');
   const stored=Buffer.from(target.protectedCdKey,'base64');

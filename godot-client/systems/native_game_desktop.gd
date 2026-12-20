@@ -204,7 +204,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self,catalog,cache_path)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
 	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self,catalog,cache_path)
-	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout); players.request.connect(input_request)
+	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout,ui.alloy_party); players.request.connect(input_request)
 	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self,catalog,cache_path)
 	level_up=preload("res://systems/server_level_up.gd").new(); ui.controls.add_child(level_up); level_up.setup(layout)
 	level_owner=preload("res://systems/native_level_up.gd").new(); level_owner.configure(self,level_up); level_up.request.connect(level_owner.input)
@@ -575,7 +575,8 @@ func sync() -> void:
 		current.get("replicated", {}).get("stats", {}).get("classes", []), rules.feats(current)]):
 		refresh_book()
 	if journal.wanted and changed("journal",[state.get("journal",{}),rules.text.revision,journal_frame.minutes_per_hour]): refresh_journal(journal.page)
-	if players.wanted and changed("players",[players_frame.rows(),current.get("replicated",{}).get("party",{})]): refresh_players()
+	if players.wanted and changed("players",[players_frame.rows(),current.get("replicated",{}).get("party",{}),
+			current.get("nativeLifetime"),current.get("clientKnownLifetime"),rules.text.revision]): refresh_players()
 	if area_map.wanted: refresh_map()
 func party_position(id: int) -> Variant:
 	var object: Dictionary=objects.get(id,{})
@@ -1402,7 +1403,9 @@ func input_request(message: Dictionary) -> void:
 				command({"kind":"native-panel","panel":"journal","open":false,"journalLifetime":journal.journal_lifetime})
 		"players-open": refresh_players()
 		"players-attitude":
-			if int(message.viewId)==players.view_id and int(message.entryId)<players.rows.size(): command({"kind":"native-player-attitude","playerId":players.rows[int(message.entryId)].playerId,"likes":message.likes})
+			if int(message.viewId)==players.view_id and int(message.entryId)>=0 and int(message.entryId)<players.rows.size():
+				var player: Dictionary=players.rows[int(message.entryId)]
+				command({"kind":"native-player-attitude","playerId":player.playerId,"targetId":player.characterId,"likes":message.likes})
 		"map-open": refresh_map(true)
 		"radial-select": radial_select(message)
 		"radial-back":

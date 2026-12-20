@@ -108,7 +108,14 @@ const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
 const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
 const journalFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1';
-const hudFixture=associateTrial||effectFixture||journalFixture;
+const playersFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_PLAYERS_CHECK==='1';
+const playersPeer=playersFixture&&process.env.NWNANALOG_ALLOY_PLAYERS_PEER==='1';
+if(playersPeer&&(!localOnly||!alloyRenderer||process.argv.includes('--public-servers')||actionCheck))
+ throw Error('Dedicated local Players visit required');
+if(playersFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
+   !['NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key)))
+ throw Error('Use the Players fixture separately from other HUD visits');
+const hudFixture=associateTrial||effectFixture||journalFixture||playersFixture;
 if(journalFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
    !['NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key)))
  throw Error('Use the journal fixture separately from other HUD visits');
@@ -167,7 +174,7 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
-const fixtureHome=path.join(root,'runtime-logs',journalFixture?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
+const fixtureHome=path.join(root,'runtime-logs',playersFixture?'players-trials':journalFixture?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
 if(hudFixture&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated HUD trial name');
 const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
 const output=path.join(reportsDirectory,run+'.json'),nativeReport=path.join(reportsDirectory,run+'.native.json');
@@ -433,7 +440,14 @@ async function finish(reason){
    }
   }
   if(alloyLiveTrial){
-   if(journalFixture){
+   if(playersFixture){
+    report.alloyPlayersCheck=value.alloy_live_check??null;
+    report.playersVerified=require('./alloy/players_receipts.cjs').verifyPlayers(report,value);
+    if(!report.playersVerified){
+     report.success=false;
+     report.failure??='Incomplete isolated CX Players roster, picks or release';
+    }
+   }else if(journalFixture){
     const trial=report.alloyJournalCheck=value.alloy_live_check??null,last=trial?.final,panels=trial?.panels;
     const sends=report.alloyJournalSends??[],wire=report.alloyJournalWire??[],updates=report.alloyJournalUpdates??[];
     const area=report.areas?.[0],positive=n=>Number.isSafeInteger(n)&&n>0;
@@ -1286,12 +1300,13 @@ async function finish(reason){
   if(!report.npcCombatIdentityPreflight.distinct)throw Error('NPC combat explicit participant matches the busy reference identity');
  }
  let barterPeerKey=startup.barterPeerCdKey??'';delete startup.barterPeerCdKey;
- if(barterPeerKey&&(!actionCheck||!actionBarterCheck&&!actionLobbyPagesCheck))throw Error('Participant credentials require an owned two-participant test');
+ if(barterPeerKey&&!playersPeer&&(!actionCheck||!actionBarterCheck&&!actionLobbyPagesCheck))throw Error('Participant credentials require an owned two-participant test');
  if(recordLoading){const parent=localCheck?os.tmpdir():path.join(startup.settingsDirectory,'native-loading-recordings');await fs.mkdir(parent,{recursive:true});recordingDirectory=await fs.mkdtemp(path.join(parent,localCheck?'nwn-native-loading-recording-':'capture-'));const {NativeLoadingRecording}=await import('./native-loading-recording.mjs');loadingRecording=new NativeLoadingRecording(recordingDirectory);report.recordingDirectory=recordingDirectory;console.log('NATIVE LOADING RECORDING: '+recordingDirectory);}
  let associateReader;
  if(hudFixture){
-  const fixture=journalFixture?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=journalFixture&&process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'?'a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd':
+  const fixture=playersFixture?'GodotPlayers8':journalFixture?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
+  const hash=playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
+   journalFixture&&process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'?'a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd':
    journalFixture?'534bd3868fe3bf8c751e215a7ac3ae12df5aa21857490b8157ea5a3a6cd88f0e':
    effectFixture?'4ca09495e6a6f39602061ced22c5088ad17598738f5b2a2af430cbc4dcc0b5cc':
    'b586c212c5f7c77a2d17accd3754cb3991efceb2cf523fae7a3b9af26007e490';
@@ -1299,6 +1314,10 @@ async function finish(reason){
    const file=path.join(fixtureHome,name);
    if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==hash)
     throw Error('Expected the isolated authored '+fixture+' module in both catalogs');
+  }
+  if(playersFixture){
+   if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
+   Object.assign(report,{playersPeer,playersCommands:[],playersActions:[],playersEvents:[]});
   }
   if(journalFixture)report.journalOverflow=hash==='a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd';
   startup.userDirectory=path.join(fixtureHome,'client');
@@ -1350,6 +1369,14 @@ async function finish(reason){
  }
  settingsBroker=require('./settings-client.cjs').createSettingsClient({initial:startup.settings,onStatus:value=>{startup.settings=value;},fallbackKey:()=>savedKey});
  const settings=require('./settings-client.cjs').credentialSettings(settingsBroker,()=>startup.settings,()=>savedKey,{fixedResources:actionCheck||levelSourceCheck||scriptFloatingOwned});
+ if(playersPeer){
+  // Two local clients must represent different players. Do not record
+  // either account, identity or key in the trial report.
+  const {publicCdKey}=await import('../../electron/network_login_identity.mjs');
+  const distinct=publicCdKey(await settings.cdKey())!==publicCdKey(barterPeerKey);
+  report.playersIdentity={distinct};
+  if(!distinct)throw Error('The two Players trial participants have the same public identity');
+ }
  report.bootStage='loading-protocol-modules';const startupStatus=setInterval(()=>{void fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify({bootStage:report.bootStage,loaded:[...loaded].map(file=>path.relative(root,file))}));},2000);startupStatus.unref();
  for(const file of [output,nativeReport,...(creationApplyDiagnostic?[nativeReport+'.phases.jsonl',nativeReport+'.runtime.jsonl']:[])]){try{await fs.access(file);throw Error('Native report already exists');}catch(error){if(error.code!=='ENOENT')throw error;}}
  const {NativeCharacterPreviewStore}=await import('./native-character-preview-store.mjs');characterPreviewStore=await new NativeCharacterPreviewStore(path.join(portableData?path.join(portableData,'sessions'):path.join(root,'runtime-logs'),'native-character-previews',run)).open();
@@ -1402,7 +1429,7 @@ async function finish(reason){
  if(actionCheck)sourceFiles.push('tools/test-native-actions.ps1','tests/native_live_actions_probe.gd','tests/native_live_hud_probe.gd','tests/native_live_item_tooltip_probe.gd');
  sourceFiles.push('systems/server_store.gd');
  for(const file of ['../src/network_item_text_bubble.js','systems/native_item_tooltip.gd','systems/inventory_slot.gd','systems/native_barter_slot.gd','systems/server_inventory.gd','systems/native_barter.gd','systems/native_barter_view.gd','systems/native_nameplate.gd'])if(!sourceFiles.includes(file))sourceFiles.push(file);
- if(actionBarterCheck)sourceFiles.push('tools/native-barter-peer.mjs');
+ if(actionBarterCheck||playersPeer)sourceFiles.push('tools/native-barter-peer.mjs');
  for(const directory of ['native_data','native_render'])for(const file of await fs.readdir(path.join(project,'systems',directory)))if(file.endsWith('.gd'))sourceFiles.push('systems/'+directory+'/'+file);
  sourceFiles.push('systems/character_lobby.gd','systems/native_character_lobby.gd');
  sourceFiles.push('tools/native-engine-runtime.cjs','tools/native-performance-runtime.cjs','client-runtime-lock.json','tools/ensure-client-runtime.ps1','tools/prepare-release-test.ps1','tools/prepare-release-pack.gd','native/engine_patches/animation-mixer-batch-position-rotation.patch','native/engine_patches/pack-runtime-mesh-storage-properties.patch','tools/perf140/render/godot-rd-thread-return.patch');
@@ -1413,6 +1440,7 @@ async function finish(reason){
   }
   sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
  }
+ if(playersFixture)sourceFiles.push('tools/alloy/players_receipts.cjs');
  if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
   sourceFiles.push('tools/alloy/effect_receipts.cjs');
  if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
@@ -1695,6 +1723,21 @@ async function finish(reason){
    if(actionPolymorphCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.action==='appearance'&&row.id===current.world.localObjectId&&row.state?.appearance!==undefined){report.polymorphAppearanceEvents??=[];if(report.polymorphAppearanceEvents.length<32)report.polymorphAppearanceEvents.push({at:Date.now(),id:row.id,appearance:row.state.appearance,areaGeneration});}
    if(actionCombatPresentationCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.id===current.world.localObjectId&&row.state&&(row.state.animation!==undefined||row.state.facingTarget!==undefined)){report.combatPresentationReceived??=[];if(report.combatPresentationReceived.length<96)report.combatPresentationReceived.push({at:Date.now(),id:row.id,animation:row.state.animation,cast:row.state.cast,attacks:row.state.attacks?.length??0,facingTarget:row.state.facingTarget,pathCount:row.state.path?.length});}
    if(actionNpcCombatCheck&&message.kind==='object-updates')for(const row of message.records??[]){const object=current.world.registry.get(row.id);if(object?.objectType===5&&!object.replicationRemoved&&row.state&&(row.state.animation!==undefined||row.state.facingTarget!==undefined)){report.npcCombatReceived??=[];if(report.npcCombatReceived.length<128)report.npcCombatReceived.push({at:Date.now(),id:row.id,nativeLifetime:rawCombat.identity(object),generation:areaGeneration,areaId:current.world.areaId,animation:row.state.animation,attacks:structuredClone(row.state.attacks??[]),facingTarget:row.state.facingTarget,pathCount:row.state.path?.length,classesDisclosed:Object.hasOwn(object.replicated?.stats??{},'classes')});}}
+   if(playersPeer&&report.playersPartner&&areaGeneration===report.playersSolo.generation){
+    if(message.kind==='player-attitude'&&message.playerId===report.playersPartner.playerId&&
+       (report.playersAttitudes?.length??0)<64){
+     const {sourcePlayerId,playerId,likes,own}=message;
+     (report.playersAttitudes??=[]).push({sourcePlayerId,playerId,likes,own,step:report.playersPartner.operations.length});
+    }
+    if(message.kind==='player-list-delete'&&message.playerId===report.playersPartner.playerId&&
+       !current.world.players.has(message.playerId))report.playersPartner.removed=true;
+    // The module's SendMessageToPC replies arrive as server feedback.
+    if(message.kind==='combat-feedback'&&report.playersEvents.length<96){
+     const text=message.data?.strings?.[0]?.text;
+     if(typeof text==='string'&&/^NATIVE_PLAYERS_GUI_(?:(?:TYPE|INT):-?\d+|TARGET:(?:NativeBarterPartner)?)$/.test(text))
+      report.playersEvents.push(text);
+    }
+   }
    if(actionLobbyPagesCheck&&message.kind==='server-character-player'&&current===session&&connection===lobby.connection)report.lobbyPageWire.received.push({present:message.present,id:message.character.id,classes:message.character.classes??[]});
    if(actionPlayersCheck&&message.kind==='object-updates')for(const row of message.records){const misc=row.state?.light;if(misc?.field270!==undefined){report.captionTrace??=[];if(report.captionTrace.length>=64)report.captionTrace.shift();report.captionTrace.push({at:Date.now(),id:row.id,mode:misc.field270,text:String(misc.field278??'').slice(0,256)});}}
    if(actionBarterCheck&&(message.kind.startsWith('barter-')||message.kind==='object-updates'&&message.records.some(row=>row.action==='inventory'))){
@@ -2309,6 +2352,63 @@ async function finish(reason){
   if(message.generation!==session.areaGeneration||message.areaId!==session.world.areaId)throw Error('Native input belongs to a retired world');
   if(message.kind==='area-ready')entryPlayerArrivalSessions.get(session)?.areaReadyReceived(session);
   if(message.kind==='area-ready'){if(!session.areaReadySent)await session.areaReady(message.generation);report.areas.push({connection:lobby.connection,id:message.areaId,generation:message.generation});crashContext.record('area-ready',{connection:lobby.connection,areaId:message.areaId,generation:message.generation});return;}
+  if(playersFixture&&['native-players','native-party','native-player-attitude','native-chat-party'].includes(message.kind)){
+   const other=report.playersPartner;
+   if(!playersPeer||!other){
+    report.playersCommands.push({kind:message.kind,operation:message.operation});
+    throw Error('Unexpected action in the solo Players visit');
+   }
+   const {kind,operation,playerId,targetId,actorId,areaId,generation,connection,likes}=message;
+   report.playersActions.push({kind,operation,playerId,targetId,actorId,areaId,generation,connection,likes});
+   if(!barterPeer||!ownsConnection(message)||actorId!==report.playersSolo.actorId||playerId!==other.playerId||
+      session.world.players.get(playerId)?.name!=='NativeBarterPartner'||
+      !(kind==='native-player-attitude'&&typeof likes==='boolean'||kind==='native-players'&&['select','tell'].includes(operation))||
+      targetId!==(operation==='tell'?other.objectId:other.characterId))
+    throw Error('Unexpected target or operation in the two-player trial');
+  }
+  if(playersFixture&&message.kind==='test-players-solo'){
+   const {world}=session,actorId=world.localObjectId,areaId=world.areaId;
+   const self=[...world.players].find(([,player])=>player.objectId===actorId||player.character?.id===actorId);
+   if(report.playersSolo||!ownsConnection(message)||session.phase!=='playing'||message.actorId!==actorId||
+      !self||world.players.size!==1||report.endpoint!=='127.0.0.1:5135')throw Error('Missing isolated Players owner');
+   report.playersSolo={connection:lobby.connection,generation:session.areaGeneration,areaId,actorId,playerId:self[0],
+    size:world.players.size,pvp:world.registry.get(areaId)?.state?.pvp};
+   return;
+  }
+  if(playersPeer&&message.kind==='test-players-peer'){
+   const self=report.playersSolo,world=session.world,op=message.operation;
+   if(!self||!ownsConnection(message)||self.connection!==lobby.connection||self.areaId!==world.areaId||
+      self.actorId!==world.localObjectId||message.actorId!==self.actorId||self.generation!==session.areaGeneration||
+      session.phase!=='playing'||report.endpoint!=='127.0.0.1:5135')throw Error('Retired Players trial');
+   if(op==='start'){
+    if(barterPeerWork||world.players.size!==1||!barterPeerKey||!report.playersIdentity?.distinct)throw Error('Players participant already used or unavailable');
+    const key=barterPeerKey;barterPeerKey='';barterPeerAbort=new AbortController();
+    const participant=await import('./native-barter-peer.mjs');
+    barterPeerWork=participant.startPlayersParticipant({install,userDirectory,cdKey:key,
+     mainSession:session,signal:barterPeerAbort.signal,publish:()=>{}});
+    try{barterPeer=await barterPeerWork;}
+    catch(error){
+     report.playersStartup={stage:error.stage??'startup',phase:error.phase??'uncreated',reason:error.reasonCode??null,
+      connectionError:error.connectionError??null,codes:error.diagnosticCodes??[]};
+     throw Error('Players participant did not enter at '+report.playersStartup.stage);
+    }
+    if(ending){await barterPeer.close();barterPeer=null;return;}
+    const other=[...world.players].find(([,player])=>player.name==='NativeBarterPartner');
+    if(!other||world.players.size!==2||self.playerId===other[0]||!barterPeer.snapshot().ready||
+       ![other[1].objectId,other[1].character?.id].includes(barterPeer.snapshot().mainViewActorId))
+     throw Error('Missing mutual player disclosure');
+    report.playersPartner={playerId:other[0],objectId:other[1].objectId,characterId:other[1].character.id,
+     operations:['start'],removed:false};
+    return;
+   }
+   const other=report.playersPartner;
+   if(!other||!barterPeer||other.removed||world.players.size!==2||world.players.get(other.playerId)?.name!=='NativeBarterPartner'||
+      op!==['start','like','dislike','like','close'][other.operations.length])throw Error('Stale Players trial participant');
+   if(op==='close'){await barterPeer.close();barterPeer=null;}
+   else await barterPeer.perform('attitude',op==='like');
+   other.operations.push(op);
+   return;
+  }
   if(message.kind==='test-barter-peer'){
    if(!actionCheck||!actionBarterCheck||!ownsConnection(message))return;
    if(message.operation==='start-peer'){
@@ -2437,6 +2537,7 @@ async function finish(reason){
   else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId});
   else if(message.kind==='chat'){
    if(hudFixture){
+    if(playersFixture)throw Error('No chat sends in the Players test');
     const count=report.fixtureRequests??0;
     const commands=journalFixture?[1,2,3,0].map(n=>'-native-journal-'+n):
      effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
@@ -2506,6 +2607,11 @@ async function finish(reason){
   if(['inventory-open','inventory-close','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
  }
  const commandPump=new NativeCommandPump((message,scanSignal)=>command(message,session,send,scanSignal),(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;
+  if(playersFixture&&['test-players-solo','test-players-peer','native-players','native-party','native-player-attitude','native-chat-party'].includes(message.kind)){
+   report.playersRejected={kind:message.kind,operation:message.operation};
+   void finish('Rejected Players fixture command '+message.kind);
+   return;
+  }
   if(associateTrial&&['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))
    report.associateCommandRejected={kind:message.kind,operation:message.operation,request:message.requestId};
   if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,false,error.message);send({kind:'notice',text:error.message});lobby.error=error.message;lobby.emit();});
@@ -2592,7 +2698,7 @@ async function finish(reason){
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
- if(journalFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
+ if(journalFixture||playersFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
  if(localCheck||menuCheck||denseRendererTrial||alloyLiveTrial)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');

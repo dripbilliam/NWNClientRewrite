@@ -28,6 +28,22 @@ function harness(){
  return {s,peer,sent,deliver};
 }
 
+test('an attitude press cannot migrate to a replacement character or a new party member',async()=>{
+ const {s:session,sent}=harness();
+ session.world.players.set(20,{playerId:20,objectId:0xfffffffe,character:{id:0xfffffffe},isDM:false});
+ const press={actorId:PC,areaId:AREA,areaGeneration:2,playerId:20,targetId:0xfffffffe,likes:false};
+ const player=session.world.players.get(20);
+ player.character.id=0xfffffffd;
+ await assert.rejects(session.playerAttitude(press),/target changed/);
+ player.character.id=press.targetId;
+ session.world.party.push({id:press.targetId});
+ await assert.rejects(session.playerAttitude(press),/target changed/);
+ assert.equal(sent.length,0);
+ session.world.party.length=0;
+ await session.playerAttitude(press);
+ assert.equal(sent.length,1);
+});
+
 function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRenderer=alloyLiveTrial){
  // Run the production dispatch, including the actorId it derives from the live
  // session. Calling the session methods alone would bypass this ownership gate.

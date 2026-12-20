@@ -945,9 +945,11 @@ export class NetworkGameSession extends EventEmitter {
   else packet=panel==='journal'?journalWindowRequest(open):null;if(!packet)throw new Error('Unsupported native panel request');
   await (recordScope?.scoped?recordPeer:this.peer).sendGameMessage(packet);assertRecordCurrent();return{sent:true};
  }
- async playerAttitude({areaId,areaGeneration,actorId,playerId,likes}){
+ async playerAttitude({areaId,areaGeneration,actorId,playerId,targetId:acceptedTarget,likes}){
   const actor=this.controlledActor(areaId,areaGeneration),player=this.world.players.get(playerId);if(actorId!==actor.id||!player||player.isDM||player.objectId===actor.id||player.character?.id===actor.id)throw new Error('Native player attitude target is stale');
   const targetId=player.character?.id;if(!Number.isInteger(targetId)||targetId===OBJECT_INVALID)throw Error('That player character is not yet available');
+  if(acceptedTarget!==undefined&&(acceptedTarget!==targetId||this.world.party.some(row=>row.id===targetId)))
+   throw Error('Native player attitude target changed');
   await this.peer.sendGameMessage(playerAttitudeRequest({targetId,likes}));return{sent:true,serverAcknowledged:false};
  }
  async playerListInput({areaId,areaGeneration,actorId,operation,playerId,targetId}){

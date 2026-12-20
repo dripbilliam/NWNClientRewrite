@@ -39,12 +39,16 @@ var _pick: Callable
 var _bounds: Callable
 var _requested := -1
 
-func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable, rows := false, journal := false) -> void:
+func _init(skin, generation: int, view: int, picker: Callable, bounds: Callable, rows := false, journal := false, roster: Variant = null) -> void:
 	_panel = skin.panel
-	_page = _panel.page
+	_page = _panel.page if roster == null else -1
 	_body_slot = 16 if rows else 9
 	var stage: Control
-	if journal:
+	if roster != null:
+		_key = "players"
+		_positions = roster
+		stage = _panel.alloy_inputs
+	elif journal:
 		_key = _page
 		_positions = _panel.positions
 		_span_method = &"journal_span"
@@ -97,6 +101,9 @@ func _scrolled(value: float) -> void:
 	if not bar.updating_range and _view >= 0 and is_instance_valid(_panel) and _panel.view_id == _record:
 		_requested = roundi(value)
 
+func _begin_scroll(time: float) -> Variant:
+	return ClassDB.class_call_static(BACKEND, _span_method, _generation, _view, _page, time)
+
 func _publish_scroll(time: float, offset: float, up: String, down: String) -> String:
 	return ClassDB.class_call_static(BACKEND, _scroll_method, _generation, _view, _page, time, offset, up, down)
 
@@ -131,7 +138,7 @@ func sync() -> String:
 	var hooks: Variant = _bounds.call(_body_slot + 1)
 	if not hooks is Rect2 or hooks.size.y <= 0.0: return "Invalid CX document scroll hooks • " + str(hooks)
 	var size_time := Rail.size_time(Rail.size_pixels(hooks.size.y))
-	var span: Variant = ClassDB.class_call_static(BACKEND, _span_method, _generation, _view, _page, size_time)
+	var span: Variant = _begin_scroll(size_time)
 	if not span is float or not is_finite(span) or span <= 0.0: return "Missing CX document rail • " + str(span)
 	bar.set_document_range(metrics, metrics[3])
 	return bar.pose_document(span, _publish_scroll, _bounds, range(_body_slot + 2, _body_slot + 7))

@@ -2,6 +2,8 @@
 param(
  [ValidatePattern('^alloy-join-functional-gui39[a-z0-9-]{1,48}$')]
  [string]$Run,
+ [switch]$Players,
+ [switch]$PlayerPeer,
  [switch]$EffectIcons,
  [switch]$Journal,
  [switch]$JournalOverflow
@@ -11,7 +13,16 @@ $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
 if($Journal -and $EffectIcons){throw 'Use a separate isolated trial for each fixture.'}
-if($Journal){
+if($PlayerPeer -and -not $Players){throw 'The participant requires the isolated Players trial.'}
+if($Players -and ($Journal -or $EffectIcons)){throw 'Use the isolated Players fixture by itself.'}
+if($Players){
+ $module='GodotPlayers8'
+ $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotPlayers8.mod'
+ $hash='FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'
+ $folder='players-trials'
+ $label='Players'
+ $prefix='players-'
+}elseif($Journal){
  $module='GodotJournal2'
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotJournal2.mod'
  $hash='534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'
@@ -79,12 +90,13 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
 try{
- if($EffectIcons -or $Journal){
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_CHECK',$null,'Process')
+ if($EffectIcons -or $Journal -or $Players){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
    [Environment]::SetEnvironmentVariable($flag.Name,$null,'Process')
@@ -93,9 +105,14 @@ try{
   [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK',$null,'Process')
   [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_JOURNAL_CHECK',$null,'Process')
  }
+ $env:NWNANALOG_ALLOY_PLAYERS_PEER=if($PlayerPeer){'1'}else{'0'}
+ $maximumClients=if($PlayerPeer){'2'}else{'1'}
  $env:NWN_DO_NOT_NAT_PUNCH='1'
  $arguments=@('-userdirectory',('"'+$trial+'"'),'-port','5135','-publicserver','0','-servername',('"Owned Alloy '+$label+'"'),
-    '-maxclients','1','-servervault','0','-autosaveinterval','0','-module',$module)
+    '-maxclients',$maximumClients,'-servervault','0','-autosaveinterval','0','-module',$module)
+ # Match the original Players fixture. The server otherwise puts new
+ # arrivals into the first player's party before the roster has settled.
+ if($Players){$arguments+=@('-oneparty','0')}
  $owned=Start-Process -FilePath $server -WorkingDirectory (Split-Path $server) -ArgumentList $arguments -WindowStyle Hidden -PassThru
  [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH',$previous.NWN_DO_NOT_NAT_PUNCH,'Process')
  $ticks=$owned.StartTime.ToUniversalTime().Ticks
@@ -113,7 +130,8 @@ try{
  }while($true)
  $env:NWNANALOG_ALLOY_HUD_CHECK='1'
  $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
- if($Journal){
+ if($Players){$env:NWNANALOG_ALLOY_PLAYERS_CHECK='1'}
+ elseif($Journal){
   $env:NWNANALOG_ALLOY_JOURNAL_CHECK='1'
   $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW=if($JournalOverflow){'1'}else{'0'}
  }
@@ -123,7 +141,9 @@ try{
  & (Join-Path $client 'join-native.ps1') -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run $Run
  if($LASTEXITCODE -ne 0){throw "The $label client failed for $Run."}
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
- if($Journal){
+ if($Players){
+  if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer){throw 'Incomplete CX Players verification.'}
+ }elseif($Journal){
   if($report.success -ne $true -or $report.alloyJournalCheck.success -ne $true -or
      $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true -or $report.journalBodyVerified -ne $true){
    throw 'Incomplete journal panel, quest or subscription proof.'
