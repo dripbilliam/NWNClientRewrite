@@ -288,6 +288,8 @@ Small standalone keyboard exception for #39 under the pre-change push rule. The 
 
 Small standalone spell binding exception for #39 under the same pre-change push rule. CX's KeyNames.Code normally queries SDL. Without SDL it gives lowercase ASCII for letters and cannot resolve named function keys. The desktop sends physical window key codes to the shared CX keyboard dispatcher. Changing those events would break other controls and the open wheel. After a separately verified checkpoint, supply the actual window key name lookup to KeyNames only when SpellbookService reads its two standalone bindings. Keep CX chord parsing, mouse buttons, modifiers, ownership and dispatch intact. Do not install a global lookup or a key translation table.
 
+Small #39 standalone model access exception under the pre-change push rule. NWNAnalog needs the authored local height of HeadConjure and nested placeable head_hit nodes. DbAnim.PartWorld is the animated, placed pose. Dynamic props already carry their placement at tree creation and static trees can be flattened. ModelDef.Find locates the node, but DbAnim.RestWorld, which computes the authored transform through its original parent chain, is private. After a verified project push, change only that method's accessibility from private to internal on the separate standalone branch for the NWNAnalog input reader. Preserve its body, all existing users, model and animation ownership, shaders, original startup and the pinned checkout. This does not authorize any changes to the nameplate service or table.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

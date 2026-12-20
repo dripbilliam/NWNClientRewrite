@@ -144,6 +144,33 @@ func _capture_client(visit: Dictionary, stage: String) -> void:
 	visit.get_or_add("captures", {})[stage] = {"image":path.get_file(), "present":state.presents,
 		"width":bounds.size.x, "height":bounds.size.y}
 
+static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> String:
+	# Inspect the same disclosure and placement lookup used by the CX input.
+	# No GUI, forced hover or fake objects. This alone cannot prove a CX draw.
+	const Source = preload("res://tools/alloy/cx_plate_objects.gd")
+	var id: int = world.controlled_id
+	var actor := Source.object_facts(session_ui, world, id)
+	var report := {"controlled":id, "fields":actor.keys(), "targetTypes":{}, "named":0, "visible":0}
+	visit.plateInputs = report
+	var received: Dictionary = session_ui.text.objects.get(id, {})
+	if actor.is_empty() or not actor.visible or actor.type != 5 or actor.area != visit.area_id \
+			or actor.nativeLifetime != received.get("nativeLifetime") or actor.knownLifetime != received.get("clientKnownLifetime") \
+			or actor.position != world.motion.objects[id].render or str(actor.get("name", "")).is_empty():
+		return "Missing controlled nameplate data " + str(report)
+	for target in registry.tab_eligible_ids():
+		var facts := Source.object_facts(session_ui, world, target)
+		if facts.is_empty() or not facts.visible: continue
+		var source: Dictionary = session_ui.text.objects.get(target, {})
+		if facts.id != target or facts.area != visit.area_id or facts.type != source.get("objectType") \
+				or facts.nativeLifetime != source.get("nativeLifetime") or facts.knownLifetime != source.get("clientKnownLifetime"):
+			return "Nameplate target does not match the current disclosure"
+		var kind := str(facts.type)
+		report.targetTypes[kind] = int(report.targetTypes.get(kind, 0)) + 1
+		report.visible += 1
+		if not str(facts.get("name", "")).is_empty(): report.named += 1
+	if not Source.object_facts(session_ui, world, -1).is_empty(): return "Undisclosed nameplate ID admitted"
+	return ""
+
 func _check_map(visit: Dictionary, suffix: String) -> bool:
 	var renderer = session._alloy_renderer
 	var world = session.world
@@ -189,6 +216,14 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			or str(player.portraitKey).is_empty() or not player.health is Dictionary:
 		_fail("Incomplete DensePerf player panel or unexpected layout %s, expected %s" % [actual, panel])
 		return false
+	if OS.get_environment("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1":
+		if not result.functional_only or result.endpoint != "127.0.0.1:5135":
+			_fail("Nameplate checks require the isolated untimed server")
+			return false
+		issue = _plate_sources(ui, world, session.registry, visit)
+		if not issue.is_empty():
+			_fail(issue)
+			return false
 	_advance("quickbar", 30)
 	issue = await preload("res://tools/alloy/quickbar_check.gd").run(self, world, visit)
 	if session.closing or not is_processing(): return false

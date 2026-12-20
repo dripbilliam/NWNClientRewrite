@@ -1,0 +1,68 @@
+extends RefCounted
+
+# One live object lookup. CX owns caption selection, layout and lifetime.
+const Anchor = preload("res://systems/native_data/overhead_speech_anchor.gd")
+const Scope = preload("res://systems/native_data/overhead_speech_scope.gd")
+const Objects = preload("res://systems/native_render/object_stream.gd")
+
+static func object_facts(ui, world, id: int) -> Dictionary:
+	if not is_instance_valid(ui) or ui.closed or not is_instance_valid(world) or world.closed or world.retiring \
+			or ui.generation < 0 or ui.generation != world.generation or ui.area_id < 0 or ui.area_id != world.area_id:
+		return {}
+	var source: Dictionary = ui.text.objects.get(id, {})
+	if source.get("id") != id or source.get("areaId") != world.area_id or source.get("replicationRemoved", false) \
+			or source.get("destroyed", false) or not Scope.integer(source.get("objectType"), 1, Scope.MAX_ID):
+		return {}
+	var identity := Anchor.witness(source)
+	if identity.is_empty(): return {}
+	var kind := int(source.objectType)
+	var visible := false
+	if kind == 7:
+		# Trigger ownership is with TransitionTargets, outside world.instances.
+		var target = ui.world_registry.native_owners.get(id) if is_instance_valid(ui.world_registry) else null
+		if is_instance_valid(target) and target.has_method("bound_generation") and target.bound_generation(id) == world.generation:
+			if not Anchor.matches_witness(target.get_parent().objects.get(id, {}), identity): return {}
+			visible = true
+	else:
+		var placed: Dictionary = world.desired.get(id, {}).get("object", {})
+		if not Anchor.matches_witness(placed, identity) or placed.get("objectType") != kind: return {}
+		visible = world.alloy_placement_current(id, world.instances.get(id))
+
+	var position: Variant
+	if kind == 5:
+		position = world.motion.objects.get(id, {}).get("render")
+		if not position is Vector3 or not position.is_finite(): return {}
+	else:
+		var point := Objects.nwn_position(source)
+		if point.size() != 3: return {}
+		for axis in point:
+			if not (axis is int or axis is float) or not is_finite(axis): return {}
+		position = Vector3(point[0], point[1], point[2])
+	var facts := {"id": id, "nativeLifetime": identity[1], "knownLifetime": identity[2],
+		"type": kind, "area": world.area_id, "position": position, "visible": visible}
+	var state: Dictionary = source.get("replicated", {})
+	var item: Dictionary = source.get("item", state.get("item", {}))
+	if kind == 5:
+		var stored: Dictionary = ui.actor_names.name(source, ui.actor_name_context())
+		if stored.ready:
+			facts.name = stored.name
+			if stored.first.known: facts.first = stored.first.text
+			if stored.last.known: facts.last = stored.last.text
+			if stored.override.known: facts.overrideName = stored.override.text
+		if state.has("reaction"): facts.attitude = int(state.reaction)
+		if state.has("damageLevel"): facts.damage = int(state.damageLevel)
+	else:
+		var name: Variant = item.get("name", state.get("name", source.get("staticState", {}).get("name")))
+		if name != null: facts.name = ui.text.name(name, id)
+	if state.has("portrait"): facts.portrait = int(state.portrait)
+	if state.has("portraitRef"): facts.portraitRef = state.portraitRef
+	var misc: Dictionary = state.get("light", {})
+	if misc.has("field264"): facts.field264 = misc.field264
+	if misc.has("field26c"): facts.field26c = int(misc.field26c)
+	if kind == 6:
+		if item.has("field2b8"): facts.overrideMode = int(item.field2b8)
+		if item.has("field2c0"): facts.overrideText = item.field2c0
+	else:
+		if misc.has("field270"): facts.overrideMode = int(misc.field270)
+		if misc.has("field278"): facts.overrideText = misc.field278
+	return facts

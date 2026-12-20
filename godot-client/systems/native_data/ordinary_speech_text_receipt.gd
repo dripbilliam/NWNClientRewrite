@@ -174,6 +174,7 @@ static func prepare(receipt: Dictionary,text,current: Dictionary,for_log: bool=f
 		body=str(parsed.body)
 		presentation_bytes=parsed.get("bytes")
 	var result:={"ready":true,"body":body,"forced":float(receipt.forced)}
-	if for_log and presentation_bytes is PackedByteArray:result.bytes=presentation_bytes
+	# Preserve the BC1 bytes for CX as well as the independent BC0 log copy.
+	if presentation_bytes is PackedByteArray:result.bytes=presentation_bytes
 	receipt[key]=result.duplicate(true)
 	return result
