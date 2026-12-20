@@ -2,6 +2,7 @@ extends "res://tools/alloy/live_check.gd"
 ## The GodotQuick3 fixture adds a named henchman through its actual chat script.
 ## Only a server 13/1 may disclose that creature's independent inventory.
 const HudCheck := preload("res://tools/alloy/hud_tooltip_check.gd")
+const EMPTY_CELL := 0x7f000000
 var _visit := {}
 var _speaker := -1
 var _prior_receipt := 0
@@ -93,6 +94,99 @@ func _enter(world, ui, state: Dictionary) -> void:
 	_prior_receipt = other.window_receipt
 	_chat_view = chat.view
 	_send_party_line(true, chat)
+
+# Only the isolated wizard's 1x1 dagger moves, within the same backpack row.
+# All points and repository coordinates come from CX's actual cell hits.
+# The trial window stays in the background. Exercise the same native inventory-only
+# entry as cx_chat.gd when the HUD is suspended, without sending desktop input.
+func _inventory_pointer(cx, point: Vector2, button: int, down: bool) -> bool:
+	if not cx.revealed(): return false
+	var event: InputEventMouse
+	if button == 0:
+		event = InputEventMouseMotion.new()
+	else:
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = down
+		event = press
+	event.position = point
+	event.global_position = point
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	var error: String = cx.pointer_input(event)
+	if not error.is_empty(): return false
+	var at: Vector2i = cx._pixel(point)
+	var taken: Variant = ClassDB.class_call_static(cx.BACKEND, &"cx_inv_pointer", cx.generation,
+			cx.player, cx.view, button, int(button != 0 and down), at.x, at.y, 0)
+	return taken is int and (taken & 1) != 0 and cx.receive().is_empty()
+
+func _drag_player(owner, source: Dictionary, destination: Dictionary) -> void:
+	var cx = owner.alloy_inventory
+	var window: Window = session.root
+	var inverse := window.get_final_transform().affine_inverse()
+	var start := inverse * Vector2(source.x, source.y)
+	var finish := inverse * Vector2(destination.x, destination.y)
+	if not cx.blocks_pointer(start) or not cx.blocks_pointer(finish) or cx.keyboard or cx.dragging \
+			or window.gui_is_dragging() or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_SHIFT) \
+			or Input.is_key_pressed(KEY_ALT) or not owner.store.is_empty() and owner.store.get("open", false):
+		_fail("Expected two unobstructed CX backpack hits without modifiers")
+		return
+	var serial: int = owner.request_serial
+	var pressed := _inventory_pointer(cx, start, 1, true)
+	var held: bool = pressed and _inventory_pointer(cx, finish, 0, true) and cx.dragging
+	var released := pressed and _inventory_pointer(cx, finish, 1, false)
+	if not held or not released or cx.dragging or not cx.opened or owner.request_serial != serial + 1:
+		_fail("CX inventory drag failed. press=%s held=%s release=%s requests=%s" % [
+				pressed, held, released, owner.request_serial - serial])
+
+func _player_move(ui, inv: Dictionary) -> void:
+	var owner = ui.inventory
+	if not inv.open or inv.associate != null or inv.page != result.primaryPage or inv.owner != result.actor \
+			or owner.active_container_id() != EMPTY_CELL or ui.desktop.state.get("players", []).size() != 1:
+		_fail("Lost the isolated player backpack")
+		return
+	if inv.awaiting >= 0 or inv.selected != inv.page: return
+	var first := step == "player inventory"
+	var restored := step == "player restore"
+	var move: Dictionary = result.get("playerMove", {})
+	var source := {}
+	for hit in inv.moveCells:
+		var id := int(hit.item)
+		if id == EMPTY_CELL or (not first and id != move.item): continue
+		var item: Dictionary = owner.objects.get(id, {})
+		var where: Variant = item.get("inventoryLocation")
+		if not where is Dictionary or where.get("channel") != "R" or where.get("ownerId") != result.actor \
+				or where.x != hit.repoX or where.y != hit.repoY or item.get("replicationRemoved", false) \
+				or item.get("inventoryLocationStatus") != "current" or item.get("inventoryAdmission", 0) == null \
+				or int(item.get("inventoryAdmission", 0)) <= 0 or item.get("item", {}).get("baseItem") != 22: continue
+		if not first and [int(where.x), int(where.y)] != move["from" if restored else "to"]: continue
+		if not owner.inventories.R.entries.any(func(row): return row.id == id and row.x == where.x and row.y == where.y): continue
+		if not inv.icons.any(func(icon): return icon.item == id and icon.kind == "Cell" and icon.texture != 0): continue
+		source = hit
+		break
+	if source.is_empty(): return
+	var empty := {}
+	for hit in inv.moveCells:
+		if hit.item != EMPTY_CELL or hit.repoY != source.repoY: continue
+		if first:
+			if absi(int(hit.repoX) - int(source.repoX)) != 1: continue
+		elif [int(hit.repoX), int(hit.repoY)] != move["to" if restored else "from"]: continue
+		if owner.inventories.R.entries.any(func(row): return row.x == hit.repoX and row.y == hit.repoY): continue
+		empty = hit
+		break
+	if empty.is_empty(): return
+	if restored:
+		move.restored = true
+		result.primaryRows = inv.rows
+		result.primarySlots = inv.slots
+		_advance("restore full HUD")
+		ui.set_gui_suspended(false)
+		return
+	if first:
+		result.playerItem = int(source.item)
+		result.playerMove = {"item":int(source.item), "from":[int(source.repoX), int(source.repoY)],
+				"to":[int(empty.repoX), int(empty.repoY)], "restored":false}
+	_advance("player move" if first else "player restore")
+	_drag_player(owner, source, empty)
 
 # Independent observation of CX's icon triangles, native hits and the server
 # record behind each hit. The alternate repository uses lowercase i and r.
@@ -220,6 +314,9 @@ func _process(delta: float) -> void:
 			or not chat is Dictionary or chat.view != _chat_view or ui.inventory.alloy_inventory.opened != inv.open:
 		_fail("The disclosed window displaced its player or chat owner")
 		return
+	if ui.inventory.stats.rejected_results != 0:
+		_fail("The client or server refused an inventory command")
+		return
 	if chat.keyboard or chat.editing: return
 	if step in ["alternate open", "alternate page", "alternate close"]:
 		if not inv.open or inv.page != result.primaryPage or inv.slots != result.primarySlots \
@@ -237,15 +334,23 @@ func _process(delta: float) -> void:
 			if inv.associate != null or ui.inventory_windows.alternate.window_receipt != _prior_receipt:
 				_fail("Unexpected alternate owner before command -19")
 				return
+			_advance("suspend HUD")
+			ui.set_gui_suspended(true)
+		"suspend HUD":
+			if state.partyPanel != null or ui.presentation_enabled: return
 			_advance("player inventory")
-			ui.desktop.panel("inventory")
+			ui.toggle_inventory()
+			if not ui.inventory_revealed(): _fail("Player inventory alone did not open")
 		"player inventory":
 			if not inv.open or inv.slots <= 0 or inv.rows <= 0 or inv.awaiting >= 0 or not inv.skin: return
 			if inv.associate != null or inv.icons.is_empty(): return
-			result.primarySlots = inv.slots
-			result.primaryRows = inv.rows
 			result.primaryPage = inv.page
-			result.playerItem = inv.icons[0].item
+			_player_move(ui, inv)
+		"player move", "player restore":
+			_player_move(ui, inv)
+		"restore full HUD":
+			if state.partyPanel == null or not ui.presentation_enabled or ui.inventory_revealed(): return
+			if not inv.open or not inv.icons.any(func(icon): return icon.item == result.playerItem): return
 			_advance("alternate open")
 			ui.desktop.command({"kind":"native-associate", "targetId":_speaker, "command":-19})
 		"alternate open", "alternate page":

@@ -270,6 +270,8 @@ The user also approved cancellation of only the standalone pending item press or
 
 The user subsequently approved two standalone inventory overlap fixes on the separate CX branch. Keep the open player gold prompt above the second inventory and route a player release covered by that inventory through CX's existing blocked-drop check. Preserve original-game behavior, drop rules and server permissions.
 
+The user separately approved only the standalone item menu inputs and lifecycle on the separate CX branch. Allow RadialService startup and teardown for item menus, real item action slots, child menus, activation callbacks, character identity and window input. Retain CX placement, navigation, pins, drawing and normal-game behavior. Server authority and independent Godot selection remain intact.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

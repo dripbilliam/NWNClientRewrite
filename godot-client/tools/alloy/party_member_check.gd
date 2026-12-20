@@ -101,7 +101,9 @@ static func run(check, session, world, visit: Dictionary) -> String:
 		if member.id != row.id or member.entry != 1 or member.model == 0 or panel.memberScene == panel.scene \
 				or member.portrait != desktop.art.portrait_resource(str(row.portraitKey)) or member.label == null or member.label <= 0 \
 				or member.state != row.get("indicators", {}).get("state", ""): continue
-		if row.health is Dictionary and member.health != row.health.get("clip", "percentage"): continue
+		# The roster can arrive before the summon’s health. Verify the complete label and CX clip together.
+		result.waiting = "server health and matching native member clip"
+		if not row.health is Dictionary or member.health != row.health.get("clip", "percentage"): continue
 		var card: Control = party.cards.get(1)
 		var bar = layout.member_bar
 		if not is_instance_valid(card) or not is_instance_valid(bar) or not bar.alloy_bounds_ready: continue
@@ -118,8 +120,7 @@ static func run(check, session, world, visit: Dictionary) -> String:
 		original_rail = weakref(bar)
 		result.merge({"after":remaining, "member":member, "scene":panel.memberScene, "scroll":panel.scroll})
 		result.waiting = "member tooltip"
-		var label := str(row.label)
-		if row.health is Dictionary: label += " %d/%d" % [row.health.current, row.health.maximum]
+		var label := str(row.label) + " %d/%d" % [row.health.current, row.health.maximum]
 		var issue := await Tips._hover(check, visit, card.get_node("Box/Portrait"), "pb_mbr_pic:1", label)
 		if not _scope(check, session, world, visit) or session.gameplay_ui.desktop != desktop \
 				or party.rows.size() != 2 or party.rows[1].id != summoned or not _owned(desktop, summoned):

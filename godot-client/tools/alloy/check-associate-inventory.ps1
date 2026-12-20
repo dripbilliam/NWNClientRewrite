@@ -65,8 +65,9 @@ try{
  & (Join-Path $client 'join-native.ps1') -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run $Run
  if($LASTEXITCODE -ne 0){throw "The associate inventory client failed for $Run."}
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
- if($report.success -ne $true -or $report.alloyAssociateCheck.success -ne $true -or $report.associateWireVerified -ne $true){
-  throw 'Incomplete associate inventory or wire proof.'
+ if($report.success -ne $true -or $report.alloyAssociateCheck.success -ne $true -or
+    $report.associateWireVerified -ne $true -or $report.playerMoveWireVerified -ne $true){
+  throw 'Incomplete player move, restoration or associate inventory wire proof.'
  }
 }finally{
  foreach($name in $previous.Keys){[Environment]::SetEnvironmentVariable($name,$previous[$name],'Process')}

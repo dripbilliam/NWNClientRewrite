@@ -433,7 +433,23 @@ async function finish(reason){
     const page=wire.findIndex((row,i)=>i>firstPage&&row.kind==='page'&&row.page===1&&!row.self);
     const close=wire.findIndex(row=>row.kind==='window'&&!row.open&&row.owner===owner);
     report.associateWireVerified=command>=0&&receipt>command&&firstPage>receipt&&page>firstPage&&close>page;
-    const complete=report.associateWireVerified&&report.endpoint==='127.0.0.1:5135'&&report.publicConnections===0&&
+    // Client acceptance only queues the request. Each physical 12/9 needs its
+    // own subsequent authoritative backpack coordinates before the next action.
+    const drag=trial?.playerMove;
+    const moves=wire.flatMap((row,i)=>row.kind==='move'?[i]:[]);
+    const cell=xy=>Array.isArray(xy)&&xy.length===2&&xy.every(n=>Number.isInteger(n)&&n>=0&&n<255);
+    const matches=(row,xy)=>row.x===xy[0]&&row.y===xy[1];
+    const moved=(start,end,from,to)=>{
+     const packet=wire[start];
+     return start<end&&packet.item===drag.item&&packet.destination===trial.actor&&packet.source?.owner===trial.actor&&
+      matches(packet.source,from)&&matches(packet,to)&&wire.slice(start+1,end).some(row=>
+       row.kind==='backpack'&&row.item===drag.item&&row.owner===trial.actor&&matches(row,to));
+    };
+    report.playerMoveWireVerified=moves.length===2&&drag?.restored===true&&Number.isInteger(drag.item)&&drag.item>0&&
+     cell(drag.from)&&cell(drag.to)&&(drag.from[0]!==drag.to[0]||drag.from[1]!==drag.to[1])&&
+     !report.associateCommandRejected&&wire.length<64&&!wire.some(row=>row.kind==='move-result'&&(!row.success||row.alternate||row.item!==drag.item))&&
+     moved(moves[0],moves[1],drag.from,drag.to)&&moved(moves[1],command,drag.to,drag.from);
+    const complete=report.associateWireVerified&&report.playerMoveWireVerified&&report.endpoint==='127.0.0.1:5135'&&report.publicConnections===0&&
      trial?.kind==='associate-inventory'&&trial.functional_only===true&&trial.step==='disconnected'&&trial.success===true&&
      trial.endpoint===report.endpoint&&Number.isSafeInteger(trial.actor)&&trial.actor!==owner&&trial.generation>=0&&
      trial.receipt>0&&trial.serial>0&&trial.view>0&&trial.view!==trial.playerView&&trial.readOnly===true&&
@@ -1096,14 +1112,20 @@ async function finish(reason){
    const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=async(bytes,...options)=>{
     const major=bytes[1],minor=bytes[2];
-    if(bytes[0]===112&&(major===6&&minor===27||major===13&&(minor===1||minor===2))){
+    if(bytes[0]===112&&(major===6&&minor===27||major===13&&(minor===1||minor===2)||major===12&&minor===9)){
      const reader=new associateReader(1);
      reader.setReadMessage(bytes.subarray(3),bytes.length-3,0xffffffff,1);
-     const entry=major===6?{kind:'command',owner:reader.readObjectIdClient(),command:reader.readInt()}
+     const entry=major===12?{kind:'move',item:reader.readObjectIdClient(),destination:reader.readObjectIdClient(),x:reader.readByte(),y:reader.readByte()}
+      :major===6?{kind:'command',owner:reader.readObjectIdClient(),command:reader.readInt()}
       :minor===1?{kind:'window',open:reader.readBool()!==0,owner:reader.readObjectIdClient()}
       :{kind:'page',page:reader.readByte(),self:reader.readBool()!==0};
      if(report.associateWire.length>=64||reader.messageReadOverflow()||reader.messageReadUnderflow())
       throw Error('Invalid associate inventory wire evidence');
+     if(entry.kind==='move'){
+      const object=current.world.registry.get(entry.item),loc=object?.inventoryLocation;
+      if(loc?.channel==='R'&&object.inventoryLocationStatus==='current')
+       entry.source={owner:loc.ownerId,x:loc.x,y:loc.y};
+     }
      report.associateWire.push(entry);
     }
     return originalSend(bytes,...options);
@@ -1151,6 +1173,17 @@ async function finish(reason){
       container:current.world.containers.get('C'),receipt:views.get('C')?.receipt,
       combinedRequest:current.combinedInventoryRequest,complete:message.complete,
       counts:['I','R','C'].map(channel=>views.get(channel)?.entries?.length??0),total,rows});
+    }
+   }
+   if(associateTrial&&message.kind==='inventory-result'&&message.operation==='move'&&report.associateWire.length<64)
+    report.associateWire.push({kind:'move-result',item:message.itemId,minor:message.minor,success:message.success,alternate:message.alternate});
+   if(associateTrial&&message.kind==='object-updates'){
+    const move=report.associateWire.findLast(row=>row.kind==='move');
+    if(move)for(const row of message.records??[]){
+     if(row.action!=='inventory'||row.channel!=='R'||row.id!==move.item||!['M','A'].includes(row.operation))continue;
+     const item=current.world.registry.get(row.id),loc=item?.inventoryLocation;
+     if(report.associateWire.length<64&&item?.inventoryLocationStatus==='current'&&loc?.channel==='R'&&loc.x===row.x&&loc.y===row.y)
+      report.associateWire.push({kind:'backpack',operation:row.operation,item:row.id,owner:loc.ownerId,x:row.x,y:row.y});
     }
    }
    if(associateTrial&&message.kind==='inventory-window-status'&&report.associateWire.length<64){
@@ -1931,7 +1964,10 @@ async function finish(reason){
   else throw Error('Unsupported native protocol command');
   if(['inventory-open','inventory-close','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
  }
- const commandPump=new NativeCommandPump((message,scanSignal)=>command(message,session,send,scanSignal),(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,false,error.message);send({kind:'notice',text:error.message});lobby.error=error.message;lobby.emit();});
+ const commandPump=new NativeCommandPump((message,scanSignal)=>command(message,session,send,scanSignal),(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;
+  if(associateTrial&&['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))
+   report.associateCommandRejected={kind:message.kind,operation:message.operation,request:message.requestId};
+  if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,false,error.message);send({kind:'notice',text:error.message});lobby.error=error.message;lobby.emit();});
  const token=crypto.randomBytes(32).toString('hex');temporary=await fs.mkdtemp(path.join(os.tmpdir(),'nwn-native-session-'));
  server=net.createServer(client=>{
   if(socket){client.destroy();return;}

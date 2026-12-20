@@ -84,8 +84,9 @@ static func _hover(check, visit: Dictionary, button: Button, model: String, labe
 		var info: Dictionary = party.active_alloy_tooltip()
 		var shown: Dictionary = tips.router.displayed
 		var native: Variant = panel.tooltip
-		if not _godot_clear(tips) or button.tooltip_text != label:
-			return "Godot tooltip displayed or stale UI label while checking " + model
+		if not _godot_clear(tips): return "Godot tooltip displayed while checking " + model
+		if button.tooltip_text != label:
+			return "Party label changed on %s from '%s' to '%s'" % [model, label, button.tooltip_text]
 		if not hovering:
 			if window.gui_get_hovered_control() == button or not info.is_empty() or shown.get("alloy_party",false):
 				return "Party tooltip remained selected after viewport motion"

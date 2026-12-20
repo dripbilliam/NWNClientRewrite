@@ -20,6 +20,27 @@ internal sealed partial class LiveArea
         var model = window.Model;
         window.BagView(out int firstPage, out int lastPage);
         List<object> icons = new();
+        List<object>? moveCells = null;
+        if (window.Open && !inv.Associate && associate == null &&
+            Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1")
+        {
+            // Only the isolated server check observes cell centres. CX supplies the visible grid,
+            // resolves every hit and exposes its own repository row for the one-cell round trip.
+            moveCells = new();
+            window.GridClip(out int left, out int top, out int width, out int height);
+            for (int row = 0; row < InventoryWindow.ViewRows; row++)
+            for (int col = 0; col < InventoryModel.Cols; col++)
+            {
+                int x = left + (int)((col + .5f) * width / InventoryModel.Cols);
+                int y = top + (int)((row + .5f) * height / InventoryWindow.ViewRows);
+                if (!InventoryService.StandaloneHit(x, y) ||
+                    window.HitTest(x, y) is not { Kind: InvHitKind.Cell } hit) continue;
+                int at = model.ItemAt(hit.X, hit.Y);
+                if (at >= 0 && model.Items[at] is not { W: 1, H: 1, Ghost: false }) continue;
+                uint item = at < 0 ? InventoryModel.Invalid : model.Items[at].Oid;
+                moveCells.Add(new { x, y, item, repoX = hit.X, repoY = InventoryModel.Flip(hit.Y, 1) });
+            }
+        }
         if (window.Open && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_HUD_CHECK") == "1")
         {
             foreach (var layer in UiHost.Layers)
@@ -56,7 +77,7 @@ internal sealed partial class LiveArea
             skinMissing = inv.Associate ? InventoryService.AssociateSkinMissing : InventoryService.StandaloneSkinMissing,
             keyboard = InventoryService.StandaloneKeyboard, search = window.Search.Length,
             tips = window.Open ? window.TipBatch?.VertexCount ?? 0 : 0,
-            icons, owners = IconOwners.Count, commands = inv.Events.Count
+            icons, moveCells, owners = IconOwners.Count, commands = inv.Events.Count
         };
     }
 
