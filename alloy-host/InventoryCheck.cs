@@ -85,7 +85,7 @@ internal sealed partial class LiveArea
     }
 
     // Pin edits are permitted only in this run's fresh, isolated CX profile.
-    private static bool IsPrivateMenuTrial()
+    internal static bool IsPrivateMenuTrial()
     {
         if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SELF_CHECK") != "1" ||
             Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SELF_PROFILE") is not { Length: > 0 } expected ||

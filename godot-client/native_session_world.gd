@@ -763,6 +763,8 @@ func native_gameplay_ui_ready() -> void:
 		gameplay_ui.key_bindings.gameplay_capture_query = func() -> bool:
 			return options_capture_active() or (is_instance_valid(gameplay_ui) and (
 				(is_instance_valid(gameplay_ui.chat) and gameplay_ui.chat.keyboard) or
+				(is_instance_valid(gameplay_ui.desktop) and is_instance_valid(gameplay_ui.desktop.alloy_spells)
+				and gameplay_ui.desktop.alloy_spells.keyboard) or
 				(is_instance_valid(gameplay_ui.inventory) and is_instance_valid(gameplay_ui.inventory.alloy_inventory)
 				and gameplay_ui.inventory.alloy_inventory.keyboard)))
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene

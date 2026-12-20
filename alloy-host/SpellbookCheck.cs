@@ -71,6 +71,9 @@ internal static class SpellbookCheck
         return new
         {
             level, player = snap.PlayerOid, slots, entries, known, points, menu = Menu(menu),
+            noTarget = snap.Target.Kind == SpellTargetKind.None && !snap.Target.Valid,
+            testProfile = LiveArea.IsPrivateMenuTrial(),
+            qcKey = SpellbookKnobs.QuickcastKey.V, radKey = SpellbookKnobs.RadialKey.V,
             book = new { x = book.X, y = book.Y, w = book.W, h = book.H }
         };
     }

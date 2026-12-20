@@ -286,6 +286,8 @@ For subsequent small exceptions only, the user authorized proceeding after a suc
 
 Small standalone keyboard exception for #39 under the pre-change push rule. The spellbook search, loadout name and radial rename controls use shared TextInput, which compares SDL key codes and calls original clipboard functions. The standalone spell menu also checks SDL arrow codes in CascadeMenu. NWNAnalog supplies actual window keys and clipboard callbacks to SpellbookWindowInput, but these controls cannot receive them. After the verified checkpoint, pass those same inputs only to these three spell editors and the spell context menu. Preserve CX editing, selection, navigation and original defaults for all other callers.
 
+Small standalone spell binding exception for #39 under the same pre-change push rule. CX's KeyNames.Code normally queries SDL. Without SDL it gives lowercase ASCII for letters and cannot resolve named function keys. The desktop sends physical window key codes to the shared CX keyboard dispatcher. Changing those events would break other controls and the open wheel. After a separately verified checkpoint, supply the actual window key name lookup to KeyNames only when SpellbookService reads its two standalone bindings. Keep CX chord parsing, mouse buttons, modifiers, ownership and dispatch intact. Do not install a global lookup or a key translation table.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

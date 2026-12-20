@@ -40,6 +40,8 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 		if int(panel.flags) != flags or cx.keyboard != bool(flags & KEYS) or cx.opened != bool(flags & BOOK) \
 				or panel.events != 0 or not cx.desktop.target.is_empty():
 			return "Unexpected spellbook state during %s flags=%d pending=%d draws=%s" % [label, panel.flags, panel.events, panel.draws]
+		if (flags & KEYS) and not cx.ui.key_bindings.blocked():
+			return "Gameplay keyboard still active during " + label
 		if not panel.draws is Array or panel.draws.size() != 4: return "Missing CX spell draw evidence"
 		if drawing >= 0:
 			var classes: Array = cx.desktop.actor().replicated.stats.classes
@@ -68,7 +70,7 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 static func _command(run, world, visit: Dictionary, cx, text: String) -> String:
 	var root: Window = run.session.root
 	var chat: Dictionary = run.session._alloy_renderer.stats().chat
-	if not text in ["/qc", "/srad"] or chat.editing or chat.length != 0: return "Occupied CX chat before spell command"
+	if text not in ["/qc", "/srad", "/spellbook qckey Ctrl+J", "/spellbook radkey Ctrl+K"] or chat.editing or chat.length != 0: return "Occupied CX chat before spell command"
 	Keyboard._key(root, KEY_ENTER)
 	for i in text.length():
 		Keyboard._key(root, text.to_upper().unicode_at(i) as Key, text.unicode_at(i))
@@ -105,7 +107,7 @@ static func _row(menu: Dictionary, tag: String) -> Dictionary:
 	return rows[0]
 
 static func _menu(run, world, visit: Dictionary, cx, point: Dictionary, label: String, owner: int) -> String:
-	if not _click(cx, point, MOUSE_BUTTON_RIGHT): return "CX missed Light at " + label
+	if not _click(cx, point, MOUSE_BUTTON_RIGHT): return "CX missed the spell icon at " + label
 	var issue := await _sample(run, world, visit, cx, label, owner | MENU | KEYS, 0 if owner == BOOK else 1)
 	if not issue.is_empty(): return issue
 	var menu: Variant = visit.spellbook.last.check.menu
@@ -161,6 +163,70 @@ static func _ledger(run, world, visit: Dictionary, cx, label: String, flags: int
 		proof.actions[label] = slots.duplicate(true)
 		return await _sample(run, world, visit, cx, label, flags, 0 if flags == BOOK else 1)
 	return "Server and CX did not agree after %s: %s" % [label, _memory(cx)]
+
+static func _examine_and_target(run, world, visit: Dictionary, cx) -> String:
+	var proof: Dictionary = visit.spellbook
+	var ui = cx.ui
+	var desktop = cx.desktop
+	var root: Window = run.session.root
+	var observed := _light_points(proof.last)
+	if observed.size() != 1: return "No unique Light entry for CX examination"
+	var issue := await _menu(run, world, visit, cx, observed[0], "examineMenu", QUICKCAST)
+	if not issue.is_empty(): return issue
+	var row := _row(proof.last.check.menu, "examine")
+	var before: int = ui.revision
+	if row.is_empty() or not _click(cx, row, MOUSE_BUTTON_LEFT): return "Missing CX spell examine action"
+	for frame in 120:
+		await RenderingServer.frame_post_draw
+		if not _current(run, world, visit, cx, int(proof.view)): return "Lost CX owner during spell examine"
+		if not ui.examine.admission_failure.is_empty(): return ui.examine.admission_failure
+		if not ui.examine.allows_pointer_capture(): continue
+		var state: Dictionary = ui.examine.state
+		if state.get("type") != "spell" or state.get("targetId") != LIGHT or state.revision <= before \
+				or state.name.text != desktop.rules.title("spells", LIGHT) or state.description != desktop.rules.description("spells", LIGHT) \
+				or state.description.get("text", "").is_empty():
+			return "CX examination did not reach the installed Light description"
+		proof.examined = {"spell":state.targetId, "title":state.name.text, "revision":state.revision}
+		ui.examine.reset()
+		break
+	if not proof.has("examined"): return "Spell examine did not become interactive"
+	issue = await _sample(run, world, visit, cx, "examined", QUICKCAST, 1)
+	if not issue.is_empty(): return issue
+	# No world click. Demand the actual no-target snapshot used by CX for
+	# this installed non-self spell before asking it to enter targeting.
+	var points: Array = proof.last.check.points.filter(func(p): return p.spell == 181 and p.icon.to_lower() == "is_summon7")
+	var entries: Array = proof.last.check.entries.filter(func(e): return e.spell == 181)
+	if points.size() != 1 or entries.size() != 1 or entries[0].mask != 44 or entries[0].hostile or entries[0].child \
+			or entries[0].uses != 1 or entries[0].classIndex != 0 or entries[0].meta != 0 or entries[0].domain != 0:
+		return "No unambiguous installed Summon Creature VII cursor action"
+	var memory: Array = desktop.actor().playerState.spellbooks["0"].memorized["7"].duplicate(true)
+	issue = await _menu(run, world, visit, cx, points[0], "cursorMenu", QUICKCAST)
+	if not issue.is_empty(): return issue
+	row = _row(proof.last.check.menu, "cast")
+	if row.is_empty() or not proof.last.check.noTarget or proof.last.target != cx.Inputs.INVALID \
+			or cx._data.targets() != [cx.Inputs.INVALID, cx.Inputs.INVALID]:
+		return "Unsafe target or no single CX cursor action"
+	var casts := []
+	var changes := []
+	var observe := func(message: Dictionary):
+		if message.get("kind") in ["native-cast","native-spell-like"]: casts.append(message)
+	var target_change := func(active: bool): changes.append(active)
+	desktop.request.connect(observe)
+	desktop.target_changed.connect(target_change)
+	var clicked := _click(cx, row, MOUSE_BUTTON_LEFT)
+	var target: Dictionary = desktop.target
+	var aimed: bool = clicked and is_same(cx._cursor, target) and target.get("type") == 2 and target.get("intParam") == 181 \
+			and target.classIndex == 0 and target.metamagic == 0 and target.domainLevel == 0 and desktop.target_prompt.is_visible_in_tree()
+	if aimed: Keyboard._key(root, KEY_ESCAPE)
+	desktop.target_changed.disconnect(target_change)
+	desktop.request.disconnect(observe)
+	if not aimed or not desktop.target.is_empty() or desktop.target_prompt.visible or changes != [true, false] or not casts.is_empty():
+		return "CX aim and Escape failed, changes %s requests %d" % [changes, casts.size()]
+	issue = await _sample(run, world, visit, cx, "cursorCancelled", QUICKCAST, 1)
+	if not issue.is_empty(): return issue
+	if desktop.actor().playerState.spellbooks["0"].memorized["7"] != memory: return "Cursor cancellation changed the prepared spell"
+	proof.cursor = {"spell":181, "changes":changes, "casts":casts.size()}
+	return ""
 
 static func _actions(run, world, visit: Dictionary, cx) -> String:
 	var proof: Dictionary = visit.spellbook
@@ -254,6 +320,27 @@ static func _edit_keys(run, world, visit: Dictionary, cx) -> String:
 	Keyboard._key(root, KEY_ESCAPE)
 	return await _sample(run, world, visit, cx, "arrowClosed", BOOK, 0)
 
+static func _hotkeys(run, world, visit: Dictionary, cx) -> String:
+	var root: Window = run.session.root
+	if not visit.spellbook.last.check.testProfile: return "Spell binding checks require a private trial profile"
+	for cmd in ["/spellbook qckey Ctrl+J", "/spellbook radkey Ctrl+K"]:
+		var setup_error := await _command(run, world, visit, cx, cmd)
+		if not setup_error.is_empty(): return setup_error
+	var check: Dictionary = run.session._alloy_renderer.stats().spells.check
+	visit.spellbook.chords = [check.qcKey, check.radKey]
+	if check.qcKey.to_lower() != "ctrl+j" or check.radKey.to_lower() != "ctrl+k": return "CX did not accept the trial spell chords"
+	Keyboard._key(root, KEY_J, 0, true)
+	var issue := await _sample(run, world, visit, cx, "chordQuickcast", QUICKCAST, 1)
+	if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_J, 0, true)
+	issue = await _sample(run, world, visit, cx, "chordQuickcastClosed", 0)
+	if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_K, 0, true)
+	issue = await _sample(run, world, visit, cx, "chordWheel", RADIAL | KEYS, 2)
+	if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_K, 0, true)
+	return await _sample(run, world, visit, cx, "chordWheelClosed", 0)
+
 static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	var root: Window = run.session.root
 	cx.desktop.panel("spells")
@@ -281,6 +368,8 @@ static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	if not issue.is_empty(): return issue
 	if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and run._character == run.CHARACTER \
 			and run.result.visits.size() == 2 and is_same(visit, run.result.visits[1]):
+		issue = await _examine_and_target(run, world, visit, cx)
+		if not issue.is_empty(): return issue
 		issue = await _actions(run, world, visit, cx)
 		if not issue.is_empty(): return issue
 	issue = await _command(run, world, visit, cx, "/qc")
@@ -296,6 +385,10 @@ static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	Keyboard._key(root, KEY_ESCAPE)
 	issue = await _sample(run, world, visit, cx, "wheelClosed", 0)
 	if not issue.is_empty(): return issue
+	if OS.get_environment("NWNANALOG_ALLOY_SPELL_KEYS_CHECK") == "1" and run._character == run.CHARACTER \
+			and run.result.visits.size() == 1 and visit.epoch == run.result.visits[0].epoch:
+		issue = await _hotkeys(run, world, visit, cx)
+		if not issue.is_empty(): return issue
 	# Turning off the client preference while both windows are open must
 	# release CX's viewport grab and keyboard claim as well as stop drawing.
 	cx.window(cx.QUICKCAST)
