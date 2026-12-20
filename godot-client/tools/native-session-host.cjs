@@ -475,8 +475,9 @@ async function finish(reason){
      off.casters===false&&off.ground===false&&off.cascadeMask===0&&off.sampledMask===0&&restored.mode===visit.grass.mode&&
      restored.scale===visit.grass.scale&&restored.gain===visit.grass.gain;
    };
-   const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.castLive===false&&g.cascadeMask===0&&g.sampledMask===0&&g.reuseFrames===0&&
-    [g.materials,g.ready,g.classified,g.enrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
+   // castLive is CX's once-per-device log flag and survives area changes.
+   const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.pending===false&&g.cascadeMask===0&&g.sampledMask===0&&g.reuseFrames===0&&
+    [g.materials,g.held,g.ready,g.classified,g.enrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
    const rendered=(visit,index)=>visit?.faults===0&&nativeMode(visit)&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&mapped(visit)&&
     grassRendered(visit.grass,visit.tiles)&&Number.isSafeInteger(visit.grassRefreshWait)&&
     visit.grassRefreshWait>=0&&visit.grassRefreshWait<=3&&visit.grass.reuseFrames>=visit.grassRefreshWait&&

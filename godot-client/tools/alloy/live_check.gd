@@ -1018,9 +1018,14 @@ func _process(_delta: float) -> void:
 					or int(current.plt) != 0 or renderer.actor_count() != 0:
 				_fail("Alloy retained creatures or PLT textures across the disconnect")
 				return
-			if current.grass.active or current.grass.materials or current.grass.drawn or current.grass.patches \
-					or current.grass.faces or current.grass.ready or current.grass.casters or current.grass.castLive or current.grass.cascadeMask \
-					or current.grass.sampledMask or current.grass.reuseFrames:
+			# CX's castLive records the device's first successful cast. Only
+			# scene data, atlas reads and per-area cascade receipts must retire.
+			var grass: Dictionary = current.grass
+			if grass.active or grass.materials or grass.held or grass.pending or grass.ready or grass.classified \
+					or grass.enrolled or grass.drawn or grass.patches or grass.faces or grass.resident or grass.cards \
+					or grass.near or grass.far or grass.ground or grass.casters or grass.cascadeMask \
+					or grass.sampledMask or grass.reuseFrames:
+				result.retired_grass = current.grass
 				_fail("Grass data outlived the Alloy area")
 				return
 			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0 or int(current.shadowLights) != 0 \

@@ -98,7 +98,7 @@ function completeCheck(){
      {...visit(3,368,2).grass,scale:0.5,gain:1},
      {mode:0,active:false,patches:0,ground:false,casters:false,cascadeMask:0,sampledMask:0},
      visit(3,368,2).grass]}],
-  final:{grass:{active:false,casters:false,castLive:false,cascadeMask:0,sampledMask:0,reuseFrames:0,ground:false,materials:0,ready:0,classified:0,enrolled:0,faces:0,patches:0,
+  final:{grass:{active:false,casters:false,castLive:true,held:0,pending:false,cascadeMask:0,sampledMask:0,reuseFrames:0,ground:false,materials:0,ready:0,classified:0,enrolled:0,faces:0,patches:0,
    resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
 }
 
@@ -257,7 +257,7 @@ test('DensePerf requires live grass on all visits, every measured present and no
   Object.assign(check.visits[1].grassChanges[i],fault);
   assert.equal(receipt({alloy_live_check:check}).success,false);
  }
- for(const fault of [{active:true},{classified:1},{casters:true},{castLive:true},{cascadeMask:1},{sampledMask:1},{reuseFrames:1},{faces:1},{ready:1},{drawn:1}]){
+ for(const fault of [{active:true},{held:1},{pending:true},{enrolled:1},{resident:1},{classified:1},{casters:true},{cascadeMask:1},{sampledMask:1},{reuseFrames:1},{faces:1},{ready:1},{drawn:1}]){
   const check=completeCheck();
   Object.assign(check.final.grass,fault);
   assert.equal(receipt({alloy_live_check:check}).success,false);
