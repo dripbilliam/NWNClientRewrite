@@ -40,7 +40,7 @@ var _generation := -1
 var _view := -1
 var _bound := -1
 var _pixel: Callable
-var _selecting := false
+var _events = preload("res://tools/alloy/cx_note_input.gd").new()
 
 func configure(frame, layout: Dictionary) -> void:
 	owner_frame = frame
@@ -141,12 +141,10 @@ func allows_pointer_capture() -> bool:
 			and _bound == serial and modal_lease.admits()
 
 func has_pointer_capture() -> bool:
-	return allows_pointer_capture() and (_selecting or button_capture.active() or bar.has_pointer_capture())
+	return allows_pointer_capture() and (_events.selecting or button_capture.active() or bar.has_pointer_capture())
 
 func _stop_selection() -> void:
-	if not _selecting: return
-	_selecting = false
-	Lease.release_gui_pointer(edit)
+	_events.stop(edit)
 
 func reset_pointer_capture() -> void:
 	_stop_selection()
@@ -386,23 +384,7 @@ func _edit_input(event: InputEvent) -> void:
 		edit.accept_event()
 		return
 	if pending: return
-	var mode := ""
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			edit.grab_focus()
-			if not Lease.acquire_gui_pointer(edit, _stop_selection):
-				edit.accept_event()
-				return
-			_selecting = true
-			mode = "double" if event.double_click else "shift" if event.shift_pressed else "down"
-		elif _selecting:
-			mode = "up"
-			_stop_selection()
-	elif event is InputEventMouseMotion and _selecting:
-		if not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-			_stop_selection()
-			return
-		mode = "drag"
+	var mode: String = _events.pointer(edit, event)
 	if mode.is_empty(): return
 	edit.accept_event()
 	var pixel: Vector2i = _pixel.call(edit.get_global_transform_with_canvas() * event.position)
@@ -422,22 +404,4 @@ func _input(event: InputEvent) -> void:
 	if not edit.has_focus(): return
 	get_viewport().set_input_as_handled()
 	if not event.pressed or pending or _bound != serial: return
-	var command: bool = event.is_command_or_control_pressed() and not event.alt_pressed
-	# SDL key symbols and modifier bits consumed by CX EditSelect.
-	var mods := (0x0040 if command else 0) | (1 if event.shift_pressed else 0)
-	if command:
-		match event.keycode:
-			KEY_A, KEY_C, KEY_X:
-				_send("key", "", event.keycode + 32, mods)
-				return
-			KEY_V:
-				_send("insert", DisplayServer.clipboard_get())
-				return
-	const KEYS = {KEY_LEFT:0x40000050, KEY_RIGHT:0x4000004f, KEY_UP:0x40000052, KEY_DOWN:0x40000051,
-		KEY_HOME:0x4000004a, KEY_END:0x4000004d, KEY_BACKSPACE:8, KEY_DELETE:127}
-	if KEYS.has(event.keycode):
-		_send("key", "", KEYS[event.keycode], mods)
-	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
-		_send("insert", "\n")
-	elif not command and event.unicode >= 32 and event.unicode != 127:
-		_send("insert", String.chr(event.unicode))
+	_events.key(event, _send)

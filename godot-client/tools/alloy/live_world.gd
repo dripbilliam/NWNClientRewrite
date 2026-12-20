@@ -91,6 +91,7 @@ func configure(viewport: Window) -> String:
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"action_queue_art", &"action_queue_open", &"action_queue_button", &"action_queue_bounds", &"action_queue_pick", &"action_queue_close",
 			&"effect_open", &"effect_button", &"effect_bounds", &"effect_pick", &"effect_close",
+			&"journal_note_open", &"journal_note_focus", &"journal_note_input", &"journal_note_pointer", &"journal_note_text", &"journal_note_metrics",
 			&"journal_label_ref", &"journal_label", &"journal_row", &"journal_rows", &"journal_span", &"journal_scroll",
 			&"journal_open", &"journal_bounds", &"journal_window", &"journal_pick", &"journal_close",
 			&"sheet_open", &"sheet_character", &"sheet_field", &"sheet_details", &"sheet_entries", &"sheet_description",

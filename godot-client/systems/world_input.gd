@@ -106,7 +106,7 @@ func _detached_context() -> Dictionary:
 	if not is_instance_valid(camera_controller) or not _detached_camera_context_query.is_valid(): return {}
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return {}
 	var focus := get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit or get_viewport().gui_is_dragging(): return {}
+	if _editing_text(focus) or get_viewport().gui_is_dragging(): return {}
 	var radius: float = camera_controller.detached_view_range()
 	if radius <= 0.0: return {}
 	var context: Dictionary = _detached_camera_context_query.call()
@@ -329,7 +329,7 @@ func _target_input_allowed() -> bool:
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return false
 	if get_viewport().gui_is_dragging(): return false
 	var focus := get_viewport().gui_get_focus_owner()
-	return not focus is LineEdit and not focus is TextEdit
+	return not _editing_text(focus)
 
 func _target_shortcut_command(event: InputEvent) -> String:
 	if _target_selection == null or not _target_selection.values.get("enabled", false): return ""
@@ -419,7 +419,7 @@ func _nearby_context() -> Dictionary:
 	if is_instance_valid(key_bindings) and key_bindings.blocked():
 		return {}
 	var focus := get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit:
+	if _editing_text(focus):
 		return {}
 	var state: Dictionary = _nearby_context_query.call()
 	if not state.get("scope") is Array or state.scope.is_empty() or not state.get("position") is Vector3 or not state.position.is_finite():
@@ -600,8 +600,11 @@ func configure(value, view: Camera3D, interface) -> void:
 	if _stock_tab_labels:feedback_targets.connect(hud.labels_with_tab_sweep)
 	get_viewport().gui_focus_changed.connect(text_focus_changed)
 
+static func _editing_text(control: Control) -> bool:
+	return control is LineEdit or control is TextEdit or (is_instance_valid(control) and control.get_meta(&"alloy_edit", false))
+
 func text_focus_changed(control: Control) -> void:
-	if control is LineEdit or control is TextEdit:
+	if _editing_text(control):
 		stop_detached_camera()
 		clear_binding_keys()
 

@@ -444,14 +444,28 @@ async function finish(reason){
     const shell=Array.isArray(panels)&&panels.length===2&&panels.every((panel,index)=>
      panel?.owner===trial.actor&&positive(panel.lifetime)&&positive(panel.panel)&&positive(panel.scene)&&positive(panel.title)&&
      Number.isSafeInteger(panel.view)&&panel.view>=0&&positive(panel.presents)&&typeof panel.caption==='string'&&
-     panel.caption.length>0&&panel.titleRef===10562&&panel.closed===true&&exact(panel.pages,index?[0]:[0,1,2,3,0])&&
-     exact(panel.hits,index?[4,0]:[4,9,10,8,32,2,3,7,1,0])&&Array.isArray(panel.views)&&panel.views.length>=panel.pages.length&&
+     panel.caption.length>0&&panel.titleRef===10562&&panel.closed===true&&exact(panel.pages,index?[0,2]:[0,1,2,3,0])&&
+     exact(panel.hits,index?[4,3,0]:[4,9,10,8,32,2,3,16,7,1,0])&&Array.isArray(panel.views)&&panel.views.length>=panel.pages.length&&
      panel.views[0]===panel.view&&panel.views.every((v,i)=>Number.isSafeInteger(v)&&(!i||v>panel.views[i-1]))&&
      Array.isArray(panel.buttons)&&panel.buttons.length===4&&panel.buttons.every((b,i)=>
       b?.index===i&&b.model===models[i]&&positive(b.button)&&b.parent===(i<2?panel.panel:panel.buttons[i-1].button)&&
       b.clip===(i===0?'up':i===1?'checkedup':'uncheckedup')))&&
      panels[1].lifetime>panels[0].lifetime&&panels[1].view>panels[0].view&&panels[1].panel!==panels[0].panel&&
      panels[1].scene!==panels[0].scene&&panels[1].moved===true;
+    function journalEdit(panel,index,show){
+     const note=show.notes,rail=show.rail;
+     const owned=(n,notice=false)=>n?.model==='edit_jnl_348x408'&&n.parent===panel.panel&&positive(n.editor)&&positive(n.text)&&
+      n.editor===note?.editor&&n.text===note?.text&&n.focus===true&&pictured(n.recipe)&&(notice?positive(n.notice)&&positive(n.noticeVertices):n.notice===0)&&
+      n.viewport>0&&n.step>0;
+     const full=n=>owned(n)&&n.length===61&&n.lines>=31&&n.vertices>0&&n.total>n.viewport;
+     if(!owned(note)||!positive(rail?.bar)||rail.parent!==note.editor||!positive(rail.up)||!positive(rail.down)||!pictured(rail.thumbPart))return false;
+     if(index===1)return full(note)&&full(panel.restored)&&note.text!==panels[0]?.end?.text;
+     const {selected,rejected,home,clicked,end}=panel;
+     return note.length===0&&owned(selected)&&selected.length===2&&selected.caret===1&&selected.anchor===2&&
+      selected.vertices>0&&owned(rejected,true)&&rejected.caret===1&&rejected.anchor===2&&rejected.length===2&&
+      panel.retained===note.text&&full(home)&&home.caret===0&&home.top===0&&
+      full(clicked)&&positive(clicked.caret)&&clicked.caret<clicked.length&&clicked.anchor===-1&&full(end)&&end.caret===61&&end.top>0&&panel.saved===true;
+    }
     const pictured=n=>Number.isSafeInteger(n)&&n>=0;
     function journalBody(panel,index){
      const pages=panel.pagesShown;
@@ -470,10 +484,10 @@ async function finish(reason){
        if(page===0&&sorts.at(-1)!==body.sort)sorts.push(body.sort);
       }else if(body.sort!==-1)return false;
       if(page===2){
-       if(body.panel!==0||rows!==null||rail!==null)return false;
+       if(body.panel!==0||rows!==null||!journalEdit(panel,index,show))return false;
        continue;
       }
-      if(!positive(body.panel)||body.model!=='pnl_jnl_page1'||body.parent!==panel.panel||!pictured(body.recipe)||
+      if(show.notes!==null||!positive(body.panel)||body.model!=='pnl_jnl_page1'||body.parent!==panel.panel||!pictured(body.recipe)||
          !positive(rows?.scene)||rows.scene===panel.scene||!positive(rows.camera)||!positive(rows.viewport)||
          rows.step!==36||rows.top!==0||!Array.isArray(rows.items)||!positive(rail?.bar)||rail.parent!==body.panel||
          !positive(rail.up)||!positive(rail.down)||!pictured(rail.thumbPart))return false;

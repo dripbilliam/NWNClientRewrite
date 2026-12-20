@@ -98,8 +98,7 @@ func receive(message: Dictionary) -> void:
 		page = int(message.page)
 		view_id = int(message.viewId)
 		state = message.duplicate(true)
-		if page == 2: native_skin.request_pages()
-		native_skin.render()
+		native_skin.begin_alloy_page()
 		return
 	# The visible scroll offset can still belong to the outgoing page until layout settles.
 	if not scroll_restore_pending:

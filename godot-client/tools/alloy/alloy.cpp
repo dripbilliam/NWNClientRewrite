@@ -235,6 +235,12 @@ struct Client {
  int (*journal_open)(int, int, int64_t, int, int*);
  int (*journal_bounds)(int, int, int, float*);
  int (*journal_window)(int, int, int, int, int, int, int, const char*);
+ int (*journal_note_open)(int, int, const char*);
+ int (*journal_note_focus)(int, int, int, const char*);
+ decltype(note_input) journal_note_input;
+ decltype(note_pointer) journal_note_pointer;
+ decltype(note_text) journal_note_text;
+ decltype(note_metrics) journal_note_metrics;
  int (*journal_label_ref)(int, int, int, int*);
  int (*journal_label)(int, int, int, const char*);
  int (*journal_row)(int, int, int, int, int, int, const uint8_t*, int, const uint8_t*, int);
@@ -531,6 +537,12 @@ void bind_client() {
  bind("EffectPick", api.effect_pick);
  bind("EffectClose", api.effect_close);
  bind("JournalOpen", api.journal_open);
+ bind("JournalNoteOpen", api.journal_note_open);
+ bind("JournalNoteFocus", api.journal_note_focus);
+ bind("JournalNoteInput", api.journal_note_input);
+ bind("JournalNotePointer", api.journal_note_pointer);
+ bind("JournalNoteText", api.journal_note_text);
+ bind("JournalNoteMetrics", api.journal_note_metrics);
  bind("JournalLabelRef", api.journal_label_ref);
  bind("JournalLabel", api.journal_label);
  bind("JournalRow", api.journal_row);
@@ -1134,6 +1146,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 JournalOpen, JournalBounds, JournalWindow, JournalPick, JournalClose,
+                JournalNoteOpen, JournalNoteFocus, JournalNoteInput, JournalNotePointer, JournalNoteText, JournalNoteMetrics,
                 JournalLabelRef, JournalLabel, JournalRow, JournalRows, JournalSpan, JournalScroll,
                 SheetOpen, SheetCharacter, SheetField, SheetDetails, SheetEntries,
                 SheetRow, SheetRows, SheetRowSpan, SheetRowScroll, SheetDrag,
@@ -1348,6 +1361,12 @@ Method methods[] = {
  {Op::JournalOpen, "journal_open", "iiui", {"generation", "view", "owner", "page"}},
  {Op::JournalBounds, "journal_bounds", "iii", {"generation", "view", "index"}},
  {Op::JournalWindow, "journal_window", "iiiiiiis", {"generation", "view", "x", "y", "pressed", "hover", "sort", "caption"}},
+ {Op::JournalNoteOpen, "journal_note_open", "iis", {"generation", "view", "text"}},
+ {Op::JournalNoteFocus, "journal_note_focus", "iiis", {"generation", "view", "focus", "notice"}},
+ {Op::JournalNoteInput, "journal_note_input", "iiissii", {"generation", "view", "page", "action", "text", "value", "mods"}},
+ {Op::JournalNotePointer, "journal_note_pointer", "iiiiis", {"generation", "view", "page", "x", "y", "mode"}},
+ {Op::JournalNoteText, "journal_note_text", "iiii", {"generation", "view", "page", "selected"}},
+ {Op::JournalNoteMetrics, "journal_note_metrics", "iii", {"generation", "view", "page"}},
  {Op::JournalLabelRef, "journal_label_ref", "iii", {"generation", "view", "slot"}},
  {Op::JournalLabel, "journal_label", "iiis", {"generation", "view", "slot", "caption"}},
  {Op::JournalRow, "journal_row", "iiiiiiBB", {"generation", "view", "page", "index", "expanded", "unread", "title", "detail"}},
@@ -1883,9 +1902,17 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) { result.emplace(name); return {}; }
    break;
   }
+  case Op::JournalNoteOpen:
+   rc = client.journal_note_open(integers[0], integers[1], text[0].c_str());
+   break;
+  case Op::JournalNoteFocus:
+   rc = client.journal_note_focus(integers[0], integers[1], integers[2], text[0].c_str());
+   break;
+  case Op::JournalNoteInput:
   case Op::NoteInput: {
    std::optional<Variant> copied;
-   rc = client.note_input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(),
+   auto input = method.op == Op::JournalNoteInput ? client.journal_note_input : client.note_input;
+   rc = input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(),
                           integers[5], integers[6], &copied, [](void* out, const char* copied_text) noexcept {
                             static_cast<std::optional<Variant>*>(out)->emplace(copied_text);
                           });
@@ -1895,21 +1922,28 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
-  case Op::NotePointer:
-   rc = client.note_pointer(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
+  case Op::JournalNotePointer:
+  case Op::NotePointer: {
+   auto pointer = method.op == Op::JournalNotePointer ? client.journal_note_pointer : client.note_pointer;
+   rc = pointer(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
    break;
+  }
+  case Op::JournalNoteText:
   case Op::NoteText: {
+   auto read_text = method.op == Op::JournalNoteText ? client.journal_note_text : client.note_text;
    int length{};
-   rc = client.note_text(integers[0], integers[1], integers[2], integers[3], nullptr, 0, &length);
+   rc = read_text(integers[0], integers[1], integers[2], integers[3], nullptr, 0, &length);
    if (rc) break;
    std::vector<char> bytes(length);
-   rc = client.note_text(integers[0], integers[1], integers[2], integers[3], bytes.data(), length, &length);
+   rc = read_text(integers[0], integers[1], integers[2], integers[3], bytes.data(), length, &length);
    if (!rc) { result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY); result->append(Variant(bytes.data())); }
    break;
   }
+  case Op::JournalNoteMetrics:
   case Op::NoteMetrics: {
+   auto metrics = method.op == Op::JournalNoteMetrics ? client.journal_note_metrics : client.note_metrics;
    std::array<float, 4> value{};
-   rc = client.note_metrics(integers[0], integers[1], integers[2], value.data());
+   rc = metrics(integers[0], integers[1], integers[2], value.data());
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     for (float n : value) result->append(Variant(static_cast<double>(n)));
@@ -2772,6 +2806,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::NoteBounds ||
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::NoteMetrics ||
+       method.op == Op::JournalNoteInput || method.op == Op::JournalNoteText || method.op == Op::JournalNoteMetrics ||
        method.op == Op::NoteScrollSpan ||
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
        method.op == Op::CxChatKey ||

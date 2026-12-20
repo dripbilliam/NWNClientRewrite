@@ -33,23 +33,23 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    // The rail belongs to the fixed page in the journal scene, outside the
-    // clipped camera used for the scrolling quest and message rows.
+    // Each page supplies its own installed scrollmin and scrollmax hooks.
     private readonly SheetRail _journalRail = new();
 
-    private void RequireJournalRail(int page)
+    private DbId RequireJournalRail(int page)
     {
-        if (!_journalPlaced || page != _journalPage || page is not (0 or 1 or 3) ||
-            !SceneDb.Objects.Valid(_journalBody) || SceneDb.ObjScene[_journalBody.Index] != _journalScene ||
-            SceneDb.ObjAttachTo[_journalBody.Index] != _journalPanel ||
-            SceneDb.ObjAttachPart[_journalBody.Index] != DbAnim.PartByName(_journalPanel, "pages"))
-            throw new InvalidOperationException("Missing or detached journal quest page.");
+        if (!_journalPlaced || page != _journalPage || (uint)page > 3)
+            throw new InvalidOperationException("Stale journal scrollbar.");
+        RequireJournalPage();
+        var parent = page == 2 ? _journalNoteBox : _journalBody;
+        if (SceneDb.ObjAttachPart[parent.Index] != JournalAnchor(_journalPanel, "pages"))
+            throw new InvalidOperationException("Detached journal page.");
+        return parent;
     }
 
     internal float BeginJournalScroll(int page, float time)
     {
-        RequireJournalRail(page);
-        return _journalRail.Begin(_journalScene, _journalBody, time);
+        return _journalRail.Begin(_journalScene, RequireJournalRail(page), time);
     }
 
     internal void SetJournalScroll(int page, float time, float offset, string up, string down)
@@ -60,9 +60,9 @@ internal sealed partial class LiveArea
 
     private Vector4 JournalRailBounds(int index)
     {
-        RequireJournalRail(_journalPage);
+        var parent = RequireJournalRail(_journalPage);
         if (index is < 1 or > 6) throw new ArgumentOutOfRangeException(nameof(index));
-        Vector4 rect = _journalRail.Bounds(_journalBody, index - 1);
+        Vector4 rect = _journalRail.Bounds(parent, index - 1);
         rect.X -= _journalExtent.X;
         rect.Y -= _journalExtent.Y;
         return rect;

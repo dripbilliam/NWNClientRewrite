@@ -205,8 +205,9 @@ internal sealed partial class LiveArea
     private DbId _noteBar, _noteUp, _noteDown;
     private readonly Dictionary<string, (DbId Body, DbId Text)> _noteControls = new();
     private int _noteSerial = -1, _noteView = -1;
-    private bool _noteEditable, _noteFocus, _notePlaced;
-    private string? _noteCopy;
+    private bool _noteEditable, _notePlaced;
+    private PanelEditor? _noteEditor;
+    private PanelEditor NoteEditor => _noteEditor ?? throw new InvalidOperationException("Missing CX map note editor.");
     private string _noteNotice = "";
     private DbId NoteEdit => _noteControls["pintextedit"].Text;
     private TextDoc NoteDoc => TextObjects.Of(NoteEdit) ?? throw new InvalidOperationException("Missing CX map note document.");
@@ -214,7 +215,7 @@ internal sealed partial class LiveArea
     internal object? NoteStats => !_notePlaced ? null : new
     {
         scene = _noteScene.Value, camera = _noteCamera.Value, view = _noteView, serial = _noteSerial,
-        edit = NoteEdit.Value, focus = _noteFocus, editable = _noteEditable, caret = EditSelect.CaretAt(NoteDoc),
+        edit = NoteEdit.Value, focus = NoteEditor.Focused, editable = _noteEditable, caret = EditSelect.CaretAt(NoteDoc),
         anchor = NoteDoc.SelAnchor, length = EditSelect.Total(NoteDoc), lines = NoteDoc.LineCount,
         top = NoteDoc.TopLine, scroll = _noteBar.Value, notice = _noteWarning.Value,
         labels = _noteControls.ToDictionary(pair => pair.Key, pair => TextObjects.Of(pair.Value.Text)?.QuadVerts),
@@ -298,6 +299,7 @@ internal sealed partial class LiveArea
             TextSlots.SetText(text, PanelTextBytes(label));
             TextSlots.RefreshDisplay(text);
             DbAnim.ComposeFor(text);
+            if (tag == "pintextedit") _noteEditor = new PanelEditor(text);
             _noteControls.Add(tag, (body, text));
         }
         catch
@@ -355,14 +357,7 @@ internal sealed partial class LiveArea
         DbCamera.SetViewPort(_noteCamera, x, checked(y - extra), width, height + extra);
         DbCamera.SetPosition(_noteCamera, new(origin.X, origin.Y - extra * TextObjects.UnitPerPixel, 10));
         DbAnim.ComposeFor(SceneDb.CamObj[_noteCamera.Index]);
-        if (!_notePlaced || _noteFocus != focus || _noteEditable != editable)
-        {
-            TextSlots.SetCaretVisible(NoteEdit, focus && editable);
-            if (focus && editable)
-                EditSelect.FocusStandalone(NoteEdit, NoteBackspace, value => _noteCopy = value);
-            else EditSelect.BlurStandalone(NoteEdit);
-        }
-        _noteFocus = focus;
+        NoteEditor.Focus(focus && editable);
         _noteEditable = editable;
         _notePlaced = true;
     }
@@ -376,9 +371,9 @@ internal sealed partial class LiveArea
 
     internal void ReleaseMapNote()
     {
-        if (_noteControls.ContainsKey("pintextedit")) EditSelect.BlurStandalone(NoteEdit);
-        _notePlaced = _noteFocus = _noteEditable = false;
-        _noteCopy = null;
+        _noteEditor?.Close();
+        _noteEditor = null;
+        _notePlaced = _noteEditable = false;
         _noteNotice = "";
         if (!_noteWarning.IsNull) TextObjects.Destroy(_noteWarning);
         foreach (var id in new[] { _noteDown, _noteUp, _noteBar })
@@ -467,113 +462,13 @@ internal sealed partial class LiveArea
         return "";
     }
 
-    internal Vector4 NoteMetrics()
-    {
-        var doc = NoteDoc;
-        float top = doc.SubLineScroll;
-        for (int i = 0; i < doc.TopLine && i < doc.LineCount; i++) top += doc.Lines[i].Height;
-        const float unit = TextObjects.UnitPerPixel;
-        return new(doc.TotalHeight / unit, top / unit, doc.FontHeight, doc.VisibleLines);
-    }
+    internal Vector4 NoteMetrics() => NoteEditor.Metrics();
 
-    internal string NoteContent(bool selected)
-    {
-        var doc = NoteDoc;
-        ReadOnlySpan<byte> bytes = EditSelect.Joined(doc);
-        if (!selected) return PanelTextString(bytes);
-        int caret = EditSelect.CaretAt(doc), anchor = Math.Min(doc.SelAnchor, bytes.Length);
-        return anchor < 0 ? "" : PanelTextString(bytes[Math.Min(caret, anchor)..Math.Max(caret, anchor)]);
-    }
+    internal string NoteContent(bool selected) => NoteEditor.Content(selected);
 
-    private void MoveNoteCaret(int pos)
-    {
-        var doc = NoteDoc;
-        var (line, column) = EditSelect.Locate(doc, pos);
-        if (!TextSlots.SetCaretLinePos(NoteEdit, line) ||
-            line < doc.LineCount && !TextSlots.SetCaretColumnPos(NoteEdit, column))
-            throw new InvalidOperationException("CX rejected the map note caret.");
-    }
+    internal void NotePointer(int x, int y, string mode) => NoteEditor.Pointer(_noteScene, _noteCamera, x, y, mode);
 
-    internal void NotePointer(int x, int y, string mode)
-    {
-        if (mode == "up") { EditSelect.MouseUp(); return; }
-        if (!_notePlaced || !_noteFocus || !_noteEditable || mode is not ("down" or "shift" or "double" or "drag"))
-            throw new InvalidDataException("Invalid map note pointer action.");
-        var hit = CastPanel(_noteScene, _noteCamera, x, y, out _, out var point);
-        if (hit.IsNull || (mode != "drag" && hit != NoteEdit)) return;
-        EditSelect.PointerStandalone(NoteEdit, point, mode == "drag", mode == "double", mode == "shift");
-    }
-
-    // One engine backspace, also used by CX for each byte of a selection.
-    private void NoteBackspace()
-    {
-        int caret = EditSelect.CaretAt(NoteDoc);
-        if (caret > 0) DeleteNoteByte(caret - 1);
-    }
-
-    private void DeleteNoteByte(int at)
-    {
-        MoveNoteCaret(at);
-        if (!TextSlots.DeleteTextAtCaret(NoteEdit, 1)) throw new InvalidOperationException("CX refused a note deletion.");
-        if (NoteDoc.LineCount == 0) TextSlots.SetText(NoteEdit, ReadOnlySpan<byte>.Empty);
-        MoveNoteCaret(at);
-    }
-
-    // CX consumes shortcuts, word and range edits. A declined key is an
-    // ordinary edit-box input, e.g. one cursor step or a single backspace.
-    internal string? EditNote(string action, string text, int value, int mods)
-    {
-        var doc = NoteDoc;
-        if (action == "scroll" && value >= 0)
-        {
-            TextSlots.ScrollToPixel(NoteEdit, value);
-            TextObjects.ShowAsManyLines(doc);
-            return null;
-        }
-        if (!_noteEditable || !_noteFocus || !_notePlaced)
-            throw new InvalidOperationException("The active map note is not accepting keyboard input.");
-        _noteCopy = null;
-        if (action == "insert")
-        {
-            byte[] input = PanelTextBytes(text);
-            if (input.Length == 0) return null;
-            EditSelect.BeforeText();
-            int pos = EditSelect.CaretAt(doc);
-            if (!TextSlots.InsertTextAtCaret(NoteEdit, input))
-                throw new InvalidOperationException("CX refused to insert into the map note.");
-            MoveNoteCaret(pos + input.Length);
-        }
-        else if (action != "key") throw new InvalidDataException($"Unknown map note input {action}.");
-        else if (!EditSelect.OnKey(checked((uint)value), mods))
-        {
-            int caret = EditSelect.CaretAt(doc), length = EditSelect.Total(doc);
-            int line = TextSlots.GetCaretLinePos(NoteEdit);
-            bool ctrl = (mods & CX.Engine.SdlKeymod.Ctrl) != 0;
-            switch (value)
-            {
-                case 8: NoteBackspace(); break;
-                case 127: if (caret < length) DeleteNoteByte(caret); break;
-                case 0x40000050: MoveNoteCaret(Math.Max(0, caret - 1)); break;
-                case 0x4000004f: MoveNoteCaret(Math.Min(length, caret + 1)); break;
-                case 0x40000052: TextSlots.SetCaretLinePos(NoteEdit, line - 1); break;
-                case 0x40000051: TextSlots.SetCaretLinePos(NoteEdit, line + 1); break;
-                case 0x4000004a:
-                    if (ctrl) MoveNoteCaret(0);
-                    else TextSlots.SetCaretColumnPos(NoteEdit, 0);
-                    break;
-                case 0x4000004d:
-                    if (ctrl) MoveNoteCaret(length);
-                    else if (line < doc.LineCount) TextSlots.SetCaretColumnPos(NoteEdit, doc.Lines[line].VisibleLength);
-                    break;
-                default: throw new InvalidDataException($"Unhandled note key {value}.");
-            }
-        }
-        TextSlots.RefreshDisplay(NoteEdit);
-        TextObjects.ShowAsManyLines(doc);
-        string? copy = _noteCopy;
-        _noteCopy = null;
-        return copy;
-    }
+    internal string? EditNote(string action, string text, int value, int mods) => NoteEditor.Input(action, text, value, mods);
 
     private void CheckMapNote(VkBackend vk, ExtenderLog log)
     {

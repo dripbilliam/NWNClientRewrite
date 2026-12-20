@@ -56,12 +56,9 @@ func _legacy_idle() -> bool:
 			or _skin.layouts.has("jnl_panel") or _skin.models.has("pnl_jnl_panel") or _skin.definition.has("main"): return false
 	if _skin.quest_scroll != null or _skin.quest_bar != null or _skin.quest_bar_host != null or _skin.page_image != null \
 			or _skin.tree != null or not _skin.row_controls.is_empty() or not _skin.sort_controls.is_empty(): return false
-	if not _skin.jobs.is_empty(): return false
-	for name in _skin.layouts:
-		if name != "jnl_page_notes": return false
-	for name in _skin.models:
-		if name not in ["edit_jnl_348x408", "scrollbar_simple", "pb_scrl_up", "pb_scrl_down"]: return false
-	if result.panels.size() == 1 and 2 not in _receipt.pages and _panel.page != 2 and _skin.assets != null: return false
+	if _skin.assets != null or _skin.requested or not _skin.jobs.is_empty() or not _skin.layouts.is_empty() \
+			or not _skin.models.is_empty() or not _skin.image_requests.is_empty() or _skin.edit != null or _skin.notes_ready \
+			or _skin.notes_bar != null or _skin.notes_scroll != null or _skin.stage != null or _skin.notes_image != null: return false
 	for button in _skin.alloy_header._buttons.values():
 		if button.text != "" or button.icon != null or _skin.frame.button_geometry.has(button.get_instance_id()): return false
 	return true
@@ -87,7 +84,7 @@ func _header(current: Dictionary) -> String:
 	if _receipt.views.is_empty() or _receipt.views.back() != current.view:
 		_receipt.views.append(current.view)
 		_receipt.pagesShown.append({"view":current.view, "page":page, "presents":current.presents,
-				"body":current.body, "rows":current.rows, "rail":current.rail})
+				"body":current.body, "rows":current.rows, "rail":current.rail, "notes":current.notes})
 	if _receipt.pages.is_empty() or _receipt.pages.back() != page: _receipt.pages.append(page)
 	return ""
 
@@ -132,7 +129,8 @@ func _send_stage(number: int) -> void:
 func _ready_page(current: Dictionary) -> bool:
 	var body: Dictionary = current.body
 	if body.messages.recipe < 0 or body.messages.vertices <= 0: return false
-	if current.page == 2: return true
+	if current.page == 2:
+		return current.notes != null and current.notes.recipe >= 0 and current.rail != null
 	if body.recipe < 0 or current.rows == null or current.rail == null: return false
 	for radio in body.buttons:
 		if radio.recipe < 0 or radio.vertices <= 0: return false
@@ -165,6 +163,105 @@ func _scroll(current: Dictionary) -> String:
 		_advance("scroll down" if down else "scroll up")
 	return ""
 
+func _note_text(current: Dictionary, value: String, selected := false) -> bool:
+	var actual: Variant = ClassDB.class_call_static(&"NwnAlloy", &"journal_note_text", session.epoch, int(current.view), 2, int(selected))
+	return actual is Array and actual.size() == 1 and actual[0] == value
+
+func _note_key(code: Key, unicode := 0, shift := false, ctrl := false) -> void:
+	for down in [true,false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.unicode = unicode if down else 0
+		event.shift_pressed = shift
+		event.ctrl_pressed = ctrl
+		event.pressed = down
+		session.root.push_input(event,true)
+
+func _edit_notes(current: Dictionary) -> String:
+	var control: Control = _skin.alloy_header.notes.body
+	var note: Dictionary = current.notes
+	if not control.has_focus() or not note.focus or not control.get_meta(&"alloy_edit",false) \
+			or control is TextEdit or control is LineEdit or _skin.notes.key.is_empty():
+		return "Missing CX journal edit focus " + str(note)
+	var sample := "i\n".repeat(30) + "j"
+	var file: String = _skin.notes.directory.path_join(_skin.notes.key + ".txt")
+	if step == "notes tab":
+		if FileAccess.file_exists(file) or not _note_text(current, ""): return "Expected a new trial note"
+		var point := control.get_global_transform_with_canvas() * (control.size * 0.5)
+		Pointer._move(session.root,point)
+		if _skin.alloy_header.pick(point) != 16 or session.root.gui_get_hovered_control() != control \
+				or not _skin.desktop.owner_ui.chat._stock_gui_hit(point,true): return "Missing native notes hit"
+		Hud._button(session.root,point,true)
+		Hud._button(session.root,point,false)
+		_receipt.hits.append(16)
+		_note_key(KEY_I,105)
+		_note_key(KEY_J,106)
+		_note_key(KEY_LEFT,0,true)
+		if not _note_text(current,"ij") or not _note_text(current,"j",true):
+			return "Journal edit or Shift-Left selection missed its CX document"
+		_advance("selected note")
+	elif step == "selected note":
+		if note.anchor == note.caret or note.vertices <= 0: return "No CX journal selection"
+		_receipt.selected = note
+		# Outside all single-byte game tables. The current selection and file must survive.
+		_note_key(KEY_UNKNOWN,0x1f30d)
+		_advance("invalid note character")
+	elif step == "invalid note character":
+		if note.notice == 0 or note.noticeVertices <= 0 or note.anchor != 2 or note.caret != 1 \
+				or not _note_text(current,"ij") or not _note_text(current,"j",true) or _skin.notes.value != "ij":
+			return "Unsupported character changed the journal selection or missed the CX notice " + str(note)
+		_receipt.rejected = note
+		_note_key(KEY_BACKSPACE)
+		if not _note_text(current,"i"): return "CX journal selection was not deleted"
+		for i in 30:
+			_note_key(KEY_ENTER,10)
+			_note_key(KEY_J if i == 29 else KEY_I,106 if i == 29 else 105)
+		if not _note_text(current,sample) or _skin.notes.value != sample: return "Incomplete multiline CX journal edit"
+		_note_key(KEY_HOME,0,false,true)
+		_advance("note home")
+	elif step == "note home":
+		if note.caret != 0 or note.length != sample.length() or note.top != 0 or note.total <= note.viewport:
+			return "Journal Ctrl-Home or overflow failed " + str(note)
+		if note.notice != 0: return "A valid note retained the invalid-input notice"
+		_receipt.home = note
+		var point := control.get_global_transform_with_canvas() * (control.size * 0.5)
+		Pointer._move(session.root,point)
+		if _skin.alloy_header.pick(point) != 16 or session.root.gui_get_hovered_control() != control:
+			return "Missing native multiline notes hit"
+		Hud._button(session.root,point,true)
+		Hud._button(session.root,point,false)
+		_advance("note clicked")
+	elif step == "note clicked":
+		if note.caret <= 0 or note.caret >= sample.length() or note.anchor >= 0 or not _note_text(current,sample):
+			return "CX did not move the journal caret to the clicked line " + str(note)
+		_receipt.clicked = note
+		_note_key(KEY_END,0,false,true)
+		_advance("note end")
+	elif step == "note end":
+		if note.caret != sample.length() or note.top <= 0 or not _note_text(current,sample):
+			return "Journal Ctrl-End failed " + str(note)
+		_receipt.end = note
+		var original: int = _panel.view_id
+		_skin.desktop.refresh_journal(2)
+		if original == _panel.view_id: return "A live journal refresh did not publish a new record"
+		_advance("note refreshed")
+	elif step == "note refreshed":
+		if note.text != _receipt.end.text or note.caret != _receipt.end.caret or not _note_text(current,sample):
+			return "A journal refresh discarded the live document"
+		_receipt.retained = note.text
+		var issue := _hit(7)
+		if not issue.is_empty(): return issue
+		if _skin.notes.writes < 1 or not _skin.notes.drafts.is_empty() or not FileAccess.file_exists(file) \
+				or FileAccess.get_file_as_string(file) != sample: return "Journal text did not persist in the isolated profile"
+		_receipt.saved = true
+		_advance("messages page")
+	elif step == "restored note":
+		if not _note_text(current,sample) or note.text == result.panels[0].end.text or note.vertices <= 0:
+			return "A fresh CX journal editor did not restore local text"
+		_receipt.restored = note
+		return _close_header()
+	return ""
+
 func _act(current: Dictionary) -> String:
 	var journal: Dictionary = _skin.desktop.state.get("journal", {})
 	if not journal.get("loaded", false): return ""
@@ -190,7 +287,8 @@ func _act(current: Dictionary) -> String:
 				issue = _hit(10 if step == "name sort" else 8)
 				if issue.is_empty(): _advance("priority sort" if step == "name sort" else "date sort")
 		"journal moved":
-			return _close_header()
+			issue = _hit(3)
+			if issue.is_empty(): _advance("restored note")
 		"quest 1", "expanded", "quest 2":
 			var stage := 2 if step == "quest 2" else 1
 			if record.get("state") != stage or entries.size() != 1: return ""
@@ -221,9 +319,8 @@ func _act(current: Dictionary) -> String:
 			result.states.append(0)
 			issue = _hit(3)
 			if issue.is_empty(): _advance("notes tab")
-		"notes tab":
-			issue = _hit(7)
-			if issue.is_empty(): _advance("messages page")
+		"notes tab", "selected note", "invalid note character", "note home", "note clicked", "note end", "note refreshed", "restored note":
+			return _edit_notes(current)
 		"messages page":
 			issue = _hit(1)
 			if issue.is_empty(): _advance("quest tab")
@@ -239,6 +336,10 @@ func _close_header() -> String:
 func _closed(current: Variant) -> void:
 	if current != null or _panel.visible or _skin.alloy_header.view != -1: return
 	for old in _receipt.views:
+		var old_doc: Variant = ClassDB.class_call_static(&"NwnAlloy", &"journal_note_text", session.epoch, int(old), 2, 0)
+		if not old_doc is String or old_doc.is_empty():
+			_fail("A retired journal note still accepts reads")
+			return
 		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"journal_rows",
 				session.epoch, int(old), 0, 0, 0, -1, -1)
 		if not stale is String or stale.is_empty():

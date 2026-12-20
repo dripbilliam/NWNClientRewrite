@@ -110,13 +110,7 @@ internal sealed partial class LiveArea
         float bottom;
         if (_journalPage == 2)
         {
-            // The editor's bottom-left is specified directly by the notes GUI.
-            // Its page has no quest backing, radio buttons or quest viewport.
-            var notes = JournalGui("jnl_page_notes");
-            if (!JournalChildren(notes).TryGetValue("TextBox", out var box) || box.Get("Obj_Type")?.Integer != 8 ||
-                !JournalName(box, "Obj_Parent").Equals(JournalName(notes, "Obj_Tag"), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Missing journal notes area.");
-            bottom = pages.Y + JournalNumber(box, "Obj_Y");
+            bottom = OpenJournalNotePage(pages);
         }
         else
         {
@@ -177,6 +171,7 @@ internal sealed partial class LiveArea
             SceneDb.ObjAttachTo[obj.Index] == parent;
         if (_journalPage == 2 ? !_journalBody.IsNull : !Attached(_journalBody, _journalPanel))
             throw new InvalidOperationException("Stale journal body.");
+        if (_journalPage == 2) RequireJournalNotePage();
         for (int i = 0; i < JournalButtonCount; i++)
             if (!Attached(_journalPageButtons[i], i == 0 ? _journalPanel : _journalBody) ||
                 !Attached(_journalPageLabels[i], _journalPageButtons[i]))
@@ -208,6 +203,8 @@ internal sealed partial class LiveArea
     private void PlaceJournalPage(int pressed, int hover, int sort)
     {
         RequireJournalPage();
+        if (_journalPage == 2 && _journalNoteEditor == null)
+            throw new InvalidOperationException("Missing personal journal notes.");
         if (JournalButtonCount == 1 ? sort != -1 : (uint)sort > 2)
             throw new InvalidDataException("Invalid journal sorting mode.");
         for (int i = 0; i < JournalButtonCount; i++)

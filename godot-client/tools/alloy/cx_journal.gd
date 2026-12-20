@@ -4,7 +4,9 @@ extends RefCounted
 const BACKEND := &"NwnAlloy"
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
 const Rows = preload("res://tools/alloy/cx_journal_rows.gd")
+const Notes = preload("res://tools/alloy/cx_journal_notes.gd")
 var rows: Rows
+var notes: Notes
 var view := -1
 var title: HudButton
 var _frame
@@ -63,6 +65,7 @@ func _up(slot: int) -> void:
 func cancel_input() -> void:
 	_hover = -1
 	if rows != null: rows.cancel_input()
+	if notes != null: notes.cancel_input()
 	_pressed = -1
 	if is_instance_valid(_frame) and is_instance_valid(_frame.panel): _frame.panel.dragging = false
 	for button: HudButton in _buttons.values():
@@ -95,6 +98,9 @@ func _clear_page() -> void:
 	if rows != null:
 		rows.close()
 		rows = null
+	if notes != null:
+		notes.close()
+		notes = null
 
 func _open(generation: int) -> String:
 	var desktop = _frame.desktop
@@ -117,7 +123,7 @@ func _open(generation: int) -> String:
 func _activate() -> String:
 	var panel = _frame.panel
 	var rects := {}
-	for slot in _buttons.keys() + [5, 6, 12]:
+	for slot in _buttons.keys() + [5, 12]:
 		if slot >= 8 and slot <= 10 and panel.page >= 2:
 			_buttons[slot].hide()
 			continue
@@ -139,9 +145,13 @@ func _activate() -> String:
 		var error: String = ClassDB.class_call_static(BACKEND, &"journal_label", _generation, view, slot, label)
 		if not error.is_empty(): return error
 	_height = roundi(rects[5].size.y)
-	var issue: String = _frame.activate_alloy(rects[12].size, rects[6].position, rects[5].size)
+	var issue: String = _frame.activate_alloy(rects[12].size, rects[5].size)
 	if not issue.is_empty(): return issue
-	if panel.page != 2:
+	if panel.page == 2:
+		notes = Notes.new(_frame, _generation, view, pick, _bounds)
+		issue = notes.open()
+		if not issue.is_empty(): return issue
+	else:
 		rows = Rows.new(_frame, _generation, view, pick, _bounds)
 		issue = rows.open(_frame)
 		if not issue.is_empty(): return issue
@@ -160,13 +170,15 @@ func sync(generation: int, pixel: Callable) -> String:
 	if view >= 0 and (_lifetime != panel.journal_lifetime or _owner != desktop.actor_id):
 		var error := release(generation)
 		if not error.is_empty(): return error
-	if not current_record(panel.view_id):
+	# A quest update does not replace a local document or its selection.
+	if notes != null and panel.page == 2 and notes.identity == _frame.notes.key and current_record(_record):
+		_record = panel.view_id
+		notes.retain_record(_record)
+		_frame.layout_ready = true
+	if not current_record(panel.view_id) or (notes != null and notes.identity != _frame.notes.key):
 		var error := _open(generation)
 		if not error.is_empty(): return error
 	if not _frame.layout_ready:
-		if panel.page == 2 and not _frame.jobs.is_empty():
-			panel.hide()
-			return ""
 		var error := _activate()
 		if not error.is_empty(): return error
 	if not panel.is_visible_in_tree():
@@ -178,6 +190,7 @@ func sync(generation: int, pixel: Callable) -> String:
 	var placed: String = ClassDB.class_call_static(BACKEND, &"journal_window", _generation, view,
 			roundi(origin.x), bottom, _pressed, _hover, sort, _caption)
 	if placed.is_empty() and rows != null: placed = rows.sync()
+	if placed.is_empty() and notes != null: placed = notes.sync()
 	if placed.is_empty(): _pixel = pixel
 	return placed
 

@@ -87,7 +87,7 @@ internal sealed partial class LiveArea
         panel = _journalPanel.Value, title = _journalTitle.Value, titleRef = _journalTitleRef,
         vertices = TextObjects.Of(_journalTitle)!.QuadVerts, caption = CompassCaption(TextObjects.Of(_journalTitle)!),
         page = _journalPage, presents = _journalPresents, issued = _journalIssued,
-        body = JournalPageStats, rows = JournalRowsStats, rail = _journalRail.Stats,
+        body = JournalPageStats, rows = JournalRowsStats, rail = _journalRail.Stats, notes = JournalNoteStats,
         buttons = _journalButtons.Select((button, index) => new
         {
             index, button = button.Value, parent = SceneDb.ObjAttachTo[button.Index].Value,
@@ -229,15 +229,11 @@ internal sealed partial class LiveArea
     internal Vector4 JournalBounds(int slot)
     {
         if (slot == 5) return new(0, 0, _journalExtent.Z, _journalExtent.W);
+        if (slot == 16 && _journalPage == 2) return JournalNoteBounds();
         if (slot is >= 7 and <= 10 or 12 or 16) return JournalPageBounds(slot);
         if (slot is >= 17 and <= 22) return JournalRailBounds(slot - 16);
         if (slot >= 32) return JournalRowBounds(slot - 32);
         Vector4 rect;
-        if (slot == 6)
-        {
-            Vector3 pages = PanelHook(_journalPanel, "pages") / TextObjects.UnitPerPixel;
-            return new(pages.X - _journalExtent.X, -pages.Y - _journalExtent.Y, _journalExtent.Z, _journalExtent.W);
-        }
         if (slot == 4)
         {
             var doc = TextObjects.Of(_journalTitle)!;
@@ -288,10 +284,15 @@ internal sealed partial class LiveArea
     {
         if (!_journalPlaced || _journalPresents == 0) return -1;
         var hit = CastPanel(_journalScene, _journalCamera, x, y, out int part);
-        if (_journalPage != 2)
+        int rail = JournalRailPick(hit, part);
+        if (rail >= 0) return rail;
+        if (_journalPage == 2)
         {
-            int rail = JournalRailPick(hit, part);
-            if (rail >= 0) return rail;
+            int editor = PickJournalNote(hit);
+            if (editor >= 0) return editor;
+        }
+        else
+        {
             int row = PickJournalRow(x, y);
             if (row >= 0) return 32 + row;
             if (JournalRowViewportHit(x, y)) return 16;
@@ -318,6 +319,7 @@ internal sealed partial class LiveArea
         _journalPlaced = false;
         ReleaseJournalRows();
         _journalRail.Release();
+        ReleaseJournalNote();
         ReleaseJournalPage();
     }
 
