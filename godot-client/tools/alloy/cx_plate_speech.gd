@@ -38,6 +38,19 @@ func _enter(scope: Array) -> void:
 	_delivered.clear()
 	_pending = _pending.filter(func(line): return line.event.scope == scope)
 
+# A new tenant's packet can precede removal of the previous occupant.
+# Never discard all pending messages for a numeric ID.
+func withdraw(current: Dictionary, witness: Array) -> void:
+	if _pending.is_empty() or witness.size() != 3: return
+	var admitted := Scope.context(current.get("connection"), current.get("generation"), current.get("areaId"))
+	if not admitted.ready: return
+	var scope := [admitted.connection, admitted.generation, admitted.areaId]
+	for index in range(_pending.size() - 1, -1, -1):
+		var event: Dictionary = _pending[index].event
+		if event.scope == scope and event.witness == witness:
+			_pending.remove_at(index)
+			_revision += 1
+
 func receive(current: Dictionary, receipt: Dictionary) -> String:
 	var message: Dictionary = receipt.get("message", {})
 	if message.get("kind") != "server-speech" or not Scope.integer(message.get("channel"), 0, 255): return ""

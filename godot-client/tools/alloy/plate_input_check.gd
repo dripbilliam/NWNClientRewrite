@@ -67,6 +67,57 @@ func _pending_cases(source: Dictionary, current: Dictionary, localized: Dictiona
 	check(speech.deliver(current, text, cleared).is_empty() and speech._delivered.is_empty() and speech._pending.is_empty(), "Callback teardown cannot restore the old delivery cursor")
 	speech.clear()
 
+func _withdrawal(current: Dictionary, row: Dictionary, localized: Dictionary, tell: Dictionary) -> void:
+	var ui := GameplayUI.new()
+	ui.text = text
+	ui.alloy_party = true
+	ui.generation = int(current.generation)
+	ui.area_id = int(current.areaId)
+	ui.native_connection_query = func(): return current.connection
+	ui.speech_source_retired.connect(speech.withdraw)
+	var id := int(row.id)
+	var new_row := row.duplicate()
+	new_row.clientKnownLifetime += 1
+	var next := tell.duplicate(true)
+	next.nativeTextEvent.source.knownLifetime = new_row.clientKnownLifetime
+	next.nativeTextEvent.serial = localized.nativeTextEvent.serial + 1
+	var snapshot := text.objects.values()
+	for change in ["erase", "replace", "snapshot", "withdrawn"]:
+		ui._snapshot_disclosures(snapshot, false)
+		submit(localized, current)
+		submit(next, current)
+		flush(current)
+		check(speech._pending.size() == 2, "Hold cold TLK and next speaker before " + change)
+		ui._update_disclosures([row.duplicate()], [])
+		var wrong := current.duplicate()
+		wrong.connection += 1
+		speech.withdraw(wrong, [id, int(row.nativeLifetime), int(row.clientKnownLifetime)])
+		check(speech._pending.size() == 2, "Ignore same lifetime and other connection " + change)
+		match change:
+			"erase": ui._update_disclosures([], [id])
+			"replace": ui._update_disclosures([new_row], [])
+			"snapshot": ui._snapshot_disclosures([], true)
+			"withdrawn":
+				var removed := row.duplicate()
+				removed.replicationRemoved = true
+				removed.clientKnownLifetime = null
+				ui._update_disclosures([removed], [])
+		check(speech._pending.size() == 1 and speech._pending[0].event.source.knownLifetime == new_row.clientKnownLifetime, "Release only old tenant " + change)
+		ui._update_disclosures([new_row], [])
+		flush(current)
+		check(delivered.size() == 1 and delivered[0].event.serial == next.nativeTextEvent.serial, "Retain next tenant " + change)
+		speech.clear()
+		delivered.clear()
+	ui._snapshot_disclosures(snapshot, false)
+	ui.speech_source_retired.disconnect(speech.withdraw)
+	ui.free()
+	submit(tell, current)
+	check(not speech.deliver(current, text, Callable()).is_empty() and speech._pending.size() == 1, "Missing speech consumer fails explicitly")
+	flush(current)
+	check(delivered.size() == 1, "Retain undelivered packet after receiver rejection")
+	delivered.clear()
+	speech.clear()
+
 func exercise(fixture: Dictionary, install: String) -> void:
 	var current: Dictionary = fixture.scope
 	var row: Dictionary = fixture.speaker
@@ -139,6 +190,7 @@ func exercise(fixture: Dictionary, install: String) -> void:
 	var localized: Dictionary = source.messages.filter(func(frame): return frame.message.channel == 11)[0].message
 	text.objects[int(source.context.id)] = source.context
 	_pending_cases(source, current, localized, tell)
+	_withdrawal(current, row, localized, tell)
 	submit(localized, current)
 	var following: Dictionary = source.messages.filter(func(frame): return frame.message.channel == 11 and frame.message.text.has("text"))[0].message
 	submit(following, current)

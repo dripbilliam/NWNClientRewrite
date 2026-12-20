@@ -86,6 +86,7 @@ var _held_tab_targets: Array=[]
 var _held_tab_hover:=-1
 var _tab_sweep_pending:=false
 var _stock_tab_cadence:=false
+var _stock_tab_labels:=false
 func configure_detached_camera(context: Callable, on_active_changed: Callable = Callable(),
 		on_hud_changed: Callable = Callable()) -> void:
 	stop_detached_camera()
@@ -591,12 +592,12 @@ func configure(value, view: Camera3D, interface) -> void:
 	registry = value
 	camera = view
 	if registry.has_method("configure_highlights"):registry.configure_highlights(view)
-	if is_instance_valid(hud) and hud.has_method("labels_with_tab_sweep") and feedback_targets.is_connected(hud.labels_with_tab_sweep):
+	if _stock_tab_labels and is_instance_valid(hud) and feedback_targets.is_connected(hud.labels_with_tab_sweep):
 		feedback_targets.disconnect(hud.labels_with_tab_sweep)
 	hud = interface
 	_stock_tab_cadence=registry.has_method("mark_tab_hover")
-	if hud.has_method("labels_with_tab_sweep"):
-		feedback_targets.connect(hud.labels_with_tab_sweep)
+	_stock_tab_labels=hud.has_method("labels_with_tab_sweep")
+	if _stock_tab_labels:feedback_targets.connect(hud.labels_with_tab_sweep)
 	get_viewport().gui_focus_changed.connect(text_focus_changed)
 
 func text_focus_changed(control: Control) -> void:
@@ -772,7 +773,7 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 	FrameProfile.finish("pointer_highlight_targets",target_began)
 	if FrameProfile.enabled:FrameProfile.count("count_tab_area_sweeps",int(tab_sweep))
 	var labels_began:=FrameProfile.begin()
-	if stock_cadence and feedback_targets.has_connections():
+	if stock_cadence and _stock_tab_labels:
 		feedback_targets.emit(ids,selection_hover,tab,tab_sweep)
 	else:
 		hud.labels(ids,selection_hover)

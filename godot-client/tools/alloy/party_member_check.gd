@@ -31,6 +31,20 @@ static func _ground(session, world) -> Variant:
 	return null
 
 static func run(check, session, world, visit: Dictionary) -> String:
+	if not visit.has("plateInputs"): return await _summon(check, session, world, visit)
+	var ui = session.gameplay_ui
+	var retirement := {"removed":0}
+	visit.plateInputs.associate = retirement
+	var observe := func(current: Dictionary, witness: Array):
+		if witness == retirement.get("witness") and current.connection == visit.connection \
+				and current.generation == visit.epoch and current.areaId == visit.area_id:
+			retirement.removed += 1
+	ui.speech_source_retired.connect(observe)
+	var issue := await _summon(check, session, world, visit)
+	if is_instance_valid(ui): ui.speech_source_retired.disconnect(observe)
+	return issue
+
+static func _summon(check, session, world, visit: Dictionary) -> String:
 	if not _scope(check, session, world, visit): return "Party summon requires the isolated 5135 functional Wizard visit"
 	var desktop = session.gameplay_ui.desktop
 	var party = desktop.party
@@ -80,6 +94,13 @@ static func run(check, session, world, visit: Dictionary) -> String:
 					or original_card.get_ref() != null or original_rail.get_ref() != null: continue
 			if not party.active_alloy_tooltip().is_empty() or not Tips._godot_clear(layout.frame.tooltips):
 				return "The removed member retained tooltip presentation"
+			if visit.has("plateInputs"):
+				var retirement: Dictionary = visit.plateInputs.associate
+				if retirement.removed == 0:
+					result.waiting = "server withdrawal of summoned speaker"
+					continue
+				if retirement.removed != 1 or not preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, world, summoned).is_empty():
+					return "Summoned speaker was retired more than once or kept its old nameplate identity"
 			cleared += 1
 			if cleared < 2: continue
 			result.erase("waiting")
@@ -125,6 +146,12 @@ static func run(check, session, world, visit: Dictionary) -> String:
 		if not _scope(check, session, world, visit) or session.gameplay_ui.desktop != desktop \
 				or party.rows.size() != 2 or party.rows[1].id != summoned or not _owned(desktop, summoned):
 			return "Lost the summoned member before dismissal"
+		if visit.has("plateInputs"):
+			var facts := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, world, summoned)
+			if not facts.get("visible", false) or facts.get("connection") != visit.connection:
+				issue = "Summoned member lacks a disclosed speech source before dismissal"
+			else:
+				visit.plateInputs.associate.witness = [summoned, facts.nativeLifetime, facts.knownLifetime]
 		result.waiting = "signed unsummon and roster removal"
 		desktop.command({"kind":"native-associate", "targetId":summoned, "command":-10})
 		if not issue.is_empty(): return issue

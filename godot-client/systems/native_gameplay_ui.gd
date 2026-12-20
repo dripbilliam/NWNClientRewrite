@@ -6,6 +6,7 @@ signal request(message: Dictionary)
 signal options_requested
 signal gui_sound_requested(resource: String)
 signal speech_received(current: Dictionary, receipt: Dictionary)
+signal speech_source_retired(current: Dictionary, witness: Array)
 signal quick_chat_received(current: Dictionary, metadata: Dictionary, body: String, raw: PackedByteArray)
 const Desktop=preload("res://systems/native_game_desktop.gd")
 const StockWindowSlots = preload("res://systems/native_stock_window_slots.gd")
@@ -615,6 +616,37 @@ func show_dm_object_debug(message: Dictionary) -> void:
 	for line: Dictionary in lines:
 		chat.append_message({"text": line.text, "rich": line, "system": true})
 
+# A removal can erase the only record of the lifetime before the next
+# frame. Publish the old identity here, including on same-ID replacement.
+func _retire_speech_source(previous: Dictionary, next: Dictionary) -> void:
+	const Anchor=preload("res://systems/native_data/overhead_speech_anchor.gd")
+	var witness:=Anchor.witness(previous)
+	if witness.is_empty():return
+	if Anchor.matches_witness(next,witness) and next.get("areaId")==area_id \
+			and not next.get("replicationRemoved",false) and not next.get("destroyed",false):return
+	speech_source_retired.emit(overhead_context(),witness)
+
+func _snapshot_disclosures(objects: Array, same_scope: bool) -> void:
+	var previous: Dictionary=text.objects
+	text.objects={}
+	for object in objects: text.objects[int(object.id)]=object
+	if same_scope and alloy_party and speech_source_retired.has_connections():
+		for id in previous:_retire_speech_source(previous[id],text.objects.get(id,{}))
+
+func _update_disclosures(objects: Array, removed: Array) -> Array:
+	var observe:=alloy_party and speech_source_retired.has_connections()
+	for value in removed:
+		var id:=int(value)
+		if observe and text.objects.has(id):_retire_speech_source(text.objects[id],{})
+		text.objects.erase(id)
+	var changed_ids: Array=[]
+	for object in objects:
+		var id:=int(object.id)
+		if observe and text.objects.has(id):_retire_speech_source(text.objects[id],object)
+		text.objects[id]=object
+		changed_ids.append(id)
+	return changed_ids
+
 func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	var began:=Timing.begin()
 	if generation != epoch or area_id != area or controlled_id != controlled:
@@ -626,8 +658,9 @@ func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory
 	if generation!=epoch:
 		conversation.reset(); examine.reset(); examine_message.clear(); clear_examine_requests(); clear_floating();pending_speech_logs.clear();pending_quick_chat.clear()
 	Timing.finish("snapshot_ui_reset_ms",began); began=Timing.begin()
-	generation=epoch; area_id=area; controlled_id=controlled; text.objects={}
-	for object in objects: text.objects[int(object.id)]=object
+	var same_scope:=generation==epoch and area_id==area
+	generation=epoch; area_id=area; controlled_id=controlled
+	_snapshot_disclosures(objects,same_scope)
 	observe_actor_names(header,objects)
 	if is_instance_valid(overhead):overhead.observe_sources()
 	if is_instance_valid(script_floating):script_floating.observe_sources()
@@ -669,12 +702,7 @@ func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: A
 		restore_inventory_parent()
 		project_inventory_visibility()
 	controlled_id=controlled
-	for id in removed: text.objects.erase(int(id))
-	var changed_ids: Array=[]
-	for object in objects:
-		var id:=int(object.id)
-		text.objects[id]=object
-		changed_ids.append(id)
+	var changed_ids:=_update_disclosures(objects,removed)
 	Timing.finish("snapshot_ui_object_map_ms",began); began=Timing.begin()
 	observe_actor_names(header,objects,removed)
 	Timing.finish("snapshot_ui_actor_names_ms",began); began=Timing.begin()
