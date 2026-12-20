@@ -56,6 +56,17 @@ func _check_reload_height() -> void:
 	_chest_model.remove_meta(key)
 	var rejected := watcher._reload_models(invalid)
 	_check(not rejected.is_empty() and not _chest_model.has_meta(key), "Rejected model published a height")
+	# CX removes a failed probe from the work set but still applies the
+	# other named model. A nonempty error must not strand the old height.
+	var mixed: Array[String] = [names[0], "cx39_absent_mdl"]
+	var partial := watcher._reload_models(mixed)
+	if not _check(partial.begins_with("applied_with_error ") and partial.contains(mixed[1]) \
+			and _chest_model.has_meta(key) and is_equal_approx(float(_chest_model.get_meta(key)), expected),
+			"Mixed model reload did not republish the current chest hook " + partial):
+		watcher.free()
+		return
+	print("CX partial reload kept the applied chest hook ", _chest_model.get_meta(key))
+	_chest_model.remove_meta(key)
 	var error := watcher._reload_models(names)
 	watcher.free()
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
