@@ -29,6 +29,13 @@ using ReadFn = int (*)(const char*, int, const uint8_t**);
 using SpellTarget = int (*)(int64_t, uint32_t, int*, int*, float*, char*, int);
 using SpellWindowKey = int (*)(int64_t, const char*);
 using SpellWindowName = int (*)(int64_t, int, char*, int);
+using InteractThing = int (*)(void*, uint32_t, int, const float*, const float*, int, const int*);
+using InteractQueue = int (*)(void*, int, int, uint32_t);
+using InteractArea = int (*)(int64_t, float*, uint32_t*, uint32_t*, void*, InteractThing, InteractQueue);
+using InteractCancel = int (*)(int64_t, int, int);
+using InteractAct = int (*)(int64_t, uint32_t);
+using InteractWalk = int (*)(int64_t, uint32_t, float*);
+using InteractSound = int (*)(int64_t, const char*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
@@ -169,6 +176,13 @@ struct Client {
  int (*cx_spell_window)(int, int64_t, int, int, int, int*);
  int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
  int (*cx_spell_end)(int, int64_t);
+ int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
+                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound);
+ int (*cx_interact_key)(int, int64_t, int, int, int, int, int*);
+ int (*cx_interact_up)(int);
+ int (*cx_interact_conversation)(int, int64_t, uint32_t);
+ int (*cx_interact_end)(int, int64_t);
+ int (*cx_interact_close)(int64_t);
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
  int (*cx_chat_state)(int, int64_t, int, int, int, int);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -530,6 +544,12 @@ void bind_client() {
  bind("CxSpellWindow", api.cx_spell_window);
  bind("CxSpellEvent", api.cx_spell_event);
  bind("CxSpellEnd", api.cx_spell_end);
+ bind("CxInteractBegin", api.cx_interact_begin);
+ bind("CxInteractKey", api.cx_interact_key);
+ bind("CxInteractUp", api.cx_interact_up);
+ bind("CxInteractConversation", api.cx_interact_conversation);
+ bind("CxInteractEnd", api.cx_interact_end);
+ bind("CxInteractClose", api.cx_interact_close);
  bind("CxChatBegin", api.cx_chat_begin);
  bind("CxChatState", api.cx_chat_state);
  bind("CxChatRoster", api.cx_chat_roster);
@@ -833,6 +853,7 @@ struct Variant {
 };
 std::optional<Variant> catalog;
 std::optional<Variant> spell_owner;
+std::optional<Variant> interact_owner;
 std::optional<Variant> chat_owner;
 std::optional<Variant> menu_owner;
 
@@ -884,29 +905,29 @@ int item_slots(int64_t owner, int parent, void* state, ItemSlot emit) noexcept {
  } catch (...) { return -1; }
 }
 
-bool current_spell_owner(int64_t view) {
- return GetCurrentThreadId() == owner_thread && spell_owner &&
-        static_cast<int64_t>(object_id(spell_owner->data)) == view && object_from_id(object_id(spell_owner->data));
+bool current_window_owner(std::optional<Variant>& owner, int64_t view) {
+ return GetCurrentThreadId() == owner_thread && owner &&
+        static_cast<int64_t>(object_id(owner->data)) == view && object_from_id(object_id(owner->data));
 }
 
-int spell_window_key(int64_t view, const char* name) noexcept {
+int window_key(std::optional<Variant>& owner, int64_t view, const char* name) noexcept {
  try {
-  if (!name || !current_spell_owner(view)) return -1;
+  if (!name || !current_window_owner(owner, view)) return -1;
   Variant key(name);
   GDExtensionConstVariantPtr args[] = {key.data};
-  Variant value(*spell_owner, "window_key", args, 1);
+  Variant value(*owner, "window_key", args, 1);
   if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_INT) return -1;
   auto code = value.integer();
   return code >= 0 && code <= INT_MAX ? static_cast<int>(code) : -1;
  } catch (...) { return -1; }
 }
 
-int spell_window_name(int64_t view, int code, char* name, int capacity) noexcept {
+int key_label(std::optional<Variant>& owner, const char* method, int64_t view, int code, char* name, int capacity) noexcept {
  try {
-  if (!current_spell_owner(view) || capacity < 0 || (capacity && !name)) return -1;
+  if (!current_window_owner(owner, view) || capacity < 0 || (capacity && !name)) return -1;
   Variant key(static_cast<int64_t>(code));
   GDExtensionConstVariantPtr args[] = {key.data};
-  Variant label(*spell_owner, "window_key_name", args, 1);
+  Variant label(*owner, method, args, 1);
   if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING) return -1;
   const auto text = Text(label.data).bytes();
   if (text.empty()) return 0;
@@ -917,9 +938,29 @@ int spell_window_name(int64_t view, int code, char* name, int capacity) noexcept
  } catch (...) { return -1; }
 }
 
+int spell_window_key(int64_t view, const char* name) noexcept {
+ return window_key(spell_owner, view, name);
+}
+
+int spell_window_name(int64_t view, int code, char* name, int capacity) noexcept {
+ return key_label(spell_owner, "window_key_name", view, code, name, capacity);
+}
+
+int interact_window_key(int64_t view, const char* name) noexcept {
+ return window_key(interact_owner, view, name);
+}
+
+int interact_window_name(int64_t view, int code, char* name, int capacity) noexcept {
+ return key_label(interact_owner, "window_key_name", view, code, name, capacity);
+}
+
+int interact_game_action(int64_t view, int code, char* name, int capacity) noexcept {
+ return key_label(interact_owner, "game_key_action", view, code, name, capacity);
+}
+
 int spell_target(int64_t view, uint32_t id, int* type, int* attitude, float* xyz, char* name, int capacity) noexcept {
  try {
-  if (!current_spell_owner(view)) return -1;
+  if (!current_window_owner(spell_owner, view)) return -1;
   Variant oid(static_cast<int64_t>(id));
   GDExtensionConstVariantPtr args[] = {oid.data};
   Variant row(*spell_owner, "target", args, 1);
@@ -1028,6 +1069,100 @@ struct PackedInput {
  ~PackedInput() { destructor(kind)(data); }
  PackedInput(const PackedInput&) = delete;
 };
+
+// Borrow the disclosed rows only for this press. The managed receiver copies
+// each outline before returning. Nothing here retains a second world or queue.
+int interact_area(int64_t view, float* origin, uint32_t* crosshair, uint32_t* lock,
+                  void* context, InteractThing thing, InteractQueue queued) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view) || !origin || !crosshair || !lock || !thing || !queued) return -1;
+  auto size = [](Variant& rows) {
+   if (type_of(rows.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) throw std::runtime_error("Expected interaction rows");
+   const auto n = Variant(rows, "size", nullptr, 0).integer();
+   if (n < 0 || n > INT_MAX) throw std::runtime_error("Invalid interaction row count");
+   return static_cast<int>(n);
+  };
+  auto id = [](const Variant& row, int index) {
+   const auto n = Variant(row, index).integer();
+   if (n < 0 || n > UINT32_MAX) throw std::runtime_error("Invalid interaction object ID");
+   return static_cast<uint32_t>(n);
+  };
+  auto field = [](const Variant& row, int index) {
+   const auto n = Variant(row, index).integer();
+   if (n < INT_MIN || n > INT_MAX) throw std::runtime_error("Invalid interaction value");
+   return static_cast<int>(n);
+  };
+  Variant area(*interact_owner, "interaction_area", nullptr, 0);
+  if (size(area) != 5) return -1;
+  Variant player(area, 0), things(area, 3), queue(area, 4);
+  if (type_of(player.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3) return -1;
+  as_vector3(origin, player.data);
+  *crosshair = id(area, 1);
+  *lock = id(area, 2);
+  const int objects = size(things), actions = size(queue);
+  for (int i = 0; i < objects; ++i) {
+   Variant row(things, i);
+   if (size(row) != 16) return -1;
+   Variant point(row, 2), outline(row, 3);
+   if (type_of(point.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3 ||
+       type_of(outline.data) != GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY) return -1;
+   float pos[3];
+   as_vector3(pos, point.data);
+   PackedInput vertices(outline.data, as_vertices);
+   const auto* xyz = vertices.count ? static_cast<const float*>(vertex_at(vertices.data, 0)) : nullptr;
+   int facts[12];
+   for (int k = 0; k < 12; ++k) {
+    facts[k] = field(row, 4 + k);
+    if (k >= 2 && facts[k] != 0 && facts[k] != 1) return -1;
+   }
+   if (thing(context, id(row, 0), field(row, 1), pos, xyz, vertices.count, facts)) return -1;
+  }
+  for (int i = 0; i < actions; ++i) {
+   Variant row(queue, i);
+   if (size(row) != 3 || queued(context, field(row, 0), field(row, 1), id(row, 2))) return -1;
+  }
+  return 0;
+ } catch (...) { return -1; }
+}
+
+int interact_result(const char* method, Variant& first, Variant* second = nullptr) {
+ GDExtensionConstVariantPtr args[] = {first.data, second ? second->data : nullptr};
+ Variant sent(*interact_owner, method, args, second ? 2 : 1);
+ if (type_of(sent.data) != GDEXTENSION_VARIANT_TYPE_BOOL) return -1;
+ return booleanize(sent.data) ? 1 : 0;
+}
+
+int interact_cancel(int64_t view, int type, int group) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view)) return -1;
+  Variant action(static_cast<int64_t>(type)), number(static_cast<int64_t>(group));
+  return interact_result("cancel_action", action, &number);
+ } catch (...) { return -1; }
+}
+
+int interact_act(int64_t view, uint32_t id) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view)) return -1;
+  Variant target(static_cast<int64_t>(id));
+  return interact_result("default_action", target);
+ } catch (...) { return -1; }
+}
+
+int interact_walk(int64_t view, uint32_t id, float* point) noexcept {
+ try {
+  if (!point || !current_window_owner(interact_owner, view)) return -1;
+  Variant target(static_cast<int64_t>(id)), position(point);
+  return interact_result("walk_to", target, &position);
+ } catch (...) { return -1; }
+}
+
+int interact_sound(int64_t view, const char* name) noexcept {
+ try {
+  if (!name || !current_window_owner(interact_owner, view)) return -1;
+  Variant resource(name);
+  return interact_result("play_sound", resource);
+ } catch (...) { return -1; }
+}
 
 struct PackedBytes {
  alignas(8) uint8_t data[16];
@@ -1254,6 +1389,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
+                CxInteractBegin, CxInteractKey, CxInteractUp, CxInteractConversation, CxInteractEnd, CxInteractClose,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -1429,6 +1565,12 @@ Method methods[] = {
  {Op::CxSpellWindow, "cx_spell_window", "iliii", {"generation", "view", "command", "x", "y"}},
  {Op::CxSpellEvent, "cx_spell_event", "il", {"generation", "view"}},
  {Op::CxSpellEnd, "cx_spell_end", "il", {"generation", "view"}},
+ {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
+ {Op::CxInteractKey, "cx_interact_key", "iliiii", {"generation", "view", "code", "down", "repeat", "free"}},
+ {Op::CxInteractUp, "cx_interact_up", "i", {"code"}},
+ {Op::CxInteractConversation, "cx_interact_conversation", "ilu", {"generation", "view", "speaker"}},
+ {Op::CxInteractEnd, "cx_interact_end", "il", {"generation", "view"}},
+ {Op::CxInteractClose, "cx_interact_close", "l", {"last_view"}},
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
  {Op::CxChatState, "cx_chat_state", "iliiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground" }},
  {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
@@ -2235,6 +2377,39 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) spell_owner.reset();
    break;
   }
+  case Op::CxInteractBegin: {
+   if (interact_owner || !object_from_id(object_id(args[2])) || static_cast<int64_t>(object_id(args[2])) != signed64)
+    return "Invalid or repeated interaction owner";
+   PackedInput keys(args[4], as_indices);
+   interact_owner.emplace(args[2]);
+   rc = client.cx_interact_begin(integers[0], signed64, object_ids[3], keys.indices(), keys.count,
+                                 interact_window_key, interact_window_name, interact_game_action, interact_area,
+                                 interact_cancel, interact_act, interact_walk, interact_sound);
+   if (rc) interact_owner.reset();
+   break;
+  }
+  case Op::CxInteractKey: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale interaction key owner";
+   int used{};
+   rc = client.cx_interact_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5], &used);
+   if (!rc) result.emplace(static_cast<int64_t>(used));
+   break;
+  }
+  case Op::CxInteractUp:
+   rc = client.cx_interact_up(integers[0]);
+   break;
+  case Op::CxInteractConversation:
+   if (!current_window_owner(interact_owner, signed64)) return "Stale interaction conversation owner";
+   rc = client.cx_interact_conversation(integers[0], signed64, object_ids[2]);
+   break;
+  case Op::CxInteractClose:
+   rc = client.cx_interact_close(signed64);
+   break;
+  case Op::CxInteractEnd:
+   if (!current_window_owner(interact_owner, signed64)) return "Stale interaction end owner";
+   rc = client.cx_interact_end(integers[0], signed64);
+   if (!rc) interact_owner.reset();
+   break;
   case Op::CxChatBegin: {
    if (!object_from_id(object_id(args[2])) || static_cast<int64_t>(object_id(args[2])) != signed64)
     return "Invalid CX chat owner";
@@ -3051,6 +3226,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.retire();
    menu_owner.reset();
    spell_owner.reset();
+   interact_owner.reset();
    break;
   case Op::Shutdown:
    invocation.drop_catalog = true;
@@ -3058,6 +3234,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    menu_owner.reset();
    chat_owner.reset();
    spell_owner.reset();
+   interact_owner.reset();
    if (!rc) started = false;
    break;
   case Op::PlayerSample: return output(client.player_sample);
@@ -3157,6 +3334,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::JournalNoteInput || method.op == Op::JournalNoteText || method.op == Op::JournalNoteMetrics ||
        method.op == Op::NoteScrollSpan ||
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
+       method.op == Op::CxInteractKey ||
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
@@ -3206,6 +3384,7 @@ void deinitialize(void*, GDExtensionInitializationLevel level) {
  menu_owner.reset();
  chat_owner.reset();
  spell_owner.reset();
+ interact_owner.reset();
  catalog.reset();
  started = false;
  unregister_class(library, Name("NwnAlloy").data);

@@ -1592,7 +1592,8 @@ func reserve_stock_move_sequence(actor_id: int) -> int:
 func stamp_stock_movement(value: Dictionary) -> bool:
 	var kind: String = value.get("kind","")
 	var drive: bool = kind == "drive" and value.get("operation") in ["drive","ready-waypoint"]
-	var waypoint: bool = kind in ["walk","walk-group"] or kind == "interact" and value.get("action") == "trigger.transition"
+	var waypoint: bool = kind in ["walk","walk-group"] or kind == "interact" and (value.get("action") == "trigger.transition" \
+			or value.get("action") == "door.transition" and value.has("position"))
 	var connection: Variant = native_text_connection()
 	if connection == null or not (drive or waypoint): return true
 	var controlled: int = world.controlled_id
@@ -1871,7 +1872,9 @@ func world_action(hit: Dictionary) -> bool:
 	if id==world.controlled_id: return false
 	if id>=0 and kind in [5,9,10]:
 		var action:="object.use"
-		if kind==5:
+		var creature: Dictionary = selected_object.get("replicated", {})
+		# Use the server's corpse target, just as its existing Loot action does.
+		if kind==5 and not (int(creature.get("field8D4",-1)) == 0 and bool(creature.get("stats",{}).get("field4E8",false))):
 			var attack:=Interaction.creature_hostile(selected_object)
 			if attack and is_instance_valid(desktop):
 				for entry in desktop.state.get("players",[]):

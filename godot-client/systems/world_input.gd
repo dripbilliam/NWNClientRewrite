@@ -549,7 +549,7 @@ func _show_nearby_status(message: String) -> void:
 
 func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
-		if key_bindings.nearby_shortcut_claims == _claims_nearby_key:
+		if _nearby != null and key_bindings.nearby_shortcut_claims == _claims_nearby_key:
 			key_bindings.nearby_shortcut_claims = Callable()
 		if key_bindings.target_shortcut_claims == _claims_target_key:
 			key_bindings.target_shortcut_claims = Callable()
@@ -561,7 +561,7 @@ func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
 		key_bindings.changed.connect(clear_binding_keys); key_bindings.capture_changed.connect(binding_capture); key_bindings.highlight_changed.connect(highlight_changed)
 		key_bindings.highlight_refresh_requested.connect(request_tab_refresh)
-	_bind_nearby_shortcut_priority()
+	if _nearby != null: _bind_nearby_shortcut_priority()
 	_bind_target_shortcut_priority()
 	clear_binding_keys()
 	if is_instance_valid(key_bindings): highlight_changed(key_bindings.highlighted)
@@ -579,7 +579,7 @@ func request_tab_refresh() -> void:
 func clear_binding_keys() -> void:
 	highlight_changed(false)
 	highlight_key=0
-	_clear_nearby_interaction()
+	if _nearby != null: _clear_nearby_interaction()
 	if _target_selection != null:
 		_target_selection.requests.clear()
 		_target_selection.cast.clear()
@@ -612,7 +612,7 @@ func _input(event: InputEvent) -> void:
 	if _detached_camera_enabled and _detached_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and _queue_nearby_interaction(event):
+	if event is InputEventKey and _nearby != null and _queue_nearby_interaction(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and _queue_target_shortcut(event):
@@ -630,7 +630,7 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_detached_camera_active(): return
-	if event is InputEventMouseButton and (_queue_nearby_interaction(event) or _queue_target_shortcut(event)):
+	if event is InputEventMouseButton and ((_nearby != null and _queue_nearby_interaction(event)) or _queue_target_shortcut(event)):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey:
@@ -667,7 +667,7 @@ func _physics_process(delta: float) -> void:
 		# Suppress world hover while either mouse look or the panel owns the camera.
 		_pointer_step(delta)
 		return
-	if not _nearby_requests.is_empty():
+	if _nearby != null and not _nearby_requests.is_empty():
 		_dispatch_nearby_interaction()
 	if _target_selection != null and _target_selection.values.get("enabled", false):
 		if not _target_selection.selected.is_empty() or not _target_selection.requests.is_empty():
@@ -828,7 +828,7 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_DISABLED:
 		presented_hover = -1
-		_clear_nearby_interaction()
+		if _nearby != null: _clear_nearby_interaction()
 		_clear_target_selection()
 		stop_detached_camera()
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:

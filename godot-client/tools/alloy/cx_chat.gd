@@ -253,6 +253,10 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	return false
 
 func _input(event: InputEvent) -> void:
+	# Key-up must reach CX even during an area load or after a modal opened.
+	if event is InputEventKey and not event.pressed:
+		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release(Bindings.physical(event))
+		return
 	if not is_instance_valid(ui) or ui.closed or not _failure.is_empty() or not ui.presentation_admitted \
 			or ui.playing_options_active or ui.modal_order.has_live_top(): return
 	var inventory = ui.inventory.alloy_inventory
@@ -321,6 +325,9 @@ func _input(event: InputEvent) -> void:
 			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
 		if dispatched is int and is_instance_valid(spells):
 			if not (dispatched & 1) and down and button > 0 and spells.mouse_chord(button, at):
+				dispatched |= 1
+			if not (dispatched & 1) and down and button > 0 and not stock and not keyboard \
+					and ui.alloy_interact != null and not ui.blocks_pointer(event.position) and ui.alloy_interact.press(-button, false):
 				dispatched |= 1
 			_failure = spells.receive()
 			if not _failure.is_empty(): return

@@ -568,7 +568,8 @@ func escape() -> bool:
 		licences.hide()
 	elif is_instance_valid(_active_dropdown):
 		_active_dropdown.hide()
-	elif not preferences.nearby_options.cancel_capture() and not preferences.target_options.cancel_capture():
+	elif (preferences.nearby_options == null or not preferences.nearby_options.cancel_capture()) \
+			and not preferences.target_options.cancel_capture():
 		request_cancel()
 	return true
 
@@ -577,7 +578,8 @@ func licences_open() -> bool:
 
 func captures_gameplay_input() -> bool:
 	return is_visible_in_tree() and (is_instance_valid(_active_dropdown) \
-		or preferences.nearby_options.is_capturing() or preferences.target_options.is_capturing())
+		or (preferences.nearby_options != null and preferences.nearby_options.is_capturing()) \
+		or preferences.target_options.is_capturing())
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or preferences.block_gameplay_input_in_options:

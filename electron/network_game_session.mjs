@@ -1350,7 +1350,13 @@ export class NetworkGameSession extends EventEmitter {
   }
   // Native server455f50 queues the action. No local CanUseItem, cursed-item,
   // slot fit, ownership transfer, stack split, equip or drop is performed.
-  await this.peer.sendGameMessage(packet);return{sent:true};
+  if(operation==='pickup'&&this.world.cxInventory){
+   const request=this.world.beginPickup(actor,item);
+   try{await this.peer.sendGameMessage(packet);}
+   catch(error){this.world.finishPickup(request,false);throw error;}
+   this.world.finishPickup(request,true);
+  }else await this.peer.sendGameMessage(packet);
+  return{sent:true};
  }
  movementSequenceFor(actor,provided,owner){
   if(!this.stockMovementSequence)return ((this.movementSequences.get(actor.id)??0)+1)&255;
@@ -1368,11 +1374,16 @@ export class NetworkGameSession extends EventEmitter {
   const target=this.world.registry.get(targetId),ownedItem=action==='object.use'&&target?.objectType===6&&target.inventoryLocation?.ownerId===actor.id;
   if(!target||!ownedItem&&target.areaId!==areaId||target.replicationRemoved)throw new Error('Native interaction target is unavailable');
   let packet;
-  if(action==='trigger.transition'){
+  if(action==='door.transition'){
+   const state=networkDoorClickState(target);
+   if(target.objectType!==10||state===null||state===0||!target.replicated?.hasTransition)throw new Error('Native door transition is unavailable');
+  }
+  if(action==='trigger.transition'||action==='door.transition'&&position!==null){
+   // The Interact service supplies the actual targeted walk point for both.
    // Legacy frontend approach geometry is optional, not a protocol startup
    // dependency. Native frontends will supply their native-selected approach
    // through the separate input adapter; this fallback preserves old behavior.
-   if(target.objectType!==7||!target.replicated?.hasTransition||target.replicated?.isTrap)throw Error('Native transition trigger is unavailable');
+   if(action==='trigger.transition'&&(target.objectType!==7||!target.replicated?.hasTransition||target.replicated?.isTrap))throw Error('Native transition trigger is unavailable');
    let destination=position;
    if(destination===null){const {networkTriggerSurface}=await import('../src/network_trigger.js');destination=networkTriggerSurface(target)?.destination;}
    if(!Array.isArray(destination)||destination.length!==3||!destination.every(Number.isFinite))throw Error('Native transition trigger approach is unavailable');
@@ -1388,8 +1399,6 @@ export class NetworkGameSession extends EventEmitter {
    if(target.objectType!==10)throw new Error('Native door target is unavailable');
    packet=doorActionRequest({targetId,action:action==='door.open'?21:22});
   }else if(action==='door.transition'){
-   const state=networkDoorClickState(target);
-   if(target.objectType!==10||state===null||state===0||!target.replicated?.hasTransition)throw new Error('Native door transition is unavailable');
    // Original click wrappers6efca0/6efec0 send the door position/ID with
    // sequence0 and no client path. Native server action processing owns
    // approach, transition scripts and any resulting area change.
@@ -1473,6 +1482,7 @@ export class NetworkGameSession extends EventEmitter {
   this.#dmObjectDebug = null;
   this.setDebugAssertObserver(null);
   this.#itemExamines.clear();
+  this.world.clearPickupRequests();
   this.portalTransfer.dispose();if(this.pendingLevelUp){clearTimeout(this.pendingLevelUp.timer);this.pendingLevelUp.reject(Error('Connection closed before level-up completed'));this.pendingLevelUp=null;}this.levelUpDraft=null;this.closed=true;this.phase='closed';if(this.nativeNuiLayoutRecovery)this.world.nui.clear();this.resources.close?.();if(this.pendingCharacterExport){clearTimeout(this.pendingCharacterExport.timer);this.pendingCharacterExport.reject(new Error('Connection closed before the character export completed'));this.pendingCharacterExport=null;}this.character?.fill(0);this.character=null;this.resolver=null;this.objectRules={};this.identity.dispose();this.build.dispose();this.emit('state',this.state());this.emit('closed');
  }
 }

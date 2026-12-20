@@ -540,6 +540,25 @@ static func _bind_and_decline(run, world, visit: Dictionary, cx) -> String:
 	if declined.settings.waiting or declined.settings.warning != null or declined.qcKey != bound.qcKey \
 			or declined.radKey != "" or declined.settings.radBox.keyText != "Unbound":
 		return "Escape did not preserve the original CX binding"
+	if OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1":
+		issue = await _capture_key(run, world, visit, cx, "radBox", "gameKeyCapture")
+		if not issue.is_empty(): return issue
+		Keyboard._key(root, KEY_W)
+		issue = await _settings_sample(run, world, visit, cx, "gameKeyConflict", false)
+		if not issue.is_empty(): return issue
+		var ui = run.session.gameplay_ui
+		var expected := ""
+		for row in ui.key_bindings.active.normal.rows:
+			if row.action == 90: expected = ui.text.raw({"strRef":int(row.strRef)})
+		var conflict_text: Variant = proof.last.check.settings.warning
+		if expected.is_empty() or not conflict_text is String or not conflict_text.contains(expected) \
+				or not proof.last.check.settings.waiting or proof.last.check.radKey != "":
+			return "Missing CX game key conflict for W " + str([conflict_text, expected])
+		proof.gameKeyConflict = conflict_text
+		Keyboard._key(root, KEY_ESCAPE)
+		issue = await _settings_sample(run, world, visit, cx, "gameKeyDeclined", false)
+		if not issue.is_empty(): return issue
+		if proof.last.check.settings.waiting or proof.last.check.radKey != "": return "Game key warning changed binding"
 	return ""
 
 static func _settings(run, world, visit: Dictionary, cx) -> String:

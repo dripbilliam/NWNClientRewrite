@@ -9,7 +9,7 @@ const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66
 enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
 static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float,
-		render_scales: Array, upscalers: Array, alloy_spellbook: bool = false) -> Array:
+		render_scales: Array, upscalers: Array, alloy_spellbook: bool = false, alloy_interact: bool = false) -> Array:
 	var items_title := "Items" if alloy_spellbook else "Items and spells"
 	var water_choices := [["Original", 0], ["Low", 1], ["Medium", 2], ["High", 3]]
 	var shadows: Array = [label("Soft shadows")]
@@ -121,9 +121,10 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 						"Prevents this character from choosing Bash Door in recognized Arelith quarter-door dialogs."),
 					help_check("arelith_crafting_enabled_toggle", "Enable Arelith crafting menu",
 						"Search all recipes at Arelith workstations. Choosing a result sends its ID to you in a private Tell, then selects Create new production by ID."),
+				] + ([] if alloy_interact else [
 					help_check("nearby_interaction_enabled_toggle", "Enable nearby interaction shortcuts",
 						"Bind keys or Mouse 4/5 to use or cycle nearby targets. Using a target sends the same request as a click."),
-				] + NearbyOptions.definition()),
+				] + NearbyOptions.definition())),
 				control("column", "enhancements_targeting", {"name": "Target selection"}, [
 					label("Target selection"),
 					help_check("target_selection_enabled_toggle", "Enable target selection shortcuts",

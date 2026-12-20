@@ -138,6 +138,7 @@ var area_id:=-1
 var controlled_id:=-1
 var closed:=false
 var alloy_party:=false
+var alloy_interact
 var _alloy_inventory_revealed:=false
 var alloy_party_pick: Callable
 var _alloy_tooltips: Node
@@ -1269,6 +1270,7 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 			var row:=message.duplicate(true); row.rich=text.rich(message.text,int(message.tokenObjectId))
 			stats.dialogs+=1
 			if message.kind == "dialog-entry":
+				if alloy_interact != null: alloy_interact.conversation_opened(int(message.ownerId))
 				crafting_dialog.observe_entry(row)
 				door_checks.entry(message)
 			conversation.present(row)
@@ -1431,6 +1433,10 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	crafting_dialog.reset()
+	if alloy_interact != null:
+		var issue: String = alloy_interact.close()
+		if not issue.is_empty(): push_error(issue)
+		alloy_interact = null
 	if alloy_party and is_instance_valid(chat): chat.close()
 	closed=true; world_camera_yaw=Callable(); clear_floating()
 	dm_debug_waiting.clear()

@@ -6,7 +6,7 @@ import {compileFunction} from 'node:vm';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
-import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,splitItemRequest} from '../../../src/network_player_requests.js';
+import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,pickupItemRequest,splitItemRequest,walkToWaypointRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
 import {NativeMessageWriter} from '../../../src/native_message.js';
@@ -28,6 +28,26 @@ function harness(){
  const deliver=async message=>{peer.emit('message',message);await s.delivery;};
  return {s,peer,sent,deliver};
 }
+
+test('CX door walks keep their waypoint and target while a normal click uses the original door wrapper',async t=>{
+ const {s,sent}=harness(),id=0x80000024;
+ t.after(()=>s.disconnect());
+ const door={id,objectType:10,areaId:AREA,replicated:{doorOpenState:0,animation:22,hasTransition:true,position:[12,11,0]}};
+ s.world.registry.addObjectAtPos(id,door);
+ const request={areaId:AREA,areaGeneration:2,targetId:id,action:'door.transition'};
+ const position=[12.25,11.5,0];
+ await assert.rejects(s.interact({...request,position}),/unavailable/);
+ Object.assign(door.replicated,{animation:50,doorOpenState:1});
+ await s.interact(request);
+ assert.equal(s.movementSequences.size,0);
+ assert.deepEqual(sent[0],[...walkToWaypointRequest({areaId:AREA,position:door.replicated.position,targetId:id,sequence:0,run:true,clientPath:false,fractional:0})]);
+ await assert.rejects(s.interact({...request,position:[1,NaN,0]}),/approach/);
+ await s.interact({...request,position});
+ const sequence=s.movementSequences.get(PC);
+ assert.ok(Number.isInteger(sequence));
+ assert.deepEqual(sent[1],[...walkToWaypointRequest({areaId:AREA,position,targetId:id,sequence,run:true,clientPath:false,fractional:0})]);
+ assert.equal(s.world.areaId,AREA);
+});
 
 test('an attitude press cannot migrate to a replacement character or a new party member',async()=>{
  const {s:session,sent}=harness();
@@ -557,6 +577,88 @@ test('the independent Godot store keeps its original sale request without CX adm
  const sale={areaId:AREA,areaGeneration:2,actorId:PC,storeGeneration:s.world.store.generation,operation:'sell',itemId};
  assert.equal((await s.storeInput(sale)).sent,true);
  assert.deepEqual(sent,[[...storeRequest(sale)]]);
+});
+
+function pickupReply(itemId,success,alternate=false){
+ const w=new NativeMessageWriter(1);
+ w.create(32,0xffffffff,1);
+ w.setPrefix(Uint8Array.of(80,12,success?5:6));
+ w.writeObjectIdClient(itemId);w.writeBool(alternate);
+ return decodeServerGameMessage(w.getWriteMessage().data,{clientBuild:{number:8193,revision:37,postfix:17}});
+}
+
+test('CX ground pickup publishes only a completed send and retires on the matching 12/5 or 12/6 reply',async t=>{
+ const {s,peer,sent,deliver}=harness(),itemId=0x80000130,w=s.world;
+ t.after(()=>s.disconnect());
+ const pickup=()=>s.itemAction({operation:'pickup',itemId,areaId:AREA,areaGeneration:2});
+ await deliver({kind:'object-updates',complete:true,records:[
+  {action:'create',objectType:6,id:itemId,state:{position:[1,2,3],item:{baseItem:16}}}]});
+ const item=w.registry.get(itemId),pending=()=>item.item.ghost===true;
+ await pickup();
+ assert.equal(pending(),false,'independent startup does not publish a CX ghost');
+ await deliver(pickupReply(itemId,true));
+ w.cxInventory=true;
+ const send=peer.sendGameMessage;
+ peer.sendGameMessage=async()=>{throw Error('pickup send failed');};
+ await assert.rejects(pickup(),/pickup send failed/);
+ assert.equal(pending(),false);
+ peer.sendGameMessage=send;
+ w.takeRawWorldObjectChanges();
+ await pickup();
+ assert.deepEqual(sent.at(-1),[...pickupItemRequest({itemId,destinationId:PC})]);
+ assert.equal(pending(),true);
+ assert.deepEqual(w.takeRawWorldObjectChanges(),new Set([itemId]));
+ await deliver(pickupReply(itemId,false,true));
+ await deliver(pickupReply(itemId+1,false));
+ assert.equal(pending(),true);
+ await deliver(pickupReply(itemId,false));
+ assert.equal(pending(),false);
+ await pickup();
+ await deliver(pickupReply(itemId,true));
+ assert.equal(pending(),false);
+ assert.equal(item.areaId,AREA,'an acknowledgment alone never moves the item');
+ assert.equal(item.inventoryLocation,null);
+ peer.sendGameMessage=async packet=>{
+  await send(packet);
+  assert.equal(pending(),false);
+  await deliver(pickupReply(itemId,true));
+ };
+ await pickup();
+ assert.equal(pending(),false,'reply before send completion cannot re-arm pending');
+});
+
+test('CX pickup replies stay with the disclosed actor and item through withdrawal and readmission',async t=>{
+ const {s,deliver}=harness(),itemId=0x80000131,w=s.world;
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const create={action:'create',objectType:6,id:itemId,state:{position:[1,2,3],item:{baseItem:16}}};
+ const pickup=()=>s.itemAction({operation:'pickup',itemId,areaId:AREA,areaGeneration:2});
+ const pending=()=>w.registry.get(itemId).item.ghost===true;
+ await update(create);
+ await pickup();
+ await update(create);
+ assert.equal(pending(),true,'refresh alone preserves the item');
+ await update({action:'delete',objectType:6,id:itemId,remove:1},create);
+ assert.equal(pending(),false);
+ await pickup();
+ await deliver(pickupReply(itemId,false));
+ assert.equal(pending(),true,'late reply from before D/A cannot retire the new pickup');
+ await deliver(pickupReply(itemId,true));
+ assert.equal(pending(),false);
+ await pickup();
+ await update({action:'inventory',channel:'R',operation:'A',id:itemId,x:1,y:2,item:{baseItem:16}},create);
+ assert.equal(pending(),false,'a repository receipt ends the old ground lifetime even within one update');
+ await deliver(pickupReply(itemId,true));
+ await pickup();
+ await deliver({kind:'object-control',major:5,minor:2,playerId:1,objectId:PC-1});
+ await deliver({kind:'object-control',major:5,minor:2,playerId:1,objectId:PC});
+ assert.equal(pending(),false);
+ await pickup();
+ await deliver(pickupReply(itemId,false));
+ assert.equal(pending(),true,'old owner response cannot retire the new action');
+ await s.disconnect();
+ assert.equal(pending(),false);
 });
 
 test('CX stack splits require the same admission, cell and count and send only the chosen quantity',async t=>{

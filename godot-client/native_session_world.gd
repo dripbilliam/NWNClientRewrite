@@ -747,11 +747,16 @@ func native_gameplay_ui_ready() -> void:
 	gameplay_ui.inventory.set_continuous_backpack_enabled(render_settings.continuous_backpack_enabled)
 	gameplay_ui.inventory.set_take_all_enabled(render_settings.take_all_enabled)
 	apply_nui_scrolling()
-	render_settings.nearby_options.set_key_service(gameplay_ui.key_bindings,
-		func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
+	if gameplay_ui.alloy_party:
+		gameplay_ui.alloy_interact = preload("res://tools/alloy/cx_interact.gd").new()
+		gameplay_ui.alloy_interact.ui = gameplay_ui
+		gameplay_ui.alloy_interact.session = self
+	else:
+		render_settings.nearby_options.set_key_service(gameplay_ui.key_bindings,
+			func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
+		apply_nearby_interaction_preferences()
 	render_settings.target_options.set_key_service(gameplay_ui.key_bindings,
 		func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
-	apply_nearby_interaction_preferences()
 	apply_target_selection_preferences()
 	apply_drawer_customization_preferences()
 	apply_chat_enhancements()
@@ -1830,6 +1835,7 @@ func run() -> void:
 	login_profiles=preload("res://systems/native_login_profiles.gd").new(); login_profiles_layer.add_child(login_profiles); login_profiles.setup(str(args.get("menu-layout","user://native-menu-layout.cfg"))); login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
 	render_settings.alloy_spellbook = is_instance_valid(_alloy_renderer)
+	render_settings.alloy_interact = is_instance_valid(_alloy_renderer)
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and not StockShadowSessionView.renderer_supported(args):
 		render_settings.configure_forward_plus_point_shadows(_apply_native_point_shadow_limit, args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
@@ -1908,7 +1914,7 @@ func run() -> void:
 	for field in render_settings.camera_limits: set_camera_limit(field,render_settings.camera_limits[field])
 	render_settings.camera_limit_changed.connect(set_camera_limit)
 	render_settings.camera_profiles_changed.connect(apply_camera_profiles)
-	render_settings.nearby_interaction_changed.connect(apply_nearby_interaction_preferences)
+	if not render_settings.alloy_interact: render_settings.nearby_interaction_changed.connect(apply_nearby_interaction_preferences)
 	render_settings.target_selection_changed.connect(apply_target_selection_preferences)
 	set_dialog_zoom(render_settings.dialog_zoom)
 	render_settings.dialog_zoom_changed.connect(set_dialog_zoom)
@@ -2747,7 +2753,8 @@ func receive_profiled(message: Dictionary) -> void:
 		"native-creation-result":
 			if is_instance_valid(gameplay_ui): gameplay_ui.creator.result(message)
 		"nearby-interaction-result":
-			if is_instance_valid(world_input): world_input.receive_nearby_result(message)
+			if is_instance_valid(world_input) and not render_settings.alloy_interact:
+				world_input.receive_nearby_result(message)
 		"probe-level-source":
 			if args.get("level-source-check","")!="true":return
 			run_optional_live_probe("res://tests/native_live_level_up_source_probe.gd")
@@ -3129,7 +3136,7 @@ func reset_session() -> void:
 	for owner in [environment,keyboard,world_input,hud,registry,gameplay_ui]:
 		if is_instance_valid(owner): owner.queue_free()
 	if is_instance_valid(render_settings):
-		render_settings.nearby_options.set_key_service(null)
+		if render_settings.nearby_options != null: render_settings.nearby_options.set_key_service(null)
 		render_settings.target_options.set_key_service(null)
 	world=null; environment=null; keyboard=null; world_input=null; hud=null; registry=null; transition_targets=null; gameplay_ui=null; catalog_loader=null
 	catalog=Catalog.new(); initialized=false; catalog_loading=false; epoch=-1; acknowledged=-1; previous=0
@@ -3184,6 +3191,8 @@ func shutdown() -> void:
 	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
 func configure_world_input() -> void:
 	if not is_instance_valid(world_input): return
+	if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_interact != null and is_instance_valid(keyboard):
+		keyboard.interact_press = gameplay_ui.alloy_interact.press
 	if is_instance_valid(development_assets) and development_assets.catalog == catalog:
 		development_assets.set_world(world)
 	world_input.extra_pointer_block = native_pointer_blocked
@@ -3191,14 +3200,15 @@ func configure_world_input() -> void:
 		world.effects.world_audio.listener_view = controller.listener_view_transform
 	if not world_input.has_meta("enhancement_input_configured"):
 		world_input.set_meta("enhancement_input_configured", true)
-		world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
+		if not gameplay_ui.alloy_party:
+			world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
+			apply_nearby_interaction_preferences()
 		world_input.configure_target_selection(target_selection_context, nearby_interaction_object, gameplay_ui.controls,
 			gameplay_ui.desktop.art, gameplay_ui.text, str(args.get("menu-layout", "user://native-menu-layout.cfg")),
 			target_selection_sight_clear)
 		if is_instance_valid(gameplay_ui.desktop.quickcast):
 			gameplay_ui.desktop.quickcast.target_selection_query = world_input.queue_target_quickcast
 		world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
-		apply_nearby_interaction_preferences()
 		apply_target_selection_preferences()
 		apply_detached_camera_preference(render_settings.detached_camera_enabled)
 		apply_overhead_enhancements()
@@ -3266,6 +3276,7 @@ func apply_nui_scrolling() -> void:
 			render_settings.nui_clear_scrollbars)
 
 func apply_nearby_interaction_preferences() -> void:
+	if render_settings.alloy_interact: return
 	var settings: Dictionary = render_settings.nearby_interaction
 	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
 		gameplay_ui.key_bindings.set_nearby_shortcut_advisory(render_settings.nearby_interaction_enabled, settings)

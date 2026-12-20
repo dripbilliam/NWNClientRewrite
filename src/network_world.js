@@ -68,6 +68,7 @@ export class NetworkWorld {
  #clockLifecycleFailures;
  #primaryContainerReceipt;
  #inventorySerial=0;
+ #pickupRequests=new Map();
  #debugAssertObserver;
  #areaLightTiles;
  #rawObjectChanges=null;
@@ -80,7 +81,9 @@ export class NetworkWorld {
   this.onDiagnostic=onDiagnostic;
   this.reset();
  }
- reset(){this.#areaLightTiles=new WeakMap();this.#creatureAdmissionAppearance=new WeakMap();this.#animationDepartures=new WeakMap();this.#animationReturnRows=new Map();this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.#retireInvitation();this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
+ reset(){
+  this.clearPickupRequests();
+  this.#areaLightTiles=new WeakMap();this.#creatureAdmissionAppearance=new WeakMap();this.#animationDepartures=new WeakMap();this.#animationReturnRows=new Map();this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.#retireInvitation();this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
  // The renderer bridge takes this accumulator when it plans a snapshot.
  // Later mutations stay in a fresh set while that snapshot awaits its ACK.
  takeRawWorldObjectChanges(){
@@ -94,6 +97,48 @@ export class NetworkWorld {
  retainedPositionMark(event){return this.#retainedPositionMarks.get(event)??null;}
  #trackRawObject(id){this.#rawObjectChanges?.add(id);}
  #scanRawObjects(){this.#rawObjectsNeedScan=true;}
+ // A 12/5 or 12/6 reply names only the item and GUI. Reserve its place
+ // before sending, so a reply racing send completion cannot re-arm a ghost.
+ // Retired requests keep their wire order without retaining object references.
+ beginPickup(actor,item){
+  const request={id:item.id,actor:actor.id,area:this.areaId,sent:false,
+   actorLifetime:this.entityDisclosures.token(actor),itemLifetime:this.entityDisclosures.token(item),
+   retired:item.inventoryLocation!=null||item.areaId!==this.areaId};
+  const requests=this.#pickupRequests.get(item.id)??[];
+  requests.push(request);this.#pickupRequests.set(item.id,requests);
+  return request;
+ }
+ finishPickup(request,sent){
+  const requests=this.#pickupRequests.get(request.id),index=requests?.indexOf(request)??-1;
+  if(index<0)return;
+  if(sent)request.sent=true;else requests.splice(index,1);
+  this.#refreshPickup(request.id);
+ }
+ #refreshPickup(id,withdraw=false){
+  const requests=this.#pickupRequests.get(id);
+  if(!requests)return;
+  const actor=this.registry.get(this.localObjectId),item=this.registry.get(id);
+  const ground=!withdraw&&actor?.areaId===this.areaId&&item?.areaId===this.areaId&&
+   item.objectType===GAME_OBJECT_TYPE.item&&item.inventoryLocation==null&&item.equipmentOwnerId==null;
+  let pending=false;
+  for(const request of requests){
+   if(!ground||request.actor!==this.localObjectId||request.area!==this.areaId||
+      request.actorLifetime===null||request.actorLifetime!==this.entityDisclosures.existingToken(actor)||
+      request.itemLifetime===null||request.itemLifetime!==this.entityDisclosures.existingToken(item))request.retired=true;
+   if(request.sent&&!request.retired)pending=true;
+  }
+  if(!requests.length)this.#pickupRequests.delete(id);
+  if(!item?.item||pending===Boolean(item.item.ghost))return;
+  if(pending)item.item.ghost=true;else delete item.item.ghost;
+  this.#trackRawObject(id);
+ }
+ #withdrawPickups(){
+  for(const id of this.#pickupRequests.keys())this.#refreshPickup(id,true);
+ }
+ clearPickupRequests(){
+  this.#withdrawPickups();
+  this.#pickupRequests.clear();
+ }
  beginClientConnection(connectionType){
   const value=normalConnectionPermission(connectionType);if(!value)return false;
   // Native254ed0 resets normal16 permission on both connection-start paths.
@@ -176,7 +221,15 @@ export class NetworkWorld {
   }
   if(message.kind==='inventory-window-status'){this.#scanRawObjects();return this.inventoryWindows.observe(this,message);}
   if(message.kind==='gui-panel-disabled'||message.kind==='gui-panel-popup')return this.guiPanelAccess.observe(message);
-  if(message.kind==='inventory-result'){this.#scanRawObjects();return applyInventoryEquipmentResult(this,message);}
+  if(message.kind==='inventory-result'){
+   this.#scanRawObjects();
+   if(message.operation==='pickup'&&!message.alternate&&typeof message.success==='boolean'&&this.#pickupRequests.has(message.itemId)){
+    this.#pickupRequests.get(message.itemId).shift();
+    this.#refreshPickup(message.itemId);
+    return true;
+   }
+   return applyInventoryEquipmentResult(this,message);
+  }
   if(message.kind==='item-property-update-uses'){
    const object=this.registry.get(message.itemId);
    if(object?.objectType!==GAME_OBJECT_TYPE.item||!object.item||object.replicationRemoved)return false;
@@ -277,6 +330,7 @@ export class NetworkWorld {
    // entry: it must never steal local control or fabricate a creature proxy.
    if(message.major===5&&message.minor===2){
     if(this.localObjectId!==message.objectId){
+     this.#withdrawPickups();
      this.#retireInvitation();
      this.scriptTargeting=null;
      this.inventories.delete('R');
@@ -353,6 +407,7 @@ export class NetworkWorld {
     if(old)Object.assign(old,record);else this.registry.addObjectAtPos(record.id,record);
    }
    if(this.cxInventory){this.#releaseContainerItems();this.clearStoreView();}
+   this.#withdrawPickups();
    this.#retireInvitation();
    this.#primaryContainerReceipt=null;
    retireNetworkBarter(this);this.scriptTargeting=null;this.containers.clear();this.inventories.delete('C');this.inventories.delete('c');this.store=null;this.inventories.delete('M');this.mapPins=new Map(area.mapPins.map(pin=>[pin.id,{...pin}]));this.areaId=area.id;this.entry={loadingScreen:entry.loadingScreen,position:entry.position,facing:entry.facing,flag:entry.flag};this.time={...area.time};return true;
@@ -677,6 +732,7 @@ export class NetworkWorld {
   let retainedPositionHistory=null;
   const hasRetainedPositionArms=this.#retainedPositionArms.size>0;
   const staged=new Map(),actorNames=new Map(),events=[],inventories=structuredClone(this.inventories);let localObjectId=this.localObjectId;
+  let pickupReceipts=null;
   let inventorySerial=this.#inventorySerial;
   let creatureLoopEvents;
   let creatureAdmissionRecords=null;
@@ -782,6 +838,7 @@ export class NetworkWorld {
       }
      }else if(operation==='A'){
       const item=object(record.id,GAME_OBJECT_TYPE.item);
+      if(this.#pickupRequests.has(item.id))(pickupReceipts??=new Set()).add(item.id);
       if(this.cxInventory){
        // addSerial counts every receipt. An admission instead follows one
        // uninterrupted membership, even if the server refreshes the row.
@@ -1015,6 +1072,11 @@ export class NetworkWorld {
    this.localObjectId=localObjectId;
    if(staged.has(localObjectId))this.#observeInvitation();
    for(const event of events)if(event.action==='inventory-owner-unavailable')this.onDiagnostic({code:'network.inventory-owner-unavailable',reason:'Native inventory GUI owner binding is unavailable',channel:event.channel});this.#publishObjectDisclosures(records,staged);
+   // Check only committed disclosures, including D/A and repository
+   // admission followed by a new ground appearance in the same packet.
+   for(const id of this.#pickupRequests.keys()){
+    if(staged.has(id)||staged.has(localObjectId))this.#refreshPickup(id,pickupReceipts?.has(id));
+   }
    this.#publishAnimationReturns(animationLifecycle,boundaries,staged,orderedArea);
    this.#publishRetainedPositionMarks(records,staged,orderedArea,retainedPositionHistory,events);
    return true;

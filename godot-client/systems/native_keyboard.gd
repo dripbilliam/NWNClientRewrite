@@ -30,6 +30,7 @@ var accepted_serial:=-1
 var minimum_serial:=0
 var require_focus:=true
 var key_bindings
+var interact_press: Callable
 var physical_held: Dictionary={}
 # Private, explicit event-admission mode. Public key()/update_input() calls stay
 # synchronous; only OS _input uses the frame boundary supplied by its owner.
@@ -209,6 +210,12 @@ func key(code: int,pressed: bool,modifiers: bool=false,admit_only: bool=false) -
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey: return
 	if is_instance_valid(key_bindings):
+		# CX's native chord dispatcher gets first refusal before the same
+		# physical key can start movement or reach other world shortcuts.
+		if event.pressed and interact_press.is_valid() and enabled() \
+				and interact_press.call(key_bindings.physical(event), event.echo):
+			get_viewport().set_input_as_handled()
+			return
 		if mapped_input(event,frame_input_admission): get_viewport().set_input_as_handled()
 		return
 	var code:=int(event.physical_keycode) if event.physical_keycode!=0 else int(event.keycode)

@@ -108,7 +108,7 @@ public static unsafe partial class LiveClient
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, actionQueue = area?.ActionQueueStats,
                 effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, invitation = area?.InviteStats, store = area?.StoreStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats,
-                cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(),
+                cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(), interact = InteractStats(), interactSession = _interact != null,
                 inventory = area?.InventoryStats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
@@ -473,7 +473,11 @@ public static unsafe partial class LiveClient
                 }
                 finally
                 {
-                    try { ReleaseSpells(); }
+                    try
+                    {
+                        try { ReleaseInteractArea(); }
+                        finally { ReleaseSpells(); }
+                    }
                     finally
                     {
                         try { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
@@ -568,7 +572,11 @@ public static unsafe partial class LiveClient
 
     private static void CloseRenderer()
     {
-        try { _window?.Dispose(); }
+        try
+        {
+            try { ReleaseInteract(); }
+            finally { _window?.Dispose(); }
+        }
         finally
         {
             // StartHost can create the device before it returns a handle.

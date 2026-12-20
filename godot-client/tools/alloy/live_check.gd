@@ -400,6 +400,52 @@ static func _point_shadows_at_budget(state: Dictionary, requested: int) -> bool:
 		and int(point.departing) >= 0 and int(point.departing) <= int(point.fadeReserve) \
 		and int(point.boundMaps) == requested + int(point.departing) and int(state.shadowLights) == int(point.boundMaps)
 
+func _interact_admission(current: Dictionary) -> String:
+	if result.endpoint != "127.0.0.1:5135": return "Interact trial requires isolated DensePerf"
+	var ui = session.gameplay_ui
+	var input = session.world_input
+	var cx = ui.alloy_interact
+	var before: Variant = current.get("interact")
+	if cx == null or not before is Dictionary or before.generation != current.generation \
+			or before.player != session.world.controlled_id or not before.enabled \
+			or before.cycle == (OS.get_environment("NWNANALOG_ALLOY_INTERACT_DUPLICATE") == "1") \
+			or before.keys[1] != "F7" or before.keys[6] != "F9" or session.render_settings.nearby_options != null \
+			or input._nearby != null or input._nearby_context_query.is_valid() or ui.key_bindings.nearby_shortcut_claims.is_valid():
+		return "Missing exclusive CX Interact admission " + str(before)
+	if not result.visits.is_empty() and not is_same(result.visits[0], current):
+		var old: Dictionary = result.visits[0].interact
+		if int(old.view) == cx.view: return "CX retained the old player input source"
+		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_interact_key",
+				int(old.generation), int(old.view), KEY_F7, 1, 0, 1)
+		if not denied is String or denied.is_empty(): return "Retired CX interaction owner accepted input"
+		if int(old.generation) != cx.generation:
+			denied = ClassDB.class_call_static(&"NwnAlloy", &"cx_interact_key", int(old.generation), cx.view, KEY_F7, 1, 0, 1)
+			if not denied is String or denied.is_empty(): return "Stale CX interaction generation accepted input"
+	# At spawn the transition is well outside the two metre rule. The real key
+	# must reach CX exactly once, and neither the old resolver nor a walk.
+	var points := int(session.report.get("pointer_commands", 0))
+	preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_F7)
+	var after: Dictionary = session._alloy_renderer.stats().interact
+	if after.picks != before.picks + 1 or after.things < 2 or after.walks != before.walks or after.actions != before.actions \
+			or after.feedback != before.feedback + 1 or after.lastFeedback != "No way out within reach." \
+			or not after.bound or int(session.report.get("pointer_commands", 0)) != points:
+		return "CX Interact refused a live key or missed its feedback " + str(after) + " " + cx._failure + " " + str({
+			"focus":session.root.has_focus(), "active":cx._active, "current":cx._current(), "chat":ui.chat.active(),
+			"chatFocus":ui.chat._focused, "typing":ui.chat.keyboard, "free":session.enhancement_world_input_allowed(),
+			"blocked":ui.key_bindings.blocked(), "smoke":input.smoke_locked, "input":input.can_process(),
+			"modal":ui.modal_order.has_live_top(), "hud":ui.presentation_admitted, "spells":ui.desktop.alloy_spells.keyboard,
+			"owner":str(session.root.gui_get_focus_owner())})
+	if before.keys[4] == "W":
+		preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_W)
+		var priority: Dictionary = session._alloy_renderer.stats().interact
+		if priority.picks != after.picks + 1 or priority.feedback != after.feedback + 1 \
+				or priority.lastFeedback != "No door to open." or priority.actions != after.actions \
+				or session.keyboard.physical_held.has(KEY_W):
+			return "Movement binding took the assigned CX key " + str(priority)
+		current.interactPriority = priority
+	current.interactAdmission = after
+	return ""
+
 # Opt-in, before all measurements. Use the live client window without
 # changing saved settings or the desktop's physical display mode.
 func _check_window_changes(visit: Dictionary) -> bool:
@@ -1089,6 +1135,11 @@ func _process(_delta: float) -> void:
 			current.connection = session.session_connection
 			current.epoch = int(current.generation)
 			current.area_id = session.world.area_id
+			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1" and not result.visits.is_empty():
+				var issue := _interact_admission(current)
+				if not issue.is_empty():
+					_fail(issue)
+					return
 			var noise: Dictionary = current.waterNoise
 			if not noise.asked or noise.id <= 0 or noise.failed or not noise.resident or noise.image <= 0 \
 					or noise.name != "solid_noise" or noise.shiny != session.render_settings.stock_shiny_water \
@@ -1130,6 +1181,11 @@ func _process(_delta: float) -> void:
 			if result.visits.size() == 1:
 				if OS.get_environment("NWNANALOG_ALLOY_DISPLAY_CHECK") == "1":
 					if not await _check_window_changes(current): return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1":
+					var issue := _interact_admission(current)
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				_phases = Phases.new(session)
 				_advance("wait for moving NPCs", 30)
 				if not await _phases.wait_for_crowd():
@@ -1167,6 +1223,13 @@ func _process(_delta: float) -> void:
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_MEMBER_CHECK") == "1":
 					_advance("party summon", 65)
 					var issue: String = await PartyMemberCheck.run(self, session, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1":
+					_advance("CX Interact", 75)
+					var issue: String = await preload("res://tools/alloy/interact_check.gd").run(self, session.world, current)
 					if session.closing or not is_processing(): return
 					if not issue.is_empty():
 						_fail(issue)
@@ -1500,11 +1563,21 @@ func _process(_delta: float) -> void:
 				if hit.get("id", -1) != id or hit.get("entity", {}).get("destination") != destination:
 					_fail("CX did not hit the live exit %s at %s (got %s)" % [id, point, hit.get("id", -1)])
 					return
-				var before := int(session.report.get("pointer_commands", 0))
-				hit.double_click = true
-				if not session.world_action(hit) or int(session.report.get("pointer_commands", 0)) != before + 1:
-					_fail("Area trigger click was rejected")
-					return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1":
+					_advance("CX transition", 45)
+					var issue: String = await preload("res://tools/alloy/interact_check.gd").transition(self, session.world, result.visits[0], id)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
+					result.visits[0].pointerDestination = destination
+					destination = result.visits[0].interactTransition.lastWalkPoint
+				else:
+					var before := int(session.report.get("pointer_commands", 0))
+					hit.double_click = true
+					if not session.world_action(hit) or int(session.report.get("pointer_commands", 0)) != before + 1:
+						_fail("Area trigger click was rejected")
+						return
 				result.visits[0].trigger = hit.id
 				result.visits[0].trigger_pick = {"id": hit.id, "destination": destination.duplicate()}
 				_traveling = true
@@ -1533,6 +1606,9 @@ func _process(_delta: float) -> void:
 				return
 			if current.get("spells") != null:
 				_fail("The retired CX spellbook is still bound")
+				return
+			if current.get("interact") != null or current.interactSession:
+				_fail("The retired CX interaction source is still bound")
 				return
 			var noise: Dictionary = current.waterNoise
 			if noise.shiny or noise.asked or noise.id != 0 or noise.image != 0 or noise.resident or noise.failed:

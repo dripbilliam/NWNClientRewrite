@@ -1,0 +1,180 @@
+extends RefCounted
+
+# Live gameplay facts for one synchronous CX interaction. Keep only lifetime
+# witnesses for callbacks. CX owns selection, cycling and queue decisions.
+const InteractKeys = preload("res://systems/native_key_bindings.gd")
+const InteractPolicy = preload("res://systems/native_interaction_policy.gd")
+const InteractLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const InteractObjects = preload("res://systems/native_render/object_stream.gd")
+const INTERACT_INVALID := 0x7f000000
+
+var session
+var ui
+var _press_scope: Array = []
+var _press_targets: Dictionary = {}
+
+func game_key_action(code: int) -> String:
+	if code <= 0 or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.key_bindings): return ""
+	var bindings = ui.key_bindings
+	if bindings.closed or not bindings.bindings_ready: return ""
+	for row: Dictionary in bindings.active.normal.rows:
+		# Only the full bare key matches. A modified binding keeps its high byte.
+		var key := int(row.binding)
+		if key >= 10 and key <= 105 and InteractKeys.native_key(key) == code:
+			return ui.text.raw({"strRef":int(row.strRef)}) if int(row.strRef) >= 0 else ""
+	return ""
+
+func _interaction_scope() -> Array:
+	if not is_instance_valid(session) or session.closing or not is_instance_valid(ui) or ui.closed \
+			or session.gameplay_ui != ui or not is_instance_valid(ui.desktop) or ui.desktop.closed \
+			or not is_instance_valid(session.world): return []
+	var world = session.world
+	if world.closed or world.retiring or session.epoch != world.generation or ui.desktop.generation != world.generation \
+			or ui.desktop.area_id != world.area_id or ui.desktop.actor_id != world.controlled_id: return []
+	var actor: Dictionary = ui.desktop.actor()
+	if not InteractPolicy.eligible(actor, world.area_id): return []
+	var identity := InteractLifetime.token(actor)
+	if not InteractLifetime.matches(world.desired.get(world.controlled_id, {}).get("object", {}), identity): return []
+	return [session.session_connection, world.generation, world.area_id, world.controlled_id, identity]
+
+func _interaction_visible(source: Dictionary, id: int, kind: int, identity: Array) -> bool:
+	var world = session.world
+	if source.get("id") != id or source.get("areaId") != world.area_id or source.get("replicationRemoved", false) \
+			or source.get("destroyed", false) or not InteractLifetime.matches(source, identity): return false
+	if kind == 7:
+		var targets = session.transition_targets
+		if not is_instance_valid(targets) or targets.get_parent() != world: return false
+		var trigger = targets.instances.get(id)
+		return is_instance_valid(trigger) and trigger.bound_generation(id) == world.generation \
+				and InteractLifetime.matches(targets.objects.get(id, {}), identity) and InteractPolicy.eligible(source, world.area_id)
+	if kind == 6 and (source.get("equipmentOwnerId") != null or not InteractPolicy.eligible(source, world.area_id)): return false
+	var placed: Dictionary = world.desired.get(id, {}).get("object", {})
+	return placed.get("objectType") == kind and InteractLifetime.matches(placed, identity) \
+			and world.alloy_placement_current(id, world.instances.get(id))
+
+func _interaction_thing(source: Dictionary, id: int, kind: int, players: Dictionary) -> Array:
+	var state: Dictionary = source.get("replicated", {})
+	var position: Vector3
+	var outline := PackedVector3Array()
+	if kind == 5:
+		var current: Variant = session.world.motion.objects.get(id, {}).get("render")
+		if not current is Vector3 or not state.has("reaction") or not state.has("field8D4"): return []
+		position = current
+	else:
+		var point := InteractObjects.nwn_position(source)
+		if kind == 7:
+			var vertices: Array = state.get("vertices", [])
+			if vertices.size() < 3 or vertices.size() > 255: return []
+			for vertex in vertices:
+				if not vertex is Array or vertex.size() != 3: return []
+				var p := Vector3(vertex[0], vertex[1], vertex[2])
+				if not p.is_finite(): return []
+				outline.append(p)
+			# Transition creation can carry only the polygon. CX measures and
+			# walks on the outline itself, never a reconstructed center.
+			if point.is_empty(): position = outline[0]
+		elif point.is_empty(): return []
+		if not point.is_empty(): position = Vector3(point[0], point[1], point[2])
+	if not position.is_finite(): return []
+	var door_state := 0
+	var attitude := 0
+	var bag := false
+	var locked := false
+	var dead := false
+	var lootable := false
+	var usable := false
+	var party := false
+	var pending := false
+	match kind:
+		5:
+			attitude = int(state.reaction)
+			dead = int(state.field8D4) == 0
+			lootable = int(state.get("stats", {}).get("field4E8", 0)) == 1
+			party = state.get("master") == session.world.controlled_id
+		6:
+			var item: Dictionary = source.get("item", state.get("item", {}))
+			pending = bool(item.get("ghost", false))
+		9:
+			bag = bool(state.get("field514", false))
+			locked = bool(state.get("field378", false))
+			usable = bool(state.get("nativeHighlightAdmission", false))
+		10:
+			if not state.has("doorOpenState"): return []
+			door_state = int(state.doorOpenState)
+			locked = bool(state.get("field424", false))
+	var trap: Variant = state.get("trapPresentation")
+	var shown := trap is Dictionary and bool(trap.get("revealed", false))
+	return [id, kind, position, outline, door_state, attitude, int(bag), int(locked), int(shown), int(dead),
+			int(lootable), int(usable), int(bool(state.get("hasTransition", false))), int(party), int(players.has(id)), int(pending)]
+
+func interaction_area() -> Array:
+	_press_scope.clear()
+	_press_targets.clear()
+	var scope := _interaction_scope()
+	if scope.is_empty(): return []
+	var position: Variant = session.world.motion.objects.get(session.world.controlled_id, {}).get("render")
+	if not position is Vector3 or not position.is_finite(): return []
+	var players := {}
+	for entry in ui.desktop.state.get("players", []):
+		players[InteractPolicy.roster_current_object_id(entry)] = true
+	var things: Array = []
+	for source: Dictionary in ui.desktop.objects.values():
+		var id := int(source.get("id", INTERACT_INVALID))
+		var kind := int(source.get("objectType", 0))
+		if id == session.world.controlled_id or id == INTERACT_INVALID or kind not in [5, 6, 7, 9, 10]: continue
+		var identity := InteractLifetime.token(source)
+		if not _interaction_visible(source, id, kind, identity): continue
+		var thing := _interaction_thing(source, id, kind, players)
+		if thing.is_empty(): continue
+		things.append(thing)
+		_press_targets[id] = identity
+	var queue: Array = []
+	for action: Dictionary in ui.desktop.actor().get("playerState", {}).get("actionQueue", []):
+		queue.append([int(action.type), int(action.group), int(action.target)])
+	var lock := INTERACT_INVALID
+	if is_instance_valid(session.world_input) and session.world_input.registry == ui.world_registry:
+		var selection = session.world_input._target_selection
+		if selection != null and not selection.current.is_empty():
+			var id := int(selection.current.id)
+			if InteractLifetime.matches(ui.desktop.objects.get(id, {}), selection.selected.get("lifetime")): lock = id
+	_press_scope = scope
+	# Mouse hover isn't an action-camera crosshair.
+	return [position, INTERACT_INVALID, lock, things, queue]
+
+func _interaction_current() -> bool:
+	return not _press_scope.is_empty() and _interaction_scope() == _press_scope and session.world.ready_for_control() \
+			and ui.desktop.target.is_empty() and session.peer.get_status() == StreamPeerTCP.STATUS_CONNECTED
+
+func _interaction_type(id: int) -> int:
+	if not _interaction_current() or not _press_targets.has(id): return 0
+	var source: Dictionary = ui.desktop.objects.get(id, {})
+	var kind := int(source.get("objectType", 0))
+	return kind if _interaction_visible(source, id, kind, _press_targets[id]) else 0
+
+func cancel_action(action_type: int, group: int) -> bool:
+	if not _interaction_current(): return false
+	var actor: Dictionary = ui.desktop.actor()
+	for action: Dictionary in actor.get("playerState", {}).get("actionQueue", []):
+		if int(action.type) != action_type or int(action.group) != group: continue
+		ui.desktop.command({"kind":"native-cancel-action", "actionId":action_type, "groupId":group,
+				"widgetSerial":int(action.widgetSerial), "clientKnownLifetime":int(actor.clientKnownLifetime)})
+		return true
+	return false
+
+func default_action(id: int) -> bool:
+	var kind := _interaction_type(id)
+	return kind != 0 and session.world_action({"id":id, "entity":{"type":kind}})
+
+func walk_to(id: int, point: Vector3) -> bool:
+	var kind := _interaction_type(id)
+	if kind not in [7, 10] or not point.is_finite(): return false
+	return session.dispatch_ground_waypoint({"kind":"interact", "generation":session.epoch,
+			"areaId":session.world.area_id, "actorId":session.world.controlled_id, "targetId":id,
+			"action":"trigger.transition" if kind == 7 else "door.transition",
+			"position":[point.x, point.y, point.z], "run":session.click_runs({})})
+
+func play_sound(resref: String) -> bool:
+	if resref.is_empty() or not _interaction_current() or not is_instance_valid(session.world.effects) \
+			or not is_instance_valid(session.world.effects.world_audio): return false
+	ui.gui_sound_requested.emit(resref)
+	return true

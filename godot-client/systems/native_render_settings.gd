@@ -605,7 +605,9 @@ var recover_invalid_visuals := true
 const OverheadEnhancements := preload("res://systems/native_data/overhead_enhancements.gd")
 var overhead_enhancements: Dictionary = OverheadEnhancements.DEFAULTS.duplicate()
 var nearby_interaction: Dictionary = {}
-var nearby_options := preload("res://systems/native_data/nearby_interaction_options.gd").new()
+const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
+var nearby_options: NearbyOptions
+var alloy_interact := false
 var camera_profiles_enabled := false
 var camera_profiles: Dictionary = {}
 var camera_profile_editor := preload("res://systems/native_data/camera_profile_editor.gd").new()
@@ -992,11 +994,13 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("enhancements","quickbar_position_locked",false)
 	quickbar_position_locked=value if value is bool else false
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
-		if alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES: continue
+		if _cx_owns_toggle(key): continue
 		var default_enabled: bool = key == "recover_invalid_visuals"
 		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, default_enabled)
 		set(key, value if value is bool else default_enabled)
-	nearby_interaction = nearby_options.clean(config.get_value("enhancements", "nearby_interaction", {}))
+	if not alloy_interact:
+		nearby_options = NearbyOptions.new()
+		nearby_interaction = NearbyOptions.clean(config.get_value("enhancements", "nearby_interaction", {}))
 	target_selection = target_options.clean(config.get_value("enhancements", "target_selection", {}))
 	var saved_overhead: Variant = config.get_value("enhancements", "overhead_preferences", {})
 	var overhead_values: Dictionary = saved_overhead if saved_overhead is Dictionary else {}
@@ -1048,7 +1052,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
-		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS, alloy_spellbook))
+		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS,
+		alloy_spellbook, alloy_interact))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
 	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
@@ -1058,7 +1063,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	dust_light_bounds_toggle.set_pressed_no_signal(show_dust_light_bounds)
 	dust_light_bounds_toggle.toggled.connect(set_show_dust_light_bounds)
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
-		if alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES: continue
+		if _cx_owns_toggle(key): continue
 		var toggle: CheckBox = built.nodes[key + "_toggle"]
 		toggle.set_pressed_no_signal(bool(get(key)))
 		toggle.toggled.connect(_set_client_feature_toggle.bind(key))
@@ -1090,7 +1095,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		audio_crossfade_duration = duration
 		persist("audio_crossfade_duration", duration, "enhancements")
 		area_mix_changed.emit())
-	nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
+	if not alloy_interact: nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
 	target_options.bind(built.nodes, target_selection, set_target_selection, alloy_spellbook)
 	for field: String in overhead_enhancements:
 		var control: Control = built.nodes["overhead_" + field]
@@ -1528,7 +1533,8 @@ func set_target_selection(value: Dictionary) -> void:
 	target_selection_changed.emit()
 
 func set_nearby_interaction(value: Dictionary) -> void:
-	nearby_interaction = nearby_options.clean(value)
+	if alloy_interact: return
+	nearby_interaction = NearbyOptions.clean(value)
 	persist("nearby_interaction", nearby_interaction, "enhancements")
 	nearby_interaction_changed.emit()
 
@@ -2981,8 +2987,11 @@ func set_radial_preference(value: Variant,key: String) -> void:
 		saved.save(preference_path)
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
+func _cx_owns_toggle(key: String) -> bool:
+	return (alloy_interact and key == "nearby_interaction_enabled") or (alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES)
+
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
-	if alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES: return
+	if _cx_owns_toggle(key): return
 	set(key, enabled)
 	persist(key, enabled, CLIENT_FEATURE_TOGGLE_SECTIONS[key])
 	match key:

@@ -1,0 +1,218 @@
+extends RefCounted
+
+# Isolated DensePerf rejoin. A fresh F9 while the first UseObject is live must
+# cycle to a different disclosed object and cancel the original server group.
+const Scope = preload("res://tools/alloy/party_member_check.gd")
+const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const Objects = preload("res://systems/native_render/object_stream.gd")
+const USE_OBJECT := 15
+const INVALID := 0x7f000000
+const WAYPOINT := Vector2(50, 23.5)
+
+static func _key(window: Window, down: bool, repeated := false) -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_F9
+	event.physical_keycode = KEY_F9
+	event.pressed = down
+	event.echo = repeated
+	window.push_input(event, true)
+
+static func _press(session, before: Dictionary, proof: Dictionary, previous: Dictionary) -> String:
+	var desktop = session.gameplay_ui.desktop
+	var queue: Array = desktop.actor().playerState.get("actionQueue", [])
+	var sent: Array[Dictionary] = []
+	var observe := func(command: Dictionary):
+		if command.get("kind") == "native-cancel-action": sent.append(command.duplicate())
+	desktop.request.connect(observe)
+	_key(session.root, true)
+	var first: Variant = session._alloy_renderer.stats().get("interact")
+	_key(session.root, true, true)
+	_key(session.root, false)
+	desktop.request.disconnect(observe)
+	var after: Variant = session._alloy_renderer.stats().get("interact")
+	if not first is Dictionary or not after is Dictionary: return "Lost CX Interact while pressing F9"
+	proof.input = after
+	if first.view != before.view or after.view != before.view or not first.bound or first.lastCode != KEY_F9 \
+			or first.presses != before.presses + 1 or first.picks != before.picks + 1 \
+			or first.queued != queue.size() or first.locked != INVALID or first.crosshair != INVALID \
+			or first.things <= 0 or first.sees <= before.sees:
+		return "F9 missed the live CX nearby selector: " + str(first)
+	if first.actions != before.actions + 1 or first.rejected != before.rejected or first.walks != before.walks \
+			or first.feedback != before.feedback:
+		return "No single CX activatable action: " + str(first)
+	if after.picks != first.picks or after.actions != first.actions or after.cancellations != first.cancellations \
+			or after.feedback != first.feedback or after.rejected != first.rejected:
+		return "Repeated F9 issued a second interaction"
+	var target := int(first.lastTarget)
+	var source: Dictionary = desktop.objects.get(target, {})
+	var point := Objects.nwn_position(source)
+	if source.get("objectType") != 9 or source.get("areaId") != desktop.area_id \
+			or not source.get("replicated", {}).get("nativeHighlightAdmission", false) \
+			or point.size() != 3 or absf(float(point[1]) - 29.0) > 0.11:
+		return "CX did not choose a disclosed front-row DensePerf brazier: " + str(target)
+	proof.target = target
+	proof.position = point
+	if previous.is_empty():
+		if first.cancellations != before.cancellations or not sent.is_empty():
+			return "CX cancelled a nonexistent action"
+		return ""
+	if target == int(previous.target): return "CX selected the already queued brazier twice"
+	if first.cancellations != before.cancellations + 1 or first.lastAction != USE_OBJECT \
+			or first.lastGroup != previous.group or sent.size() != 1:
+		return "Missing cancellation for queued group %s: %s" % [previous.group, sent]
+	var command: Dictionary = sent[0]
+	if command.get("actorId") != desktop.actor_id or command.get("areaId") != desktop.area_id \
+			or command.get("generation") != desktop.generation or command.get("clientKnownLifetime") != desktop.actor().clientKnownLifetime \
+			or command.get("widgetSerial") != previous.serial or command.get("actionId") != USE_OBJECT \
+			or command.get("groupId") != previous.group:
+		return "F9 cancellation did not preserve the original owner's queue identity"
+	proof.cancelled = {"type":command.actionId, "group":command.groupId, "serial":command.widgetSerial}
+	return ""
+
+static func transition(check, world, visit: Dictionary, target: int) -> String:
+	var session = check.session
+	if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135":
+		return "Interact transition requires isolated DensePerf"
+	# Stop north of the live trigger (y=19..21), inside CX's transition reach.
+	var above := Vector3(50, 22.5, 3)
+	var below := Vector3(50, 22.5, -3)
+	var terrain: Dictionary = session.registry.pick_from_segment(PackedVector3Array([above, below]), -1, false)
+	if terrain.get("id") != -1 or not terrain.get("position") is Vector3 or not session.world_action(terrain):
+		return "No approach to the installed DensePerf trigger"
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Unexpected area change during Interact approach"
+		var context: Dictionary = session.keyboard_context()
+		if context.is_empty(): continue
+		var at: Vector3 = context.position
+		if Vector2(at.x, at.y).distance_to(Vector2(50, 22.5)) > 0.4: continue
+		var before: Dictionary = session._alloy_renderer.stats().interact
+		preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_F7)
+		var after: Dictionary = session._alloy_renderer.stats().interact
+		if after.walks != before.walks + 1 or after.lastTarget != target or not after.lastWalkPoint is Array \
+				or after.rejected != before.rejected or after.actions != before.actions:
+			return "CX did not walk into the live exit " + str([at, after, session.gameplay_ui.alloy_interact._failure])
+		visit.interactTransition = after
+		return ""
+	return "CX transition interrupted"
+
+static func run(check, world, visit: Dictionary) -> String:
+	var session = check.session
+	if OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") != "1" or not Scope._scope(check, session, world, visit) \
+			or check.result.visits.size() != 2 or not is_same(check.result.visits[1], visit) \
+			or check.result.visits[0].connection == visit.connection or visit.has("interactCheck"):
+		return "Interact requires the isolated functional Wizard rejoin on 5135"
+	var renderer = session._alloy_renderer
+	var desktop = session.gameplay_ui.desktop
+	var owner := int(world.controlled_id)
+	var identity := Lifetime.token(desktop.actor())
+	var queue = desktop.action_queue
+	var initial: Dictionary = session.keyboard_context()
+	var stats: Dictionary = renderer.stats()
+	var duplicate := OS.get_environment("NWNANALOG_ALLOY_INTERACT_DUPLICATE") == "1"
+	if not stats.get("interact") is Dictionary or stats.interact.player != owner or stats.interact.generation != visit.epoch \
+			or not stats.interact.enabled or stats.interact.cycle == duplicate or stats.interact.keys[6] != "F9" \
+			or initial.get("id") != owner or desktop.state.get("players", []).size() != 1 \
+			or not desktop.actor().get("playerState", {}).get("actionQueue", []).is_empty() \
+			or not queue.rows.is_empty() or stats.get("actionQueue") != null or not session.registry.alloy_pointer_bound:
+		return "Expected the specified F9 profile and idle Wizard queue"
+	var point := Vector3(WAYPOINT.x, WAYPOINT.y, initial.position.z)
+	var above := Vector3(0, 0, 3)
+	var segment := PackedVector3Array([point + above, point - above])
+	var hit: Dictionary = session.registry.pick_from_segment(segment, -1, false)
+	if session.registry.alloy_ground_pending or hit.get("id") != -1 or not hit.get("position") is Vector3 \
+			or not hit.position.is_finite():
+		return "No CX terrain hit on the DensePerf approach"
+	var proof := {"baseline":stats.interact, "first":{}, "second":{}, "waiting":"approach", "success":false}
+	visit.interactCheck = proof
+	var before := int(session.report.get("pointer_commands", 0))
+	if not session.world_action(hit) or int(session.report.get("pointer_commands", 0)) != before + 1:
+		return "The DensePerf approach waypoint was rejected"
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or renderer != session._alloy_renderer \
+				or not is_instance_valid(desktop) or desktop != session.gameplay_ui.desktop or desktop.action_queue != queue \
+				or not Lifetime.matches(desktop.actor(), identity):
+			return "Lost the current CX Interact owner"
+		stats = renderer.stats()
+		if stats.faults or not stats.get("interact") is Dictionary or stats.interact.view != proof.baseline.view \
+				or stats.interact.player != owner or stats.interact.generation != visit.epoch:
+			return "CX Interact changed owner during the queue check"
+		var actions: Array = desktop.actor().playerState.get("actionQueue", [])
+		if Time.get_ticks_msec() >= check.deadline - 500:
+			return "CX Interact stalled at %s, queue %s" % [proof.waiting, actions]
+		var panel: Variant = stats.get("actionQueue")
+		if proof.waiting == "approach":
+			var context: Dictionary = session.keyboard_context()
+			if context.get("id") != owner or not actions.is_empty() or panel != null or not queue.rows.is_empty(): continue
+			var at: Vector3 = context.position
+			if Vector2(at.x, at.y).distance_to(WAYPOINT) > 0.7: continue
+			proof.arrived = [at.x, at.y, at.z]
+			proof.waiting = "first"
+			var error := _press(session, stats.interact, proof.first, {})
+			if not error.is_empty(): return error
+			continue
+		if proof.waiting == "withdrawal":
+			if not actions.is_empty() or panel != null or not queue.rows.is_empty() \
+					or not queue.buttons.is_empty() or not queue.pending.is_empty(): continue
+			if stats.interact.actions != proof.baseline.actions + (1 if duplicate else 2) \
+					or stats.interact.cancellations != proof.baseline.cancellations + int(not duplicate) \
+					or stats.interact.rejected != proof.baseline.rejected:
+				return "Unexpected CX interaction after the replacement action"
+			proof.waiting = ""
+			proof.retired = true
+			proof.success = true
+			if duplicate: print("ALLOY live • CX kept the original queued action until retirement")
+			else: print("ALLOY live • CX Interact selected two braziers and retired the cancelled server group")
+			return ""
+		if actions.is_empty():
+			if proof.has("seen"): return "UseObject withdrew before native admission of " + str(proof.seen)
+			continue
+		var entry: Dictionary = proof[proof.waiting]
+		var index := -1
+		for i in actions.size():
+			var row: Dictionary = actions[i]
+			if row.get("type") != USE_OBJECT: continue
+			if proof.waiting == "second" and row.widgetSerial == proof.first.serial: continue
+			if index >= 0 or row.get("target") != entry.target or row.get("special", false) \
+					or row.get("widgetSerial", -1) < 0 or row.get("group", -1) < 0 or row.group > 65535:
+				return "Unexpected server UseObject while waiting for %s: %s" % [entry.target, row]
+			index = i
+		if index < 0: continue
+		var receipt: Dictionary = actions[index]
+		proof.seen = {"type":receipt.type, "target":receipt.target, "group":receipt.group, "serial":receipt.widgetSerial}
+		# A replacement with the same button count arrives on the wire before
+		# the new queue publication. Wait for this exact serial to be presented.
+		if not panel is Dictionary or panel.presents < 1 or panel.buttons.size() != actions.size() \
+				or queue.rows.size() != actions.size() or panel.view != queue.native_view or queue._dirty \
+				or queue.rows[index].widgetSerial != receipt.widgetSerial \
+				or not queue.buttons.has(int(receipt.widgetSerial)): continue
+		var button: Dictionary = panel.buttons[index]
+		if panel.owner != owner or queue.native_owner != owner or queue.native_generation != visit.epoch \
+				or panel.scene == 0 or button.button == 0 or button.serial != receipt.widgetSerial or button.pending \
+				or queue.rows[index].group != receipt.group or not queue.pending.is_empty():
+			return "CX action queue owner or serial differs from the live UseObject " + str([button, receipt, panel.view, queue.native_view, queue.pending])
+		entry.merge(proof.seen)
+		entry.merge({"view":panel.view, "scene":panel.scene, "presents":panel.presents, "button":button.button})
+		proof.erase("seen")
+		if proof.waiting == "first" and duplicate:
+			# A second physical keypress (no echo) with Cycle off. Keep the
+			# server group while CX checks the current queue a second time.
+			var previous: Dictionary = stats.interact
+			_key(session.root, true)
+			_key(session.root, false)
+			var pressed: Dictionary = renderer.stats().interact
+			if pressed.picks != previous.picks + 1 or pressed.queued != actions.size() or pressed.queued < 1 \
+					or pressed.actions != previous.actions or pressed.cancellations != previous.cancellations \
+					or pressed.walks != previous.walks or pressed.feedback != previous.feedback or pressed.rejected != previous.rejected:
+				return "CX duplicate action suppression failed " + str(pressed)
+			proof.duplicate = pressed
+			proof.waiting = "withdrawal"
+		elif proof.waiting == "first":
+			proof.waiting = "second"
+			var error := _press(session, stats.interact, proof.second, proof.first)
+			if not error.is_empty(): return error
+		else:
+			if queue.buttons.has(int(proof.first.serial)): continue
+			proof.waiting = "withdrawal"
+	return "CX Interact check interrupted"
