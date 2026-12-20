@@ -106,10 +106,14 @@ const alloyRenderer=process.argv.includes('--alloy-renderer');
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
-if(associateTrial&&(chatTrial||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
+const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
+const hudFixture=associateTrial||effectFixture;
+if(effectFixture&&(associateTrial||process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
+ throw Error('Use the dedicated effect fixture separately from other HUD visits');
+if(hudFixture&&(chatTrial||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
    !process.argv.includes('--server=127.0.0.1:5135')||!process.argv.includes('--native-shadow-lights=4')||
    !process.argv.includes('--detailed-profiling=off')))
- throw Error('CX associate inventory requires the isolated untimed GodotQuick3 trial');
+ throw Error('CX HUD fixture checks require the isolated untimed client on 5135');
 const selfTellCheck=chatTrial&&process.env.NWNANALOG_ALLOY_SELF_TELL_CHECK==='1';
 if(chatTrial&&(!process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'))
  throw Error('CX chat checks require the isolated renderer trial');
@@ -155,8 +159,8 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
-const associateHome=path.join(root,'runtime-logs','associate-inventory-trials',run);
-if(associateTrial&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated associate trial name');
+const fixtureHome=path.join(root,'runtime-logs',effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
+if(hudFixture&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated HUD trial name');
 const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
 const output=path.join(reportsDirectory,run+'.json'),nativeReport=path.join(reportsDirectory,run+'.native.json');
 if(creationCheck&&process.env.NWN_CREATION_APPLY_DIAGNOSTIC==='1'&&(!debuggerCheck||engineRuntime!=='editor'))throw Error('Owned apply diagnostic requires the verified existing editor runtime under its debugger');
@@ -421,7 +425,18 @@ async function finish(reason){
    }
   }
   if(alloyLiveTrial){
-   if(process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1'){
+   if(effectFixture){
+    const trial=report.alloyEffectFixture=value.alloy_live_check??null,last=trial?.final;
+    report.effectWireVerified=require('./alloy/effect_receipts.cjs').fixture(trial,report.alloyEffectUpdates);
+    if(!report.effectWireVerified||report.endpoint!=='127.0.0.1:5135'||report.publicConnections!==0||
+       trial.kind!=='effect-fixture'||trial.endpoint!==report.endpoint||!trial.functional_only||trial.step!=='disconnected'||
+       trial.fixtureRequests!==1||report.fixtureRequests!==1||!trial.legacyIdle||trial.failure||
+       last?.generation!==-1||last.effectBar!==null||last.partyPanel!==null||last.textures!==0||last.actors!==0||
+       last.tiles!==0||last.faults!==0||report.failure||value.failure||!value.success||!value.clean_exit||
+       !value.protocol_finish_ack||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
+     report.success=false;report.failure??='Isolated effect animation, server updates or teardown incomplete';
+    }
+   }else if(associateTrial){
     // This is a different original module. Never accept it as a DensePerf visit.
     const trial=report.alloyAssociateCheck=value.alloy_live_check??null;
     const wire=report.associateWire,owner=trial?.owner,last=trial?.final;
@@ -654,7 +669,9 @@ async function finish(reason){
     clicks[0].effectId===effect.id&&clicks[0].effectSerial===effect.serial&&clicks[0].clientKnownLifetime===effect.lifetime&&
     clicks[0].connection===rejoined.connection&&clicks[0].generation===rejoined.generation&&clicks[0].areaId===rejoined.area_id&&
     last?.effectBar===null);
-   const complete=effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const expiryComplete=process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK!=='1'||(
+    process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'&&require('./alloy/effect_receipts.cjs').denseExpiry(rejoined,report.alloyEffectUpdates));
+   const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -883,18 +900,22 @@ async function finish(reason){
  if(barterPeerKey&&(!actionCheck||!actionBarterCheck&&!actionLobbyPagesCheck))throw Error('Participant credentials require an owned two-participant test');
  if(recordLoading){const parent=localCheck?os.tmpdir():path.join(startup.settingsDirectory,'native-loading-recordings');await fs.mkdir(parent,{recursive:true});recordingDirectory=await fs.mkdtemp(path.join(parent,localCheck?'nwn-native-loading-recording-':'capture-'));const {NativeLoadingRecording}=await import('./native-loading-recording.mjs');loadingRecording=new NativeLoadingRecording(recordingDirectory);report.recordingDirectory=recordingDirectory;console.log('NATIVE LOADING RECORDING: '+recordingDirectory);}
  let associateReader;
- if(associateTrial){
-  const hash='b586c212c5f7c77a2d17accd3754cb3991efceb2cf523fae7a3b9af26007e490';
-  for(const name of ['modules/GodotQuick3.mod','client/nwm/GodotQuick3.nwm']){
-   const file=path.join(associateHome,name);
+ if(hudFixture){
+  const fixture=effectFixture?'GodotBuffs1':'GodotQuick3';
+  const hash=effectFixture?'4ca09495e6a6f39602061ced22c5088ad17598738f5b2a2af430cbc4dcc0b5cc':
+   'b586c212c5f7c77a2d17accd3754cb3991efceb2cf523fae7a3b9af26007e490';
+  for(const name of ['modules/'+fixture+'.mod','client/nwm/'+fixture+'.nwm']){
+   const file=path.join(fixtureHome,name);
    if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==hash)
-    throw Error('Expected the isolated authored GodotQuick3 module in both catalogs');
+    throw Error('Expected the isolated authored '+fixture+' module in both catalogs');
   }
-  startup.userDirectory=path.join(associateHome,'client');
+  startup.userDirectory=path.join(fixtureHome,'client');
   startup.settingsDirectory=startup.userDirectory;
   startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};
-  associateReader=(await import('../../src/native_message.js')).NativeMessageReader;
-  report.associateWire=[];
+  if(associateTrial){
+   associateReader=(await import('../../src/native_message.js')).NativeMessageReader;
+   report.associateWire=[];
+  }
  }
  if(directHandoffCheck){directHandoffFixture=await(await import('./native-direct-handoff-fixture.mjs')).read(directHandoffMode.directory);startup.userDirectory=directHandoffFixture.clientDirectory;startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};}
  if(creationDirectory){report.creationVaultFixture=await require('./native-creation-vault-fixture.cjs').read(creationDirectory);startup.userDirectory=path.join(report.creationVaultFixture.directory,'client');startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};await fs.mkdir(startup.userDirectory,{recursive:true});}
@@ -1000,6 +1021,8 @@ async function finish(reason){
   }
   sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
  }
+ if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
+  sourceFiles.push('tools/alloy/effect_receipts.cjs');
  if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
  if(alloyRenderer){
   sourceFiles.push('tools/alloy/alloy.cpp','tools/alloy/alloy.gdextension','tools/alloy/live_world.gd',
@@ -1232,6 +1255,15 @@ async function finish(reason){
     report.quickbarItemTrace??=[];
     if(message.kind==='object-updates')for(const row of message.records??[])if((quickbarTestItemIds.has(row.id)||row.action==='inventory'&&row.channel==='I')&&report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'server',kind:row.action,id:row.id,channel:row.channel,operation:row.operation,slot:row.slot,remove:row.remove,items:[...quickbarTestItemIds].map(id=>quickbarTestItemState(current.world,id))});
     if(message.kind==='inventory-result'&&report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'server',...structuredClone(message),itemState:quickbarTestItemState(current.world,message.itemId)});
+   }
+   if((effectFixture||alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1')&&message.kind==='object-updates'){
+    for(const row of message.records??[])if(row.action==='player-state'&&row.id===current.world.localObjectId&&row.state?.effectIcons){
+     const icons=row.state.effectIcons;
+     if(icons.added.length||icons.removed.length)(report.alloyEffectUpdates??=[]).push({
+      connection,generation:areaGeneration,areaId:current.world.areaId,actorId:row.id,...structuredClone(icons),
+      serials:structuredClone(current.world.registry.get(row.id)?.playerState?.effectIconSerials??{})
+     });
+    }
    }
    if(actionRadialCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.action==='player-state'&&row.state?.playerFlags!==undefined){report.radialActivityFlags??=[];if(report.radialActivityFlags.length<64)report.radialActivityFlags.push({id:row.id,flags:row.state.playerFlags});}
    if(current!==session||connection!==lobby.connection||ending)return;
@@ -1935,12 +1967,13 @@ async function finish(reason){
   }
   else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId});
   else if(message.kind==='chat'){
-   if(associateTrial){
+   if(hudFixture){
     const count=report.fixtureRequests??0;
+    const commands=effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
     if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
-       message.recipient!==undefined||message.craftingRequestId!==undefined||count>=2||
-       message.text!==(count===0?'-native-party-add':'-native-party-remove')){
-     void finish('Invalid isolated associate fixture request');return;
+       message.recipient!==undefined||message.craftingRequestId!==undefined||count>=commands.length||
+       message.text!==commands[count]){
+     void finish('Invalid isolated HUD fixture request');return;
     }
     report.fixtureRequests=count+1;
    }

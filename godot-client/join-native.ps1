@@ -50,10 +50,15 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  else{$denseAllowed+=@('DenseRendererCheck','CustomRenderer')}
  $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
  $associateTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_ASSOCIATE_CHECK -ceq '1'
- if($associateTrial -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
+ $effectTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK -ceq '1'
+ if($effectTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK'
+ })){throw 'The effect icon fixture cannot be combined with other Alloy checks.'}
+ $trialModule = if($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
+ if(($associateTrial -or $effectTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$' -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off')){
-  throw 'The associate inventory check requires the dedicated isolated GodotQuick3 launcher.'
+  throw "This HUD check requires the dedicated isolated $trialModule launcher."
  }
  if(-not $LocalOnly -or ($Server -cne '127.0.0.1:5123' -and -not $isolatedTrial) -or @($PSBoundParameters.Keys | Where-Object {$_ -notin $denseAllowed}).Count -or $env:NWN_RECORD_LOADING -eq '1' -or $env:NWN_GODOT_RUNTIME -or $env:NWN_PORTABLE_DATA){
   if($AlloyLiveCheck){throw 'AlloyLiveCheck requires ordinary -AlloyRenderer -LocalOnly -Server 127.0.0.1:5123 or the isolated 127.0.0.1:5135 with optional -ShadowLights, -Run and -DetailedProfiling.'}
@@ -68,34 +73,35 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   $densePort=5135
   $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
   if($associateTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/associate-inventory-trials/$Run"}
+  if($effectTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/effect-icon-trials/$Run"}
   $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($trialHome)+')"(?=\s|$)'
  }
  $denseEndpoints=@(Get-NetUDPEndpoint -LocalPort $densePort -ErrorAction SilentlyContinue | Where-Object {$_.LocalAddress -in @('127.0.0.1','0.0.0.0')})
  $denseOwners=@(Get-CimInstance Win32_Process -Filter "Name = 'nwserver.exe'" | Where-Object {
   $_.ProcessId -in $denseEndpoints.OwningProcess -and $_.ExecutablePath -eq $denseServer -and $_.CommandLine -and
   $_.CommandLine -match $profilePattern -and
-  (($associateTrial -and $_.CommandLine -match '(?:^|\s)-module\s+"?GodotQuick3"?(?:\s|$)') -or
-   (-not $associateTrial -and $_.CommandLine -match '(?:^|\s)-module\s+"?DensePerf"?(?:\s|$)')) -and
+  $_.CommandLine -match ('(?:^|\s)-module\s+"?'+$trialModule+'"?(?:\s|$)') -and
   $_.CommandLine -match '(?:^|\s)-publicserver\s+0(?:\s|$)'
  })
  if($denseEndpoints.Count -ne 1 -or $denseOwners.Count -ne 1 -or
     (Get-FileHash -LiteralPath $denseServer -Algorithm SHA256).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6'){
-  throw "Renderer checks require the running owned DensePerf server on UDP $densePort."
+  throw "Renderer checks require the running owned $trialModule server on UDP $densePort."
  }
  $activeHome=[regex]::Match($denseOwners[0].CommandLine,$profilePattern).Groups[1].Value
  if($isolatedTrial){
   $trialReceipt=Get-Content -LiteralPath (Join-Path $activeHome 'launch.json') -Raw | ConvertFrom-Json
   if($trialReceipt.processId -ne $denseOwners[0].ProcessId -or
      [long]$trialReceipt.startedUtcTicks -ne (Get-Process -Id $denseOwners[0].ProcessId).StartTime.ToUniversalTime().Ticks){
-   throw 'The isolated DensePerf renderer trial process does not match its launch receipt.'
+   throw "The isolated $trialModule renderer trial process does not match its launch receipt."
   }
  }
- if($associateTrial){
-  $moduleHash='B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'
-  if((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/GodotQuick3.mod')).Hash -ne $moduleHash -or
-     (Get-FileHash -LiteralPath (Join-Path $activeHome 'client/nwm/GodotQuick3.nwm')).Hash -ne $moduleHash -or
-     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: GodotQuick3(?:\s|$)' -Quiet)){
-   throw 'The isolated server did not load the expected associate module.'
+ if($associateTrial -or $effectTrial){
+  $moduleHash=if($effectTrial){'4CA09495E6A6F39602061CED22C5088AD17598738F5B2A2AF430CBC4DCC0B5CC'}
+              else{'B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'}
+  if((Get-FileHash -LiteralPath (Join-Path $activeHome "modules/$trialModule.mod")).Hash -ne $moduleHash -or
+     (Get-FileHash -LiteralPath (Join-Path $activeHome "client/nwm/$trialModule.nwm")).Hash -ne $moduleHash -or
+     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern ('Loading Module: '+$trialModule+'(?:\s|$)') -Quiet)){
+   throw "The isolated server did not load the expected $trialModule module."
   }
  }elseif((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash -or
     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: DensePerf(?:\s|$)' -Quiet)){

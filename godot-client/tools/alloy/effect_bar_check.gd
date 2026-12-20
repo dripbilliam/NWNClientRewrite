@@ -23,8 +23,8 @@ static func _cast(desktop, world, spell: Dictionary) -> String:
 	desktop.request.disconnect(observe)
 	if not desktop.target.is_empty() or sent.size() != 1 or sent[0].get("kind") != "native-cast" \
 			or sent[0].get("actorId") != actor or sent[0].get("targetId") != actor \
-			or sent[0].get("spellId") != HASTE or sent[0].get("classIndex") != 0:
-		return "The Wizard did not dispatch exactly one Haste on self"
+			or sent[0].get("spellId") != spell.spellId or sent[0].get("classIndex") != 0:
+		return "Expected one self cast of " + str(spell.spellId)
 	return ""
 
 static func _click(session, bar, button: Button, proof: Dictionary) -> String:
@@ -131,7 +131,7 @@ static func run(check, world, visit: Dictionary) -> String:
 				or (not flash and (drawn.clip != null or drawn.runs != 0 or drawn.alpha != 1.0)):
 			return "Wrong submitted Haste icon or animation " + str(drawn)
 		proof.merge({"view":panel.view, "scene":panel.scene, "camera":panel.camera, "presents":panel.presents,
-			"serial":serial, "icon":drawn.icon, "issued":panel.issued, "state":flash, "clip":drawn.clip, "slot":index, "label":label})
+			"serial":serial, "button":drawn.button, "icon":drawn.icon, "issued":panel.issued, "state":flash, "clip":drawn.clip, "slot":index, "label":label})
 		proof.waiting = "native Haste tooltip"
 		check._record()
 		# Preserve the map's own label receipt while using the shared HUD hover proof.
@@ -152,5 +152,118 @@ static func run(check, world, visit: Dictionary) -> String:
 		proof.erase("waiting")
 		check._record()
 		print("ALLOY live • Haste effect receipt, CX tooltip, hit and GUI5 request verified")
+		if OS.get_environment("NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK") == "1":
+			return await _expiry(check, world, visit, lifetime, proof)
 		return ""
 	return "Wizard effect check interrupted"
+
+# The isolated Wizard has one short Haste and a longer Mage Armor. Only
+# server additions and withdrawals advance this test. No local expiry timer.
+const ARMOR_SPELL := 102
+const ARMOR := 35
+const ARMOR_KEY := "35"
+
+static func _verify_slots(session, panel: Dictionary, bar, ids: Array, serials: Dictionary) -> String:
+	if panel.owner != bar.native_owner or panel.view != bar.native_view or panel.presents < 1 \
+			or panel.buttons.size() != ids.size() or bar.buttons.size() != ids.size() or bar.rows.size() != ids.size():
+		return "Unexpected effect bar owner, publication or count"
+	var root: Window = session.root
+	for i in ids.size():
+		var id: int = ids[i]
+		var button: Button = bar.buttons.get(id)
+		var slot: Dictionary = panel.buttons[i]
+		var serial := int(serials.get(str(id), -1))
+		if serial < 0 or not is_instance_valid(button) or not button.is_visible_in_tree() or button.slot != i \
+				or slot.id != id or slot.serial != serial or slot.button == 0 or slot.parent == 0 \
+				or (i > 0 and slot.parent != panel.buttons[i-1].button) \
+				or str(slot.icon).is_empty() or str(slot.icon).to_lower() != str(bar.desktop.rules.icon("effecticons", id)).to_lower() \
+				or bar.rows[i].id != id or bar.rows[i].serial != serial or button.get_child_count() != 0:
+			return "Wrong native attachment or replicated effect " + str(slot)
+		var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
+		var pixel := Presenter._pointer_pixel(point, root.get_final_transform(), root.size)
+		var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"effect_pick", bar.native_generation,
+				bar.native_owner, bar.native_view, pixel.x, pixel.y)
+		if hit != i or not button.call(&"_has_point", button.size * 0.5):
+			return "Wrong native effect hit for %s at %s: %s" % [id, pixel, hit]
+	return ""
+
+static func _expiry(check, world, visit: Dictionary, lifetime: Array, haste: Dictionary) -> String:
+	var session = check.session
+	var renderer = session._alloy_renderer
+	var desktop = session.gameplay_ui.desktop
+	var bar = desktop.buffs
+	var spell: Dictionary = desktop.rules.spell_row(desktop.actor(), ARMOR_SPELL, 0, 1, 0)
+	if not spell.canCast or spell.family or bar.buttons.size() != 1 or bar.buttons[ICON].slot != 0:
+		return "Need the isolated Wizard with only Haste active and Mage Armor ready"
+	var original: WeakRef = weakref(bar.buttons[ICON])
+	var armor: WeakRef
+	var proof := {"success":false, "spell":ARMOR_SPELL, "before":spell.uses, "waiting":"Mage Armor"}
+	haste.expiry = proof
+	var issue := _cast(desktop, world, spell)
+	if not issue.is_empty(): return issue
+	check._advance("server effect expiry", 150)
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not Wizard._scope(check, session, world, visit) or renderer != session._alloy_renderer \
+				or not is_instance_valid(desktop) or desktop != session.gameplay_ui.desktop or desktop.actor_id != haste.owner \
+				or not is_instance_valid(bar) or desktop.buffs != bar or desktop.buff_frame != null \
+				or not Lifetime.matches(desktop.actor(), lifetime):
+			return "Changed effect owner while waiting for Haste expiry"
+		var player: Dictionary = desktop.actor().playerState
+		var icons: Dictionary = player.get("effectIcons", {})
+		var serials: Dictionary = player.get("effectIconSerials", {})
+		var active := icons.has(KEY)
+		var flashing := Rules.flag(icons.get(KEY, 0))
+		if armor == null:
+			proof.after = desktop.rules.spell_uses(desktop.actor(), ARMOR_SPELL, 0)
+			proof.received = icons.duplicate()
+			if not icons.has(ARMOR_KEY) or proof.after != proof.before - 1: continue
+		elif not icons.has(ARMOR_KEY) or serials.get(ARMOR_KEY) != proof.armorSerial or armor.get_ref() == null:
+			return "Mage Armor changed or vanished during Haste"
+		elif active:
+			if flashing or serials.get(KEY) != proof.insert.serials[KEY]:
+				return "Unexpected extra Haste update in DensePerf " + str([icons, serials])
+			continue
+		var stats: Dictionary = renderer.stats()
+		if stats.generation != visit.epoch or stats.faults != 0: return "Changed world or native failure during Haste"
+		var panel: Variant = stats.effectBar
+		if not panel is Dictionary or panel.presents < 1 or panel.view != bar.native_view or panel.buttons.size() != icons.size(): continue
+		if panel.scene != haste.scene or panel.camera != haste.camera: return "Effect scene replaced during a live update"
+		if armor == null:
+			proof.insert = {"serials":serials.duplicate(), "view":panel.view, "slots":panel.buttons.duplicate(true),
+				"retained":bar.buttons.get(ICON) == original.get_ref()}
+			if not active or flashing or panel.view <= haste.view or serials.get(KEY, -1) < haste.serial \
+					or serials.get(ARMOR_KEY, -1) <= haste.serial:
+				return "Invalid server effect sequence on Mage Armor " + str(proof.insert)
+			var same: bool = serials[KEY] == haste.serial
+			var order := [ARMOR, ICON] if serials[ARMOR_KEY] > serials[KEY] else [ICON, ARMOR]
+			issue = _verify_slots(session, panel, bar, order, serials)
+			if not issue.is_empty(): return issue
+			if proof.insert.retained != same or (panel.buttons[order.find(ICON)].button == haste.button) != same:
+				return "Haste identity did not follow its addition serial " + str(proof.insert)
+			original = weakref(bar.buttons[ICON])
+			armor = weakref(bar.buttons[ARMOR])
+			proof.merge({"both":panel.view, "armorSerial":serials[ARMOR_KEY], "armorButton":panel.buttons[order.find(ARMOR)].button})
+			proof.waiting = "Haste removal"
+			check._record()
+			continue
+		if original.get_ref() != null: continue
+		issue = _verify_slots(session, panel, bar, [ARMOR], serials)
+		if not issue.is_empty(): return issue
+		if serials.has(KEY) or bar.buttons.has(ICON) or panel.view <= proof.both \
+				or panel.buttons[0].button != proof.armorButton or armor.get_ref() != bar.buttons[ARMOR]:
+			return "Wrong native survivor after Haste withdrawal"
+		for prior in [haste.view, proof.both]:
+			var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"effect_pick", visit.epoch,
+					haste.owner, int(prior), int(haste.pixel[0]), int(haste.pixel[1]))
+			if not stale is String or not stale.contains("Stale player effect view"):
+				return "Expired player effect view accepted a pick"
+		proof.remaining = panel.buttons[0].duplicate()
+		proof.last = panel.view
+		proof.staleRejected = true
+		proof.success = true
+		proof.erase("waiting")
+		check._record()
+		print("ALLOY live • Haste expiry, Mage Armor retention and stale view rejection verified")
+		return ""
+	return "Wizard effect lifetime check interrupted"

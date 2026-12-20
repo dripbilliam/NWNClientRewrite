@@ -83,6 +83,9 @@ func _ready() -> void:
 			or OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1"):
 		_fail("Queued Lights need an isolated action queue run with both Wizard slots unspent")
 		return
+	if OS.get_environment("NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK") == "1" and OS.get_environment("NWNANALOG_ALLOY_EFFECT_CHECK") != "1":
+		_fail("Effect lifetime verification requires the isolated Haste check")
+		return
 	if OS.get_environment("NWNANALOG_ALLOY_EFFECT_CHECK") == "1" and not result.functional_only:
 		_fail("Effect checks require an isolated functional visit")
 		return
