@@ -57,7 +57,7 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
         Tee-Object -FilePath $log | Select-Object -Last 1
     if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
         ($Marker -and !(Select-String -LiteralPath $log -SimpleMatch $Marker -Quiet))) {
-        throw "Failed $Name$LogSuffix. See $log"
+        throw "Failed $Name$LogSuffix (exit $LASTEXITCODE). See $log"
     }
 }
 
