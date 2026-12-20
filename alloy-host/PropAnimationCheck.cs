@@ -42,25 +42,26 @@ internal sealed partial class LiveArea
             throw new ArgumentOutOfRangeException(nameof(stage));
         bool lights = stage.StartsWith("light_", StringComparison.Ordinal);
         bool removed = stage is "removed" or "light_removed";
-        var focus = new Vector3(5.15f, 5, 1.05f);
+        var aim = new Vector3(5.15f, 5, 1.05f);
         var direction = Vector3.Normalize(new Vector3(.3f, -1, .55f));
         var camera = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -direction, Vector3.UnitZ));
-        var eye = focus + direction * 6.9f;
-        void Sun(bool shadows)
+        var eye = aim + direction * 6.9f;
+        // Look at the hinge and lid, but keep the player on the camera side
+        // of the door. CX excludes a faded door from shadow casting.
+        var focus = lights ? aim : new Vector3(6, 2, 1);
+        void Sun(bool exterior)
         {
-            SetLighting(0, false, shadows, new(lights ? .12f : .35f), new(lights ? .05f : .65f), new(.65f, .45f, 1), new(1, 1, 2));
+            SetLighting(exterior ? 0 : 1, false, true, new(lights ? .12f : .35f), new(lights ? .05f : .65f), new(.65f, .45f, 1), new(1, 1, 2));
             SetFog(Vector3.Zero, 0, 40, 60, .5f, 80);
         }
         Sun(true);
-        SceneDb.SceneFocus[Scene.Index] = focus;
         PresentTarget.Ensure(640, 360);
-        PrepareProps();
         int steps = Math.Max(1, (int)MathF.Round(delta * 20));
         byte[] Frame() => TilePixelCheck.ReadFrame(this, vk, eye, camera, 40);
         byte[] pixels = [];
         for (int i = 0; i < steps; ++i)
         {
-            Animate(delta / steps);
+            AdvanceWorldScene(delta / steps, -1, 2, focus);
             if (!lights || i == steps - 1) pixels = Frame();
         }
         if (stage == "removed")
@@ -97,7 +98,7 @@ internal sealed partial class LiveArea
             if (p < 0) throw new InvalidDataException($"Missing moving part on {id}.");
             int slot = SceneDb.PartSlot[p];
             var m = SceneDb.PartWorld[p];
-            log.Info($"Prop check {stage} {id} obj={obj.Value} model={SceneDb.ObjModel[obj.Index]?.Name} clip={clip} t={t}/{len} p={p} slot={slot} caster={AlloyRenderer.CastOk(slot)}/{CasterPass.InList(slot)} xyz={m.Translation} axes={m.M11},{m.M22},{m.M33}");
+            log.Info($"Prop check {stage} {id} obj={obj.Value} model={SceneDb.ObjModel[obj.Index]?.Name} clip={clip} t={t}/{len} p={p} slot={slot} caster={AlloyRenderer.CastOk(slot)}/{CasterPass.InList(slot)} fade={SceneDb.PartFade[p]}/{SceneDb.HitObjFadeAlpha[obj.Index]} xyz={m.Translation} axes={m.M11},{m.M22},{m.M33}");
             string expected = id == 741 ? stage switch
             {
                 "closed" or "closed_again" or "closing_end" or "rebound" => "closed",
@@ -112,8 +113,11 @@ internal sealed partial class LiveArea
                 "open" => "open",
                 _ => "open2close"
             };
-            PropCheck(clip == expected && len > 0 && SceneDb.PartObj[p] == obj &&
-                AlloyRenderer.DbSlot(slot) && AlloyRenderer.CastOk(slot) && CasterPass.InList(slot), $"{stage}, {id}: clip or caster");
+            PropCheck(clip == expected && len > 0, $"{stage}, {id}: expected {expected}, got {clip} length {len}");
+            PropCheck(SceneDb.PartFade[p] == 1 && (id != 741 || SceneDb.HitObjFadeAlpha[obj.Index] == 1),
+                $"{stage}, {id}: unexpected fade on part {p}, alpha={SceneDb.PartFade[p]}");
+            PropCheck(SceneDb.PartObj[p] == obj && AlloyRenderer.DbSlot(slot) && AlloyRenderer.CastOk(slot) &&
+                CasterPass.ShadowObservation.ListedAndEnabled(slot), $"{stage}, {id}: inactive caster {slot}");
             if (stage is "opening_mid" or "closing_mid")
                 PropCheck(Math.Abs(t - .35f) < .002f, $"{stage} time {t}");
             if (stage == "opening_end")
@@ -164,8 +168,10 @@ internal sealed partial class LiveArea
             Path.GetDirectoryName(typeof(LiveArea).Assembly.Location)!, "host-data", $"prop-{name}.bgra"), frame);
         if (stage is "closed" or "open" or "opening_end" or "closed_again")
         {
+            var lighting = TilePixelCheck.SunSample(interior: false);
             Sun(false);
             var clear = Frame();
+            PropCheck(TilePixelCheck.SunSample(interior: true) == lighting, "control changed the light");
             Save(stage + "-sunoff", clear);
             // Two patches on the grass enter the shadows as the props
             // open. Others stay covered or stay clear across the cycle.

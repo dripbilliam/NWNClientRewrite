@@ -21,9 +21,9 @@ internal static class AuthoredLodPixels
         const uint id = 85;
         Vector3 center = new(10, 5, 4);
         SceneDb.SceneFocus[area.Scene.Index] = center;
-        void Sun(bool shadows)
+        void Sun(bool exterior)
         {
-            area.SetLighting(0, false, shadows, new(.55f), new(.45f), new(.45f, .1f, 1), new(1, 1, 2));
+            area.SetLighting(exterior ? 0 : 1, false, true, new(.55f), new(.45f), new(.45f, .1f, 1), new(1, 1, 2));
             area.SetFog(Vector3.Zero, 0, 40, 60, .5f, 80);
         }
         Sun(true);
@@ -80,11 +80,12 @@ internal static class AuthoredLodPixels
             {
                 File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(typeof(AuthoredLodPixels).Assembly.Location)!,
                     "host-data", $"lod-{shown}.bgra"), pixels);
-                // Same pose, same view. Only sun shadows change. The sample
-                // is on the green receiver to the left of the foreground mesh.
+                // Compare the green receiver left of the mesh at the same pose and view.
+                var lighting = TilePixelCheck.SunSample(interior: false);
                 Sun(false);
                 var unshadowed = TilePixelCheck.ReadFrame(area, vk, eye, Quaternion.Identity, 40);
                 ++frames;
+                Require(TilePixelCheck.SunSample(interior: true) == lighting, "control changed the light");
                 Sun(true);
                 int shadowX = shown switch { 0 => 146, 1 => 230, _ => 276 };
                 int darkened = 0, control = 0;

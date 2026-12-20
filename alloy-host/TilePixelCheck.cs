@@ -102,6 +102,18 @@ internal static class TilePixelCheck
         }
     }
 
+    // CX gates sun cascades on exterior views. LitShadow only selects local
+    // lights. Confirm the control kept the same directional and ambient light.
+    internal static (Vector3 Ambient, Vector3 Diffuse, Vector3 Direction) SunSample(bool interior)
+    {
+        if (FrameInputs.Interior != interior || !FrameInputs.HasSun || !FrameInputs.HasCamera ||
+            !FrameInputs.HasAreaAmbient || !FrameInputs.HasAreaDiffuse ||
+            CasterPass.CascadesFresh != !interior || (interior ? CasterPass.CascadeCount != 0 : CasterPass.CascadeCount <= 0))
+            throw new InvalidOperationException($"Unexpected sun sample: interior={FrameInputs.Interior}, " +
+                $"fresh={CasterPass.CascadesFresh}, cascades={CasterPass.CascadeCount}.");
+        return (FrameInputs.AreaAmbient, FrameInputs.AreaDiffuse, FrameInputs.AreaDiffuseDir);
+    }
+
     internal static byte[] ReadFrame(LiveArea area, VkBackend vk, Vector3 eye, Quaternion rotation, float fov, float delta = 0)
     {
         for (int i = 0; i < 1800; ++i)
