@@ -18,8 +18,10 @@ var failure:=""
 var requests:=0
 func configure(owner,catalog,cache_path: String) -> void:
 	inventory=owner
-	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	art=Art.new(); add_child(art); art.configure(catalog,cache_path)
+	if owner.get("deferred_window")!=true: start_layout(catalog,cache_path)
+func start_layout(catalog,cache_path: String) -> void:
+	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	background=Control.new(); background.set_meta("native_inventory_art",true); background.mouse_filter=Control.MOUSE_FILTER_IGNORE; inventory.equipment.add_child(background)
 	jobs[assets.request("inv_equip",2047,"gff") ]="@layout"
 func fail(reason: String) -> void:

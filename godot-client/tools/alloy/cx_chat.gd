@@ -232,10 +232,16 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	return false
 
 func _input(event: InputEvent) -> void:
-	if not active() or not _focused or not _failure.is_empty() or not ui.presentation_admitted \
+	if not is_instance_valid(ui) or ui.closed or not _failure.is_empty() or not ui.presentation_admitted \
 			or ui.playing_options_active or ui.modal_order.has_live_top(): return
+	var inventory = ui.inventory.alloy_inventory
+	var inventory_only: bool = is_instance_valid(inventory) and inventory.revealed()
+	if inventory_only:
+		if not inventory._current() or not get_window().has_focus(): return
+	elif not active() or not _focused:
+		return
 	var dispatched: Variant
-	var bar = ui.desktop.quickbar_frame.cx_bar
+	var bar = null if inventory_only else ui.desktop.quickbar_frame.cx_bar
 	if event is InputEventKey:
 		if not event.pressed: return
 		var focus := get_viewport().gui_get_focus_owner()
@@ -245,6 +251,11 @@ func _input(event: InputEvent) -> void:
 		if event.echo and key in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]: return
 		var paste := DisplayServer.clipboard_get() if keyboard and event.ctrl_pressed and key == KEY_V else ""
 		var entered := String.chr(event.unicode) if event.unicode >= 32 and event.unicode != 127 else ""
+		if not keyboard and is_instance_valid(inventory) and inventory.key_input(key, event.shift_pressed,
+				event.ctrl_pressed, event.alt_pressed, entered):
+			get_viewport().set_input_as_handled()
+			return
+		if inventory_only: return
 		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_key", generation, view, key,
 			int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), entered, paste)
 	elif event is InputEventMouseMotion or event is InputEventMouseButton:
@@ -261,11 +272,26 @@ func _input(event: InputEvent) -> void:
 					if not down: return
 					wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
 				_: return
+		if is_instance_valid(inventory):
+			_failure = inventory.pointer_input(event)
+			if not _failure.is_empty(): return
 		if bar != null and bar.pointer_input(event): return
 		var at := Vector2i((get_viewport().get_final_transform() * event.position).floor())
+		if inventory_only:
+			dispatched = ClassDB.class_call_static(BACKEND, &"cx_inv_pointer", inventory.generation,
+					inventory.player, inventory.view, button, int(down), at.x, at.y, wheel)
+			if not dispatched is int:
+				_failure = str(dispatched)
+				return
+			_failure = inventory.receive()
+			if dispatched & 1: get_viewport().set_input_as_handled()
+			return
 		var stock := down and _stock_gui_hit(event.position, wheel != 0)
 		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
 			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
+		if is_instance_valid(inventory) and inventory.generation == generation:
+			_failure = inventory.receive()
+			if not _failure.is_empty(): return
 		if bar != null and bar == ui.desktop.quickbar_frame.cx_bar:
 			_failure = bar._receive()
 			if not _failure.is_empty(): return

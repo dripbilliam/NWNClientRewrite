@@ -30,7 +30,11 @@ var extra:=0.0
 var last_notice:=""
 func configure(owner,catalog,cache_path: String,text,skin) -> void:
 	inventory=owner; text_owner=text; equipment=skin; art=skin.art
-	configure_fonts(catalog,cache_path); set_process(true)
+	# The merchant, barter and other gameplay windows share this painter.
+	configure_fonts(catalog,cache_path)
+	if owner.get("deferred_window")!=true: start_layout(catalog,cache_path)
+func start_layout(catalog,cache_path: String) -> void:
+	set_process(true)
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	for name in ["inv_panel","inv_container"]: jobs[assets.request(name,2047,"gff")]={"kind":"layout","name":name}
 func fail(reason: String) -> void:

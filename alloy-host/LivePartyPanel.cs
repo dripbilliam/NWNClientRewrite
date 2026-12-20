@@ -553,6 +553,7 @@ internal sealed partial class LiveArea
                 CheckMapNote(vk, log);
                 CheckQuickbar(vk, log);
                 CheckCustomQuickbar(vk, log);
+                CheckInventory(vk, log);
                 CheckCompass(vk, log, screenW);
                 CheckHudInputs();
             }

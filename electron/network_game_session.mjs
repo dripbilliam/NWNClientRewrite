@@ -29,7 +29,7 @@ import {dmChooserAreaIdsRequest,projectDmChooserAreas} from '../src/network_dm_c
 import {playerDmLoginRequest,playerDmLogoutRequest} from '../src/network_player_dm.js';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../src/network_spell_input.js';
 import {itemUseRequest} from '../src/network_item_input.js';
-import {containerRequest} from '../src/network_container.js';
+import {containerRequest,selectContainerPage} from '../src/network_container.js';
 import {storeRequest} from '../src/network_store.js';
 import {restRequest,pauseToggleRequest,quickSaveRequest,debugInfoRequest,characterSheetRequest,journalWindowRequest,playerAttitudeRequest,effectIconGuiRequest,chatFocusGuiRequest,chatReplyGuiRequest,quickChatMenuGuiRequest,skillDescriptionGuiRequest,featDescriptionGuiRequest} from '../src/network_hud_input.js';
 import {NativeJournalEvents} from '../src/network_journal_events.js';
@@ -498,10 +498,13 @@ export class NetworkGameSession extends EventEmitter {
   if(!alternate&&(inventoryRole!=='primary'||ownerId!==actor.id))throw Error('Native inventory panel owner is unavailable');
   if(allBackpackPages&&alternate)throw new Error('Combined backpack requires the primary inventory');
   if(retainBackpackRows&&alternate)throw new Error('Retained backpack pages require the primary inventory');
+  // InventoryService.AskBag owns resends and the away/back sequence.
+  // Forward each selection once, even if the next selection is queued.
+  const cxSelect=this.world.cxInventory&&retainBackpackRows&&!allBackpackPages&&!repositoryReopen&&backpackSearchRestorePage===undefined;
   // The search feature keeps off-screen rows in the same repository.
   // A returning tab must renew its own rows without discarding its peers.
-  if(retainBackpackRows&&scanSignal?.aborted)return {sent:false,superseded:true};
-  const renewTab=retainBackpackRows&&!allBackpackPages&&!repositoryReopen&&this.primaryInventoryOpen&&
+  if(!cxSelect&&retainBackpackRows&&scanSignal?.aborted)return {sent:false,superseded:true};
+  const renewTab=!cxSelect&&retainBackpackRows&&!allBackpackPages&&!repositoryReopen&&this.primaryInventoryOpen&&
    (this.world.inventories.get('R')?.entries??[]).some(row=>Number.isInteger(row.y)&&Math.floor(row.y/6)===panel);
   if(backpackSearchRestorePage!==undefined){
    if(!retainBackpackRows||allBackpackPages||repositoryReopen||
@@ -554,7 +557,7 @@ export class NetworkGameSession extends EventEmitter {
   // Stock SetPanel ignores a select for the live panel. When an open
   // repeats (including loot), an already cleared view needs a real resend.
   // A closed inventory has its own fresh disclosure on Status(true).
-  if(!alternate&&!allBackpackPages&&this.primaryInventoryOpen&&this.primaryInventoryPanel===panel&&
+  if(!cxSelect&&!alternate&&!allBackpackPages&&this.primaryInventoryOpen&&this.primaryInventoryPanel===panel&&
      (!repositoryReopen||repositoryReopen.alreadyOpen)){
    const away=panel===0?1:0;
    await this.peer.sendGameMessage(inventoryPanelRequest({panel:away}));
@@ -1058,14 +1061,24 @@ export class NetworkGameSession extends EventEmitter {
  async containerInput({areaId,areaGeneration,actorId,targetId,operation,containerReceipt}){
   const actor=this.controlledActor(areaId,areaGeneration),world=this.world,peer=this.peer;
   if(actor.id!==actorId||!Number.isInteger(targetId)||targetId!==world.containers.get('C')||targetId===OBJECT_INVALID)throw new Error('Native container request is stale');
-  if(containerReceipt!==undefined&&(operation!=='next'||!this.currentContainerReceipt(containerReceipt)))throw new Error('Loot container changed');
+  if(containerReceipt!==undefined&&((!world.cxInventory&&operation!=='next')||!this.currentContainerReceipt(containerReceipt)))throw new Error('Loot container changed');
   if(operation==='use'){
    await peer.sendGameMessage(useObjectRequest({targetId,flag0:false,flag1:false}));
    return{sent:true};
   }
   const packet=containerRequest({operation}),receipt=world.primaryContainerReceipt();
-  if(operation!=='close')world.clearContainerView();
-  await peer.sendGameMessage(packet);
+  // The server replies with a page count, not an index. Advance the real
+  // panel before sending, so even a synchronous reply sees the right page.
+  const view=world.cxInventory&&operation!=='close'?world.inventories.get('C'):null;
+  const previous=view?.panel,serial=view?.pageSerial;
+  if(view)view.panel=selectContainerPage(previous,view.pageCount,operation==='next'?1:-1);
+  else if(operation!=='close')world.clearContainerView();
+  try{await peer.sendGameMessage(packet);}
+  catch(error){
+   const current=world.inventories.get('C');
+   if(view&&world.primaryContainerReceipt()===receipt&&current?.pageSerial===serial)current.panel=previous;
+   throw error;
+  }
   if(operation==='close'&&!this.closed&&this.world===world&&this.peer===peer&&this.phase==='playing'&&this.areaReadySent&&
      this.areaGeneration===areaGeneration&&world.areaId===areaId&&world.localObjectId===actorId&&
      world.registry.get(actorId)===actor&&actor.areaId===areaId&&!actor.replicationRemoved&&
@@ -1106,8 +1119,14 @@ export class NetworkGameSession extends EventEmitter {
  currentContainerReceipt(receipt){
   return Number.isSafeInteger(receipt)&&receipt>0&&this.world.inventories.get('C')?.receipt===receipt;
  }
- async useInventoryItem({areaId,areaGeneration,itemId,allBackpackPages=false,backpackCell,sourceCell}){
+ async useInventoryItem({areaId,areaGeneration,itemId,allBackpackPages=false,backpackCell,sourceCell,targetId}){
   if(sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,this.controlledActor(areaId,areaGeneration).id);
+  if(targetId!==undefined){
+   if(!this.world.cxInventory||!sourceCell||allBackpackPages||backpackCell!==undefined||
+      !Number.isInteger(targetId)||targetId<0||targetId>=0x100000000||targetId===OBJECT_INVALID)
+    throw Error('Invalid inventory item target');
+   return this.useItem({areaId,areaGeneration,itemId,propertyIndex:0,variant:255,targetId});
+  }
   const use=()=>this.interact({areaId,areaGeneration,targetId:itemId,action:'object.use'});
   if(!allBackpackPages&&backpackCell===undefined)return use();
   // A combined-grid open may have waited behind a page scan. Revalidate
@@ -1148,10 +1167,17 @@ export class NetworkGameSession extends EventEmitter {
      Math.floor(y/6)!==this.primaryInventoryPanel&&!rows.some(row=>row.id===id))return;
   throw Error('Inventory selection changed');
  }
- async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false,containerReceipt,targetItemId,sourceCell,targetCell,destinationReceipt}){
+ async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false,containerReceipt,targetItemId,sourceCell,targetCell,destinationReceipt,destinationCell}){
   const actor=this.controlledActor(areaId,areaGeneration),item=this.world.registry.get(itemId),location=item?.inventoryLocation;
   if(item?.objectType!==6||item.replicationRemoved)throw new Error('Native item is unavailable');
+  const cx=this.world.cxInventory===true&&!allBackpackPages;
   const checkSelection=()=>{
+   if(destinationCell!==undefined){
+    if(!cx||!sourceCell||!['move','unequip'].includes(operation)||destinationCell?.channel!=='R'||
+       destinationId===itemId||!this.objectRules.quickbarItemInfo?.(this.world.registry.get(destinationId)?.item?.baseItem)?.container)
+     throw Error('Inventory bag destination is unavailable');
+    this.requireInventoryCell(destinationId,destinationCell,actor.id);
+   }
    if(sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,actor.id,!allBackpackPages&&operation==='move'&&destinationId===actor.id);
    if(targetCell!==undefined)this.requireInventoryCell(targetItemId,targetCell,actor.id);
    if(destinationReceipt!==undefined&&(this.world.containers.get('C')!==destinationId||!this.currentContainerReceipt(destinationReceipt)))
@@ -1171,20 +1197,27 @@ export class NetworkGameSession extends EventEmitter {
   };
   let mergeLocation;
   if(allBackpackPages&&location?.channel==='R')requireBackpackRow(itemId,location);
-  const equipped=item.equipmentOwnerId===actor.id,owned=equipped||location?.ownerId===actor.id&&['R','I'].includes(location.channel),container=this.world.containers.get('C'),fromContainer=container!==undefined&&container!==OBJECT_INVALID&&location?.channel==='C'&&location.ownerId===container;destinationId??=actor.id;if(destinationId!==actor.id&&(destinationId!==container||container===OBJECT_INVALID||container===undefined))throw new Error('Native destination container is not open');let packet;
-  if(containerReceipt!==undefined&&(operation!=='move'||destinationId!==actor.id||!fromContainer||
+  const equipped=item.equipmentOwnerId===actor.id,owned=equipped||location?.ownerId===actor.id&&['R','I'].includes(location.channel),container=this.world.containers.get('C'),fromContainer=container!==undefined&&container!==OBJECT_INVALID&&location?.channel==='C'&&location.ownerId===container;destinationId??=actor.id;
+  const automaticTake=cx&&fromContainer&&operation==='move'&&sourceCell?.channel==='C'&&containerReceipt!==undefined&&
+   destinationId===OBJECT_INVALID&&x===255&&y===255;
+  if(destinationId!==actor.id&&!automaticTake&&destinationCell===undefined&&
+     (destinationId!==container||container===OBJECT_INVALID||container===undefined))throw new Error('Native destination container is not open');
+  let packet;
+  if(containerReceipt!==undefined&&(operation!=='move'||destinationId!==actor.id&&!automaticTake||!fromContainer||
      !this.currentContainerReceipt(containerReceipt)||!this.world.inventories.get('C').entries.some(row=>row.id===itemId)))throw new Error('Loot container changed');
   if(operation==='pickup'){
    if(owned||item.equipmentOwnerId!=null||!fromContainer&&item.areaId!==areaId)throw new Error('Native pickup item is unavailable');
    packet=pickupItemRequest({itemId,destinationId:actor.id,x,y});
   }else{
    const ownedContainer=fromContainer&&this.world.registry.get(container)?.inventoryLocation?.ownerId===actor.id;
-   if(!owned&&!(fromContainer&&operation==='move')&&!(ownedContainer&&operation==='split'))throw new Error('Native inventory item is unavailable');
+   const cxMerge=cx&&operation==='merge'&&itemId!==targetItemId&&sourceCell&&targetCell;
+   if(!owned&&!(fromContainer&&(operation==='move'||cxMerge))&&!(ownedContainer&&operation==='split'))throw new Error('Native inventory item is unavailable');
    if(operation==='learn')packet=learnScrollRequest({itemId});
    else if(operation==='merge'){
     const target=this.world.registry.get(targetItemId),targetLocation=target?.inventoryLocation;
-    if(location?.channel!=='R'||location.ownerId!==actor.id||target?.objectType!==6||target.replicationRemoved||
-       targetLocation?.channel!=='R'||targetLocation.ownerId!==actor.id||!Number.isInteger(item.item?.baseItem)||item.item.baseItem!==target.item?.baseItem)
+    const backpack=location?.channel==='R'&&location.ownerId===actor.id&&targetLocation?.channel==='R'&&targetLocation.ownerId===actor.id;
+    if((!backpack&&!cxMerge)||target?.objectType!==6||target.replicationRemoved||
+       !Number.isInteger(item.item?.baseItem)||item.item.baseItem!==target.item?.baseItem)
      throw Error('Native merge requires two matching backpack items');
     if(allBackpackPages){
      mergeLocation=targetLocation;

@@ -79,6 +79,11 @@ func configure(viewport: Window) -> String:
 			&"party_scroll", &"party_scroll_span",
 			&"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_spell_tables", &"cx_bar_binding",
 			&"cx_bar_bounds", &"cx_bar_pick", &"cx_bar_close", &"cx_bar_key", &"cx_bar_bind", &"cx_bar_event",
+			&"cx_inv_begin", &"cx_inv_end", &"cx_inv_show", &"cx_inv_stats",
+			&"cx_inv_icon", &"cx_inv_item", &"cx_inv_remove", &"cx_inv_equipment",
+			&"cx_inv_add", &"cx_inv_barter", &"cx_inv_loot", &"cx_inv_key",
+			&"cx_inv_hit", &"cx_inv_flags", &"cx_inv_state", &"cx_inv_target",
+			&"cx_inv_event", &"cx_inv_toggle", &"cx_inv_pointer",
 			&"cx_chat_begin", &"cx_chat_state", &"cx_chat_roster", &"cx_chat_line", &"cx_chat_key",
 			&"cx_chat_pointer", &"cx_chat_hit", &"cx_chat_tell", &"cx_chat_event", &"cx_chat_close",
 			&"quickbar_open", &"quickbar_origin", &"quickbar_button", &"quickbar_icon",
@@ -530,6 +535,10 @@ func _sync_blind_lights(world) -> bool:
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
 func _clear_party_panel(ui) -> bool:
+	if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
+		if ui.gui_suspended and not ui.closed and ui.generation == _generation and ui.presentation_admitted:
+			if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
+		elif not _accept(ui.inventory.alloy_inventory.retire()): return false
 	if not _accept(QuickbarPanel.release(ui, _generation)): return false
 	if not _accept(MapPanel.release(ui, _generation)): return false
 	_party_tip_input = {}
@@ -631,6 +640,7 @@ func _sync_party_panel(ui, world) -> bool:
 			rect.position.x, rect.position.y, rect.size.x, rect.size.y, portrait, clip, sample)): return false
 	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
 	if not _accept(PartyScroll.sync(party, _generation)): return false
+	if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
 	if not _accept(QuickbarPanel.sync(ui, world, _generation)): return false
 	var shortcuts = ui.desktop.quickbar
 	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_compass", _generation, player.id,
@@ -816,6 +826,8 @@ func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
 	if is_inside_tree():
 		var ui = get_tree().get("gameplay_ui")
+		if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
+			_accept(ui.inventory.alloy_inventory.retire())
 		if is_instance_valid(ui) and is_instance_valid(ui.chat): ui.chat.retire()
 		_accept(QuickbarPanel.release(ui, _generation))
 		_accept(MapPanel.release(ui, _generation))

@@ -90,6 +90,7 @@ public static unsafe partial class LiveClient
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(),
+                inventory = area?.InventoryStats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
                 skyAlpha = area?.SkyAlphaStats(_ui == 0),

@@ -133,6 +133,7 @@ var area_id:=-1
 var controlled_id:=-1
 var closed:=false
 var alloy_party:=false
+var _alloy_inventory_revealed:=false
 var alloy_party_pick: Callable
 var _alloy_tooltips: Node
 var presentation_enabled:=true
@@ -229,7 +230,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	conversation=Conversation.new(); controls.add_child(conversation); conversation.setup(layout); conversation.request.connect(request.emit)
 	var examine_surface: Control=modal_surfaces.create_root(controls,layer)
 	examine=Examine.new(); examine_surface.add_child(examine); examine.setup(layout);examine.set_modal_order(modal_order,modal_surfaces,examine_surface.get_parent())
-	inventory=InventoryOwner.new(); add_child(inventory); inventory.configure(controls,catalog,cache_path,text,layout); inventory.request.connect(request.emit)
+	inventory=InventoryOwner.new(); inventory.alloy_session=alloy_party; add_child(inventory); inventory.configure(controls,catalog,cache_path,text,layout); inventory.request.connect(request.emit)
 	inventory.gold.set_modal_order(modal_order,modal_surfaces,layer);inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
 	inventory.gold.world_pick=func(point): return world_registry.pick(world_camera,point) if is_instance_valid(world_registry) and is_instance_valid(world_camera) else {}
 	inventory.gold.world_blocked=blocks_pointer
@@ -279,8 +280,9 @@ func configure_stock_window_slots() -> void:
 	stock_window_slots = StockWindowSlots.new()
 	add_child(stock_window_slots)
 	stock_window_slots.configure(controls, stock_window_eviction_ready)
-	stock_window_slots.watch(inventory.ui, StockWindowSlots.REGULAR_PRIORITY,
-		func() -> bool: return inventory.ui.wanted and not inventory.use_combined_backpack(), close_stock_inventory)
+	if not alloy_party:
+		stock_window_slots.watch(inventory.ui, StockWindowSlots.REGULAR_PRIORITY,
+			func() -> bool: return inventory.ui.wanted and not inventory.use_combined_backpack(), close_stock_inventory)
 	var alternate = inventory_windows.alternate
 	stock_window_slots.watch(alternate.ui, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return alternate.ui.wanted)
 	stock_window_slots.watch(desktop.sheet, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.sheet.wanted)
@@ -318,6 +320,7 @@ func set_manual_minimap_placement(enabled: bool) -> void:
 
 func stock_window_eviction_ready() -> bool:
 	if closed or not presentation_admitted or playing_options_active or get_viewport().gui_is_dragging(): return false
+	if alloy_party and (inventory.alloy_inventory.dragging or inventory.alloy_inventory.keyboard): return false
 	var store = inventory.ui.store_panel
 	if is_instance_valid(store) and store.selection.visible: return false
 	for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
@@ -387,8 +390,12 @@ func apply_gameplay_visibility() -> void:
 	if is_instance_valid(desktop.quick_chat) and (playing_options_active or not presentation_admitted):
 		desktop.quick_chat.dismiss()
 func inventory_revealed() -> bool:
+	if alloy_party: return _alloy_inventory_revealed and inventory.ui.wanted and not screenshot_gui_hidden and not playing_options_active and presentation_admitted
 	return is_instance_valid(inventory_reveal_surface) and inventory.ui.get_parent()==inventory_reveal_surface
 func restore_inventory_parent() -> void:
+	if alloy_party:
+		_alloy_inventory_revealed=false
+		return
 	if inventory_revealed(): inventory.ui.set_visibility_parent(controls)
 func project_inventory_visibility() -> void:
 	var revealed:=inventory_revealed()
@@ -403,13 +410,18 @@ func project_inventory_visibility() -> void:
 			dialog.modal_surface.get_parent().visible=interactive
 			dialog.modal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
 		dialog.process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
-	inventory.gold.set_process_input(interactive)
+	inventory.gold.set_process_input(interactive and (not alloy_party or inventory.gold.layout_ready))
 func toggle_inventory() -> void:
 	var active: bool=inventory.ui.wanted and (presentation_enabled or inventory_revealed())
 	var container_id: int=inventory.active_container_id()
 	if is_instance_valid(gui_panel_access) and not gui_panel_access.inventory_toggle(active,container_id!=InventoryOwner.INVALID): return
 	if container_id!=InventoryOwner.INVALID:
 		inventory.activate_open_container(container_id)
+		return
+	if alloy_party:
+		if inventory.alloy_inventory.toggle() and inventory.ui.wanted:
+			_alloy_inventory_revealed=gui_suspended
+			project_inventory_visibility()
 		return
 	if active:
 		inventory.ui.close_inventory()
@@ -1303,6 +1315,7 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	return false
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not presentation_admitted or playing_options_active: return
+	if alloy_party and inventory.alloy_inventory.keyboard: return
 	if is_instance_valid(creator) and creator.phase!="closed": return
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return

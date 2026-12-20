@@ -159,6 +159,25 @@ struct Client {
  int (*cx_chat_tell)(int, int64_t, const char*, int);
  int (*cx_chat_event)(int, int64_t, void*, void (*)(void*, const char*, int, int64_t, const char*, const char*));
  int (*cx_chat_close)(int64_t);
+ int (*cx_inv_begin)(int, uint32_t, int64_t, const int32_t*, int, const char**, int);
+ int (*cx_inv_end)(int, uint32_t, int64_t);
+ int (*cx_inv_show)(int, uint32_t, int64_t, int, int);
+ int (*cx_inv_stats)(int, uint32_t, int64_t, int, int, const char*, const char*);
+ int (*cx_inv_icon)(int, uint32_t, int64_t, uint32_t, int, int, int, int, const char**, int, const int32_t*, int);
+ int (*cx_inv_item)(int, uint32_t, int64_t, uint32_t, uint32_t, int, int, int, int, int, int, int, int, uint32_t, int, int, const int32_t*, int, const char*);
+ int (*cx_inv_remove)(int, uint32_t, int64_t, uint32_t);
+ int (*cx_inv_equipment)(int, uint32_t, int64_t, const int32_t*, int, const int32_t*, int);
+ int (*cx_inv_add)(int, uint32_t, int64_t, uint32_t, int);
+ int (*cx_inv_barter)(int, uint32_t, int64_t, uint32_t);
+ int (*cx_inv_loot)(int, uint32_t, int64_t, uint32_t, int, int, const char*, int, const int32_t*, int, int, int);
+ int (*cx_inv_key)(int, uint32_t, int64_t, int, int, int, int, const char*, int*);
+ int (*cx_inv_hit)(int, uint32_t, int64_t, int, int, int*);
+ int (*cx_inv_flags)(int, uint32_t, int64_t, int*);
+ int (*cx_inv_state)(int, uint32_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int);
+ int (*cx_inv_pointer)(int, uint32_t, int64_t, int, int, int, int, int, int*);
+ int (*cx_inv_toggle)(int, uint32_t, int64_t, int, int*);
+ int (*cx_inv_target)(int, uint32_t, int64_t, int, int, int, uint32_t, int, double, double, double, int, uint32_t, int, int, uint32_t, int);
+ int (*cx_inv_event)(int, uint32_t, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, uint32_t, const char*, const char*, int, uint32_t, int, double, double, double, uint32_t, int));
  int (*cx_bar_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
  int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
  int (*cx_bar_binding)(int, int64_t, int64_t, int, int, int, int, int, const char*);
@@ -386,6 +405,25 @@ void bind_client() {
  bind("CxChatTell", api.cx_chat_tell);
  bind("CxChatEvent", api.cx_chat_event);
  bind("CxChatClose", api.cx_chat_close);
+ bind("CxInvBegin", api.cx_inv_begin);
+ bind("CxInvEnd", api.cx_inv_end);
+ bind("CxInvShow", api.cx_inv_show);
+ bind("CxInvStats", api.cx_inv_stats);
+ bind("CxInvIcon", api.cx_inv_icon);
+ bind("CxInvItem", api.cx_inv_item);
+ bind("CxInvRemove", api.cx_inv_remove);
+ bind("CxInvEquipment", api.cx_inv_equipment);
+ bind("CxInvAdd", api.cx_inv_add);
+ bind("CxInvBarter", api.cx_inv_barter);
+ bind("CxInvLoot", api.cx_inv_loot);
+ bind("CxInvKey", api.cx_inv_key);
+ bind("CxInvHit", api.cx_inv_hit);
+ bind("CxInvFlags", api.cx_inv_flags);
+ bind("CxInvState", api.cx_inv_state);
+ bind("CxInvPointer", api.cx_inv_pointer);
+ bind("CxInvToggle", api.cx_inv_toggle);
+ bind("CxInvTarget", api.cx_inv_target);
+ bind("CxInvEvent", api.cx_inv_event);
  bind("CxBarOpen", api.cx_bar_open);
  bind("CxBarSlot", api.cx_bar_slot);
  bind("CxBarBinding", api.cx_bar_binding);
@@ -860,6 +898,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
+                CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarOpen,
                 CxBarSlot,
                 CxBarBinding,
@@ -1015,6 +1054,25 @@ Method methods[] = {
  {Op::CxChatTell, "cx_chat_tell", "ilsi", {"generation", "view", "name", "account" }},
  {Op::CxChatEvent, "cx_chat_event", "il", {"generation", "view" }},
  {Op::CxChatClose, "cx_chat_close", "l", {"view" }},
+ {Op::CxInvBegin, "cx_inv_begin", "iulIa", {"generation", "owner", "view", "keys", "words"}},
+ {Op::CxInvEnd, "cx_inv_end", "iul", {"generation", "owner", "view"}},
+ {Op::CxInvShow, "cx_inv_show", "iulii", {"generation", "owner", "view", "show", "notify"}},
+ {Op::CxInvStats, "cx_inv_stats", "iuliiss", {"generation", "owner", "view", "gold", "weight_tenths", "armor_class", "max_weight"}},
+ {Op::CxInvIcon, "cx_inv_icon", "iuluiiiiaI", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows"}},
+ {Op::CxInvItem, "cx_inv_item", "iuluuiiiiiiiiuiiIs", {"generation", "owner", "view", "item", "possessor", "repo_x", "repo_y", "base_item", "stack", "ghost", "usable", "identified", "in_container", "slot_mask", "stacking", "container", "properties", "name"}},
+ {Op::CxInvRemove, "cx_inv_remove", "iulu", {"generation", "owner", "view", "item"}},
+ {Op::CxInvEquipment, "cx_inv_equipment", "iulII", {"generation", "owner", "view", "slots", "worn"}},
+ {Op::CxInvAdd, "cx_inv_add", "iului", {"generation", "owner", "view", "item", "repo_y"}},
+ {Op::CxInvBarter, "cx_inv_barter", "iulu", {"generation", "owner", "view", "item"}},
+ {Op::CxInvLoot, "cx_inv_loot", "iuluiisiIii", {"generation", "owner", "view", "container", "is_item", "pages", "title", "page", "grid", "arrived", "receipt"}},
+ {Op::CxInvKey, "cx_inv_key", "iuliiiis", {"generation", "owner", "view", "key", "shift", "ctrl", "alt", "text"}},
+ {Op::CxInvHit, "cx_inv_hit", "iulii", {"generation", "owner", "view", "x", "y"}},
+ {Op::CxInvFlags, "cx_inv_flags", "iul", {"generation", "owner", "view"}},
+ {Op::CxInvState, "cx_inv_state", "iuliiiiiiiiiiiii", {"generation", "owner", "view", "modal", "shift", "ctrl", "alt", "x", "y", "targeting", "dragging", "clicks", "can_warmup", "is_familiar", "all_associates_can_interact", "revealed"}},
+ {Op::CxInvPointer, "cx_inv_pointer", "iuliiiii", {"generation", "owner", "view", "button", "down", "x", "y", "wheel"}},
+ {Op::CxInvToggle, "cx_inv_toggle", "iuli", {"generation", "owner", "view", "down"}},
+ {Op::CxInvTarget, "cx_inv_target", "iuliiiuifffiuiiui", {"generation", "owner", "view", "slot", "gui_tag", "kind", "target", "type", "x", "y", "z", "associate_type", "store_item", "store_w", "store_h", "master", "container"}},
+ {Op::CxInvEvent, "cx_inv_event", "iul", {"generation", "owner", "view"}},
  {Op::CxBarOpen, "cx_bar_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
  {Op::CxBarSlot, "cx_bar_slot", "iuliiuuiiisss", {"generation", "owner", "view", "index", "type", "item", "item2", "param", "disabled", "outline", "icon", "count", "tooltip"}},
  {Op::CxBarBinding, "cx_bar_binding", "iuliiiiis", {"generation", "owner", "view", "index", "key", "shift", "ctrl", "alt", "name"}},
@@ -1667,6 +1725,152 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) chat_owner.reset();
    break;
   }
+  case Op::CxInvBegin: {
+   PackedInput keys(args[3], as_indices);
+   Variant refs(args[4]);
+   const auto n = Variant(refs, "size", nullptr, 0).integer();
+   if (n < 1 || n > 64) return "Invalid CX inventory string count";
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> pointers(static_cast<size_t>(n));
+   for (int i = 0; i < n; ++i) {
+    Variant key(refs, i);
+    if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected CX inventory strings";
+    names[i] = Text(key.data).bytes();
+    pointers[i] = names[i].c_str();
+   }
+   rc = client.cx_inv_begin(integers[0], object_ids[1], signed64, keys.indices(), keys.count, pointers.data(), static_cast<int>(n));
+   break;
+  }
+  case Op::CxInvEnd: {
+   rc = client.cx_inv_end(integers[0], object_ids[1], signed64);
+   break;
+  }
+  case Op::CxInvShow: {
+   rc = client.cx_inv_show(integers[0], object_ids[1], signed64, integers[3], integers[4]);
+   break;
+  }
+  case Op::CxInvStats: {
+   rc = client.cx_inv_stats(integers[0], object_ids[1], signed64, integers[3], integers[4], text[0].c_str(),
+       text[1].c_str());
+   break;
+  }
+  case Op::CxInvIcon: {
+   Variant refs(args[8]);
+   const auto n = Variant(refs, "size", nullptr, 0).integer();
+   if (n < 1 || n > 64) return "Invalid CX inventory string count";
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> pointers(static_cast<size_t>(n));
+   for (int i = 0; i < n; ++i) {
+    Variant key(refs, i);
+    if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected CX inventory strings";
+    names[i] = Text(key.data).bytes();
+    pointers[i] = names[i].c_str();
+   }
+   PackedInput rows(args[9], as_indices);
+   rc = client.cx_inv_icon(integers[0], object_ids[1], signed64, object_ids[3], integers[4], integers[5],
+       integers[6], integers[7], pointers.data(), static_cast<int>(n), rows.indices(), rows.count);
+   break;
+  }
+  case Op::CxInvItem: {
+   PackedInput properties(args[16], as_indices);
+   rc = client.cx_inv_item(integers[0], object_ids[1], signed64, object_ids[3], object_ids[4], integers[5],
+       integers[6], integers[7], integers[8], integers[9], integers[10], integers[11],
+       integers[12], object_ids[13], integers[14], integers[15], properties.indices(), properties.count, text[0].c_str());
+   break;
+  }
+  case Op::CxInvRemove: {
+   rc = client.cx_inv_remove(integers[0], object_ids[1], signed64, object_ids[3]);
+   break;
+  }
+  case Op::CxInvEquipment: {
+   PackedInput slots(args[3], as_indices);
+   PackedInput worn(args[4], as_indices);
+   rc = client.cx_inv_equipment(integers[0], object_ids[1], signed64, slots.indices(), slots.count, worn.indices(), worn.count);
+   break;
+  }
+  case Op::CxInvAdd: {
+   rc = client.cx_inv_add(integers[0], object_ids[1], signed64, object_ids[3], integers[4]);
+   break;
+  }
+  case Op::CxInvBarter: {
+   rc = client.cx_inv_barter(integers[0], object_ids[1], signed64, object_ids[3]);
+   break;
+  }
+  case Op::CxInvLoot: {
+   PackedInput grid(args[8], as_indices);
+   rc = client.cx_inv_loot(integers[0], object_ids[1], signed64, object_ids[3], integers[4], integers[5],
+       text[0].c_str(), integers[7], grid.indices(), grid.count, integers[9], integers[10]);
+   break;
+  }
+  case Op::CxInvKey: {
+   int value{};
+   rc = client.cx_inv_key(integers[0], object_ids[1], signed64, integers[3], integers[4], integers[5],
+       integers[6], text[0].c_str(), &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxInvHit: {
+   int value{};
+   rc = client.cx_inv_hit(integers[0], object_ids[1], signed64, integers[3], integers[4], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxInvFlags: {
+   int value{};
+   rc = client.cx_inv_flags(integers[0], object_ids[1], signed64, &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxInvState: {
+   rc = client.cx_inv_state(integers[0], object_ids[1], signed64, integers[3], integers[4], integers[5],
+       integers[6], integers[7], integers[8], integers[9], integers[10], integers[11],
+       integers[12], integers[13], integers[14], integers[15]);
+   break;
+  }
+  case Op::CxInvPointer: {
+   int value{};
+   rc = client.cx_inv_pointer(integers[0], object_ids[1], signed64, integers[3], integers[4],
+       integers[5], integers[6], integers[7], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxInvToggle: {
+   int value{};
+   rc = client.cx_inv_toggle(integers[0], object_ids[1], signed64, integers[3], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::CxInvTarget: {
+   rc = client.cx_inv_target(integers[0], object_ids[1], signed64, integers[3], integers[4], integers[5],
+       object_ids[6], integers[7], numbers[8], numbers[9], numbers[10], integers[11],
+       object_ids[12], integers[13], integers[14], object_ids[15], integers[16]);
+   break;
+  }
+  case Op::CxInvEvent: {
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   rc = client.cx_inv_event(integers[0], object_ids[1], signed64, &*result,
+       [](void* out, const char* action, uint32_t oid, uint32_t mask, int x, int y, uint32_t other,
+          const char* text, const char* sound, int kind, uint32_t target, int type, double wx, double wy, double wz, uint32_t destination, int radial_flags) noexcept {
+        auto& values = *static_cast<Variant*>(out);
+        values.append(Variant(action));
+        values.append(Variant(static_cast<int64_t>(oid)));
+        values.append(Variant(static_cast<int64_t>(mask)));
+        values.append(Variant(static_cast<int64_t>(x)));
+        values.append(Variant(static_cast<int64_t>(y)));
+        values.append(Variant(static_cast<int64_t>(other)));
+        values.append(Variant(text));
+        values.append(Variant(sound));
+        values.append(Variant(static_cast<int64_t>(kind)));
+        values.append(Variant(static_cast<int64_t>(target)));
+        values.append(Variant(static_cast<int64_t>(type)));
+        values.append(Variant(wx));
+        values.append(Variant(wy));
+        values.append(Variant(wz));
+        values.append(Variant(static_cast<int64_t>(destination)));
+        values.append(Variant(static_cast<int64_t>(radial_flags)));
+       });
+   break;
+  }
   case Op::CxBarOpen: {
    rc = client.cx_bar_open(integers[0], id, signed64, integers[3], integers[4], numbers[5], numbers[6],
       integers[7], integers[8], integers[9], integers[10], numbers[11], numbers[12]);
@@ -2020,6 +2224,10 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::CxChatEvent ||
+       method.op == Op::CxInvKey ||
+       method.op == Op::CxInvHit ||
+       method.op == Op::CxInvFlags || method.op == Op::CxInvToggle || method.op == Op::CxInvPointer ||
+       method.op == Op::CxInvEvent ||
        method.op == Op::CxBarBounds ||
        method.op == Op::CxBarPick ||
        method.op == Op::CxBarKey ||

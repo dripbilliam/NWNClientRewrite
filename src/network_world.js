@@ -145,6 +145,10 @@ export class NetworkWorld {
    const channel=message.primary?'C':'c';
    const view={entries:[],pageCount:1,ownerId:message.targetId};
    if(message.primary){
+    if(this.cxInventory){
+     this.#releaseContainerItems();
+     view.panel=0;
+    }
     this.#primaryContainerReceipt=message.targetId===OBJECT_INVALID?null:Symbol();
     view.receipt=(this.inventories.get(channel)?.receipt??0)+1;
    }
@@ -259,6 +263,7 @@ export class NetworkWorld {
     if(record.objectType===GAME_OBJECT_TYPE.placeable&&old?.replicated)delete old.replicated.lightOn;
     if(old)Object.assign(old,record);else this.registry.addObjectAtPos(record.id,record);
    }
+   if(this.cxInventory)this.#releaseContainerItems();
    this.#primaryContainerReceipt=null;
    retireNetworkBarter(this);this.scriptTargeting=null;this.containers.clear();this.inventories.delete('C');this.inventories.delete('c');this.store=null;this.inventories.delete('M');this.mapPins=new Map(area.mapPins.map(pin=>[pin.id,{...pin}]));this.areaId=area.id;this.entry={loadingScreen:entry.loadingScreen,position:entry.position,facing:entry.facing,flag:entry.flag};this.time={...area.time};return true;
   }catch(error){this.onDiagnostic({code:'network.area-import-failed',reason:error.message});throw error;}
@@ -300,6 +305,15 @@ export class NetworkWorld {
  clearRepositoryView(self=true){const view=this.inventories.get(self?'R':'r');if(view)view.entries=[];}
  // A primary opening survives inventory row refreshes and is replaced by status.
  primaryContainerReceipt(){return this.#primaryContainerReceipt;}
+ #releaseContainerItems(){
+  const view=this.inventories.get('C');
+  for(const {id} of view?.entries??[]){
+   const item=this.registry.get(id),where=item?.inventoryLocation;
+   if(where?.channel!=='C'||where.ownerId!==view.ownerId)continue;
+   item.inventoryLocation=null;
+   this.#trackRawObject(id);
+  }
+ }
  // Native855d00/855be0 clear GUI membership before sending a page command.
  // Cached canonical items and their last metadata/locations survive this clear.
  clearContainerView(primary=true){const view=this.inventories.get(primary?'C':'c');if(view)view.entries=[];}
@@ -618,12 +632,31 @@ export class NetworkWorld {
      continue;
     }
     if(record.action==='inventory'){
-     const {channel,operation}=record,existing=inventories.has(channel),view=inventories.get(channel)??{entries:[]};inventories.set(channel,view);
+     const {channel,operation}=record,existing=inventories.has(channel),view=inventories.get(channel)??{entries:[]};
+     const cxLoot=this.cxInventory&&channel==='C';
+     if(cxLoot&&(!this.#primaryContainerReceipt||view.ownerId!==this.containers.get('C')))continue;
+     inventories.set(channel,view);
      // Uppercase R/I/C belong to the primary GUI; lowercase variants are
      // a separate associate GUI. Do not infer an associate owner from names.
      const ownerId=['C','c'].includes(channel)?this.containers.get(channel)??null:['R','I'].includes(channel)?localObjectId:['r','i'].includes(channel)?this.inventoryWindows.alternateOwner(this):this.barter?.open&&channel==='B'?localObjectId:this.barter?.open&&channel==='A'?this.barter.partnerId:null;
      if(!existing&&ownerId===null&&channel!=='M')events.push({action:'inventory-owner-unavailable',channel});
-     if(record.pageCount!==undefined){view.pageCount=record.pageCount;if(record.panel!==undefined)view.panel=record.panel;continue;}
+     if(record.pageCount!==undefined){
+      if(cxLoot){
+       // C/P leads the resend and carries only a count. The stock 7x5
+       // repository uses absolute Y. Even a P without adds replaces its
+       // page, but does not revoke the other pages of this opening.
+       view.pageSerial=(view.pageSerial??0)+1;
+       if(view.panel>=record.pageCount)view.panel=0;
+       view.entries=view.entries.filter(({id,y})=>{
+        const page=Math.floor(y/5);
+        if(page!==view.panel&&page<record.pageCount)return true;
+        const item=object(id,GAME_OBJECT_TYPE.item),where=item.inventoryLocation;
+        if(where?.channel===channel&&where.ownerId===ownerId)item.inventoryLocation=null;
+        return false;
+       });
+      }
+      view.pageCount=record.pageCount;if(record.panel!==undefined)view.panel=record.panel;continue;
+     }
      if(record.state){view.stats={...view.stats,...structuredClone(record.state)};if(ownerId!==null)Object.assign(object(ownerId,GAME_OBJECT_TYPE.creature).inventoryStats??={},structuredClone(record.state));continue;}
      const key=channel.toUpperCase()==='I'?'slot':'id',index=view.entries.findIndex(e=>e[key]===record[key]);
      if(operation==='D'){
@@ -654,6 +687,12 @@ export class NetworkWorld {
       }else view.entries=view.entries.filter(e=>e.id!==record.id&&e[key]!==record[key]);
       const position=record.slot!==undefined?{slot:record.slot}:{x:record.x,y:record.y};
       item.inventoryLocation={channel,ownerId,...position};
+      // CX observes the actual AddItem receipt, even for a refresh that
+      // repeats the same cell. Stage the counter with the packet's view.
+      if(this.cxInventory&&['R','I','C','A','B'].includes(channel)){
+       view.addSerial=(view.addSerial??0)+1;
+       item.inventoryLocation.addSerial=view.addSerial;
+      }
       if(backpackRow)Object.assign(backpackRow,position);
       else view.entries.push({id:record.id,...position});
      }else if(operation==='U'||operation==='M'){
@@ -661,7 +700,11 @@ export class NetworkWorld {
       if(record.stackSize!==undefined){item.item??={};item.item.stackSize=record.stackSize;item.item.field280=record.field280;item.item.cost=record.field280;}
       if(record.x!==undefined&&(index>=0||channel==='R'&&item.inventoryLocation?.channel===channel&&item.inventoryLocation.ownerId===ownerId)){
        if(index>=0)Object.assign(view.entries[index],{x:record.x,y:record.y});
-       item.inventoryLocation={channel,ownerId,x:record.x,y:record.y};item.inventoryLocationStatus='current';
+       const where=item.inventoryLocation;
+       item.inventoryLocation={channel,ownerId,x:record.x,y:record.y};
+       if(this.cxInventory&&where?.channel===channel&&where.ownerId===ownerId&&where.addSerial!==undefined)
+        item.inventoryLocation.addSerial=where.addSerial;
+       item.inventoryLocationStatus='current';
       }
      }else throw new Error('Unsupported replicated inventory operation');
      continue;

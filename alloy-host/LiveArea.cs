@@ -279,6 +279,7 @@ internal sealed partial class LiveArea : IDisposable
         RetireAreaFlames();
         ClearSkyModels();
         ClearAreaLights();
+        EndInventory();
         RetirePartyPanel();
         ClearProps();
         if (SceneDb.Cameras.Valid(Camera))

@@ -24,9 +24,9 @@ internal sealed partial class LiveArea
             try { bar.Publish(); }
             catch (InvalidOperationException) { refused = true; }
             if (!refused || bar.Input.Active) throw new InvalidOperationException("Accepted incomplete quickbar.");
-            RadialIcons.SetStandaloneItem(42, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+            bar.Icons.Set(42, IconKind.Layered, 2, 2, true, ["ihelm_001"],
                 [0,256,770,771,1028,1029,1286,1287,1536,1536]);
-            RadialIcons.SetStandaloneItem(43, IconKind.Composite, 1, 4, true,
+            bar.Icons.Set(43, IconKind.Composite, 1, 4, true,
                 ["iwswls_b_011", "iwswls_m_011", "iwswls_t_011"], []);
             for (int i = 0; i < QuickbarNative.Buttons; i++)
             {

@@ -20,56 +20,116 @@ static func run(check, world, visit: Dictionary) -> String:
 		return "Map zoom tooltip disagrees with the installed string table"
 	return await _hover(check, world, visit, button, "label", caption.bytes)
 
+static func _legacy_inventory_idle(ui) -> bool:
+	for owner in [ui.inventory, ui.inventory_windows.alternate]:
+		var panel = owner.ui
+		if not panel.deferred_window or panel.visible or panel.is_processing_input() \
+				or panel.equipment != null or panel.repository != null or panel.scene_host != null \
+				or panel.loot_window != null or not panel.buttons.is_empty() or not panel.pages.is_empty() \
+				or owner.stack_dialog.assets != null or owner.gold.assets != null \
+				or owner.is_processing() or owner.stats.views != 0 or not owner.views.is_empty() \
+				or not owner.prewarm_items.is_empty() or owner.frame_skin.assets != null \
+				or not owner.frame_skin.jobs.is_empty() or owner.equipment_skin.assets != null \
+				or not owner.equipment_skin.jobs.is_empty():
+			return false
+	return true
+
 static func run_inventory(check, world, visit: Dictionary) -> String:
 	if OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1": return ""
 	var ui = check.session.gameplay_ui
-	var owner = ui.inventory
-	if not check._same_visit(world, visit) or owner.displayed_owner() != world.controlled_id \
-			or owner.ui.wanted or not owner.ui.active_item_drag().is_empty() or ui.desktop.area_map.wanted:
-		return "Inventory tooltip check requires the current idle player HUD"
-	var prior: bool = owner.item_comparison_enabled
-	owner.set_item_comparison_enabled(false)
-	ui.toggle_inventory()
-	var issue := await _items(check, world, visit, owner)
-	if is_instance_valid(owner) and not owner.closed:
-		owner.set_item_comparison_enabled(prior)
-		if check._same_visit(world, visit) and owner.ui.wanted:
-			ui.toggle_inventory()
-			if owner.ui.wanted and issue.is_empty(): return "Inventory remained open after tooltip check"
-	return issue
-
-static func _items(check, world, visit: Dictionary, owner) -> String:
-	var results: Dictionary = visit.get_or_add("hudTooltips", {})
-	results.item = {"waiting":"live inventory"}
+	var cx = ui.inventory.alloy_inventory
+	var window: Window = check.session.root
+	var result := {"waiting":"closed", "idle":0, "opened":0, "cleared":0}
+	visit.get_or_add("hudTooltips", {}).item = result
+	if not check._same_visit(world, visit) or cx == null or cx.player != world.controlled_id \
+			or cx.opened or ui.inventory.ui.wanted or ui.desktop.area_map.wanted:
+		return "CX inventory requires an idle current player"
+	var previous := -1
 	while check.is_processing() and not check.session.closing:
 		await RenderingServer.frame_post_draw
-		if check.session.closing or not check.is_processing(): return ""
-		if not check._same_visit(world, visit) or owner != check.session.gameplay_ui.inventory \
-				or owner.closed or not owner.ui.wanted or owner.displayed_owner() != world.controlled_id:
-			return "Lost controlled inventory during tooltip check"
-		if not owner.ui.is_visible_in_tree() or owner.views.is_empty() or owner.ui.buttons.is_empty(): continue
-		var button = _item_button(owner, false)
-		if button == null: return "No visible disclosed inventory caption"
-		var issue := await _hover(check, world, visit, button, "item", button.row.tooltip.nativeRawBytes)
-		if not issue.is_empty() or check.session.closing or not check.is_processing(): return issue
-		owner.set_item_comparison_enabled(true)
-		var compared = _item_button(owner, true)
-		if compared == null:
-			results.comparison = {"available":false,"visibleCandidates":owner.ui.buttons.size()}
-			return ""
-		return await _hover(check, world, visit, compared, "comparison", compared.row.tooltip.nativeRawBytes)
+		if not check.is_processing() or check.session.closing: return ""
+		if not check._same_visit(world, visit) or ui != check.session.gameplay_ui or cx.generation != visit.epoch:
+			return "Lost player while testing CX inventory"
+		if not _legacy_inventory_idle(ui): return "Legacy inventory jobs, layout or input active during " + result.waiting
+		var state: Dictionary = check.session._alloy_renderer.stats()
+		if previous == state.presents: continue
+		previous = state.presents
+		var inv: Variant = state.get("inventory")
+		if not inv is Dictionary or inv.owner != world.controlled_id or inv.view != cx.view or state.faults != 0:
+			return "Missing CX inventory owner or stale window"
+		result.pageState = [inv.page, inv.firstPage, inv.lastPage, inv.selected, inv.awaiting]
+		match result.waiting:
+			"closed":
+				if inv.open: return "Inventory opened before player command"
+				result.idle += 1
+				if result.idle < 2: continue
+				result.waiting = "server receipts"
+				ui.desktop.panel("inventory")
+				if not cx.opened or not ui.inventory.ui.wanted: return "CX did not receive player open"
+			"server receipts":
+				if not inv.open: return "CX lost the inventory after open"
+				result.rows = inv.rows
+				result.slots = inv.slots
+				result.disclosed = inv.disclosed
+				result.skin = inv.skin
+				result.missing = inv.skinMissing
+				var hits := {}
+				for icon in inv.icons:
+					var obj: Dictionary = ui.inventory.objects.get(int(icon.item), {})
+					var where: Variant = obj.get("inventoryLocation")
+					if not where is Dictionary or where.ownerId != inv.owner: continue
+					if (icon.kind == "Cell" and where.channel == "R") or (icon.kind == "Slot" and where.channel == "I"):
+						hits[icon.kind] = icon
+				result.hits = hits
+				if not hits.has("Cell") or not hits.has("Slot"): continue
+				result.opened += 1
+				if result.opened < 2: continue
+				result.waiting = "CX item tooltip"
+				result.firstPage = inv.page
+				var at := Vector2(hits.Cell.x, hits.Cell.y)
+				Tips._move(window, window.get_final_transform().affine_inverse() * at)
+			"CX item tooltip":
+				if not inv.open or not Tips._godot_clear(ui.inventory.item_tooltips): return "Inventory tooltip conflict"
+				if inv.tips <= 0: continue
+				result.vertices = inv.tips
+				result.waiting = "CX focus"
+				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_F, 0, true)
+				if not cx.keyboard: return "CX did not accept Ctrl+F"
+			"CX focus":
+				if not inv.keyboard or not ui.key_bindings.blocked(): return "CX search does not own the keyboard"
+				result.initialSearch = inv.search
+				result.waiting = "CX search"
+				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_A, 97)
+				result.afterKey = check.session._alloy_renderer.stats().inventory.search
+			"CX search":
+				if not inv.keyboard or inv.search != 1: return "CX search did not receive the typed character %s" % [inv]
+				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_BACKSPACE)
+				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
+				if not cx.opened or cx.keyboard: return "Escape failed to leave CX inventory search"
+				result.waiting = "page change"
+				cx.cycle_backpack_tab(1 if result.firstPage == 0 else -1)
+			"page change":
+				if not inv.open or inv.search != 0: return "CX search did not release the window"
+				if inv.page == result.firstPage or inv.firstPage != inv.lastPage or inv.selected != inv.page or inv.awaiting >= 0: continue
+				result.secondPage = inv.page
+				result.waiting = "page return"
+				cx.cycle_backpack_tab(-1 if result.firstPage == 0 else 1)
+			"page return":
+				if inv.page != result.firstPage or inv.firstPage != inv.lastPage or inv.awaiting >= 0: continue
+				if not inv.icons.any(func(icon): return icon.kind == "Cell" and icon.item == result.hits.Cell.item): continue
+				result.waiting = "retire"
+				Tips.dismiss(check)
+				ui.desktop.panel("inventory")
+				if cx.opened or ui.inventory.ui.wanted: return "CX did not receive player close"
+			"retire":
+				if inv.open or inv.keyboard or inv.tips != 0 or not inv.icons.is_empty(): return "Closed CX inventory still active"
+				result.cleared += 1
+				if result.cleared < 2: continue
+				result.erase("waiting")
+				result.success = true
+				print("ALLOY live • CX inventory • ", result)
+				return ""
 	return ""
-
-static func _item_button(owner, compare: bool):
-	for button in owner.ui.buttons.values():
-		if not is_instance_valid(button) or not button.is_visible_in_tree() or not button.current() \
-				or button.row.get("channel") not in ["I","R"] or button.disabled or not button.size.is_finite() \
-				or not button.get_global_rect().has_area(): continue
-		var raw: Variant = button.row.get("tooltip", {}).get("nativeRawBytes")
-		if not raw is PackedByteArray or raw.is_empty(): continue
-		if compare and not owner.item_tooltips.content(button).has("comparison"): continue
-		return button
-	return null
 
 static func _hover(check, world, visit: Dictionary, button: Button, model: String, raw: PackedByteArray) -> String:
 	var session = check.session

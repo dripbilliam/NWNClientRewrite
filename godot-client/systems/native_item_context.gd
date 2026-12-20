@@ -61,7 +61,7 @@ func _inventory_row() -> Dictionary:
 	if inventory.objects[id].get("clientKnownLifetime")!=inventory_subject.lifetime: return {}
 	if inventory.objects.get(inventory.controlled_id,{}).get("clientKnownLifetime")!=inventory_subject.actorLifetime: return {}
 	if row.channel=="C" and inventory.container_serial!=inventory_subject.container: return {}
-	if selection.viewId!=view:
+	if selection.viewId!=view or selection.has("radialFlags"):
 		if _inventory_subject(row)!=inventory_subject: return {}
 		# Keep the active request, submenu, and hover state. Commands must
 		# still pass the inventory's strict view check at dispatch.
@@ -81,11 +81,21 @@ func current_row() -> Dictionary:
 		return value
 	if inventory.store.get("generation",-1)!=selection.get("storeGeneration",-1): return {}
 	return _inventory_row()
-func open_inventory(id: int,point: Vector2,powers_only: bool=false) -> void:
+func open_inventory(id: int,point: Vector2,powers_only: bool=false,radial_flags: int=-1) -> void:
 	cancel()
 	selection={"entryId":id,"viewId":inventory.view_serial,"storeGeneration":inventory.store.get("generation",-1)}; lifetime=[inventory.generation,inventory.area_id,inventory.controlled_id]
 	var row := current_row()
 	if row.is_empty(): cancel(); return
+	if radial_flags>=0:
+		# InventoryNative.Radial already resolved ground (0), possessed (1)
+		# or worn (3). Reject delayed events if the owner changed meanwhile.
+		if not is_instance_valid(inventory.alloy_inventory) or not (
+				row.channel=="C" and radial_flags in [0,1] or
+				row.channel=="R" and radial_flags==1 or
+				row.channel=="I" and radial_flags==3):
+			cancel()
+			return
+		selection.radialFlags=radial_flags
 	inventory_subject=_inventory_subject(row).duplicate(true)
 	wheel.set_drawer_context("item:powers" if powers_only else "item:%s" % str(row.get("channel", "")))
 	inventory.ui.select_item(id); opened.emit(); wheel.open_at(point,id,Vector3.ZERO,false)
@@ -110,7 +120,11 @@ func context(row: Dictionary) -> Dictionary:
 	for cls in actor.get("replicated",{}).get("stats",{}).get("classes",[]):
 		if Rules.number(Rules.cell(rules.row("classes",int(cls.id)),"LearnScroll"),0)!=0: learning=true
 	var container_id:=int(inventory.containers.get("C",2130706432)); var container: Dictionary=inventory.objects.get(container_id,{})
-	var container_owned: bool=int(container.get("inventoryLocation",{}).get("ownerId",-1))==inventory.controlled_id
+	var container_owned: bool
+	if selection.has("radialFlags"):
+		container_owned=row.channel=="C" and selection.radialFlags==1
+	else:
+		container_owned=int(container.get("inventoryLocation",{}).get("ownerId",-1))==inventory.controlled_id
 	var first_ring:=128 if int(row.get("slotMask",0))&128 else 256; var filled:=false
 	for equipped in inventory.inventories.get("I",{}).get("entries",[]):
 		if int(equipped.get("slot",0))==first_ring: filled=true

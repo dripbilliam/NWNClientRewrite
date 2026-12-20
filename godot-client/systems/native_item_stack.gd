@@ -10,8 +10,15 @@ func current_context() -> Array:
 func balance() -> int:
 	var row: Dictionary=owner_inventory.valid_item(selection) if not selection.is_empty() else {}
 	return mini(65535,int(row.get("stack",0)))
+func _resume_amount_dialog() -> void:
+	open_item(selection)
 func open_item(value: Dictionary) -> void:
-	if closed or not layout_ready: return
+	if closed: return
+	if not layout_ready:
+		if _defer_layout:
+			selection=value.duplicate(true)
+			if balance()>1: _request_amount_dialog()
+		return
 	cancel(); selection=value.duplicate(true)
 	if balance()<=1: return
 	context=current_context(); maximum=balance(); number.text="1"; modal.position=(get_viewport_rect().size-modal.size)*0.5; modal.show(); modal.move_to_front(); number.grab_focus(); number.select_all(); set_process(true); stats.opened+=1

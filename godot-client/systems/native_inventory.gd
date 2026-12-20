@@ -23,6 +23,10 @@ const EQUIPMENT=[
 	[8,180,160,80,80,"Arms"],[128,260,160,40,40,"Right ring"],[256,260,200,40,40,"Left ring"],[1024,300,160,40,80,"Belt"],[4,340,160,80,80,"Boots"],
 	[2048,80,160,100.0/3,80,"Arrows"],[4096,80+100.0/3,160,100.0/3,80,"Bullets"],[8192,80+200.0/3,160,100.0/3,80,"Bolts"]]
 var ui
+var alloy_inventory
+var alloy_session := false
+var _window_catalog
+var _window_cache_path := ""
 var icons
 var retained_item_icons:=not (OS.get_cmdline_user_args().has("--item-icon-backend=bitmap") or OS.get_environment("NWN_ITEM_ICON_BACKEND")=="bitmap")
 var scene_layout_ready_seen:=false
@@ -114,12 +118,27 @@ var data_received_us:=0
 var data_received_wall_ms:=0.0
 var stats:={"views":0,"commands":0,"icons_bound":0,"rejected_results":0,"stale_input":0,"errors":[],"native_only":true}
 func configure(parent: Control,catalog,cache_path: String,text,layout_storage: String="user://native-menu-layout.cfg",role: String="primary") -> void:
-	window_role=role; text_owner=text; ui=Inventory.new(); parent.add_child(ui); ui.item_commands_enabled=role=="primary";ui.setup(layout_storage,"inventory" if role=="primary" else "associate-inventory"); ui.request.connect(input_request)
+	window_role=role; text_owner=text
+	ui=Inventory.new()
+	ui.deferred_window=alloy_session
+	ui.alloy_player=alloy_session and role=="primary"
+	parent.add_child(ui)
+	ui.item_commands_enabled=role=="primary"
+	ui.layout_storage=layout_storage
+	if not alloy_session: ui.setup(layout_storage,"inventory" if role=="primary" else "associate-inventory")
+	elif ui.alloy_player:
+		alloy_inventory=preload("res://tools/alloy/cx_inventory.gd").new()
+		add_child(alloy_inventory)
+		alloy_inventory.setup(self)
+	else:
+		_window_catalog=catalog
+		_window_cache_path=cache_path
+	ui.request.connect(input_request)
 	ui.native_icon_gate=true
-	ui.set_backpack_search_enabled(backpack_search_enabled)
+	if not alloy_session: ui.set_backpack_search_enabled(backpack_search_enabled)
 	ui.continuous_backpack = window_role == "primary" and continuous_backpack_enabled
 	ui.backpack_search_changed.connect(_backpack_search_edited)
-	ui.retain_backpack_on_close = role == "primary" and retained_item_icons
+	ui.retain_backpack_on_close = not alloy_session and role == "primary" and retained_item_icons
 	equipment_skin=preload("res://systems/native_inventory_equipment.gd").new(); add_child(equipment_skin); ui.native_equipment=equipment_skin; equipment_skin.configure(ui,catalog,cache_path)
 	frame_skin=preload("res://systems/native_inventory_frame.gd").new(); add_child(frame_skin); ui.native_frame=frame_skin; frame_skin.configure(ui,catalog,cache_path,text,equipment_skin)
 	ui.item_count_font_options=preload("res://systems/native_chat_options.gd").acquire(parent.get_viewport(),layout_storage)
@@ -128,7 +147,7 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	ui.item_tooltips=item_tooltips
 	if item_comparison_enabled and window_role == "primary": item_tooltips.set_comparison_provider(_item_comparison_for)
 	store_skin=preload("res://systems/native_store_frame.gd").new(); add_child(store_skin); store_skin.configure(self,catalog,cache_path)
-	gold=preload("res://systems/native_gold_transfer.gd").new(); gold.configure(self,parent,catalog,cache_path); ui.gold_owner=gold
+	gold=preload("res://systems/native_gold_transfer.gd").new(); gold.configure(self,parent,catalog,cache_path); ui.gold_owner=null if alloy_session else gold
 	if role=="alternate":ui.gold_owner=null
 	stack_dialog=preload("res://systems/native_item_stack.gd").new(); stack_dialog.configure(self,parent,catalog,cache_path)
 	item_context=preload("res://systems/native_item_context.gd").new(); add_child(item_context); item_context.configure(self)
@@ -137,11 +156,21 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	add_child(icons); icons.configure(catalog,cache_path)
 	if retained_item_icons:
 		icons.prepared.connect(scene_icon_ready)
-		ui.configure_scene_icons(icons)
+		if not alloy_session: ui.configure_scene_icons(icons)
+		elif ui.alloy_player:
+			# The independent merchant creates its own icon host when it opens.
+			ui.scene_icon_source=icons
 	else:
 		icons.keep_item_textures_on_gpu=true
 		icons.completed.connect(icon_ready)
+	if alloy_session:
+		set_process(false)
+		if ui.alloy_player:
+			ui.presentation_status.connect(_alloy_visibility)
+			return
 	ui.presentation_status.connect(func(phase):
+		if alloy_session and window_role=="alternate":
+			set_process(phase in [&"server-open",&"open"] or ui.wanted and phase not in [&"server-close",&"close"])
 		if phase == &"server-close":
 			_stop_take_all()
 			combined_pages = null
@@ -151,7 +180,33 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		record_presentation(phase))
 	ui.visibility_changed.connect(func(): record_presentation(&"shown" if ui.is_visible_in_tree() else &"hidden"))
 
+func _alloy_visibility(phase: StringName) -> void:
+	alloy_inventory.observe_inventory()
+	if phase in [&"open",&"server-open"]:
+		view_serial+=1
+		ui.view_id=view_serial
+		_update_merchant()
+	elif phase in [&"close",&"server-close"]:
+		ui.view_id=-1
+		if store.get("open",false):
+			ui.blocked_store_generation=int(store.generation)
+			if phase==&"close": send_command({"kind":"native-store","operation":"close","storeGeneration":int(store.generation)})
+		item_context.cancel()
+		stack_dialog.cancel()
+		if not gold.from_barter: gold.cancel()
+		_update_merchant()
+
+func start_associate_window() -> void:
+	# Only a disclosed foreign 13/1 owner has an independent window.
+	if not alloy_session or window_role!="alternate" or not ui.deferred_window: return
+	ui.setup(ui.layout_storage,"associate-inventory")
+	equipment_skin.start_layout(_window_catalog,_window_cache_path)
+	frame_skin.start_layout(_window_catalog,_window_cache_path)
+	if retained_item_icons: ui.configure_scene_icons(icons)
+	_window_catalog=null
+
 func record_presentation(phase: StringName) -> void:
+	if alloy_session and ui.deferred_window: return
 	if closed or not is_instance_valid(ui): return
 	if not presentation_history.is_empty() and presentation_history.back().phase == phase: return
 	if presentation_history.size() == PRESENTATION_HISTORY_LIMIT: presentation_history.pop_front()
@@ -174,6 +229,7 @@ func record_open_wait(phase: StringName) -> void:
 	if ui is Control and not ui.visible: record_presentation(phase)
 
 func set_take_all_enabled(enabled: bool) -> void:
+	if alloy_session: return
 	take_all_enabled = enabled
 	if not enabled:
 		_stop_take_all()
@@ -345,6 +401,7 @@ func _receive_take_all_result(message: Dictionary) -> bool:
 	return false
 
 func set_continuous_backpack_enabled(enabled: bool) -> void:
+	if alloy_session: return
 	enabled = enabled and window_role == "primary"
 	if continuous_backpack_enabled == enabled: return
 	continuous_backpack_enabled = enabled
@@ -354,6 +411,7 @@ func set_continuous_backpack_enabled(enabled: bool) -> void:
 		prewarm_dirty = true
 
 func set_item_comparison_enabled(enabled: bool) -> void:
+	if alloy_session: return
 	enabled = enabled and window_role == "primary"
 	if item_comparison_enabled == enabled: return
 	item_comparison_enabled = enabled
@@ -452,6 +510,7 @@ func _item_comparison_for(control: Control) -> Dictionary:
 	return item_comparison_value
 
 func set_backpack_search_enabled(enabled: bool) -> void:
+	if alloy_session: return
 	enabled = enabled and window_role == "primary"
 	if backpack_search_enabled == enabled: return
 	backpack_search_enabled = enabled
@@ -528,6 +587,9 @@ func displayed_owner() -> int:return controlled_id if display_owner_id<0 else di
 func set_displayed_owner(id: int,serial: int,receipt: int) -> void:
 	window_serial=serial;window_receipt=receipt
 	if display_owner_id==id:return
+	if alloy_session and ui.deferred_window:
+		display_owner_id=id
+		return
 	_stop_take_all()
 	take_all_status = ""
 	var was_wanted: bool=ui.wanted
@@ -627,6 +689,15 @@ func update_inventory(raw: Dictionary) -> void:
 	for row in raw.get("containers",[]):
 		if str(row[0])==("C" if window_role=="primary" else "c"):containers["C"]=int(row[1])
 	if window_role=="alternate":store={}
+	if is_instance_valid(alloy_inventory):
+		var changed_container: bool=int(containers.get("C",INVALID))!=old_container or inventories.get("C",{}).get("receipt")!=old_inventories.get("C",{}).get("receipt")
+		if changed_container: container_serial+=1
+		if int(containers.get("C",INVALID))!=old_container: container_page=0
+		if not ui.wanted and ((store.get("open",false) and int(store.generation)>ui.blocked_store_generation) or (changed_container and int(containers.get("C",INVALID))!=INVALID)):
+			ui.open()
+		_update_merchant()
+		alloy_inventory.observe_inventory()
+		return
 	if combined_pages != null and ui.wanted and use_combined_backpack():
 		combined_pages.observe(objects.get(controlled_id, {}), inventories, int(containers.get("C", INVALID)), objects)
 	# A new shop or container replaces the waiting backpack view immediately.
@@ -650,6 +721,7 @@ func icon_tables_ready() -> bool:
 		if not text_owner.tables.has(name): return false
 	return true
 func prewarm_icons() -> void:
+	if alloy_session: return
 	# Gender is the only owner field used by icon selection. Ordinary motion
 	# updates must not restart this queue or discard partially warmed pages.
 	var actor: Dictionary=objects.get(displayed_owner(),{})
@@ -721,12 +793,43 @@ func layout() -> Array:
 	for row in EQUIPMENT: result.append({"slot":row[0],"x":row[1],"y":row[2],"w":row[3],"h":row[4],"label":row[5]})
 	for index in 4: result.append({"slot":1<<(14+index),"x":index*105,"y":240,"w":105,"h":80,"label":"Creature equipment"})
 	return result
+func _update_merchant() -> void:
+	# This separate window owns M only. Never open an inventory view to feed it.
+	var active: bool=ui.wanted and store.get("open",false)
+	if not active and ui.state.has("store"):
+		ui.cancel_item_drag()
+		ui.render_store({})
+		ui.scene_icon_backend_selected=false
+		ui.retire_scene_icons()
+		ui.state.clear()
+		ui.items.clear()
+		ui.buttons.clear()
+		ui.textures.clear()
+		ui.selected=-1
+		ui.examine_mode=false
+		views.clear()
+		icon_bindings.clear()
+		signature=""
+	set_process(active or not pending.is_empty())
+
+func merchant_hover(id: int) -> void:
+	if not store.get("open",false) or not is_instance_valid(ui.store_panel): return
+	var row:=valid_item({"entryId":id,"viewId":view_serial}) if id!=INVALID else {}
+	if row.is_empty(): store_skin.clear_hover(store_skin.hovered_item)
+	else: store_skin.hover_row(row)
+
 func _process(_delta: float) -> void:
+	if is_instance_valid(alloy_inventory):
+		if closed: return
+		if not pending.is_empty(): _settle_pending_items()
+		if ui.wanted and store.get("open",false): _refresh_rows(true)
+		else: _update_merchant()
+		return
 	var began:=Timing.begin()
 	_profile_process(_delta)
 	Timing.finish("callback_inventory",began)
 func _profile_process(_delta: float) -> void:
-	if closed: return
+	if closed or is_instance_valid(alloy_inventory) or alloy_session and not ui.wanted: return
 	if take_all_enabled:
 		_update_take_all()
 		_show_take_all()
@@ -801,9 +904,12 @@ func use_continuous_backpack() -> bool:
 	return window_role=="primary" and continuous_backpack_enabled and not store.get("open",false)
 
 func use_combined_backpack() -> bool:
-	return use_continuous_backpack() or (window_role=="primary" and ui.combined_backpack and not store.get("open",false))
+	return use_continuous_backpack() or (not alloy_session and window_role=="primary" and ui.combined_backpack and not store.get("open",false))
 
 func cycle_backpack_tab(direction: int) -> void:
+	if is_instance_valid(alloy_inventory):
+		if ui.wanted: alloy_inventory.cycle_backpack_tab(direction)
+		return
 	if window_role!="primary" or not ui.wanted or ui.backpack_reopen_pending or not ui.is_visible_in_tree() or ui.view_id!=view_serial: return
 	if use_continuous_backpack():
 		ui.cycle_continuous_page(direction)
@@ -821,11 +927,15 @@ func activate_open_container(id: int) -> void:
 	send_command({"kind":"inventory-container","operation":"use","viewId":view_serial,"targetId":id})
 
 func refresh_open_window() -> void:
+	if is_instance_valid(alloy_inventory):
+		if ui.wanted: ui.alloy_notify=true
+		return
 	if window_role!="primary" or closed or controlled_id<0 or not ui.wanted or retained_reopen_request >= 0: return
 	# Restore the panel without clearing the live backpack page.
 	send_command({"kind":"inventory-open","windowOnly":true})
 
 func request_backpack(kind: String, combined: bool, warm_reopen: bool = false) -> void:
+	if is_instance_valid(alloy_inventory): return
 	feedback_page_due = -1
 	asked_for_all_backpack_pages=combined
 	if kind == "inventory-open":
@@ -849,6 +959,7 @@ func request_backpack(kind: String, combined: bool, warm_reopen: bool = false) -
 # opened a dialogue. The feedback has no item ID. Group the burst and
 # ask for fresh rows without guessing from names, weight or chat text.
 func observe_item_feedback(now: int) -> void:
+	if alloy_session: return
 	if closed or window_role != "primary" or controlled_id < 0 or not ui.wanted or store.get("open", false): return
 	if combined_pages != null:
 		combined_pages.touch(-1, now, true)
@@ -897,6 +1008,10 @@ func _touch_combined_action(value: Dictionary) -> void:
 		if target is Dictionary and target.get("channel") == "R": combined_pages.touch(int(target.y) / 6, now, false)
 
 func refresh() -> void:
+	if is_instance_valid(alloy_inventory): return
+	_refresh_rows(false)
+
+func _refresh_rows(merchant_only: bool) -> void:
 	var owner_id := displayed_owner()
 	if closed or not ui.wanted: return
 	if retained_reopen_request >= 0: return
@@ -906,10 +1021,10 @@ func refresh() -> void:
 	if ui.native_icon_gate and not icon_tables_ready():
 		record_open_wait(&"waiting-for-icon-tables")
 		return
-	var combined:=use_combined_backpack()
-	var continuous := use_continuous_backpack()
+	var combined:=not merchant_only and use_combined_backpack()
+	var continuous := not merchant_only and use_continuous_backpack()
 	var icon_page_mask := int(ui.continuous_visible_pages()) if continuous else 63
-	if combined!=asked_for_all_backpack_pages:
+	if not merchant_only and combined!=asked_for_all_backpack_pages:
 		ui.cancel_item_drag()
 		request_backpack("inventory-page",combined)
 	var refresh_started:=Time.get_ticks_usec() if detailed_timings else 0
@@ -927,7 +1042,7 @@ func refresh() -> void:
 	var carried_drag_row: Dictionary={}
 	var sources: Array = []
 	var bases: Array[Dictionary] = []
-	var channels: Array=["C","I","R","M"] if combined else ["I","R","C","M"]
+	var channels: Array=["M"] if merchant_only else (["C","I","R","M"] if combined else ["I","R","C","M"])
 	for channel in channels:
 		for location in inventories.get(channel,{}).get("entries",[]):
 			# As in the stock repository, page selection gates presentation.
@@ -969,12 +1084,12 @@ func refresh() -> void:
 	var sources_ready_us: int=Time.get_ticks_usec() if detailed_timings else 0
 	var appearance: Dictionary = actor.get("appearance", {})
 	var gender := int(appearance.get("gender", 0))
-	var title_source: Variant = actor.get("replicated", {}).get("name", appearance.get("name"))
+	var title_source: Variant = "" if merchant_only else actor.get("replicated", {}).get("name", appearance.get("name"))
 	if title_source == null:
 		var fallback: Dictionary = text_owner.objects.get(owner_id, {})
 		title_source = fallback.get("replicated", {}).get("name",
 			fallback.get("appearance", {}).get("name", fallback.get("item", {}).get("name", fallback.get("staticState", {}).get("name", {}))))
-	var container_id := int(containers.get("C", INVALID))
+	var container_id := INVALID if merchant_only else int(containers.get("C", INVALID))
 	var container: Dictionary = objects.get(container_id, {})
 	var container_title: Variant = container.get("item", {}).get("name", container.get("replicated", {}).get("name", {}))
 	var container_page_count: Variant = inventories.get("C", {}).get("pageCount", 1)
@@ -982,11 +1097,11 @@ func refresh() -> void:
 	var scene_source: Variant=[icons.binding_scope(),icons.catalog.source_store.get_instance_id()] if retained_item_icons else null
 	var inventory_ui := ui as Inventory
 	var equipment_access: Array = []
-	if retained_item_icons and inventory_ui != null:
+	if not merchant_only and retained_item_icons and inventory_ui != null:
 		equipment_access = [inventory_ui.creature_slots, inventory_ui.native_equipment != null and inventory_ui.native_equipment.layout_ready]
 	var icon_context := [scene_source,text_owner.revision,gender]
 	var reuse_icons: bool=combined and ui.has_combined_view() and combined_icon_context==icon_context
-	var next := Cache.digest(var_to_bytes([generation, controlled_id, owner_id, page, combined, continuous, icon_page_mask, container_page, container_serial, sources,
+	var next := Cache.digest(var_to_bytes([generation,controlled_id,sources,pending.keys(),store,store_page_count,scene_source,text_owner.revision,gender])) if merchant_only else Cache.digest(var_to_bytes([generation, controlled_id, owner_id, page, combined, continuous, icon_page_mask, container_page, container_serial, sources,
 		actor.get("inventoryStats", {}), actor.get("playerState", {}).get("combat", {}), actor.get("playerState", {}).get("abilities", {}),
 		pending.keys(), store, store_page_count, scene_source, text_owner.revision, text_owner.named_ready, _text_context_key(),
 		gender, title_source, container_id, container_title, container_page_count, carried_drag_row.get("entryId",-1), equipment_access]))
@@ -1020,7 +1135,7 @@ func refresh() -> void:
 	var rows_us := sources_ready_us - refresh_started + rows_built_us - signature_ready_us
 	var ready_icons: Dictionary={}
 	var offscreen_icon_keys: Dictionary={}
-	var layout_rows := layout()
+	var layout_rows := [] if merchant_only else layout()
 	var displayed_slots: Dictionary = {}
 	# Ordinary containers replace the equipment panel. Keep authority rows,
 	# but a delayed equipped model must not block the loot and backpack draw.
@@ -1063,7 +1178,7 @@ func refresh() -> void:
 				if icons.last_request_error=="Native asset queue is full":
 					waiting=true
 					retry_entries.append(id)
-				elif not icons.last_request_error.is_empty(): notice_text="Item icon unavailable: "+icons.last_request_error; ui.notice.text=notice_text
+				elif not icons.last_request_error.is_empty(): notice_text="Item icon unavailable: "+icons.last_request_error; _show_notice(notice_text)
 			continue
 		if not (icons.bundles.has(key) if retained_item_icons else icons.textures.has(key)) and not icons.failed.has(key) and not icon_failures.has(key):
 			waiting=true
@@ -1079,22 +1194,34 @@ func refresh() -> void:
 		if detailed_timings and timing_rows.size()<512:
 			timing_rows.append({"phase":"native-icon-wait","mono_us":requests_done_us,"page":page,"view":view_serial,"rows":rows.size(),"attempted_icons":attempted_icons,"ready_icons":ready_icons.size(),"asset_pending":icons.assets.pending.size(),"asset_running":icons.assets.running.size(),"icon_pending":icons.pending.size(),"rows_us":rows_us,"signature_us":signature_ready_us-sources_ready_us,"requests_us":requests_done_us-rows_built_us,"refresh_us":requests_done_us-refresh_started})
 		return
-	signature=next; view_serial+=1; views.clear()
+	signature=next
+	if not merchant_only: view_serial+=1
+	views.clear()
 	combined_icon_context=icon_context if combined else []
 	for row in rows:
 		var id:=int(row.entryId)
 		views[id]={"object":objects[int(row.itemId)].duplicate(true),"row":row.duplicate(true),"icon_key":ready_icons.get(id,offscreen_icon_keys.get(id,""))}
 	if not carried_drag_row.is_empty(): views[drag_entry]=previous_drag
 	if retained_item_icons and is_instance_valid(ui.scene_host): ui.scene_host.begin_batch()
-	ui.receive({"kind":"inventory-view","viewId":view_serial,"title":text_owner.name(title_source,owner_id),"page":page,"combinedBackpack":combined,"continuousBackpack":continuous,"items":rows,"dragEntry":drag_entry,"carriedDragRow":carried_drag_row,"store":store_view(),"layout":layout_rows,"summary":summary(actor),"armorClass":actor.get("playerState",{}).get("combat",{}).get("armorClass",actor.get("inventoryStats",{}).get("field8c")),"container":{"ownerId":container_id,"serial":container_serial,"title":text_owner.resolve(container_title,controlled_id),"page":container_page,"pageCount":container_page_count}})
+	if merchant_only:
+		ui.state={"store":store_view()}
+		ui.items.clear()
+		ui.scene_icon_bindings.clear()
+		for row in rows: ui.items[int(row.entryId)]=row
+		ui.scene_icon_backend_selected=retained_item_icons
+		ui.render_store(ui.state.store)
+		ui.sync_scene_icon_host()
+	else:
+		ui.receive({"kind":"inventory-view","viewId":view_serial,"title":text_owner.name(title_source,owner_id),"page":page,"combinedBackpack":combined,"continuousBackpack":continuous,"items":rows,"dragEntry":drag_entry,"carriedDragRow":carried_drag_row,"store":store_view(),"layout":layout_rows,"summary":summary(actor),"armorClass":actor.get("playerState",{}).get("combat",{}).get("armorClass",actor.get("inventoryStats",{}).get("field8c")),"container":{"ownerId":container_id,"serial":container_serial,"title":text_owner.resolve(container_title,controlled_id),"page":container_page,"pageCount":container_page_count}})
 	var scene_hosts: Array=ui.scene_icon_hosts() if retained_item_icons else []
 	for host in scene_hosts:
 		if host!=ui.scene_host: host.begin_batch()
 	if detailed_timings and timing_rows.size()<512:
 		var committed:=Time.get_ticks_usec()
 		timing_rows.append({"phase":"native-row-controls-committed","mono_us":committed,"wall_ms":Time.get_unix_time_from_system()*1000.0,"data_received_us":data_received_us,"data_received_wall_ms":data_received_wall_ms,"data_to_controls_us":committed-data_received_us if data_received_us>0 else null,"refresh_us":committed-refresh_started,"rows_us":rows_us,"signature_us":signature_ready_us-sources_ready_us,"requests_us":requests_done_us-rows_built_us,"ui_receive_us":committed-requests_done_us,"attempted_icons":attempted_icons,"role":window_role,"owner":owner_id,"page":page,"view":view_serial,"wanted":ui.wanted,"visible":ui.is_visible_in_tree(),"frame_ready":frame_skin.layout_ready,"rows":rows.map(func(row):return {"id":row.itemId,"channel":row.channel,"slot":row.slot,"y":row.y}),"pixels_measured":false})
-	stats.views+=1; icon_bindings.clear()
-	if not notice_text.is_empty(): ui.notice.text=notice_text
+	if not merchant_only: stats.views+=1
+	icon_bindings.clear()
+	if not notice_text.is_empty(): _show_notice(notice_text)
 	combined_icon_retries.clear()
 	if combined:
 		for entry in retry_entries:
@@ -1145,7 +1272,7 @@ func retry_combined_icons(gender: int) -> void:
 		if key.is_empty():
 			if not icons.last_request_error.is_empty():
 				notice_text="Item icon unavailable: "+icons.last_request_error
-				ui.notice.text=notice_text
+				_show_notice(notice_text)
 			continue
 		views[entry].icon_key=key
 		bind_item_icon(entry,key)
@@ -1163,13 +1290,13 @@ func update_loot_icon_priority(combined: bool) -> void:
 		icons.prioritize_item_icons(keys)
 func icon_ready(key: String,texture: Texture2D,error: String) -> void:
 	if closed: return
-	if not error.is_empty(): icon_failures[key]=error; notice_text="Item icon unavailable: "+error; ui.notice.text=notice_text; return
+	if not error.is_empty(): icon_failures[key]=error; notice_text="Item icon unavailable: "+error; _show_notice(notice_text); return
 	for row in icon_bindings.get(key,[]):
 		if ui.install_native_icon(int(row.view),int(row.entry),texture): stats.icons_bound+=1
 func scene_icon_ready(key: String,bundle: Dictionary,error: String) -> void:
 	if closed: return
 	if not error.is_empty():
-		icon_failures[key]=error; notice_text="Item icon unavailable: "+error; ui.notice.text=notice_text; return
+		icon_failures[key]=error; notice_text="Item icon unavailable: "+error; _show_notice(notice_text); return
 	for row in icon_bindings.get(key,[]):
 		if ui.install_scene_icon(int(row.view),int(row.entry),key,bundle): stats.icons_bound+=1
 func _action_cell(id: int) -> Dictionary:
@@ -1210,10 +1337,41 @@ func send_command(value: Dictionary) -> void:
 				action.operation == "move" and (value.get("destinationId", controlled_id) != cell.ownerId or
 				value.get("y", 255) != 255 and (value.y != cell.y or value.get("x", 255) != cell.x))):
 			action.departing = cell
+	if is_instance_valid(alloy_inventory) and not pending.is_empty(): set_process(true)
 	stats.commands += 1
 	request.emit(value)
+func _disclosed_item(id: int) -> Dictionary:
+	# Only for a gameplay action (item wheel, merchant hover), never for drawing a grid.
+	var source: Dictionary=objects.get(id,{})
+	var location: Variant=source.get("inventoryLocation")
+	if source.get("replicationRemoved",false) or int(source.get("objectType",-1))!=6 or not source.get("item") is Dictionary or not location is Dictionary: return {}
+	if source.get("inventoryLocationStatus")=="last-disclosed" or location.get("ownerId")==null: return {}
+	var channel:=str(location.get("channel",""))
+	if channel not in ["R","I","C"] or channel=="R" and source.get("equipmentOwnerId")!=null: return {}
+	var possessor:=active_container_id() if channel=="C" else controlled_id
+	if possessor==INVALID or int(location.ownerId)!=possessor: return {}
+	for cell in inventories.get(channel,{}).get("entries",[]):
+		if int(cell.id)!=id: continue
+		if channel=="I":
+			if cell.get("slot")!=location.get("slot"): continue
+		elif cell.get("x")!=location.get("x") or cell.get("y")!=location.get("y"): continue
+		var item: Dictionary=source.item
+		var base:=IconPlan.row(text_owner.tables,"baseitems",int(item.get("baseItem",-1)))
+		if base.is_empty(): return {}
+		return {"entryId":id,"itemId":id,"channel":channel,"slot":int(cell.get("slot",0)),
+			"x":int(cell.get("x",0)),"y":int(cell.get("y",0)),
+			"slotMask":IconPlan.number(base.get("EquipableSlots"))&4294967295,
+			"stack":item.get("stackSize",item.get("field454",1)),
+			"name":text_owner.resolve(item.get("name",{}),controlled_id),"pending":pending.has(id),
+			"price":store_price(item,false)}
+	return {}
+
 func valid_item(message: Dictionary) -> Dictionary:
 	var id:=int(message.get("entryId",-1))
+	if is_instance_valid(alloy_inventory):
+		if closed or not ui.wanted or int(message.get("viewId",-1))!=view_serial or displayed_owner()!=controlled_id: return {}
+		if not views.has(id): return _disclosed_item(id)
+		if not store.get("open",false) or ui.state.get("store",{}).get("generation")!=store.get("generation"): return {}
 	if not ui.wanted or ui is Inventory and ui.backpack_reopen_pending or int(message.get("viewId",-1))!=view_serial or not views.has(id) or not objects.has(id): stats.stale_input+=1; return {}
 	var previous: Dictionary=views[id].object; var current: Dictionary=objects[id]
 	if current.get("replicationRemoved",false) or previous.get("item")!=current.get("item") or previous.get("inventoryLocation")!=current.get("inventoryLocation"): stats.stale_input+=1; return {}
@@ -1233,6 +1391,7 @@ func valid_item(message: Dictionary) -> Dictionary:
 	return views[id].row
 func input_request(message: Dictionary) -> void:
 	if closed or controlled_id<0: return
+	if is_instance_valid(alloy_inventory) and message.kind not in ["inventory-action","inventory-store"]: return
 	if ui is Inventory and ui.backpack_reopen_pending and str(message.kind) not in ["inventory-open", "inventory-close"]: return
 	if window_role=="alternate" and str(message.kind) not in ["inventory-open","inventory-close","inventory-page"]:
 		stats["unported_alternate_commands"]=int(stats.get("unported_alternate_commands",0))+1;return
@@ -1293,9 +1452,12 @@ func input_request(message: Dictionary) -> void:
 		"inventory-action","inventory-activate":
 			if take_all_scope.is_empty() or str(message.get("operation", "")) == "examine": item_action(message)
 		"inventory-store": store_command(message)
+func _show_notice(value: String) -> void:
+	if is_instance_valid(ui.notice): ui.notice.text=value
+
 func item_action(message: Dictionary) -> void:
 	var row:=valid_item(message)
-	if row.is_empty(): ui.notice.text="That inventory selection is stale."; return
+	if row.is_empty(): _show_notice("That inventory selection is stale."); return
 	var id:=int(row.itemId); var operation:=str(message.get("operation","activate"))
 	notice_text=""
 	if operation=="power": ability_requested.emit(id); return
@@ -1330,7 +1492,7 @@ func item_action(message: Dictionary) -> void:
 	if use_combined_backpack(): value.allBackpackPages=true
 	if operation=="equip":
 		var slot:=int(message.get("slot",0))
-		if slot<=0 or slot&(slot-1) or (int(row.slotMask)&slot)==0: ui.notice.text="That slot does not accept this item."; return
+		if slot<=0 or slot&(slot-1) or (int(row.slotMask)&slot)==0: _show_notice("That slot does not accept this item."); return
 		value.slot=slot
 		if row.channel=="C":
 			pending[id]={"at":Time.get_ticks_msec(),"operation":"equip-pickup","slot":slot}; signature=""; send_command({"kind":"item-action","itemId":id,"operation":"pickup"}); return
@@ -1359,9 +1521,10 @@ func _queue_item_action(id: int, value: Dictionary) -> void:
 	pending[id] = {"at":Time.get_ticks_msec(), "operation":value.operation}
 	signature = ""
 	send_command(value)
-func item_menu(id: int,point: Vector2) -> void:
-	item_context.open_inventory(id,point)
+func item_menu(id: int,point: Vector2,radial_flags: int=-1) -> void:
+	item_context.open_inventory(id,point,false,radial_flags)
 func blocks_pointer(point: Vector2) -> bool:
+	if is_instance_valid(alloy_inventory) and alloy_inventory.blocks_pointer(point): return true
 	return gold.blocks_pointer(point) or stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
 func receive(message: Dictionary) -> void:
 	# Powers are dispatched by the targeting system, outside item_action.
@@ -1373,7 +1536,7 @@ func receive(message: Dictionary) -> void:
 	if message.kind == "inventory-command-result" and combined_pages != null and combined_pages.release(int(message.get("requestId", -1))):
 		if not bool(message.get("accepted", false)):
 			notice_text = str(message.get("reason", "Inventory page request was rejected."))
-			ui.notice.text = notice_text
+			_show_notice(notice_text)
 			stats.rejected_results += 1
 		return
 	if take_all_unconfirmed >= 0 and message.kind == "inventory-result" and not bool(message.get("alternate", false)) \
@@ -1436,7 +1599,7 @@ func receive(message: Dictionary) -> void:
 				return
 		pending.erase(id)
 		signature = ""
-		if not bool(message.success): stats.rejected_results+=1; notice_text="The server rejected that item action."; ui.notice.text=notice_text
+		if not bool(message.success): stats.rejected_results+=1; notice_text="The server rejected that item action."; _show_notice(notice_text)
 	elif message.kind=="inventory-command-result" and not bool(message.accepted):
 		record_presentation(&"request-rejected")
 		# A rejected selection or panel request cannot acknowledge other
@@ -1448,7 +1611,7 @@ func receive(message: Dictionary) -> void:
 				signature = ""
 				break
 		notice_text = str(message.get("reason", "Inventory request was rejected."))
-		ui.notice.text = notice_text
+		_show_notice(notice_text)
 		stats.rejected_results += 1
 func snapshot() -> Dictionary:
 	stats.item_context=item_context.snapshot(); stats.stack_dialog=stack_dialog.snapshot()
@@ -1470,5 +1633,7 @@ func snapshot() -> Dictionary:
 	return state
 func close() -> void:
 	if closed: return
+	if is_instance_valid(alloy_inventory): alloy_inventory.close()
+	_window_catalog=null
 	closed=true; item_tooltips.close(); item_context.close(); stack_dialog.close(); store_skin.close(); gold.close(); icons.close(); frame_skin.close(); equipment_skin.close(); ui.reset(); objects.clear(); inventories.clear(); containers.clear(); views.clear(); pending.clear(); icon_bindings.clear(); comparison_examines.clear()
 func _exit_tree() -> void: close()

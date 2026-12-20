@@ -64,9 +64,16 @@ static func custom_item(desktop, generation: int, owner: int, view: int, item_id
 	if not bar.has_meta(RECEIPTS): bar.set_meta(RECEIPTS, {})
 	var sent: Dictionary = bar.get_meta(RECEIPTS)
 	var gender := int(desktop.actor().get("appearance", {}).get("gender", 0))
-	var key := [generation, owner, view, gender]
+	var key := [generation, owner, view, gender, item]
 	var receipt := "item:%d" % item_id
 	if sent.get(receipt) == key: return ""
+	var error := publish_item(ui, generation, owner, view, item_id, item, gender, false)
+	if error.is_empty(): sent[receipt] = key
+	return error
+
+# Both CX windows attach the same catalog-backed item to RadialIcons.
+static func publish_item(ui, generation: int, owner: int, view: int, item_id: int,
+		item: Dictionary, gender: int, inventory: bool) -> String:
 	var decoder := ItemIcon.new()
 	var plan := decoder.plan(item, ui.text.tables, gender)
 	if plan.is_empty(): return decoder.failure
@@ -80,18 +87,20 @@ static func custom_item(desktop, generation: int, owner: int, view: int, item_id
 	var base := ItemIcon.row(ui.text.tables, "baseitems", int(item.baseItem))
 	var kind := ItemIcon.number(base.get("ModelType"), -1)
 	var size := Models._small_presentation_for_plan(plan, item, ui.text.tables)
-	if size.is_empty(): return "Unsupported CX quickbar icon"
+	if size.is_empty(): return "Unsupported CX item icon"
+	if inventory:
+		return ClassDB.class_call_static(BACKEND, &"cx_inv_icon", generation, owner, view, item_id,
+				kind, ItemIcon.number(base.get("InvSlotWidth")) & 255, ItemIcon.number(base.get("InvSlotHeight")) & 255,
+				int(size == "small_r"), names, rows)
 	var types := PackedInt32Array()
 	var subtypes := PackedInt32Array()
 	# The assignment addresses the full received property array, including nonspells.
 	for property in item.get("properties", []):
 		types.append(int(property.type))
 		subtypes.append(int(property.subtype))
-	error = ClassDB.class_call_static(BACKEND, &"cx_bar_item", generation, owner, view, item_id,
+	return ClassDB.class_call_static(BACKEND, &"cx_bar_item", generation, owner, view, item_id,
 			kind, plan.width, plan.height, int(size == "small_r"), names, rows,
 			int(item.baseItem), types, subtypes)
-	if error.is_empty(): sent[receipt] = key
-	return error
 
 static func sync(desktop, generation: int, owner: int, view: int, index: int, row: Dictionary) -> String:
 	var bar = desktop.quickbar

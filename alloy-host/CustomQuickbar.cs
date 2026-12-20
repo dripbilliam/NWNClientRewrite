@@ -31,6 +31,7 @@ public static unsafe partial class LiveClient
             Move = (x, y) => CurrentBar().Move(x, y),
             TipText = index => CurrentBar().Tip(index)
         });
+        InstallInventory(log);
         Theme.Apply();
     }
 
@@ -38,6 +39,7 @@ public static unsafe partial class LiveClient
     {
         if (!UiHostService.StandaloneActive) return;
         ReleaseChat();
+        CX.Services.Inventory.InventoryService.ReleaseStandalone();
         QuickbarService.ReleaseStandalone();
         UiHostService.ReleaseStandalone();
     }
@@ -112,12 +114,7 @@ public static unsafe partial class LiveClient
             if (propertyCount < 0 || propertyCount > 0 && (types == null || subTypes == null))
                 throw new InvalidDataException("Invalid property columns.");
             bar.SetProperties(checked((uint)item), baseItem, new(types, propertyCount), new(subTypes, propertyCount));
-            if (textures == null || count is < 1 or > 6 || rowCount is < 0 or > 60 || (rowCount > 0 && rows == null))
-                throw new InvalidDataException("Invalid icon layer inputs.");
-            var names = new string[count];
-            for (int i = 0; i < names.Length; i++) names[i] = Text(textures[i]);
-            RadialIcons.SetStandaloneItem(checked((uint)item), (IconKind)kind, width, height, InputBit(rotate),
-                names, new ReadOnlySpan<int>(rows, rowCount));
+            SetIcon(bar.Icons, checked((uint)item), kind, width, height, rotate, textures, count, rows, rowCount);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -286,13 +283,15 @@ internal sealed partial class CustomQuickbar : IDisposable
     internal void Emit(string type, params int[] values) => Events.Enqueue((type, values, default));
     internal void Move(float x, float y) => Events.Enqueue(("move", null, new Vector2(x, y)));
 
-    internal CustomQuickbar(long owner, long view)
+    internal readonly PlayerItemIcons Icons;
+
+    internal CustomQuickbar(LiveArea area, long owner, long view)
     {
         Owner = owner;
         View = view;
         Input = QuickbarService.StandaloneInput ?? throw new InvalidOperationException("No standalone CX UI host.");
         if (Input.Active) throw new InvalidOperationException("Previous quickbar still active.");
-        RadialIcons.BeginStandalone();
+        Icons = new PlayerItemIcons(area);
     }
 
     internal void Configure(int banks, bool side, float size, float gap, bool locked, bool lockSlots,
@@ -479,7 +478,7 @@ internal sealed partial class CustomQuickbar : IDisposable
         Input.Drag = default;
         Input.Dragging = Input.Left = false;
         Events.Clear();
-        RadialIcons.EndStandalone();
+        Icons.Dispose();
     }
 }
 
@@ -496,7 +495,7 @@ internal sealed partial class LiveArea
         if (CustomBar?.View != view) CloseCustomBar();
         try
         {
-            CustomBar ??= new CustomQuickbar(owner, view);
+            CustomBar ??= new CustomQuickbar(this, owner, view);
             CustomBar.Configure(banks, side, size, gap, locked, lockSlots, labels, hidden, x, y);
         }
         catch { CloseCustomBar(); throw; }

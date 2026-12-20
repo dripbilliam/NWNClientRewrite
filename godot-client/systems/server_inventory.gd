@@ -28,6 +28,9 @@ var scene_icon_sealed:=false
 var scene_icon_failure:=""
 var view_id := -1
 var wanted := false
+var alloy_player := false
+var alloy_notify := false
+var deferred_window := false
 var retain_backpack_on_close := false
 var retained_backpack := false
 var backpack_reopen_pending := false
@@ -258,6 +261,10 @@ func _apply_backpack_search_style() -> void:
 	for host in hosts: host.end_batch()
 
 func setup(storage: String = "user://native-menu-layout.cfg",window_key: String="inventory") -> void:
+	if deferred_window:
+		deferred_window=false
+		_ready()
+		set_process_input(true)
 	window_host = get_parent()
 	layout_storage = storage
 	configure("Inventory", window_key, Vector2(80,95) if window_key=="inventory" else Vector2(560,95), storage)
@@ -344,12 +351,18 @@ func setup(storage: String = "user://native-menu-layout.cfg",window_key: String=
 	reset()
 
 func _ready() -> void:
+	if deferred_window:
+		window_host=get_parent()
+		hide()
+		set_process_input(false)
+		return
 	super._ready()
 	if window_host==null: window_host=get_parent()
 	get_viewport().size_changed.connect(func():
 		if is_instance_valid(overview) and overview.is_visible_in_tree(): render())
 
 func reset() -> void:
+	alloy_notify=false
 	_clear_backpack_search()
 	cancel_item_drag()
 	view_id = -1; selected = -1; wanted = false
@@ -427,6 +440,12 @@ func set_visibility_parent(parent: Control) -> void:
 		sync_scene_icon_host()
 
 func open() -> void:
+	if alloy_player:
+		if not wanted:
+			wanted=true
+			alloy_notify=true
+			presentation_status.emit(&"open")
+		return
 	wanted = true
 	presentation_status.emit(&"open")
 	if not native_icon_gate: show(); move_to_front()
@@ -437,6 +456,11 @@ func present_received(opened: bool) -> void:
 	# Server13/1 is a visibility instruction, not a user input to echo back.
 	var changed := wanted != opened
 	wanted = opened
+	if alloy_player:
+		alloy_notify=false
+		if changed: presentation_status.emit(&"server-open" if opened else &"server-close")
+		return
+	if deferred_window: return
 	if changed: presentation_status.emit(&"server-open" if opened else &"server-close")
 	if changed and not opened: _clear_backpack_search()
 	if opened:
@@ -456,6 +480,12 @@ func present_received(opened: bool) -> void:
 	hide()
 
 func close_inventory() -> void:
+	if alloy_player:
+		if wanted:
+			wanted=false
+			alloy_notify=true
+			presentation_status.emit(&"close")
+		return
 	presentation_status.emit(&"close")
 	_clear_backpack_search()
 	cancel_item_drag()
@@ -473,6 +503,7 @@ func close_inventory() -> void:
 	request.emit({"kind": "inventory-close"})
 
 func receive(message: Dictionary) -> void:
+	if deferred_window: return
 	match message.kind:
 		"inventory-closed":
 			var serial := blocked_container_serial
@@ -586,6 +617,7 @@ func equipment_layout(fallback: Array) -> Array:
 	return rows.filter(func(row: Dictionary) -> bool: return int(row.slot) < 16384)
 
 func render() -> void:
+	if deferred_window: return
 	if state.is_empty(): return
 	var show_overview: bool=state.get("combinedBackpack",false)
 	_set_overview(show_overview)
@@ -687,13 +719,7 @@ func render() -> void:
 		else: button.refresh_row(item,view_id)
 		register_button(item, button)
 	for index in pages.size(): pages[index].disabled = index == int(state.page)
-	if store.get("open", false) and not is_instance_valid(store_panel):
-		store_panel = preload("res://systems/server_store.gd").new()
-		store_panel.setup(self, layout_storage)
-		window_host.add_child(store_panel)
-		if native_store!=null: native_store.attach(store_panel)
-		_prepare_store_icon_host()
-	if is_instance_valid(store_panel): store_panel.render(store)
+	render_store(store)
 	var summary: Dictionary = state.summary
 	footer.text = "%s / %s lbs.                  GP: %s" % [str(int(summary.weight)) if summary.weight != null else "—", str(int(summary.capacity)) if summary.capacity != null else "—", str(int(summary.gold)) if summary.gold != null else "—"]
 	notice.text = "Click or drag an item to select Buy / Sell." if store.get("open", false) else "Double-click: use / equip · Drag: move / equip · Right-click: actions"
@@ -709,6 +735,15 @@ func render() -> void:
 		notice.text=""
 	_clamp()
 	if scene_icon_backend_selected: sync_scene_icon_host()
+
+func render_store(store: Dictionary) -> void:
+	if store.get("open", false) and not is_instance_valid(store_panel):
+		store_panel = preload("res://systems/server_store.gd").new()
+		store_panel.setup(self, layout_storage)
+		window_host.add_child(store_panel)
+		if native_store!=null: native_store.attach(store_panel)
+		_prepare_store_icon_host()
+	if is_instance_valid(store_panel): store_panel.render(store)
 
 func request_take_all() -> void:
 	var container: Dictionary = state.get("container", {})
@@ -874,7 +909,7 @@ func position_scene_icon(entry: int) -> bool:
 	return host.bind_slot(str(entry),str(row.key),row.bundle,anchor,backpack_item_alpha(entry))
 
 func install_scene_icon(view: int,entry: int,key: String,bundle: Dictionary) -> bool:
-	if view!=view_id or not is_instance_valid(scene_host) or not items.has(entry) or key.is_empty() or bundle.is_empty(): return false
+	if view!=view_id or not is_instance_valid(store_icon_host if alloy_player else scene_host) or not items.has(entry) or key.is_empty() or bundle.is_empty(): return false
 	scene_icon_bindings[entry]={"key":key,"bundle":bundle}
 	if buttons.has(entry):
 		buttons[entry].image.texture=null; buttons[entry].caption.hide()
@@ -895,6 +930,7 @@ func seal_scene_icon_view(expected: int) -> void:
 	scene_icon_sealed=true; try_admit_scene_icons()
 
 func try_admit_scene_icons() -> void:
+	if alloy_player: return
 	if retained_backpack or not scene_icon_sealed or not wanted or view_id<0: return
 	if not is_instance_valid(scene_host) or not scene_icon_failure.is_empty():
 		if not visible: presentation_status.emit(&"icon-bindings-unavailable")
@@ -918,13 +954,14 @@ func _equipment_icon_hidden(entry: int) -> bool:
 	return not equipment.visible or (is_instance_valid(overview) and overview.visible and not overview.equipment_host.visible)
 
 func select_item(id: int) -> void:
-	if backpack_reopen_pending: return
+	if backpack_reopen_pending or alloy_player and not items.has(id): return
 	if examine_mode and items.has(id):
-		examine_mode=false; item_controls.examine.set_pressed_no_signal(false)
+		examine_mode=false
+		if item_controls.has("examine"): item_controls.examine.set_pressed_no_signal(false)
 		if is_instance_valid(overview): overview.examine.set_pressed_no_signal(false)
 		operation(id,"examine"); return
 	selected = id
-	if items.has(id): notice.text = str(items[id].name)
+	if is_instance_valid(notice) and items.has(id): notice.text = str(items[id].name)
 	if is_instance_valid(store_panel) and state.get("store", {}).get("open", false): store_panel.select_item(id)
 
 func operation(id: int, action: String, fields: Dictionary = {}) -> void:

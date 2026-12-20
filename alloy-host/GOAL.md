@@ -262,6 +262,8 @@ The user subsequently approved only the standalone compass visibility connection
 
 The user separately approved the actual stock GUI hit input for standalone chat and the existing CX RoutePress and RouteWheel paths for that case on the separate branch. Preserve server window handling, pointer motion, grab handling and the original game path.
 
+The user subsequently authorized the complete inventory handoff for #39. Use the separate branch for standalone InventoryService lifecycle, player panel visibility, existing UiHost windows and frame callback. Supply actual player, equipment, repository, container, property, page, catalog, language and label inputs. Connect the existing CX keyboard, pointer, focus, modal, drag, target and action handlers to the client's real inputs and server-authorized inventory, container, store, barter, quickbar and gold requests. Retain the original game path, CX decisions and independently selected Godot comparison.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

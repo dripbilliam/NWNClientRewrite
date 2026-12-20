@@ -21,12 +21,12 @@ var stats:={"presentations":0,"closes":0,"rejected_replies":0,"pending":0,"unpor
 func initial_state() -> Dictionary:return {"active":false,"displayedOwner":INVALID,"containerMode":0,"containerId":INVALID,"containerField":0,"attached":true}
 func configure(ui,catalog,cache_path: String,layout: String) -> void:
 	owner_ui=ui;states={"primary":initial_state(),"alternate":initial_state()}
-	alternate=InventoryOwner.new();add_child(alternate);alternate.configure(ui.controls,catalog,cache_path,ui.text,layout,"alternate");alternate.request.connect(ui.request.emit)
+	alternate=InventoryOwner.new();alternate.alloy_session=ui.get("alloy_party")==true;add_child(alternate);alternate.configure(ui.controls,catalog,cache_path,ui.text,layout,"alternate");alternate.request.connect(ui.request.emit)
 	alternate.ui.request.connect(local_input.bind("alternate"));ui.inventory.ui.request.connect(local_input.bind("primary"))
 	set_process(true)
 func view(role: String):return alternate if role=="alternate" else owner_ui.inventory
 func ready_view(value) -> bool:
-	return is_instance_valid(value) and is_instance_valid(value.ui) and value.frame_skin.layout_ready and value.equipment_skin.layout_ready
+	return is_instance_valid(value) and is_instance_valid(value.ui) and (is_instance_valid(value.alloy_inventory) or value.frame_skin.layout_ready and value.equipment_skin.layout_ready)
 func synchronize(epoch: int,area: int,controlled: int,raw: Dictionary) -> void:
 	if closed:return
 	var next:=[epoch,area,controlled]
@@ -54,6 +54,9 @@ func sync_mode(role: String) -> void:
 	var value=view(role);var state: Dictionary=states[role]
 	state.active=value.ui.wanted
 	if not state.active:state.containerMode=0;state.containerId=INVALID;state.containerField=0
+	elif is_instance_valid(value.alloy_inventory):
+		state.containerId=value.active_container_id()
+		state.containerMode=int(state.containerId!=INVALID)
 	elif ready_view(value):
 		var container=value.frame_skin.container_stage
 		state.containerMode=1 if is_instance_valid(container) and container.visible else 0
@@ -73,11 +76,19 @@ func drain() -> void:
 		if int(record.get("receiptSerial",0))<=int(handled[role]):continue
 		if int(record.get("actorId",-1))!=owner_ui.controlled_id or int(record.get("areaId",-1))!=owner_ui.area_id:
 			handled[role]=int(record.receiptSerial);continue
-		if not ready_view(value):stats.pending+=1;continue
+		if not value.alloy_session and not ready_view(value):stats.pending+=1;continue
 		var requested_owner:=int(record.get("rawOwnerId",INVALID));var selected:=Policy.select(requested_owner,owner_ui.controlled_id,owner_ui.inventory.objects)
 		# Canonical protocol admission preceded this presentation frame. Wait for
 		# its accepted object upsert instead of inventing a missing-owner reply.
 		if not selected.available:stats.pending+=1;continue
+		if value.alloy_session:
+			if selected.role!=role:
+				handled[role]=int(record.receiptSerial)
+				stats.errors.append("Received inventory role does not match the disclosed owner.")
+				continue
+			if role=="alternate" and record.get("receivedOpen",false):
+				value.start_associate_window()
+				if not ready_view(value):stats.pending+=1;continue
 		sync_mode(role)
 		var result:=Policy.transition(states[role],bool(record.get("receivedOpen",false)),requested_owner,owner_ui.controlled_id)
 		if not result.ready:stats.pending+=1;continue
@@ -89,7 +100,10 @@ func drain() -> void:
 				"forceVisible":
 					value.ui.present_received(true);stats.presentations+=1
 					if role=="alternate":record_time("native-window-visible")
-				"refreshOwner":value.set_displayed_owner(int(event.ownerId),int(record.serial),int(record.receiptSerial));value.signature="";value.refresh()
+				"refreshOwner":
+					value.set_displayed_owner(int(event.ownerId),int(record.serial),int(record.receiptSerial))
+					if not is_instance_valid(value.alloy_inventory):
+						value.signature="";value.refresh()
 				"deactivate":value.item_context.cancel();value.stack_dialog.cancel();value.gold.cancel();value.ui.present_received(false);stats.closes+=1
 				"containerClose":stats.unported_container_closes+=1
 				_:pass # Godot children are already attached; independent windows coexist.

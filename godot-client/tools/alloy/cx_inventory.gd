@@ -1,0 +1,490 @@
+extends Node
+
+# CX owns the windows, item layout, selection, pending actions and page requests.
+# Only authoritative repository rows, inputs and server command callbacks cross here.
+const BACKEND := &"NwnAlloy"
+const INVALID := 0x7f000000
+const Icons := preload("res://tools/alloy/quickbar_icons.gd")
+const Items := preload("res://systems/native_data/item_icon.gd")
+const Character := preload("res://systems/native_data/character_record_values.gd")
+const WORDS := [3731, 7260, 6685, 6759, 6758, 6757, 1518, 123, 335, 1520, 2220, 67, 553]
+const KEYS := [KEY_ESCAPE, KEY_ENTER, KEY_BACKSPACE, KEY_PAGEUP, KEY_PAGEDOWN, KEY_F,
+	KEY_KP_ENTER, KEY_DELETE, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_KP_0, KEY_KP_1,
+	KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_5, KEY_KP_6, KEY_KP_7, KEY_KP_8, KEY_KP_9]
+const STORE_TAG := 0x53746f72
+const BARTER_TAG := 0x42617274
+
+static var _next_view := 0
+var inventory
+var ui
+var generation := -1
+var player := INVALID
+var view := 0
+var keyboard := false
+var dragging := false
+var opened := false
+var _dirty := true
+var _failure := ""
+var _player_lifetime := []
+var _published := {}
+var _adds := {}
+var _equipment := []
+var _loot := []
+var _labels := []
+var _revision := -1
+
+func setup(source) -> void:
+	inventory = source
+	ui = source.get_parent()
+
+func observe_inventory() -> void:
+	_dirty = true
+
+func _current() -> bool:
+	if generation < 0 or not is_instance_valid(inventory) or inventory.closed \
+			or not is_instance_valid(ui) or ui.closed or ui.generation != generation \
+			or inventory.generation != generation or inventory.controlled_id != player \
+			or ui.controlled_id != player or inventory.ui.wanted != opened: return false
+	var actor: Dictionary = inventory.objects.get(player, {})
+	return actor.get("objectType") == 5 and not actor.get("replicationRemoved", false) \
+		and _player_lifetime == [actor.get("nativeLifetime"), actor.get("clientKnownLifetime")]
+
+func revealed() -> bool:
+	return is_instance_valid(ui) and not ui.closed and ui.presentation_admitted and ui.gui_suspended \
+		and ui.inventory_revealed() and not ui.screenshot_gui_hidden and not ui.playing_options_active
+
+func _begin(epoch: int, id: int, lifetime: Array) -> String:
+	var words: Array[String] = []
+	for ref in WORDS:
+		var entry: Dictionary = ui.text.fetch_reference(ref)
+		if not entry.get("found", false): return "Missing CX inventory language reference %d" % ref
+		words.append(str(entry.text))
+	_next_view += 1
+	view = _next_view
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_begin", epoch, id, view,
+			PackedInt32Array(KEYS), words)
+	if not error.is_empty(): return error
+	generation = epoch
+	player = id
+	_player_lifetime = lifetime
+	_dirty = true
+	return ""
+
+func retire() -> String:
+	if generation < 0: return ""
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_end", generation, player, view)
+	generation = -1
+	player = INVALID
+	opened = false
+	dragging = false
+	keyboard = false
+	_player_lifetime.clear()
+	_published.clear()
+	_adds.clear()
+	_equipment.clear()
+	_loot.clear()
+	_labels.clear()
+	_revision = -1
+	return error
+
+func close() -> void:
+	var error := retire()
+	if not error.is_empty(): push_error("CX inventory release: " + error)
+	ui = null
+	inventory = null
+
+func _exit_tree() -> void:
+	close()
+
+func sync(epoch: int) -> String:
+	if not _failure.is_empty(): return _failure
+	if not is_instance_valid(ui) or ui.closed or inventory.closed or epoch != ui.generation \
+			or epoch != inventory.generation: return "Stale CX inventory session"
+	var id: int = inventory.controlled_id
+	var actor: Dictionary = inventory.objects.get(id, {})
+	var lifetime := [actor.get("nativeLifetime"), actor.get("clientKnownLifetime")]
+	var eligible: bool = id >= 0 and id != INVALID and id == ui.controlled_id \
+		and actor.get("objectType") == 5 and not actor.get("replicationRemoved", false)
+	var error := ""
+	if generation >= 0 and (epoch != generation or id != player or not eligible or lifetime != _player_lifetime):
+		error = retire()
+		if not error.is_empty(): return error
+	if not eligible or actor.get("id") != id or inventory.displayed_owner() != id:
+		return "CX inventory has no current controlled player"
+	if not inventory.icon_tables_ready() or ui.text.base.count == 0: return ""
+	if generation < 0:
+		error = _begin(epoch, id, lifetime)
+		if not error.is_empty(): return error
+	if _dirty or _revision != ui.text.revision:
+		error = _publish(actor)
+		if not error.is_empty(): return error
+		_dirty = false
+		_revision = ui.text.revision
+	error = _state(get_viewport().get_mouse_position())
+	if not error.is_empty(): return error
+	if inventory.ui.wanted != opened:
+		error = ClassDB.class_call_static(BACKEND, &"cx_inv_show", generation, player, view,
+				int(inventory.ui.wanted), int(inventory.ui.alloy_notify))
+		if not error.is_empty(): return error
+		inventory.ui.alloy_notify = false
+	return receive(true)
+
+func _stats(actor: Dictionary) -> String:
+	var combat: Dictionary = actor.get("playerState", {}).get("combat", {})
+	var stats: Dictionary = actor.get("inventoryStats", {})
+	var weight: Variant = stats.get("field28c", combat.get("field978"))
+	var ac: Variant = combat.get("armorClass", stats.get("field8c"))
+	var facts: Dictionary = inventory.summary(actor)
+	var next := [facts.gold, weight, ac, facts.capacity]
+	if next == _labels: return ""
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_stats", generation, player, view,
+			int(facts.gold) if facts.gold != null else 0, int(weight) if weight != null else 0,
+			str(int(ac)) if ac != null else "", str(int(facts.capacity)) if facts.capacity != null else "")
+	if error.is_empty(): _labels = next
+	return error
+
+# PackedInt32Array keeps the exact bits of unsigned high object ids.
+static func _packed(id: int) -> int:
+	return id - 0x100000000 if id > 0x7fffffff else id
+
+func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender: int) -> String:
+	if not source.get("item") is Dictionary or source.get("id") != id or source.get("objectType") != 6:
+		return "Invalid CX inventory object %d" % id
+	var item: Dictionary = source.item
+	if not item.has_all(["baseItem", "identified", "canUse", "properties"]) or not item.properties is Array:
+		return "Incomplete received inventory data for %d" % id
+	var identity := [source.get("nativeLifetime"), source.get("clientKnownLifetime")]
+	var key := [identity, item, possessor, cell.get("channel"), cell.get("x"), cell.get("y"), gender, ui.text.revision]
+	var previous: Array = _published.get(id, [])
+	if previous == key: return ""
+	var error := ""
+	if not previous.is_empty() and previous[0] != identity:
+		error = _remove(id)
+		if not error.is_empty(): return error
+	if not _published.has(id) or previous[1] != item or previous[6] != gender:
+		error = Icons.publish_item(ui, generation, player, view, id, item, gender, true)
+		if not error.is_empty(): return "CX inventory item %d: %s" % [id, error]
+	var base := Items.row(ui.text.tables, "baseitems", int(item.baseItem))
+	var properties := PackedInt32Array()
+	for property in item.get("properties", []): properties.append(int(property.type))
+	error = ClassDB.class_call_static(BACKEND, &"cx_inv_item", generation, player, view, id, possessor,
+			int(cell.get("x", -1)), int(cell.get("y", -1)), int(item.baseItem),
+			int(item.get("stackSize", item.get("field454", 1))), int(item.get("ghost", false)),
+			int(item.canUse), int(item.identified), int(cell.get("channel") == "C"),
+			Items.number(base.get("EquipableSlots")) & 0xffffffff, Items.number(base.get("Stacking")) & 0xffff,
+			int(Items.number(base.get("Container")) != 0), properties, ui.text.resolve(item.get("name", {}), player))
+	if error.is_empty(): _published[id] = key
+	return error
+
+func _remove(id: int) -> String:
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_remove", generation, player, view, id)
+	if error.is_empty():
+		_published.erase(id)
+		_adds.erase(id)
+	return error
+
+func _publish(actor: Dictionary) -> String:
+	var error := _stats(actor)
+	if not error.is_empty(): return error
+	var items := {}
+	var boxes := PackedInt32Array()
+	var worn := PackedInt32Array()
+	var grid := PackedInt32Array()
+	grid.resize(7 * 5)
+	grid.fill(INVALID)
+	var gender := int(actor.get("appearance", {}).get("gender", 0))
+	var container_id := int(inventory.containers.get("C", INVALID))
+	inventory.container_page = int(inventory.inventories.get("C", {}).get("panel", 0))
+	for channel in ["I", "R", "C", "A", "B"]:
+		for cell in inventory.inventories.get(channel, {}).get("entries", []):
+			var id := int(cell.id)
+			var source: Dictionary = inventory.objects.get(id, {})
+			var where: Variant = source.get("inventoryLocation")
+			if source.get("replicationRemoved", false) or not source.has("item") or not where is Dictionary \
+					or where.get("channel") != channel or source.get("inventoryLocationStatus") == "last-disclosed": continue
+			if channel in ["R", "I", "B"] and where.get("ownerId") != player: continue
+			if channel == "C" and (container_id == INVALID or where.get("ownerId") != container_id): continue
+			if where.get("ownerId") == null: continue
+			error = _item(id, source, where, int(where.ownerId), gender)
+			if not error.is_empty(): return error
+			items[id] = true
+			match channel:
+				"I":
+					boxes.append(int(where.slot))
+					boxes.append(_packed(id))
+				"C":
+					# CX takes membership in the actually selected 7x5 repository.
+					# Each add supplies one cell, never a second footprint pass.
+					var row := int(where.y) - 5 * int(inventory.container_page)
+					if row >= 0 and row < 5:
+						var column := int(where.x)
+						if column < 0 or column >= 7: return "Invalid CX loot column"
+						grid[row * 7 + column] = _packed(id)
+				"R", "A", "B":
+					var receipt := [channel, where.get("addSerial")]
+					if _adds.get(id) != receipt:
+						if channel == "R":
+							error = ClassDB.class_call_static(BACKEND, &"cx_inv_add", generation, player, view, id, int(where.y))
+						else:
+							error = ClassDB.class_call_static(BACKEND, &"cx_inv_barter", generation, player, view, id)
+						if not error.is_empty(): return error
+						_adds[id] = receipt
+	# GI boxes and the private creature slots have distinct lifetimes. CX.WornIds
+	# owns precedence, including the equipped appearance before the first GI.
+	for mask in actor.get("clientEquipmentSlots", {}):
+		var id := int(actor.clientEquipmentSlots[mask])
+		worn.append(int(mask))
+		worn.append(_packed(id))
+		if id == INVALID or items.has(id): continue
+		var source: Dictionary = inventory.objects.get(id, {})
+		if source.get("replicationRemoved", false) or not source.has("item") \
+				or source.get("equipmentOwnerId") != player: continue
+		error = _item(id, source, {}, player, gender)
+		if not error.is_empty(): return error
+		items[id] = true
+	for id in _published.keys():
+		if items.has(id): continue
+		error = _remove(id)
+		if not error.is_empty(): return error
+	var equipped := [boxes, worn, inventory.inventories.get("I", {}).get("addSerial")]
+	if _equipment != equipped:
+		error = ClassDB.class_call_static(BACKEND, &"cx_inv_equipment", generation, player, view, boxes, worn)
+		if not error.is_empty(): return error
+		_equipment = equipped
+	return _container(container_id, grid)
+
+func _container(id: int, grid: PackedInt32Array) -> String:
+	var source: Dictionary = inventory.objects.get(id, {})
+	var record: Dictionary = inventory.inventories.get("C", {})
+	var serial := int(record.get("pageSerial", 0))
+	var title: Variant = source.get("item", {}).get("name", source.get("replicated", {}).get("name", {}))
+	var name_text: String = ui.text.resolve(title, player) if id != INVALID else ""
+	var page := int(inventory.container_page)
+	var pages := int(record.get("pageCount", 1)) if id != INVALID else 0
+	var next := [id, record.get("receipt"), serial, page, pages, name_text, grid, source.get("objectType")]
+	if next == _loot: return ""
+	var arrived: bool = id != INVALID and serial > 0 and (_loot.is_empty() or _loot[0] != id or _loot[1] != next[1] or _loot[2] != serial)
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_loot", generation, player, view,
+			id, int(source.get("objectType") == 6), pages, name_text, page, grid, int(arrived), int(record.get("receipt", -1)) if id != INVALID else -1)
+	if error.is_empty(): _loot = next
+	return error
+
+func _pixel(point: Vector2) -> Vector2i:
+	return Vector2i((get_viewport().get_final_transform() * point).floor())
+
+func blocks_pointer(point: Vector2) -> bool:
+	if not opened or not _current(): return false
+	var at := _pixel(point)
+	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_hit", generation, player, view, at.x, at.y)
+	if hit is int: return hit != 0
+	_failure = str(hit)
+	return false
+
+func _state(point: Vector2, event: InputEventMouse = null) -> String:
+	var at := _pixel(point)
+	var modal: bool = not ui.presentation_admitted or ui.playing_options_active or ui.modal_order.has_live_top()
+	var clicks := 2 if event is InputEventMouseButton and event.double_click else 1
+	var actor: Dictionary = inventory.objects.get(player, {})
+	var familiar := int(actor.get("replicated", {}).get("field908", 0)) == 3
+	var warm: bool = not inventory.ui.wanted and ui.presentation_enabled
+	var can_interact := Character.cfg(ui.text.tables, "ALL_ASSOCIATES_CAN_INTERACT", 0) != 0
+	return ClassDB.class_call_static(BACKEND, &"cx_inv_state", generation, player, view, int(modal),
+			int(event.shift_pressed if event != null else Input.is_key_pressed(KEY_SHIFT)),
+			int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
+			int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)),
+			at.x, at.y, int(not ui.desktop.target.is_empty()), int(get_viewport().gui_is_dragging()), clicks,
+			int(warm), int(familiar), int(can_interact), int(revealed()))
+
+func key_input(key: int, shift: bool, ctrl: bool, alt: bool, text: String) -> bool:
+	if not opened or not _current(): return false
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_key", generation, player, view,
+			key, int(shift), int(ctrl), int(alt), text)
+	if not result is int:
+		_failure = str(result)
+		return true
+	keyboard = bool(result & 2)
+	_failure = receive()
+	return bool(result & 1) or keyboard or not _failure.is_empty()
+
+func toggle() -> bool:
+	if not _current(): return false
+	_failure = _state(get_viewport().get_mouse_position())
+	if not _failure.is_empty(): return false
+	# Request an ordinary show when the panel is already open beneath GUI suspension.
+	var show: bool = opened and ui.gui_suspended and not ui.inventory_revealed()
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_toggle", generation, player, view, int(not show))
+	if not result is int:
+		_failure = str(result)
+		return false
+	var accepted: bool = result != 0
+	_failure = receive()
+	if not accepted: ui.chat.append_message({"system":true, "text":ui.text.raw({"strRef":68708})})
+	return accepted and _failure.is_empty()
+
+func cycle_backpack_tab(direction: int) -> void:
+	key_input(KEY_PAGEUP if direction < 0 else KEY_PAGEDOWN, Input.is_key_pressed(KEY_SHIFT),
+			Input.is_key_pressed(KEY_CTRL), Input.is_key_pressed(KEY_ALT), "")
+
+func pointer_input(event: InputEventMouse) -> String:
+	if not _current(): return ""
+	var error := _state(event.position, event)
+	if not error.is_empty(): return error
+	if opened and (get_viewport().gui_is_dragging() or (event is InputEventMouseButton and \
+			event.button_index == MOUSE_BUTTON_LEFT)):
+		return _target(event.position)
+	return ""
+
+func _target(point: Vector2) -> String:
+	var skin = ui.desktop.quickbar_frame
+	var slot := -1
+	if skin.alloy_pick.is_valid() and skin.layout_ready:
+		var hit: int = skin.alloy_pick.call(point)
+		if hit >= 0: slot = hit
+	var tag := 0
+	var store = inventory.ui.store_panel
+	var store_drag := {}
+	if is_instance_valid(store) and store.is_visible_in_tree():
+		if store.repository.is_visible_in_tree() and store.repository.get_global_rect().has_point(point):
+			tag = STORE_TAG
+		var data: Dictionary = inventory.ui.active_item_drag()
+		if not data.is_empty():
+			var row: Dictionary = inventory.valid_item(data)
+			if row.get("channel") == "M": store_drag = row
+	if is_instance_valid(ui.barter) and ui.barter.active():
+		var grid = ui.barter.view.grids.get("B")
+		if is_instance_valid(grid) and grid.is_visible_in_tree() and grid.get_global_rect().has_point(point):
+			tag = BARTER_TAG
+	var kind := 0
+	var id := INVALID
+	var object_type := 0
+	var position := Vector3.ZERO
+	var associate_type := 0
+	var master := INVALID
+	var container := false
+	if slot < 0 and tag == 0 and not ui.blocks_pointer(point) \
+			and is_instance_valid(ui.world_registry) and is_instance_valid(ui.world_camera):
+		var hit: Dictionary = ui.world_registry.pick(ui.world_camera, point)
+		if not hit.is_empty():
+			var p: Vector3 = hit.position
+			position = Vector3(p.x, -p.z, p.y)
+			if int(hit.id) < 0:
+				kind = 1
+			else:
+				kind = 2
+				id = int(hit.id)
+				var source: Dictionary = inventory.objects.get(id, {})
+				object_type = int(source.get("objectType", 0))
+				var facts: Dictionary = source.get("replicated", {})
+				associate_type = int(facts.get("field908", 0))
+				master = int(facts.get("master", INVALID))
+				if object_type == 6 and source.get("item", {}).has("baseItem"):
+					var base := Items.row(ui.text.tables, "baseitems", int(source.item.baseItem))
+					container = Items.number(base.get("Container")) != 0
+	return ClassDB.class_call_static(BACKEND, &"cx_inv_target", generation, player, view, slot, tag,
+			kind, id, object_type, position.x, position.y, position.z, associate_type,
+			int(store_drag.get("itemId", 0)), int(store_drag.get("width", 0)), int(store_drag.get("height", 0)), master, int(container))
+
+func receive(sync_request := false) -> String:
+	if generation < 0 or (not sync_request and not _current()): return ""
+	var closing := false
+	while true:
+		var event: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_event", generation, player, view)
+		if not event is Array: return str(event)
+		if event.is_empty(): break
+		if event.size() == 16 and event[0] == "Status": closing = event[3] == 0
+		var error := _action(event)
+		if not error.is_empty(): return error
+	var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_flags", generation, player, view)
+	if not flags is int: return str(flags)
+	opened = bool(flags & 1)
+	keyboard = bool(flags & 2)
+	dragging = bool(flags & 4)
+	if opened != inventory.ui.wanted:
+		# A refresh or warm-up can send Status(false) without closing the player window.
+		if not opened and closing and inventory.store.get("open", false):
+			inventory.send_command({"kind":"native-store", "operation":"close", "storeGeneration":int(inventory.store.generation)})
+		var restore := not opened and revealed()
+		inventory.ui.present_received(opened)
+		if restore:
+			ui.restore_inventory_parent()
+			ui.project_inventory_visibility()
+	return ""
+
+func _action(event: Array) -> String:
+	if event.size() != 16: return "Incomplete CX inventory event"
+	var kind: String = event[0]
+	var id: int = event[1]
+	var x: int = event[3]
+	var y: int = event[4]
+	var other: int = event[5]
+	var target: int = event[9]
+	if not event[7].is_empty(): ui.gui_sound_requested.emit(event[7])
+	match kind:
+		"Status":
+			if x != 0: inventory.send_command({"kind":"inventory-open", "windowOnly":true})
+			else: inventory.send_command({"kind":"inventory-close"})
+		"SelectPanel":
+			inventory.page = x
+			inventory.send_command({"kind":"inventory-page", "page":x, "retainBackpackRows":true})
+		"CloseLoot", "CloseContainer", "LootStep":
+			var container_id := int(inventory.containers.get("C", INVALID))
+			if container_id == INVALID or (kind == "CloseLoot" and container_id != other): return ""
+			var op := "use" if kind == "CloseLoot" else "close"
+			if kind == "LootStep":
+				op = "next" if x else "previous"
+			inventory.send_command({"kind":"inventory-container", "operation":op, "targetId":container_id,
+					"containerReceipt":int(inventory.inventories.get("C", {}).get("receipt", -1))})
+		"MoveWindow":
+			# CX already persisted the player window position in its own knobs.
+			pass
+		"HoverItem":
+			if inventory.store.get("open", false): inventory.merchant_hover(id)
+		"Refused":
+			if not event[6].is_empty(): ui.chat.append_message({"text":event[6], "system":true})
+		"Target":
+			ui.desktop.cast_target(id, Vector3.ZERO)
+		"Aim":
+			inventory.ability_requested.emit(id)
+		"Radial":
+			inventory.item_menu(id, get_viewport().get_final_transform().affine_inverse() * Vector2(x, y), event[15])
+		"Use":
+			inventory.send_command({"kind":"item-use", "itemId":id})
+		"Equip":
+			inventory.send_command({"kind":"item-action", "itemId":id, "operation":"equip", "slot":event[2]})
+		"Split":
+			inventory.send_command({"kind":"item-action", "itemId":id, "operation":"split", "amount":x})
+		"Merge":
+			inventory.send_command({"kind":"item-action", "itemId":other, "operation":"merge", "targetItemId":id})
+		"Move", "Take", "Unequip", "Put":
+			var destination: int = event[14]
+			var command := {"kind":"item-action", "itemId":id, "operation":"unequip" if kind == "Unequip" else "move",
+					"x":x, "y":y, "destinationId":destination}
+			if kind == "Take": command.containerReceipt = inventory.inventories.get("C", {}).get("receipt", -1)
+			if destination != player and destination != INVALID and destination != inventory.active_container_id():
+				command.destinationCell = inventory._action_cell(destination)
+			inventory.send_command(command)
+		"Buy", "sell":
+			if not inventory.store.get("open", false): return ""
+			var request := {"kind":"native-store", "operation":"buy" if kind == "Buy" else "sell",
+					"itemId":id, "storeGeneration":int(inventory.store.generation)}
+			if kind == "Buy" and x != 255:
+				request.x = x
+				request.y = y
+			inventory.send_command(request)
+		"quickbar":
+			ui.desktop.assign(x, {"type":1, "itemId":id, "intParam":0xff00ff})
+		"offer":
+			if ui.barter.active(): ui.barter.item_command("add", id)
+		"drop":
+			inventory.send_command({"kind":"item-action", "operation":"drop", "itemId":id, "position":event.slice(11, 14)})
+		"use":
+			inventory.send_command({"kind":"item-use", "itemId":id, "targetId":target})
+		"barter":
+			ui.desktop.command({"kind":"native-barter", "operation":"start", "targetId":target, "itemId":id})
+		"gold":
+			var payment := {"kind":"inventory-gold", "actorId":player, "amount":x, "targetId":id}
+			if id == INVALID: payment.position = event.slice(11, 14)
+			inventory.send_command(payment)
+		_:
+			return "Unknown CX inventory event " + kind
+	return ""

@@ -101,14 +101,19 @@ func render(store: Dictionary) -> void:
 		panel.tabs[index].set_pressed_no_signal(int(store.get("panel",0))==index); panel.tabs[index].disabled=store.get("navigationPending",false)
 	panel.pager.text="%s %d/%d"%[owner_inventory.text_owner.raw({"strRef":0xf85c+int(store.get("panel",0))}),int(store.get("page",0))+1,maxi(1,int(store.get("pageCount",1)))]
 	if hovered_item>=0 and panel.inventory.items.has(hovered_item): hover_item(hovered_item)
+	elif hovered_item>=0 and is_instance_valid(owner_inventory.alloy_inventory): owner_inventory.merchant_hover(hovered_item)
 	else: panel.gold.text=""
 	panel.examine.text=""; panel.examine.set_pressed_no_signal(panel.inventory.examine_mode)
 	if panel.selection.visible: selection_changed(false)
 func hover_item(id: int) -> void:
 	if not built() or not panel.inventory.items.has(id): return
-	hovered_item=id; var row: Dictionary=panel.inventory.items[id]; var name:=str(row.name)
+	hover_row(panel.inventory.items[id])
+func hover_row(row: Dictionary) -> void:
+	if not built(): return
+	hovered_item=int(row.entryId)
+	var name:=str(row.name)
 	if name.length()>33: name=name.left(33)+"..."
-	panel.gold.text=Rich.parse(owner_inventory.text_owner.resolve({"strRef":0xf0b4},owner_inventory.controlled_id,{"localCustomTokens":{0:name,1:str(int(row.price))}})).text
+	panel.gold.text=Rich.parse(owner_inventory.text_owner.resolve({"strRef":0xf0b4 if row.channel=="M" else 0xf0b3},owner_inventory.controlled_id,{"localCustomTokens":{0:name,1:str(int(row.price))}})).text
 	panel.gold.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 func clear_hover(id: int) -> void:
 	if built() and hovered_item==id: hovered_item=-1; panel.gold.text=""
