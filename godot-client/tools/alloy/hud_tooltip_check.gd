@@ -34,6 +34,33 @@ static func _legacy_inventory_idle(ui) -> bool:
 			return false
 	return true
 
+static func _button(window: Window, at: Vector2, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = at
+	event.global_position = at
+	event.pressed = down
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	window.push_input(event, true)
+
+# Drag one known backpack item and cancel inside CX. Never drop it on the
+# world, transfer it to another player or modify the character's loadout.
+static func _cancel_drag(window: Window, cx, hit: Dictionary) -> String:
+	var point := window.get_final_transform().affine_inverse() * Vector2(hit.x, hit.y)
+	if not cx.blocks_pointer(point): return "CX lost the selected backpack hit"
+	Tips._move(window, point)
+	_button(window, point, true)
+	var motion := InputEventMouseMotion.new()
+	motion.position = point + Vector2(9, 0)
+	motion.global_position = motion.position
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	window.push_input(motion, true)
+	var held: bool = cx.dragging
+	if held: preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
+	_button(window, point, false)
+	if not held or cx.dragging or not cx.opened: return "CX drag did not start and cancel on the disclosed item"
+	return ""
+
 static func run_inventory(check, world, visit: Dictionary) -> String:
 	if OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1": return ""
 	var ui = check.session.gameplay_ui
@@ -117,6 +144,10 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 			"page return":
 				if inv.page != result.firstPage or inv.firstPage != inv.lastPage or inv.awaiting >= 0: continue
 				if not inv.icons.any(func(icon): return icon.kind == "Cell" and icon.item == result.hits.Cell.item): continue
+				if check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only:
+					var issue := _cancel_drag(window, cx, result.hits.Cell)
+					if not issue.is_empty(): return issue
+					result.dragCancelled = true
 				result.waiting = "retire"
 				Tips.dismiss(check)
 				ui.desktop.panel("inventory")
@@ -125,6 +156,33 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				if inv.open or inv.keyboard or inv.tips != 0 or not inv.icons.is_empty(): return "Closed CX inventory still active"
 				result.cleared += 1
 				if result.cleared < 2: continue
+				if visit.generation == 1 and check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only:
+					result.waiting = "suspended"
+					ui.set_gui_suspended(true)
+					continue
+				result.waiting = "finished"
+			"suspended":
+				if state.partyPanel != null: continue
+				if ui.presentation_enabled or inv.open: return "Unexpected inventory or HUD while suspended"
+				result.waiting = "inventory alone"
+				ui.toggle_inventory()
+				if not cx.opened or not ui.inventory_revealed(): return "Inventory could not be opened alone"
+			"inventory alone":
+				if state.partyPanel != null or ui.presentation_enabled: return "Inventory reveal also forced the party panel on"
+				if inv.awaiting >= 0 or inv.icons.is_empty(): continue
+				var hit: Dictionary = inv.icons[0]
+				Tips._move(window, window.get_final_transform().affine_inverse() * Vector2(hit.x, hit.y))
+				result.waiting = "inventory pointer"
+			"inventory pointer":
+				if inv.tips <= 0: continue
+				result.isolatedTip = inv.tips
+				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
+				if cx.opened or ui.inventory_revealed(): return "Inventory-only Escape did not close the inventory"
+				ui.set_gui_suspended(false)
+				result.waiting = "finished"
+			"finished":
+				if not ui.presentation_enabled or state.partyPanel == null: continue
+				if inv.open or cx.keyboard: return "Inventory leaked after hide"
 				result.erase("waiting")
 				result.success = true
 				print("ALLOY live • CX inventory • ", result)
