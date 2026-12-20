@@ -84,7 +84,8 @@ function completeCheck(){
   fogVerified:true,environmentVerified:true,startWorldMs:43000,cameraChecks:120,
   lighting:{eyeX:3,eyeY:4,eyeZ:5,rotX:0,rotY:0,rotZ:0,rotW:1,verticalFov:45,timeOfDay:45000,areaFlags:19,windX:1,windY:0,windZ:0,fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
    latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
-  shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
+  shadowMin:4,shadowSamples:120,shadowLights:4,localLights:49,placeableLights:48,
+  localOwners:{placed:48,invalid:0,player:[{program:302,model:'fx_light_clr'}]},
   shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,
@@ -101,7 +102,7 @@ function completeCheck(){
    resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
 }
 
-function receipt(overrides={},active=true,hostState={}){
+function receipt(overrides={},active=true,hostState={},functional=false){
  const finish=host.slice(host.indexOf('async function finish('));
  const check=finish.match(/  if\(alloyRenderer\)\{[\s\S]*?\n  \}\s*if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/);
  assert.ok(check);
@@ -109,7 +110,8 @@ function receipt(overrides={},active=true,hostState={}){
  const value={success:true,alloy_renderer:true,alloy_live_check:completeCheck(),clean_exit:true,
   data_retirement:{pending:0,waiting_frames:0,submitted:5,completed:5,deferred:97,worker_payloads:95,shutdown_payloads:2,min_release_frames:2},
   workers_remaining:0,protocol_finish_ack:true,...overrides};
- runInNewContext(check[0],{alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
+ const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
+ runInNewContext(check[0],{process:{env},alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
  return report;
 }
 
@@ -163,6 +165,18 @@ test('Alloy requires two independently presented visits and complete area retire
  }
  for(const fault of [{surfaceVisible:true},{poseOwners:1},{shadows:{...final.shadows,departing:1}},{particles:null},{particles:{...final.particles,gpuGroups:1}},{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
   assert.equal(accepted({final:{...final,...fault}}),false);
+});
+
+test('DensePerf requires all 48 lamp owners and the controlled wizard’s duration light',()=>{
+ const owners=completeCheck().visits[0].localOwners;
+ for(const fault of [{localLights:48},{placeableLights:47},{localOwners:null},
+  ...[{placed:47},{invalid:1},{player:[]},{player:[...owners.player,...owners.player]},
+   {player:[{program:333,model:'fx_light_clr'}]},{player:[{program:302,model:'fx_placeable01'}]}]
+    .map(change=>({localOwners:{...owners,...change}}))]){
+  const check=completeCheck();
+  Object.assign(check.visits[0],fault);
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
 });
 
 test('a picked Alloy object must be examined before traveling on the same connection to a new area',()=>{
@@ -267,6 +281,37 @@ test('Alloy measurements reject a missing or divergent player transform in any p
    check.visits[0][phase]={...check.visits[0][phase],...fault};
    assert.equal(receipt({alloy_live_check:check}).success,false);
   }
+ }
+});
+
+test('functional Alloy visits require full gameplay checks and cannot satisfy a timing run',()=>{
+ function functionalCheck(){
+  const check=completeCheck(),first=check.visits[0];
+  check.functional_only=true;
+  for(const current of [...check.visits,first.travel,check.final])current.timing=null;
+  first.walk.walk_sun_frames=first.walk.sun_frames;
+  for(const phase of [first.idle,first.orbit,first.walk,first.busy]){
+   phase.functional_only=true;
+   phase.sun_frames=phase.window_presents;
+   for(const field of ['window_totals','window_ms','wall_ms','draw_ms','publication_ms'])delete phase[field];
+  }
+  return check;
+ }
+ const accepts=(check,enabled=true)=>receipt({alloy_live_check:check},true,{},enabled).success;
+ assert.equal(accepts(functionalCheck()),true);
+ assert.equal(accepts(functionalCheck(),false),false);
+ assert.equal(accepts(completeCheck()),false);
+ for(const change of [
+  c=>c.visits[0].travel.timing={},c=>c.visits[1].timing={},
+  c=>c.visits[0].idle.wall_ms={},c=>c.visits[0].busy.window_totals={},
+  c=>c.visits[0].walk.player_frames--,c=>c.visits[0].walk.walk_sun_frames--,
+  c=>c.visits[0].walk.sun_frames--,c=>c.visits[0].orbit.point_frames--,
+  c=>c.visits[0].orbit.max_position_error=3,c=>c.visits[0].busy.grass_frames--,
+  c=>c.visits[0].busy.server_distance=0,c=>c.visits[0].travel.connection=99,
+  c=>c.visits[1].connection=c.visits[0].connection,c=>c.final.textures=1]){
+   const check=functionalCheck();
+   change(check);
+   assert.equal(accepts(check),false,String(change));
  }
 });
 

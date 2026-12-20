@@ -6,7 +6,7 @@ using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
 
-// Opt-in for profiled live sessions and offscreen checks. Keep weak identities
+// Opt-in for live trials and offscreen checks. Keep weak identities
 // across cache eviction, including when a new model has reused the same name.
 internal sealed class ModelLifetimeCheck
 {

@@ -19,6 +19,8 @@ var _area_acknowledged := false
 var _weather_placed_generation := -1
 var _frames := 0
 var _presented_size := Vector2i.ZERO
+var functional_check := OS.get_cmdline_user_args().has("--alloy-live-check") \
+	and OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1"
 var _profile := false
 # Live check only. Match the actor's backend coordinates to the exact
 # presented frame, even when the next simulation step precedes the probe.
@@ -63,7 +65,7 @@ func configure(viewport: Window) -> String:
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
-	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
+	_profile = OS.get_cmdline_user_args().has("--alloy-live-check") and not functional_check
 	_root = viewport
 	_root.disable_3d = true
 	process_priority = 999999
@@ -741,6 +743,7 @@ func _process(delta: float) -> void:
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start
+	if _profile or functional_check:
 		checked_player = -1
 		checked_view = camera.global_transform
 		checked_fov = camera.fov

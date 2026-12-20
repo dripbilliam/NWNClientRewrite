@@ -1901,11 +1901,13 @@ func run() -> void:
 	window_settings.msaa_changed.connect(stock_water_msaa_changed)
 	render_settings.window_settings=window_settings
 	_configure_scene_render_scale()
-	graphics_statistics=GraphicsStatistics.new()
-	host.add_child(graphics_statistics)
-	graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
-	graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
-	render_settings.graphics_statistics_changed.connect(graphics_statistics.set_enabled)
+	# This overlay advances its FPS batches even when hidden.
+	if not _alloy_functional_check:
+		graphics_statistics=GraphicsStatistics.new()
+		host.add_child(graphics_statistics)
+		graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
+		graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
+		render_settings.graphics_statistics_changed.connect(graphics_statistics.set_enabled)
 	session_telemetry = SessionTelemetry.new()
 	host.add_child(session_telemetry)
 	session_telemetry.configure(func(): return world, send)
@@ -2078,7 +2080,8 @@ func run() -> void:
 				configure_keyhole_profile(source)
 				configure_depth_of_field_profile(source)
 				configure_stock_ambient_occlusion_profile(source))
-		render_menu.pregame.source_ready.connect(func(painter, _text, _catalog, _cache): graphics_statistics.bind_fonts(painter.fonts))
+		if is_instance_valid(graphics_statistics):
+			render_menu.pregame.source_ready.connect(func(painter, _text, _catalog, _cache): graphics_statistics.bind_fonts(painter.fonts))
 	render_menu.playing_query=func(): return is_instance_valid(world)
 	render_menu.options_key_query=playing_options_key_allowed
 	render_menu.playing_options_changed.connect(playing_options_changed)
@@ -2362,6 +2365,7 @@ func open_entity_inspector() -> void:
 	render_menu.dismiss()
 	entity_inspector.theme=stock_options.theme; entity_inspector.open()
 func set_profiling(value: bool) -> void:
+	if _alloy_functional_check: return
 	if value and not is_instance_valid(frame_profile):
 		frame_profile=FrameProfile.new(); host.add_child(frame_profile); frame_profile.configure(root,frame_hitch_context); frame_profile.control_file=str(args.get("profile-control","")); frame_profile.control.connect(profile_control)
 		report.frame_profile_summary=frame_profile.summary_stats

@@ -65,6 +65,7 @@ func _ready() -> void:
 			or session.render_pool.native_lighting or session.render_pool.native_surface_output:
 		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
+	result.functional_only = session._alloy_renderer.functional_check
 	result.screen = session.root.current_screen
 	_advance("main menu")
 
@@ -370,6 +371,26 @@ func _aim_preview(world, desktop) -> bool:
 			return true
 	return false
 
+# The installed wizard's ring supplies VFX_DUR_LIGHT_WHITE_15 (175), whose
+# duration program 302 adds a local light alongside the 48 braziers.
+static func _dense_lights(current: Dictionary) -> bool:
+	var owners: Variant = current.get("localOwners")
+	return current.placeableLights == 48 and current.localLights == 49 and owners is Dictionary \
+		and owners.placed == 48 and owners.invalid == 0 and owners.player.size() == 1 \
+		and owners.player[0].program == 302 and owners.player[0].model == "fx_light_clr"
+
+func _entry_state(world, renderer, current: Dictionary) -> void:
+	var state := {"generation": session.epoch, "player": world.controlled_id,
+		"admitted": renderer.has_actor(int(world.controlled_id)), "published": renderer.actor_count(),
+		"actors": current.actors, "playing": current.playingActors, "parts": current.actorParts,
+		"controlled": current.controlled.id if current.controlled is Dictionary else null,
+		"props": current.props, "placed": current.placeableLights, "local": current.localLights,
+		"owners": current.localOwners,
+		"visible": current.surfaceVisible, "aligned": current.surfaceAligned}
+	if result.get("entry_wait", {}) != state:
+		result.entry_wait = state
+		_record()
+
 func _process(_delta: float) -> void:
 	if session.closing: return
 	if Time.get_ticks_msec() >= deadline:
@@ -456,11 +477,26 @@ func _process(_delta: float) -> void:
 			var world = session.world
 			if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.epoch: return
 			if _traveling and (session.epoch <= result.visits[0].generation or world.area_id == result.visits[0].area_id): return
-			if not world.ready_for_control() or not world.terrain.done or not world.object_visuals_complete(): return
-			if not is_instance_valid(session.loading_screen) or session.loading_screen.blocks_input(): return
-			if session.loading_screen.epoch != session.epoch or not session.loading_screen.milestones.get("presented", false) \
-					or not renderer.world_presented(world, session.epoch):
+			var loading = session.loading_screen
+			if not is_instance_valid(loading) or loading.blocks_input(): return
+			# The release milestone freezes when the loading screen closes. Streaming
+			# the remaining objects can outlive it, including across a window change.
+			if loading.epoch != session.epoch or not loading.milestones.get("presented", false):
 				_fail("Loading released without the current Alloy image")
+				return
+			if renderer._owner_id != world.get_instance_id() or renderer._generation != session.epoch \
+					or renderer.frame_count == 0 or not renderer._fault.is_empty():
+				_fail("Alloy lost the presented world after loading")
+				return
+			if not world.ready_for_control() or not world.terrain.done or not world.object_visuals_complete(): return
+			if not renderer.world_presented(world, session.epoch):
+				var window: Window = session.root
+				var pending := {"generation": session.epoch, "visible": window.visible, "mode": window.mode,
+					"transparent": window.transparent, "background": window.transparent_bg,
+					"size": str(window.size), "presented": str(renderer._presented_size)}
+				if result.get("pending_window", {}) != pending:
+					result.pending_window = pending
+					_record()
 				return
 			if is_instance_valid(session.environment.sunlight):
 				_fail("Godot sun active during Alloy output")
@@ -482,6 +518,7 @@ func _process(_delta: float) -> void:
 					return
 			var current: Dictionary = renderer.stats()
 			if int(current.get("frames", 0)) < 8: return
+			_entry_state(world, renderer, current)
 			if not renderer.has_actor(int(world.controlled_id)) or int(current.actors) != renderer.actor_count(): return
 			if not current.controlled is Dictionary or int(current.controlled.id) != int(world.controlled_id): return
 			if int(current.playingActors) == 0 or int(current.actorParts) == 0: return
@@ -499,7 +536,8 @@ func _process(_delta: float) -> void:
 				_fail("The internal scene resolution differs from the game viewport")
 				return
 			# DensePerf authors 80 placements with 48 enabled light objects.
-			if int(current.props) != 80 or int(current.placeableLights) != 48 or int(current.localLights) != 48: return
+			if int(current.props) != 80 or int(current.placeableLights) != 48: return
+			if not _dense_lights(current): return
 			_shadow_min = session.native_point_shadow_limit()
 			_lit_frames_before_camera = int(current.shadows.framesAtBudget)
 			_shadow_samples = 0
@@ -537,6 +575,9 @@ func _process(_delta: float) -> void:
 				return
 			if not _fog_matches(current.lighting):
 				_fail("Alloy fog, player origin or clip planes differ from the active area")
+				return
+			if not _dense_lights(current):
+				_fail("CX lost a DensePerf lamp or the wizard's equipped light")
 				return
 			current.entryPresented = session.loading_screen.epoch == session.epoch and session.loading_screen.milestones.get("presented", false)
 			current.fogVerified = true
@@ -795,6 +836,10 @@ func _process(_delta: float) -> void:
 			if measured.is_empty():
 				_fail(_phases.failure)
 				return
+			if renderer.functional_check:
+				# The ground click can precede the first sampled walking pose.
+				result.visits[0].walk.walk_sun_frames = sun_frames
+				result.visits[0].walk.erase("sun_frames")
 			result.visits[0].walk.merge(measured)
 			_advance("orbit", 30)
 			var orbit := await _phases.orbit()

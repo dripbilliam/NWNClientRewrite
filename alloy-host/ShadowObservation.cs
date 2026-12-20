@@ -132,7 +132,7 @@ public sealed unsafe partial class CasterPass
             }
         }
 
-        internal static object Stats => new
+        internal static object Stats(bool profile) => new
         {
             requested = _slots, warming = _warming, localLights = _locals, boundMaps = _bound,
             currentBound = CurrentBound, departing = _departing, fadeReserve = _cubeLights - _slots,
@@ -144,7 +144,7 @@ public sealed unsafe partial class CasterPass
             indirectCalls = !_active ? 0 : _mdiCalls - _drawStart,
             queuedViews = _queued, bakedViews = !_active ? 0 : _vk.Baked,
             areaViews = _viewsRecorded, areaDispatches = _dispatches, areaDrawCalls = _drawCalls,
-            framesAtBudget = _framesAtBudget, cpuMs = LastShadowMs
+            framesAtBudget = _framesAtBudget, cpuMs = profile ? LastShadowMs : (float?)null
         };
 
         internal static void EndArea()

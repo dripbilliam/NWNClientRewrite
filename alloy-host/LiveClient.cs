@@ -135,10 +135,11 @@ public static unsafe partial class LiveClient
                 grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
                 bake = new { pages = LightmapBake.VkLivePages, hasSet = LightmapBake.SetHash != 0, cubes = !CasterPass.VkBakeCubes.IsNull,
                     refused = LightmapBake.LoadRefusals, loaded = area?.AreaAcknowledged == true },
-                placeableLights = area?.Lamps ?? 0, shadows = CasterPass.ShadowObservation.Stats,
+                placeableLights = area?.Lamps ?? 0, shadows = CasterPass.ShadowObservation.Stats(_timing != null),
                 timing = _timing?.Snapshot(),
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
+                localOwners = _ui != 0 && _modelCheck != null ? area?.LocalLightOwners() : null,
                 shadowLights = area == null ? 0 : FrameInputs.LightsWithCube,
                 screenW = CX.Alloy.Seam.SeamFrame.ScreenW, screenH = CX.Alloy.Seam.SeamFrame.ScreenH,
                 guiScale = CX.Alloy.Seam.SeamFrame.GuiScale,
@@ -181,7 +182,17 @@ public static unsafe partial class LiveClient
                 Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1");
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
                 { AutoFlush = true };
-            _log = new ExtenderLog { Tap = _file.WriteLine };
+            // CX emits periodic Vulkan measurements even without a profiler.
+            // Keep diagnostics, but do not record samples in functional runs.
+            var file = _file;
+            bool functional = !offscreenCheck && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1";
+            _log = new ExtenderLog { Tap = message =>
+            {
+                if (functional && (message.StartsWith("VulkanFrame: [vkgpu]", StringComparison.Ordinal) ||
+                                   message.StartsWith("VulkanFrame: [vkpass]", StringComparison.Ordinal) ||
+                                   message.StartsWith("VulkanFrame: [vkpipe]", StringComparison.Ordinal))) return;
+                file.WriteLine(message);
+            } };
             ConfigureShadows(shadowLights);
             RegisterLightConsumption(FrameRegistry.Global);
             RegisterObjectFactory(FrameRegistry.Global, _log);
@@ -230,7 +241,8 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (_area != null || _resources != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
             if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
-            _modelCheck = profile == 1 || _ui == 0 ? new ModelLifetimeCheck() : null;
+            _modelCheck = profile == 1 || _ui == 0 || Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1"
+                ? new ModelLifetimeCheck() : null;
             var catalog = new SessionCatalog(read, kind, locate)
             {
                 ObserveParsedModel = _modelCheck == null ? null : _modelCheck.Observe
@@ -348,9 +360,9 @@ public static unsafe partial class LiveClient
                 if (_frames > 0) _pendingDelta += delta;
                 return 3;
             }
-            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            long start = _timing == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             bool ready = TexRegistry.TexturesReady();
-            _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (_timing != null) _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (!ready)
             {
                 if (_frames > 0) _pendingDelta += delta;

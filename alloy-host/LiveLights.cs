@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Reflection;
+using CX.Alloy;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 
@@ -32,6 +34,38 @@ internal sealed partial class LiveArea
 {
     private readonly Dictionary<uint, DbId> _lamps = new();
     internal int Lamps => _lamps.Count;
+
+    // Live-check observation only. Use the same CX lookup as SceneFeed.LightingAt
+    // for both part and Lit identities. Never walk or re-evaluate light inputs.
+    private static class LightCheck
+    {
+        internal static readonly Func<nint, DbId> Owner = typeof(SceneFeed)
+            .GetMethod("LightOwner", BindingFlags.Static | BindingFlags.NonPublic, [typeof(nint)])
+            ?.CreateDelegate<Func<nint, DbId>>() ?? throw new MissingMethodException(nameof(SceneFeed), "LightOwner");
+    }
+
+    internal object LocalLightOwners()
+    {
+        var placed = new HashSet<DbId>();
+        var player = new List<object>();
+        int invalid = 0;
+        for (int i = 0; i < FrameInputs.LocalLightCount; ++i)
+        {
+            var owner = LightCheck.Owner(FrameInputs.LocalLightId[i]);
+            if (FrameInputs.LightScene != Scene.Value || !SceneDb.Objects.Valid(owner) ||
+                SceneDb.ObjScene[owner.Index] != Scene) { ++invalid; continue; }
+            if (_lamps.ContainsValue(owner))
+            {
+                if (!placed.Add(owner)) ++invalid;
+            }
+            else if (_actors.TryGetValue(ControlledId, out var actor) &&
+                     _viewLights.Values.FirstOrDefault(light => light.Object == owner) is var view &&
+                     view.Object == owner && view.Parent == actor.Root)
+                player.Add(new { program = view.Program, model = SceneDb.ObjModel[owner.Index]?.Name });
+            else ++invalid;
+        }
+        return new { placed = placed.Count, player, invalid };
+    }
 
     private static int Root(DbId obj)
     {

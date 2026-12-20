@@ -21,7 +21,7 @@ public static unsafe partial class LiveClient
             // first camera sample. Never classify terrain against a missing view.
             if (!area.HasSubmittedCamera && (_ui != 0 || focusX != 0 || focusY != 0 || focusZ != 0))
                 throw new InvalidOperationException("Missing camera for the CX world step.");
-            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            long start = _timing == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             area.AdvanceWorldScene((float)delta, controlled, geometry,
                 new((float)focusX, (float)focusY, (float)focusZ));
             _timing?.SceneStep(start);

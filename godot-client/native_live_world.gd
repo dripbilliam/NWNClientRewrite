@@ -373,6 +373,7 @@ var initial_controlled: Variant=null
 var entry_camera:=preload("res://systems/native_render/entry_camera.gd").new()
 var maximum_distance:=0.0
 var received:=0
+var _alloy_functional_check: bool = OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1" and OS.get_cmdline_user_args().has("--alloy-live-check")
 var samples:=PackedFloat64Array()
 var previous:=0
 var report:={"success":false,"native_rendering":true,"full_migration":false,"performance_accepted":false,"scope":"Live original Prelude through protocol-only JS; native original resource selection/loading, terrain/objects/actors, animation and authoritative motion. Player UI/input/effects integration incomplete."}
@@ -582,7 +583,7 @@ func run() -> void:
 		loading_screen.area_loading_started.connect(func(_generation: int):
 			if is_instance_valid(controller): controller.set_gameplay_input_blocked(true))
 	loading_screen.hint_for_chat=native_loadscreen_hints_in_chatlog
-	if args.get("profile","")=="true":
+	if not _alloy_functional_check and args.get("profile","")=="true":
 		frame_profile=FrameProfile.new(); host.add_child(frame_profile); frame_profile.configure(root,frame_hitch_context); frame_profile.control_file=str(args.get("profile-control","")); frame_profile.control.connect(profile_control)
 		report.frame_profile_summary=frame_profile.summary_stats
 	root.size=Vector2i(1280,800)
@@ -1390,17 +1391,19 @@ func _profile_tick() -> void:
 	_sync_creature_look()
 	phase_began = FrameProfile.begin()
 	var now:=Time.get_ticks_usec()
-	if previous>0:
-		samples.append((now-previous)/1000.0)
-		if interactive and samples.size()>4096: samples=samples.slice(2048)
-	previous=now
+	if not _alloy_functional_check:
+		if previous>0:
+			samples.append((now-previous)/1000.0)
+			if interactive and samples.size()>4096: samples=samples.slice(2048)
+		previous=now
 	if presentation_stats.is_empty() or now-stats_at>100000:
 		creation_runtime_phase("frame:stats-before")
 		var stats_began := FrameProfile.begin()
 		presentation_stats=preload("res://systems/native_render/presentation_counters.gd").capture(world); stats_at=now
 		FrameProfile.finish("root_stats", stats_began)
-		label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
-		if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
+		if not _alloy_functional_check:
+			label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
+			if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
 	var state: Dictionary=presentation_stats
 	creation_runtime_phase("frame:stats-after")
 	if not walkmesh_registered and is_instance_valid(world.surface) and world.surface.ready(): registry.register_walkmesh(world.surface); walkmesh_registered=true
@@ -1484,7 +1487,8 @@ func _profile_tick() -> void:
 			observation.protocol_output = protocol_output.snapshot()
 			observation.record_selection = gameplay_ui.desktop.sheet.selection_timings.duplicate() if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) else {}
 			observation.controlledDistance = maximum_distance
-			observation.fps = Engine.get_frames_per_second()
+			if not _alloy_functional_check:
+				observation.fps = Engine.get_frames_per_second()
 			FrameProfile.finish("root_observation_metadata_ms", phase_began)
 			phase_began = FrameProfile.begin()
 			observation.frame_profile = frame_profile.snapshot() if is_instance_valid(frame_profile) else {}
@@ -2079,7 +2083,7 @@ func accepted_bundle_shutdown_snapshot() -> Dictionary:
 	if not out.enabled:return out
 	out.engine_features=core.feature_totals
 	out.diagnostics={"profiling":FrameProfile.enabled,"pacing":{}}
-	if ClassDB.class_exists("NwnFramePacing") and ClassDB.class_has_method("NwnFramePacing","snapshot"):
+	if not _alloy_functional_check and ClassDB.class_exists("NwnFramePacing") and ClassDB.class_has_method("NwnFramePacing","snapshot"):
 		out.diagnostics.pacing=ClassDB.class_call_static("NwnFramePacing","snapshot",1)
 	out.skin_owners=[]
 	if not is_instance_valid(world):return out

@@ -11,6 +11,7 @@ var world
 var renderer
 var camera: Camera3D
 var _connection: int
+var _functional := false
 var _prior := 0
 var _frame := 0
 var _baseline: Dictionary
@@ -23,6 +24,7 @@ var _max_instances := 0
 var _profile_rows: Array[Dictionary] = []
 var _profile_frame := -1
 var _intervals := 0
+var _included := 0
 var _started := 0
 var failure := ""
 
@@ -52,6 +54,7 @@ func _init(tree) -> void:
 	session = tree
 	world = session.world
 	renderer = session._alloy_renderer
+	_functional = renderer.functional_check
 	camera = session.camera
 	_connection = session.session_connection
 
@@ -79,7 +82,7 @@ func wait_for_crowd() -> bool:
 		if _crowd.ready(world): return true
 	return false
 
-func begin() -> void:
+func begin(walk_deadline := true) -> void:
 	_crowd = Crowd.new()
 	_profile_rows.clear()
 	_wall.clear()
@@ -88,19 +91,24 @@ func begin() -> void:
 	_min_instances = world.instances.size()
 	_max_instances = _min_instances
 	_intervals = 0
+	_included = 0
 	_max_position_error = 0.0
 	_max_angle_error = 0.0
 	_actor_id = int(world.controlled_id)
 	last_avatar = {}
 	_baseline = renderer.stats()
 	_frame = int(renderer.frame_count)
-	_started = Time.get_ticks_usec()
-	_prior = _started
+	if _functional and _baseline.get("timing") != null:
+		failure = "Native timing active during the functional check"
+		return
+	_started = Time.get_ticks_usec() if not _functional or walk_deadline else 0
+	_prior = 0 if _functional else _started
 
 func sample(include: bool) -> void:
-	var tick := Time.get_ticks_usec()
+	if not failure.is_empty(): return
+	var tick := 0 if _functional else Time.get_ticks_usec()
 	if not _same() or renderer.frame_count != _frame + 1:
-		failure = "Missed an Alloy present or changed worlds during timing"
+		failure = "Missed an Alloy present or changed worlds during the phase"
 		return
 	_frame += 1
 	_intervals += 1
@@ -115,6 +123,11 @@ func sample(include: bool) -> void:
 	_max_position_error = maxf(_max_position_error, error.x)
 	_max_angle_error = maxf(_max_angle_error, error.y)
 	if include:
+		_included += 1
+		_min_instances = mini(_min_instances, world.instances.size())
+		_max_instances = maxi(_max_instances, world.instances.size())
+	if _functional: return
+	if include:
 		_crowd.observe(world, tick - _prior)
 		_wall.append(tick - _prior)
 		_publication.append(renderer.publication_us)
@@ -124,8 +137,6 @@ func sample(include: bool) -> void:
 			if is_instance_valid(profiler) and not profiler.rows.is_empty():
 				_profile_frame = FrameProfile.collected_frame
 				_profile_rows.append(profiler.rows.back())
-		_min_instances = mini(_min_instances, world.instances.size())
-		_max_instances = maxi(_max_instances, world.instances.size())
 	_prior = tick
 
 static func _summary(values: Array[int]) -> Dictionary:
@@ -164,29 +175,37 @@ func _profile() -> Dictionary:
 func finish() -> Dictionary:
 	if not _same() or not failure.is_empty(): return {}
 	var end: Dictionary = renderer.stats()
+	if _functional and end.get("timing") != null:
+		failure = "Native timing active during the functional check"
+		return {}
 	var presents := int(end.presents) - int(_baseline.presents)
 	var budget: int = session.native_point_shadow_limit()
 	var grass := int(end.grass.drawn) - int(_baseline.grass.drawn)
 	var lit := int(end.shadows.framesAtBudget) - int(_baseline.shadows.framesAtBudget)
 	var sun := int(end.shadows.sunFrames) - int(_baseline.shadows.sunFrames)
-	if presents != _intervals or _wall.size() < 2 or end.faults or end.skipped \
-			or grass != presents or sun != presents or lit != (presents if budget > 0 else 0) or not end.timing is Dictionary:
-		failure = "Incomplete timing window (%d frames, %d presents, %d sun, %d local)" % [_intervals, presents, sun, lit]
+	if presents != _intervals or _included < 2 or end.faults or end.skipped \
+			or grass != presents or sun != presents or lit != (presents if budget > 0 else 0) \
+			or (not _functional and not end.timing is Dictionary):
+		failure = "Incomplete phase (%d frames, %d presents, %d sun, %d local)" % [_intervals, presents, sun, lit]
 		return {}
+	var report := {"frames": _included, "window_presents": presents,
+		"instances_min": _min_instances, "instances_max": _max_instances,
+		"player_frames": _intervals, "max_position_error": _max_position_error, "max_facing_error_deg": _max_angle_error,
+		"shadow_min": budget, "grass_frames": grass, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}
+	if _functional:
+		report.functional_only = true
+		return report
 	var totals := {}
 	for key in end.timing:
 		totals[key] = end.timing[key] - _baseline.timing[key]
-	var report := {"frames": _wall.size(), "wall_ms": _summary(_wall), "crowd": _crowd.samples, "publication_ms": _summary(_publication),
-		"draw_ms": _summary(_draw), "instances_min": _min_instances, "instances_max": _max_instances,
-		"player_frames": _intervals, "max_position_error": _max_position_error, "max_facing_error_deg": _max_angle_error,
-		"window_presents": presents, "window_ms": (_prior - _started) / 1000.0, "window_totals": totals,
-		"shadow_min": budget, "grass_frames": grass, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}
+	report.merge({"wall_ms": _summary(_wall), "crowd": _crowd.samples, "publication_ms": _summary(_publication),
+		"draw_ms": _summary(_draw), "window_ms": (_prior - _started) / 1000.0, "window_totals": totals})
 	if not _profile_rows.is_empty(): report.profile = _profile()
 	return report
 
 func idle() -> Dictionary:
 	if not await _drain(): return {}
-	begin()
+	begin(false)
 	for i in 120:
 		await session.process_frame
 		sample(true)
@@ -197,7 +216,7 @@ func orbit() -> Dictionary:
 	if not await _drain(): return {}
 	var axis := camera.get_camera_transform().basis.x
 	var peak := 0.0
-	begin()
+	begin(false)
 	for i in 120:
 		session.controller.orbit(Vector2(4.0 if i < 60 else -4.0, 0.0))
 		await session.process_frame
@@ -234,7 +253,7 @@ func busy() -> Dictionary:
 	if not session.world_action(hit) or int(session.report.get("pointer_commands", 0)) != commands + 1:
 		failure = "Busy walk waypoint rejected"
 		return {}
-	begin()
+	begin(false)
 	var last_motion := _started
 	var settled := 0
 	while not session.closing:
@@ -262,9 +281,11 @@ func busy() -> Dictionary:
 		previous_axis = axis
 		prior = pose
 		var received: Vector3 = current.position
+		# In the functional run start a settle deadline only when movement stops.
+		if _functional and not moving and settled == 1: last_motion = Time.get_ticks_usec()
 		settled += 1
-		if settled <= DRAIN or _prior - last_motion < 300000 or start.x - received.x < DISTANCE - 0.25 or origin.x - pose.x < DISTANCE - 0.25:
-			continue
+		if settled <= DRAIN or start.x - received.x < DISTANCE - 0.25 or origin.x - pose.x < DISTANCE - 0.25: continue
+		if (Time.get_ticks_usec() if _functional else _prior) - last_motion < 300000: continue
 		var report := finish()
 		if report.is_empty(): return {}
 		report.server_distance = Vector2(received.x - start.x, received.y - start.y).length()

@@ -412,6 +412,15 @@ async function finish(reason){
   if(alloyLiveTrial){
    report.alloyLiveCheck=value.alloy_live_check??null;
    const check=report.alloyLiveCheck,visits=check?.visits,last=check?.final;
+   // Only an explicitly functional trial may omit measurements. Never infer the
+   // trial type from a missing timer or a partially populated phase report.
+   const functionalOnly=process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
+   const timingFields=['wall_ms','window_ms','draw_ms','publication_ms','window_totals','profile','crowd'];
+   const noMeasurements=row=>timingFields.every(key=>!Object.hasOwn(row,key));
+   const trialMode=row=>functionalOnly
+    ? row?.functional_only===true&&noMeasurements(row)&&!Object.hasOwn(row,'timing')
+    : row?.functional_only===undefined||row.functional_only===false;
+   const nativeMode=visit=>functionalOnly?visit?.timing===null&&noMeasurements(visit):visit?.timing!==null;
    // Each camera pass runs for at least 120 frames. The next visit starts
    // after the last world's retirement, even when its generation is reused.
    const requestedShadows=Number(arg('native-shadow-lights')??1);
@@ -432,7 +441,9 @@ async function finish(reason){
      Math.abs(Math.hypot(l.rotX,l.rotY,l.rotZ,l.rotW)-1)<0.001&&l.verticalFov>0&&l.verticalFov<180&&
      s.currentBound===n&&Number.isSafeInteger(s.departing)&&s.departing>=0&&Number.isSafeInteger(s.fadeReserve)&&
      s.departing<=s.fadeReserve&&s.boundMaps===n+s.departing&&visit.shadowLights===s.boundMaps&&
-     visit.placeableLights===48&&visit.localLights===48&&
+     visit.placeableLights===48&&visit.localLights===49&&visit.localOwners?.placed===48&&visit.localOwners.invalid===0&&
+     Array.isArray(visit.localOwners.player)&&visit.localOwners.player.length===1&&
+     visit.localOwners.player[0]?.program===302&&visit.localOwners.player[0].model==='fx_light_clr'&&
      (n===0?(visit.shadowLights===0&&s.boundMaps===0):
        (s.gatherActive===true&&s.staged>0&&s.areaViews>0&&s.areaDispatches>0&&s.areaDrawCalls>0));
    };
@@ -466,7 +477,7 @@ async function finish(reason){
    };
    const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.castLive===false&&g.cascadeMask===0&&g.sampledMask===0&&g.reuseFrames===0&&
     [g.materials,g.ready,g.classified,g.enrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
-   const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&mapped(visit)&&
+   const rendered=(visit,index)=>visit?.faults===0&&nativeMode(visit)&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&mapped(visit)&&
     grassRendered(visit.grass,visit.tiles)&&Number.isSafeInteger(visit.grassRefreshWait)&&
     visit.grassRefreshWait>=0&&visit.grassRefreshWait<=3&&visit.grass.reuseFrames>=visit.grassRefreshWait&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
@@ -480,7 +491,7 @@ async function finish(reason){
     visit.camera_degrees>=0.025*180/Math.PI&&visit.camera_degrees<=180;
    const movement=visits?.[0]?.walk;
    const walked=movement?.ground_hit===true&&Number.isSafeInteger(movement.presents)&&movement.presents>=2&&
-    movement.sun_frames===movement.presents&&movement.lit_frames===(requestedShadows>0?movement.presents:0)&&
+    (functionalOnly?movement.walk_sun_frames:movement.sun_frames)===movement.presents&&movement.lit_frames===(requestedShadows>0?movement.presents:0)&&
     [movement.server_distance,movement.client_distance].every(d=>Number.isFinite(d)&&d>0.2&&d<2)&&
     Math.abs(movement.server_distance-movement.client_distance)<=0.05&&Number.isFinite(movement.alloy_distance)&&
     Math.abs(movement.server_distance-movement.alloy_distance)<=0.05&&Number.isSafeInteger(movement.joint_poses)&&
@@ -498,20 +509,24 @@ async function finish(reason){
     tab?.resident===true&&Number.isSafeInteger(tab.roots)&&tab.roots>=2&&Number.isSafeInteger(tab.quads)&&tab.quads>=2;
    const traveled=Number.isSafeInteger(first?.trigger)&&first.trigger>0&&rendered(travel,1)&&
     travel.connection===first.connection&&travel.generation>first.generation&&travel.area_id!==first.area_id;
-   const timings=phase=>{
-    const t=phase?.window_totals,n=phase?.window_presents;
-    return t&&Number.isSafeInteger(n)&&Number.isSafeInteger(phase.frames)&&phase.frames>=2&&n>=phase.frames&&
+   const phaseComplete=phase=>{
+    const n=phase?.window_presents;
+    if(!(trialMode(phase)&&Number.isSafeInteger(n)&&Number.isSafeInteger(phase.frames)&&phase.frames>=2&&n>=phase.frames&&
      phase.player_frames===n&&Number.isFinite(phase.max_position_error)&&phase.max_position_error>=0&&phase.max_position_error<=0.001&&
      Number.isFinite(phase.max_facing_error_deg)&&phase.max_facing_error_deg>=0&&phase.max_facing_error_deg<=0.05&&
-     t.gpu_frames===n&&phase.grass_frames===n&&Number.isFinite(phase.window_ms)&&phase.window_ms>0&&phase.end_particles>0&&
+     phase.grass_frames===n&&Number.isSafeInteger(phase.end_particles)&&phase.end_particles>0&&
      phase.shadow_min===requestedShadows&&phase.point_frames===(requestedShadows>0?n:0)&&
-     phase.instances_min>0&&phase.instances_max>=phase.instances_min&&
+     Number.isSafeInteger(phase.instances_min)&&Number.isSafeInteger(phase.instances_max)&&
+     phase.instances_min>0&&phase.instances_max>=phase.instances_min))return false;
+    if(functionalOnly)return phase.sun_frames===n;
+    return phase.window_totals?.gpu_frames===n&&Number.isFinite(phase.window_ms)&&phase.window_ms>0&&
      ['wall_ms','draw_ms','publication_ms'].every(field=>['mean','p95','p99'].every(k=>{
       const x=phase[field]?.[k];return Number.isFinite(x)&&x>0;
      })&&phase[field].p95<=phase[field].p99);
    };
    const swept=phase=>phase?.peak_degrees>1&&phase.end_degrees>=0&&phase.end_degrees<phase.peak_degrees*0.5;
-   const timed=['idle','walk','orbit','busy'].every(k=>timings(first?.[k]))&&
+   const phasesComplete=trialMode(check)&&(!functionalOnly||nativeMode(last))&&
+    ['idle','walk','orbit','busy'].every(k=>phaseComplete(first?.[k]))&&
     first.idle.frames===120&&first.orbit.frames===120&&swept(first.orbit)&&swept(first.busy)&&
     first.busy.frames>=15&&[first.busy.server_distance,first.busy.display_distance].every(d=>d>=2.75&&d<3.5);
    const data=value.data_retirement;
@@ -525,7 +540,7 @@ async function finish(reason){
     [target.x,target.y,target.z,target.sizeX,target.sizeY,target.range,target.r,target.g,target.b,target.a].every(Number.isFinite)&&
     target.sizeX>0&&target.a>0&&last?.targetPreview?.active===false&&
     last.targetPreview.type===0&&last.targetPreview.shape===0&&last.targetPreview.range===0;
-   const complete=released&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=released&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
