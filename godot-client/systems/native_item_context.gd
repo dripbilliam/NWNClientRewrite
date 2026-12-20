@@ -109,7 +109,8 @@ func _inventory_subject(row: Dictionary) -> Dictionary:
 	if row.channel!="C": actions.erase("container_owned")
 	return {"cell":[row.get("slot"),row.get("x"),row.get("y")],"price":row.get("price"),
 		"item":source.get("item"),"location":null if is_instance_valid(alloy_menu) else source.get("inventoryLocation"),
-		"merchantAdmission":source.get("inventoryAdmission") if row.channel=="M" else null,
+		"merchantAdmission":source.get("inventoryAdmission") if row.channel=="M" or
+			(is_instance_valid(alloy_menu) and actions.store and row.channel in ["R","I"]) else null,
 		"actorLifetime":inventory.objects.get(inventory.controlled_id,{}).get("clientKnownLifetime"),
 		"lifetime":source.get("clientKnownLifetime"),"equipmentOwner":source.get("equipmentOwnerId"),
 		"container":inventory.container_serial if row.channel=="C" else -1,"actions":actions}

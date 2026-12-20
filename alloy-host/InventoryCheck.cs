@@ -104,7 +104,9 @@ internal sealed partial class LiveArea
         List<object> icons = new();
         List<object>? moveCells = null;
         if (window.Open && !inv.Associate && associate == null &&
-            Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1")
+            (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1" ||
+             Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_CHECK") == "1" &&
+             Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_DRAG") == "1"))
         {
             // Only the isolated server check observes cell centres. CX supplies the visible grid,
             // resolves every hit and exposes its own repository row for the one-cell round trip.
@@ -159,6 +161,7 @@ internal sealed partial class LiveArea
             skinMissing = inv.Associate ? InventoryService.AssociateSkinMissing : InventoryService.StandaloneSkinMissing,
             keyboard = InventoryService.StandaloneKeyboard, search = window.Search.Length,
             tips = window.Open ? window.TipBatch?.VertexCount ?? 0 : 0,
+            storeDrag = inv.Input.StoreDrag is (uint itemId, int w, int h) && w > 0 ? new { itemId, w, h } : null,
             icons, moveCells, menu = inv.Associate ? null : ItemMenuStats(), owners = IconOwners.Count, commands = inv.Events.Count
         };
     }

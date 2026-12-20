@@ -1,6 +1,6 @@
 extends "res://tools/alloy/live_check.gd"
 ## The fixed solo GodotJournal2 fixture supplies a finite merchant and gold.
-## Buy exactly one new cloth by confirmation. Return only that same purchase.
+## Buy one new cloth by confirmation or drag. Return only that same purchase.
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 var _visit := {}
@@ -12,10 +12,12 @@ var _slot := -1
 var _view := -1
 var _pixel := Vector2i.ZERO
 var _operations: Array[String] = []
+var _drag_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_DRAG") == "1"
+var _drop_at := Vector2.INF
 
 func _ready() -> void:
 	result.merge({"kind":"store", "endpoint":"127.0.0.1:5135", "fixtureRequests":0,
-			"store":{"hits":[], "windows":[]}}, true)
+			"store":{"hits":[], "windows":[], "dragPurchase":_drag_purchase}}, true)
 	super._ready()
 	if not is_processing(): return
 	if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") != "1" \
@@ -88,6 +90,103 @@ func _caption(native: Dictionary, slot: int) -> String:
 		if label.slot == slot and label.text != 0 and label.vertices > 0: return str(label.caption)
 	return ""
 
+# Only the isolated test client requests focus, once. The full UiHost route
+# needs a foreground window for a real inventory press.
+func _focused(cx) -> bool:
+	var window: Window = session.root
+	if not window.has_focus():
+		if not result.store.has("focusRequested"):
+			result.store.focusRequested = true
+			window.unfocusable = false
+			window.grab_focus()
+		return false
+	if not cx.ui.chat.active() or not cx.ui.chat._focused: return false
+	result.store.focused = true
+	return true
+
+func _motion(window: Window, start: Vector2, finish: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = finish
+	motion.global_position = finish
+	motion.relative = finish - start
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	window.push_input(motion, true)
+
+func _drag_to_bag(inv, skin, state: Dictionary) -> String:
+	var window: Window = session.root
+	var cx = inv.alloy_inventory
+	var bag: Variant = state.inventory
+	if bag == null or not bag.open or bag.owner != result.actor or bag.associate != null or bag.awaiting >= 0: return ""
+	if not _focused(cx): return ""
+	var start := _point(skin, _slot)
+	if not start.is_finite() or not _in(inv, "M") or _before.has(_item) or inv.pending.has(_item) \
+			or window.gui_is_dragging() or cx.dragging or cx.keyboard or Input.is_key_pressed(KEY_CTRL) \
+			or Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_ALT):
+		return "Not a current merchant drag source"
+	if not bag.moveCells is Array: return "No CX backpack hit observations"
+	# Select a visible empty hit. InventoryWindow.StoreCell decides whether
+	# the whole item fits, and InventoryService supplies its wire coordinates.
+	for cell in bag.moveCells:
+		if cell.item != 0x7f000000: continue
+		var at := window.get_final_transform().affine_inverse() * Vector2(cell.x, cell.y)
+		if not cx.blocks_pointer(at) or cx.ui.chat.blocks_pointer(at) or skin.blocks_pointer(at): continue
+		_drop_at = at
+		result.store.emptyCell = cell
+	if not _drop_at.is_finite(): return "No exposed empty CX bag hit"
+	Pointer._move(window, start)
+	if window.gui_get_hovered_control() != skin.buttons[_slot]: return "Merchant drag source not under the pointer"
+	Hud._button(window, start, true)
+	# Start over the held stock button. InventoryWindow accepts ordinary
+	# motion over the bag until the window is already dragging.
+	var lift := start.move_toward(_drop_at, 20.0)
+	if skin.pick(lift) != _slot or skin._pressed != _slot:
+		return "Merchant lift at %s hit %d, press %d, capture %s, viewport %s, chat %s" % [
+				start, skin.pick(lift), skin._pressed, skin._capture.active(),
+				window.gui_get_hovered_control() == skin.buttons[_slot], cx.ui.chat.blocks_pointer(start)]
+	_motion(window, start, lift)
+	if not window.gui_is_dragging() or skin.active_drag().get("itemId") != _item:
+		return "Merchant did not start the selected stock drag"
+	_motion(window, lift, _drop_at)
+	result.store.bagView = bag.view
+	result.store.bagPage = bag.page
+	_advance("held purchase", 15)
+	return ""
+
+func _drop_purchase(inv, skin, state: Dictionary) -> String:
+	var window: Window = session.root
+	var bag: Variant = state.inventory
+	var native: Dictionary = state.store
+	if not _in(inv, "M") or _before.has(_item) or not window.has_focus() or not _drop_at.is_finite() \
+			or _operations != ["page","page","panel","panel"] or not window.gui_is_dragging() \
+			or skin.active_drag().get("itemId") != _item or not inv.alloy_inventory.blocks_pointer(_drop_at):
+		return "Merchant drag changed before CX received it"
+	if bag == null or bag.view != result.store.bagView or bag.page != result.store.bagPage \
+			or bag.awaiting >= 0 or not bag.moveCells.has(result.store.emptyCell):
+		return "Backpack target changed while holding merchant stock"
+	if native.drag == null or bag.storeDrag == null:
+		var point := window.get_mouse_position()
+		result.store.waitingDrag = {"viewport":[point.x, point.y], "event":[_drop_at.x, _drop_at.y],
+				"image":native.drag, "input":bag.storeDrag, "slot":skin._native_drag}
+		return ""
+	result.store.erase("waitingDrag")
+	if native.drag.item != _item or native.drag.slot != _slot or bag.storeDrag.itemId != _item:
+		return "CX received a different merchant item"
+	if not result.store.has("cancelledDrag"):
+		result.store.cancelledDrag = native.drag
+		window.gui_cancel_drag()
+		Hud._button(window, _drop_at, false)
+		_advance("cancelled drag", 15)
+		return ""
+	result.store.targetView = bag.view
+	result.store.targetPage = bag.page
+	result.store.held = native
+	result.store.bagDrag = bag.storeDrag
+	Hud._button(window, _drop_at, false)
+	if window.gui_is_dragging() or not skin.active_drag().is_empty() or _operations != ["page","page","panel","panel","buy"]:
+		return "CX did not issue one drag purchase and release the source"
+	_advance("purchased", 20)
+	return ""
+
 # With the full HUD visible, CX routes inventory input through UiHost.
 # Send normal window events, including the movement that establishes the drag.
 func _resell(inv, skin, inventory: Dictionary) -> String:
@@ -102,32 +201,33 @@ func _resell(inv, skin, inventory: Dictionary) -> String:
 			break
 	if not start.is_finite(): return ""
 	var rect: Rect2 = skin._bounds(9)
-	var finish: Vector2 = skin.get_global_transform_with_canvas() * rect.get_center()
+	var canvas: Transform2D = skin.get_global_transform_with_canvas()
+	var finish: Vector2 = canvas * rect.get_center()
+	# InventoryService.DropInWorld declines releases over another CX window.
+	# Ask CX which points are exposed, even when GuiPass can hit the grid below.
+	result.store.coveredCenter = cx.ui.chat.blocks_pointer(finish)
+	if result.store.coveredCenter:
+		for y in 10:
+			var at: Vector2 = canvas * Vector2(rect.get_center().x, rect.position.y + rect.size.y * (y + 0.5) / 10.0)
+			if cx.ui.chat.blocks_pointer(at) or cx.blocks_pointer(at): continue
+			var hit: int = skin.pick(at)
+			if hit == 9 or hit >= 32:
+				finish = at
+				break
+	result.store.coveredDrop = cx.ui.chat.blocks_pointer(finish)
+	result.store.dropPoint = [finish.x, finish.y]
+	if result.store.coveredDrop: return "CX chat covers the merchant grid"
 	var slot: int = skin.pick(finish)
 	if not rect.has_area() or (slot != 9 and slot < 32) or not cx.blocks_pointer(start) or cx.blocks_pointer(finish) \
 			or cx.keyboard or cx.dragging or window.gui_is_dragging() or Input.is_key_pressed(KEY_CTRL) \
 			or Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_ALT):
 		return "Missing unobstructed CX backpack or merchant grid hit"
-	if _before.has(_item) or not _in(inv, "R") or inv.pending.has(_item):
+	if _before.has(_item) or not _in(inv, "R") or inv.pending.has(_item) or not skin.accepts_drop("sell", _item):
 		return "Refusing to sell anything other than the newly received cloth"
-	# Only the isolated foreground test requests focus, once. CX's full
-	# UiHost route rejects presses while the window is in the background.
-	if not window.has_focus():
-		if not result.store.has("focusRequested"):
-			result.store.focusRequested = true
-			window.unfocusable = false
-			window.grab_focus()
-		return ""
-	if not cx.ui.chat.active() or not cx.ui.chat._focused: return ""
-	result.store.focused = true
+	if not _focused(cx): return ""
 	Pointer._move(window, start)
 	Hud._button(window, start, true)
-	var motion := InputEventMouseMotion.new()
-	motion.position = finish
-	motion.global_position = finish
-	motion.relative = finish - start
-	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
-	window.push_input(motion, true)
+	_motion(window, start, finish)
 	var held: bool = cx.dragging
 	Hud._button(window, finish, false)
 	if not held or cx.dragging or not cx.opened or _operations != ["page","page","panel","panel","buy","sell"]:
@@ -218,6 +318,18 @@ func _stages(ui, state: Dictionary) -> String:
 					_advance("hover", 15)
 					break
 				return ""
+	if step == "held purchase": return _drop_purchase(inv, skin, state)
+	if step == "cancelled drag":
+		if _operations != ["page","page","panel","panel"] or inv.pending.has(_item) \
+				or not _in(inv, "M") or gold != proof.beforeGold or store.gold != 100000:
+			return "Cancelled merchant drag changed the purchase or server balances"
+		if native.drag != null or state.inventory == null or state.inventory.storeDrag != null: return ""
+		if session.root.gui_is_dragging() or not skin.active_drag().is_empty() or native.confirmation != null:
+			return "Merchant held the cancelled purchase"
+		proof.cancelledDragCleared = true
+		if skin._capture.active(): return "Stock retained pointer capture after drag cancellation"
+		proof.captureReleased = true
+		return _drag_to_bag(inv, skin, state)
 	if step in ["hover","cancel purchase","cancelled","confirm purchase"]:
 		if not _in(inv, "M") or inv.pending.has(_item) or gold != proof.beforeGold \
 				or _operations != ["page","page","panel","panel"]:
@@ -229,6 +341,7 @@ func _stages(ui, state: Dictionary) -> String:
 		if step == "cancelled":
 			if native.confirmation != null or (is_instance_valid(skin.confirmation) and skin.confirmation.visible): return ""
 			proof.cancelled = true
+			if _drag_purchase: return _drag_to_bag(inv, skin, state)
 			return _click(skin, _slot, "confirm purchase")
 		if native.confirmation == null or not is_instance_valid(skin.confirmation) or not skin.confirmation.visible or native.confirmation.vertices <= 0 \
 				or not _caption(native, 16).contains(str(proof.price)): return ""
@@ -241,6 +354,9 @@ func _stages(ui, state: Dictionary) -> String:
 		if native.confirmation != null or (is_instance_valid(skin.confirmation) and skin.confirmation.visible) or inv.pending.has(_item) \
 				or not _in(inv, "R") or gold != proof.beforeGold - proof.price or state.inventory == null: return ""
 		if native.items.any(func(row): return row.item == _item): return ""
+		if store.gold != 100000 + proof.price or store.get("lastTransaction", {}).get("itemId") != _item: return ""
+		if native.drag != null or state.inventory.storeDrag != null: return "Merchant drag survived the purchase"
+		proof.dragRetired = true
 		proof.boughtGold = gold
 		proof.credit = inv.store_price(inv.objects[_item].item, false)
 		if proof.credit <= 0: return "Expected a nonzero sale quote"
@@ -248,6 +364,7 @@ func _stages(ui, state: Dictionary) -> String:
 	if step == "resold":
 		if not _in(inv, "M") or inv.pending.has(_item) or gold != proof.boughtGold + proof.credit \
 				or not native.items.any(func(row): return row.item == _item): return ""
+		if store.gold != 100000 + proof.price - proof.credit or store.get("lastTransaction", {}).get("itemId") != _item: return ""
 		proof.soldGold = gold
 		proof.resold = native
 		return _click(skin, 0, "merchant closed")

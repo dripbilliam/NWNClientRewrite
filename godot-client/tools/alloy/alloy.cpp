@@ -194,10 +194,10 @@ struct Client {
  int (*cx_inv_key)(int, uint32_t, int64_t, int, int, int, int, const char*, int*);
  int (*cx_inv_hit)(int, uint32_t, int64_t, int, int, int*);
  int (*cx_inv_flags)(int, uint32_t, int64_t, int*);
- int (*cx_inv_state)(int, uint32_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int);
+ int (*cx_inv_state)(int, uint32_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, uint32_t, int, int);
  int (*cx_inv_pointer)(int, uint32_t, int64_t, int, int, int, int, int, int*);
  int (*cx_inv_toggle)(int, uint32_t, int64_t, int, int*);
- int (*cx_inv_target)(int, uint32_t, int64_t, int, int, int, uint32_t, int, double, double, double, int, uint32_t, int, int, uint32_t, int);
+ int (*cx_inv_target)(int, uint32_t, int64_t, int, int, int, uint32_t, int, double, double, double, int, uint32_t, int);
  int (*cx_inv_event)(int, uint32_t, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, uint32_t, const char*, const char*, int, uint32_t, int, double, double, double, uint32_t, int));
  int (*cx_bar_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
  int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
@@ -1264,7 +1264,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
-constexpr uint32_t MaxArgs = 18;
+constexpr uint32_t MaxArgs = 19;
 struct Method {
  Op op;
  const char* name;
@@ -1430,10 +1430,10 @@ Method methods[] = {
  {Op::CxInvKey, "cx_inv_key", "iuliiiis", {"generation", "owner", "view", "key", "shift", "ctrl", "alt", "text"}},
  {Op::CxInvHit, "cx_inv_hit", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::CxInvFlags, "cx_inv_flags", "iul", {"generation", "owner", "view"}},
- {Op::CxInvState, "cx_inv_state", "iuliiiiiiiiiiiii", {"generation", "owner", "view", "modal", "shift", "ctrl", "alt", "x", "y", "targeting", "dragging", "clicks", "can_warmup", "is_familiar", "all_associates_can_interact", "revealed"}},
+ {Op::CxInvState, "cx_inv_state", "iuliiiiiiiiiiiiiuii", {"generation", "owner", "view", "modal", "shift", "ctrl", "alt", "x", "y", "targeting", "dragging", "clicks", "can_warmup", "is_familiar", "all_associates_can_interact", "revealed", "store_item", "store_w", "store_h"}},
  {Op::CxInvPointer, "cx_inv_pointer", "iuliiiii", {"generation", "owner", "view", "button", "down", "x", "y", "wheel"}},
  {Op::CxInvToggle, "cx_inv_toggle", "iuli", {"generation", "owner", "view", "down"}},
- {Op::CxInvTarget, "cx_inv_target", "iuliiiuifffiuiiui", {"generation", "owner", "view", "slot", "gui_tag", "kind", "target", "type", "x", "y", "z", "associate_type", "store_item", "store_w", "store_h", "master", "container"}},
+ {Op::CxInvTarget, "cx_inv_target", "iuliiiuifffiui", {"generation", "owner", "view", "slot", "gui_tag", "kind", "target", "type", "x", "y", "z", "associate_type", "master", "container"}},
  {Op::CxInvEvent, "cx_inv_event", "iul", {"generation", "owner", "view"}},
  {Op::CxBarOpen, "cx_bar_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
  {Op::CxBarSlot, "cx_bar_slot", "iuliiuuiiisss", {"generation", "owner", "view", "index", "type", "item", "item2", "param", "disabled", "outline", "icon", "count", "tooltip"}},
@@ -2409,7 +2409,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxInvState: {
    rc = client.cx_inv_state(integers[0], object_ids[1], signed64, integers[3], integers[4], integers[5],
        integers[6], integers[7], integers[8], integers[9], integers[10], integers[11],
-       integers[12], integers[13], integers[14], integers[15]);
+       integers[12], integers[13], integers[14], integers[15], object_ids[16], integers[17], integers[18]);
    break;
   }
   case Op::CxInvPointer: {
@@ -2428,7 +2428,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxInvTarget: {
    rc = client.cx_inv_target(integers[0], object_ids[1], signed64, integers[3], integers[4], integers[5],
        object_ids[6], integers[7], numbers[8], numbers[9], numbers[10], integers[11],
-       object_ids[12], integers[13], integers[14], object_ids[15], integers[16]);
+       object_ids[12], integers[13]);
    break;
   }
   case Op::CxInvEvent: {

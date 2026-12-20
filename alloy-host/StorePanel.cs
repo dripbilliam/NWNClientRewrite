@@ -365,7 +365,10 @@ internal sealed partial class LiveArea
         else
         {
             DbId obj = slot >= 32 ? _storeItems[slot - 32].Image : _storeControls[slot];
-            HitFeed.Sync();
+            // Stock replaced before the next frame can reuse slots already in
+            // the dirty list. Fold checks their new marks even at the same count.
+            if (!_storePlaced) HitFeed.Fold();
+            else HitFeed.Sync();
             rect = SheetBox(SceneDb.HitObjBMin[obj.Index], SceneDb.HitObjBMax[obj.Index]);
         }
         rect.X -= extent.X;

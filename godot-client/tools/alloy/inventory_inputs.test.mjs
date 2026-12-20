@@ -12,6 +12,7 @@ import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_h
 import {NativeMessageWriter} from '../../../src/native_message.js';
 import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
 import {NetworkWorld} from '../../../src/network_world.js';
+import {storeRequest} from '../../../src/network_store.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 
@@ -382,6 +383,55 @@ test('a CX purchase needs the same disclosed merchant membership, cell, cost and
  assert.notEqual(cell().inventoryAdmission,fresh.inventoryAdmission);
  await assert.rejects(buy(fresh),/stock selection changed/);
  assert.equal(sent.length,2);
+});
+
+test('CX sales require a current backpack or equipment admission before sending',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000113;
+ t.after(()=>s.disconnect());
+ const w=s.world;
+ w.cxInventory=true;
+ w.apply({kind:'store-open',panel:0,buyRate:100,gold:500});
+ const sale={areaId:AREA,areaGeneration:2,actorId:PC,storeGeneration:w.store.generation,operation:'sell',itemId};
+ const add={action:'inventory',operation:'A',id:itemId,item:{baseItem:1,field454:2,cost:17}};
+ const bag={...add,channel:'R',x:3,y:1},worn={...add,channel:'I',slot:2};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const sell=sourceCell=>s.storeInput({...sale,sourceCell});
+ const admission=()=>w.registry.get(itemId).inventoryAdmission;
+ await update(bag);
+ const held={channel:'R',ownerId:PC,x:3,y:1,stack:2,inventoryAdmission:admission()};
+ await assert.rejects(s.storeInput(sale),/selection changed/);
+ for(const change of [{inventoryAdmission:undefined},{inventoryAdmission:0},{inventoryAdmission:null},
+  {ownerId:AREA},{channel:'C'},{x:2},{y:0},{stack:undefined},{stack:1}])
+  await assert.rejects(sell({...held,...change}),/selection changed/);
+ await update({action:'inventory',channel:'R',operation:'D',id:itemId},bag);
+ assert.notEqual(admission(),held.inventoryAdmission);
+ await assert.rejects(sell(held),/selection changed/);
+ assert.equal(sent.length,0);
+ assert.equal((await sell({...held,inventoryAdmission:admission()})).sent,true);
+ await update(worn);
+ const slot={channel:'I',ownerId:PC,slot:2,stack:2,inventoryAdmission:admission()};
+ await assert.rejects(sell({...slot,inventoryAdmission:undefined}),/selection changed/);
+ await assert.rejects(sell({...slot,slot:4}),/selection changed/);
+ await update({action:'inventory',channel:'I',operation:'D',slot:2,id:itemId},worn);
+ assert.notEqual(admission(),slot.inventoryAdmission);
+ await assert.rejects(sell(slot),/selection changed/);
+ assert.equal(sent.length,1);
+ assert.equal((await sell({...slot,inventoryAdmission:admission()})).sent,true);
+ const wire=[...storeRequest(sale)];
+ assert.deepEqual(sent,[wire,wire]);
+ assert.equal(w.registry.get(itemId).inventoryLocation.channel,'I');
+ assert.equal(w.store.gold,500);
+});
+
+test('the independent Godot store keeps its original sale request without CX admission',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000114;
+ t.after(()=>s.disconnect());
+ s.world.apply({kind:'store-open',panel:0,buyRate:100,gold:500});
+ await deliver({kind:'object-updates',complete:true,records:[
+  {action:'inventory',channel:'R',operation:'A',id:itemId,x:3,y:1,item:{baseItem:1,field454:2,cost:17}}]});
+ const sale={areaId:AREA,areaGeneration:2,actorId:PC,storeGeneration:s.world.store.generation,operation:'sell',itemId};
+ assert.equal((await s.storeInput(sale)).sent,true);
+ assert.deepEqual(sent,[[...storeRequest(sale)]]);
 });
 
 test('a withdrawn drag cannot act on the same item re-admitted in the same cell',async t=>{

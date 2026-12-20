@@ -1069,7 +1069,11 @@ export class NetworkGameSession extends EventEmitter {
       !world.inventories.get('M')?.entries.some(row=>row.id===itemId&&row.x===location.x&&row.y===location.y))
     throw Error('Merchant stock selection changed');
   }
-  if(world.cxInventory&&operation==='sell'&&sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,actor.id);
+  if(world.cxInventory&&operation==='sell'){
+   if(!['R','I'].includes(sourceCell?.channel)||sourceCell.inventoryAdmission===undefined||
+      sourceCell.stack===undefined||item?.inventoryLocationStatus!=='current')throw Error('Inventory selection changed');
+   this.requireInventoryCell(itemId,sourceCell,actor.id);
+  }
   if(world.cxInventory&&operation==='identify'){
    if(sourceCell?.inventoryAdmission===undefined)throw Error('Inventory selection changed');
    this.requireInventoryCell(itemId,sourceCell,actor.id);

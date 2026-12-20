@@ -64,6 +64,7 @@ var _dirty := true
 var _pressed := -1
 var _hover := -1
 var _drag_slot := -1
+var _pointer := Vector2.INF
 var _native_drag := -1
 var _quote := -1
 var _placed_quote := false
@@ -183,10 +184,16 @@ func _cancel_input() -> void:
 
 func _notification(what: int) -> void:
 	super(what)
+	if what in [NOTIFICATION_WM_MOUSE_EXIT, NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_pointer = Vector2.INF
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		_cancel_input()
-	elif what == NOTIFICATION_DRAG_END:
+	elif what == NOTIFICATION_DRAG_END and _drag_slot >= 32:
+		# When CX takes the release over the backpack, the source button
+		# may never see a button-up. Retire only this merchant capture.
+		_capture.cancel()
 		_drag_slot = -1
+		_pointer = Vector2.INF
 		_pressed = -1
 
 func _input(event: InputEvent) -> void:
@@ -248,6 +255,12 @@ func begin_drag(slot: int, record: int) -> Variant:
 	if row.is_empty() or row.pending or row.price < 0: return null
 	_drag_slot = slot
 	return {"kind":"alloy-store-item", "view":record, "slot":slot, "itemId":row.itemId}
+
+# InventoryWindow and MouseOverlay need the same delivered pointer, even
+# when a viewport receives a local event between desktop cursor samples.
+func drag_pointer(event: InputEventMouse = null) -> Vector2:
+	if event != null: _pointer = event.position
+	return _pointer if _pointer.is_finite() else get_viewport().get_mouse_position()
 
 func active_drag() -> Dictionary:
 	if _drag_slot < 32 or not allows_pointer_capture() or not get_viewport().gui_is_dragging(): return {}
@@ -421,7 +434,7 @@ func _place() -> String:
 		if _prompt == null: _prompt = Prompt.new(confirmation, _generation, view, pick, _prompt_bounds)
 		issue = _prompt.sync()
 		if not issue.is_empty(): return issue
-	var point := Vector2i(get_viewport().get_mouse_position())
+	var point := Vector2i(drag_pointer())
 	var drag := _drag_slot if not active_drag().is_empty() and Rect2i(Vector2i.ZERO, screen).has_point(point) else -1
 	if drag >= 0 or _native_drag >= 0:
 		issue = ClassDB.class_call_static(BACKEND, &"store_drag", _generation, view, drag, point.x, point.y, screen.x, screen.y)

@@ -339,19 +339,28 @@ func blocks_pointer(point: Vector2) -> bool:
 	return false
 
 func _state(point: Vector2, event: InputEventMouse = null) -> String:
-	var at := _pixel(point)
 	var modal: bool = not ui.presentation_admitted or ui.playing_options_active or ui.modal_order.has_live_top()
 	var clicks := 2 if event is InputEventMouseButton and event.double_click else 1
 	var actor: Dictionary = inventory.objects.get(player, {})
 	var familiar := int(actor.get("replicated", {}).get("field908", 0)) == 3
 	var warm: bool = not inventory.ui.wanted and ui.presentation_enabled
 	var can_interact := Character.cfg(ui.text.tables, "ALL_ASSOCIATES_CAN_INTERACT", 0) != 0
+	# StoreDrag is live pointer state. It can end on focus loss, withdrawal
+	# or a GUI cancellation without a second left button event.
+	var store = inventory.store_skin
+	var stock := {}
+	if is_instance_valid(store) and store.is_visible_in_tree():
+		var delivered: Vector2 = store.drag_pointer(event)
+		stock = store.active_drag()
+		if not stock.is_empty(): point = delivered
+	var at := _pixel(point)
 	return ClassDB.class_call_static(BACKEND, &"cx_inv_state", generation, player, view, int(modal),
 			int(event.shift_pressed if event != null else Input.is_key_pressed(KEY_SHIFT)),
 			int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
 			int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)),
 			at.x, at.y, int(not ui.desktop.target.is_empty()), int(get_viewport().gui_is_dragging()), clicks,
-			int(warm), int(familiar), int(can_interact), int(revealed()))
+			int(warm), int(familiar), int(can_interact), int(revealed()),
+			int(stock.get("itemId", 0)), int(stock.get("width", 0)), int(stock.get("height", 0)))
 
 # Ask UiHost at the key edge, including the first event after opening a menu.
 func suppress_chords() -> bool:
@@ -414,11 +423,9 @@ func _target(point: Vector2) -> String:
 		if hit >= 0: slot = hit
 	var tag := 0
 	var store = inventory.store_skin
-	var store_drag := {}
 	if not _associate and is_instance_valid(store) and store.is_visible_in_tree():
 		var picked: int = store.pick(point)
 		if picked == 9 or picked >= 32: tag = STORE_TAG
-		store_drag = store.active_drag()
 	if is_instance_valid(ui.barter) and ui.barter.active():
 		var grid = ui.barter.view.grids.get("B")
 		if is_instance_valid(grid) and grid.is_visible_in_tree() and grid.get_global_rect().has_point(point):
@@ -450,8 +457,7 @@ func _target(point: Vector2) -> String:
 					var base := Items.row(ui.text.tables, "baseitems", int(source.item.baseItem))
 					container = Items.number(base.get("Container")) != 0
 	return ClassDB.class_call_static(BACKEND, &"cx_inv_target", generation, player, view, slot, tag,
-			kind, id, object_type, position.x, position.y, position.z, associate_type,
-			int(store_drag.get("itemId", 0)), int(store_drag.get("width", 0)), int(store_drag.get("height", 0)), master, int(container))
+			kind, id, object_type, position.x, position.y, position.z, associate_type, master, int(container))
 
 func receive() -> String:
 	var error := _receive_view(false)

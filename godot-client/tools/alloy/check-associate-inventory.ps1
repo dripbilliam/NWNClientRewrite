@@ -9,11 +9,13 @@ param(
  [string]$InvitationCase='replies',
  [switch]$EffectIcons,
  [switch]$Store,
+ [switch]$StoreDrag,
  [switch]$Identify,
  [switch]$Journal,
  [switch]$JournalOverflow
 )
 if($JournalOverflow){$Journal=$true}
+if($StoreDrag){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
@@ -99,11 +101,12 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
 try{
+ $env:NWNANALOG_ALLOY_STORE_DRAG=if($StoreDrag){'1'}else{'0'}
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_CHECK',$null,'Process')
  if($EffectIcons -or $Journal -or $Identify -or $Players -or $Store){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
@@ -166,7 +169,7 @@ try{
   if($Invitations -and $report.invitationCase -ne $InvitationCase){throw 'Wrong CX invitation trial.'}
   if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer -or $report.invitationFixture -ne [bool]$Invitations){throw 'Incomplete CX Players verification.'}
  }elseif($Store){
-  if($report.success -ne $true -or $report.storeVerified -ne $true){throw 'Incomplete CX Store verification.'}
+  if($report.success -ne $true -or $report.storeVerified -ne $true -or $report.storeProof.dragPurchase -ne [bool]$StoreDrag){throw 'Incomplete CX Store verification.'}
  }elseif($Identify){
   if($report.success -ne $true -or $report.identifyVerified -ne $true){throw 'Incomplete CX Identify verification.'}
  }elseif($Journal){

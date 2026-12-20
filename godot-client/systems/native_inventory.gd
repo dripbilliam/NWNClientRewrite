@@ -774,7 +774,6 @@ func store_command(message: Dictionary) -> void:
 			value.x=x
 			value.y=y
 		value.itemId=int(row.itemId)
-		pending[value.itemId]={"at":Time.get_ticks_msec(),"operation":"store-"+operation}; signature=""
 	elif operation=="page": value.page=int(message.page)
 	elif operation=="panel": value.panel=int(message.panel)
 	elif operation!="close": return
@@ -1291,10 +1290,19 @@ func _action_cell(id: int) -> Dictionary:
 	return cell
 
 func send_command(value: Dictionary) -> void:
-	if alloy_session and value.get("kind") == "native-store" and value.get("operation") in ["buy", "sell", "identify"]:
-		value.sourceCell = _action_cell(int(value.itemId))
-		if value.operation == "buy" and value.sourceCell.get("channel") != "M": return
-		if value.operation == "identify": value.identifyPrice = int(store.get("identifyPrice", -1))
+	# Confirmation, radial commands and CX drops share the same pending item.
+	# A positioned CX purchase already has its server coordinates from StoreCell.
+	var transaction: bool = value.get("kind") == "native-store" and value.get("operation") in ["buy", "sell", "identify"]
+	if transaction:
+		if pending.has(int(value.itemId)): return
+		if alloy_session:
+			if not store.get("open", false) or value.storeGeneration != store.generation: return
+			value.sourceCell = _action_cell(int(value.itemId))
+			if value.sourceCell.get("inventoryAdmission") == null: return
+			if value.operation == "buy":
+				if value.sourceCell.channel != "M": return
+			elif value.sourceCell.channel not in ["R", "I"]: return
+			if value.operation == "identify": value.identifyPrice = int(store.get("identifyPrice", -1))
 	if window_role == "primary" and value.get("kind") in ["item-action", "item-use"]:
 		var source := _action_cell(int(value.get("itemId", -1)))
 		if not source.is_empty(): value.sourceCell = source
@@ -1308,6 +1316,9 @@ func send_command(value: Dictionary) -> void:
 		value.merge({"inventoryRole":"alternate","ownerId":displayed_owner(),"windowSerial":window_serial,"inventoryReceipt":window_receipt},true)
 	request_serial += 1
 	value.requestId = request_serial
+	if transaction:
+		pending[int(value.itemId)] = {"at":Time.get_ticks_msec(), "operation":"store-" + str(value.operation), "request_id":request_serial}
+		signature = ""
 	if value.kind == "item-action" and pending.has(int(value.itemId)):
 		var action: Dictionary = pending[int(value.itemId)]
 		action.request_id = request_serial
@@ -1565,10 +1576,20 @@ func receive(message: Dictionary) -> void:
 		_remember_comparison_examine(message)
 		var id:=int(message.get("targetId",-1))
 		if pending.get(id,{}).get("operation","")=="store-identify": pending.erase(id); signature=""
-	if message.kind=="store-transaction": pending.erase(int(message.itemId)); signature=""; return
+	if message.kind=="store-transaction":
+		# The server only supplies an item ID and the new store balance.
+		var id := int(message.itemId)
+		if not alloy_session or str(pending.get(id, {}).get("operation", "")).begins_with("store-"):
+			pending.erase(id)
+			signature = ""
+		return
 	if message.kind=="store-close" or message.kind=="native-action-result" and message.get("action","")=="native-store" and not message.get("accepted",false):
 		for id in pending.keys():
-			if str(pending[id].operation).begins_with("store-"): pending.erase(id)
+			var action: Dictionary = pending[id]
+			if not str(action.operation).begins_with("store-"): continue
+			if alloy_session and message.kind == "native-action-result":
+				if message.get("requestId") != action.get("request_id") or message.get("itemId", id) != id: continue
+			pending.erase(id)
 		signature=""; return
 	if message.kind=="inventory-result" and not bool(message.get("alternate",false)):
 		var id := int(message.itemId)

@@ -515,7 +515,8 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int CxInvState(int generation, uint owner, long view, int modal, int shift,
         int ctrl, int alt, int x, int y, int targeting,
-        int dragging, int clicks, int canWarmup, int isFamiliar, int allAssociatesCanInteract, int revealed)
+        int dragging, int clicks, int canWarmup, int isFamiliar, int allAssociatesCanInteract, int revealed,
+        uint storeItem, int storeW, int storeH)
     {
         try
         {
@@ -528,6 +529,7 @@ public static unsafe partial class LiveClient
             input.MouseY = y;
             input.Targeting = InputBit(targeting);
             input.Dragging = InputBit(dragging);
+            input.StoreDrag = (storeItem, storeW, storeH);
             input.Clicks = clicks;
             input.Revealed = InputBit(revealed);
             input.CanWarmup = InputBit(canWarmup);
@@ -541,7 +543,7 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int CxInvTarget(int generation, uint owner, long view, int slot, int guiTag,
         int kind, uint target, int type, double x, double y,
-        double z, int associateType, uint storeItem, int storeW, int storeH, uint master, int container)
+        double z, int associateType, uint master, int container)
     {
         try
         {
@@ -555,7 +557,6 @@ public static unsafe partial class LiveClient
             inv.Input.TargetAssociateType = associateType;
             inv.Input.TargetMasterId = master;
             inv.Input.TargetContainer = InputBit(container);
-            inv.Input.StoreDrag = (storeItem, storeW, storeH);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
