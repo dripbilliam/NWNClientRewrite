@@ -20,7 +20,7 @@ func _setup_lights() -> void:
 
 func _manual_clock(child: Node) -> void:
 	# Hold both runs at their initial pose while the other placement streams.
-	# After binding we advance gameplay and native CX by the same intervals.
+	# Once bound, gameplay reads the clock advanced by the CX scene.
 	if child is Chest: child.process_mode = Node.PROCESS_MODE_DISABLED
 
 func _load() -> bool:
@@ -80,12 +80,16 @@ func _lights_step(stage: String, delta: float, torch_clip: String, jar_clip: Str
 			var model := _world.instances.get(id) as Chest
 			if not _check(model != null and _presenter.owns_prop(id, model), stage + " lost owner " + str(id)): return
 			model.rigs._update(delta)
-			var run: Dictionary = model.rigs.playback_state(id, 0)
-			_check(run.get("clip") == (torch_clip if id == TORCH_ID else jar_clip)
-					and model.placeable_stats.missing_clips.is_empty(), stage + " gameplay run " + str(run))
-			if id == JAR_ID and stage == "light_peak":
-				_check(is_equal_approx(run.time, 3.3), "jar animation clock " + str(run))
-	if not _failed: _ok(ClassDB.class_call_static(BACKEND, &"check_prop_animation", stage, delta))
+	# The scene owns both clocks. Read the bound runs after its single update.
+	if _failed or not _ok(ClassDB.class_call_static(BACKEND, &"check_prop_animation", stage, delta)): return
+	if stage == "light_removed": return
+	for id in MODELS:
+		var model := _world.instances.get(id) as Chest
+		var run: Dictionary = model.rigs.playback_state(id, 0)
+		_check(run.get("clip") == (torch_clip if id == TORCH_ID else jar_clip)
+				and model.placeable_stats.missing_clips.is_empty(), stage + " gameplay run " + str(run))
+		if id == JAR_ID and stage == "light_peak":
+			_check(is_equal_approx(run.time, 3.3), "jar animation clock " + str(run))
 
 func _exercise() -> void:
 	_lights_step("light_on", 0.30, "on", "on", true)
