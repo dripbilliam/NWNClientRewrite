@@ -11,13 +11,16 @@ param(
  [switch]$Store,
  [switch]$StoreDrag,
  [switch]$StoreMenu,
+ [switch]$StoreStack,
+ [switch]$StoreRestricted,
  [switch]$Identify,
  [switch]$Journal,
  [switch]$JournalOverflow
 )
 if($JournalOverflow){$Journal=$true}
-if($StoreMenu -and $StoreDrag){throw 'Choose the Store menu or Store drag trial separately.'}
-if($StoreMenu -or $StoreDrag){$Store=$true}
+$storeVariants=@($StoreMenu,$StoreDrag,$StoreStack,$StoreRestricted) | Where-Object {$_}
+if(@($storeVariants).Count -gt 1){throw 'Choose only one of StoreMenu, StoreDrag, StoreStack or StoreRestricted.'}
+if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
@@ -39,6 +42,10 @@ if($Players){
  $module='GodotJournal2'
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotJournal2.mod'
  $hash='534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'
+ if($StoreStack -or $StoreRestricted){
+  $fixture=Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotContainers.mod'
+  $hash='4FFA4116D44BE2B93B37FBB6FE12BE1AE9DA674EB6D6F9DA4C45BBAE8D66693E'
+ }
  $folder='journal-trials'
  $label=if($Store){'Store'}elseif($Identify){'Identify'}else{'Journal'}
  $prefix=if($Store){'store-'}elseif($Identify){'identify-'}else{'journal-'}
@@ -72,7 +79,28 @@ if((Test-Path -LiteralPath $trial) -or (Test-Path -LiteralPath (Join-Path $root 
 }
 $null=New-Item -ItemType Directory -Path $trial
 $null=New-Item -ItemType Directory -Path (Join-Path $trial 'modules'),(Join-Path $trial 'client/nwm')
-if($JournalOverflow){
+if($StoreStack -or $StoreRestricted){
+ $variant=if($StoreRestricted){'restricted'}else{'stack'}
+ @"
+import {readFile, writeFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const [tool,trial,variant]=process.argv.slice(2);
+const {createStoreFixture}=await import(pathToFileURL(tool));
+const expected=variant==='restricted'?'d8a7448fef03b49cd6aa6dae02a8eb74df2cb5de59f5666584ac9a6dccbb2ec4':
+ '78c3df1ddaa021129891a02d0c05c1a9517a5dc63a1d35473b17e6553eeb8048';
+const bytes=await createStoreFixture(variant);
+const verify=b=>{if(createHash('sha256').update(b).digest('hex')!==expected)throw Error('Unexpected merchant module');};
+verify(bytes);
+for(const name of ['modules/GodotJournal2.mod','client/nwm/GodotJournal2.nwm']){
+ const file=join(trial,name);
+ await writeFile(file,bytes,{flag:'wx'});
+ verify(await readFile(file));
+}
+"@ | node --input-type=module - (Join-Path $client 'tools/create-store-server.mjs') $trial $variant
+ if($LASTEXITCODE){throw 'Could not prepare the isolated scroll merchant fixture.'}
+}elseif($JournalOverflow){
  @"
 import {readFile, writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -103,11 +131,13 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG','NWNANALOG_ALLOY_STORE_MENU'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG','NWNANALOG_ALLOY_STORE_MENU','NWNANALOG_ALLOY_STORE_STACK','NWNANALOG_ALLOY_STORE_RESTRICTED'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
 try{
+ $env:NWNANALOG_ALLOY_STORE_STACK=if($StoreStack){'1'}else{'0'}
+ $env:NWNANALOG_ALLOY_STORE_RESTRICTED=if($StoreRestricted){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_MENU=if($StoreMenu){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_DRAG=if($StoreDrag){'1'}else{'0'}
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_CHECK',$null,'Process')
@@ -173,7 +203,8 @@ try{
   if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer -or $report.invitationFixture -ne [bool]$Invitations){throw 'Incomplete CX Players verification.'}
  }elseif($Store){
   if($report.success -ne $true -or $report.storeVerified -ne $true -or $report.storeProof.dragPurchase -ne [bool]$StoreDrag -or
-     $report.storeProof.menuPurchase -ne [bool]$StoreMenu){throw 'Incomplete CX Store verification.'}
+     $report.storeProof.menuPurchase -ne [bool]$StoreMenu -or $report.storeProof.stackPurchase -ne [bool]$StoreStack -or
+     $report.storeProof.restrictedPurchase -ne [bool]$StoreRestricted){throw 'Incomplete CX Store verification.'}
  }elseif($Identify){
   if($report.success -ne $true -or $report.identifyVerified -ne $true){throw 'Incomplete CX Identify verification.'}
  }elseif($Journal){

@@ -61,7 +61,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  $journalModule = $journalTrial -or $identifyTrial -or $storeTrial
  if($storeTrial -and ($env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_STORE_CHECK'
- }))){throw 'Store requires the original isolated journal module without other Alloy checks.'}
+ }))){throw 'Store requires the isolated merchant module without other Alloy checks.'}
  if($identifyTrial -and ($env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_IDENTIFY_CHECK'
  }))){throw 'Identify requires the original isolated journal module without other Alloy checks.'}
@@ -127,6 +127,8 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   }
   $moduleHash=if($playersTrial){'FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'}
               elseif($journalTrial -and $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1'){'A0FFA191009EAFE2636F4EA48A869A024A459CF1828143EACFF7695E42A5B1FD'}
+              elseif($storeTrial -and $env:NWNANALOG_ALLOY_STORE_STACK -ceq '1'){'78C3DF1DDAA021129891A02D0C05C1A9517A5DC63A1D35473B17E6553EEB8048'}
+              elseif($storeTrial -and $env:NWNANALOG_ALLOY_STORE_RESTRICTED -ceq '1'){'D8A7448FEF03B49CD6AA6DAE02A8EB74DF2CB5DE59F5666584AC9A6DCCBB2EC4'}
               elseif($journalModule){'534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'}
               elseif($effectTrial){'4CA09495E6A6F39602061CED22C5088AD17598738F5B2A2AF430CBC4DCC0B5CC'}
               else{'B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'}

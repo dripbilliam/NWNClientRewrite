@@ -1,13 +1,17 @@
 'use strict';
 
-// Solo GodotJournal2. Never authorize a sale from the original backpack.
-// The fixed module contains eighteen finite nw_cloth001 and a potion.
+// Solo merchant fixtures. Never authorize a sale from the original backpack.
+// All start with 18 finite nw_cloth001. Stack trials buy only the new scroll.
 const commands = ['-native-store-setup', '-native-store'];
 const operations = ['page', 'page', 'panel', 'panel', 'buy', 'sell', 'close'];
 const minors = [5, 5, 4, 4, 1, 2, 6];
 const valid = n => Number.isSafeInteger(n) && n >= 0;
 const positive = n => valid(n) && n > 0;
 const text = s => typeof s === 'string' && s.length > 0;
+const stacked = p => p.stackPurchase || p.restrictedPurchase;
+const stockTab = p => stacked(p) ? 2 : p.store.tab;
+const merchandise = (p, item) => stacked(p) ? item?.baseItem === 75 && item.stack === 2 : item?.baseItem === 16;
+const permittedStock = (p, id) => !p.prior.includes(id) && (stacked(p) ? !p.first.includes(id) : p.first.includes(id));
 const balance = world => world.registry.get(world.localObjectId)?.playerState?.combat?.field898;
 const scope = (session, connection) => ({connection, generation:session.areaGeneration,
  areaId:session.world.areaId, actorId:session.world.localObjectId});
@@ -20,7 +24,7 @@ function location(world, id, channel) {
      !world.inventories.get(channel)?.entries.some(r => r.id === id && r.x === loc.x && r.y === loc.y) ||
      !obj.item) return null;
  return {item:id, channel, owner:loc.ownerId, x:loc.x, y:loc.y, baseItem:obj.item.baseItem,
-  admission:obj.inventoryAdmission, cost:obj.item.cost};
+  admission:obj.inventoryAdmission, cost:obj.item.cost, stack:obj.item.stackSize ?? obj.item.field454};
 }
 
 function sameStock(a, b) {
@@ -33,8 +37,12 @@ function attach(report, session, connection, Reader) {
  if (report.storeProof) throw Error('Unexpected second Store trial connection');
  const dragPurchase = process.env.NWNANALOG_ALLOY_STORE_DRAG === '1';
  const menuPurchase = process.env.NWNANALOG_ALLOY_STORE_MENU === '1';
- if (dragPurchase && menuPurchase) throw Error('Choose only one merchant trial');
- const p = report.storeProof = {dragPurchase, menuPurchase, commands:[], requests:[], wire:[], grants:[], transactions:[], gold:[]};
+ const stackPurchase = process.env.NWNANALOG_ALLOY_STORE_STACK === '1';
+ const restrictedPurchase = process.env.NWNANALOG_ALLOY_STORE_RESTRICTED === '1';
+ if ([dragPurchase, menuPurchase, stackPurchase, restrictedPurchase].filter(Boolean).length > 1)
+  throw Error('Choose only one merchant trial');
+ const p = report.storeProof = {dragPurchase, menuPurchase, stackPurchase, restrictedPurchase,
+  commands:[], requests:[], wire:[], grants:[], transactions:[], gold:[]};
  const original = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
   // Keep the store history indexed by its seven 7/* requests. The one
@@ -117,7 +125,8 @@ function request(report, session, connection, message) {
   storeGeneration:store.generation, sent:false};
  if (i < 4) {
   op.value = message[op.operation];
-  if (i < 2 ? op.value !== 1-i : !valid(op.value) || op.value >= 5 || (op.value === p.store.tab) !== (i === 3))
+  if (i < 2 ? op.value !== 1-i : i === 3 ? op.value !== stockTab(p) :
+      !valid(op.value) || op.value >= 5 || op.value === p.store.tab || stacked(p) && op.value !== 4)
    throw Error('Unexpected tab or page');
   if (i === 0) {
    p.first = world.inventories.get('M').entries.map(row => row.id);
@@ -125,10 +134,11 @@ function request(report, session, connection, message) {
   }
  } else if (i === 4) {
   const obj = location(world,message.itemId,'M');
-  if (!obj || obj.baseItem !== 16 || !p.first.includes(obj.item) || p.prior.includes(obj.item) ||
-      !p.grants.some(r => r.item === obj.item && r.channel === 'M' && r.wireCount === 4) ||
-      store.panel !== p.store.tab || store.page !== 0 || gold !== p.commands[1].gold)
-   throw Error('Expected one newly disclosed finite cloth');
+  if (!merchandise(p,obj) || !permittedStock(p,obj.item) ||
+      !p.grants.some(r => r.item === obj.item && r.channel === 'M' && r.wireCount === 4 &&
+        r.admission === obj.admission && merchandise(p,r)) ||
+      store.panel !== stockTab(p) || store.page !== 0 || gold !== p.commands[1].gold)
+   throw Error('Expected the newly disclosed finite merchant item');
   if (p.menuPurchase && (!p.examine?.wire?.sent || !p.examine.reply || p.unexpectedExamine ||
       !sameStock(obj,p.examine.source) || !sameStock(obj,p.examine.reply.source) ||
       message.sourceCell?.channel !== 'M' || message.sourceCell.inventoryAdmission !== obj.admission ||
@@ -144,14 +154,24 @@ function request(report, session, connection, message) {
  } else if (i === 5) {
   const obj = location(world,p.item,'R');
   if (message.itemId !== p.item || !saleCell(obj,message.sourceCell) || p.prior.includes(p.item) ||
-      obj.baseItem !== 16 || gold >= p.requests[4].gold || !p.grants.some(r => r.item === p.item &&
-      r.channel === 'R' && r.wireCount === 5 && r.admission === obj.admission) ||
+      !merchandise(p,obj) || gold >= p.requests[4].gold || !p.grants.some(r => r.item === p.item &&
+      r.channel === 'R' && r.wireCount === 5 && r.admission === obj.admission && merchandise(p,r)) ||
       p.transactions.length !== 1 || p.transactions[0].item !== p.item)
    throw Error('The sale must be the actual purchase in the current backpack cell');
   op.source = obj;
+ } else if (p.restrictedPurchase) {
+  const obj = location(world,p.item,'R'), sale = p.requests[5], receipt = p.transactions[1];
+  if (!merchandise(p,obj) || obj.admission !== sale.source.admission || obj.x !== sale.source.x ||
+      obj.y !== sale.source.y || p.transactions.length !== 2 || receipt.item !== p.item ||
+      receipt.wireCount !== 6 || receipt.gold !== p.transactions[0].gold || store.gold !== receipt.gold ||
+      gold !== sale.gold || p.grants.some(r => r.wireCount >= 6 && r.item === p.item) ||
+      world.inventories.get('M')?.entries.some(r => r.id === p.item))
+   throw Error('Missing restricted sale reply or server did not retain the purchased stack and balances');
+  op.source = obj;
+  op.merchantGold = store.gold;
  } else {
   op.source = location(world,p.item,'M');
-  if (!op.source || p.transactions.length !== 2 || p.transactions[1].item !== p.item || gold <= p.requests[5].gold)
+  if (!merchandise(p,op.source) || p.transactions.length !== 2 || p.transactions[1].item !== p.item || gold <= p.requests[5].gold)
    throw Error('Missing server credit or returned stock');
  }
  p.requests.push(op);
@@ -167,6 +187,9 @@ function storeSent(report, session, operation, sent) {
 function receive(report, session, connection, message) {
  const p = report.storeProof, world = session.world;
  const current = {...scope(session,connection), wireCount:p.wire.length};
+ // Feedback 251 (TLK 84545) is the merchant refusing this item type.
+ if (p.restrictedPurchase && p.wire.length === 6 && message.kind === 'combat-feedback' && message.type === 251)
+  p.refusal = {...current, major:message.major, minor:message.minor, type:message.type};
  if (p.menuPurchase && message.kind === 'examine') {
   const e = p.examine, source = location(world,message.targetId,'M');
   if (!e?.wire || e.reply || message.type !== 'item' || message.major !== 27 || message.minor !== 2 ||
@@ -182,9 +205,9 @@ function receive(report, session, connection, message) {
  } else if (message.kind === 'store-open') {
   if (p.store) p.duplicateStore = true;
   p.store = {...current, storeGeneration:world.store?.generation, tab:message.panel, gold:message.gold,
-   price:message.identifyPrice, request:p.commands.length};
+   price:message.identifyPrice, request:p.commands.length, restricted:message.restricted, baseItems:message.baseItems};
  } else if (message.kind === 'store-transaction') {
-  p.transactions.push({...current, item:message.itemId, gold:message.gold});
+  p.transactions.push({...current, major:message.major, minor:message.minor, item:message.itemId, gold:message.gold});
  } else if (message.kind === 'object-updates' && p.commands.length === 2) {
   for (const r of message.records) {
    if (r.action === 'inventory' && r.operation === 'A' && (r.channel === 'M' || r.channel === 'R' && r.id === p.item)) {
@@ -269,6 +292,30 @@ function menuProof(p, check, actor, current) {
     text(l.caption) && positive(l.vertices)) && labels[2].caption === n.title;
 }
 
+function stackWindows(p, check, current, active) {
+ const [first, second, back, empty, stock] = check.windows;
+ const {grants, requests} = p, buy = requests[4].source;
+ // The 18 single outfits and the empty tab precede the only stacked stock.
+ if (p.first.length !== 15 || new Set(p.first).size !== 15 || second.items.length !== 3 ||
+     new Set(second.items.map(s => s.item)).size !== 3 || empty.items.length !== 0 ||
+     ![first,second,back].every((n,i) => n.items.length === (i === 1 ? 3 : 15) &&
+       n.items.every(s => s.stack === 1 && s.count === 0 && s.vertices === 0 &&
+        p.first.includes(s.item) === (i !== 1) && grants.some(g => current(g) &&
+          g.channel === 'M' && g.wireCount === i && g.item === s.item && g.stack === 1 &&
+          g.baseItem === 16 && g.x === s.x && g.y === s.y)))) return false;
+ const stackRow = (n, membership) => {
+  const s = n.items[0];
+  return n.tab === 2 && n.page === 0 && n.items.length === 1 && s.item === p.item &&
+   s.x === membership.x && s.y === membership.y && s.stack === 2 &&
+   positive(s.count) && s.countCaption === '2' && positive(s.vertices);
+ };
+ if (![stock,check.hover,check.cancel,check.confirm].every(n => n.view === stock.view &&
+       stackRow(n,buy) && n.items[0].slot === check.slot)) return false;
+ if (!p.restrictedPurchase) return active(check.resold) && stackRow(check.resold,requests[6].source);
+ const after = check.afterRefusal;
+ return active(after) && after.tab === 2 && after.page === 0 && after.items.length === 0;
+}
+
 function verifyStore(report, value) {
  const trial = value?.alloy_live_check, check = trial?.store, last = trial?.final;
  const p = report?.storeProof, area = report?.areas?.[0];
@@ -284,6 +331,11 @@ function verifyStore(report, value) {
      check.cancelled !== true || check.closed !== true || check.stale !== true || check.dragRetired !== true ||
      check.focused !== true || typeof p.dragPurchase !== 'boolean' || check.dragPurchase !== p.dragPurchase ||
      typeof p.menuPurchase !== 'boolean' || check.menuPurchase !== p.menuPurchase || p.unexpectedExamine ||
+     typeof p.stackPurchase !== 'boolean' || typeof p.restrictedPurchase !== 'boolean' ||
+     check.stackPurchase !== p.stackPurchase || check.restrictedPurchase !== p.restrictedPurchase ||
+     [p.dragPurchase,p.menuPurchase,p.stackPurchase,p.restrictedPurchase].filter(Boolean).length > 1 ||
+     (p.restrictedPurchase ? check.refused !== true || check.resold !== undefined :
+       check.refused || check.afterRefusal !== undefined) ||
      (p.menuPurchase ? p.dragPurchase || check.confirm || check.destination !== undefined ||
        check.coveredDrop !== undefined || last?.examine !== null : check.coveredDrop !== false ||
        p.examine || check.menuExamine || check.menuBuy || check.menuSell || check.examine ||
@@ -300,7 +352,10 @@ function verifyStore(report, value) {
      !p.commands.every((c,i) => current(c) && c.command === commands[i] && valid(c.gold)) ||
      p.commands[0].gold !== trial.startGold || trial.startGold + 50000 !== p.commands[1].gold ||
      !Array.isArray(p.prior) || p.prior.length === 0 || p.prior.includes(p.item) ||
-     !Array.isArray(p.first) || !p.first.includes(p.item) ||
+     !Array.isArray(p.first) || !permittedStock(p,p.item) ||
+     stacked(p) && (store.tab !== 0 || ![0,1].includes(store.restricted) || !Array.isArray(store.baseItems) ||
+       (p.restrictedPurchase ? store.restricted !== 1 || store.baseItems.length !== 1 || store.baseItems[0] !== 75 :
+        store.baseItems.length !== 0 || store.restricted !== 0)) ||
      !Array.isArray(requests) || requests.length !== operations.length ||
      !requests.every((r,i) => current(r) && r.sent === true && r.operation === operations[i] &&
        r.storeGeneration === store.storeGeneration && positive(r.requestId) &&
@@ -309,9 +364,11 @@ function verifyStore(report, value) {
      !wire.every((r,i) => current(r) && r.sent === true && r.major === 7 && r.minor === minors[i] &&
        (i<4 ? r.value === requests[i].value : i===6 ? r.item === undefined : r.item === p.item)) ||
      wire[4].x !== requests[4].x || wire[4].y !== requests[4].y || wire[4].destination !== 0x7f000000 ||
-     wire[0].value !== 1 || wire[1].value !== 0 || wire[2].value === store.tab || wire[3].value !== store.tab ||
+     wire[0].value !== 1 || wire[1].value !== 0 || wire[2].value === store.tab || wire[3].value !== stockTab(p) ||
+     stacked(p) && wire[2].value !== 4 ||
      !Array.isArray(transactions) || transactions.length !== 2 ||
-     !transactions.every((r,i) => current(r) && r.wireCount === i+5 && r.item === p.item) ||
+     !transactions.every((r,i) => current(r) && r.wireCount === i+5 && r.item === p.item &&
+       (!stacked(p) || r.major === 7 && r.minor === 3)) ||
      !Array.isArray(grants) || !Array.isArray(p.gold)) return false;
  const [buy, sell, close] = requests.slice(4);
  if (p.dragPurchase ? !valid(buy.x) || buy.x >= 10 || !valid(buy.y) || buy.y >= 36 ||
@@ -320,22 +377,35 @@ function verifyStore(report, value) {
      sell.source.owner !== trial.actor || check.beforeGold !== p.commands[1].gold ||
      requests.slice(0,5).some(r => r.gold !== check.beforeGold) ||
      sell.gold !== check.boughtGold || sell.gold !== buy.gold-check.price ||
-     close.gold !== check.soldGold || close.gold !== sell.gold+check.credit ||
-     transactions[0].gold !== store.gold+check.price || transactions[1].gold !== transactions[0].gold-check.credit ||
-     ![sell,close].every((op,i) => p.gold.some(g => current(g) && g.wireCount === i+5 && g.gold === op.gold)) ||
-     ![buy,sell,close].every(({source:s},i) => s?.item === p.item && s.baseItem === 16 &&
+     close.gold !== check.soldGold || transactions[0].gold !== store.gold+check.price ||
+     !p.gold.some(g => current(g) && g.wireCount === 5 && g.gold === sell.gold)) return false;
+ if (p.restrictedPurchase) {
+  // 7/3 carries no success flag. Require the same real backpack membership,
+  // unchanged balances, and a separate item-specific response after 7/2.
+  const a = sell.source, b = close.source;
+  if (!current(p.refusal) || p.refusal.wireCount !== 6 || p.refusal.major !== 18 ||
+      p.refusal.minor !== 11 || p.refusal.type !== 251 ||
+      close.gold !== sell.gold || transactions[1].gold !== transactions[0].gold ||
+      close.merchantGold !== transactions[1].gold || !merchandise(p,b) || b.channel !== 'R' ||
+      b.item !== a.item || b.admission !== a.admission || b.owner !== a.owner || b.x !== a.x || b.y !== a.y ||
+      grants.some(g => g.wireCount >= 6 && g.item === p.item) ||
+      p.gold.some(g => g.wireCount >= 6 && g.gold !== sell.gold)) return false;
+ } else if (close.gold !== sell.gold+check.credit || transactions[1].gold !== transactions[0].gold-check.credit ||
+      !p.gold.some(g => current(g) && g.wireCount === 6 && g.gold === close.gold)) return false;
+ const memberships = p.restrictedPurchase ? [buy,sell] : [buy,sell,close];
+ if (!memberships.every(({source:s},i) => s?.item === p.item && merchandise(p,s) &&
        s.channel === ['M','R','M'][i] && (i === 1 || s.owner == null) && valid(s.x) && valid(s.y) &&
        grants.some(g => current(g) && g.item === s.item && g.channel === s.channel &&
-         g.wireCount === i+4 && g.x === s.x && g.y === s.y && g.baseItem === 16 &&
-         positive(s.admission) && g.admission === s.admission && g.owner === s.owner))) return false;
- if (new Set([buy.source.admission, sell.source.admission, close.source.admission]).size !== 3) return false;
+         g.wireCount === i+4 && g.x === s.x && g.y === s.y && merchandise(p,g) &&
+         positive(s.admission) && g.admission === s.admission && g.owner === s.owner)) ||
+     new Set(memberships.map(r => r.source.admission)).size !== memberships.length) return false;
  const {windows, hits, slot, hover, cancel, confirm, source, resold} = check;
- const sequence = [2,1,4+wire[2].value,4+store.tab,slot,15];
+ const sequence = [2,1,4+wire[2].value,4+stockTab(p),slot,15];
  if (p.menuPurchase && !menuProof(p,check,trial.actor,current)) return false;
  if (!p.dragPurchase && !p.menuPurchase) sequence.push(slot,14);
  sequence.push(0);
  const active = n => nativeWindow(n,trial.actor) && n.serial === store.storeGeneration;
- const hasCloth = n => n.items.some(s => s.item === p.item);
+ const hasItem = n => n.items.some(s => s.item === p.item);
  const {held,bagDrag,emptyCell} = check;
  if (p.dragPurchase) {
   const image = held?.drag, sourceRow = held?.items?.find(r => r.slot === slot);
@@ -357,17 +427,18 @@ function verifyStore(report, value) {
  const prompts = p.dragPurchase || p.menuPurchase ? [cancel] : [cancel,confirm];
  return Array.isArray(hits) && hits.length === sequence.length && hits.every((v,i) => v === sequence[i]) &&
   Array.isArray(windows) && windows.length === 5 && windows.every((n,i) => active(n) &&
-    n.tab === (i===3 ? wire[2].value : store.tab) && n.page === (i===1 ? 1 : 0) &&
-    (i===0 || n.view > windows[i-1].view) && (i===3 || n.pages > 1 && n.items.length > 0)) &&
+    n.tab === (i===3 ? wire[2].value : i===4 ? stockTab(p) : store.tab) && n.page === (i===1 ? 1 : 0) &&
+    (i===0 || n.view > windows[i-1].view) && (i===3 || n.items.length > 0 &&
+     (i===4 && stacked(p) ? n.pages === 1 : n.pages > 1))) &&
   windows[1].items.every(s => !p.first.includes(s.item) &&
     grants.some(g => current(g) && g.wireCount === 1 && g.item === s.item && g.channel === 'M')) &&
-  hasCloth(windows[0]) && hasCloth(windows[2]) && hasCloth(windows[4]) && active(hover) &&
+  (stacked(p) || hasItem(windows[0]) && hasItem(windows[2])) && hasItem(windows[4]) && active(hover) &&
   text(hover.labels[2].caption) && positive(hover.labels[2].vertices) &&
   prompts.every(n => nativeWindow(n,trial.actor,true) && n.serial === store.storeGeneration && n.labels[5].caption.includes(String(check.price))) &&
   [hover,...prompts].every(n => n.items.some(s => s.slot === slot && s.item === p.item)) &&
   source?.kind === 'Cell' && source.item === p.item && positive(source.texture) && valid(source.x) && valid(source.y) &&
   (p.menuPurchase || check.destination === 9 || valid(check.destination) && check.destination >= 32) &&
-  active(resold) && hasCloth(resold);
+  (stacked(p) ? stackWindows(p,check,current,active) : active(resold) && hasItem(resold));
 }
 
 module.exports = {commands, attach, request, storeSent, receive, verifyStore};

@@ -1,6 +1,6 @@
 extends "res://tools/alloy/live_check.gd"
 ## The fixed solo GodotJournal2 fixture supplies a finite merchant and gold.
-## Buy one new cloth by confirmation, drag or CX menu. Return only that same purchase.
+## Buy one garment or scroll stack. Only that newly acquired item may be sold.
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 var _visit := {}
@@ -15,16 +15,20 @@ var _operations: Array[String] = []
 var _drag_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_DRAG") == "1"
 var _drop_at := Vector2.INF
 var _menu_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_MENU") == "1"
+var _stack_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_STACK") == "1"
+var _restricted_purchase := OS.get_environment("NWNANALOG_ALLOY_STORE_RESTRICTED") == "1"
+var _scroll := _stack_purchase or _restricted_purchase
 var _examine_count := 0
 var _examine_pixel := Vector2i.ZERO
 const MerchantExamine = preload("res://tools/alloy/examine_check.gd")
 
 func _ready() -> void:
 	result.merge({"kind":"store", "endpoint":"127.0.0.1:5135", "fixtureRequests":0,
-			"store":{"hits":[], "windows":[], "dragPurchase":_drag_purchase, "menuPurchase":_menu_purchase}}, true)
+			"store":{"hits":[], "windows":[], "dragPurchase":_drag_purchase, "menuPurchase":_menu_purchase,
+			"stackPurchase":_stack_purchase, "restrictedPurchase":_restricted_purchase}}, true)
 	super._ready()
 	if not is_processing(): return
-	if _drag_purchase and _menu_purchase or not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") != "1" \
+	if [_drag_purchase, _menu_purchase, _stack_purchase, _restricted_purchase].count(true) > 1 or not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") != "1" \
 			or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1":
 		_fail("Expected the isolated functional Store visit")
 
@@ -86,7 +90,8 @@ func _in(inv, channel: String) -> bool:
 	var loc: Variant = obj.get("inventoryLocation")
 	return loc is Dictionary and loc.channel == channel and (channel == "M" or loc.ownerId == result.actor) \
 			and obj.get("inventoryLocationStatus") == "current" and not obj.get("replicationRemoved", false) \
-			and obj.get("item", {}).get("baseItem") == 16 \
+			and obj.get("item", {}).get("baseItem") == (75 if _scroll else 16) \
+			and inv._action_cell(_item).get("stack") == (2 if _scroll else 1) \
 			and inv.inventories.get(channel, {}).get("entries", []).any(func(r): return r.id == _item and r.x == loc.x and r.y == loc.y)
 
 func _caption(native: Dictionary, slot: int) -> String:
@@ -228,7 +233,7 @@ func _resell(inv, skin, inventory: Dictionary) -> String:
 			or Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_ALT):
 		return "Missing unobstructed CX backpack or merchant grid hit"
 	if _before.has(_item) or not _in(inv, "R") or inv.pending.has(_item) or not skin.accepts_drop("sell", _item):
-		return "Refusing to sell anything other than the newly received cloth"
+		return "Refusing to sell anything other than the newly received purchase"
 	if not _focused(cx): return ""
 	Pointer._move(window, start)
 	Hud._button(window, start, true)
@@ -238,7 +243,7 @@ func _resell(inv, skin, inventory: Dictionary) -> String:
 	if not held or cx.dragging or not cx.opened or _operations != ["page","page","panel","panel","buy","sell"]:
 		return "Missing CX merchant sale via HUD. Held %s, active %s, open %s, sent %s" % [held, cx.dragging, cx.opened, _operations]
 	result.store.destination = slot
-	_advance("resold", 20)
+	_advance("refused" if _restricted_purchase else "resold", 20)
 	return ""
 
 func _open_actions(inv, skin, at: Vector2, next: String) -> String:
@@ -390,20 +395,24 @@ func _stages(ui, state: Dictionary) -> String:
 			"other tab":
 				if native.tab != _other or native.page != 0: return ""
 				proof.windows.append(native)
-				return _click(skin, 4 + _tab, "stock")
+				# The fixture creates the spell scroll in StorePanel 2.
+				return _click(skin, 6 if _scroll else 4 + _tab, "stock")
 			"stock":
-				if native.tab != _tab or native.page != 0 or native.pages < 2 or native.items.is_empty(): return ""
+				if native.tab != (2 if _scroll else _tab) or native.page != 0 or native.items.is_empty(): return ""
+				if not _scroll and native.pages < 2: return ""
 				for row in native.items:
 					_item = int(row.item)
 					_slot = int(row.slot)
 					if _before.has(_item) or not _in(inv, "M") or not _point(skin, _slot).is_finite(): continue
-					if not proof.windows[0].items.any(func(first): return first.item == _item): continue
+					if _scroll:
+						if row.stack != 2 or row.count == 0 or row.vertices <= 0 or row.countCaption != "2": continue
+					elif not proof.windows[0].items.any(func(first): return first.item == _item): continue
 					proof.windows.append(native)
 					proof.item = _item
 					proof.slot = _slot
 					proof.beforeGold = gold
 					proof.price = inv.store_price(inv.objects[_item].item, true)
-					if proof.price <= 0: return "Expected a nonzero price for the finite cloth"
+					if proof.price <= 0: return "Expected a nonzero price for the finite stock"
 					Pointer._move(session.root, _point(skin, _slot))
 					_advance("hover", 15)
 					break
@@ -454,6 +463,15 @@ func _stages(ui, state: Dictionary) -> String:
 		proof.credit = inv.store_price(inv.objects[_item].item, false)
 		if proof.credit <= 0: return "Expected a nonzero sale quote"
 		return _resell(inv, skin, state.inventory)
+	if step == "refused":
+		if inv.pending.has(_item): return ""
+		if not _in(inv, "R") or gold != proof.boughtGold or store.gold != 100000 + proof.price \
+				or native.items.any(func(row): return row.item == _item):
+			return "The restricted merchant received the stack or changed a balance"
+		proof.refused = true
+		proof.afterRefusal = native
+		proof.soldGold = gold
+		return _click(skin, 0, "merchant closed")
 	if step == "resold":
 		if not _in(inv, "M") or inv.pending.has(_item) or gold != proof.boughtGold + proof.credit \
 				or not native.items.any(func(row): return row.item == _item): return ""

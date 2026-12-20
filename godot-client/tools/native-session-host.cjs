@@ -1351,6 +1351,8 @@ async function finish(reason){
   const fixture=playersFixture?'GodotPlayers8':journalFixture||identifyFixture||storeFixture?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
   const hash=playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
    journalFixture&&process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'?'a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd':
+   storeFixture&&process.env.NWNANALOG_ALLOY_STORE_STACK==='1'?'78c3df1ddaa021129891a02d0c05c1a9517a5dc63a1d35473b17e6553eeb8048':
+   storeFixture&&process.env.NWNANALOG_ALLOY_STORE_RESTRICTED==='1'?'d8a7448fef03b49cd6aa6dae02a8eb74df2cb5de59f5666584ac9a6dccbb2ec4':
    journalFixture||identifyFixture||storeFixture?'534bd3868fe3bf8c751e215a7ac3ae12df5aa21857490b8157ea5a3a6cd88f0e':
    effectFixture?'4ca09495e6a6f39602061ced22c5088ad17598738f5b2a2af430cbc4dcc0b5cc':
    'b586c212c5f7c77a2d17accd3754cb3991efceb2cf523fae7a3b9af26007e490';

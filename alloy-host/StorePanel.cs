@@ -495,7 +495,8 @@ internal sealed partial class LiveArea
                     slot = 32 + index, item = s.Item, x = s.X, y = s.Y, width = s.Width, height = s.Height, stack = s.Stack,
                     image = s.Image.Value, model = SceneDb.ObjModel[s.Image.Index]?.Name, recipe = Recipe(s.Image),
                     parent = SceneDb.ObjAttachTo[s.Image.Index].Value, names = s.Names, rows = s.Rows,
-                    count = s.Count.Value, vertices = s.Count.IsNull ? 0 : TextObjects.Of(s.Count)!.QuadVerts
+                    count = s.Count.Value, vertices = s.Count.IsNull ? 0 : TextObjects.Of(s.Count)!.QuadVerts,
+                    countCaption = s.Count.IsNull ? null : PanelTextString(EditSelect.Joined(TextObjects.Of(s.Count)!))
                 }).ToArray(),
                 confirmation = !_storeConfirmPlaced ? null : new
                 {

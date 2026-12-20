@@ -368,6 +368,9 @@ test('a CX purchase needs the same disclosed merchant membership, cell, cost and
  await assert.rejects(buy(),/stock selection changed/);
  for(const change of [{channel:'R'},{x:2},{y:1},{stack:1},{cost:18},{inventoryAdmission:0}])
   await assert.rejects(buy({...held,...change}),/stock selection changed/);
+ await update({...add,item:{...add.item,field454:1}});
+ assert.equal(w.registry.get(itemId).inventoryAdmission,held.inventoryAdmission);
+ await assert.rejects(buy(held),/stock selection changed/);
  await update(remove,add);
  const fresh=cell();
  assert.notEqual(fresh.inventoryAdmission,held.inventoryAdmission);
@@ -522,6 +525,9 @@ test('CX sales require a current backpack or equipment admission before sending'
  for(const change of [{inventoryAdmission:undefined},{inventoryAdmission:0},{inventoryAdmission:null},
   {ownerId:AREA},{channel:'C'},{x:2},{y:0},{stack:undefined},{stack:1}])
   await assert.rejects(sell({...held,...change}),/selection changed/);
+ await update({...bag,item:{...bag.item,field454:1}});
+ assert.equal(admission(),held.inventoryAdmission);
+ await assert.rejects(sell(held),/selection changed/);
  await update({action:'inventory',channel:'R',operation:'D',id:itemId},bag);
  assert.notEqual(admission(),held.inventoryAdmission);
  await assert.rejects(sell(held),/selection changed/);
