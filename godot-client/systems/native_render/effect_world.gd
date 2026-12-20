@@ -70,6 +70,7 @@ var script_sounds
 var history: Array=[]
 var delivery:={"received":0,"stale":0,"overflow":0,"prepared":0}
 var player_effect_history: Array[Dictionary] = []
+var _arriving_loops: Dictionary = {}
 var perception_visuals
 # Active selected-view programs in activation order. Keys are receipt
 # lifetimes, independent of the actor ID or the shared model resource.
@@ -338,13 +339,34 @@ func controlled_loops_for_travel() -> Dictionary:
 
 func accept_controlled_loops(transfer: Dictionary) -> void:
 	if transfer.is_empty(): return
-	var actor: int = transfer.actor
-	var owner: Array = transfer.owner
-	var active: Array = transfer.active
-	var pending: Array = transfer.pending
+	# Move the records into the destination world. The player can arrive
+	# in a delta after the area commit, without another server effect add.
+	if not closed:
+		_arriving_loops = transfer.duplicate()
 	transfer.clear()
-	if closed or actor != world.controlled_id or not world.desired.has(actor) \
-			or not PresentationLifetime.matches(world.desired[actor].object, owner): return
+	_resolve_arriving_loops([], [])
+
+func _resolve_arriving_loops(objects: Array, removed: Array) -> void:
+	if _arriving_loops.is_empty(): return
+	var actor: int = _arriving_loops.actor
+	# NetworkWorld can report OBJECT_INVALID until GameObjectUpdate/2.
+	# 0xffffffff is a valid player ID. It must still match the previous owner.
+	if closed or actor in removed or world.controlled_id not in [-1, 0x7f000000, actor]:
+		_arriving_loops.clear()
+		return
+	for row in objects:
+		if int(row.id) == actor and row.get("replicationRemoved", false):
+			_arriving_loops.clear()
+			return
+	if not world.desired.has(actor): return
+	var owner: Array = _arriving_loops.owner
+	if not PresentationLifetime.matches(world.desired[actor].object, owner):
+		_arriving_loops.clear()
+		return
+	if world.controlled_id != actor: return
+	var active: Array = _arriving_loops.active
+	var pending: Array = _arriving_loops.pending
+	_arriving_loops.clear()
 	# Keep server order, including multiple copies of an effect. The existing
 	# visual-remove handler consumes one eligible reservation at a time.
 	controlled_id = actor
@@ -366,7 +388,8 @@ func receive_raw(message: Dictionary) -> void:
 func host(id: int,_token: int=0) -> Node3D:
 	if _token!=0: return client_dummies.host(id,_token) if is_instance_valid(client_dummies) else null
 	return world.instances.get(id) if world.desired.has(id) else null
-func observe_perception(objects: Array,controlled: int) -> void:
+func observe_perception(objects: Array,controlled: int,removed: Array=[]) -> void:
+	_resolve_arriving_loops(objects, removed)
 	if not closed and perception_visuals!=null:perception_visuals.receive(objects,controlled)
 func begin_received_perception(objects: Array,controlled: int) -> void:
 	if not closed and perception_visuals!=null:perception_visuals.begin_received(objects,controlled)
@@ -1561,6 +1584,7 @@ func close_controller(owner,phase: String) -> void:
 	if not is_instance_valid(owner): return
 	var began:=Timing.begin(); owner.close(); Timing.finish("retirement_effect_"+phase,began)
 func close() -> void:
+	_arriving_loops.clear()
 	alloy_view_lights.clear()
 	_waiting_effect_resumes.clear()
 	blocked_effect_owners.clear()

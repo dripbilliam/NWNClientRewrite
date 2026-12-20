@@ -19,6 +19,8 @@ func _check(ok: bool, reason: String) -> void:
 
 func _area(area: int, generation: int, lifetime := 14, disclosure := 31, controlled := PLAYER) -> Effects:
 	var world := World.new()
+	world.combat = preload("res://systems/native_render/combat_presentation.gd").new()
+	world.add_child(world.combat)
 	world.generation = generation
 	world.area_id = area
 	world.controlled_id = controlled
@@ -43,7 +45,7 @@ func _area(area: int, generation: int, lifetime := 14, disclosure := 31, control
 func _close(fx: Effects) -> void:
 	var world: World = fx.world
 	world.close()
-	_check(fx.closed and fx.entries.is_empty() and fx.records.is_empty() and fx.queue.is_empty(),
+	_check(fx.closed and fx._arriving_loops.is_empty() and fx.entries.is_empty() and fx.records.is_empty() and fx.queue.is_empty(),
 		"Departure left reservations or queued receipts on the previous world")
 	world.free()
 
@@ -69,6 +71,49 @@ func _members(fx: Effects, expected: Array, reason: String) -> void:
 			and fx._bound(entry), reason + " ownership")
 		visuals.append(entry.visual)
 	_check(visuals == expected and fx.records.size() == expected.size(), reason + " " + str(visuals))
+
+func _delayed_arrival(source: Dictionary, pending: Dictionary, initial_control: int) -> void:
+	# A full area commit can precede the first controlled creature by a delta.
+	var fx := _area(B, 2, 14, 31, initial_control)
+	var row: Dictionary = fx.world.desired[PLAYER].object
+	fx.world.desired.erase(PLAYER)
+	var transfer := source.duplicate(true)
+	fx.accept_controlled_loops(transfer)
+	var incoming := _loop([_change("D", 6)])
+	_queue(fx, [incoming])
+	fx.world.receive_delta([], [], initial_control)
+	_check(transfer.is_empty() and fx.entries.is_empty() and fx.queue == [incoming], "Applied effects without their actor")
+	fx.world.receive_delta([row], [], PLAYER)
+	_members(fx, [RING, RING, 6], "Late controlled row did not recover its loops")
+	_check(fx.queue == [pending, incoming], "Carried changes did not precede new-area changes")
+	fx.world.receive_delta([row], [], PLAYER)
+	_members(fx, [RING, RING, 6], "Repeated player delta duplicated its loops")
+	_close(fx)
+
+func _reject_delayed(source: Dictionary) -> void:
+	for reason in ["removed", "withdrawn", "different actor", "lifetime", "disclosure", "closed"]:
+		var fx := _area(B, 2)
+		var row: Dictionary = fx.world.desired[PLAYER].object
+		fx.world.desired.erase(PLAYER)
+		fx.accept_controlled_loops(source.duplicate(true))
+		if reason == "closed":
+			_close(fx)
+			continue
+		match reason:
+			"removed": fx.world.receive_delta([], [PLAYER], PLAYER)
+			"withdrawn":
+				var gone := row.duplicate(true)
+				gone.replicationRemoved = true
+				fx.world.receive_delta([gone], [], PLAYER)
+			"different actor": fx.world.receive_delta([], [], NPC)
+			"lifetime", "disclosure":
+				var newer := row.duplicate(true)
+				newer["nativeLifetime" if reason == "lifetime" else "clientKnownLifetime"] = 99
+				fx.world.receive_delta([newer], [], PLAYER)
+		fx.world.receive_delta([row], [], PLAYER)
+		_check(fx.entries.is_empty() and fx.records.is_empty() and fx.queue.is_empty(),
+			"Revived old loops after " + reason)
+		_close(fx)
 
 func _initialize() -> void:
 	if DisplayServer.get_name() != "headless":
@@ -96,6 +141,9 @@ func _initialize() -> void:
 		"lifetime":14, "message":{"targetId":PLAYER,"sourceId":PLAYER,"visualId":RING}}])
 	var transfer := first.controlled_loops_for_travel()
 	_close(first)
+	for initial_control in [PLAYER, 0x7f000000, -1]:
+		_delayed_arrival(transfer, pending, initial_control)
+	_reject_delayed(transfer)
 	for stale in [_area(B, 2, 99), _area(B, 2, 14, 99), _area(B, 2, 14, 31, NPC)]:
 		stale.accept_controlled_loops(transfer.duplicate(true))
 		_check(stale.queue.is_empty() and stale.entries.is_empty() and stale.records.is_empty(),

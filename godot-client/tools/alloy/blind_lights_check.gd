@@ -118,6 +118,22 @@ func _sequence() -> void:
 	_world.receive_delta([], [], WIZARD_ID)
 	_fx.advance(0.016)
 	if not _expect(first, 2): return
+	var transfer := _fx.controlled_loops_for_travel()
+	_loop(WIZARD_ID, "D")
+	if not _expect(0, 1): return
+
+	# The area may still report OBJECT_INVALID even with an installed
+	# creature. Require fresh CX ownership only after control arrives.
+	_world.receive_delta([], [], 0x7f000000)
+	_fx.accept_controlled_loops(transfer)
+	_fx.advance(0.016)
+	if not _expect(0, 1): return
+	var prior := int(_fx.next_effect)
+	_world.receive_delta([], [], WIZARD_ID)
+	_fx.advance(0.016)
+	var resumed := int(_fx.next_effect)
+	if not _check(resumed == prior + 1 and resumed != first, "late control did not renew the effect owner"): return
+	if not _expect(resumed, 2): return
 	_loop(WIZARD_ID, "D")
 	if not _expect(0, 1): return
 	_world.receive_delta([], [], TRANSFER_ID)
