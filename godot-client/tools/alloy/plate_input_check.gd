@@ -36,6 +36,37 @@ func flush(current: Dictionary) -> void:
 	var error := speech.deliver(current, text, observe)
 	check(error.is_empty(), "Deliver received bytes " + error)
 
+func _pending_cases(source: Dictionary, current: Dictionary, localized: Dictionary, tell: Dictionary) -> void:
+	var cold := {"connection":current.connection, "generation":null, "areaId":null}
+	var literal: Dictionary = source.messages.filter(func(frame): return frame.message.channel == 11 and frame.message.text.has("text"))[0].message
+	# Two original server messages from the same speaker. The second is a
+	# literal that needs no talk table and must not erase the first.
+	submit(localized, current)
+	submit(localized, current)
+	submit(literal, current)
+	flush(current)
+	check(delivered.is_empty() and speech._pending.size() == 2, "Cold TLK preserves both ordered packets exactly once")
+	speech.clear()
+	delivered.clear()
+	var wire: Dictionary = source.messages.filter(func(frame): return frame.message.channel == 8)[0].message.duplicate(true)
+	wire.text = tell.text.duplicate(true)
+	var previous := Codec.legacy_codepage
+	Codec.legacy_codepage = 1251
+	var packet := Receipt.capture(wire, text, cold)
+	check(speech.receive(cold, packet).is_empty(), "Hold scoped wire data before admission")
+	flush(current)
+	Codec.legacy_codepage = previous
+	check(delivered.size() == 1 and delivered[0].bytes == Codec.encode(wire.text.text, 0).bytes, "Cold scope preserves exact wire bytes on another code page")
+	check(packet.has("frame") and packet.get("wire", false), "Delayed scope completes event frame from original metadata")
+	speech.clear()
+	delivered.clear()
+	submit(tell, current)
+	var cleared := func(_event, _channel, _bytes, _forced, _age):
+		speech.clear()
+		return ""
+	check(speech.deliver(current, text, cleared).is_empty() and speech._delivered.is_empty() and speech._pending.is_empty(), "Callback teardown cannot restore the old delivery cursor")
+	speech.clear()
+
 func exercise(fixture: Dictionary, install: String) -> void:
 	var current: Dictionary = fixture.scope
 	var row: Dictionary = fixture.speaker
@@ -107,9 +138,12 @@ func exercise(fixture: Dictionary, install: String) -> void:
 		check(delivered.is_empty() and speech._pending.is_empty(), "Invalid packet " + defect)
 	var localized: Dictionary = source.messages.filter(func(frame): return frame.message.channel == 11)[0].message
 	text.objects[int(source.context.id)] = source.context
+	_pending_cases(source, current, localized, tell)
 	submit(localized, current)
+	var following: Dictionary = source.messages.filter(func(frame): return frame.message.channel == 11 and frame.message.text.has("text"))[0].message
+	submit(following, current)
 	flush(current)
-	check(delivered.is_empty() and speech._pending.size() == 1, "Wait for talk table")
+	check(delivered.is_empty() and speech._pending.size() == 2, "Wait for talk table in source order")
 	check(text.base.open_file(install.path_join("lang/en/data/dialog.tlk")), "Installed talk table")
 	var female := install.path_join("lang/en/data/dialogf.tlk")
 	var absent := not FileAccess.file_exists(female)
@@ -117,7 +151,9 @@ func exercise(fixture: Dictionary, install: String) -> void:
 	check(text.publish_native_family(false, absent), "Publish installed language")
 	flush(current)
 	var tlk := text.fetch_native_reference(int(localized.text.strRef), int(localized.text.gender))
-	check(delivered.size() == 1 and delivered[0].bytes == tlk.bytes and delivered[0].forced == float(tlk.duration), "Exact TLK bytes and duration")
+	check(delivered.size() == 2 and delivered[0].bytes == tlk.bytes and delivered[0].forced == float(tlk.duration), "Exact TLK bytes and duration")
+	check(delivered.size() == 2 and delivered[0].event.serial == localized.nativeTextEvent.serial \
+			and delivered[1].event.serial == following.nativeTextEvent.serial, "Deliver both original lines once, in order")
 	speech.clear()
 	delivered.clear()
 	var original: Array = source.messages.duplicate(true)

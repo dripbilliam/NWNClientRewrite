@@ -10,20 +10,28 @@ static func capture(message: Dictionary,text,current: Dictionary,swear_filter: R
 	var receipt:={"message":message.duplicate(true),"tokens":text.custom_tokens.duplicate(true) if is_instance_valid(text) else {},"tokensReady":is_instance_valid(text),"language":text.base.language if is_instance_valid(text) else 0}
 	if swear_filter != null and message.get("kind") == "server-speech":
 		receipt.swearFilter = swear_filter
-	var admitted:=Scope.context(current.get("connection"),current.get("generation"),current.get("areaId"))
-	if Scope.event(message,admitted).get("ready",false):
-		receipt.frame=preload("res://systems/native_data/native_token_context.gd").event_frame(message.nativeTextEvent)
-		receipt.wire=message.nativeTextEvent.get("nativeByteProjection")=="windows-1252"
-		if receipt.wire:receipt.tokens=preload("res://systems/native_data/native_token_context.gd").tokens(receipt.tokens,true)
 	snapshot_raw(receipt,text)
+	snapshot_frame(receipt,current)
+	snapshot_context(receipt,text,current)
+	return receipt
+
+# A packet can precede the first admitted area. Bind its original envelope
+# once the owner confirms that scope, without re-reading newer custom tokens.
+static func snapshot_frame(receipt: Dictionary,current: Dictionary) -> void:
+	if receipt.has("frame"):return
+	var message: Dictionary=receipt.message
+	var admitted:=Scope.context(current.get("connection"),current.get("generation"),current.get("areaId"))
+	if not Scope.event(message,admitted).get("ready",false):return
+	receipt.frame=preload("res://systems/native_data/native_token_context.gd").event_frame(message.nativeTextEvent)
+	receipt.wire=message.nativeTextEvent.get("nativeByteProjection")=="windows-1252"
+	if receipt.wire:receipt.tokens=preload("res://systems/native_data/native_token_context.gd").tokens(receipt.tokens,true)
 	if receipt.get("wire",false) and receipt.has("raw") and not receipt.has("rawBytes") and not receipt.override:
 		var encoded:=Codec.encode(str(receipt.raw),0)
 		if encoded.get("ready",false):
 			receipt.rawBytes=encoded.bytes
 			if Codec.legacy_codepage!=0:
 				receipt.raw=str(Codec.decode(encoded.bytes,0,true,true).get("text",receipt.raw))
-	snapshot_context(receipt,text,current)
-	return receipt
+
 static func pending(reason: String) -> Dictionary:return {"ready":false,"pending":true,"reason":reason}
 static func snapshot_raw(receipt: Dictionary,text) -> Dictionary:
 	if receipt.has("raw"):return {"ready":true}
@@ -129,6 +137,7 @@ static func prepare(receipt: Dictionary,text,current: Dictionary,for_log: bool=f
 		if not first.get("ready",false):return first
 	var fetched:=snapshot_raw(receipt,text)
 	if not fetched.get("ready",false):return fetched
+	snapshot_frame(receipt,current)
 	if not receipt.has("fetchedBody"):
 		var initial:={"ready":true,"body":str(receipt.raw)}
 		if receipt.get("rawBytes") is PackedByteArray:initial.bytes=receipt.rawBytes.duplicate()

@@ -9,8 +9,10 @@ const Codec = preload("res://systems/native_data/native_text_encoding.gd")
 var _pending: Array[Dictionary] = []
 var _delivered: Dictionary = {}
 var _scope: Array = []
+var _revision := 0
 
 func clear() -> void:
+	_revision += 1
 	_pending.clear()
 	_delivered.clear()
 	_scope = []
@@ -31,6 +33,7 @@ func _admit(current: Dictionary, metadata: Variant) -> Dictionary:
 
 func _enter(scope: Array) -> void:
 	if scope == _scope: return
+	_revision += 1
 	_scope = scope
 	_delivered.clear()
 	_pending = _pending.filter(func(line): return line.event.scope == scope)
@@ -53,6 +56,8 @@ func quick_chat(current: Dictionary, metadata: Dictionary, body: String, raw: Pa
 	return _enqueue({"event":event, "channel":-1, "bytes":raw, "forced":1.0})
 
 func _enqueue(line: Dictionary) -> String:
+	for pending in _pending:
+		if pending.event.serial == line.event.serial and pending.event.scope == line.event.scope: return ""
 	if _pending.size() >= 512: return "Pending CX speech receipts exhausted"
 	line.received = Time.get_ticks_msec()
 	_pending.append(line)
@@ -82,6 +87,8 @@ func deliver(current: Dictionary, text, submit: Callable) -> String:
 	if not scope.ready: return ""
 	_enter([scope.connection, scope.generation, scope.areaId])
 	var waiting: Array[Dictionary] = []
+	var deferred := {}
+	var revision := _revision
 	for line in _pending:
 		var event: Dictionary = line.event
 		var id: int = event.source.id
@@ -91,11 +98,20 @@ func deliver(current: Dictionary, text, submit: Callable) -> String:
 		if matched.get("retired", false): continue
 		# Both native and disclosure serials advance monotonically. An older
 		# snapshot may catch up. A newer tenant cannot yield the old receipt.
-		if matched.get("mismatch", false) and (row.get("nativeLifetime", 0) > event.source.nativeLifetime \
-				or row.get("clientKnownLifetime", 0) > event.source.knownLifetime): continue
+		if matched.get("mismatch", false) and row.get("id") == id:
+			var native: Variant = row.get("nativeLifetime")
+			var known: Variant = row.get("clientKnownLifetime")
+			if Scope.integer(native, 1, Scope.MAX_SAFE) and native > event.source.nativeLifetime: continue
+			if Scope.integer(known, 1, Scope.MAX_SAFE) and known > event.source.knownLifetime: continue
+		# A later literal cannot advance the same speaker's delivery cursor
+		# past an unresolved TLK receipt. Other speakers remain independent.
+		if deferred.has(event.witness):
+			waiting.append(line)
+			continue
 		if not line.has("bytes"):
 			var result := _resolve(line, text, scope)
 			if result.get("pending", false):
+				deferred[event.witness] = true
 				waiting.append(line)
 				continue
 			if not result.get("ready", false): return result.reason
@@ -103,10 +119,12 @@ func deliver(current: Dictionary, text, submit: Callable) -> String:
 			line.forced = result.forced
 			line.erase("receipt")
 		if not matched.ready:
+			deferred[event.witness] = true
 			waiting.append(line)
 			continue
+		if not submit.is_valid(): return "CX speech receiver unavailable"
 		var error: String = submit.call(event, line.channel, line.bytes, line.forced, Time.get_ticks_msec() - line.received)
-		if not error.is_empty(): return error
+		if not error.is_empty() or _revision != revision: return error
 		_delivered[id] = event.serial
 	_pending = waiting
 	return ""
