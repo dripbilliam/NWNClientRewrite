@@ -121,7 +121,7 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && !_queuePublished ? (int?)DbGui.LastIssued : null,
+        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && _effectScene.IsNull && !_queuePublished ? (int?)DbGui.LastIssued : null,
         tooltip = PartyTipStats(), vk = GuiPassVk.Stats(), members = MemberStats(), leader = _leaderEntry,
         memberScene = _memberScene.Value, scroll = PartyScrollStats,
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
@@ -271,6 +271,12 @@ internal sealed partial class LiveArea
         ++_partyPresents;
         CustomBar?.Presented();
         if (!_quickScene.IsNull) ++_quickPresents;
+        if (!_effectScene.IsNull)
+        {
+            ++_effectPresents;
+            _effectIssued = !_queuePublished && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+                ? DbGui.LastIssued : null;
+        }
         if (_queuePublished)
         {
             ++_queuePresents;
@@ -379,6 +385,7 @@ internal sealed partial class LiveArea
         ReleaseMapPanel();
         ReleaseActionQueue();
         ReleaseActionArt();
+        ReleaseEffects();
         ReleaseQuickbar();
         CloseCustomBar();
         ReleasePartyScroll();
@@ -424,6 +431,7 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX party panel view differs from its camera.");
         if (_members.Count > 0) RequestGuiView(_memberScene, _memberCamera);
         RequestQuickbarView();
+        RequestEffectView();
         RequestActionQueueView();
         RequestCompassView();
         RequestMapView();

@@ -221,7 +221,8 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 			return true
 	var party = desktop.party
 	if not wheel:
-		return party.blocks_pointer(point) or (desktop.quickbar_frame.cx_bar == null and desktop.quickbar.blocks_pointer(point))
+		return party.blocks_pointer(point) or desktop.buffs.blocks_pointer(point) or desktop.action_queue.blocks_pointer(point) \
+			or (desktop.quickbar_frame.cx_bar == null and desktop.quickbar.blocks_pointer(point))
 	if not party.is_visible_in_tree() or not desktop.party_frame.layout_ready or party.rows.size() < 2: return false
 	if party.scroll.call(&"_has_point", party.scroll.get_global_transform_with_canvas().affine_inverse() * point):
 		return true

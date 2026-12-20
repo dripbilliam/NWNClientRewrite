@@ -83,6 +83,9 @@ func _ready() -> void:
 			or OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1"):
 		_fail("Queued Lights need an isolated action queue run with both Wizard slots unspent")
 		return
+	if OS.get_environment("NWNANALOG_ALLOY_EFFECT_CHECK") == "1" and not result.functional_only:
+		_fail("Effect checks require an isolated functional visit")
+		return
 	_check_item_spells = OS.get_environment("NWNANALOG_ALLOY_ITEM_CHECK") == "1"
 	if _check_item_spells and not result.functional_only:
 		_fail("Item shortcuts require an untimed functional check")
@@ -1065,6 +1068,13 @@ func _process(_delta: float) -> void:
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_ACTION_QUEUE_CHECK") == "1":
 					_advance("action queue", 45)
 					var issue: String = await preload("res://tools/alloy/action_queue_check.gd").run(self, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
+				if OS.get_environment("NWNANALOG_ALLOY_EFFECT_CHECK") == "1":
+					_advance("Haste effect bar", 45)
+					var issue: String = await preload("res://tools/alloy/effect_bar_check.gd").run(self, session.world, current)
 					if session.closing or not is_processing(): return
 					if not issue.is_empty():
 						_fail(issue)

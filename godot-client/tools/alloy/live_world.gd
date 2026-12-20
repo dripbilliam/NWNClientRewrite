@@ -90,6 +90,7 @@ func configure(viewport: Window) -> String:
 			&"quickbar_open", &"quickbar_origin", &"quickbar_button", &"quickbar_icon",
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"action_queue_art", &"action_queue_open", &"action_queue_button", &"action_queue_bounds", &"action_queue_pick", &"action_queue_close",
+			&"effect_open", &"effect_button", &"effect_bounds", &"effect_pick", &"effect_close",
 			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
@@ -586,13 +587,16 @@ func _sync_blind_lights(world) -> bool:
 	_view_lights = live
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
-func _release_action_queue(ui) -> String:
-	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop) \
-			or not is_instance_valid(ui.desktop.action_queue): return ""
-	return ui.desktop.action_queue.release(_generation)
+func _release_hud_strips(ui) -> String:
+	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
+	for strip in [ui.desktop.buffs, ui.desktop.action_queue]:
+		if is_instance_valid(strip):
+			var error: String = strip.release(_generation)
+			if not error.is_empty(): return error
+	return ""
 
 func _clear_party_panel(ui, world) -> bool:
-	if not _accept(_release_action_queue(ui)): return false
+	if not _accept(_release_hud_strips(ui)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
 		if not _accept(ui.desktop.alloy_spells.suspend(_generation, world)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
@@ -666,7 +670,7 @@ func _sync_party_panel(ui, world) -> bool:
 		return _accept("Player panel still has a Godot artwork owner")
 	var queue = ui.desktop.action_queue
 	if queue.hud_owner >= 0 and queue.hud_owner != player.id:
-		if not _accept(_release_action_queue(ui)): return false
+		if not _accept(_release_hud_strips(ui)): return false
 	var bar = ui.desktop.quickbar_frame
 	if bar.alloy_view >= 0 and bar.alloy_owner != player.id:
 		if not _accept(QuickbarPanel.release(ui, _generation)): return false
@@ -704,6 +708,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
 	if not _accept(PartyScroll.sync(party, _generation)): return false
 	if not _accept(queue.sync(_generation)): return false
+	if not _accept(ui.desktop.buffs.sync(_generation)): return false
 	if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
 	if not _accept(QuickbarPanel.sync(ui, world, _generation)): return false
 	if not _accept(ui.desktop.alloy_spells.sync(_generation, get_tree())): return false
@@ -896,7 +901,7 @@ func retire(owner: Node = null) -> void:
 				_accept(ui.desktop.alloy_spells.retire())
 			_accept(ui.inventory.alloy_inventory.retire())
 		if is_instance_valid(ui) and is_instance_valid(ui.chat): ui.chat.retire()
-		_accept(_release_action_queue(ui))
+		_accept(_release_hud_strips(ui))
 		_accept(QuickbarPanel.release(ui, _generation))
 		_accept(MapPanel.release(ui, _generation))
 	_root.transparent_bg = false
@@ -1089,6 +1094,7 @@ func _process(delta: float) -> void:
 	var ui = session.gameplay_ui
 	if is_instance_valid(ui) and ui.alloy_party and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.action_queue):
 		if not _accept(ui.desktop.action_queue.presented(_generation, _hud_pixel)): return
+		if not _accept(ui.desktop.buffs.presented(_generation, _hud_pixel)): return
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start

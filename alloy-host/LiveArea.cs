@@ -235,6 +235,7 @@ internal sealed partial class LiveArea : IDisposable
     {
         RequireCompleteActors();
         ControlledId = controlled;
+        AdvanceEffects(controlled, delta);
         HostGlow.Advance(delta);
     }
 

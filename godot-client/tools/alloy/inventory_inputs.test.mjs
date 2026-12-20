@@ -8,6 +8,7 @@ import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPrepa
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
 import {cancelActionRequest,dropItemRequest,inventoryPanelRequest,moveItemRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
+import {effectIconGuiRequest} from '../../../src/network_hud_input.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 
@@ -24,7 +25,7 @@ function harness(){
  return {s,peer,sent,deliver};
 }
 
-function nativeActions(session,replies,report={},alloyLiveTrial=false){
+function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRenderer=alloyLiveTrial){
  // Run the production dispatch, including the actorId it derives from the live
  // session. Calling the session methods alone would bypass this ownership gate.
  const host=readFileSync(new URL('../native-session-host.cjs',import.meta.url),'utf8');
@@ -35,9 +36,52 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false){
  const dispatch=compileFunction(`
   const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false,levelSourceCheck=false;
   return async message=>{${actions}};
- `,['session','send','report','alloyLiveTrial'],{filename:'actual-native-action-dispatch.cjs'});
- return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial);
+ `,['session','send','report','alloyLiveTrial','alloyRenderer'],{filename:'actual-native-action-dispatch.cjs'});
+ return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial,alloyRenderer);
 }
+
+test('effect clicks require the current actor, disclosure and icon addition and send only the native effect ID',async t=>{
+ const {s,sent}=harness(),replies=[],report={},actor=s.world.registry.get(PC),lifetimes=s.world.entityDisclosures;
+ const key='NWNANALOG_ALLOY_EFFECT_CHECK',previous=process.env[key];
+ t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;return s.disconnect();});
+ process.env[key]='1';
+ const command=nativeActions(s,replies,report,true),godot=nativeActions(s,replies,report);
+ const icon=600,add={icon,state:0};
+ actor.playerState=applyPlayerState({},{effectIcons:{added:[add],removed:[]}});
+ const legacy={kind:'native-panel',panel:'effect',open:true,connection:3,generation:s.areaGeneration,areaId:AREA,actorId:PC,effectId:icon};
+ const request={...legacy,effectSerial:0,clientKnownLifetime:lifetimes.token(actor)};
+ const packet=[...effectIconGuiRequest({effectId:icon,includePosition:true})];
+ async function submit(value,accepted,dispatch=command){
+  const before=sent.length;
+  await dispatch(value);
+  const reply=replies.shift();
+  assert.equal(reply.accepted,accepted,reply.text);
+  assert.equal(sent.length,before+Number(accepted));
+  if(accepted)assert.deepEqual(sent.at(-1),packet);
+ }
+ await submit(request,true);
+ assert.deepEqual(report.alloyEffectSends,[{connection:3,generation:2,areaId:AREA,actorId:PC,effectId:icon,
+  effectSerial:0,clientKnownLifetime:request.clientKnownLifetime,sent:true}]);
+ for(const change of [{effectId:1},{effectSerial:1},{effectSerial:null},{clientKnownLifetime:undefined},
+  {effectSerial:undefined},{actorId:0x80000012},{actorId:undefined},{generation:1},{areaId:AREA+1},{open:false}])
+  await submit({...request,...change},false);
+ await submit(legacy,false);
+ await submit(legacy,true,godot);
+ actor.playerState=applyPlayerState(actor.playerState,{effectIcons:{removed:[icon],added:[]}});
+ await submit(request,false);
+ await submit(legacy,false,godot);
+ actor.playerState=applyPlayerState(actor.playerState,{effectIcons:{added:[{icon,state:1}],removed:[]}});
+ await submit(request,false);
+ const fresh={...request,effectSerial:actor.playerState.effectIconSerials[icon]};
+ lifetimes.observeAccepted([{action:'delete',id:PC}],s.world.registry);
+ await submit(fresh,false);
+ assert.equal(lifetimes.existingToken(actor),null);
+ const current={...fresh,clientKnownLifetime:lifetimes.token(actor)};
+ await submit(fresh,false);
+ delete process.env[key];
+ await submit(current,true);
+ assert.equal(report.alloyEffectSends.length,1);
+});
 
 test('actual Host queue cancellation requires the same widget, disclosure and controlled actor',async t=>{
  const {s,sent}=harness(),replies=[],report={};

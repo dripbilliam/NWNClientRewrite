@@ -226,6 +226,11 @@ struct Client {
  int (*action_queue_bounds)(int, int64_t, int64_t, int, float*);
  int (*action_queue_pick)(int, int64_t, int64_t, int, int, int*);
  int (*action_queue_close)(int, int64_t, int64_t);
+ int (*effect_open)(int, int64_t, int64_t, int, int, int);
+ int (*effect_button)(int, int64_t, int64_t, int, int, int64_t, const char*, int);
+ int (*effect_bounds)(int, int64_t, int64_t, int, float*);
+ int (*effect_pick)(int, int64_t, int64_t, int, int, int*);
+ int (*effect_close)(int, int64_t, int64_t);
  int (*map_panel)(int, int, int64_t, const char*, int, int, int);
  int (*map_bounds)(int, int, const char*, float*);
  int (*map_viewport)(int, int, int, int, int, int);
@@ -490,6 +495,11 @@ void bind_client() {
  bind("ActionQueueBounds", api.action_queue_bounds);
  bind("ActionQueuePick", api.action_queue_pick);
  bind("ActionQueueClose", api.action_queue_close);
+ bind("EffectOpen", api.effect_open);
+ bind("EffectButton", api.effect_button);
+ bind("EffectBounds", api.effect_bounds);
+ bind("EffectPick", api.effect_pick);
+ bind("EffectClose", api.effect_close);
  bind("MapPanel", api.map_panel);
  bind("MapBounds", api.map_bounds);
  bind("MapViewport", api.map_viewport);
@@ -1063,6 +1073,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarOpen, QuickbarOrigin, QuickbarButton, QuickbarBounds, QuickbarPick, QuickbarClose,
                 QuickbarIcon,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
+                EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
@@ -1264,6 +1275,11 @@ Method methods[] = {
  {Op::ActionQueueBounds, "action_queue_bounds", "iuli", {"generation", "owner", "view", "index"}},
  {Op::ActionQueuePick, "action_queue_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::ActionQueueClose, "action_queue_close", "iul", {"generation", "owner", "view"}},
+ {Op::EffectOpen, "effect_open", "iuliii", {"generation", "owner", "view", "width", "height", "count"}},
+ {Op::EffectButton, "effect_button", "iuliilsi", {"generation", "owner", "view", "index", "effect_id", "serial", "resource", "flashing"}},
+ {Op::EffectBounds, "effect_bounds", "iuli", {"generation", "owner", "view", "index"}},
+ {Op::EffectPick, "effect_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
+ {Op::EffectClose, "effect_close", "iul", {"generation", "owner", "view"}},
  {Op::MapPanel, "map_panel", "iilsiii", {"generation", "view", "owner", "frame", "columns", "rows", "pixels"}},
  {Op::MapBounds, "map_bounds", "iis", {"generation", "view", "model"}},
  {Op::MapViewport, "map_viewport", "iiiiii", {"generation", "view", "x", "y", "pan_x", "pan_y"}},
@@ -1319,7 +1335,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  int integers[MaxArgs]{};
  uint32_t object_ids[MaxArgs]{};
  double numbers[MaxArgs]{};
- int64_t signed64 = 0, id = 0, target = 0, action_serial = 0;
+ int64_t signed64 = 0, id = 0, target = 0, button_serial = 0;
  // Keep every UTF-8 argument alive through the direct call, including empty piece fields.
  std::array<std::string, 5> text;
  size_t strings = 0;
@@ -1341,7 +1357,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   } else {
    int64_t number;
    as_int(&number, value);
-   if (code == 'l' && method.op == Op::ActionQueueButton && i == 4) action_serial = number;
+   if (code == 'l' && ((method.op == Op::ActionQueueButton && i == 4) ||
+                      (method.op == Op::EffectButton && i == 5))) button_serial = number;
    else if (code == 'l') signed64 = number;
    else if (code == 'u') {
     if (number < 0 || number > UINT32_MAX) return "Alloy object ID exceeds UInt32";
@@ -2248,22 +2265,35 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.action_queue_open(integers[0], id, signed64, integers[3], integers[4], integers[5]);
    break;
   case Op::ActionQueueButton:
-   rc = client.action_queue_button(integers[0], id, signed64, integers[3], action_serial, text[0].c_str(), text[1].c_str(), integers[7]);
+   rc = client.action_queue_button(integers[0], id, signed64, integers[3], button_serial, text[0].c_str(), text[1].c_str(), integers[7]);
    break;
+  case Op::EffectOpen:
+   rc = client.effect_open(integers[0], id, signed64, integers[3], integers[4], integers[5]);
+   break;
+  case Op::EffectButton:
+   rc = client.effect_button(integers[0], id, signed64, integers[3], integers[4], button_serial, text[0].c_str(), integers[7]);
+   break;
+  case Op::EffectBounds:
   case Op::ActionQueueBounds: {
    std::array<float, 4> rect{};
-   rc = client.action_queue_bounds(integers[0], id, signed64, integers[3], rect.data());
+   auto bounds = method.op == Op::EffectBounds ? client.effect_bounds : client.action_queue_bounds;
+   rc = bounds(integers[0], id, signed64, integers[3], rect.data());
    if (!rc) result.emplace(rect);
    break;
   }
+  case Op::EffectPick:
   case Op::ActionQueuePick: {
    int slot{};
-   rc = client.action_queue_pick(integers[0], id, signed64, integers[3], integers[4], &slot);
+   auto pick = method.op == Op::EffectPick ? client.effect_pick : client.action_queue_pick;
+   rc = pick(integers[0], id, signed64, integers[3], integers[4], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
    break;
   }
   case Op::ActionQueueClose:
    rc = client.action_queue_close(integers[0], id, signed64);
+   break;
+  case Op::EffectClose:
+   rc = client.effect_close(integers[0], id, signed64);
    break;
   case Op::QuickbarOpen:
    rc = client.quickbar_open(integers[0], id, signed64, integers[3], integers[4], integers[5], text[0].c_str());
@@ -2543,6 +2573,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxBarEvent ||
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
+       method.op == Op::EffectBounds || method.op == Op::EffectPick ||
        method.op == Op::MapBounds ||
        method.op == Op::PartyMember || method.op == Op::PartyScrollSpan ||
        method.op == Op::PartyAnchor || method.op == Op::PartyBounds) {

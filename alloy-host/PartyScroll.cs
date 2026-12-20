@@ -31,6 +31,7 @@ internal sealed partial class LiveArea
             throw new InvalidDataException("Invalid party scrollbar size or missing panel.");
         try
         {
+            bool admitting = _scrollUp.IsNull || _scrollDown.IsNull;
             if (_scrollBar.IsNull)
                 _scrollBar = PartyControl("scrollbar_simple", _partyScene, _partyBacking, "scrollmin");
             SetScrollClip(_scrollBar, "size", sizeTime);
@@ -38,6 +39,9 @@ internal sealed partial class LiveArea
             if (_scrollDown.IsNull) _scrollDown = PartyControl("pb_scrl_down", _partyScene, _scrollBar, "down");
             DbAnim.ComposeFor(_scrollUp);
             DbAnim.ComposeFor(_scrollDown);
+            // As in BeginNoteScroll, a new rail can reuse already dirty slots.
+            // Fold their current marks before the first same-frame bounds query.
+            if (admitting) HitFeed.Fold();
             return PartyScrollBounds("track").W;
         }
         catch { ReleasePartyScroll(); throw; }

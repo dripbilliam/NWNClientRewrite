@@ -645,7 +645,16 @@ async function finish(reason){
     lights.states.every((rows,i)=>rows.length===[1,2,1,0][i]&&rows.every(row=>row.type===4&&row.spell===100&&
      !row.special&&row.target===queue.owner))&&lights.states[1][0].group!==lights.states[1][1].group&&
     lights.states[1][0].widgetSerial===lights.states[0][0].widgetSerial&&lights.states[1][1].widgetSerial===lights.states[2][0].widgetSerial);
-   const complete=lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const effect=rejoined?.effectBarCheck,clicks=report.alloyEffectSends;
+   const effectComplete=process.env.NWNANALOG_ALLOY_EFFECT_CHECK!=='1'||(
+    functionalOnly&&effect?.success===true&&effect.owner===rejoined.controlled.id&&effect.generation===rejoined.epoch&&
+    effect.spell===78&&effect.usesBefore-effect.usesAfter===1&&effect.id===25&&Number.isSafeInteger(effect.serial)&&effect.serial>=0&&
+    effect.icon?.toLowerCase()==='ief_haste'&&effect.presents>0&&effect.tooltip?.success===true&&effect.clicked===true&&
+    effect.slot>=0&&effect.picked===effect.slot&&clicks?.length===1&&clicks[0].sent===true&&clicks[0].actorId===effect.owner&&
+    clicks[0].effectId===effect.id&&clicks[0].effectSerial===effect.serial&&clicks[0].clientKnownLifetime===effect.lifetime&&
+    clicks[0].connection===rejoined.connection&&clicks[0].generation===rejoined.generation&&clicks[0].areaId===rejoined.area_id&&
+    last?.effectBar===null);
+   const complete=effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -1856,7 +1865,7 @@ async function finish(reason){
    const input={...message,...scope,actorId:session.world.localObjectId};let result;
    if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-cancel-action','native-rest','native-pause-toggle','native-quick-save'].includes(message.kind))input.actorId=message.actorId;
    if(message.kind==='native-script-target'&&message.cancel===true)input.actorId=message.actorId;
-   if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus'].includes(message.panel))input.actorId=message.actorId;
+   if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus','effect'].includes(message.panel))input.actorId=message.actorId;
    // Correlate transport receipts without substituting them for replicated action outcomes.
    const preparationReply=message.kind==='native-chat-party'?{generation:message.generation,areaId:message.areaId,actorId:input.actorId}:['native-prepare','native-cast','native-map','native-party','native-players','native-player-attitude','native-cancel-action'].includes(message.kind)&&Number.isSafeInteger(message.requestId)?{requestId:message.requestId,generation:message.generation,areaId:message.areaId,actorId:input.actorId}:{};
    let partyTrace,levelSourceObservation,levelReply={};
@@ -1870,6 +1879,8 @@ async function finish(reason){
     // Do not reassign an already-issued action to a different controlled creature.
     if(['native-cast','native-spell-like','native-prepare','native-quickbar-assign'].includes(message.kind)&&message.actorId!==input.actorId)
      throw Error('Spell or quickbar action belongs to an old controlled creature');
+    if(message.kind==='native-panel'&&message.panel==='effect'&&alloyRenderer&&message.effectSerial===undefined)
+     throw Error('Missing native effect icon serial');
     if(levelSourceCheck&&message.kind==='native-level-up')levelSourceObservation=levelSourceHarness.request(session,lobby.connection,input);
     const handlers={'native-barter':'barterInput','native-script-target':'selectScriptTarget','native-nui-input':'nuiInput','native-cancel-action':'cancelAction','native-rest':'rest','native-pause-toggle':'togglePause','native-quick-save':'quickSave','native-disengage':'disengage','native-cancel-polymorph':'cancelPolymorph','native-panel':'hudPanel','native-cast':'castSpell','native-spell-like':'castSpellLike','native-feat':'useFeat','native-mode':'changeMode','native-quickbar-assign':'assignQuickbar','native-quickbar-activate':'activateQuickbar','native-prepare':'prepareSpell','native-player-attitude':'playerAttitude','native-associate':'associateCommand','native-quickchat':'quickChat','native-level-up':'levelUp','native-store':'storeInput','native-item-ability':'useItem','native-possess':'possessFamiliar'};
     if(message.kind==='native-emote')result=await session.playEmote(input);
@@ -1887,6 +1898,9 @@ async function finish(reason){
        actorId:input.actorId,widgetSerial:input.widgetSerial,clientKnownLifetime:input.clientKnownLifetime,
        actionId:input.actionId,groupId:input.groupId,requestId:input.requestId,sent:true});
     }
+    if(message.kind==='native-panel'&&message.panel==='effect'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'&&result?.sent===true)
+     (report.alloyEffectSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
+      actorId:input.actorId,effectId:input.effectId,effectSerial:input.effectSerial,clientKnownLifetime:input.clientKnownLifetime,sent:true});
     if(levelSourceObservation)levelSourceHarness.result(levelSourceObservation,session,lobby.connection,result,levelReply);
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
     send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});

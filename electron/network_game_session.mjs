@@ -871,7 +871,7 @@ export class NetworkGameSession extends EventEmitter {
   }
   await this.peer.sendGameMessage(packet);return{sent:true,serverAcknowledged:false};
  }
- async hudPanel({areaId,areaGeneration,actorId,panel,open,page=0,effectId,mode,playerId,targetId,skillId,featId,journalLifetime,guiPanelId,accessRevision,attemptSerial,sourceKind,position,recordActorLifetime,recordTargetLifetime,operation,selection,quickChat}){
+ async hudPanel({areaId,areaGeneration,actorId,panel,open,page=0,effectId,effectSerial,clientKnownLifetime,mode,playerId,targetId,skillId,featId,journalLifetime,guiPanelId,accessRevision,attemptSerial,sourceKind,position,recordActorLifetime,recordTargetLifetime,operation,selection,quickChat}){
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id||typeof open!=='boolean')throw new Error('Native panel request is stale');
   if(panel==='quick-chat-menu'){
    if(open!==(operation!=='dismiss')||(quickChat!==undefined&&(operation!=='select'||!Number.isInteger(quickChat)||quickChat<0||quickChat>65535)))throw Error('Invalid native Quick Chat menu request');
@@ -931,6 +931,11 @@ export class NetworkGameSession extends EventEmitter {
    packet=featDescriptionGuiRequest({featId,targetId,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   }else if(panel==='effect'){
    if(!open||!Number.isInteger(effectId)||effectId<0||effectId>65535||!Object.hasOwn(actor.playerState?.effectIcons??{},effectId))throw Error('That native effect icon is no longer present');
+   if(effectSerial!==undefined||clientKnownLifetime!==undefined){
+    if(!Number.isSafeInteger(effectSerial)||effectSerial<0||actor.playerState.effectIconSerials?.[effectId]!==effectSerial||
+       !Number.isSafeInteger(clientKnownLifetime)||clientKnownLifetime<1||this.world.entityDisclosures.existingToken(actor)!==clientKnownLifetime)
+     throw Error('That native effect icon is no longer current');
+   }
    packet=effectIconGuiRequest({effectId,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   }else if(panel==='chat-reply'){
    const player=this.world.players.get(playerId);if(!open||!Number.isInteger(playerId)||!player||targetId!==(player.objectId??OBJECT_INVALID))throw Error('That native chat reply player is no longer available');

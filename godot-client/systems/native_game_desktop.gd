@@ -205,12 +205,15 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self,catalog,cache_path)
 	level_up=preload("res://systems/server_level_up.gd").new(); ui.controls.add_child(level_up); level_up.setup(layout)
 	level_owner=preload("res://systems/native_level_up.gd").new(); level_owner.configure(self,level_up); level_up.request.connect(level_owner.input)
-	buffs=preload("res://systems/server_buffs.gd").new(); ui.controls.add_child(buffs); buffs.setup()
-	buff_frame=preload("res://systems/native_effect_bar.gd").new(); add_child(buff_frame); buff_frame.configure(buffs,art,catalog,cache_path,ui.inventory.item_tooltips)
-	buffs.effect_selected.connect(func(id):command({"kind":"native-panel","panel":"effect","open":true,"effectId":id}))
 	if ui.alloy_party:
+		buffs=preload("res://tools/alloy/cx_effect_bar.gd").new()
+		ui.controls.add_child(buffs)
+		buffs.setup(self)
 		action_queue=preload("res://tools/alloy/cx_action_queue.gd").new()
 	else:
+		buffs=load("res://systems/server_buffs.gd").new(); ui.controls.add_child(buffs); buffs.setup()
+		buff_frame=load("res://systems/native_effect_bar.gd").new(); add_child(buff_frame); buff_frame.configure(buffs,art,catalog,cache_path,ui.inventory.item_tooltips)
+		buffs.effect_selected.connect(func(id):command({"kind":"native-panel","panel":"effect","open":true,"effectId":id}))
 		action_queue=load("res://systems/server_action_queue.gd").new()
 		action_queue.cancel_requested.connect(func(id,group): command({"kind":"native-cancel-action","actionId":id,"groupId":group,"requestId":action_queue.cancel_request_serial}))
 	ui.controls.add_child(action_queue)
@@ -554,9 +557,13 @@ func sync() -> void:
 		effects.get("specialAbilities", []), effects.get("playerFlags", 0), effects.get("fields9E8", []), shortcut_items])
 	var spellbooks_changed := changed("shortcut-spellbooks", effects.get("spellbooks", {}))
 	if shortcut_inputs_changed or spellbooks_changed: refresh_quickbar(not shortcut_inputs_changed)
-	if changed("buffs",[effects.get("effectIcons",{}),effects.get("effectIconSerials",{}),rules.text.revision]):
-		serial+=1; var rows: Array=rules.effect_icons(effects)
-		buffs.receive({"kind":"buff-begin","viewId":serial,"actorId":actor_id,"count":rows.size()}); buffs.receive({"kind":"buff-rows","viewId":serial,"rows":rows}); buffs.receive({"kind":"buff-commit","viewId":serial})
+	if changed("buffs",[current.get("nativeLifetime"),current.get("clientKnownLifetime"),effects.get("effectIcons",{}),effects.get("effectIconSerials",{}),rules.text.revision]):
+		var rows: Array=rules.effect_icons(effects)
+		if party.alloy_party:
+			buffs.present(rows)
+		else:
+			serial+=1
+			buffs.receive({"kind":"buff-begin","viewId":serial,"actorId":actor_id,"count":rows.size()}); buffs.receive({"kind":"buff-rows","viewId":serial,"rows":rows}); buffs.receive({"kind":"buff-commit","viewId":serial})
 	if sheet.wanted:
 		var displayed:=sheet_character()
 		if not displayed.is_empty():
@@ -2357,6 +2364,7 @@ func close() -> void:
 	if is_instance_valid(players_frame): players_frame.close()
 	if is_instance_valid(action_queue): action_queue.close()
 	if is_instance_valid(buff_frame): buff_frame.close()
+	elif is_instance_valid(buffs): buffs.close()
 	if is_instance_valid(art): art.close()
 	if is_instance_valid(shortcut_dialogs):shortcut_dialogs.close()
 	if is_instance_valid(radial): radial.reset()
