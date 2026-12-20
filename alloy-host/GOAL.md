@@ -308,6 +308,8 @@ Small #44 standalone spell widget closure under the same pre-change push rule. C
 
 Small #44 standalone spellbook default under the pre-change push rule. The standalone client has no stock spellbook. SpellbookKnobs uses an original-game master default of false. The host currently forces Enabled.V true on every admission, overriding the player's saved Off choice. A one-time write only for absent keys would also undo a saved Off because KnobFile.Compose omits values equal to the declared default. After a verified push, use the armed standalone AlloyGate as the default for only this master on the standalone branch. Remove the host override. Preserve standard game startup, the CX preference reader, command gate, master handler, UI and all other defaults.
 
+Small #44 standalone key capture inputs under the pre-change push rule. KnobPanel.KeyRow waits for modifiers by SDL key number and asks SDL for a non-printable key name. Without SDL it cannot bind a physical function key. It also checks competing CX bindings using SDL codes even though the spell service reads the window's codes. After the verified checkpoint, let only the standalone service panel pass the actual window modifier keys and native key name and code lookups to KeyNames and the panel's existing KeyClash checks. Keep CX's chord syntax, mouse handling, conflict decisions and confirmation. Preserve other panels and original executable startup. No changes to InteractInput.GameKeyAction. Bare game action conflict labels depend on the same real world as #46.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

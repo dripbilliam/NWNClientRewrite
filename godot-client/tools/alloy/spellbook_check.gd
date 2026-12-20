@@ -99,6 +99,8 @@ static func _click(cx, point: Dictionary, button: MouseButton) -> bool:
 	var root: Window = cx.get_window()
 	var at := root.get_final_transform().affine_inverse() * Vector2(point.x + 0.5, point.y + 0.5)
 	if not root.has_focus() or not cx.blocks_pointer(at): return false
+	if button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		Pointer.Tips._move(root, at)
 	Pointer._button(root, at, true, button)
 	Pointer._button(root, at, false, button)
 	return true
@@ -504,6 +506,12 @@ static func _settings(run, world, visit: Dictionary, cx) -> String:
 	if not issue.is_empty(): return issue
 	if proof.last.check.settings.draft != "" or proof.last.check.settings.size != initial.size:
 		return "Escape committed the spellbook size edit"
+	# After reopening, CX can lay out the toggle below the clip. Scroll
+	# from the visible Size row, then require a fresh CX hit on the toggle.
+	if initial.toggle is Dictionary and not initial.toggle.hit:
+		if not _click(cx, initial.value, MOUSE_BUTTON_WHEEL_DOWN): return "Missed the CX settings list"
+		issue = await _settings_sample(run, world, visit, cx, "settingsScroll", true)
+		if not issue.is_empty(): return issue
 	# Disable the open Quickcast through its real toggle, then restore it
 	# through a fresh hit in the same panel. No direct preference writes.
 	for label in ["preferenceOff", "preferenceOn"]:
@@ -535,6 +543,24 @@ static func _settings(run, world, visit: Dictionary, cx) -> String:
 	if not issue.is_empty(): return issue
 	if _light_points(proof.last).size() != 1: return "Restored Quickcast lost its Light control"
 	return ""
+
+static func _saved_master(run, world, visit: Dictionary, cx) -> String:
+	var proof: Dictionary = visit.spellbook
+	if not proof.last.check.testProfile or proof.last.check.settings.enabled:
+		return "Expected the isolated profile's saved Off choice at first admission"
+	for command in [cx.QUICKCAST, cx.RADIAL]:
+		if cx.window(command) != 0: return "Disabled spell widget retained input"
+	cx.desktop.panel("spells")
+	var issue := await _settings_sample(run, world, visit, cx, "masterOff", false)
+	if not issue.is_empty(): return issue
+	var control: Variant = proof.last.check.settings.master
+	if not control is Dictionary or not control.hit or not _click(cx, control, MOUSE_BUTTON_LEFT):
+		return "Could not reach the native master control while disabled"
+	issue = await _settings_sample(run, world, visit, cx, "masterOn", false)
+	if not issue.is_empty(): return issue
+	if not proof.last.check.settings.enabled: return "CX did not accept the master switch"
+	Keyboard._key(run.session.root, KEY_ESCAPE)
+	return await _sample(run, world, visit, cx, "masterClosed", 0)
 
 static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	var root: Window = run.session.root
@@ -623,6 +649,10 @@ static func check(run, world, visit: Dictionary) -> String:
 		return "Missing or already occupied live spellbook"
 	proof.view = str(cx.view)
 	var issue := await _sample(run, world, visit, cx, "enabled", 0)
+	if issue.is_empty() and OS.get_environment("NWNANALOG_ALLOY_SPELL_OFF_CHECK") == "1" \
+			and run._character == run.CHARACTER and run.result.visits.size() == 1 and visit.epoch == run.result.visits[0].epoch:
+		issue = await _saved_master(run, world, visit, cx)
+	if issue.is_empty() and not proof.last.check.settings.enabled: return "CX spellbook unexpectedly disabled at admission"
 	if issue.is_empty(): proof.quickcastEnabled = proof.last.check.settings.quickcast
 	if issue.is_empty(): issue = await _exercise(run, world, visit, cx)
 	if not issue.is_empty() and _current(run, world, visit, cx, int(proof.view)):

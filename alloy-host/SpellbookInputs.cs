@@ -217,6 +217,10 @@ public static unsafe partial class LiveClient
             switch (command)
             {
                 case 0: break;
+                // A disabled CX spellbook has no stock replacement in this client.
+                // Let the player reach its own switch without opening an invisible book.
+                case 1 when !SpellbookKnobs.Enabled.V: KnobPanelService.Open(SpellbookKnobs.G); break;
+                case 2 or 3 when !SpellbookKnobs.Enabled.V: break;
                 case 1: SpellbookService.ToggleSpellbook(); break;
                 case 2: SpellbookService.ToggleQuickcast(); break;
                 case 3: SpellbookService.OpenRadialAt(x, y); break;
@@ -396,7 +400,6 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     internal void Activate(ExtenderLog log)
     {
         if (Installed) return;
-        SpellbookKnobs.Enabled.V = true;
         KnobPanelService.StandaloneKeys(_settingsKeys);
         try
         {

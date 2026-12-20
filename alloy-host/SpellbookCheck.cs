@@ -85,6 +85,7 @@ internal static class SpellbookCheck
 
         // Observe the panel's own controls and clipping. Never position a row,
         // invoke its handler or read the contents of unrelated editor fields.
+        var master = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.Enabled));
         var toggle = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.QuickcastEnabled));
         var size = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.Size));
         object? Point(KnobPanel.Row? row, bool value)
@@ -106,6 +107,7 @@ internal static class SpellbookCheck
             open = panel.Open, keyboard = window.WantsKeyboard && UiHost.AnyKeyboardOwner,
             suppress = window.SuppressChords && UiHost.AnySuppressChords,
             vertices = KnobPanelService.StandaloneVertices / VertexBatch.Floats,
+            enabled = SpellbookKnobs.Enabled.V, master = Point(master, false),
             quickcast = SpellbookKnobs.QuickcastEnabled.V, radial = SpellbookKnobs.RadialEnabled.V,
             size = SpellbookKnobs.Size.V, editing = panel.Editing,
             draft = size != null && panel.EditingRow(size) && LiveArea.IsPrivateMenuTrial() ? panel.EditText : "",
