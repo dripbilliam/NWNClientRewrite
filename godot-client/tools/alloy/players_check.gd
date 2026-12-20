@@ -47,6 +47,10 @@ static func _wait(check, ui, world, opened: bool) -> Dictionary:
 		if i == 0 or current == null or not panel.is_visible_in_tree() or not skin.layout_ready \
 				or not driver.current_record(panel.view_id) or driver.rows == null or current.view != driver.view \
 				or current.presents < 2 or current.rows == null or current.recipe < 0: continue
+		# A post-draw callback can still carry the view from before the title drag.
+		var origin: Vector2 = panel.get_global_transform_with_canvas().origin
+		var bottom := roundi(panel.get_viewport().get_visible_rect().size.y) - roundi(origin.y) - int(driver._height)
+		if current.x != roundi(origin.x) or current.y != bottom: continue
 		if current.owner != world.controlled_id: return {"failure":"Players was opened by another owner"}
 		if current.buttons.any(func(button): return button.recipe < 0): continue
 		return current
@@ -142,8 +146,11 @@ static func _window(check, ui, world, evidence: Dictionary) -> Dictionary:
 			var moved := await _wait(check, ui, world, true)
 			if moved.has("failure"): return moved
 			if moved.view != current.view or moved.scene != current.scene or moved.panel != current.panel \
-					or panel.view_id != receipt.record or driver.pick(motion.position) != 1:
-				return {"failure":"Players title drag lost the native view or title hit"}
+					or panel.view_id != receipt.record or moved.x != current.x + 20 or moved.y != current.y - 25:
+				return {"failure":"Players title drag lost the native view or camera position"}
+			var moved_hit: int = driver.pick(point + Vector2(20,25))
+			if moved_hit != 1: return {"failure":"Moved Players title picked slot %d" % moved_hit}
+			receipt.movedCamera = [moved.x,moved.y]
 			receipt.moved = [int(panel.global_position.x - origin.x), int(panel.global_position.y - origin.y)]
 		elif slot == 0:
 			Hud._button(window, point, true)

@@ -17,43 +17,57 @@ var enabled:=true
 var preferences
 var layout_ready:=false
 var pending_id:=-1
-var _catalog
-var _cache_path:=""
+var alloy
 func configure(owner) -> void:
-	set_process(false)
 	owner_frame=owner; var config:=ConfigFile.new()
 	if config.load(owner.panel.settings_path)==OK: enabled=bool(config.get_value("ui","party_invite_popup",true))
-func defer_sources(catalog,cache_path: String) -> void:
-	_catalog=catalog
-	_cache_path=cache_path
-	set_process(true)
-func _process(_delta: float) -> void:
-	if is_instance_valid(owner_frame) and not owner_frame.closed: observe()
+	if owner.panel.alloy_inputs!=null:
+		alloy=preload("res://tools/alloy/cx_invitation.gd").new(self)
+		set_process_input(false)
 func bind_preferences(value) -> void:
 	preferences=value
 	# The stock HUD copies the setting when initialized. Its own checkbox
 	# writes the live HUD value directly, independently of Game Options.
 	enabled=preferences.party_invite_popup
+func _lifetime() -> Array:
+	var actor:Dictionary=owner_frame.desktop.actor()
+	return [actor.get("nativeLifetime"),actor.get("clientKnownLifetime")]
+func current_notice() -> bool:
+	if not wanted or not is_instance_valid(owner_frame) or owner_frame.closed or owner_frame.desktop.closed \
+			or state.get("scope",[])!=owner_frame.scope() or state.get("inviter",-1)!=owner_frame.invitation(): return false
+	if alloy==null: return true
+	var notice=owner_frame.desktop.state.get("partyInviteNotice")
+	return notice is Dictionary and int(notice.get("serial",-1))==state.notice and state.lifetime==_lifetime() \
+			and not owner_frame.desktop.actor().get("replicationRemoved",false) \
+			and int(notice.get("inviter",-1))==state.inviter
+func _withdraw() -> void:
+	if pending_id>=0: owner_frame.pending.erase(pending_id)
+	wanted=false; pending_id=-1; state.clear()
+	if alloy!=null:
+		alloy.cancel_input()
+	elif is_instance_valid(panel): panel.hide()
 func observe() -> void:
 	var scope: Array=owner_frame.scope()
 	if scope!=context: reset_view(); context=scope
 	var notice=owner_frame.desktop.state.get("partyInviteNotice")
 	var inviter: int=owner_frame.invitation()
+	if alloy!=null and wanted and not current_notice(): _withdraw()
 	if inviter<0 or inviter==2130706432:
 		wanted=false
 		if is_instance_valid(panel): panel.hide()
 		return
 	if not notice is Dictionary or int(notice.get("serial",-1))<=seen: return
+	if alloy!=null and int(notice.get("inviter",-1))!=inviter: return
 	if not enabled:
 		seen=int(notice.serial)
 		return
 	wanted=true
-	if not layout_ready:
-		if _catalog!=null:
-			owner_frame.schedule_sources(_catalog,_cache_path)
-			_catalog=null
+	if alloy==null and not layout_ready: return
+	seen=int(notice.serial); pending_id=-1; state={"scope":scope.duplicate(),"inviter":inviter,"notice":seen}
+	if alloy!=null:
+		state.lifetime=_lifetime()
 		return
-	seen=int(notice.serial); pending_id=-1; state={"scope":scope.duplicate(),"inviter":inviter,"notice":seen}; panel.show(); panel.move_to_front(); panel._clamp()
+	panel.show(); panel.move_to_front(); panel._clamp()
 	var resolved: String=owner_frame.desktop.owner_ui.text.resolve({"strRef":0x104d8},owner_frame.desktop.actor_id,{"localCustomTokens":{0:str(notice.get("name",""))}})
 	body.clear(); body.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER); Text.append(body,preload("res://systems/native_data/rich_text.gd").parse(resolved)); body.pop(); check_button.set_pressed_no_signal(not enabled)
 	# Only a new notice reaches here. Disabling clears Godot's held press
@@ -83,6 +97,7 @@ func activate(layout: Dictionary,models: Dictionary) -> void:
 			var label_entry: Dictionary=nested.entries.tguilabel; checkbox_label=owner_frame.make_label(stage,label_entry,owner_frame.desktop.owner_ui.text.raw({"strRef":int(label_entry.caption.get("Obj_StrRef",-1))})); checkbox_label.clip_text=false
 	layout_ready=true; panel.hide()
 func set_enabled(value: bool) -> void:
+	if alloy!=null and not current_notice(): return
 	var error: Error
 	if is_instance_valid(preferences):
 		error=preferences.save_party_invite_popup_now(value)
@@ -92,32 +107,44 @@ func set_enabled(value: bool) -> void:
 		config.set_value("ui","party_invite_popup",value)
 		error=config.save(owner_frame.panel.settings_path)
 	if error!=OK:
-		check_button.set_pressed_no_signal(not enabled); owner_frame.set_help("Could not save the party invitation preference."); return
+		if is_instance_valid(check_button): check_button.set_pressed_no_signal(not enabled)
+		owner_frame.set_help("Could not save the party invitation preference."); return
 	enabled=value
 func reply(operation: String) -> void:
-	if not wanted or pending_id>=0 or state.get("scope",[])!=owner_frame.scope() or int(state.get("inviter",-1))!=owner_frame.invitation(): return
-	owner_frame.send("native-party",{"operation":operation,"targetId":int(state.inviter)},true); pending_id=owner_frame.serial
-	for button in buttons.values(): button.disabled=true
+	if pending_id>=0 or not current_notice(): return
+	var request:={"operation":operation,"targetId":int(state.inviter)}
+	if alloy!=null:
+		request.noticeSerial=state.notice
+		var player_id:=int(owner_frame.desktop.state.partyInviteNotice.get("inviterPlayerId",-1))
+		if player_id>=0: request.inviterPlayerId=player_id
+	owner_frame.send("native-party",request,true); pending_id=owner_frame.serial
+	if alloy==null:
+		for button in buttons.values(): button.disabled=true
 func receive(message: Dictionary) -> void:
 	if int(message.get("requestId",-1))!=pending_id: return
 	pending_id=-1
-	if message.get("accepted",false): wanted=false; panel.hide()
-	else:
+	if message.get("accepted",false): _withdraw()
+	elif alloy==null:
 		for button in buttons.values(): button.disabled=false
 func reset_view() -> void:
-	wanted=false; seen=-1; state.clear(); pending_id=-1
-	if is_instance_valid(panel): panel.hide()
-func blocks_pointer(point: Vector2) -> bool: return is_instance_valid(panel) and panel.visible and panel.get_global_rect().has_point(point)
-func snapshot() -> Dictionary: return {"ready":layout_ready,"visible":is_instance_valid(panel) and panel.visible,"enabled":enabled,"pending":pending_id>=0}
+	_withdraw()
+	# The last server notice stays in the header across area and owner changes.
+	if alloy==null: seen=-1
+func blocks_pointer(point: Vector2) -> bool:
+	if alloy!=null: return alloy.pick(point)>=0
+	return is_instance_valid(panel) and panel.visible and panel.get_global_rect().has_point(point)
+func snapshot() -> Dictionary:
+	var active=alloy.panel if alloy!=null else panel
+	return {"ready":alloy.view>=0 if alloy!=null else layout_ready,"visible":is_instance_valid(active) and active.visible,"enabled":enabled,"pending":pending_id>=0}
 func _input(event: InputEvent) -> void:
-	if not is_instance_valid(panel) or not panel.visible or not event is InputEventKey or not event.pressed or event.echo or event.keycode!=KEY_ESCAPE: return
+	if not event is InputEventKey or not event.pressed or event.echo or event.keycode!=KEY_ESCAPE: return
+	if alloy!=null or not is_instance_valid(panel) or not panel.is_visible_in_tree() or not current_notice(): return
 	var windows: Array=panel.get_parent().get_children(); windows.reverse()
 	for window in windows:
-		if window is Draggable and window.visible:
+		if window is Draggable and window.is_visible_in_tree():
 			if window==panel: reply("ignore"); get_viewport().set_input_as_handled()
 			return
 func close() -> void:
-	set_process(false)
-	_catalog=null
 	reset_view()
+	if alloy!=null: alloy.close()
 	if is_instance_valid(panel): panel.queue_free()

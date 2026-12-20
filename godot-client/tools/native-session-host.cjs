@@ -110,6 +110,16 @@ const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_C
 const journalFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1';
 const playersFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_PLAYERS_CHECK==='1';
 const playersPeer=playersFixture&&process.env.NWNANALOG_ALLOY_PLAYERS_PEER==='1';
+const invitationFixture=playersPeer&&process.env.NWNANALOG_ALLOY_PLAYERS_INVITES==='1';
+const invitationCase=invitationFixture?process.env.NWNANALOG_ALLOY_PLAYERS_INVITE_CASE:null;
+const invitationPlans={
+ replies:{operations:['start','invite','invite','leave','invite','close'],answers:['reject','accept','ignore']},
+ withdraw:{operations:['start','invite','close'],answers:[]},
+ preference:{operations:['start','invite','invite','close'],answers:['reject']},
+ hidden:{operations:['start','invite','close'],answers:[]},
+ escape:{operations:['start','invite','close'],answers:['ignore']}
+};
+if(invitationFixture&&!Object.hasOwn(invitationPlans,invitationCase))throw Error('Unknown isolated invitation check');
 if(playersPeer&&(!localOnly||!alloyRenderer||process.argv.includes('--public-servers')||actionCheck))
  throw Error('Dedicated local Players visit required');
 if(playersFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
@@ -1317,7 +1327,8 @@ async function finish(reason){
   }
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
-   Object.assign(report,{playersPeer,playersCommands:[],playersActions:[],playersEvents:[]});
+   Object.assign(report,{playersPeer,invitationFixture,playersCommands:[],playersActions:[],playersEvents:[]});
+   if(invitationFixture)Object.assign(report,{invitationCase,playersInvites:[],playersMembership:[]});
   }
   if(journalFixture)report.journalOverflow=hash==='a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd';
   startup.userDirectory=path.join(fixtureHome,'client');
@@ -1441,6 +1452,7 @@ async function finish(reason){
   sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
  }
  if(playersFixture)sourceFiles.push('tools/alloy/players_receipts.cjs');
+ if(invitationFixture)sourceFiles.push('tools/alloy/invitation_receipts.cjs');
  if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
   sourceFiles.push('tools/alloy/effect_receipts.cjs');
  if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
@@ -1724,6 +1736,11 @@ async function finish(reason){
    if(actionCombatPresentationCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.id===current.world.localObjectId&&row.state&&(row.state.animation!==undefined||row.state.facingTarget!==undefined)){report.combatPresentationReceived??=[];if(report.combatPresentationReceived.length<96)report.combatPresentationReceived.push({at:Date.now(),id:row.id,animation:row.state.animation,cast:row.state.cast,attacks:row.state.attacks?.length??0,facingTarget:row.state.facingTarget,pathCount:row.state.path?.length});}
    if(actionNpcCombatCheck&&message.kind==='object-updates')for(const row of message.records??[]){const object=current.world.registry.get(row.id);if(object?.objectType===5&&!object.replicationRemoved&&row.state&&(row.state.animation!==undefined||row.state.facingTarget!==undefined)){report.npcCombatReceived??=[];if(report.npcCombatReceived.length<128)report.npcCombatReceived.push({at:Date.now(),id:row.id,nativeLifetime:rawCombat.identity(object),generation:areaGeneration,areaId:current.world.areaId,animation:row.state.animation,attacks:structuredClone(row.state.attacks??[]),facingTarget:row.state.facingTarget,pathCount:row.state.path?.length,classesDisclosed:Object.hasOwn(object.replicated?.stats??{},'classes')});}}
    if(playersPeer&&report.playersPartner&&areaGeneration===report.playersSolo.generation){
+    if(invitationFixture&&message.kind==='party-invite-notice'&&message.major===36&&message.minor===3&&
+       report.playersInvites.length<16){
+     const {serial,name}=current.world.partyInviteNotice;
+     if(name===message.name)report.playersInvites.push({serial,name});
+    }
     if(message.kind==='player-attitude'&&message.playerId===report.playersPartner.playerId&&
        (report.playersAttitudes?.length??0)<64){
      const {sourcePlayerId,playerId,likes,own}=message;
@@ -2359,12 +2376,27 @@ async function finish(reason){
     throw Error('Unexpected action in the solo Players visit');
    }
    const {kind,operation,playerId,targetId,actorId,areaId,generation,connection,likes}=message;
-   report.playersActions.push({kind,operation,playerId,targetId,actorId,areaId,generation,connection,likes});
-   if(!barterPeer||!ownsConnection(message)||actorId!==report.playersSolo.actorId||playerId!==other.playerId||
-      session.world.players.get(playerId)?.name!=='NativeBarterPartner'||
-      !(kind==='native-player-attitude'&&typeof likes==='boolean'||kind==='native-players'&&['select','tell'].includes(operation))||
-      targetId!==(operation==='tell'?other.objectId:other.characterId))
-    throw Error('Unexpected target or operation in the two-player trial');
+   const player=session.world.players.get(other.playerId);
+   if(!barterPeer||other.removed||!ownsConnection(message)||actorId!==report.playersSolo.actorId||
+      player?.name!=='NativeBarterPartner'||player.character?.id!==other.characterId)
+    throw Error('Retired two-player trial owner or participant');
+   if(invitationFixture){
+    const flags=session.world.registry.get(actorId)?.replicated?.party,step=report.playersActions.length;
+    const notice=report.playersInvites[step]?.serial;
+    if(kind!=='native-party'||!operation||operation!==invitationPlans[invitationCase].answers[step]||!Number.isSafeInteger(message.requestId)||
+       message.inviterPlayerId!==other.playerId||playerId!==undefined||targetId!==other.characterId||
+       !flags?.field7DC||flags.field7D8!==targetId||!Number.isSafeInteger(notice)||message.noticeSerial!==notice||
+       session.world.partyInviteNotice?.serial!==notice||report.playersInvites.length!==step+1)
+     throw Error('Unexpected invitation reply or participant');
+    report.playersActions.push({kind,operation,targetId,actorId,areaId,generation,connection,
+     requestId:message.requestId,notice,sent:false});
+   }else{
+    report.playersActions.push({kind,operation,playerId,targetId,actorId,areaId,generation,connection,likes});
+    if(playerId!==other.playerId||
+       !(kind==='native-player-attitude'&&typeof likes==='boolean'||kind==='native-players'&&['select','tell'].includes(operation))||
+       targetId!==(operation==='tell'?other.objectId:other.characterId))
+     throw Error('Unexpected target or operation in the two-player trial');
+   }
   }
   if(playersFixture&&message.kind==='test-players-solo'){
    const {world}=session,actorId=world.localObjectId,areaId=world.areaId;
@@ -2402,10 +2434,29 @@ async function finish(reason){
     return;
    }
    const other=report.playersPartner;
+   const sequence=invitationFixture?invitationPlans[invitationCase].operations:['start','like','dislike','like','close'];
    if(!other||!barterPeer||other.removed||world.players.size!==2||world.players.get(other.playerId)?.name!=='NativeBarterPartner'||
-      op!==['start','like','dislike','like','close'][other.operations.length])throw Error('Stale Players trial participant');
+      !op||op!==sequence[other.operations.length])throw Error('Stale Players trial participant');
    if(op==='close'){await barterPeer.close();barterPeer=null;}
-   else await barterPeer.perform('attitude',op==='like');
+   else if(invitationFixture){
+    if(op==='leave'||other.operations.at(-1)==='leave'){
+     // The two clients can receive party list updates at different times.
+     const joined=op==='leave',deadline=Date.now()+10000;
+     for(;;){
+      if(ending||!barterPeer||other.removed||session.world!==world||!ownsConnection(message))
+       throw Error('Invitation trial ended before party updates');
+      const main=world.party.some(row=>row.id===other.characterId);
+      const peer=barterPeer.snapshot().party.some(row=>row.id===self.actorId);
+      if(main===joined&&peer===joined){
+       report.playersMembership.push({operation:joined?'joined':'split',revision:world.partyListRevision,joined:main,peerJoined:peer});
+       break;
+      }
+      if(Date.now()>=deadline)throw Error('Partner did not receive the party change');
+      await new Promise(resolve=>setTimeout(resolve,25));
+     }
+    }
+    await barterPeer.perform('party-'+op);
+   }else await barterPeer.perform('attitude',op==='like');
    other.operations.push(op);
    return;
   }
@@ -2469,7 +2520,11 @@ async function finish(reason){
     const handlers={'native-barter':'barterInput','native-script-target':'selectScriptTarget','native-nui-input':'nuiInput','native-cancel-action':'cancelAction','native-rest':'rest','native-pause-toggle':'togglePause','native-quick-save':'quickSave','native-disengage':'disengage','native-cancel-polymorph':'cancelPolymorph','native-panel':'hudPanel','native-cast':'castSpell','native-spell-like':'castSpellLike','native-feat':'useFeat','native-mode':'changeMode','native-quickbar-assign':'assignQuickbar','native-quickbar-activate':'activateQuickbar','native-prepare':'prepareSpell','native-player-attitude':'playerAttitude','native-associate':'associateCommand','native-quickchat':'quickChat','native-level-up':'levelUp','native-store':'storeInput','native-item-ability':'useItem','native-possess':'possessFamiliar'};
     if(message.kind==='native-emote')result=await session.playEmote(input);
     else if(message.kind==='native-map')result=await session.mapInput(input);
-    else if(message.kind==='native-party')result=await session.partyInput(input);
+    else if(message.kind==='native-party'){
+     const action=invitationFixture?report.playersActions.at(-1):null;
+     result=await session.partyInput(input);
+     if(action&&action.requestId===message.requestId)action.sent=result?.sent===true;
+    }
     else if(message.kind==='native-chat-party')result=await session.partyChatInput(input);
     else if(message.kind==='native-players')result=await session.playerListInput(input);
     else if(message.kind==='native-activity'){const actor=session.controlledActor(scope.areaId,scope.areaGeneration);result=await(await import('./activity-input.mjs')).submitNativeActivity(session,{...scope,actor,actorId:actor.id},input);if(actionRadialCheck){report.radialActivityRequests??=[];if(report.radialActivityRequests.length<32)report.radialActivityRequests.push({activityId:message.activityId,targetId:message.targetId,sent:result.sent});}}
@@ -2699,6 +2754,12 @@ async function finish(reason){
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
  if(journalFixture||playersFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
+ if(invitationFixture){
+  const settingsPath=path.join(fixtureHome,'client','native-options.cfg');
+  // This fresh fixture has no saved intro preference. Enter the same main menu as the Players visit.
+  await fs.writeFile(settingsPath,'[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});
+  nativeArgs.push('--render-preferences='+settingsPath);
+ }
  if(localCheck||menuCheck||denseRendererTrial||alloyLiveTrial)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');
@@ -2898,7 +2959,7 @@ async function finish(reason){
   // Publish the opening together with its actual repository rows. A command
   // acknowledgement can overtake a world snapshot or arrive after six pages.
   data.inventory.combinedInventoryRequest=session.combinedInventoryRequest??-1;
-  data.ui.partyInviteNotice=session.world.partyInviteNotice;
+  data.ui.partyInviteNotice=alloyRenderer?session.world.activePartyInvitation:session.world.partyInviteNotice;
   data.ui.playerAttitudes=[...session.world.playerAttitudes];
   data.ui.partyListRevision=session.world.partyListRevision;
   data.ui.spellTargetingOverrides=Object.fromEntries(session.world.spellTargetingOverrides);

@@ -4,6 +4,9 @@ param(
  [string]$Run,
  [switch]$Players,
  [switch]$PlayerPeer,
+ [switch]$Invitations,
+ [ValidateSet('replies','withdraw','escape','preference','hidden')]
+ [string]$InvitationCase='replies',
  [switch]$EffectIcons,
  [switch]$Journal,
  [switch]$JournalOverflow
@@ -13,6 +16,8 @@ $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
 if($Journal -and $EffectIcons){throw 'Use a separate isolated trial for each fixture.'}
+if($PSBoundParameters.ContainsKey('InvitationCase') -and -not $Invitations){throw 'Use -Invitations to select the popup trial.'}
+if($Invitations -and -not $PlayerPeer){throw 'Invitations require the second isolated participant.'}
 if($PlayerPeer -and -not $Players){throw 'The participant requires the isolated Players trial.'}
 if($Players -and ($Journal -or $EffectIcons)){throw 'Use the isolated Players fixture by itself.'}
 if($Players){
@@ -90,7 +95,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
-foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW'){
+foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $owned=$null
@@ -106,6 +111,8 @@ try{
   [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_JOURNAL_CHECK',$null,'Process')
  }
  $env:NWNANALOG_ALLOY_PLAYERS_PEER=if($PlayerPeer){'1'}else{'0'}
+ $env:NWNANALOG_ALLOY_PLAYERS_INVITES=if($Invitations){'1'}else{'0'}
+ $env:NWNANALOG_ALLOY_PLAYERS_INVITE_CASE=if($Invitations){$InvitationCase.ToLowerInvariant()}else{$null}
  $maximumClients=if($PlayerPeer){'2'}else{'1'}
  $env:NWN_DO_NOT_NAT_PUNCH='1'
  $arguments=@('-userdirectory',('"'+$trial+'"'),'-port','5135','-publicserver','0','-servername',('"Owned Alloy '+$label+'"'),
@@ -142,7 +149,8 @@ try{
  if($LASTEXITCODE -ne 0){throw "The $label client failed for $Run."}
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
  if($Players){
-  if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer){throw 'Incomplete CX Players verification.'}
+  if($Invitations -and $report.invitationCase -ne $InvitationCase){throw 'Wrong CX invitation trial.'}
+  if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer -or $report.invitationFixture -ne [bool]$Invitations){throw 'Incomplete CX Players verification.'}
  }elseif($Journal){
   if($report.success -ne $true -or $report.alloyJournalCheck.success -ne $true -or
      $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true -or $report.journalBodyVerified -ne $true){

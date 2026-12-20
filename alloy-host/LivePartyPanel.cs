@@ -121,7 +121,7 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && _effectScene.IsNull && !_queuePublished ? (int?)DbGui.LastIssued : null,
+        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_invitePlaced && !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && _effectScene.IsNull && !_queuePublished ? (int?)DbGui.LastIssued : null,
         tooltip = PartyTipStats(), vk = GuiPassVk.Stats(), members = MemberStats(), leader = _leaderEntry,
         memberScene = _memberScene.Value, scroll = PartyScrollStats,
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
@@ -206,9 +206,9 @@ internal sealed partial class LiveArea
             DbCamera.RotOf(_partyCamera) != Quaternion.Identity)
             throw new InvalidOperationException("Party bounds require the orthographic panel camera.");
 
-        // HitFeed already includes every part transform and the parent attachment.
-        // Return its box edges in panel-local pixels. Picking still uses SeamHit.
-        HitFeed.Sync();
+        // On HUD restore a new button can reuse a slot already in the dirty list.
+        // Fold checks the per-object marks even when the list length has not changed.
+        HitFeed.Fold();
         return PanelBounds(SceneDb.HitObjBMin[o], SceneDb.HitObjBMax[o], model);
     }
 
@@ -275,34 +275,39 @@ internal sealed partial class LiveArea
         if (!_effectScene.IsNull)
         {
             ++_effectPresents;
-            _effectIssued = !_queuePublished && !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _effectIssued = !_queuePublished && !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;
         }
         if (_queuePublished)
         {
             ++_queuePresents;
             // LastIssued belongs only to the last stock GUI view in this presentation.
-            _queueIssued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _queueIssued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;
         }
         if (_sheetPlaced)
         {
             CheckStatisticsImages(requireRecipe: true);
             ++_sheetPresents;
-            _sheetIssued = !_journalPlaced && !_pvpPlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _sheetIssued = !_journalPlaced && !_pvpPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;
         }
         if (_journalPlaced)
         {
             ++_journalPresents;
-            _journalIssued = !_pvpPlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _journalIssued = !_pvpPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;
         }
         if (_pvpPlaced)
         {
             ++_pvpPresents;
-            _pvpIssued = !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _pvpIssued = !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? DbGui.LastIssued : null;
+        }
+        if (_invitePlaced)
+        {
+            ++_invitePresents;
+            _inviteIssued = _tipScene.IsNull ? DbGui.LastIssued : null;
         }
         if (!_mapScene.IsNull) ++_mapPresents;
     }
@@ -403,6 +408,7 @@ internal sealed partial class LiveArea
         ReleasePartyTip();
         ReleaseCompass();
         ReleaseMapPanel();
+        ReleaseInvite();
         ReleasePvp();
         ReleaseJournal();
         ReleaseSheet();
@@ -462,6 +468,7 @@ internal sealed partial class LiveArea
         RequestCompassView();
         RequestMapView();
         RequestNoteView();
+        RequestInviteView();
         RequestPartyTipView();
     }
 

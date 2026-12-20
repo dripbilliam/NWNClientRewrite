@@ -1,6 +1,7 @@
 extends "res://tools/alloy/live_check.gd"
 ## Functional-only visits to the isolated GodotPlayers8 game.
 const Players = preload("res://tools/alloy/players_check.gd")
+const Invitations = preload("res://tools/alloy/invitation_check.gd")
 const PlayersPeer = preload("res://tools/alloy/players_peer_check.gd")
 var _visit := {}
 
@@ -33,7 +34,13 @@ func _enter(world, ui, state: Dictionary) -> void:
 	if result.solo.has("failure"):
 		_fail(result.solo.failure)
 		return
-	if OS.get_environment("NWNANALOG_ALLOY_PLAYERS_PEER") == "1":
+	if OS.get_environment("NWNANALOG_ALLOY_PLAYERS_INVITES") == "1":
+		result.invitations = await Invitations.run(self, ui, world)
+		if not is_processing(): return
+		if result.invitations.has("failure"):
+			_fail(result.invitations.failure)
+			return
+	elif OS.get_environment("NWNANALOG_ALLOY_PLAYERS_PEER") == "1":
 		result.peer = await PlayersPeer.run(self, ui, world)
 		if not is_processing(): return
 		if result.peer.has("failure"):
@@ -60,7 +67,7 @@ func _process(delta: float) -> void:
 			or not menu.pregame.main.is_visible_in_tree(): return
 	var state: Dictionary = session._alloy_renderer.stats()
 	if state.generation != -1 or state.retired != 1 or state.faults != 0 or state.get("catalog") != null \
-			or state.players != null or state.textures != 0 or state.textureReferences != 0 or state.actors != 0:
+			or state.players != null or state.invitation != null or state.textures != 0 or state.textureReferences != 0 or state.actors != 0:
 		_fail("Players visit did not release its native session")
 		return
 	result.final = state

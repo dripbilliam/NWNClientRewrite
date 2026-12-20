@@ -51,6 +51,9 @@ const immutableActorName=value=>{
 // combat resolver or ID allocator runs when importing server state.
 export class NetworkWorld {
  #gameObjectCacheBits;
+ #inviteTarget;
+ #boundInviteSerial;
+ #inviteDepartures;
  #actorNameStates;
  #actorNameHistoryComplete;
  #actorNameSequence;
@@ -77,7 +80,7 @@ export class NetworkWorld {
   this.onDiagnostic=onDiagnostic;
   this.reset();
  }
- reset(){this.#areaLightTiles=new WeakMap();this.#creatureAdmissionAppearance=new WeakMap();this.#animationDepartures=new WeakMap();this.#animationReturnRows=new Map();this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
+ reset(){this.#areaLightTiles=new WeakMap();this.#creatureAdmissionAppearance=new WeakMap();this.#animationDepartures=new WeakMap();this.#animationReturnRows=new Map();this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.#retireInvitation();this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
  // The renderer bridge takes this accumulator when it plans a snapshot.
  // Later mutations stay in a fresh set while that snapshot awaits its ACK.
  takeRawWorldObjectChanges(){
@@ -96,6 +99,58 @@ export class NetworkWorld {
   // Native254ed0 resets normal16 permission on both connection-start paths.
   // This is client initialization, not received stats or an actor override.
   this.gameMasterPermission=value;return true;
+ }
+ // 36/3 carries text only. The controlled creature's party update supplies
+ // the target, in either order. Keep this association across hidden HUDs.
+ #retireInvitation(){
+  this.#inviteTarget=null;
+  this.#boundInviteSerial=this.partyInviteNotice?.serial??0;
+  this.#inviteDepartures=null;
+ }
+ #observeInvitation(){
+  const actor=this.registry.get(this.localObjectId),party=actor?.replicated?.party;
+  const inviter=party?.field7D8;
+  if(actor?.replicationRemoved||!party?.field7DC||!Number.isInteger(inviter)||inviter===OBJECT_INVALID){
+   this.#inviteTarget=null;
+   return;
+  }
+  if(this.#inviteTarget?.inviter===inviter)return;
+  this.#inviteTarget={inviter,actorId:actor.id};
+  this.#bindInvitation();
+ }
+ // Preserve explicit departures while 36/3 is still waiting for a target.
+ // The next notice starts a new lifetime, including for a reused actor ID.
+ #noteInvitationDeparture(player){
+  if(!player||!this.partyInviteNotice||this.partyInviteNotice.serial<=this.#boundInviteSerial)return;
+  const id=player.character?.id??player.objectId;
+  if(Number.isInteger(id)&&id!==OBJECT_INVALID)(this.#inviteDepartures??=new Set()).add(id);
+ }
+ #bindInvitation(){
+  const target=this.#inviteTarget;
+  if(!target||target.withdrawn)return;
+  if(target.inviterPlayerId===undefined){
+   for(const [id,player] of this.players){
+    if((player.character?.id??player.objectId)===target.inviter){target.inviterPlayerId=id;break;}
+   }
+  }else{
+   const player=this.players.get(target.inviterPlayerId);
+   if((player?.character?.id??player?.objectId)!==target.inviter){
+    // The server can retain the pending flag after deleting the sender.
+    target.withdrawn=true;
+    return;
+   }
+  }
+  const serial=this.partyInviteNotice?.serial;
+  if(!target.serial&&serial>this.#boundInviteSerial){
+   target.serial=this.#boundInviteSerial=serial;
+   if(this.#inviteDepartures?.has(target.inviter))target.withdrawn=true;
+   this.#inviteDepartures=null;
+  }
+ }
+ get activePartyInvitation(){
+  const target=this.#inviteTarget,notice=this.partyInviteNotice;
+  if(!notice||!target||target.withdrawn||target.serial!==notice.serial||target.actorId!==this.localObjectId)return null;
+  return {...notice,inviter:target.inviter,inviterPlayerId:target.inviterPlayerId};
  }
  apply(message){
   if(message.kind==='game-master-permission'){
@@ -131,7 +186,12 @@ export class NetworkWorld {
    if(object?.objectType!==GAME_OBJECT_TYPE.item||!object.item)return false;
    object.item.field2b8=message.mode;object.item.field2c0=message.text;this.#trackRawObject(object.id);return true;
   }
-  if(message.kind==='party-invite-notice'){this.partyInviteNotice={name:message.name,serial:(this.partyInviteNotice?.serial??0)+1};return true;}
+  if(message.kind==='party-invite-notice'){
+   this.partyInviteNotice={name:message.name,serial:(this.partyInviteNotice?.serial??0)+1};
+   this.#inviteDepartures=null;
+   this.#bindInvitation();
+   return true;
+  }
   if(message.kind.startsWith('barter-')&&message.kind!=='barter-reject'){
    if(message.kind==='barter-start'||message.kind==='barter-close')this.#scanRawObjects();
    return applyNetworkBarter(this,message);
@@ -210,6 +270,7 @@ export class NetworkWorld {
    // entry: it must never steal local control or fabricate a creature proxy.
    if(message.major===5&&message.minor===2){
     if(this.localObjectId!==message.objectId){
+     this.#retireInvitation();
      this.scriptTargeting=null;
      this.inventories.delete('R');
      if(this.inventories.has('A')||this.inventories.has('B'))this.#scanRawObjects();
@@ -222,10 +283,26 @@ export class NetworkWorld {
   }
   if(message.kind==='player-list-all'||message.kind==='player-list-add'){
    const staged=stagePlayerRoster(message);
+   if(this.partyInviteNotice?.serial>this.#boundInviteSerial){
+    for(const [id,old] of this.players){
+     const next=staged.rows.find(row=>row.playerId===id);
+     if(!next&&message.kind!=='player-list-all')continue;
+     if((next?.character?.id??next?.objectId)!==(old.character?.id??old.objectId))this.#noteInvitationDeparture(old);
+    }
+   }
    if(message.kind==='player-list-all'){this.players.clear();this.controls.clear();this.playerRosterKnown=staged.complete;}
-   for(const p of staged.rows){this.players.set(p.playerId,p);this.controls.set(p.playerId,p.objectId);}return true;
+   for(const p of staged.rows){this.players.set(p.playerId,p);this.controls.set(p.playerId,p.objectId);}
+   this.#bindInvitation();
+   return true;
   }
-   if(message.kind==='player-list-delete'){this.players.delete(message.playerId);this.controls.delete(message.playerId);this.playerAttitudes.delete(message.playerId);return true;}
+  if(message.kind==='player-list-delete'){
+   this.#noteInvitationDeparture(this.players.get(message.playerId));
+   this.players.delete(message.playerId);
+   this.controls.delete(message.playerId);
+   this.playerAttitudes.delete(message.playerId);
+   this.#bindInvitation();
+   return true;
+  }
   if(message.kind==='client-area'){this.#retainedPositionArms.clear();this.#clearAnimationReturns();}
   if(message.kind==='object-updates'){
    const samePacketArea=consumeOrderedObjectUpdateMessage(message)&&this.areaId!==OBJECT_INVALID?this.areaId:null;
@@ -269,6 +346,7 @@ export class NetworkWorld {
     if(old)Object.assign(old,record);else this.registry.addObjectAtPos(record.id,record);
    }
    if(this.cxInventory)this.#releaseContainerItems();
+   this.#retireInvitation();
    this.#primaryContainerReceipt=null;
    retireNetworkBarter(this);this.scriptTargeting=null;this.containers.clear();this.inventories.delete('C');this.inventories.delete('c');this.store=null;this.inventories.delete('M');this.mapPins=new Map(area.mapPins.map(pin=>[pin.id,{...pin}]));this.areaId=area.id;this.entry={loadingScreen:entry.loadingScreen,position:entry.position,facing:entry.facing,flag:entry.flag};this.time={...area.time};return true;
   }catch(error){this.onDiagnostic({code:'network.area-import-failed',reason:error.message});throw error;}
@@ -906,7 +984,9 @@ export class NetworkWorld {
     if(this.inventories.has('A')||this.inventories.has('B'))this.#scanRawObjects();
     this.scriptTargeting=null;retireNetworkBarter(this);this.apply({kind:'store-close'});
    }
+   if(this.localObjectId!==localObjectId)this.#retireInvitation();
    this.localObjectId=localObjectId;
+   if(staged.has(localObjectId))this.#observeInvitation();
    for(const event of events)if(event.action==='inventory-owner-unavailable')this.onDiagnostic({code:'network.inventory-owner-unavailable',reason:'Native inventory GUI owner binding is unavailable',channel:event.channel});this.#publishObjectDisclosures(records,staged);
    this.#publishAnimationReturns(animationLifecycle,boundaries,staged,orderedArea);
    this.#publishRetainedPositionMarks(records,staged,orderedArea,retainedPositionHistory,events);

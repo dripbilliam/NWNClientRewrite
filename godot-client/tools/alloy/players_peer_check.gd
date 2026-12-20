@@ -55,6 +55,9 @@ func _peer(current: Dictionary, own: bool, incoming: bool, held: bool) -> bool:
 			or row.playerId == check.result.solo.playerId or skin.invitation() >= 0:
 		error = "Expected only the isolated unaffiliated Players fixture peer"
 		return false
+	# The roster can precede the actor. Wait for the participant in this
+	# area before pressing controls on a row the next actor update replaces.
+	if row.reaction == 255: return false
 	if not _valid_id(row.objectId) or not _valid_id(row.characterId) or row.label.is_empty(): return false
 	if evidence.has("playerId") and (evidence.playerId != row.playerId or evidence.objectId != row.objectId \
 			or evidence.characterId != row.characterId):

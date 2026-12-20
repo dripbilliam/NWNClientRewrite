@@ -37,7 +37,6 @@ func configure(owner,catalog,cache_path: String) -> void:
 	popup=preload("res://systems/native_party_invitation.gd").new(); add_child(popup); popup.configure(self)
 	if panel.alloy_inputs!=null:
 		set_process(false)
-		popup.defer_sources(catalog,cache_path)
 		alloy_header=preload("res://tools/alloy/cx_players.gd").new(self)
 		return
 	panel.visibility_changed.connect(func():
@@ -45,23 +44,15 @@ func configure(owner,catalog,cache_path: String) -> void:
 			release_players())
 	schedule_sources(catalog,cache_path)
 
-# The invitation is a separate window. Only a received invitation requests
-# its remaining Godot resources in an Alloy session.
 func schedule_sources(catalog,cache_path: String) -> void:
-	if closed or assets!=null: return
-	var resources:=["pnl_util_ok","ctl_btn_pre_118","ctl_btn_xch"]
-	var guis:=["party_invitation"]
+	if closed or assets!=null or panel.alloy_inputs!=null: return
+	var resources:=Plan.RESOURCES+["scrollbar_simple","pb_scrl_up","pb_scrl_down","pnl_util_ok","ctl_btn_pre_118","ctl_btn_xch"]
 	assets=Assets.new()
-	if alloy_header!=null:
-		popup.add_child(assets)
-	else:
-		add_child(assets)
-		resources=Plan.RESOURCES+["scrollbar_simple","pb_scrl_up","pb_scrl_down"]+resources
-		guis.push_front("ingame_pvp")
-		frame.fonts.loaded.connect(font_loaded)
+	add_child(assets)
+	frame.fonts.loaded.connect(font_loaded)
 	assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared); frame.art.loaded.connect(art_loaded)
 	for name in resources: request_model(name)
-	for name in guis:
+	for name in ["ingame_pvp","party_invitation"]:
 		var id: int=assets.request(name,2047,"gff")
 		if id<0: fail(name+": "+str(assets.failure)); return
 		jobs[id]="@"+name
@@ -97,9 +88,6 @@ func prepared(id: int,result: Dictionary) -> void:
 		var key:=name.substr(1); layouts[key]=result.value.root; collect_models(layouts[key])
 	else: models[name]=result.value
 	if not jobs.is_empty() or not failure.is_empty(): return
-	if alloy_header!=null:
-		popup.activate(layouts.party_invitation,models)
-		return
 	if layouts.size()<2: return
 	definition=Plan.parse(layouts.ingame_pvp,models)
 	if not str(definition.error).is_empty(): fail(str(definition.error)); return
@@ -319,6 +307,7 @@ func receive(message: Dictionary) -> void:
 	var current: Dictionary=pending[id]
 	if current.scope!=scope() or current.scope!=[int(message.get("generation",-1)),int(message.get("areaId",-1)),int(message.get("actorId",-1))]: return
 	pending.erase(id)
+	if current.popup and alloy_header!=null and (id!=popup.pending_id or not popup.current_notice()): return
 	if not message.get("accepted",false) and (current.popup or current.view==panel.view_id or alloy_header==null):
 		set_help(str(message.get("text","Player action could not be sent.")))
 	if alloy_header==null: render()

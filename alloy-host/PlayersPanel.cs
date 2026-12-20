@@ -342,8 +342,11 @@ internal sealed partial class LiveArea
     }
 
     private int PvpRecipe(DbId model, string? partName = null)
+        => _pvpPlaced && _pvpPresents > 0 ? ResidentPanelRecipe(model, partName) : -1;
+
+    private static int ResidentPanelRecipe(DbId model, string? partName = null)
     {
-        if (!_pvpPlaced || _pvpPresents == 0 || !SceneDb.Objects.Valid(model)) return -1;
+        if (!SceneDb.Objects.Valid(model)) return -1;
         int first = partName == null ? SceneDb.ObjPartFirst[model.Index] : JournalAnchor(model, partName);
         int count = partName == null ? SceneDb.ObjPartCount[model.Index] : 1;
         for (int p = first; p < first + count; p++)
@@ -359,6 +362,7 @@ internal sealed partial class LiveArea
     internal object? PvpStats => _pvpScene.IsNull ? null : new
     {
         owner = _pvpOwner, view = _pvpView, scene = _pvpScene.Value, camera = _pvpCamera.Value,
+        x = SceneDb.CamViewX[_pvpCamera.Index], y = SceneDb.CamViewY[_pvpCamera.Index],
         panel = _pvpPanel.Value, list = _pvpList.Value, recipe = PvpRecipe(_pvpPanel),
         presents = _pvpPresents, issued = _pvpIssued,
         buttons = PvpButtons.Select(slot =>

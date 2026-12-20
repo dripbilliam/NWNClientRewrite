@@ -50,7 +50,12 @@ async function startParticipant({install,userDirectory,cdKey,publish,mainSession
   const api={snapshot,metadata:{originalCharacterSha256:hash,protocolOnly:true,endpoint:'127.0.0.1:'+port},async perform(operation,value){
    if(disposed||session.phase!=='playing')throw Error('Owned barter peer is unavailable');
    const actorId=session.world.localObjectId,scope={actorId,areaId:session.world.areaId,areaGeneration:session.areaGeneration},state=session.world.barter;
-   if(port===5135&&(operation!=='attitude'||typeof value!=='boolean'))throw Error('Players peer only changes its own attitude');
+   if(port===5135){
+    const permitted=process.env.NWNANALOG_ALLOY_PLAYERS_INVITES==='1'
+     ? (operation==='party-invite'||operation==='party-leave')&&value===undefined
+     : operation==='attitude'&&typeof value==='boolean';
+    if(!permitted)throw Error('Unexpected operation for this Players participant');
+   }
    if(operation==='hud-command'){
     if(!['poison','disease','bubble-replace','bubble-prefix','bubble-suffix','bubble-clear','item-prefix','item-clear'].includes(value))throw Error('Unsupported owned HUD command');
     await session.chat({...scope,channel:1,text:'-native-hud-'+value});if(hudCommands.length>=32)hudCommands.shift();hudCommands.push({operation:value,at:Date.now()});update();return;

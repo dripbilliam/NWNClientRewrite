@@ -13,6 +13,8 @@ const exact = (list, expected) => Array.isArray(list) && list.length === expecte
 function soloPanel(panel, solo, visit) {
  return panel?.closed === true && panel.stale === true && exact(panel.hits, [1, 2, 3, 4, 5, 16, 0]) &&
   exact(panel.moved, visit === 0 ? [20, 25] : [0, 0]) && panel.native?.view === panel.view &&
+  Number.isSafeInteger(panel.native?.x) && Number.isSafeInteger(panel.native?.y) &&
+  (visit === 0 ? exact(panel.movedCamera, [panel.native.x + 20, panel.native.y - 25]) : panel.movedCamera == null) &&
   presented(panel, solo, false);
 }
 
@@ -112,7 +114,7 @@ function peerRow(row, peer, own, incoming) {
   row.ownLikes === own && row.incomingLikes === incoming && row.model === 'ctl_ig_btn_pvp' &&
   row.icon === (incoming ? 'gui_ig_happyface' : 'gui_ig_madface') &&
   row.clip === 'checkedup' && clips.includes(row.attitudeClip) && index(row.recipe) && index(row.attitudeRecipe) &&
-  text(row.name) && text(row.attitudeLabel) && text(row.reactionLabel) && index(row.reaction) && row.reaction <= 255 &&
+  text(row.name) && text(row.attitudeLabel) && text(row.reactionLabel) && index(row.reaction) && row.reaction < 255 &&
   positive(row.nameVertices) && positive(row.attitudeVertices) && positive(row.reactionVertices);
 }
 
@@ -173,7 +175,7 @@ function verifyPlayers(report, value) {
      value.clean_exit !== true || value.protocol_finish_ack !== true || value.workers_remaining !== 0 ||
      trial?.kind !== 'players' || trial.endpoint !== report.endpoint || trial.functional_only !== true ||
      trial.success !== true || trial.failure || trial.step !== 'disconnected' ||
-     last?.generation !== -1 || last.players !== null || last.textures !== 0 ||
+     last?.generation !== -1 || last.players !== null || last.invitation !== null || last.textures !== 0 ||
      last.actors !== 0 || last.tiles !== 0 || last.faults !== 0) return false;
  if (!positive(area?.connection) || !positive(area.generation) || !index(area.id) ||
      start?.connection !== area.connection || start.generation !== area.generation || start.areaId !== area.id ||
@@ -191,9 +193,11 @@ function verifyPlayers(report, value) {
   distinct(panels.flatMap(({native: n}) => [n.scene, n.rows.scene])) &&
   distinct(panels.flatMap(({native: n}) => [n.camera, n.rows.camera])) &&
   distinct(panels.flatMap(({native: n}) => [...panelIds(n), ...rowIds(n.rows)])) &&
-  (report.playersPeer === true ? report.playersIdentity?.distinct === true && peerVisit(report, trial) :
-   report.playersPeer === false && trial.peer == null && report.playersPartner == null &&
-   exact(report.playersActions, []) && exact(report.playersEvents, []));
+  (report.invitationFixture === true ? require('./invitation_receipts.cjs').verifyInvitations(report, value) :
+   report.invitationFixture === false && trial.invitations == null &&
+   (report.playersPeer === true ? report.playersIdentity?.distinct === true && peerVisit(report, trial) :
+    report.playersPeer === false && trial.peer == null && report.playersPartner == null &&
+    exact(report.playersActions, []) && exact(report.playersEvents, [])));
 }
 
 module.exports = {verifyPlayers};

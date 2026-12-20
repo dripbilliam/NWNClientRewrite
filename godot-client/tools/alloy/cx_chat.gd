@@ -215,6 +215,7 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	var desktop = ui.desktop
 	var players = desktop.players_frame
 	if is_instance_valid(players) and players.alloy_header != null:
+		if players.popup.alloy.pick(point) >= 0: return not wheel
 		var player_slot: int = players.alloy_header.pick(point)
 		if player_slot >= 0 and (not wheel or player_slot >= 16): return true
 	var journal = desktop.journal_frame

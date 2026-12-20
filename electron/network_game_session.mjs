@@ -968,12 +968,22 @@ export class NetworkGameSession extends EventEmitter {
   }else throw Error('Unsupported native chat party operation');
   await this.peer.sendGameMessage(partyRequest({operation,targetId}));return{sent:true,serverAcknowledged:false};
  }
- async partyInput({areaId,areaGeneration,actorId,operation,playerId,targetId}){
+ async partyInput({areaId,areaGeneration,actorId,operation,playerId,targetId,noticeSerial,inviterPlayerId}){
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id)throw Error('Native party owner is stale');
   const flags=actor.replicated?.party??{};let target;
   if(operation==='list'){if(playerId!==undefined||targetId!==undefined)throw Error('Party-list refresh has no target');}
   else if(['accept','reject','ignore'].includes(operation)){
    target=flags.field7D8;if(![true,1].includes(flags.field7DC)||!Number.isInteger(target)||target===OBJECT_INVALID||targetId!==target)throw Error('That party invitation is no longer current');
+   // Popup clicks may cross another invitation from the same actor on the way to the session.
+   if(noticeSerial!==undefined){
+    const active=this.world.activePartyInvitation;
+    if(!active||active.inviter!==target||active.serial!==noticeSerial||active.inviterPlayerId!==inviterPlayerId)
+     throw Error('The party invitation has been replaced');
+   }
+   if(inviterPlayerId!==undefined){
+    const player=this.world.players.get(inviterPlayerId);
+    if(!player||(player.character?.id??player.objectId)!==target)throw Error('The inviting player is no longer present');
+   }
   }else if(operation==='leave'){
    // Original888c30 sends the selected player's +38 identity without consulting
    // the separately replicated singleton flag. Server45b4a0 acts on the sender.
