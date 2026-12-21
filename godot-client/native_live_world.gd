@@ -294,14 +294,14 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			configure_world_highlights()
 			gameplay_ui.world_camera_yaw=func():return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 			transition_targets=preload("res://systems/native_render/transition_targets.gd").new();world.add_child(transition_targets);transition_targets.configure(registry,world.area_id)
-			hud=Hud.new();host.add_child(hud);hud.configure(registry,camera);hud.enable_live_mode();hud.metrics.hide();hud.bind_gameplay(gameplay_ui)
-			hud.mouseover_feedback_enabled=native_mouseover_feedback_enabled()
+			hud=Hud.new();host.add_child(hud)
+			_configure_world_hud()
 			hud.instructions.text="Middle drag: orbit · wheel: zoom\nW/S: forward/back · A/D: turn · Q/E: strafe\nShift: walk · left click: move, talk, use or pick up\nHold Tab: highlights · right click: examine\nFull gameplay menus and effects pending."
 			hud.examine_requested.connect(func(id):send({"kind":"examine","generation":epoch,"areaId":world.area_id,"targetId":id}))
 			_native_entry_next(state,"input")
 		"input":
-			world_input=InputOwner.new();host.add_child(world_input);world_input.configure(registry,camera,hud);world_input.camera_controller=controller;world_input.action=world_action
-			if gameplay_ui.alloy_party: world_input.feedback_targets.connect(gameplay_ui.alloy_plates.feedback_targets)
+			world_input=InputOwner.new();host.add_child(world_input)
+			_configure_world_input()
 			world_input.left_click_exclusion=pointer_click_excluded_actor
 			world_input.ground_miss=project_missed_ground_click
 			var hover=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover);hover.configure(world,registry);world_input.hover_presentation=hover.select
@@ -718,7 +718,8 @@ func receive(message: Dictionary) -> void:
 			native_gameplay_ui_ready()
 			gameplay_ui.apply_combat_feedback_preferences(native_combat_feedback_preferences())
 			configure_gameplay_pointer(gameplay_ui.mouse_cursor)
-			gameplay_ui.native_connection_query=native_text_connection;gameplay_ui.overhead_anchor_query=native_text_anchor
+			gameplay_ui.native_connection_query=native_text_connection
+			if not gameplay_ui.alloy_party: gameplay_ui.overhead_anchor_query=native_text_anchor
 			gameplay_ui.desktop.party.group_selection = toggle_stock_group_member
 			gameplay_ui.script_floating_anchor_query=native_script_floating_anchor;gameplay_ui.script_floating_object_delta_query=native_script_floating_object_delta
 			print("NATIVE_GAMEPLAY_UI_CONFIGURED elapsed_ms=",Time.get_ticks_msec()-ui_configure_began," ticks_ms=",Time.get_ticks_msec())
@@ -817,15 +818,14 @@ func receive(message: Dictionary) -> void:
 				configure_world_highlights()
 				gameplay_ui.world_camera_yaw=func(): return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 				transition_targets=preload("res://systems/native_render/transition_targets.gd").new(); world.add_child(transition_targets); transition_targets.configure(registry,world.area_id)
-				hud=Hud.new(); host.add_child(hud); hud.configure(registry,camera); hud.enable_live_mode(); hud.metrics.hide()
-				hud.bind_gameplay(gameplay_ui)
-				hud.mouseover_feedback_enabled=native_mouseover_feedback_enabled()
+				hud=Hud.new(); host.add_child(hud)
+				_configure_world_hud()
 				hud.instructions.text="Middle drag: orbit · wheel: zoom\nW/S: forward/back · A/D: turn · Q/E: strafe\nShift: walk · left click: move, talk, use or pick up\nHold Tab: highlights · right click: examine\nFull gameplay menus and effects pending."
 				hud.examine_requested.connect(func(id): send({"kind":"examine","generation":epoch,"areaId":world.area_id,"targetId":id}))
 				creation_trace("snapshot:registry-hud-after-input-before")
 				FrameProfile.finish("transition_registry_hud_ms",transition_began);transition_began=FrameProfile.begin()
-				world_input=InputOwner.new(); host.add_child(world_input); world_input.configure(registry,camera,hud); world_input.camera_controller=controller; world_input.action=world_action
-				if gameplay_ui.alloy_party: world_input.feedback_targets.connect(gameplay_ui.alloy_plates.feedback_targets)
+				world_input=InputOwner.new(); host.add_child(world_input)
+				_configure_world_input()
 				world_input.left_click_exclusion=pointer_click_excluded_actor
 				world_input.ground_miss=project_missed_ground_click
 				var hover_presentation=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover_presentation);hover_presentation.configure(world,registry);world_input.hover_presentation=hover_presentation.select
@@ -999,6 +999,18 @@ func _sync_creature_look(received_snapshot: bool = false) -> void:
 	_sync_look_speech(selector, fresh)
 
 func _sync_look_speech(selector: RefCounted, fresh: bool) -> void:
+	if gameplay_ui.get(&"alloy_party") == true:
+		# CX owns speech expiry. The gameplay look selector resolves equal
+		# distances in received area order, including after a withdrawal.
+		var ids: Array = gameplay_ui.alloy_plates.active_speakers() if gameplay_ui.alloy_plates != null else []
+		if ids.size() > 1:
+			var ordered := []
+			for id in world.desired:
+				if ids.has(id): ordered.append(id)
+				if ordered.size() == ids.size(): break
+			ids = ordered
+		selector.set_speaking(ids)
+		return
 	# 14077eb6f writes actor +e0 on publication. 140767119..123 clears
 	# it against the caption clock, independently of screen projection.
 	var overhead = gameplay_ui.get(&"overhead")
@@ -1740,7 +1752,7 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 	# Wake only an already-admitted popup candidate at actual visual publication.
 	# This follows the identity stamp and also covers non-interactable speakers;
 	# no world scan or new raw entity update is needed when a model finishes.
-	if not alloy_model and text_context.get("ready",false) and is_instance_valid(gameplay_ui) and gameplay_ui.has_method("popup_visual_ready"):
+	if not is_instance_valid(_alloy_renderer) and text_context.get("ready",false) and is_instance_valid(gameplay_ui) and gameplay_ui.has_method("popup_visual_ready"):
 		gameplay_ui.popup_visual_ready(id,source,[text_context.connection,text_context.generation,text_context.areaId])
 	FrameProfile.finish("instance_ready_selection_speech_ms",phase_began)
 	phase_began=FrameProfile.begin()
@@ -1802,6 +1814,21 @@ func native_text_connection() -> Variant:
 	return null
 func native_tile_borders_enabled() -> bool:return true
 func native_render_cloaks_enabled() -> bool:return true
+func _configure_world_hud() -> void:
+	hud.alloy_nameplates = gameplay_ui.alloy_party
+	hud.configure(registry,camera)
+	hud.enable_live_mode()
+	hud.metrics.hide()
+	if not gameplay_ui.alloy_party:
+		hud.bind_gameplay(gameplay_ui)
+		hud.mouseover_feedback_enabled = native_mouseover_feedback_enabled()
+
+func _configure_world_input() -> void:
+	if gameplay_ui.alloy_party: world.instance_removed.connect(world_input.retire_plate_hover)
+	world_input.configure(registry,camera,hud,gameplay_ui.alloy_plates.feedback_targets if gameplay_ui.alloy_party else Callable())
+	world_input.camera_controller=controller
+	world_input.action=world_action
+
 func native_mouseover_feedback_enabled() -> bool:return true
 func native_hilite_enabled() -> bool:return true
 func native_hilite_glow_enabled() -> bool:return true
@@ -2247,6 +2274,10 @@ func shutdown() -> void:
 	report.animation_validation={"compiled_available":preload("res://systems/native_data/packed_animation_keys.gd").native_available,"forced_gd":OS.get_cmdline_user_args().has("--animation-keys=gd"),"scope":"Read-only binary key finite/time/range validation; ASCII precision and playback channels unchanged"}
 	if is_instance_valid(loading_screen): report.loading_screen=loading_screen.snapshot()
 	if is_instance_valid(keyboard): report.keyboard=keyboard.stats.duplicate(); keyboard.stop(false)
+	# World input holds the current HUD feedback and camera bindings.
+	# End their delivery before closing the owners, as on disconnect.
+	if is_instance_valid(_alloy_renderer) and is_instance_valid(world_input):
+		world_input.process_mode=Node.PROCESS_MODE_DISABLED
 	if is_instance_valid(world): report.world=world.snapshot()
 	report.accepted_render_bundle=accepted_bundle_shutdown_snapshot()
 	if is_instance_valid(environment): report.environment=environment.snapshot(); report.environment_source=environment.source.duplicate(true)
@@ -2291,8 +2322,12 @@ func shutdown() -> void:
 	shutdown_stage("render_cache")
 	report.render_cache_before_release=render_pool.snapshot(); render_pool.clear(); report.render_cache_after_release=render_pool.snapshot()
 	shutdown_stage("host_release")
-	await process_frame; await process_frame
+	await process_frame
+	shutdown_stage("host_drain")
+	await process_frame
+	shutdown_stage("host_free")
 	if is_instance_valid(host): host.free()
+	shutdown_stage("host_freed")
 	shutdown_stage("prepared_cache_writes")
 	if prepared_write_session_lease: prepared_write_session_lease=false; GameplayUi.Assets.CacheWrites.release()
 	shutdown_stage("render_drain")

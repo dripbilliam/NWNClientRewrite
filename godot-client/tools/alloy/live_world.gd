@@ -76,7 +76,7 @@ func configure(viewport: Window) -> String:
 			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
-			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_plate_withdraw", &"cx_plate_speakers",
+			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
@@ -342,11 +342,6 @@ func _plate_height(id: int, kind: int, instance: Node3D, model_scale := 1.0) -> 
 	var found := reply.is_empty()
 	var height := Anchor.height_for_head(found, point[0].z) * model_scale if kind == 5 else Anchor.height_for_placeable(found, point[0].z)
 	instance.set_meta(key, height)
-	# A pending speaker can bind only after its own CX model has arrived.
-	var scope: Array = instance.get_meta(&"native_speech_scope", [])
-	if not scope.is_empty() and is_inside_tree():
-		var ui = get_tree().get("gameplay_ui")
-		if is_instance_valid(ui): ui.popup_visual_ready(id, ui.overhead_source(id), scope)
 	return true
 
 # A model can be replaced in place without another instance_ready. Resolve
@@ -539,8 +534,19 @@ func _release_free_pointer() -> void:
 func free_active() -> bool:
 	return _free_camera.get("active", false)
 
+# Windows can dispatch focus loss while the managed draw owns the host.
+# Keep real release notifications in order until that call has unwound.
+var _presenting := false
+var _focus_releases: Array[Callable] = []
+
+func hold_focus_release(release: Callable) -> bool:
+	if not _presenting: return false
+	if not _focus_releases.has(release): _focus_releases.append(release)
+	return true
+
 func free_lost() -> void:
-	if _owner_id and _free_camera.get("armed", false): _free_window(FREE_LOST)
+	if _owner_id and _free_camera.get("armed", false) and not hold_focus_release(free_lost):
+		_free_window(FREE_LOST)
 	_release_free_pointer()
 
 func free_input(event: InputEvent) -> bool:
@@ -629,6 +635,7 @@ var _drive_ticket := 0
 func bind_drive(keyboard) -> void:
 	keyboard.cx_drive_begin = _begin_drive
 	keyboard.cx_drive_end = _end_drive
+	keyboard.cx_hold_focus_release = hold_focus_release
 
 func _begin_drive(current: Dictionary, keys: PackedInt32Array, walk: int, changed: bool) -> Dictionary:
 	var session := get_tree()
@@ -1504,8 +1511,19 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		_root.transparent = true
 		_root.transparent_bg = false
 		if not _root.transparent: return _accept("The game UI window refused transparency")
-	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
+	var owner := _owner_id
+	var epoch := _generation
+	_presenting = true
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", epoch, size.x, size.y,
 			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor)
+	_presenting = false
+	if not _focus_releases.is_empty():
+		if functional_check: print("ALLOY focus release after draw • ", _focus_releases.size())
+		var releases := _focus_releases
+		_focus_releases = []
+		for release in releases:
+			if _owner_id != owner or _generation != epoch or not owner: return false
+			if release.is_valid(): release.call()
 	if result == "textures_pending":
 		# Retain an aligned image while the next one waits for residency.
 		if size != _presented_size: _root.transparent_bg = false

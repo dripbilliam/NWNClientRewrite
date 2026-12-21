@@ -21,6 +21,10 @@ var _withdrawals: Array[Array] = []
 var _held := false
 var _pointer: Array = []
 var _tab: Dictionary = {}
+# A feedback writer notifies CX once. Polling its Plated flag on a later
+# frame must not bank a second candidate or acquire another portrait.
+var _pending_sweep: Array[int] = []
+var _pending_pointer := false
 var _speakers: Dictionary = {}
 var _failure := ""
 
@@ -49,6 +53,8 @@ func _enter(scope: Array) -> void:
 	_speakers.clear()
 	_tab.clear()
 	_pointer = []
+	_pending_sweep.clear()
+	_pending_pointer = false
 	_held = false
 
 static func _identity(current: Dictionary) -> Array:
@@ -65,8 +71,12 @@ func _withdraw(current: Dictionary, witness: Array) -> void:
 	_speech.withdraw(current, witness)
 	if _scope.is_empty() or _identity(current) != _scope or witness.size() != 3: return
 	var id: int = witness[0]
-	if _tab.get(id) == witness: _tab.erase(id)
-	if _pointer == witness: _pointer = []
+	if _tab.get(id) == witness:
+		_tab.erase(id)
+		_pending_sweep.erase(id)
+	if _pointer == witness:
+		_pointer = []
+		_pending_pointer = false
 	if _speakers.get(id) == witness: _speakers.erase(id)
 	if _live: _withdrawals.append(witness)
 
@@ -76,28 +86,39 @@ func feedback_targets(ids: Array, hovered: int, held: bool, sweep: bool) -> void
 	if not is_instance_valid(_ui) or _ui.closed: return
 	_enter(_identity(_ui.overhead_context()))
 	if _scope.is_empty(): return
-	_held = held
-	if not held or sweep: _tab.clear()
+	if not held or sweep or not mouseover_feedback_enabled:
+		_tab.clear()
+		_pending_sweep.clear()
 	if held and sweep and mouseover_feedback_enabled:
 		for id in Caption.visible_ids(ids, _ui.world_registry.entities):
 			var source: Dictionary = _ui.text.objects.get(id, {})
 			if source.get("objectType") != 5 or not Caption.permits_caption(source, true): continue
 			var who := Anchor.witness(source)
-			if not who.is_empty(): _tab[id] = who
+			if not who.is_empty():
+				_tab[id] = who
+				_pending_sweep.append(id)
 	var row: Dictionary = _ui.text.objects.get(hovered, {})
 	var pointer := Anchor.witness(row)
-	if pointer.is_empty() or row.get("objectType") not in [5, 6, 9] or not Caption.permits_caption(row, false):
+	# JSON object types can arrive as floats. Array membership compares
+	# Variant types strictly, unlike the numeric equality used by Tab.
+	var kind: Variant = row.get("objectType")
+	if pointer.is_empty() or (kind != 5 and kind != 6 and kind != 9) or not Caption.permits_caption(row, false) \
+			or not (mouseover_feedback_enabled or held and (sweep or pointer == _pointer)):
 		_pointer = []
-	elif mouseover_feedback_enabled or held and (sweep or pointer == _pointer):
-		_pointer = pointer
+		_pending_pointer = false
 	else:
-		_pointer = []
+		# MouseOver on a new target, the separate pointer pass at the end
+		# of a real Tab sweep, and the ordinary pointer after Tab release.
+		if pointer != _pointer or held and sweep or _held and not held:
+			_pending_pointer = true
+		_pointer = pointer
+	_held = held
 
 func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 	if submitted.has(id): return ""
 	var facts := Objects.object_facts(_ui, _world, id)
 	if facts.is_empty():
-		submitted[id] = []
+		submitted[id] = {}
 		return ""
 	var witness := [id, facts.nativeLifetime, facts.knownLifetime]
 	var plated: bool = _pointer == witness or _tab.get(id) == witness
@@ -109,14 +130,40 @@ func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 			int(facts.get("attitude", 0)), int(facts.get("damage", -1)), int(facts.get("overrideMode", 0)),
 			facts.get("name", ""), facts.get("first", ""), facts.get("last", ""), facts.get("overrideName", ""),
 			facts.get("overrideText", ""), portrait)
-	if error.is_empty(): submitted[id] = witness
+	if error.is_empty():
+		submitted[id] = {"witness":witness, "named":facts.type != 5 or facts.has("name")}
 	return error
+
+func _note_ready(submitted: Dictionary, witness: Array) -> bool:
+	var current: Dictionary = submitted.get(witness[0], {})
+	return current.get("witness") == witness and current.named
+
+func _note(witness: Array) -> String:
+	return ClassDB.class_call_static(BACKEND, &"cx_plate_note", _scope[1], witness[0], witness[1], witness[2])
+
+func _deliver_feedback(submitted: Dictionary) -> String:
+	# Real area order, then the pointer writer. The table's active ids
+	# are a lookup set and do not determine event order.
+	var waiting: Array[int] = []
+	for id in _pending_sweep:
+		var witness: Array = _tab[id]
+		if not _note_ready(submitted, witness):
+			waiting.append(id)
+			continue
+		var error := _note(witness)
+		if not error.is_empty(): return error
+	_pending_sweep = waiting
+	if _pending_pointer and _note_ready(submitted, _pointer):
+		var error := _note(_pointer)
+		if not error.is_empty(): return error
+		_pending_pointer = false
+	return ""
 
 func _speaker_ready(event: Dictionary, eye: Vector3, submitted: Dictionary) -> bool:
 	if not _failure.is_empty() or event.scope != _scope: return false
 	var id: int = event.source.id
 	_failure = _publish(id, eye, submitted)
-	return _failure.is_empty() and submitted.get(id) == event.witness
+	return _failure.is_empty() and submitted.get(id, {}).get("witness") == event.witness
 
 func _line(event: Dictionary, channel: int, raw: PackedByteArray, forced: float, age: int) -> String:
 	# The original talk handler passes a different per-character factor on 11.
@@ -165,6 +212,8 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool) -> S
 	for id in active:
 		error = _publish(id, eye[0], submitted)
 		if not error.is_empty(): return error
+	error = _deliver_feedback(submitted)
+	if not error.is_empty(): return error
 	error = _speech.deliver(current, _ui.text, _line, _speaker_ready.bind(eye[0], submitted))
 	if not error.is_empty(): return error
 	if not _failure.is_empty(): return _failure
@@ -174,7 +223,7 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool) -> S
 	if not error.is_empty(): return error
 	_speakers.clear()
 	for id in speakers:
-		if submitted.has(id) and not submitted[id].is_empty(): _speakers[id] = submitted[id]
+		if submitted.has(id) and not submitted[id].is_empty(): _speakers[id] = submitted[id].witness
 	return ""
 
 # A disclosure may retire between the CX frame and the next look-at update.

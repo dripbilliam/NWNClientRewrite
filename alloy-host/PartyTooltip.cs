@@ -56,6 +56,7 @@ internal sealed partial class LiveArea
     private sealed class TipColumn
     {
         internal DbId Text, Scene, Camera, Art;
+        internal Vector3 Origin;
         internal string Model = "", Font = "";
         internal byte[] Label = [];
     }
@@ -111,23 +112,43 @@ internal sealed partial class LiveArea
             if (tip.Text.IsNull || !tip.Scene.IsNull || width < 1 || height < 1 || screenW < 1 || screenH < 1 ||
                 !bubble.StartsWith("pnl_bubble", StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid tooltip or viewport.");
-            nint scene = CreateScene("sceneGUI_" + bubble.ToUpperInvariant());
-            tip.Scene = Facade.SceneId(scene);
-            tip.Camera = CreateSceneCamera(scene, bubble, false);
-            DbCamera.SetViewAngle(tip.Camera, 0);
-            DbCamera.SetOrientation(tip.Camera, Quaternion.Identity);
-            DbCamera.SetViewPort(tip.Camera, 0, 0, screenW, screenH);
-            DbCamera.SetPosition(tip.Camera, new Vector3(-x * TextObjects.UnitPerPixel,
-                (y - screenH) * TextObjects.UnitPerPixel, 10));
-            DbAnim.ComposeFor(SceneDb.CamObj[tip.Camera.Index]);
+            // DbGui distinguishes one real tooltip scene from world bubbles.
+            // A comparison has two columns in that same tooltip.
+            tip.Origin = new Vector3(x * TextObjects.UnitPerPixel, (screenH - y) * TextObjects.UnitPerPixel, 0);
+            if (column == 0)
+            {
+                nint scene = CreateScene("sceneGUI_" + bubble.ToUpperInvariant());
+                tip.Scene = Facade.SceneId(scene);
+                tip.Camera = CreateSceneCamera(scene, bubble, false);
+                DbCamera.SetViewAngle(tip.Camera, 0);
+                DbCamera.SetOrientation(tip.Camera, Quaternion.Identity);
+                DbCamera.SetViewPort(tip.Camera, 0, 0, screenW, screenH);
+                DbCamera.SetPosition(tip.Camera, new Vector3(0, 0, 10) - tip.Origin);
+                DbAnim.ComposeFor(SceneDb.CamObj[tip.Camera.Index]);
+            }
+            else
+            {
+                if (!SceneDb.Scenes.Valid(_tipScene) || _tips[0].Model != "comparison")
+                    throw new InvalidOperationException("Comparison has no live tooltip.");
+                tip.Scene = _tipScene;
+                tip.Camera = _tips[0].Camera;
+            }
             tip.Art = PartyControl(bubble, tip.Scene);
             if (!DbScene.Leave(_partyScene, tip.Text)) throw new InvalidOperationException("Missing tooltip text.");
             DbScene.Join(tip.Scene, tip.Text);
+            if (column != 0)
+            {
+                Vector3 offset = tip.Origin - _tips[0].Origin;
+                Facade.SetXform(tip.Art, Facade.ObjectShell(tip.Art), offset, SceneDb.ObjRot[tip.Art.Index]);
+                DbAnim.ComposeFor(tip.Art);
+                TextSlots.SetPosition(tip.Text, offset);
+            }
             TextSlots.SetMaxWidth(tip.Text, width * TextObjects.UnitPerPixel);
             TextSlots.SetMaxHeight(tip.Text, height * TextObjects.UnitPerPixel);
             TextSlots.SetText(tip.Text, tip.Label);
             if (SceneDb.ObjScene[tip.Text.Index] != tip.Scene || DbScene.Members(_partyScene).IndexOf(tip.Text) >= 0)
                 throw new InvalidOperationException("CX did not place the tooltip label in its own scene.");
+            if (column == 0) TooltipProbe.Scene = SceneDb.ObjScene[tip.Art.Index].Value;
         }
         catch { ReleasePartyTip(); throw; }
     }
@@ -140,8 +161,10 @@ internal sealed partial class LiveArea
         var second = _tips[1];
         uint atlas = doc.Font?.Atlas ?? 0;
         return new { model = tip.Model, bubble = SceneDb.ObjModel[tip.Art.Index]!.Name,
-            scene = tip.Scene.Value, vertices = doc.QuadVerts, bytes = tip.Label.Length,
+            scene = tip.Scene.Value, tooltipScene = TooltipProbe.Scene, text = tip.Text.Value, art = tip.Art.Value,
+            vertices = doc.QuadVerts, bytes = tip.Label.Length,
             comparison = second.Scene.IsNull ? null : new { scene = second.Scene.Value,
+                text = second.Text.Value, art = second.Art.Value, offsetX = SceneDb.ObjPos[second.Text.Index].X,
                 vertices = TextObjects.Of(second.Text)!.QuadVerts, bytes = second.Label.Length },
             atlas = atlas != 0 && !TextAtlas.VkImage((int)atlas).IsNull, issued = _lastPartyIssued };
     }
@@ -155,21 +178,26 @@ internal sealed partial class LiveArea
                 !SceneDb.Objects.Valid(tip.Art) || !SceneDb.Objects.Valid(tip.Text) ||
                 SceneDb.ObjScene[tip.Text.Index] != tip.Scene || SceneDb.ObjScene[tip.Art.Index] != tip.Scene)
                 throw new InvalidOperationException("Tooltip is missing its CX scene or controls.");
-            RequestGuiView(tip.Scene, tip.Camera);
+            if (tip.Scene != _tipScene || tip.Camera != _tips[0].Camera || TooltipProbe.Scene != tip.Scene.Value)
+                throw new InvalidOperationException("Tooltip column lost its CX scene.");
         }
+        if (!_tipScene.IsNull) RequestGuiView(_tipScene, _tips[0].Camera);
     }
 
     internal void ReleasePartyTip()
     {
+        DbId scene = _tipScene, camera = _tips[0].Camera;
+        if (!scene.IsNull && TooltipProbe.Scene == scene.Value) TooltipProbe.Scene = 0;
         foreach (var tip in _tips)
         {
             if (SceneDb.Objects.Valid(tip.Text)) TextObjects.Destroy(tip.Text);
             if (SceneDb.Objects.Valid(tip.Art)) DestroyModelObject(tip.Art);
-            if (SceneDb.Cameras.Valid(tip.Camera)) DestroySceneCamera(tip.Camera);
-            if (SceneDb.Scenes.Valid(tip.Scene)) DestroyScene(tip.Scene);
             tip.Text = tip.Art = tip.Camera = tip.Scene = default;
+            tip.Origin = default;
             tip.Model = tip.Font = "";
             tip.Label = [];
         }
+        if (SceneDb.Cameras.Valid(camera)) DestroySceneCamera(camera);
+        if (SceneDb.Scenes.Valid(scene)) DestroyScene(scene);
     }
 }

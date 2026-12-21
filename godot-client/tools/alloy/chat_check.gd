@@ -80,8 +80,13 @@ static func run(check, world, visit: Dictionary) -> String:
 	visit.chatInput = proof
 	if check.result.visits.size() == 1 and visit.generation != check.result.visits[0].generation:
 		var first: Dictionary = check.result.visits[0].chatInput
-		if not first.get("travelTyping", false) or start.focusEvents != first.travelFocus + 1:
+		# The travel snapshot precedes the optional name-click check,
+		# which opens and cancels a Tell before this editor check starts.
+		if not first.get("travelTyping", false) or visit.chat.focusEvents != first.travelFocus + 1 or visit.chat.keyboard:
 			return "Typing was not released at the area boundary"
+		var click: Dictionary = visit.get("plateInputs", {}).get("feedback", {}).get("nameClick", {})
+		if start.focusEvents != visit.chat.focusEvents + (2 if not click.is_empty() else 0):
+			return "Unexpected chat focus changes after travel"
 		proof.travelReleased = true
 	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_hit", int(visit.generation) - 1, view, 0, 0)
 	if not stale is String or not "retired session or area" in stale: return "Unexpected stale chat response: " + str(stale).left(128)
@@ -286,9 +291,11 @@ static func _plate_receipt(check, world, visit: Dictionary, before: Dictionary) 
 			proof.draws = plates.draws
 			proof.portraits = plates.portraits
 			proof.held = plates.held
-			var stale: String = ClassDB.class_call_static(&"NwnAlloy", &"cx_plate_line", visit.generation,
-				actor_id, proof.witness[1], proof.witness[2] - 1, 4, "cxcheck".to_ascii_buffer(), 1.0, 0.0, 0)
-			if not "undisclosed or retired speaker" in stale: return "CX accepted speech for another lifetime"
+			var stale: String = ClassDB.class_call_static(&"NwnAlloy", &"cx_plate_line", world.generation,
+				actor_id, int(proof.witness[1]), int(proof.witness[2]) - 1, 4, "cxcheck".to_ascii_buffer(), 1.0, 0.0, 0)
+			if stale.is_empty(): return "CX accepted speech for another lifetime"
+			if not "undisclosed or retired speaker" in stale: return "Unexpected speech refusal " + stale.left(200)
+			proof.refusal = stale.get_slice("\n", 0).strip_edges()
 			proof.staleRejected = true
 			return ""
 	return "The self-Tell reached chat but no live CX bubble was drawn"

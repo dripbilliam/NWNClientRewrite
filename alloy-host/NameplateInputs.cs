@@ -101,7 +101,23 @@ public static unsafe partial class LiveClient
                 OverrideText = ChatConnection.ByteText(Text(overrideText)), Portrait = Text(portrait)
             };
             input.Objects.Add(id, obj);
-            if (obj.Plated) NameplateService.NoteStandalone(id);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    // A game feedback event is distinct from polling the current
+    // object's fields. A camera refresh alone never re-enqueues it.
+    [UnmanagedCallersOnly]
+    public static int CxPlateNote(int generation, uint id, long nativeLifetime, long knownLifetime)
+    {
+        try
+        {
+            var input = Plates(generation);
+            if (!input.Objects.TryGetValue(id, out var obj) || !obj.Plated ||
+                obj.NativeLifetime != nativeLifetime || obj.KnownLifetime != knownLifetime)
+                throw new InvalidOperationException("Feedback for an undisclosed or retired object.");
+            NameplateService.NoteStandalone(id);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

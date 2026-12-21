@@ -270,6 +270,14 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 	ui.chat = Chat.new()
 	ui.add_child(ui.chat)
 	ui.chat.setup(ui)
+	var plates := preload("res://tools/alloy/cx_nameplates.gd").new()
+	plates.setup(ui)
+	plates.feedback_targets([id], id, false, false)
+	check(plates._pointer == [id, int(actor.nativeLifetime), int(actor.clientKnownLifetime)] and plates._pending_pointer,
+			"Ordinary hover of received Wizard type %s (%s) admitted before Tab" % [actor.objectType, type_string(typeof(actor.objectType))])
+	plates.feedback_targets([], -1, false, false)
+	check(plates._pointer.is_empty() and not plates._pending_pointer, "Mouse-off withdraws unsubmitted hover")
+	plates.close()
 	var captions: Array = []
 	ui.quick_chat_received.connect(func(scope: Dictionary, metadata: Dictionary, body: String, raw: PackedByteArray):
 		captions.append({"metadata":metadata, "body":body, "raw":raw})

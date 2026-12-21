@@ -32,7 +32,8 @@ var mouseover_feedback_enabled := true
 var nameplate_ui: WeakRef
 var nameplate_source
 var nameplate_source_owned:=false
-var nameplate_rules:=UiRules.new()
+var alloy_nameplates := false
+var nameplate_rules: UiRules
 var details: Label
 var object_list: ItemList
 var object_ids: Array = []
@@ -125,10 +126,12 @@ func configure(value, view: Camera3D, settings: String = "user://native-menu-lay
 	metrics.add_theme_constant_override("shadow_offset_x", 2)
 	metrics.add_theme_constant_override("shadow_offset_y", 2)
 	root.add_child(metrics)
-	nameplate_root = Control.new()
-	nameplate_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	nameplate_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(nameplate_root)
+	if not alloy_nameplates:
+		nameplate_rules = UiRules.new()
+		nameplate_root = Control.new()
+		nameplate_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		nameplate_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(nameplate_root)
 	var inspect = _panel("Object details · captured state", "details", Vector2(36, 160))
 	details = Label.new()
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -229,6 +232,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if live_mode: inspect_entity(current_id)
 
 func bind_gameplay(ui) -> void:
+	if alloy_nameplates: return
 	clear_nameplates(); release_nameplate_source(); nameplate_ui=weakref(ui)
 	if not overhead_enhancement.is_empty():
 		_apply_overhead_settings(ui)
@@ -495,7 +499,10 @@ func _labels(ids: Array,hovered: int,tab_held: bool,tab_sweep: bool) -> void:
 		if is_instance_valid(popup_registry) and popup_registry.has_method("leave_hover"):
 			popup_registry.leave_hover(int(id))
 
-func _exit_tree() -> void: clear_nameplates(); release_nameplate_source()
+func _exit_tree() -> void:
+	if not alloy_nameplates:
+		clear_nameplates()
+		release_nameplate_source()
 
 func update_metrics() -> void:
 	if live_mode:

@@ -179,7 +179,7 @@ const DEFAULTS := {
 	"mouse_scale": MouseCursor.SCALE_DEFAULT
 }
 
-static func pages(alloy_spellbook: bool = false) -> Array:
+static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false) -> Array:
 	# The stock ConfigWindow registers values 1–4. A connected client
 	# has no in-process server for the stock change callback to update.
 	var difficulty := choice("host_difficulty", [["Easy", 1], ["Normal", 2], ["D&D Hardcore Rules", 3], ["Very Difficult", 4]])
@@ -400,8 +400,10 @@ static func pages(alloy_spellbook: bool = false) -> Array:
 				"Party Invite Popup Enabled", "Feedback"),
 			setting("ui.mouseover-feedback", edit_row("Show mouse-over feedback",
 				check("mouseover_feedback", "")), "Show mouse-over feedback"),
+		] + ([] if alloy_nameplates else [
 			setting(ChatPreferences.TEXT_BUBBLE_KEY, edit_row("Text bubble mode:",
 				choice("text_bubble_mode", ChatPreferences.TEXT_BUBBLE_LABELS)), "Text bubble mode:"),
+		]) + [
 			setting("ui.targeting-feedback-mode", edit_row("Targeting Feedback",
 				choice("targeting_feedback", [["Never",0],["Only When Paused",1],["Always",2]])), "Targeting Feedback", "Feedback"),
 			setting("ui.can-click-self-while-walking", edit_row("Can Click Self While Walking",

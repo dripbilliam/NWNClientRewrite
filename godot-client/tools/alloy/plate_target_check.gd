@@ -18,10 +18,14 @@ func _observe(ids: Array, hover: int, held: bool, sweep: bool) -> void:
 	_targets = ids
 	if sweep: _sweeps += 1
 
-static func _subject(session, world) -> Dictionary:
+static func _subject(session, world, only := -1) -> Dictionary:
 	var camera: Camera3D = session.camera
 	var rect: Rect2 = session.root.get_visible_rect()
+	# A body can be pickable with its head outside the viewport. Pick
+	# a central test subject and leave all actual clipping to CX.
+	var interior := rect.grow(-minf(rect.size.x, rect.size.y) * 0.2)
 	for id: int in session.registry.eligible_ids():
+		if only >= 0 and id != only: continue
 		if id == world.controlled_id or not session._alloy_renderer.has_actor(id): continue
 		var actor: Node3D = world.instances.get(id)
 		if not is_instance_valid(actor) or session.registry.native_owners.get(id) != actor: continue
@@ -30,6 +34,7 @@ static func _subject(session, world) -> Dictionary:
 		for height in [1.1, 0.6, 0.3]:
 			var point := Project.world_point(camera, actor.global_position + Vector3.UP * float(height), true)
 			if not point.is_finite() or not rect.has_point(point) or session.world_input._pointer_surface_blocked(point): continue
+			if only < 0 and not interior.has_point(point): continue
 			if session.registry.pick(camera, point).get("id") == id:
 				return {"id":id, "point":point, "native":facts.nativeLifetime, "known":facts.knownLifetime}
 	return {}
@@ -63,6 +68,49 @@ func run(check, world, visit: Dictionary) -> String:
 		if input.tab and is_instance_valid(window): _tab(window, false)
 	return issue
 
+func _hover_plate(check, world, visit: Dictionary, input, subject: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	var renderer = session._alloy_renderer
+	var before: Dictionary = renderer.stats()
+	if before.get("nameplates") == null or not before.nameplates.window or not before.nameplates.enabled \
+			or not session.gameplay_ui.alloy_plates.mouseover_feedback_enabled:
+		return "Ordinary hover verification needs enabled CX nameplates and mouseover feedback"
+	# Polling the physical pointer during physics can replace the test point.
+	# Re-pick it after physics, before a new native presentation, without Tab.
+	for frame in 30:
+		await session.process_frame
+		if not check._same_visit(world, visit): return "Visit changed before the hover presentation"
+		if input.tab or _held or _sweeps != 0 or input.pending_button != 0: return "Unexpected input during ordinary hover"
+		input._pointer_at(0.05, subject.point)
+		if _hover != subject.id or _targets != [subject.id] or input.presented_hover != subject.id:
+			return "The CX pick changed before the hover presentation"
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Visit changed during the hover presentation"
+		if input.tab or _held or _sweeps != 0 or _hover != subject.id: return "Ordinary hover changed before the CX draw"
+		var state: Dictionary = renderer.stats()
+		var plates: Variant = state.get("nameplates")
+		if not plates is Dictionary or not plates.window or not plates.enabled: return "CX hover window retired"
+		var owner = session.gameplay_ui.alloy_plates
+		proof.hoverSample = {"before":before.presents, "beforeDraws":before.nameplates.draws,
+			"presents":state.presents, "draws":plates.draws, "tracked":state.nameplateIds,
+			"vertices":plates.vertices, "rows":plates.rows.slice(0, 2), "pointer":owner._pointer,
+			"pending":owner._pending_pointer, "retired":input._plate_hover_retired,
+			"caption":preload("res://systems/native_data/nameplate_state.gd").permits_caption(session.gameplay_ui.text.objects.get(subject.id, {}), false)}
+		if state.presents <= before.presents or plates.draws <= before.nameplates.draws or plates.vertices <= 0: continue
+		for row in plates.rows:
+			if row.id != subject.id or row.type != 5 or not row.plated or row.bubble or row.name.is_empty() \
+					or row.vertices <= 0 or row.alpha <= 0: continue
+			var facts := Source.object_facts(session.gameplay_ui, world, subject.id)
+			if not facts.get("visible", false) or facts.get("nativeLifetime") != subject.native \
+					or facts.get("knownLifetime") != subject.known:
+				return "The CX hover plate no longer belongs to the picked creature"
+			proof.erase("hoverSample")
+			proof.hoverPlate = {"row":row, "before":before.presents, "beforeDraws":before.nameplates.draws,
+				"presents":state.presents, "draws":plates.draws, "vertices":plates.vertices,
+				"visible":plates.visible, "portraits":plates.portraits, "overflow":plates.overflow}
+			return ""
+	return "No independent CX nameplate draw for the hovered creature before Tab"
+
 func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, covered: Vector2, proof: Dictionary) -> String:
 	var session = check.session
 	var window: Window = session.root
@@ -75,11 +123,19 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 	if _held or _sweeps != 0 or _targets != [target] or input.last_hit.get("id") != target or input.presented_hover != target:
 		return "Feedback publisher changed the ordinary CX pick"
 	proof.hover = _hover
+	var hover_issue := await _hover_plate(check, world, visit, input, subject, proof)
+	if not hover_issue.is_empty(): return hover_issue
+	# The camera and the creature can both move during the hover draw.
+	# Reacquire the same disclosed actor with a fresh CX pick for Tab.
+	var held_target := _subject(session, world, target)
+	if held_target.is_empty() or held_target.native != subject.native or held_target.known != subject.known:
+		return "Hovered actor unavailable for a same-lifetime Tab pick"
+	proof.heldTarget = held_target
 	_tab(window, true)
 	if not input.tab or input.key_bindings.highlight_key != KEY_TAB: return "Viewport Tab press did not reach action 97"
-	input._pointer_at(0.05, subject.point)
+	input._pointer_at(0.05, held_target.point)
 	if not _held or _hover != target or _sweeps != 1 or not _targets.has(target):
-		return "First Tab sweep lost the real pointer target"
+		return "First Tab sweep lost the real pointer target %s" % [[target, _hover, _held, _sweeps, _targets.has(target), input.last_hit.get("id")]]
 	input._pointer_at(0.0, covered)
 	if _hover != -1 or input.presented_hover != -1 or not _held or not _targets.has(target) or _sweeps != 1:
 		return "HUD did not independently clear pointer between Tab sweeps"
@@ -140,10 +196,16 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 		var opened: Dictionary = renderer.stats()
 		if opened.nameplates.clicks != state.nameplates.clicks + 1 or not opened.chat.keyboard or opened.chat.sent != original:
 			return "Name click did not open just the CX editor %s" % [[hit, opened.nameplates.clicks, opened.chat.keyboard, opened.chat.sent]]
+		# CX parks unsent text on Escape. Clear this test's prefilled
+		# /t command with real edit keys before the next blank-draft test.
+		if opened.chat.length > 0:
+			chat_input._key(window, KEY_A, 0, true)
+			chat_input._key(window, KEY_BACKSPACE)
+			if renderer.stats().chat.length != 0: return "CX did not clear the test Tell draft"
 		chat_input._key(window, KEY_ESCAPE)
 		var after: Dictionary = renderer.stats().chat
 		if after.keyboard or after.editing or after.sent != original: return "CX name click could not be cancelled without sending"
-		proof.nameClick = {"id":target,"point":hit,"opened":true,"sent":after.sent - original,"cancelled":true}
+		proof.nameClick = {"id":target,"point":hit,"opened":true,"prefilled":opened.chat.length,"sent":after.sent - original,"cancelled":true}
 	_tab(window, false)
 	input._pointer_at(0.0, covered)
 	if _held or input.tab or _hover != -1 or not _targets.is_empty() or input.key_bindings.highlight_key != 0:

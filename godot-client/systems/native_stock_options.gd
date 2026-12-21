@@ -60,7 +60,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	var viewport_size := get_viewport_rect().size
 	var initial := (viewport_size - fitted_size(viewport_size)) * 0.5
 	configure("Game Options", "native-stock-options", initial, layout_path)
-	var pages := Layout.pages(preferences.alloy_spellbook)
+	var pages := Layout.pages(preferences.alloy_spellbook, preferences.alloy_nameplates)
 	var built := MenuBuilder.build(content, Layout.definition(pages))
 	assert(str(built.error).is_empty(), str(built.error))
 	controls = built.nodes
@@ -187,7 +187,6 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"lod_enabled": preferences.set_stock_lod_enabled,
 		"lod_scale": preferences.set_stock_lod_scale,
 		"second_story_mode": preferences.set_stock_second_story_mode,
-		"text_bubble_mode": preferences.set_text_bubble_mode,
 		"large_dialog_font": preferences.set_large_dialog_font,
 		"targeting_feedback": preferences.set_targeting_feedback,
 		"mouseover_feedback": preferences.set_mouseover_feedback,
@@ -212,6 +211,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"mouse_scale_enabled": preferences.set_mouse_scale_enabled,
 		"mouse_scale": preferences.set_mouse_scale
 	}
+	if not preferences.alloy_nameplates: setters.text_bubble_mode = preferences.set_text_bubble_mode
 	if not preferences.alloy_spellbook: setters.sort_spellbook_spells = preferences.set_sort_spellbook_spells
 	for field: String in Layout.CameraLimits.DEFAULTS:
 		setters[field]=preferences.set_camera_limit.bind(field)

@@ -18,6 +18,7 @@ var ready_waypoint_target: Callable
 var predict: Callable
 var end_prediction: Callable
 var cx_drive_begin: Callable
+var cx_hold_focus_release: Callable
 var cx_drive_end: Callable
 var cx_drive_stats: Dictionary={}
 var _cx_stepping:=false
@@ -473,4 +474,9 @@ func _process(_delta: float) -> void:
 func _profile_process(_delta: float) -> void:
 	if not frame_input_admission:update_input()
 func _notification(what: int) -> void:
-	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT: stop()
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		if cx_hold_focus_release.is_valid() and cx_hold_focus_release.call(_release_focus.bind(owner_identity)): return
+		stop()
+
+func _release_focus(owner: String) -> void:
+	if owner_identity == owner: stop()

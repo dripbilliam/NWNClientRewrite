@@ -2,6 +2,8 @@ extends RefCounted
 ## Called once after the normal party tooltip trial on the isolated functional
 ## server. A real prepared spell and associate command change the server roster.
 const Tips = preload("res://tools/alloy/party_tooltip_check.gd")
+const Plates = preload("res://tools/alloy/plate_target_check.gd")
+const Source = preload("res://tools/alloy/cx_plate_objects.gd")
 const SUMMON := 181 # The installed wizard's Summon Creature VII.
 
 static func _scope(check, session, world, visit: Dictionary) -> bool:
@@ -33,7 +35,9 @@ static func _ground(session, world) -> Variant:
 static func run(check, session, world, visit: Dictionary) -> String:
 	if not visit.has("plateInputs"): return await _summon(check, session, world, visit)
 	var ui = session.gameplay_ui
-	var retirement := {"removed":0}
+	var input = session.world_input
+	var window: Window = session.root
+	var retirement := {"removed":0, "cleared":[], "pressed":false}
 	visit.plateInputs.associate = retirement
 	var observe := func(current: Dictionary, witness: Array):
 		if witness == retirement.get("witness") and current.connection == visit.connection \
@@ -42,7 +46,52 @@ static func run(check, session, world, visit: Dictionary) -> String:
 	ui.speech_source_retired.connect(observe)
 	var issue := await _summon(check, session, world, visit)
 	if is_instance_valid(ui): ui.speech_source_retired.disconnect(observe)
+	if retirement.pressed and is_instance_valid(window) and is_instance_valid(input) and session.world_input == input:
+		Plates._tab(window, false)
+		retirement.released = not input.tab and input.key_bindings.highlight_key == 0
+	if issue.is_empty() and not retirement.get("released", false): return "Could not release the summon's Tab hold"
 	return issue
+
+static func _tracked(stats: Dictionary, id: int) -> bool:
+	# JSON number arrays may contain floats. CX reports used and queued IDs,
+	# including names outside the viewport that have no projected row.
+	return stats.nameplateIds.any(func(value): return int(value) == id)
+
+static func _hold_plate(check, session, world, visit: Dictionary, summoned: int) -> String:
+	var input = session.world_input
+	var renderer = session._alloy_renderer
+	var desktop = session.gameplay_ui.desktop
+	var proof: Dictionary = visit.plateInputs.associate
+	if not is_instance_valid(input) or not is_instance_valid(input.key_bindings) or input.tab \
+			or input.key_bindings.highlight_key != 0 or input.pending_button != 0:
+		return "Expected idle world input for the summoned member's plate"
+	var before: int = renderer.stats().presents
+	proof.pressed = true
+	Plates._tab(session.root, true)
+	for frame in 120:
+		await RenderingServer.frame_post_draw
+		if not check.is_processing() or not _scope(check, session, world, visit) or session.world_input != input \
+				or renderer != session._alloy_renderer or desktop != session.gameplay_ui.desktop \
+				or proof.removed != 0 or not _owned(desktop, summoned):
+			return "Lost the summoned speaker during Tab admission"
+		if not input.tab or input.key_bindings.highlight_key != KEY_TAB: return "Tab missed the summoned member"
+		var state: Dictionary = renderer.stats()
+		if state.presents <= before: continue
+		if state.generation != visit.generation or state.faults != 0 or not state.get("nameplateIds") is Array \
+				or not state.get("nameplates") is Dictionary or not state.nameplates.enabled or state.nameplates.overflow != 0:
+			return "Missing CX nameplate membership on the summoned member's visit"
+		if not input._held_tab_targets.has(summoned) or not _tracked(state, summoned): continue
+		# Require another real plate to survive the dismissal. A table reset
+		# or releasing the key must not qualify as single-object retirement.
+		for row in state.nameplates.rows:
+			var other := int(row.id)
+			if other == summoned or not row.plated or row.vertices <= 0 or not input._held_tab_targets.has(other): continue
+			if not _tracked(state, other): return "A presented nameplate is absent from CX membership"
+			proof.admitted = state.presents
+			proof.retained = other
+			proof.tracked = state.nameplates.tracked
+			return ""
+	return "CX did not admit the summoned member alongside a held plate"
 
 static func _summon(check, session, world, visit: Dictionary) -> String:
 	if not _scope(check, session, world, visit): return "Party summon requires the isolated 5135 functional Wizard visit"
@@ -99,8 +148,21 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 				if retirement.removed == 0:
 					result.waiting = "server withdrawal of summoned speaker"
 					continue
-				if retirement.removed != 1 or not preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, world, summoned).is_empty():
+				if retirement.removed != 1 or not Source.object_facts(session.gameplay_ui, world, summoned).is_empty():
 					return "Summoned speaker was retired more than once or kept its old nameplate identity"
+				if not session.world_input.tab or session.world_input.key_bindings.highlight_key != KEY_TAB:
+					return "Lost Tab before the summoned member's retirement"
+				# The notification can occur after CX recorded this presentation.
+				if not retirement.has("notified"):
+					retirement.notified = stats.presents
+					continue
+				if not stats.get("nameplateIds") is Array or not stats.get("nameplates") is Dictionary \
+						or not stats.nameplates.enabled or stats.nameplates.overflow != 0 \
+						or _tracked(stats, summoned) or not _tracked(stats, retirement.retained):
+					return "CX did not retire only the withdrawn summoned member"
+				for plate in stats.nameplates.rows:
+					if int(plate.id) == summoned: return "CX kept presenting the withdrawn summoned member"
+				retirement.cleared.append(stats.presents)
 			cleared += 1
 			if cleared < 2: continue
 			result.erase("waiting")
@@ -140,7 +202,7 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 		# creature is actually placed. Require both before testing removal.
 		if visit.has("plateInputs"):
 			result.waiting = "native placement of the disclosed summoned speaker"
-			var placed := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, world, int(row.id))
+			var placed := Source.object_facts(session.gameplay_ui, world, int(row.id))
 			if not placed.get("visible", false): continue
 			if placed.get("connection") != visit.connection: return "Summoned speaker belongs to another connection"
 			visit.plateInputs.associate.witness = [int(row.id), placed.nativeLifetime, placed.knownLifetime]
@@ -155,11 +217,17 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 				or party.rows.size() != 2 or party.rows[1].id != summoned or not _owned(desktop, summoned):
 			return "Lost the summoned member before dismissal"
 		if visit.has("plateInputs"):
-			var facts := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, world, summoned)
+			if issue.is_empty():
+				result.waiting = "held CX membership of the summoned speaker"
+				issue = await _hold_plate(check, session, world, visit, summoned)
+			if not _scope(check, session, world, visit) or session.gameplay_ui.desktop != desktop \
+					or party.rows.size() != 2 or party.rows[1].id != summoned or not _owned(desktop, summoned):
+				return "Lost the summoned member before dismissal"
+			var facts := Source.object_facts(session.gameplay_ui, world, summoned)
 			if not facts.get("visible", false) or facts.get("connection") != visit.connection:
-				issue = "Summoned member lacks a disclosed speech source before dismissal"
-			elif visit.plateInputs.associate.witness != [summoned, facts.nativeLifetime, facts.knownLifetime]:
-				issue = "Summoned speaker was replaced before dismissal"
+				return "Summoned member lacks a disclosed speech source before dismissal"
+			if visit.plateInputs.associate.removed != 0 or visit.plateInputs.associate.witness != [summoned, facts.nativeLifetime, facts.knownLifetime]:
+				return "Summoned speaker was replaced before dismissal"
 		result.waiting = "signed unsummon and roster removal"
 		desktop.command({"kind":"native-associate", "targetId":summoned, "command":-10})
 		if not issue.is_empty(): return issue

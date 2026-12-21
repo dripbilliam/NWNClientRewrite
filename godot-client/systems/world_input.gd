@@ -90,6 +90,8 @@ var _held_tab_hover:=-1
 var _tab_sweep_pending:=false
 var _stock_tab_cadence:=false
 var _stock_tab_labels:=false
+var _alloy_feedback := Callable()
+var _plate_hover_retired := false
 func configure_detached_camera(context: Callable, on_active_changed: Callable = Callable(),
 		on_hud_changed: Callable = Callable()) -> void:
 	stop_detached_camera()
@@ -591,7 +593,7 @@ func binding_capture(active: bool) -> void:
 		stop_detached_camera()
 		clear_binding_keys()
 
-func configure(value, view: Camera3D, interface) -> void:
+func configure(value, view: Camera3D, interface, alloy_feedback := Callable()) -> void:
 	registry = value
 	camera = view
 	if registry.has_method("configure_highlights"):registry.configure_highlights(view)
@@ -599,7 +601,8 @@ func configure(value, view: Camera3D, interface) -> void:
 		feedback_targets.disconnect(hud.labels_with_tab_sweep)
 	hud = interface
 	_stock_tab_cadence=registry.has_method("mark_tab_hover")
-	_stock_tab_labels=hud.has_method("labels_with_tab_sweep")
+	_alloy_feedback = alloy_feedback
+	_stock_tab_labels=_alloy_feedback.is_null() and hud.has_method("labels_with_tab_sweep")
 	if _stock_tab_labels:feedback_targets.connect(hud.labels_with_tab_sweep)
 	get_viewport().gui_focus_changed.connect(text_focus_changed)
 
@@ -702,6 +705,9 @@ func _pointer_step(delta: float) -> void:
 	if alloy_mouse != null and alloy_mouse.action: point = alloy_mouse.point
 	_pointer_at(delta, pending_point if pending_button else point)
 
+func retire_plate_hover(id: int) -> void:
+	if id == hovered: _plate_hover_retired = true
+
 func _pointer_at(delta: float, point: Vector2) -> void:
 	since_pick += delta
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
@@ -730,6 +736,7 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 		else:
 			hit = registry.pick(camera, point, excluded) if excluded >= 0 else registry.pick(camera, point)
 		last_hit = hit
+		_plate_hover_retired = false
 		hovered = int(hit.get("id", -1))
 		if not registry.entities.get(hovered, {}).get("eligible", false):
 			hovered = -1
@@ -784,7 +791,11 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 	FrameProfile.finish("pointer_highlight_targets",target_began)
 	if FrameProfile.enabled:FrameProfile.count("count_tab_area_sweeps",int(tab_sweep))
 	var labels_began:=FrameProfile.begin()
-	if stock_cadence and _stock_tab_labels:
+	if not _alloy_feedback.is_null():
+		# A reused number cannot inherit the previous occupant's cached pick.
+		# The other observers retain the original gameplay hover and cadence.
+		_alloy_feedback.call(ids, -1 if _plate_hover_retired else selection_hover, tab, tab_sweep)
+	if not _alloy_feedback.is_null() or (stock_cadence and _stock_tab_labels):
 		feedback_targets.emit(ids,selection_hover,tab,tab_sweep)
 	else:
 		hud.labels(ids,selection_hover)
@@ -819,7 +830,7 @@ func _run_smoke() -> void:
 	hud.toggle_panel("objects")
 	hud.inspect_entity(id)
 	registry.mark([id])
-	hud.labels([id])
+	if _alloy_feedback.is_null(): hud.labels([id])
 	smoke_result = {"picked_object": id, "camera_reset": camera.global_transform.is_equal_approx(home), "multiple_menus": hud.panels.help.visible and hud.panels.objects.visible and hud.panels.details.visible, "outside_menu_input": not hud.blocks_pointer(Vector2(get_viewport().size) - Vector2(1, 1)), "particle_materials": registry.stats.particle_materials}
 	smoke_result["passed"] = id >= 0 and smoke_result.camera_reset and smoke_result.multiple_menus and smoke_result.outside_menu_input and registry.stats.particle_errors == 0 and registry.stats.missing_bindings == 0
 	smoke_locked = true

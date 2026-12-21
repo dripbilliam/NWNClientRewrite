@@ -93,6 +93,7 @@ const UiSkin=preload("res://systems/native_ui_skin.gd")
 const InventoryOwner=preload("res://systems/native_inventory.gd")
 var feedback=preload("res://systems/native_data/combat_feedback.gd").new()
 var floating_rows: Array=[]
+var floating_style := 0
 var overhead
 var popup_fonts
 var script_floating
@@ -247,15 +248,16 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	inventory_windows=preload("res://systems/native_inventory_windows.gd").new(); add_child(inventory_windows); inventory_windows.configure(self,catalog,cache_path,layout)
 	skin_owner=UiSkin.new(); add_child(skin_owner); skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme()); skin_owner.configure(catalog,cache_path)
 	popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
-	popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout)
-	popup_preferences=popup_settings_from(popup_options.values)
+	popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout,alloy_party)
+	popup_preferences=_popup_preferences(popup_options.values)
 	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,catalog,cache_path,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
 	popup_options.settings_changed.connect(popup_preferences_changed)
-	overhead_popup_source=preload("res://systems/native_nameplate_resources.gd").new();add_child(overhead_popup_source);overhead_popup_source.configure(catalog,cache_path)
-	var speech_overlay:=Control.new();controls.add_child(speech_overlay);controls.move_child(speech_overlay,0);speech_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	overhead=preload("res://systems/native_overhead_speech.gd").new();add_child(overhead)
-	overhead.configure(speech_overlay,text,popup_fonts,desktop.art,overhead_popup_source,overhead_context,overhead_source,overhead_anchor,popup_settings)
-	overhead_popup_registry=preload("res://systems/native_overhead_popup_registry.gd").new();add_child(overhead_popup_registry);overhead_popup_registry.configure(overhead_context,overhead_source,popup_settings,popup_name_caption,popup_restoration);overhead.bind_popup_registry(overhead_popup_registry)
+	if not alloy_party:
+		overhead_popup_source=preload("res://systems/native_nameplate_resources.gd").new();add_child(overhead_popup_source);overhead_popup_source.configure(catalog,cache_path)
+		var speech_overlay:=Control.new();controls.add_child(speech_overlay);controls.move_child(speech_overlay,0);speech_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		overhead=preload("res://systems/native_overhead_speech.gd").new();add_child(overhead)
+		overhead.configure(speech_overlay,text,popup_fonts,desktop.art,overhead_popup_source,overhead_context,overhead_source,overhead_anchor,popup_settings)
+		overhead_popup_registry=preload("res://systems/native_overhead_popup_registry.gd").new();add_child(overhead_popup_registry);overhead_popup_registry.configure(overhead_context,overhead_source,popup_settings,popup_name_caption,popup_restoration);overhead.bind_popup_registry(overhead_popup_registry)
 	# Script floaties are distinct native GUI widgets behind ordinary popups
 	# (-5.1 versus -5.0). Neither passive overlay captures movement or clicks.
 	var script_overlay:=Control.new();controls.add_child(script_overlay);controls.move_child(script_overlay,0);script_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);script_overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -787,7 +789,7 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 	if message.get("kind")=="server-speech":
 		speech_receipt=capture_speech_text(message)
 		if alloy_party: speech_received.emit(overhead_context(),speech_receipt)
-		if is_instance_valid(overhead):overhead.receive(message,speech_receipt)
+		elif is_instance_valid(overhead):overhead.receive(message,speech_receipt)
 	if message.get("kind")=="gui-panel-access-event":
 		if is_instance_valid(gui_panel_access): gui_panel_access.receive_event(message.get("event"))
 		return # Connection-scoped; outer session admission rejects old connections.
@@ -869,6 +871,9 @@ func overhead_source(id: int) -> Dictionary:return text.objects.get(id,{})
 static func popup_settings_from(value: Dictionary)->Dictionary:
 	var cleaned:=ChatPreferences.clean(value)
 	return {"mode":cleaned[ChatPreferences.TEXT_BUBBLE_KEY],"largeFont":cleaned[DialogFont.KEY]}
+func _popup_preferences(values: Dictionary) -> Dictionary:
+	if alloy_party: return {"largeFont":values[DialogFont.KEY]}
+	return popup_settings_from(values)
 func popup_settings()->Dictionary:return popup_preferences.duplicate()
 func popup_visual_ready(id: int,visual_source: Dictionary,visual_scope: Array)->void:
 	if closed or not is_instance_valid(overhead):return
@@ -877,7 +882,7 @@ func popup_visual_ready(id: int,visual_source: Dictionary,visual_scope: Array)->
 	overhead.popup_visual_ready(id,visual_source,visual_scope)
 func popup_preferences_changed(value: Dictionary)->void:
 	if closed:return
-	var next:=popup_settings_from(value)
+	var next:=_popup_preferences(value)
 	if next==popup_preferences:return
 	popup_preferences=next
 	if is_instance_valid(desktop) and is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.set_large_dialog_font(bool(next.largeFont))
@@ -1203,7 +1208,7 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 				raw=before.bytes+encoded_name.bytes+after.bytes+caption.bodyBytes
 		var popup: String="["+name+"]: "+body if bracketed else line
 		if alloy_party:quick_chat_received.emit(current,metadata,popup,raw)
-		if is_instance_valid(overhead):overhead.quick_chat(metadata,popup,raw)
+		elif is_instance_valid(overhead):overhead.quick_chat(metadata,popup,raw)
 	return true
 func clear_floating() -> void:
 	for row in floating_rows:
@@ -1213,13 +1218,20 @@ func apply_combat_feedback_preferences(values: Dictionary) -> void:
 	feedback.floating_feedback_enabled = values.floatingFeedback
 	feedback.damage_totals_only = values.damageTotalsOnly
 	feedback.damage_totals_prefix = feedback.DamageTotalsColor.prefix(values.get("damageTotalsColor", feedback.DamageTotalsColor.DEFAULT))
+func set_floating_style(style: int) -> void:
+	if style == floating_style: return
+	floating_style = style
+	for row in floating_rows:
+		if is_instance_valid(row.label):
+			preload("res://systems/native_data/overhead_enhancements.gd").floating_style(row.label, style)
+
 func add_floating(row: Dictionary) -> void:
 	if floating_rows.size()>=64:
 		var old: Dictionary=floating_rows.pop_front(); old.label.queue_free()
 	var label:=preload("res://systems/server_text.gd").label({})
 	label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER); preload("res://systems/server_text.gd").append(label,row.rich); label.pop()
 	label.mouse_filter=Control.MOUSE_FILTER_IGNORE; label.scroll_active=false; label.custom_minimum_size.x=500
-	var style: int = overhead.enhancement.get("floating_style", 0) if is_instance_valid(overhead) else 0
+	var style: int = overhead.enhancement.get("floating_style", 0) if is_instance_valid(overhead) else floating_style
 	preload("res://systems/native_data/overhead_enhancements.gd").floating_style(label, style)
 	controls.add_child(label)
 	if row.has("font") and is_instance_valid(popup_fonts):

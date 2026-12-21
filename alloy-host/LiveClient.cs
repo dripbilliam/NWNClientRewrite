@@ -111,6 +111,7 @@ public static unsafe partial class LiveClient
                 cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(), interact = InteractStats(), interactSession = _interact != null,
                 conversation = ConversationStats(),
                 nameplates = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneStats() : null,
+                nameplateIds = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneIds() : null,
                 nameplatesActive = _plates != null || CX.Services.Nameplate.NameplateService.StandaloneActive,
                 inventory = area?.InventoryStats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,

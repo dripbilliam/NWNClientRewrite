@@ -293,13 +293,23 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		if not result.functional_only or result.endpoint != "127.0.0.1:5135":
 			_fail("Nameplate checks require the isolated untimed server")
 			return false
+		if ui.alloy_plates == null or ui.overhead != null or ui.overhead_popup_registry != null or ui.overhead_popup_source != null \
+				or session.hud.nameplate_source != null or session.hud.nameplate_root != null or session.hud.nameplate_rules != null \
+				or session.world_input.feedback_targets.is_connected(session.hud.labels_with_tab_sweep) \
+				or not session.world_input._alloy_feedback.is_valid():
+			_fail("CX needs exclusive ownership of nameplates and speech")
+			return false
 		issue = _plate_sources(ui, world, session.registry, visit)
+		visit.plateInputs.godotOwner = false
 		if issue.is_empty():
 			_advance("nameplate targets", 15)
 			issue = await preload("res://tools/alloy/plate_target_check.gd").new().run(self, world, visit)
 			if session.closing or not is_processing(): return false
 		if not issue.is_empty():
 			_fail(issue)
+			return false
+		if OS.get_environment("NWNANALOG_ALLOY_PLATE_CLOSE_CHECK") == "1":
+			_fail("Intentional active session closure after CX nameplate verification")
 			return false
 	_advance("quickbar", 30)
 	issue = await preload("res://tools/alloy/quickbar_check.gd").run(self, world, visit)
@@ -1271,6 +1281,13 @@ func _process(_delta: float) -> void:
 				if OS.get_environment("NWNANALOG_ALLOY_EFFECT_CHECK") == "1":
 					_advance("Haste effect bar", 45)
 					var issue: String = await preload("res://tools/alloy/effect_bar_check.gd").run(self, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_PLATE_QUICK_CHAT_CHECK") == "1":
+					_advance("CX Quick Chat speech", 30)
+					var issue: String = await preload("res://tools/alloy/plate_quick_chat_check.gd").run(self, session.world, current)
 					if session.closing or not is_processing(): return
 					if not issue.is_empty():
 						_fail(issue)

@@ -146,7 +146,7 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		equipment_skin=preload("res://systems/native_inventory_equipment.gd").new(); add_child(equipment_skin); ui.native_equipment=equipment_skin; equipment_skin.configure(ui,catalog,cache_path)
 		frame_skin=preload("res://systems/native_inventory_frame.gd").new(); add_child(frame_skin); ui.native_frame=frame_skin; frame_skin.configure(ui,catalog,cache_path,text,equipment_skin)
 	ui.item_count_fonts=frame_skin.fonts
-	ui.item_count_font_options=preload("res://systems/native_chat_options.gd").acquire(parent.get_viewport(),layout_storage)
+	ui.item_count_font_options=preload("res://systems/native_chat_options.gd").acquire(parent.get_viewport(),layout_storage,alloy_session)
 	item_tooltips=frame_skin.tooltips
 	if not item_tooltips.router.alloy_bound(): item_tooltips.prepare()
 	ui.item_tooltips=item_tooltips

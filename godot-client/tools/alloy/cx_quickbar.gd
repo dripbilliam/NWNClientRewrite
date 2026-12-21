@@ -129,7 +129,13 @@ func _pixel(point: Vector2) -> Vector2i:
 	return Vector2i((panel.get_viewport().get_final_transform() * point).floor())
 
 func lost_focus() -> void:
-	if _focused and _current():
+	if not _focused or not _current(): return
+	var renderer = panel.get_tree().get("_alloy_renderer")
+	if is_instance_valid(renderer) and renderer.hold_focus_release(_release_focus.bind(generation, view)): return
+	_release_focus(generation, view)
+
+func _release_focus(epoch: int, original: int) -> void:
+	if epoch == generation and original == view and _focused and _current():
 		skin.failure = _state(null, true)
 
 func pointer_left_window() -> void:
@@ -199,6 +205,7 @@ func pick(point: Vector2) -> int:
 	return -1
 
 func presented() -> String:
+	if is_instance_valid(skin) and not skin.failure.is_empty(): return skin.failure
 	if not _current(): return "Changed CX quickbar owner during presentation"
 	var error := _receive()
 	if not error.is_empty(): return error

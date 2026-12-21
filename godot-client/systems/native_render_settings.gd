@@ -608,6 +608,7 @@ var nearby_interaction: Dictionary = {}
 const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
 var nearby_options: NearbyOptions
 var alloy_interact := false
+var alloy_nameplates := false
 var camera_profiles_enabled := false
 var camera_profiles: Dictionary = {}
 var camera_profile_editor := preload("res://systems/native_data/camera_profile_editor.gd").new()
@@ -884,14 +885,15 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	dialog_zoom=saved_dialog_zoom if saved_dialog_zoom is bool else true
 	var saved_invert_shift_walk: Variant=config.get_value("input.keyboard","shift-walk-mode-inverted",false)
 	invert_shift_walk=saved_invert_shift_walk if saved_invert_shift_walk is bool else false
-	var bubble_key := ChatPreferences.TEXT_BUBBLE_KEY
 	var legacy_chat: Dictionary = {}
-	if config.has_section_key("chat-hud", bubble_key):
-		text_bubble_mode = ChatPreferences.clean_text_bubble_mode(config.get_value("chat-hud", bubble_key))
-	else:
-		# Earlier clients saved this setting beside chat layout and filter values.
-		legacy_chat = ChatPreferences.load_settings(layout)
-		text_bubble_mode = legacy_chat[bubble_key]
+	if not alloy_nameplates:
+		var bubble_key := ChatPreferences.TEXT_BUBBLE_KEY
+		if config.has_section_key("chat-hud", bubble_key):
+			text_bubble_mode = ChatPreferences.clean_text_bubble_mode(config.get_value("chat-hud", bubble_key))
+		else:
+			# Earlier clients saved this setting beside chat layout and filter values.
+			legacy_chat = ChatPreferences.load_settings(layout)
+			text_bubble_mode = legacy_chat[bubble_key]
 	var saved_large_font: Variant
 	if config.has_section_key("ui", "large-font"):
 		saved_large_font = config.get_value("ui", "large-font")
@@ -1004,7 +1006,11 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	target_selection = target_options.clean(config.get_value("enhancements", "target_selection", {}))
 	var saved_overhead: Variant = config.get_value("enhancements", "overhead_preferences", {})
 	var overhead_values: Dictionary = saved_overhead if saved_overhead is Dictionary else {}
-	overhead_enhancements = OverheadEnhancements.clean(overhead_values.merged({"enabled": true}, true))
+	if alloy_nameplates:
+		var style: Variant = overhead_values.get("floating_style", 0)
+		overhead_enhancements = {"floating_style":clampi(style, 0, 2) if style is int else 0}
+	else:
+		overhead_enhancements = OverheadEnhancements.clean(overhead_values.merged({"enabled": true}, true))
 	if not alloy_interact: camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
 	value = config.get_value("enhancements", "development_assets_enabled", false)
 	development_assets_enabled = value is bool and value
@@ -1053,7 +1059,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
 		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS,
-		alloy_spellbook, alloy_interact))
+		alloy_spellbook, alloy_interact, alloy_nameplates))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
 	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
@@ -1346,6 +1352,7 @@ func set_tooltip_doubletap(value: float) -> void:
 	tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
 	stock_values_changed.emit()
 func set_text_bubble_mode(mode: int) -> void:
+	if alloy_nameplates: return
 	if mode not in [0,1,2] or text_bubble_mode == mode: return
 	text_bubble_mode = mode
 	if stock_edit_originals.is_empty(): persist(ChatPreferences.TEXT_BUBBLE_KEY, mode, "chat-hud")
@@ -1521,6 +1528,21 @@ func set_window_appearance(value: Dictionary) -> void:
 	window_appearance_changed.emit()
 
 func set_overhead_preference(value: Variant, field: String) -> void:
+	if alloy_nameplates:
+		if field != "floating_style" or not value is int or value < 0 or value > 2 or value == overhead_enhancements.floating_style: return
+		overhead_enhancements.floating_style = value
+		# A shared profile can also contain the independent Godot caption settings.
+		if not preference_path.is_empty():
+			var config := ConfigFile.new()
+			var error := config.load(preference_path)
+			if error == OK or error == ERR_FILE_NOT_FOUND:
+				var saved: Variant = config.get_value("enhancements", "overhead_preferences", {})
+				if not saved is Dictionary: saved = {}
+				saved.floating_style = value
+				config.set_value("enhancements", "overhead_preferences", saved)
+				config.save(preference_path)
+		overhead_enhancements_changed.emit()
+		return
 	var next := overhead_enhancements.merged({field: value, "enabled": true}, true)
 	next = OverheadEnhancements.clean(next)
 	if overhead_enhancements == next: return
@@ -1722,7 +1744,6 @@ func stock_values() -> Dictionary:
 		"lod_enabled": _stock_model_lod.enabled,
 		"lod_scale": _stock_model_lod.scale,
 		"second_story_mode": second_story_mode,
-		"text_bubble_mode": text_bubble_mode,
 		"large_dialog_font": large_dialog_font,
 		"targeting_feedback": targeting_feedback_mode,
 		"mouseover_feedback": mouseover_feedback_enabled,
@@ -1746,6 +1767,7 @@ func stock_values() -> Dictionary:
 		"mouse_scale_enabled": mouse_scale_enabled,
 		"mouse_scale": mouse_scale
 	}.merged(camera_limits)
+	if not alloy_nameplates: values.text_bubble_mode = text_bubble_mode
 	if not alloy_spellbook: values.sort_spellbook_spells = sort_spellbook_spells
 	values.merge(self_cast_confirmation)
 	for field: String in KEYHOLE_KEYS:
@@ -2840,7 +2862,7 @@ func cancel_stock_edit() -> void:
 	set_stock_lod_enabled(stock_edit_originals.lod_enabled)
 	set_stock_lod_scale(stock_edit_originals.lod_scale)
 	_apply_stock_second_story_mode(stock_edit_originals.second_story_mode)
-	set_text_bubble_mode(stock_edit_originals.text_bubble_mode)
+	if not alloy_nameplates: set_text_bubble_mode(stock_edit_originals.text_bubble_mode)
 	set_large_dialog_font(stock_edit_originals.large_dialog_font)
 	set_dialog_text_shadows(stock_edit_originals.dialog_text_shadow, stock_edit_originals.dialog_text_shadow_thickness)
 	set_menu_background(stock_edit_originals.inventory_background, stock_edit_originals.inventory_opacity)
@@ -2905,6 +2927,7 @@ func commit_stock_edit() -> Error:
 		var load_error := saved.load(preference_path)
 		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
 		for field: String in STOCK_CONFIG_KEYS:
+			if alloy_nameplates and field == "text_bubble_mode": continue
 			if alloy_spellbook and field == "sort_spellbook_spells": continue
 			# An outdoor density edit must keep the torch preset from an older shared-density profile.
 			var keep_migrated_dust: bool = field == "atmosphere_torch_dust_density" \

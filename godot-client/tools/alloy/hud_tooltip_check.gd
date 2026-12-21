@@ -148,13 +148,18 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 				"modal":ui.modal_order.has_live_top(), "request":desktop.radial_request_id(),
 				"inventory":ui.inventory.alloy_inventory._current(), "failure":desktop.alloy_menu._failure})
 		var request: int = desktop.radial_request_id()
+		# The last popup's drawing survives until CX records a new frame.
+		var admitted: int = session._alloy_renderer.frame_count
 		while check.is_processing() and not session.closing:
 			await RenderingServer.frame_post_draw
 			if not check._same_visit(world, visit) or session.closing: return "Lost " + source + " menu session"
 			if request <= 0 or request != desktop.radial_request_id() or not desktop.is_current() or not desktop.quickbar.suppress_chords.call():
 				return "Stale " + source + " menu"
+			if session._alloy_renderer.frame_count <= admitted: continue
 			var menu: Variant = session._alloy_renderer.stats().inventory.menu
 			if menu == null or menu.vertices <= 0: continue
+			menu.admittedFrame = admitted
+			menu.presentedFrame = session._alloy_renderer.frame_count
 			evidence[source] = menu
 			if menu.kind != kind or menu.target != expected or menu.item != 0 or menu.headerIcon \
 					or menu.depth != 1 or menu.rows <= 0 or menu.actionIcons <= 0:
@@ -228,11 +233,13 @@ static func _self_sheet(check, world, visit: Dictionary, source: String, request
 	if not issue.is_empty(): return issue
 	var actions := ["Also show on", "Everywhere (as self)"] if adding else ["Unpin"]
 	var step := 0
+	var clicked: int = session._alloy_renderer.frame_count
 	while check.is_processing() and not session.closing:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or session.closing or ui != session.gameplay_ui \
 				or not _legacy_inventory_idle(ui) or desktop.radial != null:
 			return "Lost CX self pin ownership during " + source
+		if session._alloy_renderer.frame_count <= clicked: continue
 		var menu: Variant = session._alloy_renderer.stats().inventory.menu
 		if using_pin:
 			if not desktop.sheet.wanted or desktop.sheet.view_id <= 0 or desktop.sheet.view_id == previous_view: continue
@@ -270,6 +277,7 @@ static func _self_sheet(check, world, visit: Dictionary, source: String, request
 		proof.contexts.append(popup)
 		issue = _pin_click(window, desktop, popup.points[index], MOUSE_BUTTON_LEFT)
 		if not issue.is_empty(): return issue
+		clicked = session._alloy_renderer.frame_count
 		step += 1
 	return "Interrupted self pin trial"
 
@@ -589,13 +597,14 @@ static func _hover(check, world, visit: Dictionary, button: Button, model: Strin
 			return "Incorrect original caption bytes for " + model
 		result.waiting = "native text submission"
 		if native == null: continue
-		if native.model != model or native.bytes != input.primary.size() or native.scene in [0, scene] \
+		if native.model != model or native.bytes != input.primary.size() or native.scene in [0, scene] or native.tooltipScene != native.scene \
 				or (native.comparison != null) != (model == "comparison"):
 			return "Incorrect CX tooltip owner or byte count for " + model
 		if not native.atlas or native.vertices <= 0 or native.issued < 2: continue
 		if model == "comparison":
 			var second: Dictionary = native.comparison
-			if second.scene in [0, scene, native.scene] or second.bytes != input.secondary.size():
+			if second.scene != native.scene or second.bytes != input.secondary.size() or second.offsetX <= 0 \
+					or second.text in [0, native.text] or second.art in [0, native.art]:
 				return "Invalid CX comparison text owner"
 			if second.vertices <= 0: continue
 			result.secondary = second

@@ -1843,6 +1843,7 @@ func run() -> void:
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
 	render_settings.alloy_spellbook = is_instance_valid(_alloy_renderer)
 	render_settings.alloy_interact = is_instance_valid(_alloy_renderer)
+	render_settings.alloy_nameplates = is_instance_valid(_alloy_renderer)
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and not StockShadowSessionView.renderer_supported(args):
 		render_settings.configure_forward_plus_point_shadows(_apply_native_point_shadow_limit, args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
@@ -1929,7 +1930,7 @@ func run() -> void:
 	render_settings.invert_shift_walk_changed.connect(func(inverted: bool): invert_shift_walk=inverted)
 	render_settings.hardware_mouse_pointer_changed.connect(set_hardware_mouse_pointer)
 	render_settings.mouse_scale_changed.connect(set_mouse_scale_override)
-	var chat_options=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),render_settings.settings_path)
+	var chat_options=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),render_settings.settings_path,render_settings.alloy_nameplates)
 	chat_options.bind_stock_preferences(render_settings)
 	window_settings=WindowSettings.new(); host.add_child(window_settings); window_settings.configure(root,render_settings.preference_path,stock_frame_limit_context,sound_profile)
 	window_settings.changed.connect(publish_ui_scale)
@@ -2023,9 +2024,9 @@ func run() -> void:
 		if is_instance_valid(world) and is_instance_valid(world.trap_presentation):
 			world.trap_presentation.set_color(role, color))
 	render_settings.mouseover_feedback_changed.connect(func(enabled):
-		if is_instance_valid(hud): hud.mouseover_feedback_enabled=enabled
 		if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_plates != null:
-			gameplay_ui.alloy_plates.mouseover_feedback_enabled=enabled)
+			gameplay_ui.alloy_plates.mouseover_feedback_enabled=enabled
+		elif is_instance_valid(hud): hud.mouseover_feedback_enabled=enabled)
 	render_settings.hilite_enabled_changed.connect(func(enabled):
 		if is_instance_valid(registry): registry.set_hilite_enabled(enabled))
 	render_settings.hilite_glow_changed.connect(func(enabled):
@@ -2333,7 +2334,7 @@ func open_window_appearance() -> void:
 	appearance_editor.move_to_front()
 
 func open_chat_settings() -> void:
-	var window=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),str(args.get("menu-layout","user://native-menu-layout.cfg")))
+	var window=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),str(args.get("menu-layout","user://native-menu-layout.cfg")),render_settings.alloy_nameplates)
 	window.open_settings()
 func open_login_profiles() -> void:
 	var player: String=server_browser.name_edit.text if is_instance_valid(server_browser) else ""
@@ -3251,6 +3252,10 @@ func configure_world_input() -> void:
 		apply_overhead_enhancements()
 
 func apply_overhead_enhancements() -> void:
+	if render_settings.alloy_nameplates:
+		if is_instance_valid(gameplay_ui):
+			gameplay_ui.set_floating_style(render_settings.overhead_enhancements.floating_style if render_settings.overhead_enhancements_enabled else 0)
+		return
 	if not is_instance_valid(hud): return
 	hud.set_overhead_enhancements(render_settings.overhead_enhancements.merged(
 		{"enabled": render_settings.overhead_enhancements_enabled}, true))

@@ -210,6 +210,7 @@ struct Client {
  int (*cx_plate_object)(int, uint32_t, int64_t, int64_t, int, const float*, int, int, const float*, int, int, int, int,
                         const char*, const char*, const char*, const char*, const char*, const char*);
  int (*cx_plate_line)(int, uint32_t, int64_t, int64_t, int, const uint8_t*, int, double, double, int64_t);
+ int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
@@ -615,6 +616,7 @@ void bind_client() {
  bind("CxPlateWord", api.cx_plate_word);
  bind("CxPlateObject", api.cx_plate_object);
  bind("CxPlateLine", api.cx_plate_line);
+ bind("CxPlateNote", api.cx_plate_note);
  bind("CxPlateWithdraw", api.cx_plate_withdraw);
  bind("CxPlateSpeakers", api.cx_plate_speakers);
  bind("CxChatBegin", api.cx_chat_begin);
@@ -1509,7 +1511,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
-                CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxPlateWithdraw, CxPlateSpeakers,
+                CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -1715,6 +1717,7 @@ Method methods[] = {
  {Op::CxPlateWord, "cx_plate_word", "iis", {"generation", "row", "word"}},
  {Op::CxPlateObject, "cx_plate_object", "iulliviiviiiissssss", {"generation", "id", "native_lifetime", "known_lifetime", "kind", "position", "visible", "has_anchor", "anchor", "plated", "attitude", "damage", "mode", "name", "first", "last", "override_name", "override_text", "portrait"}},
  {Op::CxPlateLine, "cx_plate_line", "iulliBffl", {"generation", "id", "native_lifetime", "known_lifetime", "channel", "line", "per_char", "forced", "age_ms"}},
+ {Op::CxPlateNote, "cx_plate_note", "iull", {"generation", "id", "native_lifetime", "known_lifetime"}},
  {Op::CxPlateWithdraw, "cx_plate_withdraw", "iull", {"generation", "id", "native_lifetime", "known_lifetime"}},
  {Op::CxPlateSpeakers, "cx_plate_speakers", "ia", {"generation", "speakers"}},
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
@@ -1965,7 +1968,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (code == 'l' && ((method.op == Op::ActionQueueButton && i == 4) ||
                       (method.op == Op::EffectButton && i == 5))) button_serial = number;
    else if (code == 'l' && (i == 2 || i == 3) &&
-            (method.op == Op::CxPlateObject || method.op == Op::CxPlateLine || method.op == Op::CxPlateWithdraw))
+            (method.op == Op::CxPlateObject || method.op == Op::CxPlateLine ||
+             method.op == Op::CxPlateNote || method.op == Op::CxPlateWithdraw))
     lifetimes[i - 2] = number;
    else if (code == 'l') signed64 = number;
    else if (code == 'u') {
@@ -2770,6 +2774,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                              numbers[6], numbers[7], signed64);
    break;
   }
+  case Op::CxPlateNote:
+   rc = client.cx_plate_note(integers[0], object_ids[1], lifetimes[0], lifetimes[1]);
+   break;
   case Op::CxPlateWithdraw:
    rc = client.cx_plate_withdraw(integers[0], object_ids[1], lifetimes[0], lifetimes[1]);
    break;
