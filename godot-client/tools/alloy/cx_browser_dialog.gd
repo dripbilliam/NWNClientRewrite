@@ -6,6 +6,7 @@ signal external_notice_closed
 signal notice_accepted
 signal login_profiles_requested
 signal confirmed(address: String, password: String, capture: Array)
+signal password_confirmed(password: String, capture: Array)
 signal canceled
 signal button_sound_requested
 
@@ -16,11 +17,13 @@ const ProfilePolicy = preload("res://systems/native_data/player_profile.gd")
 const DIRECT := 2
 const PROFILE := 3
 const NOTICE := 4
+const PLAYER_PASSWORD := 5
 const DIRECT_TAGS := ["okbutton", "cancelbutton", "xbutton", "ipeditbox", "passwordeditbox",
 	"tguilabel", "passwordlabel", "tguilabel2", "directconnect"]
 const PROFILE_TAGS := ["okbutton", "cancelbutton", "xbutton", "pnameeditbox", "passwordcheck",
 	"tguilabel1", "tguilabel", "tguireason", "multi_login", "tguilabel3", "loginprofilesbutton"]
 const NOTICE_TAGS := ["okbutton", "messagelabel"]
+const PASSWORD_TAGS := ["okbutton", "cancelbutton", "", "", "passwordeditbox", "tguilabel", "", "", "playerpassword"]
 const FIRST_EDIT := 3
 const SAVE_DEFAULT := 4
 const LOGIN_PROFILES := 10
@@ -89,7 +92,7 @@ func art_ready() -> bool:
 func _begin(capture: Array) -> void:
 	revision += 1
 	scope = capture.duplicate()
-	_focus = -1 if role == NOTICE else FIRST_EDIT
+	_focus = -1 if role == NOTICE else PASSWORD if role == PLAYER_PASSWORD else FIRST_EDIT
 	_blurred = false
 	visible = true
 
@@ -100,6 +103,11 @@ func open(endpoint: String, password: String, capture: Array) -> bool:
 		return false
 	_seed_text = endpoint
 	_seed_password = password
+	_begin(capture)
+	return true
+
+func open_password(capture: Array) -> bool:
+	if role != PLAYER_PASSWORD or not art_ready() or visible or not _browser.password_current(capture): return false
 	_begin(capture)
 	return true
 
@@ -175,6 +183,7 @@ func is_current() -> bool:
 			or state.get("kind") != "browser-view" or int(state.get("connection", -1)) != _browser.connection \
 			or int(state.get("viewId", -1)) != _browser.view_id: return false
 	if role == PROFILE: return _browser.profile_dialog == self and not external_notice
+	if role == PLAYER_PASSWORD: return _browser.password_dialog == self and _browser.password_current(scope)
 	if role == NOTICE:
 		var profile = _browser.profile_dialog
 		return is_instance_valid(profile) and profile.notice == self and profile.visible and profile.scope == scope
@@ -255,16 +264,19 @@ func _initialize() -> String:
 	var captions := [0, 1, 2, 5, 6, 7]
 	if role == PROFILE: captions = [0, 1, 2, 5, 6, 9]
 	elif role == NOTICE: captions = [0]
+	elif role == PLAYER_PASSWORD: captions = [0, 1, 5]
 	for slot in captions:
 		var ref: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_ref", view, slot)
 		if not ref is int or ref < -1: return "Invalid CX browser caption reference"
 		if ref == -1: continue
 		var caption: String = _browser.text.raw({"strRef":ref})
-		if slot == 7: _title = caption
+		if slot == 7 or (role == PLAYER_PASSWORD and slot == 5): _title = caption
 		if not _label(slot, caption).is_empty(): return "Cannot set CX browser caption"
 	if role == NOTICE:
 		if not _label(1, _message).is_empty(): return "Cannot set CX browser notice"
 		_message = ""
+	elif role == PLAYER_PASSWORD:
+		if not _label(PASSWORD, "").is_empty(): return "Cannot initialize CX masked editor"
 	else:
 		if role == PROFILE:
 			if not _label(7, _reason()).is_empty() or not _label(LOGIN_PROFILES, "Login profiles…").is_empty():
@@ -298,6 +310,9 @@ func _fail(operation: String) -> void:
 
 func bounds(tag: String) -> Rect2:
 	var tags: Array = PROFILE_TAGS if role == PROFILE else NOTICE_TAGS if role == NOTICE else DIRECT_TAGS
+	if role == PLAYER_PASSWORD:
+		if tag.is_empty(): return Rect2()
+		tags = PASSWORD_TAGS
 	var slot: int = PANEL if role == NOTICE and tag.to_lower() == "okpanel" else tags.find(tag.to_lower())
 	if slot < 0 or not is_visible_in_tree(): return Rect2()
 	var box: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_bounds", view, slot)
@@ -361,6 +376,17 @@ func _activate(slot: int) -> void:
 		return
 	if slot == 0:
 		if _rejected != 0: return
+		if role == PLAYER_PASSWORD:
+			var entered := _read(PASSWORD)
+			if not is_visible_in_tree(): return
+			if entered.length() > 255:
+				_reject_edit(true)
+				return
+			# The controller revalidates the selected row and owns dismissal
+			# when it hands off the join. Read this field only on confirmation.
+			password_confirmed.emit(entered, scope.duplicate())
+			entered = ""
+			return
 		var endpoint := address()
 		if not is_visible_in_tree(): return
 		var password := _read(PASSWORD)
@@ -373,23 +399,27 @@ func _activate(slot: int) -> void:
 		dismiss()
 		canceled.emit()
 
+func _reject_edit(rejected: bool) -> void:
+	var before := _rejected
+	if rejected: _rejected |= 1 << _focus
+	else: _rejected &= ~(1 << _focus)
+	if before != _rejected and not _label(5 if role == PLAYER_PASSWORD else 7, _reason()).is_empty():
+		_fail("input notice")
+
 func _send(action: String, text := "", value := 0, mods := 0) -> void:
 	# Do not turn a rejected paste into a shortened address or password.
-	if action == "insert" or (action == "key" and value in [8,127]):
-		var reject := action == "insert" and not _representable(text)
-		var before := _rejected
-		if reject: _rejected |= 1 << _focus
-		else: _rejected &= ~(1 << _focus)
-		if before != _rejected:
-			var issue := _label(7, _reason())
-			if not issue.is_empty():
-				_fail("input notice")
-				return
-		if reject: return
+	if action == "insert" and not _representable(text):
+		_reject_edit(true)
+		return
 	if not sync().is_empty():
 		_fail("editor focus")
 		return
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_input", view, action, text, value, mods)
+	if role == PLAYER_PASSWORD and result is String:
+		if result == "input_unchanged": return
+		if action == "insert" and result == "input_limit":
+			_reject_edit(true)
+			return
 	if not result is Array or result.size() > 1:
 		_fail("editor input")
 	elif not result.is_empty():
@@ -397,6 +427,8 @@ func _send(action: String, text := "", value := 0, mods := 0) -> void:
 			_fail("clipboard guard")
 			return
 		DisplayServer.clipboard_set(result[0])
+	elif (action == "insert" and not text.is_empty()) or (action == "key" and value in [8,127]):
+		_reject_edit(false)
 
 func _key(event: InputEventKey) -> void:
 	if not event.pressed: return
@@ -427,10 +459,11 @@ func _editor_pointer(point: Vector2, mode: String) -> void:
 	if not issue.is_empty(): _fail("editor pointer")
 
 func _is_edit(slot: int) -> bool:
-	return (role != NOTICE and slot == FIRST_EDIT) or (role == DIRECT and slot == PASSWORD)
+	return (role in [DIRECT, PROFILE] and slot == FIRST_EDIT) or (role in [DIRECT, PLAYER_PASSWORD] and slot == PASSWORD)
 
 func _is_button(slot: int) -> bool:
 	if role == NOTICE: return slot == 0
+	if role == PLAYER_PASSWORD: return slot in [0, 1]
 	return slot in [0, 1, 2] or (role == PROFILE and slot in [SAVE_DEFAULT, LOGIN_PROFILES])
 
 func _pointer(event: InputEventMouse) -> void:

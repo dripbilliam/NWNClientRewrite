@@ -140,7 +140,13 @@ public static unsafe partial class LiveClient
         try
         {
             if (clipboard == null || context == 0) throw new ArgumentNullException(nameof(clipboard));
-            string? copy = RequireBrowser(view, true).Input(Text(action), Text(text), value, mods);
+            string? refusal = RequireBrowser(view, true).Input(Text(action), Text(text), value, mods, out string? copy);
+            if (refusal != null)
+            {
+                // Only the admission verdict crosses the boundary on a rejected edit.
+                _error = refusal;
+                return 2;
+            }
             if (copy != null)
                 fixed (byte* data = Encoding.UTF8.GetBytes(copy + "\0")) clipboard(context, data);
             return 0;

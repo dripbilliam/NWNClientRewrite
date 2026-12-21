@@ -706,6 +706,105 @@ static func check_list_direct(session) -> String:
 				or state.preBrowser != null or state.preBrowserRetired != view or state.catalog != null \
 				or state.surfaceVisible or session.root.transparent_bg or state.mainGate or state.inModule:
 			return "Direct Connect did not release to the browser tab on attempt " + str(attempt)
+	return await _protected_history(session)
+
+static func _list_click(window: Window, button: Button, twice := false) -> bool:
+	if not button.is_visible_in_tree() or button.disabled or not button.get_global_rect().has_area(): return false
+	var at := button.get_global_rect().get_center()
+	var press := InputEventMouseButton.new()
+	press.position = at
+	press.global_position = at
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	press.pressed = true
+	press.double_click = twice
+	window.push_input(press, true)
+	Pointer._button(window, at, false)
+	return true
+
+static func _list_tab(session, tag: String, tab: String) -> bool:
+	var browser = session.server_browser
+	var page = browser.native_browser
+	var old: int = browser.view_id
+	if not _list_click(session.root, page.tabs[tag]): return false
+	var deadline := Time.get_ticks_msec() + 10000
+	while not session.closing and Time.get_ticks_msec() < deadline:
+		await session.process_frame
+		if browser.view_id > old and browser.state.get("tab") == tab and not browser.state.get("busy",true) \
+				and page.active_tab == tab and page.is_visible_in_tree():
+			await RenderingServer.frame_post_draw
+			return true
+	return false
+
+static func _protected_history(session) -> String:
+	# This trial imports one private loopback row. No network operation is allowed.
+	var browser = session.server_browser
+	var window: Window = session.root
+	var page = browser.native_browser
+	var dialog = browser.password_dialog
+	if is_instance_valid(browser.password_edit): return "Legacy password editor installed in Alloy"
+	if not await _list_tab(session, "tab2", "History"): return "History page not reached"
+	var history: Dictionary = page.pages.History
+	if history.rows.size() != 1 or browser.state.rows.size() != 1: return "Missing isolated History row"
+	var row: Dictionary = browser.state.rows[0]
+	if row.host != "127.0.0.1" or row.port != 5121 or not row.get("passwordRequired",false) or not row.allowed:
+		return "Expected a permitted protected loopback entry"
+	var request: int = browser.view_id
+	if not _list_click(window, history.rows[0]): return "History row not selectable"
+	var deadline := Time.get_ticks_msec() + 10000
+	while not session.closing and Time.get_ticks_msec() < deadline and (browser.view_id == request or not browser.selection_pending.is_empty()):
+		await session.process_frame
+	var ack: Variant = browser.state.get("selectionAck")
+	if not ack is Dictionary or ack.requestViewId != request or ack.host != row.host or ack.port != row.port \
+			or browser.selected != row.entryId or dialog.visible: return "History selection not acknowledged"
+	var samples := []
+	var view: int = session.report.pre_main_check.listDirect.notice.view
+	for attempt in 2:
+		await RenderingServer.frame_post_draw
+		if attempt == 0:
+			if not _list_click(window,history.buttons.connectbutton): return "Protected Connect not enabled"
+		elif not _list_click(window,history.rows[0],true): return "History activation not enabled"
+		var panel := await _browser_panel(session,dialog,false,[0,1,5])
+		if panel.is_empty() or panel.view <= view or panel.role != 5 or panel.focus != 4 or not panel.masked \
+				or not panel.blankOnOpen or panel.model.to_lower() != "pnl_util_ok_save" or panel.controls.size() != 4 \
+				or not browser.modal_shield.visible or page.visible or not dialog.is_current():
+			return "Protected CX panel, mask, cleared document or input owner missing on visit " + str(attempt)
+		view = panel.view
+		if not session.probe_browser_click(dialog,"passwordeditbox",4): return "Protected edit not pickable"
+		var ok: Rect2 = dialog.bounds("okbutton")
+		if not ok.has_area() or dialog.pick(ok.get_center()) != 0: return "Protected OK not pickable"
+		if attempt == 0:
+			Keyboard._key(window,KEY_Z,122)
+			Keyboard._key(window,KEY_UNKNOWN,0x1f9ea)
+			Keyboard._key(window,KEY_DELETE)
+			# The rejected character must block submission even after a no-op delete.
+			if not session.probe_browser_click(dialog,"okbutton",0) or not dialog.is_current():
+				return "Rejected edit allowed submission"
+			var edited := await _browser_panel(session,dialog,false,[0,1,4,5])
+			if edited.is_empty() or not edited.masked or edited.focus != 4: return "Masked edit did not reach CX"
+			Keyboard._key(window,KEY_ESCAPE)
+		else:
+			# Exercise insertion and replacement without using the desktop clipboard.
+			var full: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_input",view,"insert","Z".repeat(255),0,0)
+			if not full is Array or not full.is_empty(): return "Masked input at the limit failed"
+			var refused: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_input",view,"insert","Z",0,0)
+			if refused != "input_limit": return "Masked overflow not refused"
+			Keyboard._key(window,KEY_A,0,true)
+			var replaced: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_input",view,"insert","Z",0,0)
+			if not replaced is Array or not replaced.is_empty(): return "Replacing a full selection failed"
+			if not session.probe_browser_click(dialog,"cancelbutton",1): return "Protected Cancel did not receive input"
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var state: Dictionary = session._alloy_renderer.stats()
+		if dialog.visible or browser.password_entry != -1 or browser.modal_shield.visible or browser.join_handoff_pending \
+				or not page.is_visible_in_tree() or page.active_tab != "History" or state.preBrowser != null \
+				or state.preBrowserRetired != view or state.catalog != null or state.surfaceVisible \
+				or window.transparent_bg or state.mainGate or state.inModule or not _retired_browser(view):
+			return "Protected prompt did not release to History"
+		samples.append({"view":view,"role":panel.role,"scene":panel.scene,"issued":panel.issued,"model":panel.model.to_lower(),
+			"blank":panel.blankOnOpen,"masked":panel.masked,"legacyIdle":true,"stale":true,"via":"cancel" if attempt else "escape"})
+	if not await _list_tab(session, "tab0", "Internet"): return "Could not return from History"
+	session.report.pre_main_check.protectedHistory = {"ack":true,"rejected":true,"limit":true,"visits":samples}
 	return ""
 
 static func run(session) -> Dictionary:

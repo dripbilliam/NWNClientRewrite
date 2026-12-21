@@ -512,6 +512,10 @@ async function finish(reason){
    const sameSlots=(slots,expected)=>Array.isArray(slots)&&slots.length===expected.length&&slots.every((slot,i)=>slot===expected[i]);
    const notice=(n,ref,previous)=>n?.role===4&&n.model==='pnl_util_ok'&&n.view>previous&&n.scene>0&&n.issued>0&&
     sameSlots(n.labels,[0,1])&&n.ref===ref&&n.covered===(ref!==0)&&n.stale===true&&n.via===(ref===66104?'escape':'ok');
+   const protectedHistory=main?.protectedHistory;
+   const verifiedHistory=protectedHistory?.ack&&protectedHistory.rejected&&protectedHistory.limit&&protectedHistory.visits?.length===2&&
+    protectedHistory.visits.every((p,i)=>p?.view>(i?protectedHistory.visits[0].view:main.listDirect.notice.view)&&
+     p.role===5&&p.model==='pnl_util_ok_save'&&p.scene>0&&p.issued>0&&p.blank&&p.masked&&p.legacyIdle&&p.stale&&p.via===(i?'cancel':'escape'));
    const verifiedProfile=profile?.ok===true&&profile.legacyIdle&&profile.invalidImport&&profile.unchanged&&profile.retired&&profile.role===3&&
     profile.view>main.view&&profile.scene>0&&profile.model==='pnl_vidopts'&&profile.issued>0&&sameSlots(profile.labels,[0,1,5,6,9,10])&&
     sameSlots(profile.hits,[0,1,2,3,4,10])&&sameSlots(profile.toggles,[true,false])&&profile.notices?.length===2&&
@@ -531,7 +535,7 @@ async function finish(reason){
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
-    verifiedProfile&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
+    verifiedProfile&&verifiedHistory&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
     main.direct.view>profile.notices[1].view&&main.listDirect.view>main.direct.view&&notice(main.listDirect.notice,0,main.listDirect.view)&&
     main.listDirect.invalidPort&&entry?.success&&entry.checks.entry_covered&&entry.checks.entry_retired&&entry.checks.direct_released&&entry.checks.list_direct&&
     entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
@@ -2186,7 +2190,15 @@ async function finish(reason){
  if(directHandoffCheck)directHandoffHarness=new NativeDirectHandoffHostCheck({canonicalCharacterContinuity:true,compareCharacterChain:handoffCharacterProof.compareHandoffCharacterChain,compareRetryCharacter:handoffCharacterProof.compareHandoffCharacters,progressDiagnostics:true,fixture:directHandoffFixture,scenario:directHandoffMode.scenario,send,finish:reason=>void finish(reason),getScope:()=>({session,lobby,catalogReady,rawSerial,portalState:directPortal.snapshot(),rawPending:Boolean(rawPending),rawPendingSerial:rawPending?.serial,rawPendingGeneration:rawPending?.generation,pendingCommands:commandPump.tasks.size,lastCommandKind:report.lastCommandKind,socketBytesWritten:socket?.bytesWritten,socketWritableLength:socket?.writableLength,socketBytesRead:socket?.bytesRead,socketDestroyed:socket?.destroyed,...(directRawWire??{})}),rawCombat,characterDigest:bytes=>handoffCharacterProof.readHandoffCharacter(bytes)});
  const queryLegacyServer=options=>queryNetworkServer({...options,legacyCodepage,runGeneralWork:generalWork.available()?generalWork.run:null,onDebugNetwork:networkApplicationJournal.observeServerQuery(lobby.connection)});
  lobby.inspectServer=async({endpoint,signal})=>{const target=policy.require(endpoint);return queryLegacyServer({...target,signal,extended:true});};
- browser=new ServerBrowserService({lobby,policy,store:new ServerBrowserStore(path.join(preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory,'native-server-browser.json')),query:queryLegacyServer,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
+ const browserPath=path.join(preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory,'native-server-browser.json');
+ if(preMainTrial){
+  try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+ }
+ const store=new ServerBrowserStore(browserPath,preMainTrial?{
+  importLegacy:async()=>({history:[{host:'127.0.0.1',port:5121,serverName:'Offline menu check',passwordRequired:true}]})
+ }:undefined);
+ browser=new ServerBrowserService({lobby,policy,store,query:queryLegacyServer,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
  const {LoginProfileService}=await import('./login-profile-service.mjs');
  loginProfiles=new LoginProfileService({store:settings,connection:()=>lobby.connection,locked:()=>localCheck||actionCheck||creationCheck||menuCheck||!lobby.snapshot().canJoin||browser.busy,send,onChange:status=>browser.adoptLoginProfile(status)});
  if(selectedServer)browser.lastAttempt={...selectedServer,name:arg('player-name')??(await browser.store.load()).profileDefault};
@@ -2366,6 +2378,10 @@ async function finish(reason){
     if(message.operation==='profile'){
      preMainBrowser.profiles++;
      if(message.values?.saveDefault!==false)preMainBrowser.saves++;
+    }
+    if(['inspect','details-step','favorite','advanced-filter','refresh'].includes(message.operation)){
+     void finish('Unexpected network or storage operation in offline menu check');
+     return;
     }
     if(preMainBrowser.joins||preMainBrowser.saves||preMainBrowser.profiles>1){
      void finish('Unexpected join, profile save or repeat submission in offline menu check');

@@ -354,6 +354,8 @@ func _main_frame(session, delta: float) -> void:
 			else:
 				dialog = profile
 				if profile.notice.is_current(): notice = profile.notice
+		elif is_instance_valid(browser.password_dialog) and browser.password_dialog.visible:
+			dialog = browser.password_dialog
 		else:
 			dialog = browser.direct_dialog
 		if not is_instance_valid(dialog) or not dialog.is_current():
@@ -375,7 +377,7 @@ func _main_frame(session, delta: float) -> void:
 		return
 	# The server browser has its own catalog lifetime and never owns the
 	# main-menu settings gear. A new browser context retires old picks.
-	# A Direct Connect request from a list has no other CX page. Its
+	# A dialog opened from a list has no other CX page. Its
 	# lifetime ends with the dialog. A request from Multiplayer shares
 	# that page's catalog and only releases its own controls.
 	if _main_view >= 0:

@@ -3,6 +3,7 @@ const Numbers=preload("res://systems/native_data/browser_numbers.gd")
 const CxPreMain=preload("res://tools/alloy/cx_pre_main.gd")
 const CxBrowser=preload("res://tools/alloy/cx_browser_dialog.gd")
 var fallback_list_builds:=0
+var _alloy: bool
 
 signal request(message: Dictionary)
 signal closed
@@ -10,6 +11,7 @@ signal login_profiles_requested
 var connection := 0:
 	set(value):
 		if value!=connection and entry_menu is CxPreMain: entry_menu.dismiss()
+		if value!=connection and password_dialog is CxBrowser: _dismiss_password()
 		if value!=connection and direct_dialog is CxBrowser and direct_dialog.visible:
 			direct_dialog.dismiss()
 			entry_stage=direct_return
@@ -74,6 +76,7 @@ var details_wanted:=false
 var details_dialog
 var password_dialog
 var password_entry:=-1
+var _password_endpoint: Array=[]
 var details_shield: Control
 var selection_pending: Dictionary={}
 var last_list_tab:="Internet"
@@ -83,6 +86,9 @@ var cohort_timer: Timer
 var pending_dialog:=""
 var deferred_profile_notice:=""
 var deferred_profile_capture: Array=[]
+
+func _init(alloy := false) -> void:
+	_alloy=alloy
 
 func _ready() -> void:
 	layer = 25
@@ -114,7 +120,9 @@ func _ready() -> void:
 	tree.item_selected.connect(_select); tree.item_activated.connect(_inspect)
 	var pages := HBoxContainer.new(); list_box.add_child(pages); previous_button = _button("Previous", _page.bind(-1)); pages.add_child(previous_button); paging = Label.new(); paging.size_flags_horizontal = Control.SIZE_EXPAND_FILL; pages.add_child(paging); next_button = _button("Next", _page.bind(1)); pages.add_child(next_button)
 	info = Label.new(); info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; info.custom_minimum_size.y = 70; box.add_child(info)
-	var player := HBoxContainer.new(); box.add_child(player); _label(player, "Player name"); name_edit = _edit(player, 64, "Player name"); name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL; _label(player, "Server password"); password_edit = _edit(player, 255, "Optional"); password_edit.secret = true; password_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var player := HBoxContainer.new(); box.add_child(player); _label(player, "Player name"); name_edit = _edit(player, 64, "Player name"); name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not _alloy:
+		_label(player, "Server password"); password_edit = _edit(player, 255, "Optional"); password_edit.secret = true; password_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var key_row := HBoxContainer.new(); box.add_child(key_row); _label(key_row, "CD key"); key_edit = _edit(key_row, 41, "Leave blank to use the key saved in Options"); key_edit.secret = true; key_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status = Label.new(); status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; box.add_child(status)
 	var buttons := HBoxContainer.new(); box.add_child(buttons); refresh_button = _button("Refresh", func(): _send("refresh")); buttons.add_child(refresh_button); inspect_button = _button("Server info", _inspect); buttons.add_child(inspect_button); favorite_button = _button("Toggle favorite", _favorite); buttons.add_child(favorite_button); connect_button = _button("Connect", _join); buttons.add_child(connect_button); buttons.add_child(_button("Back", back))
@@ -181,7 +189,17 @@ func configure_native(painter,text,catalog,cache_path: String,button_sound: Call
 	native_browser=load("res://systems/native_server_browser.gd").new(); parent.add_child(native_browser); native_browser.configure(painter,text,catalog,cache_path); native_browser.action_requested.connect(native_browser_action); native_browser.prepared.connect(refresh_entry)
 	parent.move_child(native_browser,1); parent.move_child(entry_menu,2); parent.move_child(modal_shield,3); parent.move_child(direct_dialog,4); parent.move_child(filter_dialog,5); parent.move_child(profile_dialog,6)
 	details_dialog=load("res://systems/native_server_details.gd").new(); parent.add_child(details_dialog); details_dialog.configure(painter,text,catalog,cache_path); details_dialog.action_requested.connect(details_action); details_dialog.prepared.connect(refresh_entry)
-	password_dialog=load("res://systems/native_server_password.gd").new(); parent.add_child(password_dialog); password_dialog.configure(painter,text,catalog,cache_path); password_dialog.password_confirmed.connect(confirm_password); password_dialog.canceled.connect(func():password_entry=-1; refresh_entry())
+	if is_instance_valid(renderer):
+		password_dialog=CxBrowser.new()
+		parent.add_child(password_dialog)
+		password_dialog.configure(self,renderer,CxBrowser.PLAYER_PASSWORD)
+		if button_sound.is_valid(): password_dialog.button_sound_requested.connect(button_sound)
+	else:
+		password_dialog=load("res://systems/native_server_password.gd").new()
+		parent.add_child(password_dialog)
+		password_dialog.configure(painter,text,catalog,cache_path)
+	password_dialog.password_confirmed.connect(confirm_password)
+	password_dialog.canceled.connect(func(): _forget_password(); refresh_entry())
 	details_shield=Control.new(); parent.add_child(details_shield); details_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); details_shield.mouse_filter=Control.MOUSE_FILTER_STOP; details_shield.hide()
 	parent.move_child(details_dialog,4); parent.move_child(details_shield,5); parent.move_child(direct_dialog,6); parent.move_child(filter_dialog,7); parent.move_child(password_dialog,8); parent.move_child(profile_dialog,9)
 	cohort_notice=Label.new(); parent.add_child(cohort_notice); cohort_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE; cohort_notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER; cohort_notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; cohort_notice.hide()
@@ -200,6 +218,7 @@ func poll_cohorts() -> void:
 	cohort_timer.stop()
 
 func active_cohort() -> Dictionary:
+	if password_dialog is CxBrowser and password_dialog.visible: return {}
 	var owner=null
 	match pending_dialog:
 		"profile": owner=profile_dialog
@@ -225,6 +244,7 @@ func open_details() -> void:
 
 func details_action(operation: String,capture: Array) -> void:
 	if not wanted or capture!=[connection,view_id]: return
+	if password_dialog is CxBrowser and password_dialog.visible: return
 	if operation=="close":
 		details_wanted=false; details_dialog.dismiss()
 		if details_pending and state.get("busy",false): _send("cancel-inspect")
@@ -234,13 +254,38 @@ func details_action(operation: String,capture: Array) -> void:
 	elif operation in ["next","previous"]: details_pending=true; _send("details-step",{"direction":1 if operation=="next" else -1})
 	refresh_entry()
 
+func _forget_password() -> void:
+	password_entry=-1
+	_password_endpoint.clear()
+
+func _dismiss_password() -> void:
+	_forget_password()
+	if is_instance_valid(password_dialog): password_dialog.dismiss()
+
+# Row IDs are local to one browser view. Never carry a masked document
+# across a new selection, another endpoint or withdrawn join permission.
+func password_current(capture: Array) -> bool:
+	if not wanted or not visible or not entry_context or entry_stage!="browser" or profile_first or join_handoff_pending: return false
+	if view_id<0 or capture!=[connection,view_id] or selected<0 or selected!=password_entry: return false
+	if state.get("kind")!="browser-view" or int(state.get("connection",-1))!=connection or int(state.get("viewId",-1))!=view_id: return false
+	if state.get("tab") not in ["Internet","History","Favorites"] or state.get("busy",false) or not state.get("canJoin",false): return false
+	if not pending_dialog.is_empty() or profile_dialog.visible or direct_dialog.visible or filter_dialog.visible: return false
+	var row: Dictionary=entries.get(selected,{})
+	return row.get("selected",false) and row.get("allowed",false) and row.get("passwordRequired",false) \
+			and int(row.get("entryId",-1))==password_entry and not str(row.get("host","")).is_empty() \
+			and int(row.get("port",0))>0 and _password_endpoint==[row.host,int(row.port)]
+
 func confirm_password(password: String,capture: Array) -> void:
+	if password_dialog is CxBrowser:
+		if not password_dialog.is_visible_in_tree() or capture!=password_dialog.scope or password.length()>255: return
+		submit_selected_join(password)
+		return
 	if not wanted or capture!=[connection,view_id] or selected!=password_entry or state.get("busy",false): return
 	password_entry=-1; submit_selected_join(password)
 
 func native_browser_action(operation: String,fields: Dictionary,capture: Array) -> void:
 	if not wanted or capture!=[connection,view_id]: return
-	if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible): return
+	if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_dialog.visible): return
 	if operation=="back": back(); return
 	# A list's retained keyboard focus cannot navigate underneath a modal.
 	for dialog in [details_dialog,password_dialog,profile_dialog,direct_dialog,filter_dialog]:
@@ -338,7 +383,9 @@ func open_direct() -> void:
 	if not direct_dialog.art_ready(): return
 	var address:=host_edit.text+(":"+str(int(port_edit.value)) if int(port_edit.value)!=5121 else "")
 	direct_return=entry_stage
-	if direct_dialog.open(address,password_edit.text,[connection,view_id]): password_edit.clear(); entry_stage="direct"; refresh_entry()
+	if direct_dialog.open(address,"" if _alloy else password_edit.text,[connection,view_id]):
+		if not _alloy: password_edit.clear()
+		entry_stage="direct"; refresh_entry()
 
 func return_direct() -> void:
 	if wanted: entry_stage=direct_return; refresh_entry()
@@ -372,6 +419,9 @@ func entry_action(tag: String) -> void:
 		"cancelbutton": close()
 
 func refresh_entry() -> void:
+	if password_dialog is CxBrowser and password_dialog.visible and not password_current(password_dialog.scope):
+		_dismiss_password()
+	var password_modal: bool=password_dialog is CxBrowser and password_dialog.visible
 	if is_instance_valid(entry_menu):
 		var ready: bool=not state.get("busy",false) and (entry_menu is CxPreMain or entry_menu.layout_ready and entry_menu.failure.is_empty())
 		var available:={"newbutton":false,"loadbutton":false,"intjoinbutton":ready,"lanjoinbutton":false,"dirconnectbutton":ready and state.get("canJoin",false) and is_instance_valid(direct_dialog) and direct_dialog.art_ready(),"cancelbutton":ready}
@@ -386,7 +436,7 @@ func refresh_entry() -> void:
 			entry_menu.visible=entry_requested() and entry_menu.art_ready()
 	var upper_modal: bool=is_instance_valid(profile_dialog) and profile_dialog.visible or is_instance_valid(direct_dialog) and direct_dialog.visible or is_instance_valid(filter_dialog) and filter_dialog.visible or is_instance_valid(password_dialog) and password_dialog.visible
 	if is_instance_valid(details_dialog):
-		if details_wanted and wanted and not join_handoff_pending and details_dialog.art_ready(): details_dialog.present(state)
+		if details_wanted and wanted and not password_modal and not join_handoff_pending and details_dialog.art_ready(): details_dialog.present(state)
 		elif details_dialog.visible: details_dialog.dismiss()
 	var modal: bool=upper_modal or is_instance_valid(details_dialog) and details_dialog.visible
 	if modal: selection_pending.clear()
@@ -396,7 +446,7 @@ func refresh_entry() -> void:
 	if is_instance_valid(native_browser):
 		# Godot's list would otherwise cover the CX modal. Retain its live page
 		# and selection until the browser resumes after cancellation.
-		if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible): source_visible=false
+		if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_modal): source_visible=false
 		if source_visible: native_browser.set_view(state)
 		native_browser.visible=source_visible
 		if source_visible and native_browser.pages.has(native_browser.active_tab):
@@ -447,7 +497,7 @@ func confirm_direct(address: String,password: String,capture: Array) -> void:
 func escape() -> bool:
 	if not wanted: return false
 	if is_instance_valid(profile_dialog) and profile_dialog.visible: profile_dialog.escape_profile()
-	elif is_instance_valid(password_dialog) and password_dialog.visible: password_dialog.dismiss(); password_entry=-1; refresh_entry()
+	elif is_instance_valid(password_dialog) and password_dialog.visible: _dismiss_password(); refresh_entry()
 	elif is_instance_valid(details_dialog) and details_dialog.visible: details_action("close",[connection,view_id])
 	elif is_instance_valid(filter_dialog) and filter_dialog.visible: filter_dialog.dismiss(); refresh_entry()
 	elif is_instance_valid(direct_dialog) and direct_dialog.visible: direct_dialog.dismiss(); return_direct()
@@ -465,6 +515,7 @@ func close_native() -> void:
 	if is_instance_valid(filter_dialog): filter_dialog.close()
 	if is_instance_valid(native_browser): native_browser.close()
 	if is_instance_valid(details_dialog): details_dialog.close()
+	_forget_password()
 	if is_instance_valid(password_dialog): password_dialog.close()
 
 func _button(text: String, callback: Callable) -> Button:
@@ -486,13 +537,16 @@ func open_list() -> void:
 	open(false,true,last_list_tab)
 
 func open(ask_profile: bool=false,original_entry: bool=false,list_tab: String="") -> void:
+	# A lobby reopen must also enter through the installed menu in Alloy.
+	original_entry=original_entry or _alloy
 	var list_page: bool=original_entry and list_tab in ["Internet","History","Favorites"]
 	wanted = true; join_handoff_pending=false; entry_context=original_entry; entry_stage="entry" if original_entry and not list_page else "browser"; profile_return=entry_stage; pending_direct=false; return_to_main=false; profile_first=ask_profile; view_id = -1; loaded_draft = false; clear_secrets(); panel.visible=not original_entry; status.text = "Reading saved servers…"; _enable(false); place(); _send("open",{"listTab":list_tab} if list_page else {})
 
 func clear_secrets() -> void:
 	pending_dialog=""
 	deferred_profile_notice=""; deferred_profile_capture.clear()
-	password_edit.clear(); key_edit.clear()
+	if not _alloy: password_edit.clear()
+	key_edit.clear()
 	selection_pending.clear()
 	if is_instance_valid(direct_dialog): direct_dialog.dismiss()
 	if is_instance_valid(profile_dialog): profile_dialog.dismiss()
@@ -501,15 +555,15 @@ func clear_secrets() -> void:
 	filter_pending=false
 	if is_instance_valid(native_browser): native_browser.dismiss()
 	details_pending=false
-	details_wanted=false; password_entry=-1
+	details_wanted=false
 	if is_instance_valid(details_dialog): details_dialog.dismiss()
-	if is_instance_valid(password_dialog): password_dialog.dismiss()
+	_dismiss_password()
 	if is_instance_valid(details_shield): details_shield.hide()
 	profile_capture.clear()
 	pending_direct=false
 	if is_instance_valid(modal_shield): modal_shield.hide()
 	var focused := get_viewport().gui_get_focus_owner()
-	if focused == password_edit or focused == key_edit: focused.release_focus()
+	if focused != null and (focused == password_edit or focused == key_edit): focused.release_focus()
 
 func reset(value: int) -> void:
 	connection = value; wanted = false; join_handoff_pending=false; loaded_draft = false; view_id = -1; state = {}; entries.clear(); selected = -1; clear_secrets(); panel.hide(); refresh_entry()
@@ -553,18 +607,25 @@ func _favorite() -> void:
 
 func _join() -> void:
 	if connect_button.disabled: return
+	if password_dialog is CxBrowser and password_dialog.visible: return
 	if state.get("tab","Direct")=="Direct" and is_instance_valid(direct_dialog): open_direct(); return
-	if entry_context and entries.get(selected,{}).get("passwordRequired",false) and is_instance_valid(password_dialog):
-		if password_dialog.art_ready(): password_entry=selected; password_dialog.open_password([connection,view_id]); refresh_entry()
+	if entry_context and entries.get(selected,{}).get("passwordRequired",false):
+		if is_instance_valid(password_dialog) and password_dialog.art_ready():
+			password_entry=selected
+			if password_dialog is CxBrowser:
+				var row: Dictionary=entries[selected]
+				_password_endpoint=[row.get("host",""),int(row.get("port",0))]
+			if not password_dialog.open_password([connection,view_id]): _forget_password()
+			refresh_entry()
 		return
-	submit_selected_join(password_edit.text)
+	submit_selected_join("" if _alloy else password_edit.text)
 
 func submit_selected_join(password: String) -> void:
-	var fields := _selection(); fields.values.merge({"name":name_edit.text, "password":password_edit.text, "cdKey":key_edit.text}, true)
-	fields.values.password=password
+	var fields := _selection(); fields.values.merge({"name":name_edit.text, "password":password, "cdKey":key_edit.text}, true)
 	begin_join_handoff(); _send("join", fields); clear_secrets(); _enable(false); status.text = "Connecting…"
 func begin_join_handoff() -> void:
 	join_handoff_pending=true
+	if password_dialog is CxBrowser: _forget_password()
 	if profile_dialog is CxBrowser:
 		profile_dialog.dismiss()
 		profile_capture.clear()
@@ -577,7 +638,8 @@ func begin_join_handoff() -> void:
 func _enable(enabled: bool) -> void:
 	for button in tab_buttons.values(): button.disabled = not enabled
 	for button in [refresh_button, inspect_button, favorite_button, connect_button, previous_button, next_button, apply_button]: button.disabled = not enabled
-	for edit in [host_edit, name_edit, password_edit, key_edit, filter_edit]: edit.editable = enabled
+	if not _alloy: password_edit.editable = enabled
+	for edit in [host_edit, name_edit, key_edit, filter_edit]: edit.editable = enabled
 	port_edit.editable = enabled; sort_edit.disabled = not enabled; tree.mouse_filter = Control.MOUSE_FILTER_STOP if enabled else Control.MOUSE_FILTER_IGNORE
 	for toggle in filters.values(): toggle.disabled = not enabled
 	if is_instance_valid(direct_dialog): direct_button.disabled=not enabled or not state.get("canJoin",false) or not direct_dialog.art_ready()
@@ -596,7 +658,7 @@ func receive(message: Dictionary) -> void:
 	if not message.get("busy",false): join_handoff_pending=false
 	wanted = true; state = message.duplicate(true); view_id = int(message.viewId); panel.show()
 	if entry_context and str(message.get("tab","")) in ["Internet","History","Favorites"]: last_list_tab=str(message.tab)
-	if is_instance_valid(password_dialog) and password_dialog.visible and password_dialog.scope!=[connection,view_id]: password_dialog.dismiss(); password_entry=-1
+	if is_instance_valid(password_dialog) and password_dialog.visible and password_dialog.scope!=[connection,view_id]: _dismiss_password()
 	if details_wanted and message.has("detailsPosition") and int(message.detailsPosition.get("index",-1))<0: details_wanted=false
 	if is_instance_valid(filter_dialog) and filter_dialog.visible and filter_dialog.scope!=[connection,view_id]: filter_dialog.dismiss()
 	if entry_context and message.get("hasSessionProfile",false): profile_first=false
@@ -611,9 +673,11 @@ func receive(message: Dictionary) -> void:
 		var draft: Dictionary = message.get("direct", {}); host_edit.text = str(draft.get("host", "127.0.0.1")); port_edit.value = int(draft.get("port", 5121)); name_edit.text = str(draft.get("name", "")); loaded_draft = true
 	var profile_signature:=JSON.stringify(message.get("activeLoginProfile"))
 	if profile_signature!=login_profile_signature:
+		if password_dialog is CxBrowser: _dismiss_password()
 		if direct_dialog is CxBrowser and direct_dialog.visible:
 			direct_dialog.dismiss(); entry_stage=direct_return
-		login_profile_signature=profile_signature; key_edit.clear(); password_edit.clear(); selection_pending.clear(); name_edit.text=str(message.get("direct",{}).get("name",name_edit.text))
+		if not _alloy: password_edit.clear()
+		login_profile_signature=profile_signature; key_edit.clear(); selection_pending.clear(); name_edit.text=str(message.get("direct",{}).get("name",name_edit.text))
 		if is_instance_valid(profile_dialog) and profile_dialog.visible and not profile_dialog.pending:
 			if profile_dialog is CxBrowser: profile_dialog.replace_name(name_edit.text)
 			else: profile_dialog.edits.pnameeditbox.text=name_edit.text

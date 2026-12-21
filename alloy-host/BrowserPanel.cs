@@ -12,7 +12,8 @@ internal sealed partial class LiveArea
     // notice covers an existing player-name dialog. The browser owns the lease.
     internal sealed class BrowserPanel : IDisposable
     {
-        private const int Direct = 2, Profile = 3, Notice = 4;
+        private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5;
+        private const int PasswordLimit = 255;
         private const int FirstEdit = 3, Password = 4, Check = 4, Reason = 7, Panel = 8, CheckLabel = 9, Profiles = 10;
         private static readonly string[] DirectTags =
         [
@@ -25,6 +26,7 @@ internal sealed partial class LiveArea
             "TGuiLabel1", "TGuiLabel", "TGuiReason"
         ];
         private static readonly string[] NoticeTags = ["OkButton", "MessageLabel"];
+        private static readonly string?[] PasswordTags = ["OkButton", "CancelButton", null, null, "PasswordEditBox", "TGuiLabel"];
 
         private readonly SessionCatalog _catalog;
         private readonly DbId[] _controls = new DbId[Profiles + 1], _labels = new DbId[Profiles + 1];
@@ -34,6 +36,7 @@ internal sealed partial class LiveArea
         private Vector4 _extent;
         private int _maskFont = -1, _focus = -1, _presents, _issued;
         private bool _placed, _requested, _disposed, _pending, _checked;
+        private bool? _blankOnOpen;
 
         internal int View { get; }
         internal int Role { get; }
@@ -41,7 +44,7 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
@@ -52,39 +55,48 @@ internal sealed partial class LiveArea
             catch { Dispose(); throw; }
         }
 
-        private bool IsEdit(int slot) =>
-            slot == FirstEdit && Role != Notice || slot == Password && Role == Direct;
+        private bool HasPassword => Role is Direct or PlayerPassword;
 
-        private bool IsButton(int slot) => slot == 0 || Role != Notice && slot is (1 or 2) ||
-            Role == Profile && slot is (Check or Profiles);
+        private bool IsEdit(int slot) =>
+            slot == FirstEdit && Role is (Direct or Profile) || slot == Password && HasPassword;
+
+        private bool IsButton(int slot) => slot == 0 || slot == 1 && Role != Notice ||
+            slot == 2 && Role is (Direct or Profile) || Role == Profile && slot is (Check or Profiles);
 
         private bool HasSlot(int slot) => (uint)slot < _controls.Length &&
             (!_controls[slot].IsNull || !_labels[slot].IsNull);
 
         private void Create()
         {
-            var (resource, tags) = Role switch
+            (string resource, string?[] tags) = Role switch
             {
                 Profile => ("multi_login", ProfileTags),
                 Notice => ("okpanel", NoticeTags),
+                PlayerPassword => ("playerpassword", PasswordTags),
                 _ => ("directconnect", DirectTags)
             };
             GffStruct root = JournalGui(_catalog, resource);
             string model = JournalName(root, "Obj_ResRef"), parent = JournalName(root, "Obj_Tag");
-            if (root.Get("Obj_Type")?.Integer != 3 ||
-                !model.Equals(Role == Profile ? "pnl_vidopts" : "pnl_util_ok", StringComparison.OrdinalIgnoreCase))
+            string expected = Role switch
+            {
+                Profile => "pnl_vidopts",
+                PlayerPassword => "pnl_util_ok_save",
+                _ => "pnl_util_ok"
+            };
+            if (root.Get("Obj_Type")?.Integer != 3 || !model.Equals(expected, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Invalid {resource} panel.");
             var children = JournalChildren(root);
             (_scene, _camera) = MapScene(model.ToUpperInvariant());
             _panel = PartyControl(model, _scene);
             for (int slot = 0; slot < tags.Length; ++slot)
             {
+                if (tags[slot] is not { } tag) continue;
                 int type = IsEdit(slot) ? 8 : Role == Profile && slot == Check ? 2 :
                     slot == 2 ? 1 : IsButton(slot) ? 9 : 5;
-                if (!children.TryGetValue(tags[slot], out var source) ||
+                if (!children.TryGetValue(tag, out var source) ||
                     source.Get("Obj_Type")?.Integer != type ||
                     !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Invalid {resource} control {tags[slot]}.");
+                    throw new InvalidDataException($"Invalid {resource} control {tag}.");
                 DbId owner = _panel;
                 if (type != 5)
                 {
@@ -98,7 +110,7 @@ internal sealed partial class LiveArea
                     {
                         if (!JournalChildren(source).TryGetValue("TGuiLabel3", out var nested) ||
                             nested.Get("Obj_Type")?.Integer != 5 ||
-                            !tags[slot].Equals(JournalName(nested, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
+                            !tag.Equals(JournalName(nested, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException("Missing profile checkbox caption.");
                         CreateText(CheckLabel, nested, owner);
                         continue;
@@ -136,10 +148,10 @@ internal sealed partial class LiveArea
             // values intact and scroll to the caret. Enter is a browser command.
             DbId text = _labels[slot] = TextObjects.Create(_scene, edit || message ? -1 : 1);
             ConfigureDialogText(text, source, caption, owner, source.Get("Obj_Type")?.Integer == 5, edit || message);
-            if (Role == Direct && slot == Password)
+            if (HasPassword && slot == Password)
             {
                 _maskFont = TextSlots.SetFontPassword(text, JournalName(caption, "AurString_Font"), (byte)'*');
-                if (_maskFont < 0) throw new InvalidDataException("CX refused the Direct Connect password font.");
+                if (_maskFont < 0) throw new InvalidDataException("CX refused the masked editor font.");
             }
         }
 
@@ -170,7 +182,7 @@ internal sealed partial class LiveArea
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!ReferenceEquals(TexRegistry.SessionSource, _catalog) || !GuiPass.Capturing ||
                 !SceneDb.Scenes.Valid(_scene) || !SceneDb.Cameras.Valid(_camera) || SceneDb.CamScene[_camera.Index] != _scene ||
-                !SceneDb.Objects.Valid(_panel) || SceneDb.ObjScene[_panel.Index] != _scene || Role == Direct && !Masked)
+                !SceneDb.Objects.Valid(_panel) || SceneDb.ObjScene[_panel.Index] != _scene || HasPassword && !Masked)
                 throw new InvalidOperationException("Stale or unmasked CX browser panel.");
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
@@ -221,9 +233,11 @@ internal sealed partial class LiveArea
 
             int index = slot - FirstEdit;
             var editor = _editors[index];
-            if (Role == Direct && (_placed || editor != null))
-                throw new InvalidOperationException("Direct Connect editor already initialized.");
+            if (HasPassword && (_placed || editor != null))
+                throw new InvalidOperationException("Browser editor already initialized.");
             CheckEdit(text);
+            if (Role == PlayerPassword && text.Length != 0)
+                throw new InvalidDataException("Invalid browser editor seed.");
             var doc = TextObjects.Of(id)!;
             byte[] bytes = PanelTextBytes(text);
             try
@@ -235,6 +249,7 @@ internal sealed partial class LiveArea
                 TextSlots.SetText(id, bytes);
                 if (!EditSelect.Joined(doc).SequenceEqual(bytes))
                     throw new InvalidDataException("Incomplete browser editor content.");
+                if (Role == PlayerPassword) _blankOnOpen = EditSelect.Total(doc) == 0;
                 TextSlots.RefreshDisplay(id);
                 TextObjects.ShowAsManyLines(doc);
                 DbAnim.ComposeFor(id);
@@ -336,18 +351,37 @@ internal sealed partial class LiveArea
             return editor;
         }
 
-        internal string? Input(string action, string text, int value, int mods)
+        internal string? Input(string action, string text, int value, int mods, out string? copy)
         {
+            copy = null;
             var editor = Editor(_focus);
             if (!editor.Focused || action is not ("key" or "insert"))
                 throw new InvalidOperationException("Invalid browser edit input.");
             CheckEdit(text);
+            int beforeDelete = -1;
+            if (Role == PlayerPassword)
+            {
+                var doc = TextObjects.Of(_labels[Password])!;
+                if (action == "insert")
+                {
+                    // Refuse the entire insertion before CX consumes a selection.
+                    // Each admitted character takes one byte in the game document.
+                    if (text.Length == 0) return "input_unchanged";
+                    int total = EditSelect.Total(doc), anchor = Math.Min(doc.SelAnchor, total);
+                    int selected = anchor < 0 ? 0 : Math.Abs(anchor - EditSelect.CaretAt(doc));
+                    if (text.Length > PasswordLimit - (total - selected)) return "input_limit";
+                }
+                else if (value is 8 or 127) beforeDelete = EditSelect.Total(doc);
+            }
             // A password font only changes the glyphs. Never let a copy or cut
             // reach the shared editor's clipboard callback for this document.
             if (_focus == Password && action == "key" &&
                 (mods & CX.Engine.SdlKeymod.Ctrl) != 0 && value is 'c' or 'x' or 'C' or 'X') return null;
-            string? copy = editor.Input(action, text, value, mods);
-            return _focus == Password ? null : copy;
+            string? result = editor.Input(action, text, value, mods);
+            if (beforeDelete >= 0 && EditSelect.Total(TextObjects.Of(_labels[Password])!) == beforeDelete)
+                return "input_unchanged";
+            if (_focus != Password) copy = result;
+            return null;
         }
 
         internal void Pointer(int x, int y, string mode)
@@ -389,6 +423,7 @@ internal sealed partial class LiveArea
                     view = View, role = Role, scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
                     model = SceneDb.ObjModel[_panel.Index]?.Name, presents = _presents, issued = _issued,
                     focus = _focus, masked = Masked, checkedState = _checked, pending = _pending,
+                    blankOnOpen = _blankOnOpen,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
                     {
                         DbId control = _controls[slot];

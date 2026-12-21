@@ -2146,7 +2146,7 @@ func run() -> void:
 	render_menu.exit_requested.connect(shutdown)
 	render_menu.disconnect_requested.connect(func(save_character: bool): return_to_main_menu=true; request_disconnect(save_character))
 	render_menu.export_requested.connect(func(): lobby_request({"kind":"lobby-export"}))
-	server_browser=Browser.new(); host.add_child(server_browser)
+	server_browser=Browser.new(is_instance_valid(_alloy_renderer)); host.add_child(server_browser)
 	server_browser.login_profiles_requested.connect(open_login_profiles)
 	render_settings.login_profiles_requested.connect(open_login_profiles)
 	render_settings.chat_settings_requested.connect(open_chat_settings)
