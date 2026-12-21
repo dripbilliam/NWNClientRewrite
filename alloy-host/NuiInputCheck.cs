@@ -65,26 +65,36 @@ internal static class NuiInputCheck
         try
         {
             if (!open) throw new InvalidOperationException("Expected a visible native NUI resource.");
+            nint window = nk_window_find(ctx, "JsonWindow::" + id);
+            int ordinal = 0;
             foreach (var child in root.GetProperty("children").EnumerateArray())
             {
+                // The immutable columns in these resources have no list rows.
+                // Use their position within this exact native window as identity.
+                ordinal++;
+                string element = child.TryGetProperty("id", out var key) ? key.GetString()! : "";
                 nk_layout_row_dynamic(ctx, child.GetProperty("height").GetSingle(), 1);
-                switch (child.GetProperty("type").GetString())
-                {
-                    case "label":
-                        nk_label(ctx, child.GetProperty("value").GetString()!, TextLeft);
-                        break;
-                    case "button":
-                        string element = child.GetProperty("id").GetString()!;
-                        if (element == "third") button = nk_widget_bounds(ctx);
-                        if (nk_button_label(ctx, child.GetProperty("label").GetString()!) != 0)
+                if (element == "third") button = nk_widget_bounds(ctx);
+                if (!NuiService.RenderStandalone(ctx, window, ordinal, -1, false, false,
+                    System.Text.Encoding.UTF8.GetBytes(element), [], () =>
+                    {
+                        switch (child.GetProperty("type").GetString())
                         {
-                            if (click != null) throw new InvalidOperationException("Two buttons accepted one press.");
-                            click = element;
+                            case "label":
+                                nk_label(ctx, child.GetProperty("value").GetString()!, TextLeft);
+                                break;
+                            case "button":
+                                if (nk_button_label(ctx, child.GetProperty("label").GetString()!) != 0)
+                                {
+                                    if (click != null) throw new InvalidOperationException("Two buttons accepted one press.");
+                                    click = element;
+                                }
+                                break;
+                            default:
+                                throw new InvalidDataException("Unexpected widget in the installed NUI child.");
                         }
-                        break;
-                    default:
-                        throw new InvalidDataException("Unexpected widget in the installed NUI child.");
-                }
+                    }))
+                    throw new InvalidOperationException("CX skipped a visible widget.");
             }
         }
         finally { nk_end(ctx); }
@@ -103,6 +113,7 @@ internal static class NuiInputCheck
             throw new InvalidOperationException("No unique native child button.");
         int x = (int)(b.X + b.W / 2), y = (int)(b.Y + b.H / 2);
         int clicks = 0;
+        NuiHitTest.WatchTopWindow();
         foreach (bool down in new[] { false, true, true, false, false })
         {
             var (_, click) = Queue(ctx, id, layout, x, y, down);
@@ -115,6 +126,77 @@ internal static class NuiInputCheck
         Console.WriteLine($"NUI input window={id} third={clicks} widgets={NuiService.Activity.Drawn - prior} " +
             $"counting={NuiService.Activity.Counting} hitArmed={NuiHitTest.Armed} hit={hit} row={current.Row}");
         if (clicks != 1) throw new InvalidOperationException($"NUI child activated {clicks} times.");
+        if (!NuiService.Activity.Counting || !NuiHitTest.Armed || NuiService.Activity.Drawn - prior != 18 ||
+            !hit || current.Window != nk_window_find(ctx, "JsonWindow::" + id) || current.Element != 2 ||
+            current.Row != -1 || !current.Token().SequenceEqual("third"u8) || !current.Contains(x, y))
+            throw new InvalidOperationException("CX did not publish the hovered server button.");
+    }
+
+    private static Bounds CheckWidgetLifetime(VkBackend vk, InstalledScene scene, NuklearContext owner, JsonElement child,
+                                              Bounds? hover = null)
+    {
+        nint ctx = owner.Live.Context;
+        string name = "JsonWindow::" + child.GetProperty("id").GetString();
+        var layout = child.GetProperty("layout");
+        string title = layout.GetProperty("title").GetString()!;
+        var geometry = layout.GetProperty("geometry");
+        var bounds = new Bounds {
+            X = geometry.GetProperty("x").GetSingle(), Y = geometry.GetProperty("y").GetSingle(),
+            W = geometry.GetProperty("w").GetSingle(), H = geometry.GetProperty("h").GetSingle()
+        };
+        string label = layout.GetProperty("root").GetProperty("children")[0].GetProperty("value").GetString()!;
+        nk_input_begin(ctx);
+        Bounds failed = default;
+        nk_input_motion(ctx, hover is {} r ? (int)(r.X + r.W / 2) : 0, hover is {} s ? (int)(s.Y + s.H / 2) : 0);
+        nk_input_end(ctx);
+        bool visible = nk_begin_titled(ctx, name, title, bounds, Border | Title) != 0;
+        try
+        {
+            if (!visible) throw new InvalidOperationException("Missing NUI lifetime window.");
+            nint window = nk_window_find(ctx, name);
+            RustHost.NuiWidgetStatus(out _, out _, out _);
+            nk_layout_space_begin(ctx, Static, bounds.H, 3);
+            try
+            {
+                // Push the label below the current clip and require the real CX cull.
+                nk_layout_space_push(ctx, new Bounds { X = 0, Y = 2 * bounds.H, W = 200, H = 35 });
+                if (NuiService.RenderStandalone(ctx, window, 1, -1, false, false, [], [],
+                        () => throw new InvalidOperationException("CX ran a clipped label.")))
+                    throw new InvalidOperationException("CX did not cull the clipped label.");
+                nk_layout_space_push(ctx, new Bounds { X = 0, Y = 0, W = 200, H = 35 });
+                failed = nk_widget_bounds(ctx);
+                if (hover.HasValue && (!NuiHitTest.OverCurrent(ctx) || !NuiHitTest.Pointer(ctx, out float x, out float y) ||
+                    !NuiHitTest.Contains(failed.X, failed.Y, failed.W, failed.H, x, y)))
+                    throw new InvalidOperationException("The failing widget did not have the pointer.");
+                var failure = new InvalidDataException("Widget body failed.");
+                bool refused = false, propagated = false;
+                try
+                {
+                    NuiService.RenderStandalone(ctx, window, 1, -1, false, false, [], [], () => {
+                        try { owner.Dispose(); }
+                        catch (InvalidOperationException) { refused = true; }
+                        throw failure;
+                    });
+                }
+                catch (InvalidDataException ex) when (ReferenceEquals(ex, failure)) { propagated = true; }
+                if (!refused || !propagated || owner.Live.Context != ctx || !VkTextures.Resident(owner.Atlas))
+                    throw new InvalidOperationException("A widget lost its context or callback failure.");
+                nk_layout_space_push(ctx, new Bounds { X = 0, Y = 35, W = 250, H = 35 });
+                if (!NuiService.RenderStandalone(ctx, window, 1, -1, false, false, [], [],
+                        () => nk_label(ctx, label, TextLeft)))
+                    throw new InvalidOperationException("CX rejected the next visible label.");
+                RustHost.NuiWidgetStatus(out bool active, out long skipped, out long seen);
+                if (!active || skipped != 1 || seen != 3)
+                    throw new InvalidOperationException($"Unexpected widget activity {active} {skipped}/{seen}.");
+            }
+            finally { nk_layout_space_end(ctx); }
+        }
+        finally { nk_end(ctx); }
+        LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
+        bool stale = NuiHitTest.TryGet(out var candidate);
+        Console.WriteLine($"NUI input cull=1 callback-error=propagated busy-release=refused visible-retry=drawn " +
+            $"hover-failure={hover.HasValue} published={stale} element={candidate.Element}");
+        return failed;
     }
 
     private static void CheckRefusal(ExtenderLog log, byte[] font, float size)
@@ -181,7 +263,7 @@ internal static class NuiInputCheck
         if (AlloyDevice.VulkanMade != null || GuiPass.Capturing || GuiPassVk.Stats().Length != 0 ||
             NuiFlush.StandaloneLive || FrameDelta.Ready)
             throw new InvalidOperationException("The NUI preview retained its device or window.");
-        return "NUI verified for two native owners with CX window policy, one native button press, a submitted resource label and an empty frame each.";
+        return "NUI verified for two native owners with CX window policy, widget hits, one native button press, a submitted resource label and an empty frame each.";
     }
 
     private static void VerifyOwners(VkBackend vk, InstalledScene scene, JsonDocument jui, JsonDocument child,
@@ -194,12 +276,17 @@ internal static class NuiInputCheck
                 throw new InvalidOperationException("Inherited a NUI owner or commands.");
             owner.Bind();
             if (owner == first) RejectOtherOwner(second);
+            var failed = CheckWidgetLifetime(vk, scene, owner, child.RootElement);
+            CheckWidgetLifetime(vk, scene, owner, child.RootElement, failed);
             CheckButton(vk, scene, owner, child.RootElement);
             Queue(owner.Live.Context, "grandchild", jui.RootElement, 0, 0, false);
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
+            if (NuiHitTest.TryGet(out _) || !NuiHitTest.TakeWindowGone())
+                throw new InvalidOperationException("CX retained the previous window or pointer hit.");
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: false);
             owner.Dispose();
-            if (VkTextures.Has(atlas) || owner.Queued != 0 || vk.Faults != 0 || NuiFlush.StandaloneLive ||
+            if (NuiService.Activity.Counting || NuiHitTest.Armed || NuiHitTest.TryGet(out _) ||
+                VkTextures.Has(atlas) || owner.Queued != 0 || vk.Faults != 0 || NuiFlush.StandaloneLive ||
                 NuiFlush.StandaloneFrames != 0 || NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneLayers != 0)
                 throw new InvalidOperationException($"NUI retained a released context or texture. {NuiFlush.Stats()}");
             try { _ = owner.Live; }

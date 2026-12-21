@@ -47,6 +47,7 @@ struct nwn_nui {
     struct nk_font_atlas atlas;
     struct nk_font *font;
     struct nk_draw_null_texture solid;
+    struct nk_context *active;
     int initialized;
 };
 
@@ -57,12 +58,15 @@ struct nui_inputs {
     nk_flags (*convert)(struct nk_context *, struct nk_buffer *, struct nk_buffer *,
                         struct nk_buffer *, const struct nk_convert_config *);
     void (*clear)(struct nk_context *);
+    struct nk_context **context_slot;
+    void (*widget_space)(struct nk_rect *, const struct nk_context *, struct nk_window *, int);
 };
 
 API void nwn_nui_release(struct nwn_nui *n)
 {
     if (!n) return;
     if (n->initialized) {
+        n->active = NULL;
         nk_free(&n->ctx);
         nk_buffer_free(&n->cmds);
     }
@@ -97,7 +101,9 @@ API int nwn_nui_attach(struct nwn_nui *n, int texture, struct nui_inputs *out)
     nk_buffer_init_default(&n->cmds);
     n->initialized = 1;
     if (!n->ctx.memory.memory.ptr || !n->cmds.memory.ptr) return 0;
-    *out = (struct nui_inputs){&n->ctx, &n->cmds, &n->solid, nk_convert, nk_clear};
+    n->active = &n->ctx;
+    *out = (struct nui_inputs){n->active, &n->cmds, &n->solid, nk_convert, nk_clear,
+                               &n->active, nk_layout_widget_space};
     return 1;
 }
 
@@ -135,4 +141,37 @@ API const int *nwn_nui_layout_checked(size_t bytes)
         offsetof(struct nk_context, count)
     };
     return bytes == sizeof(layout) ? layout : NULL;
+}
+
+/* Layout read by CX's widget and hit services, independent of any one context. */
+_Static_assert(NK_LAYOUT_STATIC_FREE == 6, "NUI static free layout");
+API const int *nwn_nui_widget_layout(size_t count)
+{
+    static const int fields[] = {
+        offsetof(struct nk_context, input.mouse.pos),
+        offsetof(struct nk_context, current),
+        offsetof(struct nk_window, layout),
+        offsetof(struct nk_panel, offset_x),
+        offsetof(struct nk_panel, offset_y),
+        offsetof(struct nk_panel, at_x),
+        offsetof(struct nk_panel, at_y),
+        offsetof(struct nk_panel, max_x),
+        offsetof(struct nk_panel, clip),
+        offsetof(struct nk_panel, row.type),
+        offsetof(struct nk_panel, row.index),
+        offsetof(struct nk_panel, row.height),
+        offsetof(struct nk_panel, row.columns),
+        offsetof(struct nk_panel, row.item_offset),
+        offsetof(struct nk_panel, row.item),
+        offsetof(struct nk_context, begin),
+        offsetof(struct nk_context, seq),
+        offsetof(struct nk_window, seq),
+        offsetof(struct nk_window, name_string),
+        offsetof(struct nk_window, flags),
+        offsetof(struct nk_window, bounds),
+        offsetof(struct nk_window, next),
+        NK_WINDOW_HIDDEN | NK_WINDOW_CLOSED
+    };
+    _Static_assert(sizeof(fields) / sizeof(fields[0]) == 23, "NUI widget layout");
+    return count == 23 ? fields : NULL;
 }

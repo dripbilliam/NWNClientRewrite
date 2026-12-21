@@ -14,6 +14,7 @@ internal sealed unsafe class NuklearContext : IDisposable
     internal struct Inputs
     {
         internal nint Context, Commands, NullTexture, Convert, Clear;
+        internal nint ContextSlot, WidgetSpace;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -38,6 +39,7 @@ internal sealed unsafe class NuklearContext : IDisposable
     [DllImport(Library)] private static extern void nwn_nui_release(nint owner);
     [DllImport(Library)] private static extern nuint nwn_nui_queued(nint owner);
     [DllImport(Library)] private static extern Layout* nwn_nui_layout_checked(nuint bytes);
+    [DllImport(Library)] private static extern nint nwn_nui_widget_layout(nuint count);
 
     private nint _owner;
     private uint _atlas;
@@ -76,6 +78,7 @@ internal sealed unsafe class NuklearContext : IDisposable
                 throw new InvalidOperationException("CX refused the NUI font texture.");
             if (nwn_nui_attach(_owner, _atlas, out _inputs) == 0 || _inputs.Context == 0 || _inputs.Commands == 0 ||
                 _inputs.Convert == 0 || _inputs.Clear == 0 || _inputs.NullTexture == 0 ||
+                _inputs.ContextSlot == 0 || *(nint*)_inputs.ContextSlot != _inputs.Context || _inputs.WidgetSpace == 0 ||
                 *(uint*)_inputs.NullTexture != _atlas)
                 throw new InvalidOperationException("Incomplete Nuklear context or font binding.");
         }
@@ -91,7 +94,7 @@ internal sealed unsafe class NuklearContext : IDisposable
         var src = Live;
         if (_bound) throw new InvalidOperationException("NUI context is already bound.");
         NuiFlush.BindStandalone(src.Context, src.Commands, src.NullTexture, src.Convert, src.Clear,
-            checked((uint)NativeLayout.Hidden));
+            checked((uint)NativeLayout.Hidden), src.ContextSlot, src.WidgetSpace, nwn_nui_widget_layout(23));
         _bound = true;
     }
 
@@ -104,8 +107,13 @@ internal sealed unsafe class NuklearContext : IDisposable
         }
         finally
         {
-            _bound = false;
-            Release();
+            // A rejected detach during a widget callback leaves CX using the
+            // native context. A failed announcement after detach does not.
+            if (!_bound || !NuiFlush.OwnsStandalone(_inputs.Context))
+            {
+                _bound = false;
+                Release();
+            }
         }
     }
 
