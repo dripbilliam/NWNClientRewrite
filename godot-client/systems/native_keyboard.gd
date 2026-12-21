@@ -184,10 +184,17 @@ func _clear_input(current: Dictionary,send_stop: bool) -> void:
 	if (moving or last_flags!=0) and not current.is_empty() and str(current.identity)==owner_identity and end_prediction.is_valid(): end_prediction.call(current.id)
 	if moving and send_stop and not current.is_empty() and str(current.identity)==owner_identity:
 		moving=false
-		request(current,{"operation":"stop"}); stats.stop+=1
+		_request_stop(current)
 	stats.admission_cancelled_events+=_admitted_events;_admitted_identity="";_admitted_events=0;_admitted_dirty=false
 	held.clear(); physical_held.clear(); walking=false; moving=false; last_flags=0; last_sent=-INF; preview_at=-INF; input_pending=false; owner_identity=""; accepted_serial=-1
 	_forward_ready_at_us=-1
+func _request_stop(current: Dictionary) -> bool:
+	if not request(current, {"operation":"stop"}):
+		push_error("The movement sender rejected the stop request")
+		return false
+	stats.stop += 1
+	return true
+
 func request(current: Dictionary,value: Dictionary) -> bool:
 	value.merge({"kind":"drive","actorId":current.id})
 	request_serial+=1; value.requestId=request_serial; value.lifetime=int(current.state.get("lifetime",0))
@@ -225,7 +232,7 @@ func abort_mapped_translation(current: Dictionary) -> void:
 	if (not owner_identity.is_empty() and owner_identity!=identity) or (not _admitted_identity.is_empty() and _admitted_identity!=identity):
 		stop(false);return
 	retire_mapped_drive(current)
-	request(current,{"operation":"stop"});stats.stop+=1
+	_request_stop(current)
 	minimum_serial=request_serial+1
 func retire_mapped_drive(current: Dictionary) -> void:
 	_stop_generation+=1
@@ -400,11 +407,14 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 		_set_camera_drive_heading(-1)
 		if send_due:
 			if moving:
-				request(current,{"operation":"stop"}); stats.stop+=1
+				if not _request_stop(current): return false
 				if not _input_scope_continues(current,stop_generation):return false
 			moving=false
 			var turned:=DrivePreview.turn(forward,flags)
-			request(current,{"operation":"turn","position":[turned.x,turned.y]}); stats.turn+=1
+			if not request(current,{"operation":"turn","position":[turned.x,turned.y]}):
+				push_error("The movement sender rejected the turn request")
+				return false
+			stats.turn += 1
 			if not _input_scope_continues(current,stop_generation):return false
 			if predict.is_valid(): predict.call(int(current.id),flags,-1)
 	else:

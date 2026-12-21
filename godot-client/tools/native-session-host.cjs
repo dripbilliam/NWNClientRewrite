@@ -114,6 +114,9 @@ if(detailsTrial&&(!localOnly||arg('server')!=='127.0.0.1:5135'||process.argv.inc
 const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false,filterWrites:0,filterPersisted:false};
 const trialFilter=v=>v?.module==='DensePerf'&&v.hideEmpty===true&&v.hideFull===true&&Object.keys(v).length===3;
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
+const driveTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CAMERA_DRIVE_CHECK==='1';
+if(driveTrial&&(process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--server=127.0.0.1:5135')))
+ throw Error('Drive verification requires the isolated functional trial');
 const interactTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_INTERACT_STATE_CHECK==='1';
 const cameraAttachTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK==='1';
 if(cameraAttachTrial&&!interactTrial)throw Error('Camera attach check requires the private solo module');
@@ -586,6 +589,25 @@ async function finish(reason){
    if(!report.preMainVerified){report.success=false;report.failure??='Incomplete CX pregame presentation, input or retirement';}
   }
   if(alloyLiveTrial){
+   if(driveTrial){
+    const visit=value.alloy_live_check?.visits?.[1],proof=visit?.cameraDrive;
+    const stages=['forward','side','focus'];
+    if(process.env.NWNANALOG_ALLOY_DRIVE_LOCK_CHECK==='1')stages.push('locked');
+    if(process.env.NWNANALOG_ALLOY_DRIVE_FLIGHT_CHECK==='1')stages.push('flight');
+    const sent=(report.driveSends??[]).filter(x=>x.connection===visit?.connection&&x.generation===visit?.epoch&&
+     x.actorId===proof?.player&&x.lifetime===proof?.lifetime&&x.requestId>proof?.beforeRequest);
+    const stops=sent.filter(x=>x.operation==='stop');
+    report.driveVerified=proof?.success===true&&stops.length===stages.length&&
+     !sent.some(x=>x.operation==='turn')&&stages.every((name,index)=>{
+      const row=proof[name];
+      return row?.stops===1&&stops[index].requestId===row.stopRequest&&row.sent<row.stopRequest&&
+       sent.some(x=>x.operation==='drive'&&x.requestId===row.sent&&x.sequence===row.sequence&&x.heading===row.sentHeading);
+     });
+    if(!report.driveVerified){
+     report.success=false;
+     report.failure??='Incomplete isolated CX movement sends or releases';
+    }
+   }
    if(playersFixture){
     report.alloyPlayersCheck=value.alloy_live_check??null;
     report.playersVerified=require('./alloy/players_receipts.cjs').verifyPlayers(report,value);
@@ -3481,6 +3503,12 @@ async function finish(reason){
   else if(message.kind==='drive'){
    const result=await session.keyboardMove({...scope,actorId:message.actorId,operation:message.operation,position:message.position,heading:message.heading,flags:message.flags,transmit:message.transmit??true,
     sequence:message.sequence,sequenceOwner:message.sequenceOwner});
+   // Only the isolated drive trial needs a receipt after sendGameMessage.
+   // In particular, a 6/33 stop has no movement sequence to observe later.
+   if(driveTrial&&result.sent===true){
+    (report.driveSends??=[]).push({connection:message.connection,generation:message.generation,actorId:message.actorId,
+     lifetime:message.lifetime,requestId:message.requestId,operation:message.operation,sequence:result.sequence,heading:message.heading});
+   }
    send({kind:'drive-ack',connection:message.connection,generation:message.generation,areaId:message.areaId,actorId:message.actorId,lifetime:message.lifetime,requestId:message.requestId,...result});
   }
   else if(message.kind==='interact'||message.kind==='pickup'){

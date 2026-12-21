@@ -6,6 +6,9 @@ const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Inputs = preload("res://tools/alloy/drive_input_check.gd")
 const Bindings = preload("res://systems/native_key_bindings.gd")
 const Motion = preload("res://systems/network_motion.gd")
+const Chat = preload("res://tools/alloy/chat_check.gd")
+const Flight = preload("res://tools/alloy/free_camera_check.gd")
+const Target = preload("res://tools/alloy/tab_target_check.gd")
 const ACTIVE := 0
 const IDLE := 1
 const TURN_ONLY := 12
@@ -72,7 +75,7 @@ static func _held(check, world, visit: Dictionary, keyboard, initial: Dictionary
 		if sample.is_empty() or Time.get_ticks_msec() >= deadline: return "Drive did not settle between keys"
 		if sample.position != start.position: stable = Time.get_ticks_msec()
 		start = sample
-	if not turning:
+	if not turning and not row.has("target"):
 		var lane := await _lane(check, world, visit, keyboard, initial, side, row)
 		if not lane.is_empty(): return lane
 		start = _current(check, world, visit, keyboard, initial)
@@ -100,6 +103,10 @@ static func _held(check, world, visit: Dictionary, keyboard, initial: Dictionary
 		if not active.live or active.mode != row.mode or active.why != (TURN_ONLY if turning else ACTIVE) \
 				or active.turnAxis != int(turning) or active.held != (not turning):
 			return "Wrong CX drive decision " + str(row)
+		if row.has("target"):
+			var lock := Target._sample(check, world, visit, session.gameplay_ui.alloy_interact, true)
+			if lock.is_empty() or lock.tabLock != row.target or lock.tab.aim != 2 or not active.noForward or keyboard.last_flags != 3:
+				return "CX lost lock steering or did not run sideways"
 		if not row.has("echo"):
 			var dirty: bool = keyboard.input_pending
 			var events: int = keyboard.stats.admission_events
@@ -114,6 +121,9 @@ static func _held(check, world, visit: Dictionary, keyboard, initial: Dictionary
 			continue
 		if active.tenths < 0 or active.tenths >= 3600: return "Invalid CX drive heading"
 		var heading := Vector2.RIGHT.rotated(deg_to_rad(active.tenths * 0.1))
+		if row.has("target"):
+			var right: Vector3 = session.camera.global_basis.x
+			expected = Vector2(-right.x, right.z).normalized()
 		row.alignment = expected.dot(heading)
 		if row.alignment < 0.98: return "Drive heading disagrees with the active camera " + str(row)
 		var delta: Vector3 = current.position - start.position
@@ -129,17 +139,61 @@ static func _held(check, world, visit: Dictionary, keyboard, initial: Dictionary
 			continue
 		row.sent = current.state.driveSentRequestId
 		row.sequence = current.state.driveSentSequence
-		row.displacement = Vector2(delta.x, delta.y).dot(heading)
-		row.serverAlignment = Vector2(delta.x, delta.y).normalized().dot(heading)
 		if raw.get("actionFlag") != row.sequence or not raw.has("orientation"): continue
-		var facing := Motion.facing(raw.orientation)
-		row.serverFacing = heading.dot(Vector2(facing.x, facing.y).normalized())
-		if row.serverFacing < 0.999: return "Server facing disagrees with CX heading " + str(row)
+		# CX can continue rotating toward its lock while the previous
+		# movement is in flight. Compare the echo to the heading it names.
 		for command in row.requests:
-			if command.get("sequence") == row.sequence and command.get("requestId") == row.sent \
-					and command.get("heading") == active.tenths and command.get("transmit") == true \
-					and row.displacement > 0.1 and row.serverAlignment > 0.94: return ""
+			if command.get("sequence") != row.sequence or command.requestId != row.sent or not command.get("transmit"): continue
+			if not row.has("target") and command.heading != active.tenths: continue
+			if not command.accepted or command.cxFacing < 0.99999: return "Sender did not carry CX facing"
+			row.sentHeading = command.heading
+			var sent_heading := Vector2.RIGHT.rotated(deg_to_rad(command.heading * 0.1))
+			row.displacement = Vector2(delta.x, delta.y).dot(sent_heading)
+			row.serverAlignment = Vector2(delta.x, delta.y).normalized().dot(sent_heading)
+			var facing := Motion.facing(raw.orientation)
+			row.serverFacing = sent_heading.dot(Vector2(facing.x, facing.y).normalized())
+			if row.serverFacing < 0.999: return "Server facing disagrees with CX heading " + str(row)
+			if row.displacement > 0.1 and row.serverAlignment > 0.94: return ""
 	return "No CX turn or acknowledged and replicated movement " + str(row)
+
+# Chat normally waits for a rendered editor, which retires a held drive
+# before the command can run. Submit the real local command in one burst
+# and check the current editor, owner and exact draft before pressing Enter.
+static func _enter_flight(check, world, visit: Dictionary, keyboard, initial: Dictionary, row: Dictionary) -> String:
+	var session = check.session
+	var renderer = session._alloy_renderer
+	var window: Window = session.root
+	var chat: Dictionary = renderer.stats().chat
+	var ui = session.gameplay_ui
+	var start: Dictionary = renderer._free_camera
+	if not window.has_focus() or chat.editing or chat.keyboard or chat.length != 0 or not start.get("localEntry", false) \
+			or start.active or not keyboard.moving or not row.active.held or not row.has("sent"):
+		return "Expected active confirmed player movement before flight"
+	var stops := int(keyboard.stats.stop)
+	Chat._key(window, KEY_ENTER)
+	if not ui.chat.keyboard: return "No chat editor while driving"
+	for i in Flight.COMMAND.length():
+		Chat._key(window, Flight.COMMAND.to_upper().unicode_at(i) as Key, Flight.COMMAND.unicode_at(i))
+	renderer._free_window(renderer.FREE_POLL)
+	var draft: Dictionary = renderer.stats().chat
+	if draft.view != chat.view or not draft.editing or not draft.keyboard or draft.length != Flight.COMMAND.length() \
+			or draft.sent != chat.sent or not renderer._free_camera.localEntry or not window.has_focus() \
+			or not keyboard.moving or keyboard.stats.stop != stops or not keyboard.cx_drive_stats.held:
+		if ui.chat.keyboard: Chat._key(window, KEY_ESCAPE)
+		return "Local command unconfirmed or editor interrupted movement " + str([draft.editing, draft.keyboard,
+				draft.length, renderer._free_camera.localEntry, keyboard.moving, keyboard.stats.stop - stops])
+	Chat._key(window, KEY_ENTER)
+	for frame in 30:
+		await session.process_frame
+		if _current(check, world, visit, keyboard, initial).is_empty(): return "Flight changed player"
+		var state: Dictionary = keyboard.cx_drive_stats
+		if not renderer._free_camera.active or state.get("why") != Flight.FREE: continue
+		row.flight = state.duplicate()
+		if state.held or state.turnAxis or state.sends != row.active.sends or state.aborts != row.active.aborts + 1 \
+				or keyboard.moving or keyboard.stats.stop != stops + 1 or renderer.stats().chat.sent != chat.sent:
+			return "Flight did not abort exactly one native drive " + str([state, row.active, keyboard.stats.stop - stops])
+		return ""
+	return "No CX free camera drive release " + str([renderer._free_camera.active, keyboard.cx_drive_stats])
 
 static func _exercise(check, world, visit: Dictionary, keyboard, initial: Dictionary, stage: String, row: Dictionary) -> String:
 	var session = check.session
@@ -148,12 +202,20 @@ static func _exercise(check, world, visit: Dictionary, keyboard, initial: Dictio
 	var sender: Callable = keyboard.transmit
 	row.requests = []
 	keyboard.transmit = func(command: Dictionary):
+		var facing: Vector3 = initial.state.orientation
 		var accepted: bool = sender.call(command)
-		if row.requests.size() < 12: row.requests.append(command.duplicate(true))
+		if accepted and command.operation == "stop": row.stopRequest = command.requestId
+		var sample := command.duplicate(true)
+		sample.accepted = accepted
+		if command.operation == "drive":
+			sample.cxFacing = Vector2(facing.x, facing.y).normalized().dot(Vector2.RIGHT.rotated(deg_to_rad(command.heading * 0.1)))
+		row.requests.append(sample)
 		return accepted
 	var issue := await _held(check, world, visit, keyboard, initial, stage, row)
-	if is_instance_valid(keyboard): keyboard.transmit = sender
+	if issue.is_empty() and stage == "flight":
+		issue = await _enter_flight(check, world, visit, keyboard, initial, row)
 	if _current(check, world, visit, keyboard, initial).is_empty():
+		if is_instance_valid(keyboard): keyboard.transmit = sender
 		return "Changed player before drive release"
 	if stage == "focus" and issue.is_empty():
 		# Deliver the actual focus-loss notification without taking OS focus.
@@ -163,6 +225,9 @@ static func _exercise(check, world, visit: Dictionary, keyboard, initial: Dictio
 		if not row.released: issue = "Drive remained held after focus loss"
 	# Also deliver the physical up after focus loss. It must not abort twice.
 	Inputs._key(session.root, row.key, false)
+	keyboard.transmit = sender
+	if stage == "flight" and session._alloy_renderer.free_active():
+		Chat._key(session.root, KEY_ESCAPE)
 	if not issue.is_empty(): return issue
 	for frame in 4:
 		await session.process_frame
@@ -173,11 +238,49 @@ static func _exercise(check, world, visit: Dictionary, keyboard, initial: Dictio
 	row.turnRequests = keyboard.stats.turn - turns
 	var idle: Dictionary = keyboard.cx_drive_stats.duplicate()
 	row.idle = idle
-	if row.turnRequests or row.stops != int(stage != "turn") or not idle.get("live", false) \
-			or idle.mode != row.mode or idle.why != IDLE or idle.held or idle.turnAxis != 0 \
-			or idle.sends != row.active.sends or idle.aborts - row.active.aborts != int(stage == "side"):
+	if row.turnRequests or row.stops != int(stage != "turn") or row.has("stopRequest") != (stage != "turn") \
+			or not idle.get("live", false) or idle.mode != row.mode or idle.held or idle.turnAxis != 0 \
+			or idle.why != (Flight.FREE if stage == "flight" else IDLE) or session._alloy_renderer.free_active() \
+			or idle.sends != row.active.sends or idle.aborts - row.active.aborts != int(stage in ["side", "flight"]):
 		return "Incorrect CX release or duplicate sender " + str(row)
 	return ""
+
+# Compare the same Chase turn key with and without CX's persistent lock.
+# A highlighted object or a single turn is insufficient for locked_on().
+static func _locked(check, world, visit: Dictionary, keyboard, initial: Dictionary, row: Dictionary) -> String:
+	var session = check.session
+	var owner = session.gameplay_ui.alloy_interact
+	var before := Target._sample(check, world, visit, owner)
+	if before.is_empty() or before.tabLock != 0: return "No idle Chase camera for strafing"
+	# Use a stationary world pick for the straight-line assertion. A
+	# nearby moving NPC can rotate the lateral axis during the same step.
+	var target := preload("res://tools/alloy/tab_click_check.gd")._brazier(session, owner)
+	if target.is_empty(): return "No stationary pick for locked drive"
+	var input = session.world_input
+	var window: Window = session.root
+	preload("res://tools/alloy/party_tooltip_check.gd")._move(window, target.point)
+	preload("res://tools/alloy/hud_tooltip_check.gd")._button(window, target.point, true)
+	var queued: bool = input.pending_button == MOUSE_BUTTON_LEFT and input.pending_point == target.point
+	if queued: input._pointer_step(0.05)
+	preload("res://tools/alloy/hud_tooltip_check.gd")._button(window, target.point, false)
+	var locked := Target._sample(check, world, visit, owner, true)
+	if not queued or locked.is_empty() or locked.tab.aim != 2 or locked.tabLock != target.id \
+			or input.last_hit.get("id") != target.id or locked.pointerCommands != before.pointerCommands:
+		return "No real CX camera lock on the stationary target"
+	row.target = locked.tabLock
+	for frame in 90:
+		await session.process_frame
+		var live := Target._sample(check, world, visit, owner, true)
+		if live.is_empty() or live.tabLock != row.target: return "Lost drive target before key down"
+		if frame >= 30 and Target._identity(session, owner, live): break
+		if frame == 89: return "No live disclosed lock for strafing"
+	var issue := await _exercise(check, world, visit, keyboard, initial, "side", row)
+	if not Target._current(check, world, visit, owner): return "Lost drive owner before clearing lock"
+	Inputs._key(session.root, Target.CLEAR, true)
+	Inputs._key(session.root, Target.CLEAR, false)
+	var cleared := Target._sample(check, world, visit, owner)
+	if cleared.is_empty() or cleared.tabLock != 0 or cleared.tab.aim != 0: return "Drive lock did not clear"
+	return issue
 
 static func run(check, world, visit: Dictionary) -> String:
 	var session = check.session
@@ -194,12 +297,12 @@ static func run(check, world, visit: Dictionary) -> String:
 	var run_key := Bindings.native_chord(keys[90])
 	if not left.key or not run_key.key or not Bindings.valid_chord(left) or not Bindings.valid_chord(run_key):
 		return "Missing mapped left or run key"
-	var proof := {"player":initial.id, "lifetime":initial.state.lifetime, "success":false}
+	var proof := {"player":initial.id, "lifetime":initial.state.lifetime, "success":false, "beforeRequest":keyboard.request_serial}
 	visit.cameraDrive = proof
 	var mode := int(session.active_camera_mode)
 	var last := int(session.last_non_driving_camera_mode)
-	var focus: bool = keyboard.require_focus
-	keyboard.require_focus = false
+	if not keyboard.require_focus or not session.root.has_focus() or not keyboard.enabled():
+		return "Expected normal keyboard focus for CX drive"
 	var issue := ""
 	for stage in ["turn", "forward", "side", "focus"]:
 		var row := {"key":left if stage in ["turn", "side"] else run_key,
@@ -210,7 +313,14 @@ static func run(check, world, visit: Dictionary) -> String:
 		if not issue.is_empty():
 			issue = "Camera drive " + stage + " • " + issue
 			break
-	if is_instance_valid(keyboard): keyboard.require_focus = focus
+	if issue.is_empty() and OS.get_environment("NWNANALOG_ALLOY_DRIVE_LOCK_CHECK") == "1":
+		issue = await _mode(check, world, visit, keyboard, initial, 0)
+		proof.locked = {"key":left, "mode":0}
+		if issue.is_empty(): issue = await _locked(check, world, visit, keyboard, initial, proof.locked)
+	if issue.is_empty() and OS.get_environment("NWNANALOG_ALLOY_DRIVE_FLIGHT_CHECK") == "1":
+		issue = await _mode(check, world, visit, keyboard, initial, 2)
+		proof.flight = {"key":run_key, "mode":2}
+		if issue.is_empty(): issue = await _exercise(check, world, visit, keyboard, initial, "flight", proof.flight)
 	if not _current(check, world, visit, keyboard, initial).is_empty():
 		if mode == 2: session.set_camera_mode(last)
 		var restored := await _mode(check, world, visit, keyboard, initial, mode)

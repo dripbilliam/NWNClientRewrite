@@ -1410,6 +1410,7 @@ func _process(_delta: float) -> void:
 			if result.functional_only and result.endpoint == "127.0.0.1:5135" \
 					and (OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") == "1" \
+					or OS.get_environment("NWNANALOG_ALLOY_CAMERA_DRIVE_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") == "1"):
 				if not result.has("hudFocus"):
 					var focused: bool = session.root.has_focus()
