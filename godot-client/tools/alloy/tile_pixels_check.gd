@@ -5,6 +5,7 @@ const Definition := preload("res://systems/native_data/area_definition.gd")
 const AreaStream := preload("res://systems/native_render/area_stream.gd")
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
+const TextInputs = preload("res://tools/alloy/cx_note_input.gd")
 const GENERATION := 41
 const PartyLayout := preload("res://systems/native_data/party_bar_layout.gd")
 const PartyHealth := preload("res://systems/native_data/party_health.gd")
@@ -154,8 +155,20 @@ func _start_offscreen(shadow_lights: int) -> bool:
 	var error: String = ClassDB.class_call_static(BACKEND, &"start_offscreen_check", shadow_lights)
 	if not _check(error.is_empty(), "start_offscreen_check " + error): return false
 	var table := preload("res://systems/native_data/native_text_encoding.gd").codepage_table(1252)
-	error = ClassDB.class_call_static(BACKEND, &"hud_codepage", PackedInt32Array(table.single))
-	return _check(error.is_empty(), "hud_codepage " + error)
+	var points := PackedInt32Array(table.single)
+	var keys := PackedInt32Array(TextInputs.KEYS)
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, PackedInt32Array(), KEY_MASK_CTRL, KEY_MASK_SHIFT)
+	if not _check(error.contains("Missing window editor keys"), "accepted missing editor keys"): return false
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, keys, KEY_MASK_CTRL, KEY_MASK_CTRL)
+	if not _check(error.contains("Invalid window modifier masks"), "accepted overlapping editor masks"): return false
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, keys, KEY_MASK_CTRL, KEY_MASK_SHIFT)
+	if not _check(error.is_empty(), "hud_text_inputs " + error): return false
+	# Reject a replacement within this window. The next real map note uses
+	# the original Ctrl+Shift+Left binding, including after a refused update.
+	var replaced := keys.duplicate()
+	replaced[replaced.find(KEY_LEFT)] = KEY_F7
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, replaced, KEY_MASK_CTRL, KEY_MASK_SHIFT)
+	return _check(error.contains("Editor key set changed"), "accepted a changed window key set")
 
 func _call(method: StringName) -> bool:
 	var result: Variant = ClassDB.class_call_static(BACKEND, method)
@@ -382,7 +395,7 @@ func _run(folder: String, install: String) -> void:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return
-	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"place_tile", &"check_admission", &"check_tile_pixels", &"check_party_panel", &"stats", &"retire", &"shutdown"]:
+	for method in [&"start_offscreen_check", &"hud_text_inputs", &"begin_area", &"grass_options", &"place_tile", &"check_admission", &"check_tile_pixels", &"check_party_panel", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
 	if not _start_offscreen(0): return
 

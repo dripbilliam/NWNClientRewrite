@@ -536,11 +536,12 @@ internal sealed partial class LiveArea
             EditNote("insert", "pin\nSecond", 0, 0);
             if (NoteContent(false) != "Map pin\nSecond" || NoteMetrics().X <= 0 || NoteDoc.LineCount != 2)
                 throw new InvalidDataException("CX lost an authored map note edit.");
-            EditNote("key", "", 0x40000050, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift);
+            var keys = WindowInputs.EditKeys;
+            EditNote("key", "", (int)keys.Left, keys.CtrlMask | keys.ShiftMask);
             if (NoteContent(true) != "Second") throw new InvalidDataException("Wrong current map note selection.");
-            if (EditNote("key", "", 'x', CX.Engine.SdlKeymod.Ctrl) != "Second")
+            if (EditNote("key", "", (int)keys.X, keys.CtrlMask) != "Second")
                 throw new InvalidDataException("EditSelect did not deliver the selected bytes.");
-            EditNote("key", "", 8, 0);
+            EditNote("key", "", (int)keys.Backspace, 0);
             if (NoteContent(false) != "Map pin") throw new InvalidDataException("Native map note deletion failed.");
             SetNoteClip("deletebutton", "");
             SetNoteClip("okbutton", "disabled");

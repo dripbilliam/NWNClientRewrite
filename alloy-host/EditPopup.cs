@@ -361,7 +361,8 @@ internal sealed partial class LiveArea
     private static void SelectStackAmount(PanelEditor editor)
     {
         // Use CX's select-all command on the actual focused document.
-        editor.Input("key", "", 'a', CX.Engine.SdlKeymod.Ctrl);
+        var keys = WindowInputs.EditKeys;
+        editor.Input("key", "", (int)keys.A, keys.CtrlMask);
         if (editor.Content(true) != editor.Content(false))
             throw new InvalidOperationException("CX did not select the full stack amount.");
     }

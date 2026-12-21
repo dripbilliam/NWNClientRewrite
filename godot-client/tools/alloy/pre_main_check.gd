@@ -654,6 +654,15 @@ static func _login_window(session, parent, source: int) -> String:
 		for i in 33: Keyboard._key(session.root,KEY_A,97)
 		# Never read, seed, copy or submit a credential in this check.
 		if panel._read(3)!="a".repeat(32): return "Profile name length check failed"
+		Keyboard._key(session.root,KEY_A,0,true)
+		Keyboard._key(session.root,KEY_D,100)
+		Keyboard._key(session.root,KEY_C,99)
+		Keyboard._key(session.root,KEY_HOME)
+		Keyboard._key(session.root,KEY_DELETE)
+		Keyboard._key(session.root,KEY_END)
+		Keyboard._key(session.root,KEY_X,120)
+		if panel._read(3)!="cx": return "CX profile selection, replacement or navigation failed"
+		proof.keys=true
 		Keyboard._key(session.root,KEY_TAB)
 		Keyboard._key(session.root,KEY_P,112)
 		if panel._read(5)!="p": return "Profile player editor missed input"

@@ -527,7 +527,7 @@ async function finish(reason){
      options?.role===11&&options.client===(loginTrial==='locked')&&options.masked&&options.issued>0&&options.retired&&options.restored&&options.view<samples?.[0]?.view&&
      samples?.length===2&&samples[1].view>samples[0].view&&samples[0].from===10&&samples[1].from===21&&
      samples.every(s=>s.role===11&&s.masked&&s.issued>0&&s.dropdown>0&&s.retired&&s.restored&&s.legacyIdle&&
-      (loginTrial==='locked'?s.disabled:s.draft&&s.choice)));
+      (loginTrial==='locked'?s.disabled:s.draft&&s.keys&&s.choice)));
    }
    const sameSlots=(slots,expected)=>Array.isArray(slots)&&slots.length===expected.length&&slots.every((slot,i)=>slot===expected[i]);
    const notice=(n,ref,previous)=>n?.role===4&&n.model==='pnl_util_ok'&&n.view>previous&&n.scene>0&&n.issued>0&&

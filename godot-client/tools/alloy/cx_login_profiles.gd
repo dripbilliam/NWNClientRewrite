@@ -287,8 +287,8 @@ func _send(action: String, text := "", value := 0, mods := 0) -> void:
 			_fail("clipboard guard")
 			return
 		DisplayServer.clipboard_set(result[0])
-		if value in [88, 120]: _reject(false)
-	elif (action == "insert" and not text.is_empty()) or (action == "key" and value in [8, 127]):
+		if value == KEY_X: _reject(false)
+	elif (action == "insert" and not text.is_empty()) or (action == "key" and value in [KEY_BACKSPACE, KEY_DELETE]):
 		_reject(false)
 
 func _key(event: InputEventKey) -> void:

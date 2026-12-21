@@ -191,7 +191,7 @@ struct Client {
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
  int (*hud_compass)(int, int64_t, int, int, const char*);
- int (*hud_codepage)(const int32_t*, int);
+ int (*hud_text_inputs)(const int32_t*, int, const int32_t*, int, int, int);
  int (*note_panel)(int, int, int, const char*);
  int (*note_control)(int, int, int, const char*, const char*, double, double, double, double, double, const char*, const char*, double, double, double, double, double, double);
  int (*note_view)(int, int, int, int, int, int, int, const char*);
@@ -676,7 +676,7 @@ void bind_client() {
  bind("CastSight", api.cast_sight);
  bind("PartyPanel", api.party_panel);
  bind("HudCompass", api.hud_compass);
- bind("HudCodepage", api.hud_codepage);
+ bind("HudTextInputs", api.hud_text_inputs);
  bind("NotePanel", api.note_panel);
  bind("NoteControl", api.note_control);
  bind("NoteView", api.note_view);
@@ -1716,7 +1716,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 SheetRow, SheetRows, SheetRowSpan, SheetRowScroll, SheetDrag,
                 SheetDescription, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
-                HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
+                HudTextInputs, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -1883,7 +1883,7 @@ Method methods[] = {
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
  {Op::HudCompass, "hud_compass", "iliis", {"generation", "owner", "show", "width", "font"}},
  {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
- {Op::HudCodepage, "hud_codepage", "I", {"codepoints"}},
+ {Op::HudTextInputs, "hud_text_inputs", "IIii", {"codepoints", "keys", "ctrl_mask", "shift_mask"}},
  {Op::NotePanel, "note_panel", "iiis", {"generation", "view", "serial", "model"}},
  {Op::NoteControl, "note_control", "iiissfffffssffffff", {"generation", "view", "serial", "tag", "model", "x", "y", "z", "width", "height", "font", "label", "align_h", "align_v", "red", "green", "blue", "alpha"}},
  {Op::NoteView, "note_view", "iiiiiiis", {"generation", "view", "serial", "x", "y", "editable", "focus", "notice"}},
@@ -2813,9 +2813,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.party_panel(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
                            text[0].c_str(), text[1].c_str(), numbers[8]);
    break;
-  case Op::HudCodepage: {
-   PackedInput points(args[0], as_indices);
-   rc = client.hud_codepage(points.count ? index_at(points.data, 0) : nullptr, points.count);
+  case Op::HudTextInputs: {
+   PackedInput points(args[0], as_indices), keys(args[1], as_indices);
+   rc = client.hud_text_inputs(points.indices(), points.count, keys.indices(), keys.count, integers[2], integers[3]);
    break;
   }
   case Op::NotePanel:

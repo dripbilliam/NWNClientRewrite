@@ -18,6 +18,7 @@ const Tooltip := preload("res://systems/native_data/item_tooltip.gd")
 const PARTY_ACTION_ORDER := ["map", "inventory", "journal", "character", "options", "spells", "rest", "pvp"]
 const Bearing := preload("res://systems/native_data/party_locator.gd")
 const TextEncoding = preload("res://systems/native_data/native_text_encoding.gd")
+const TextInputs = preload("res://tools/alloy/cx_note_input.gd")
 const QuickbarPanel := preload("res://tools/alloy/quickbar_panel.gd")
 const MapPanel := preload("res://tools/alloy/map_panel.gd")
 const PartyScroll := preload("res://tools/alloy/party_scroll.gd")
@@ -114,7 +115,7 @@ func configure(viewport: Window) -> String:
 			&"sheet_open", &"sheet_character", &"sheet_field", &"sheet_details", &"sheet_entries", &"sheet_description",
 			&"sheet_row", &"sheet_rows", &"sheet_row_span", &"sheet_row_scroll", &"sheet_drag", &"sheet_detail_metrics",
 			&"sheet_detail_span", &"sheet_detail_scroll", &"sheet_bounds", &"sheet_window", &"sheet_pick", &"sheet_close",
-			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
+			&"hud_text_inputs", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"cx_options_pointer", &"cx_options_press_lost",
 			&"options_open", &"options_ref", &"options_label", &"options_window", &"options_pick", &"options_bounds",
@@ -457,7 +458,7 @@ func _main_frame(session, delta: float) -> void:
 		if options or active != null:
 			_accept("Pregame Options requires the active main-menu catalog")
 			return
-		if (not shown and dialog == null) or not _ensure_started() or not _publish_codepage(): return
+		if (not shown and dialog == null) or not _ensure_started() or not _publish_text_inputs(): return
 		_main_serial += 1
 		var role: int = dialog.role if page == null else int(entry)
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog, role)): return
@@ -624,14 +625,15 @@ func pre_main_input(event: InputEvent) -> bool:
 	if child: return active.pointer(event, button, down, wheel, hit)
 	return not covered and _main_page.pointer(event, hit)
 
-func _publish_codepage() -> bool:
+func _publish_text_inputs() -> bool:
 	var code: int = TextEncoding.legacy_codepage if TextEncoding.legacy_codepage != 0 else TextEncoding.LANGUAGE_CODES[0]
 	var table := TextEncoding.codepage_table(code)
 	if table.is_empty(): return _accept("Missing active HUD code page %d" % code)
-	return _accept(ClassDB.class_call_static(BACKEND, &"hud_codepage", PackedInt32Array(table.single)))
+	return _accept(ClassDB.class_call_static(BACKEND, &"hud_text_inputs", PackedInt32Array(table.single),
+		PackedInt32Array(TextInputs.KEYS), KEY_MASK_CTRL, KEY_MASK_SHIFT))
 
 func _begin(world, shiny_water: bool) -> bool:
-	if not _ensure_started() or not _publish_codepage(): return false
+	if not _ensure_started() or not _publish_text_inputs(): return false
 	_retired_observation = {}
 	_follow_ready = false
 	_drive_ticket = 0

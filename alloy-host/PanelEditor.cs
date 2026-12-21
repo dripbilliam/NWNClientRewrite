@@ -37,7 +37,7 @@ internal sealed partial class LiveArea
             _ = Document;
             if (Focused) return;
             _focused?.Focus(false);
-            EditSelect.FocusStandalone(_edit, Backspace, value => _copy = value);
+            EditSelect.FocusStandalone(_edit, Backspace, value => _copy = value, WindowInputs.EditKeys);
             _focused = this;
             TextSlots.SetCaretVisible(_edit, true);
         }
@@ -139,20 +139,21 @@ internal sealed partial class LiveArea
             {
                 int caret = EditSelect.CaretAt(doc), length = EditSelect.Total(doc);
                 int line = TextSlots.GetCaretLinePos(_edit);
-                bool ctrl = (mods & CX.Engine.SdlKeymod.Ctrl) != 0;
+                var keys = WindowInputs.EditKeys;
+                bool ctrl = (mods & keys.CtrlMask) != 0;
                 switch (value)
                 {
-                    case 8: Backspace(); break;
-                    case 127: if (caret < length) DeleteByte(caret); break;
-                    case 0x40000050: MoveCaret(Math.Max(0, caret - 1)); break;
-                    case 0x4000004f: MoveCaret(Math.Min(length, caret + 1)); break;
-                    case 0x40000052: TextSlots.SetCaretLinePos(_edit, line - 1); break;
-                    case 0x40000051: TextSlots.SetCaretLinePos(_edit, line + 1); break;
-                    case 0x4000004a:
+                    case var _ when value == keys.Backspace: Backspace(); break;
+                    case var _ when value == keys.Delete: if (caret < length) DeleteByte(caret); break;
+                    case var _ when value == keys.Left: MoveCaret(Math.Max(0, caret - 1)); break;
+                    case var _ when value == keys.Right: MoveCaret(Math.Min(length, caret + 1)); break;
+                    case var _ when value == keys.Up: TextSlots.SetCaretLinePos(_edit, line - 1); break;
+                    case var _ when value == keys.Down: TextSlots.SetCaretLinePos(_edit, line + 1); break;
+                    case var _ when value == keys.Home:
                         if (ctrl) MoveCaret(0);
                         else TextSlots.SetCaretColumnPos(_edit, 0);
                         break;
-                    case 0x4000004d:
+                    case var _ when value == keys.End:
                         if (ctrl) MoveCaret(length);
                         else if (line < doc.LineCount) TextSlots.SetCaretColumnPos(_edit, doc.Lines[line].VisibleLength);
                         break;

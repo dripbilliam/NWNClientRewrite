@@ -9,9 +9,7 @@ const Bindings = preload("res://systems/native_key_bindings.gd")
 const Log = preload("res://systems/server_chat.gd")
 const Codec = preload("res://systems/native_data/native_text_encoding.gd")
 const Binary = preload("res://systems/native_data/binary_data.gd")
-const KEYS := [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE, KEY_BACKSPACE, KEY_DELETE,
-	KEY_A, KEY_C, KEY_V, KEY_X, KEY_Y, KEY_Z, KEY_TAB, KEY_RIGHT, KEY_LEFT,
-	KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_SLASH]
+const KEYS := preload("res://tools/alloy/cx_note_input.gd").KEYS
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()

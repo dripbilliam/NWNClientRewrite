@@ -450,6 +450,7 @@ internal sealed partial class LiveArea
                 if (Role is (Filters or Login) && action == "insert") return "input_unrepresentable";
                 throw new InvalidDataException("Browser input requires a single line in the active code page.");
             }
+            var keys = WindowInputs.EditKeys;
             int beforeDelete = -1;
             if (Role is PlayerPassword or Filters or Login)
             {
@@ -464,12 +465,12 @@ internal sealed partial class LiveArea
                     int limit = Role == Login ? LoginLimit(_focus) : Role == PlayerPassword ? PasswordLimit : ModuleLimit;
                     if (text.Length > limit - (total - selected)) return "input_limit";
                 }
-                else if (value is 8 or 127) beforeDelete = EditSelect.Total(doc);
+                else if (value == keys.Backspace || value == keys.Delete) beforeDelete = EditSelect.Total(doc);
             }
             // A password font only changes the glyphs. Never let a copy or cut
             // reach the shared editor's clipboard callback for this document.
             if (_focus == Password && action == "key" &&
-                (mods & CX.Engine.SdlKeymod.Ctrl) != 0 && value is 'c' or 'x' or 'C' or 'X') return null;
+                (mods & keys.CtrlMask) != 0 && (value == keys.C || value == keys.X)) return null;
             string? result = editor.Input(action, text, value, mods);
             if (beforeDelete >= 0 && EditSelect.Total(TextObjects.Of(_labels[_focus])!) == beforeDelete)
                 return "input_unchanged";
