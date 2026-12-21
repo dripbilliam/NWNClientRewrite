@@ -63,6 +63,7 @@ func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		if _attached() and is_inside_tree():
 			var renderer = get_tree().get("_alloy_renderer")
+			if is_instance_valid(renderer): renderer.options_focus_lost()
 			if is_instance_valid(renderer) and renderer.hold_focus_release(_release_focus.bind(generation, view)):
 				return
 		_release_focus(generation, view)
@@ -294,8 +295,28 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.pressed:
 		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release(Bindings.physical(event))
 		return
-	if not is_instance_valid(ui) or ui.closed or not _failure.is_empty() or not ui.presentation_admitted \
-			or ui.playing_options_active: return
+	if not is_instance_valid(ui) or ui.closed or not _failure.is_empty() or not ui.presentation_admitted: return
+	var button := 0
+	var wheel := 0
+	var down := false
+	if event is InputEventMouseButton:
+		down = event.pressed
+		match event.button_index:
+			MOUSE_BUTTON_LEFT: button = 1
+			MOUSE_BUTTON_MIDDLE: button = 2
+			MOUSE_BUTTON_RIGHT: button = 3
+			MOUSE_BUTTON_XBUTTON1: button = 4
+			MOUSE_BUTTON_XBUTTON2: button = 5
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				if not down: return
+				wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+			_: return
+	if ui.playing_options_active:
+		if event is InputEventMouseMotion or event is InputEventMouseButton:
+			var renderer = get_tree().get("_alloy_renderer")
+			if is_instance_valid(renderer) and renderer.options_pointer(event, button, down, wheel):
+				get_viewport().set_input_as_handled()
+		return
 	var voice_only: bool = ui.modal_order.has_live_top()
 	if voice_only:
 		var menu = ui.desktop.quick_chat
@@ -356,21 +377,6 @@ func _input(event: InputEvent) -> void:
 			if not inventory_only and ui.conversation.opened and dialog.waiting(ui) and blocks_pointer(event.position):
 				get_viewport().set_input_as_handled()
 				return
-		var button := 0
-		var wheel := 0
-		var down := false
-		if event is InputEventMouseButton:
-			down = event.pressed
-			match event.button_index:
-				MOUSE_BUTTON_LEFT: button = 1
-				MOUSE_BUTTON_MIDDLE: button = 2
-				MOUSE_BUTTON_RIGHT: button = 3
-				MOUSE_BUTTON_XBUTTON1: button = 4
-				MOUSE_BUTTON_XBUTTON2: button = 5
-				MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
-					if not down: return
-					wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
-				_: return
 		if is_instance_valid(inventory):
 			_failure = inventory.pointer_input(event)
 			if not _failure.is_empty(): return

@@ -75,7 +75,9 @@ internal static unsafe partial class WindowInputs
         if (CX.Ui.UiHostService.StandaloneActive)
         {
             var area = LiveClient.FrameArea;
-            CX.Ui.UiHostService.SetStandaloneState(CX.Framework.GameGate.InModule, area?.Ready == true, area?.HudVisible == true, guiScale);
+            CX.Ui.UiHostService.SetStandaloneState(CX.Framework.GameGate.InModule,
+                area is { Ready: true, OptionsActive: false }, area?.HudVisible == true, guiScale,
+                area?.OptionsShown == true);
         }
     }
 

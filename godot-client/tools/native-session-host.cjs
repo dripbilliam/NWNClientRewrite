@@ -167,6 +167,10 @@ if(hudFixture&&(chatTrial||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||p
    !process.argv.includes('--server=127.0.0.1:5135')||!process.argv.includes('--native-shadow-lights=4')||
    !process.argv.includes('--detailed-profiling=off')))
  throw Error('CX HUD fixture checks require the isolated untimed client on 5135');
+const optionsGearTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_OPTIONS_GEAR_CHECK==='1';
+if(optionsGearTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135')||
+   process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
+ throw Error('The Options gear check requires an isolated untimed DensePerf run on 5135');
 const voiceMenuTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_VOICE_MENU_CHECK==='1';
 if(voiceMenuTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135')||
    process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_PLATE_INPUT_CHECK!=='1'||
@@ -1213,7 +1217,24 @@ async function finish(reason){
        row.actorId===rejoined.controlled?.id&&row.generation===rejoined.epoch&&row.connection===rejoined.connection&&row.areaId===rejoined.area_id;
      }));
    }
-   const complete=(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   if(optionsGearTrial){
+    const expected=['idle','options','controls','returned','hover','pressed','released','closed','reopened','held','interrupted','newParent','staleRelease','resumed','dismissed'];
+    const admissions=[first,travel,rejoined];
+    report.optionsGearVerified=!!(functionalOnly&&admissions.every(v=>{
+     const p=v?.optionsGear;
+     return p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.released&&
+      p.stages?.length===expected.length&&p.stages.every((s,i)=>{
+       const parent=['options','returned','hover','pressed','reopened','held','newParent','staleRelease'].includes(s.stage);
+       const open=['pressed','released','held','interrupted','newParent','staleRelease','resumed'].includes(s.stage);
+       return s.stage===expected[i]&&s.parent===parent&&s.child===(s.stage==='controls')&&
+        s.gear.active===(s.parent||s.child)&&s.gear.shown===parent&&s.gear.visible===parent&&
+        (parent?s.gear.vertices>0&&s.resume:s.gear.vertices===0)&&
+        (s.stage!=='hover'||s.gear.hover)&&s.settings.open===open&&s.settings.keyboard===open&&
+        s.settings.suppress===open&&(open?s.settings.vertices>0:s.settings.vertices===0);
+      });
+    })&&new Set(admissions.map(v=>v.optionsGear.view)).size===3);
+   }
+   const complete=(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&

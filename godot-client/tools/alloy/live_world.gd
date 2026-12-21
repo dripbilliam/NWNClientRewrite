@@ -31,6 +31,7 @@ var _area_acknowledged := false
 var _weather_placed_generation := -1
 var _frames := 0
 var _presented_size := Vector2i.ZERO
+var _options_ticket: Dictionary = {}
 var _party_tip_input: Dictionary = {}
 var functional_check := OS.get_cmdline_user_args().has("--alloy-live-check") \
 	and OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1"
@@ -106,7 +107,7 @@ func configure(viewport: Window) -> String:
 			&"sheet_detail_span", &"sheet_detail_scroll", &"sheet_bounds", &"sheet_window", &"sheet_pick", &"sheet_close",
 			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
-			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
+			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"cx_options_pointer", &"cx_options_press_lost", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check") and not functional_check
@@ -1300,6 +1301,7 @@ func retire(owner: Node = null) -> void:
 	_follow_ready = false
 	_drive_ticket = 0
 	_generation = -1
+	_options_ticket = {}
 	_weather_placed_generation = -1
 	published_world_ms = -1
 	_target_visible = false
@@ -1502,6 +1504,52 @@ func _hide_world() -> void:
 	if _accept(ClassDB.class_call_static(BACKEND, &"hide_world", _generation)):
 		_presented_size = Vector2i.ZERO
 
+# The game menu remains active while a child page hides the parent.
+# Only the original Options surface offers the CX settings gear.
+func _options_parent(menu) -> bool:
+	return is_instance_valid(menu) and menu.playing_options_active and menu.native_playing \
+		and menu.native_scope.size() == 4 and menu.native_scope[1] == _generation \
+		and is_instance_valid(menu.native_frame) and is_instance_valid(menu.native_frame.stage) \
+		and menu.native_frame.stage.is_visible_in_tree() and menu.modal_lease.active and menu.modal_lease.admits()
+
+func _options_press_lost(owner: int, epoch: int) -> void:
+	if not owner or _owner_id != owner or epoch != _generation: return
+	if hold_focus_release(_options_press_lost.bind(owner, epoch)): return
+	_accept(ClassDB.class_call_static(BACKEND, &"cx_options_press_lost", epoch))
+
+func options_focus_lost() -> void:
+	if _options_ticket.is_empty() or not is_inside_tree(): return
+	var menu = get_tree().get("render_menu")
+	if is_instance_valid(menu) and is_instance_valid(menu.modal_order) and menu.modal_order.has_pointer_owner(self):
+		menu.modal_order.release_pointer(self)
+		_options_press_lost(_owner_id, _generation)
+
+func options_pointer(event: InputEventMouse, button: int, down: bool, wheel: int) -> bool:
+	if _options_ticket.is_empty() or not _root.has_focus() or not world_presented(get_tree().get("world"), _generation):
+		return false
+	var menu = get_tree().get("render_menu")
+	if not _options_parent(menu) or not is_same(menu.modal_lease.ticket, _options_ticket) or menu.has_pointer_capture():
+		return false
+	# Only the parent that received CX's press can deliver its release.
+	var order = menu.modal_order
+	if button == 1 and not down and not order.has_pointer_owner(self): return false
+	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
+	var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_options_pointer", _generation, pixel.x, pixel.y,
+		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
+		int(menu.blocks_pointer(event.position)))
+	if not flags is int:
+		_accept(flags)
+		return true
+	if button == 1:
+		if not down:
+			order.release_pointer(self)
+		elif flags & 1:
+			var lost := _options_press_lost.bind(_owner_id, _generation)
+			if not order.acquire_pointer(self, lost, menu.modal_lease): lost.call()
+	if flags & 2 and _options_parent(menu) and is_same(menu.modal_lease.ticket, _options_ticket):
+		menu.native_action("resumegamebutton")
+	return bool(flags & 1)
+
 func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -> bool:
 	var size := _root.size
 	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or size.x <= 0 or size.y <= 0:
@@ -1514,8 +1562,12 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	var owner := _owner_id
 	var epoch := _generation
 	_presenting = true
+	var menu = get_tree().get("render_menu")
+	var options_active: bool = is_instance_valid(menu) and menu.playing_options_active
+	var options_shown := options_active and _options_parent(menu)
+	var ticket: Dictionary = menu.modal_lease.ticket if options_shown else {}
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", epoch, size.x, size.y,
-			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor)
+			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor, int(options_active), int(options_shown))
 	_presenting = false
 	if not _focus_releases.is_empty():
 		if functional_check: print("ALLOY focus release after draw • ", _focus_releases.size())
@@ -1534,6 +1586,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	if not _accept(result):
 		_root.transparent_bg = false
 		return false
+	_options_ticket = ticket
 	published_world_ms = now_ms
 	_presented_size = size
 	if not _root.transparent_bg: _root.transparent_bg = true

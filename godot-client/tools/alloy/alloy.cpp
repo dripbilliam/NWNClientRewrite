@@ -221,6 +221,8 @@ struct Client {
  int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
  int (*cx_chat_key)(int, int64_t, int, int, int, int, const char*, const char*, int*);
  int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
+ int (*cx_options_press_lost)(int);
+ int (*cx_options_pointer)(int, int, int, int, int, int, int, int, int*);
  int (*cx_chat_hit)(int, int64_t, int, int, int*);
  int (*cx_chat_tell)(int, int64_t, const char*, int);
  int (*cx_chat_event)(int, int64_t, void*, void (*)(void*, const char*, int, int64_t, const char*, const char*));
@@ -403,7 +405,7 @@ struct Client {
  int (*party_anchor)(int, int64_t, const char*, float*);
  int (*party_bounds)(int, int64_t, const char*, float*);
  int (*pick_party)(int, int64_t, int, int, char*, int);
- int (*draw)(int, int, int, double, int64_t, int, double, double, double, double);
+ int (*draw)(int, int, int, double, int64_t, int, double, double, double, double, int, int);
  int (*hide_world)(int);
  int (*retire)();
  int (*shutdown)();
@@ -629,6 +631,8 @@ void bind_client() {
  bind("CxChatLine", api.cx_chat_line);
  bind("CxChatKey", api.cx_chat_key);
  bind("CxChatPointer", api.cx_chat_pointer);
+ bind("CxOptionsPressLost", api.cx_options_press_lost);
+ bind("CxOptionsPointer", api.cx_options_pointer);
  bind("CxChatHit", api.cx_chat_hit);
  bind("CxChatTell", api.cx_chat_tell);
  bind("CxChatEvent", api.cx_chat_event);
@@ -1516,7 +1520,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
-                CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
+                CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarOpen,
@@ -1732,6 +1736,8 @@ Method methods[] = {
  {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
  {Op::CxChatKey, "cx_chat_key", "iliiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "entered", "paste" }},
  {Op::CxChatPointer, "cx_chat_pointer", "iliiiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift", "stock_gui" }},
+ {Op::CxOptionsPressLost, "cx_options_press_lost", "i", {"generation"}},
+ {Op::CxOptionsPointer, "cx_options_pointer", "iiiiiiii", {"generation", "x", "y", "button", "pressed", "clicks", "wheel", "gui"}},
  {Op::CxChatHit, "cx_chat_hit", "ilii", {"generation", "view", "x", "y" }},
  {Op::CxChatTell, "cx_chat_tell", "ilsi", {"generation", "view", "name", "account" }},
  {Op::CxChatEvent, "cx_chat_event", "il", {"generation", "view" }},
@@ -1912,8 +1918,9 @@ Method methods[] = {
  {Op::PartyAnchor, "party_anchor", "ils", {"generation", "owner", "hook"}},
  {Op::PartyBounds, "party_bounds", "ils", {"generation", "owner", "model"}},
  {Op::PickParty, "pick_party", "ilii", {"generation", "owner", "x", "y"}},
- {Op::Draw, "draw", "iiifuiffff", {"generation", "width", "height",
-                                     "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z", "gui_scale"}},
+ {Op::Draw, "draw", "iiifuiffffii", {"generation", "width", "height",
+                                     "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z", "gui_scale",
+                                     "options_active", "options_shown"}},
  {Op::HideWorld, "hide_world", "i", {"generation"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
@@ -2868,6 +2875,16 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(handled));
    break;
   }
+  case Op::CxOptionsPressLost:
+   rc = client.cx_options_press_lost(integers[0]);
+   break;
+  case Op::CxOptionsPointer: {
+   int flags{};
+   rc = client.cx_options_pointer(integers[0], integers[1], integers[2], integers[3], integers[4],
+                                  integers[5], integers[6], integers[7], &flags);
+   if (!rc) result.emplace(static_cast<int64_t>(flags));
+   break;
+  }
   case Op::CxChatHit: {
    int hit{};
    rc = client.cx_chat_hit(integers[0], signed64, integers[2], integers[3], &hit);
@@ -3676,7 +3693,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], integers[2], numbers[3], id, integers[5],
-                    numbers[6], numbers[7], numbers[8], numbers[9]);
+                    numbers[6], numbers[7], numbers[8], numbers[9], integers[10], integers[11]);
    break;
   case Op::HideWorld:
    rc = client.hide_world(integers[0]);
@@ -3798,7 +3815,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||
-       method.op == Op::CxChatPointer ||
+       method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||
        method.op == Op::CxMenuHit || method.op == Op::CxMenuEvent ||

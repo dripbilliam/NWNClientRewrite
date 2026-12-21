@@ -388,7 +388,8 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int Draw(int generation, int width, int height,
-                           double delta, long controlled, int nowMs, double windX, double windY, double windZ, double guiScale)
+                           double delta, long controlled, int nowMs, double windX, double windY, double windZ, double guiScale,
+                           int optionsActive, int optionsShown)
     {
         LiveTiming? timing = null;
         try
@@ -412,6 +413,9 @@ public static unsafe partial class LiveClient
                 return 3;
             }
             long start = _timing == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+            area.OptionsActive = InputBit(optionsActive);
+            area.OptionsShown = InputBit(optionsShown);
+            if (area.OptionsShown && !area.OptionsActive) throw new InvalidDataException("Options panel outside its menu.");
             area.CustomBar?.Publish();
             bool ready = TexRegistry.TexturesReady();
             if (_timing != null) _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;

@@ -18,7 +18,7 @@ public static unsafe partial class LiveClient
     internal static void InstallUi(ExtenderLog log)
     {
         if (!HasGuiRuntime) return;
-        UiHostService.InstallStandalone(log);
+        UiHostService.InstallStandalone(log, static () => _resumeOptions = true);
         // The CX quickbar service also controls the stock HUD's compass.
         QuickbarKnobs.Enabled.V = true;
         QuickbarService.InstallStandalone(log, new QuickbarInput
@@ -60,6 +60,61 @@ public static unsafe partial class LiveClient
         if (bar == null || bar.Owner != owner || bar.View != view)
             throw new InvalidOperationException("Stale CX quickbar request.");
         return bar;
+    }
+
+    // CX asks to deactivate the game's Options panel synchronously on release.
+    // Return that request to the very same live window event.
+    private static bool _resumeOptions;
+
+    // A lost window or retired modal cancels its press without delivering
+    // a mouse-up to either the old gear or a later Options instance.
+    [UnmanagedCallersOnly]
+    public static int CxOptionsPressLost(int generation)
+    {
+        try
+        {
+            RequireOwner();
+            if (_area?.Generation == generation && UiHostService.StandaloneActive)
+                UiHost.TakePointerGrab(UiInputService.SdlButtonLeft);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxOptionsPointer(int generation, int x, int y, int button, int pressed,
+                                       int clicks, int wheel, int gui, int* flags)
+    {
+        try
+        {
+            RequireOwner();
+            if (_area is not { Ready: true } area || area.Generation != generation || _ui == 0 ||
+                !area.OptionsShown || !GameGate.OptionsOpen || !UiHostService.StandaloneActive)
+                throw new InvalidOperationException("Stale Options event.");
+            if (flags == null || button is < 0 or > 5 || clicks is < 1 or > 2 ||
+                wheel is < -1 or > 1 || (button != 0 && wheel != 0))
+                throw new ArgumentException("Invalid Options pointer.");
+            var under = new UiInputService.PointerUnder(false, InputBit(gui), UiInputService.MenuWindowAt(x, y));
+            bool down = InputBit(pressed);
+            UiInputService.PointerOutcome outcome;
+            _resumeOptions = false;
+            if (wheel != 0) outcome = UiInputService.RouteWheel(wheel, x, y, under);
+            else if (button == 0)
+            {
+                if (UiHost.HoverToFocus) UiInputService.HoverMoved(x, y, under);
+                outcome = UiInputService.RouteMotion(x, y, under);
+            }
+            else if (down)
+            {
+                UiHost.Clicks = (byte)clicks;
+                outcome = UiInputService.RoutePress((byte)button, x, y, under);
+            }
+            else outcome = UiInputService.RouteRelease((byte)button, x, y, under);
+            *flags = (outcome == UiInputService.PointerOutcome.Taken ? 1 : 0) | (_resumeOptions ? 2 : 0);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+        finally { _resumeOptions = false; }
     }
 
     private static bool InputBit(int bit) => bit switch
@@ -496,6 +551,8 @@ internal sealed partial class CustomQuickbar : IDisposable
 internal sealed partial class LiveArea
 {
     internal CustomQuickbar? CustomBar { get; private set; }
+    internal bool OptionsActive { get; set; }
+    internal bool OptionsShown { get; set; }
     internal bool HudVisible => !_partyScene.IsNull && _partyImage.Length > 0;
 
     internal void OpenCustomBar(long owner, long view, int banks, bool side, float size, float gap,

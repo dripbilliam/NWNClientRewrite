@@ -289,6 +289,13 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			or str(player.portraitKey).is_empty() or not player.health is Dictionary:
 		_fail("Incomplete DensePerf player panel or unexpected layout %s, expected %s" % [actual, panel])
 		return false
+	if OS.get_environment("NWNANALOG_ALLOY_OPTIONS_GEAR_CHECK") == "1":
+		_advance("Options gear", 30)
+		visit.optionsGear = await preload("res://tools/alloy/options_gear_check.gd").run(self, world, visit)
+		if session.closing or not is_processing(): return false
+		if not visit.optionsGear.get("success", false):
+			_fail(visit.optionsGear.get("failure", "Missing Options evidence"))
+			return false
 	if OS.get_environment("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1":
 		if not result.functional_only or result.endpoint != "127.0.0.1:5135":
 			_fail("Nameplate checks require the isolated untimed server")

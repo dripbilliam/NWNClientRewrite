@@ -12,7 +12,8 @@ internal static class SpellbookCheck
 
     internal static object? Capture(SpellbookInput input, SpellbookSnapshot snap)
     {
-        if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SPELLBOOK_CHECK") != "1") return null;
+        if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SPELLBOOK_CHECK") != "1" &&
+            Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OPTIONS_GEAR_CHECK") != "1") return null;
         var book = SpellbookService.StandaloneBook;
         int level = book.SelectedLevel;
         var slots = new List<object>();
@@ -72,9 +73,20 @@ internal static class SpellbookCheck
         {
             level, player = snap.PlayerOid, slots, entries, known, points, menu = Menu(menu),
             noTarget = snap.Target.Kind == SpellTargetKind.None && !snap.Target.Valid,
-            testProfile = LiveArea.IsPrivateMenuTrial(), settings = SettingsPanel(),
+            testProfile = LiveArea.IsPrivateMenuTrial(), settings = SettingsPanel(), optionsGear = OptionsGear(),
             qcKey = SpellbookKnobs.QuickcastKey.V, radKey = SpellbookKnobs.RadialKey.V,
             book = new { x = book.X, y = book.Y, w = book.W, h = book.H }
+        };
+    }
+
+    private static object OptionsGear()
+    {
+        var (x, y, w, h) = UiHostService.GearRect;
+        return new
+        {
+            active = LiveClient.FrameArea?.OptionsActive == true, shown = CX.Framework.GameGate.OptionsOpen,
+            visible = UiHostService.GearVisible, hover = UiHostService.StandaloneGearHovered,
+            x, y, w, h, vertices = UiHostService.StandaloneGearVertices / VertexBatch.Floats
         };
     }
 
