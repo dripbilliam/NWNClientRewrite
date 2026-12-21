@@ -4,6 +4,15 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class TextureRetirement
 {
+    // A world departs before its source. Previews can close the source
+    // directly, and pregame catalogs never enter the module gate.
+    internal static void LeaveModule()
+    {
+        if (!CX.Framework.GameGate.InModule) return;
+        CX.Framework.GameGate.InModule = false;
+        CX.Alloy.CasterPass.OnPassSlot();
+    }
+
     // ModuleEdge invalidates idle slots. A detached slot, however, can still accept
     // an arrival until its final owner releases it. Never service such a slot here.
     internal static void Complete()

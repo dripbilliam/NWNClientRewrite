@@ -592,7 +592,19 @@ public static unsafe partial class LiveClient
                 long evictions = ModelCache.Evictions;
                 int observed = 0, survivors = 0;
                 var referenced = _modelCheck?.Held(out observed);
-                DbFeed.ModuleEdge(_log);
+                int lastFrame = AlloyRenderer.FrameSeq;
+                TextureRetirement.LeaveModule();
+                bool presented = AlloyRenderer.RetireStandaloneModule();
+                if (!presented)
+                {
+                    // A failed or unpresented area can own catalog entries
+                    // without ever reaching the renderer's module latch.
+                    DbFeed.ModuleEdge(_log);
+                    Programs.State.SpliceStale = true;
+                }
+                if (AlloyRenderer.FrameSeq != lastFrame)
+                    throw new InvalidOperationException("Module retirement advanced the CX frame.");
+                if (_modelCheck != null) _log?.Info($"Standalone catalog retirement: presented={presented}, frame unchanged.");
                 // Folding before eviction offers the outgoing tile meshes to MeshChart again
                 // after the scene has revoked its jobs. Let CX free those ranges first.
                 DbFeed.FoldFrame();
@@ -611,9 +623,8 @@ public static unsafe partial class LiveClient
             {
                 DropCatalog();
             }
-            Programs.State.SpliceStale = true;
             CasterPass.ShadowObservation.EndArea();
-            // EndCatalog cleared the module gate. Release any remaining pages now.
+            // The module and catalog have both retired. Release any remaining pages now.
             LightmapBake.ReleaseIdle();
             ++_retired;
         }

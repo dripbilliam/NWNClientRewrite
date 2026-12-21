@@ -193,13 +193,9 @@ internal static unsafe partial class TexRegistry
 
     internal static void EndCatalog()
     {
-        bool leaving = CX.Framework.GameGate.InModule;
-        CX.Framework.GameGate.InModule = false;
-        // No view is submitted between catalogs. Deliver the module edge
-        // to the public pass slot while its native world gate is closed.
         try
         {
-            if (leaving) CasterPass.OnPassSlot();
+            NWNAnalog.AlloyHost.TextureRetirement.LeaveModule();
             NWNAnalog.AlloyHost.TextureRetirement.Complete();
         }
         finally { SessionSource = null; }

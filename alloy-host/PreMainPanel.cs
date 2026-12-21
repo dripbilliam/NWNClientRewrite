@@ -1,6 +1,7 @@
 using System.Numerics;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Ui;
@@ -323,6 +324,26 @@ internal sealed partial class LiveArea
             _requested = false;
             _issued = coveredByDialog ? 0 : DbGui.LastIssued;
             ++_presents;
+        }
+
+        // A detached model still draws. Check the catalog index after the first
+        // PostPresent, when a delayed module unload used to drop the new menu.
+        internal void VerifyFirstPresent(TextWriter log)
+        {
+            if (_presents != 1 || Options || Multiplayer ||
+                Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") != "1") return;
+            var models = new HashSet<ModelDef>();
+            foreach (var id in _buttons.Prepend(_panel))
+            {
+                var model = SceneDb.ObjModel[id.Index];
+                if (model == null || !ReferenceEquals(ModelCache.FindModel(model.Name), model) || ModelCache.RefsOf(model) <= 0)
+                    throw new InvalidOperationException("CX lost a live menu model from the catalog after presentation.");
+                models.Add(model);
+            }
+            var owners = TexRegistry.CountOwners();
+            if (!ReferenceEquals(ModelCache.Source, _catalog) || owners.Textures == 0 || owners.References == 0)
+                throw new InvalidOperationException("CX lost the active menu source or its indexed textures.");
+            log.WriteLine($"Menu view {View} after PostPresent: {models.Count} indexed models, {owners.Textures} indexed textures, {owners.References} references.");
         }
 
         private int Recipe(DbId id) => _presents > 0 ? ResidentPanelRecipe(id) : -1;

@@ -142,6 +142,7 @@ public static unsafe partial class LiveClient
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (vk.HostFrameHeld || FramePump.Presents != unchecked(frames + 1) || AlloyRenderer.FrameSeq != FramePump.Presents)
                 throw new InvalidOperationException("CX menu present did not release its frame.");
+            if (show) menu!.VerifyFirstPresent(_file!);
             TexRegistry.CheckCatalogAccess();
             if (!_window.TryPlaceBelow(ref width, ref height, true)) return 3;
             _preBrowserShown = dialog != null && notice == null;
