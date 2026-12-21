@@ -12,8 +12,9 @@ internal sealed partial class LiveArea
     // notice covers an existing player-name dialog. The browser owns the lease.
     internal sealed partial class BrowserPanel : IDisposable
     {
-        private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5;
-        private const int PasswordLimit = 255;
+        private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5, Filters = 7;
+        private const int PasswordLimit = 255, ModuleLimit = 1024;
+        private const int NotFull = 5, NotFullLabel = 7, ModuleLabel = 10;
         private const int FirstEdit = 3, Password = 4, Check = 4, Reason = 7, Panel = 8, CheckLabel = 9, Profiles = 10;
         private static readonly string[] DirectTags =
         [
@@ -24,6 +25,10 @@ internal sealed partial class LiveArea
         [
             "OkButton", "CancelButton", "XButton", "PNameEditBox", "PasswordCheck",
             "TGuiLabel1", "TGuiLabel", "TGuiReason"
+        ];
+        private static readonly string[] FilterTags =
+        [
+            "OkButton", "CancelButton", "XButton", "ModuleEdit", "HavePeopleBox", "NotFullBox", "TGuiLabel2"
         ];
         private static readonly string[] NoticeTags = ["OkButton", "MessageLabel"];
         private static readonly string?[] PasswordTags = ["OkButton", "CancelButton", null, null, "PasswordEditBox", "TGuiLabel"];
@@ -44,7 +49,7 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
@@ -62,11 +67,14 @@ internal sealed partial class LiveArea
         private bool HasPassword => Role is Direct or PlayerPassword;
 
         private bool IsEdit(int slot) =>
-            slot == FirstEdit && Role is (Direct or Profile) || slot == Password && HasPassword;
+            slot == FirstEdit && Role is (Direct or Profile or Filters) || slot == Password && HasPassword;
+
+        private bool IsCheck(int slot) =>
+            Role == Profile && slot == Check || Role == Filters && slot is (Check or NotFull);
 
         private bool IsButton(int slot) => Role == Details ? slot is >= 0 and < 4 :
             slot == 0 || slot == 1 && Role != Notice ||
-            slot == 2 && Role is (Direct or Profile) || Role == Profile && slot is (Check or Profiles);
+            slot == 2 && Role is (Direct or Profile or Filters) || IsCheck(slot) || Role == Profile && slot == Profiles;
 
         private bool HasSlot(int slot) => (uint)slot < _controls.Length &&
             (!_controls[slot].IsNull || !_labels[slot].IsNull);
@@ -76,6 +84,7 @@ internal sealed partial class LiveArea
             if (Role == Details) { CreateDetails(); return; }
             (string resource, string?[] tags) = Role switch
             {
+                Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
                 Notice => ("okpanel", NoticeTags),
                 PlayerPassword => ("playerpassword", PasswordTags),
@@ -85,6 +94,7 @@ internal sealed partial class LiveArea
             string model = JournalName(root, "Obj_ResRef"), parent = JournalName(root, "Obj_Tag");
             string expected = Role switch
             {
+                Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
                 PlayerPassword => "pnl_util_ok_save",
                 _ => "pnl_util_ok"
@@ -97,7 +107,7 @@ internal sealed partial class LiveArea
             for (int slot = 0; slot < tags.Length; ++slot)
             {
                 if (tags[slot] is not { } tag) continue;
-                int type = IsEdit(slot) ? 8 : Role == Profile && slot == Check ? 2 :
+                int type = IsEdit(slot) ? 8 : IsCheck(slot) ? 2 :
                     slot == 2 ? 1 : IsButton(slot) ? 9 : 5;
                 if (!children.TryGetValue(tag, out var source) ||
                     source.Get("Obj_Type")?.Integer != type ||
@@ -109,14 +119,22 @@ internal sealed partial class LiveArea
                     owner = AttachBrowserControl(slot, source, _panel);
                     if (type != 8) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
                     if (type == 1) continue;
-                    if (type == 2)
+                    if (type == 2 || Role == Filters && type == 8)
                     {
-                        if (!JournalChildren(source).TryGetValue("TGuiLabel3", out var nested) ||
+                        (string child, int label) = slot switch
+                        {
+                            Check when Role == Profile => ("TGuiLabel3", CheckLabel),
+                            Check => ("TGuiLabel321", CheckLabel),
+                            NotFull => ("TGuiLabel32", NotFullLabel),
+                            FirstEdit => ("TGuiLabel1", ModuleLabel),
+                            _ => throw new InvalidDataException($"Unexpected browser label owner {slot}.")
+                        };
+                        if (!JournalChildren(source).TryGetValue(child, out var nested) ||
                             nested.Get("Obj_Type")?.Integer != 5 ||
                             !tag.Equals(JournalName(nested, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("Missing profile checkbox caption.");
-                        CreateText(CheckLabel, nested, owner);
-                        continue;
+                            throw new InvalidDataException($"Missing browser caption {child}.");
+                        CreateText(label, nested, owner);
+                        if (type == 2) continue;
                     }
                 }
                 CreateText(slot, source, owner);
@@ -207,7 +225,13 @@ internal sealed partial class LiveArea
                     SceneDb.ObjScene[control.Index] != _scene || SceneDb.ObjAttachTo[control.Index] != _panel))
                     throw new InvalidOperationException($"Detached browser control {slot}.");
                 if (text.IsNull) continue;
-                DbId parent = slot == CheckLabel ? _controls[Check] : control.IsNull ? _panel : control;
+                DbId parent = slot switch
+                {
+                    CheckLabel => _controls[Check],
+                    NotFullLabel when Role == Filters => _controls[NotFull],
+                    ModuleLabel when Role == Filters => _controls[FirstEdit],
+                    _ => control.IsNull ? _panel : control
+                };
                 if (TextObjects.Of(text) == null || SceneDb.ObjScene[text.Index] != _scene ||
                     SceneDb.ObjAttachTo[text.Index] != parent)
                     throw new InvalidOperationException($"Detached browser caption {slot}.");
@@ -221,11 +245,8 @@ internal sealed partial class LiveArea
             return _refs[slot];
         }
 
-        private static void CheckEdit(string text)
-        {
-            if (text.AsSpan().ContainsAny('\r', '\n', '\0') || text.Any(c => !WindowInputs.HasGameByte(c)))
-                throw new InvalidDataException("Browser input requires a single line in the active code page.");
-        }
+        private static bool ValidEdit(string text) =>
+            !text.AsSpan().ContainsAny('\r', '\n', '\0') && text.All(WindowInputs.HasGameByte);
 
         internal void Label(int slot, string text)
         {
@@ -243,7 +264,8 @@ internal sealed partial class LiveArea
                     return;
                 }
                 if (string.IsNullOrWhiteSpace(text)) throw new InvalidDataException("Empty browser caption.");
-                if (slot is 5 or 6 or 7 or CheckLabel) SetFreeOptionsCaption(id, text, null);
+                if (slot is 5 or 6 or 7 or CheckLabel || Role == Filters && slot == ModuleLabel)
+                    SetFreeOptionsCaption(id, text, null);
                 else SetStoreText(id, text, Role == Notice && slot == 1);
                 return;
             }
@@ -252,7 +274,8 @@ internal sealed partial class LiveArea
             var editor = _editors[index];
             if (HasPassword && (_placed || editor != null))
                 throw new InvalidOperationException("Browser editor already initialized.");
-            CheckEdit(text);
+            if (!ValidEdit(text) || Role == Filters && text.Length > ModuleLimit)
+                throw new InvalidDataException("Invalid single-line browser editor value.");
             if (Role == PlayerPassword && text.Length != 0)
                 throw new InvalidDataException("Invalid browser editor seed.");
             var doc = TextObjects.Of(id)!;
@@ -276,11 +299,12 @@ internal sealed partial class LiveArea
             finally { Array.Clear(bytes); }
         }
 
-        internal void Place(int x, int y, int pressed, int hover, int focus, bool check, bool pending)
+        internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending)
         {
             RequireActive();
+            int allowed = Role switch { Filters => 3, Profile => 1, _ => 0 };
             if (Role == Details || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
-                focus != -1 && !IsEdit(focus) || Role != Profile && (check || pending))
+                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role != Profile && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
             {
@@ -298,8 +322,8 @@ internal sealed partial class LiveArea
             {
                 if (!IsButton(slot)) continue;
                 string clip;
-                if (slot == Check)
-                    clip = check
+                if (IsCheck(slot))
+                    clip = (checks & (1 << (slot - Check))) != 0
                         ? pressed == slot ? "checkeddown" : hover == slot ? "checkedhilite" : "checkedup"
                         : pressed == slot ? "uncheckeddown" : hover == slot ? "hilite" : "uncheckedup";
                 else
@@ -311,7 +335,8 @@ internal sealed partial class LiveArea
             _editors[1]?.Focus(focus == Password);
             _focus = focus;
             _pending = pending;
-            _checked = check;
+            _checked = Role == Profile && checks != 0;
+            if (Role == Filters) _checks = checks;
             if (!_placed) HitFeed.Fold();
             _placed = true;
         }
@@ -364,6 +389,7 @@ internal sealed partial class LiveArea
             if (hit.IsNull) return -1;
             if (hit == _panel) return Panel;
             if (hit == _labels[CheckLabel]) return Check;
+            if (Role == Filters && hit == _labels[NotFullLabel]) return NotFull;
             int slot = Array.IndexOf(_controls, hit);
             return slot >= 0 ? slot : Array.IndexOf(_labels, hit);
         }
@@ -382,11 +408,15 @@ internal sealed partial class LiveArea
             var editor = Editor(_focus);
             if (!editor.Focused || action is not ("key" or "insert"))
                 throw new InvalidOperationException("Invalid browser edit input.");
-            CheckEdit(text);
-            int beforeDelete = -1;
-            if (Role == PlayerPassword)
+            if (!ValidEdit(text))
             {
-                var doc = TextObjects.Of(_labels[Password])!;
+                if (Role == Filters && action == "insert") return "input_unrepresentable";
+                throw new InvalidDataException("Browser input requires a single line in the active code page.");
+            }
+            int beforeDelete = -1;
+            if (Role is PlayerPassword or Filters)
+            {
+                var doc = TextObjects.Of(_labels[_focus])!;
                 if (action == "insert")
                 {
                     // Refuse the entire insertion before CX consumes a selection.
@@ -394,7 +424,8 @@ internal sealed partial class LiveArea
                     if (text.Length == 0) return "input_unchanged";
                     int total = EditSelect.Total(doc), anchor = Math.Min(doc.SelAnchor, total);
                     int selected = anchor < 0 ? 0 : Math.Abs(anchor - EditSelect.CaretAt(doc));
-                    if (text.Length > PasswordLimit - (total - selected)) return "input_limit";
+                    int limit = Role == PlayerPassword ? PasswordLimit : ModuleLimit;
+                    if (text.Length > limit - (total - selected)) return "input_limit";
                 }
                 else if (value is 8 or 127) beforeDelete = EditSelect.Total(doc);
             }
@@ -403,7 +434,7 @@ internal sealed partial class LiveArea
             if (_focus == Password && action == "key" &&
                 (mods & CX.Engine.SdlKeymod.Ctrl) != 0 && value is 'c' or 'x' or 'C' or 'X') return null;
             string? result = editor.Input(action, text, value, mods);
-            if (beforeDelete >= 0 && EditSelect.Total(TextObjects.Of(_labels[Password])!) == beforeDelete)
+            if (beforeDelete >= 0 && EditSelect.Total(TextObjects.Of(_labels[_focus])!) == beforeDelete)
                 return "input_unchanged";
             if (_focus != Password) copy = result;
             return null;

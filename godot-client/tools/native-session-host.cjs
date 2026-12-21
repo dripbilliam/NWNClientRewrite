@@ -107,7 +107,8 @@ const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAI
 const detailsTrial=preMainTrial&&process.env.NWNANALOG_ALLOY_DETAILS_CHECK==='1';
 if(detailsTrial&&(!localOnly||arg('server')!=='127.0.0.1:5135'||process.argv.includes('--public-servers')))
  throw Error('Details requires the private renderer trial on 127.0.0.1:5135');
-const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false};
+const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false,filterWrites:0,filterPersisted:false};
+const trialFilter=v=>v?.module==='DensePerf'&&v.hideEmpty===true&&v.hideFull===true&&Object.keys(v).length===3;
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
@@ -519,6 +520,10 @@ async function finish(reason){
    const verifiedHistory=protectedHistory?.ack&&protectedHistory.rejected&&protectedHistory.limit&&protectedHistory.visits?.length===2&&
     protectedHistory.visits.every((p,i)=>p?.view>(i?protectedHistory.visits[0].view:main.listDirect.notice.view)&&
      p.role===5&&p.model==='pnl_util_ok_save'&&p.scene>0&&p.issued>0&&p.blank&&p.masked&&p.legacyIdle&&p.stale&&p.via===(i?'cancel':'escape'));
+   const filters=main?.filters;
+   const verifiedFilters=preMainBrowser.filterWrites===1&&preMainBrowser.filterPersisted&&filters?.legacyIdle&&
+    filters.role===7&&filters.model==='pnl_opt_gen'&&filters.labels===6&&filters.issued>0&&filters.editor&&
+    filters.cancel&&filters.escape&&filters.limit&&filters.applied&&filters.reopened&&filters.stale&&filters.x&&filters.filtered;
    const detail=main?.serverDetails;
    const verifiedDetails=detailsTrial?preMainBrowser.inspects===1&&preMainBrowser.extended&&detail?.role===6&&
     detail.model==='pnl_chr_genm'&&detail.scene>0&&detail.issued>0&&detail.labels===18&&detail.fields>=10&&detail.wheel&&
@@ -543,7 +548,7 @@ async function finish(reason){
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
-    verifiedProfile&&verifiedHistory&&verifiedDetails&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
+    verifiedProfile&&verifiedHistory&&verifiedDetails&&verifiedFilters&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
     main.direct.view>profile.notices[1].view&&main.listDirect.view>main.direct.view&&notice(main.listDirect.notice,0,main.listDirect.view)&&
     main.listDirect.invalidPort&&entry?.success&&entry.checks.entry_covered&&entry.checks.entry_retired&&entry.checks.direct_released&&entry.checks.list_direct&&
     entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
@@ -2405,7 +2410,12 @@ async function finish(reason){
       return;
      }
     }
-    if(['details-step','favorite','advanced-filter','refresh'].includes(message.operation)){
+    if(message.operation==='advanced-filter'&&(
+       ++preMainBrowser.filterWrites!==1||browser.tab!=='Internet'||!trialFilter(message.values)||browser.store.file!==browserPath)){
+     void finish('Unexpected filter change in the isolated browser check');
+     return;
+    }
+    if(['details-step','favorite','refresh'].includes(message.operation)){
      void finish('Unexpected network or storage operation in the isolated browser check');
      return;
     }
@@ -2415,7 +2425,12 @@ async function finish(reason){
     }
    }
    if(message.operation==='join'&&loginProfiles.busy){browser.status='Wait for the login profile to finish saving';await browser.render();return;}
-   await browser.command(message);return;
+   await browser.command(message);
+   if(preMainTrial&&message.operation==='advanced-filter'){
+    const persisted=await new ServerBrowserStore(browserPath).load();
+    preMainBrowser.filterPersisted=trialFilter(persisted.browserFilters);
+   }
+   return;
   }
   if(message.kind==='native-admission-proof'){if(!actionCheck||message.connection!==lobby.connection)throw Error('Native admission proof is not owned');report.nativeAdmission=message;if(!message.success)void finish('Native admission UI check failed');return;}
   if(message.kind==='native-chooser-ready'){

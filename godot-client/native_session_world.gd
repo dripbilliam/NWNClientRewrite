@@ -3200,7 +3200,17 @@ func probe_pregame_entry() -> bool:
 			while Time.get_ticks_msec()<deadline and server_browser.filter_dialog.failure.is_empty() and (not server_browser.filter_dialog.layout_ready or require_art and not server_browser.filter_dialog.art_ready()): await process_frame
 			server_browser.open_filters(); checks.filters=server_browser.filter_dialog.visible and not server_browser.panel.visible and server_browser.modal_shield.visible
 			if checks.filters:
-				server_browser.filter_dialog.buttons.cancelbutton.pressed.emit(); checks.filters_return=server_browser.browser_visible() and not server_browser.filter_dialog.visible and not server_browser.modal_shield.visible
+				if cx:
+					if report.has("pre_main_check"):
+						var issue: String=await load("res://tools/alloy/pre_main_check.gd").check_filters(self)
+						if not issue.is_empty():
+							report.pre_main_check.failure=issue
+							report.pre_main_check.success=false
+							return false
+					else:
+						if not await await_browser_dialog(server_browser.filter_dialog) or not probe_browser_click(server_browser.filter_dialog,"cancelbutton",1): return false
+				else: server_browser.filter_dialog.buttons.cancelbutton.pressed.emit()
+				checks.filters_return=server_browser.browser_visible() and not server_browser.filter_dialog.visible and not server_browser.modal_shield.visible
 	report.pregame_entry={"success":checks.values().all(func(value):return value),"checks":checks,"state":ui.snapshot(),"browser":server_browser.native_browser.snapshot(),"connected":initialized,"public_connections":0,"art_ready_required":require_art,"headless_routes_only":not require_art,"visual_accepted":false}
 	return report.pregame_entry.success
 func probe_native_admission() -> void:

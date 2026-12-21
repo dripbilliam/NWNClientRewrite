@@ -358,6 +358,8 @@ func _main_frame(session, delta: float) -> void:
 			dialog = browser.password_dialog
 		elif is_instance_valid(browser.direct_dialog) and browser.direct_dialog.visible:
 			dialog = browser.direct_dialog
+		elif is_instance_valid(browser.filter_dialog) and browser.filter_dialog.visible:
+			dialog = browser.filter_dialog
 		else:
 			dialog = browser.details_dialog
 		if not is_instance_valid(dialog) or not dialog.is_current():

@@ -925,6 +925,93 @@ static func _server_details(session) -> String:
 	if not await _list_tab(session,"tab0","Internet"): return "Could not return from Favorites"
 	return ""
 
+static func check_filters(session) -> String:
+	var browser = session.server_browser
+	var page = browser.native_browser
+	var dialog = browser.filter_dialog
+	var window: Window = session.root
+	var previous := -1
+	var before: int = browser.view_id
+	var draft := {"hideEmpty":true, "hideFull":true, "module":"DensePerf"}
+	var initial := {"hideEmpty":false, "hideFull":false, "module":""}
+	if browser.state.get("advancedFilters") != initial: return "Expected fresh filters for this trial"
+	var proof := {}
+	var labels := [0,1,6,7,9,10]
+	for attempt in 4:
+		if attempt > 0:
+			await RenderingServer.frame_post_draw
+			if not _list_click(window,page.pages.Internet.buttons.filtersbutton): return "Internet filters button unavailable"
+		var panel := await _browser_panel(session,dialog,false,labels)
+		if panel.is_empty() or panel.role!=7 or panel.focus!=3 or panel.view<=previous or panel.model.to_lower()!="pnl_opt_gen" \
+				or not dialog.is_current() or page.visible or not browser.modal_shield.visible:
+			return "CX filters owner or captions missing on visit " + str(attempt)
+		previous = panel.view
+		if attempt == 0:
+			proof = {"role":panel.role,"model":panel.model.to_lower(),"labels":labels.size(),"issued":panel.issued,"legacyIdle":true}
+			session.report.pre_main_check.filters = proof
+		var stored := attempt==3
+		if panel.checks!=(3 if stored else 0) or dialog.module_text()!=("DensePerf" if stored else ""):
+			return "Wrong stored filter in the CX document"
+		if not session.probe_browser_click(dialog,"moduleedit",3): return "Module filter field hit failed"
+		if attempt==1:
+			var insert: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_input",previous,"insert","Z".repeat(1024),0,0)
+			if not insert is Array or dialog.module_text().length()!=1024: return "CX module filter input at the limit failed"
+			Keyboard._key(window,KEY_Z,122)
+			if dialog.module_text().length()!=1024 or not dialog.is_current(): return "Overflow altered the module draft"
+			Keyboard._key(window,KEY_A,0,true)
+			Keyboard._key(window,KEY_UNKNOWN,0x1f9ea)
+			if dialog.module_text().length()!=1024: return "Rejected input cleared a module selection"
+			Keyboard._key(window,KEY_ENTER)
+			if not dialog.is_current(): return "Rejected input submitted an incomplete filter"
+			proof.limit = true
+			Keyboard._key(window,KEY_ESCAPE)
+			proof.escape = true
+		elif stored:
+			proof.reopened = true
+			Keyboard._key(window,KEY_A,0,true)
+			Keyboard._key(window,KEY_BACKSPACE)
+			if not dialog.module_text().is_empty() or not session.probe_browser_click(dialog,"xbutton",2):
+				return "Filter X or edit replacement failed"
+			proof.x = true
+		else:
+			var module := "DensePerf" if attempt==2 else "discard"
+			for i in module.length(): Keyboard._key(window,KEY_UNKNOWN,module.unicode_at(i))
+			if dialog.module_text()!=module: return "CX module filter editor dropped input"
+			if not session.probe_browser_click(dialog,"havepeoplebox",4) or not session.probe_browser_click(dialog,"notfullbox",5):
+				return "Filter checkbox hits failed"
+			var edited := await _browser_panel(session,dialog,false,[3])
+			if edited.is_empty() or edited.checks!=3: return "Both filter values did not reach the installed checks"
+			for control in edited.controls:
+				if control.slot in [4,5] and not str(control.clip).begins_with("checked"):
+					return "CX checkbox clip remained unchecked"
+			proof.editor = true
+			if attempt==0:
+				if not session.probe_browser_click(dialog,"cancelbutton",1): return "Filters cancel button unavailable"
+				proof.cancel = true
+			else:
+				if not session.probe_browser_click(dialog,"okbutton",0): return "Filters OK unavailable"
+				var deadline := Time.get_ticks_msec()+10000
+				while not session.closing and Time.get_ticks_msec()<deadline and (browser.view_id<=before or browser.filter_pending or browser.state.get("busy",true)):
+					await session.process_frame
+				if browser.view_id<=before or browser.filter_pending or browser.state.get("advancedFilters")!=draft:
+					return "Browser service did not accept the CX filter"
+				proof.applied = true
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var state: Dictionary = session._alloy_renderer.stats()
+		if dialog.visible or browser.modal_shield.visible or not page.is_visible_in_tree() or state.preBrowser!=null \
+				or state.catalog!=null or state.surfaceVisible or not _retired_browser(previous): return "Filter ownership survived dismissal"
+		if attempt<2 and (browser.view_id!=before or browser.state.get("advancedFilters")!=initial): return "Cancel committed filter changes"
+		if attempt>=2 and browser.state.get("advancedFilters")!=draft: return "Filter draft outlived the last commit"
+	proof.stale = true
+	# The selected DensePerf server is empty. The History row lacks a matching module.
+	var live: bool = session.report.pre_main_check.has("serverDetails")
+	if not await _list_tab(session,"tab3" if live else "tab2","Favorites" if live else "History") or not browser.state.rows.is_empty():
+		return "The active browser filter did not hide the excluded server"
+	if not await _list_tab(session,"tab0","Internet"): return "Internet page not restored after filtering"
+	proof.filtered = true
+	return ""
+
 static func run(session) -> Dictionary:
 	if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK") != "1" or not is_instance_valid(session) \
 			or session.closing or session.initialized or is_instance_valid(session.world) \

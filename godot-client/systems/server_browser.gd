@@ -13,6 +13,9 @@ var connection := 0:
 	set(value):
 		if value!=connection and entry_menu is CxPreMain: entry_menu.dismiss()
 		if value!=connection and password_dialog is CxBrowser: _dismiss_password()
+		if value!=connection and filter_dialog is CxBrowser:
+			filter_dialog.dismiss()
+			filter_pending=false
 		if value!=connection and details_dialog is CxDetails:
 			details_wanted=false
 			details_pending=false
@@ -184,9 +187,19 @@ func configure_native(painter,text,catalog,cache_path: String,button_sound: Call
 	entry_menu.action_requested.connect(entry_action)
 	if button_sound.is_valid(): entry_menu.button_sound_requested.connect(button_sound)
 	if not entry_menu is CxPreMain: entry_menu.start()
-	filter_dialog=load("res://systems/native_server_filters.gd").new(); panel.get_parent().add_child(filter_dialog); filter_dialog.configure(painter,text,catalog,cache_path)
-	filter_dialog.filters_confirmed.connect(confirm_filters); filter_dialog.canceled.connect(refresh_entry); filter_dialog.prepared.connect(func():
-		if wanted and state.get("kind","")=="browser-view": receive(state))
+	if is_instance_valid(renderer):
+		filter_dialog=CxBrowser.new()
+		panel.get_parent().add_child(filter_dialog)
+		filter_dialog.configure(self,renderer,CxBrowser.FILTERS)
+		if button_sound.is_valid(): filter_dialog.button_sound_requested.connect(button_sound)
+	else:
+		filter_dialog=load("res://systems/native_server_filters.gd").new()
+		panel.get_parent().add_child(filter_dialog)
+		filter_dialog.configure(painter,text,catalog,cache_path)
+		filter_dialog.prepared.connect(func():
+			if wanted and state.get("kind","")=="browser-view": receive(state))
+	filter_dialog.filters_confirmed.connect(confirm_filters)
+	filter_dialog.canceled.connect(refresh_entry)
 	modal_shield=Control.new(); panel.get_parent().add_child(modal_shield); modal_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); modal_shield.mouse_filter=Control.MOUSE_FILTER_STOP; modal_shield.hide()
 	if entry_menu is CxPreMain: modal_shield.visibility_changed.connect(entry_menu.cancel_input)
 	var parent:=panel.get_parent(); parent.move_child(entry_menu,1); parent.move_child(modal_shield,2); parent.move_child(direct_dialog,3); parent.move_child(filter_dialog,4); parent.move_child(profile_dialog,5)
@@ -238,6 +251,7 @@ func poll_cohorts() -> void:
 
 func active_cohort() -> Dictionary:
 	if password_dialog is CxBrowser and password_dialog.visible: return {}
+	if filter_dialog is CxBrowser and filter_dialog.visible: return {}
 	if details_dialog is CxDetails and details_dialog.visible: return {}
 	var owner=null
 	match pending_dialog:
@@ -313,7 +327,7 @@ func confirm_password(password: String,capture: Array) -> void:
 
 func native_browser_action(operation: String,fields: Dictionary,capture: Array) -> void:
 	if not wanted or capture!=[connection,view_id]: return
-	if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_dialog.visible or details_wanted): return
+	if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_dialog.visible or filter_dialog.visible or details_wanted): return
 	if operation=="back": back(); return
 	# A list's retained keyboard focus cannot navigate underneath a modal.
 	for dialog in [details_dialog,password_dialog,profile_dialog,direct_dialog,filter_dialog]:
@@ -368,6 +382,14 @@ func finish_selection(message: Dictionary) -> void:
 func browser_visible() -> bool:
 	return panel.visible or is_instance_valid(native_browser) and native_browser.visible
 
+func filters_current(capture: Array) -> bool:
+	return visible and wanted and view_id>=0 and capture==[connection,view_id] and entry_stage=="browser" \
+			and state.get("kind")=="browser-view" and int(state.get("connection",-1))==connection \
+			and int(state.get("viewId",-1))==view_id and state.get("tab")=="Internet" \
+			and not state.get("busy",false) and not filter_pending and not join_handoff_pending \
+			and not details_wanted and not profile_first and pending_dialog.is_empty() \
+			and not direct_dialog.visible and not profile_dialog.visible and not password_dialog.visible
+
 func open_filters() -> void:
 	if not wanted or view_id<0 or state.get("busy",false) or state.get("tab","")!="Internet" or not is_instance_valid(filter_dialog): return
 	if not filter_dialog.art_ready(): return
@@ -376,6 +398,9 @@ func open_filters() -> void:
 
 func confirm_filters(values: Dictionary,capture: Array) -> void:
 	if not wanted or capture!=[connection,view_id] or state.get("busy",false): return
+	if filter_dialog is CxBrowser:
+		if not filter_dialog.is_visible_in_tree() or filter_dialog.scope!=capture: return
+		filter_dialog.dismiss()
 	filter_pending=true; _send("advanced-filter",{"values":values}); refresh_entry()
 
 func open_profile(destination: String="") -> void:
@@ -447,6 +472,8 @@ func entry_action(tag: String) -> void:
 		"cancelbutton": close()
 
 func refresh_entry() -> void:
+	if filter_dialog is CxBrowser and filter_dialog.visible and not filters_current(filter_dialog.scope):
+		filter_dialog.dismiss()
 	if password_dialog is CxBrowser and password_dialog.visible and not password_current(password_dialog.scope):
 		_dismiss_password()
 	var password_modal: bool=password_dialog is CxBrowser and password_dialog.visible
@@ -477,7 +504,7 @@ func refresh_entry() -> void:
 	if is_instance_valid(native_browser):
 		# Godot's list would otherwise cover the CX modal. Retain its live page
 		# and selection until the browser resumes after cancellation.
-		if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_modal or details_dialog.visible): source_visible=false
+		if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_modal or details_dialog.visible or filter_dialog.visible): source_visible=false
 		if source_visible: native_browser.set_view(state)
 		native_browser.visible=source_visible
 		if source_visible and native_browser.pages.has(native_browser.active_tab):
@@ -661,6 +688,7 @@ func begin_join_handoff() -> void:
 		profile_dialog.dismiss()
 		profile_capture.clear()
 		pending_direct=false
+	if filter_dialog is CxBrowser: filter_dialog.dismiss()
 	for dialog in [password_dialog,details_dialog,direct_dialog]:
 		if dialog is CxBrowser: dialog.dismiss()
 		elif is_instance_valid(dialog): dialog.hide()
@@ -677,8 +705,9 @@ func _enable(enabled: bool) -> void:
 	if is_instance_valid(profile_dialog): profile_button.disabled=not enabled or not profile_dialog.art_ready(); name_edit.editable=false
 	if is_instance_valid(filter_dialog):
 		filter_button.visible=state.get("tab","")=="Internet"; filter_button.disabled=not enabled or not filter_dialog.art_ready()
-		var cohort: Dictionary=filter_dialog.cohort_snapshot()
-		filter_button.tooltip_text=str(cohort.failures[0]) if not cohort.failures.is_empty() else "Preparing original filter resources…" if not cohort.ready else ""
+		if not filter_dialog is CxBrowser:
+			var cohort: Dictionary=filter_dialog.cohort_snapshot()
+			filter_button.tooltip_text=str(cohort.failures[0]) if not cohort.failures.is_empty() else "Preparing original filter resources…" if not cohort.ready else ""
 
 func receive(message: Dictionary) -> void:
 	if int(message.get("connection", -1)) != connection: return
@@ -687,6 +716,7 @@ func receive(message: Dictionary) -> void:
 	if message.kind == "browser-notice": join_handoff_pending=false; status.text = str(message.text); clear_secrets(); refresh_entry(); return
 	if message.kind != "browser-view" or not wanted and not message.get("reopen", false): return
 	if details_dialog is CxDetails and details_wanted and int(message.viewId)<view_id: return
+	if filter_dialog is CxBrowser and (filter_dialog.visible or filter_pending) and int(message.viewId)<view_id: return
 	if not message.get("busy",false): join_handoff_pending=false
 	wanted = true; state = message.duplicate(true); view_id = int(message.viewId); panel.show()
 	if entry_context and str(message.get("tab","")) in ["Internet","History","Favorites"]: last_list_tab=str(message.tab)
