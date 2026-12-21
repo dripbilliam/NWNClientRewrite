@@ -207,6 +207,11 @@ internal sealed partial class LiveArea
                 {
                     if (IsDomains) return DomainHit(_chooserRows, row, false);
                     int index = _chooserRows.FindIndex(r => row == r.Button || row == r.Name || row == r.Caption || row == r.Image);
+                    if (index < 0 && IsAssociate)
+                    {
+                        int helper = _chooserRows.FindIndex(r => row == r.Info);
+                        if (helper >= 0 && SceneDb.ObjVisible[row.Index]) return AssociateInfo + helper;
+                    }
                     if (index < 0 && IsSkillChoice)
                         for (int i = 0; i < _chooserRows.Count; ++i)
                         {

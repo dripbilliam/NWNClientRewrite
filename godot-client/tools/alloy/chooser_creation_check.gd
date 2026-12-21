@@ -291,7 +291,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 			or panel.model.to_lower() != "pnl_chr_genm" or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
 			or not panel.creation is Dictionary or panel.gender != null or panel.race != null or panel.portrait != null \
 			or panel.classChoice != null or panel.alignment != null or panel.attributes != null or panel.packageChoice != null \
-			or panel.skills != null or panel.feats != null or panel.spells != null or panel.domains != null or panel.school != null or state.preNotice != null \
+			or panel.skills != null or panel.feats != null or panel.spells != null or panel.domains != null or panel.school != null or panel.associate != null or state.preNotice != null \
 			or state.preBrowserRetired != (_child_view if _child_view > 0 else proof.view) \
 			or chooser.view > 0 or chooser.presented or state.inModule or state.mainGate:
 		receipt.ownership = {"main":main.view, "presented":main.presented, "current":main.is_current(),
@@ -394,7 +394,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 			var result: String = _package_retry.finish(creator, receipt, panel)
 			if not result.is_empty(): return result
 			if (receipt.has("domains") and not receipt.has("domainsOK")) \
-					or (receipt.has("school") and not receipt.has("schoolOK")):
+					or (receipt.has("school") and not receipt.has("schoolOK")) \
+					or (receipt.has("associate") and not receipt.has("associateOK")):
 				receipt.erase("finalView")
 				_package_retry = _package_retry.get_script().new()
 				return _package_retry.begin(session, creator, receipt)
@@ -410,6 +411,10 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 			receipt.erase("finalView")
 			if _spells_probe != null:
 				_package_retry = preload("res://tools/alloy/chooser_spells_accept_check.gd").new()
+			elif receipt.classChoice.id == 3:
+				_package_retry = preload("res://tools/alloy/chooser_associate_check.gd").new()
+			elif receipt.classChoice.id == 10 and OS.get_environment("NWNANALOG_ALLOY_CREATION_FAMILIAR_CHECK") in ["1","cancel"]:
+				_package_retry = preload("res://tools/alloy/chooser_familiar_check.gd").new()
 			elif receipt.classChoice.id == 10:
 				_package_retry = preload("res://tools/alloy/chooser_school_check.gd").new()
 			else:

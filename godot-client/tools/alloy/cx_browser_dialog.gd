@@ -464,6 +464,9 @@ func _reject_edit(rejected: bool) -> void:
 	if before != _rejected and not _label(_message_slot(), _reason()).is_empty():
 		_fail("input notice")
 
+func _edit_receipts() -> bool:
+	return role in [PLAYER_PASSWORD, FILTERS]
+
 func _send(action: String, text := "", value := 0, mods := 0) -> void:
 	# Do not turn a rejected paste into a shortened address or password.
 	if action == "insert" and not (_filter_text(text) if role == FILTERS else _representable(text)):
@@ -473,7 +476,7 @@ func _send(action: String, text := "", value := 0, mods := 0) -> void:
 		_fail("editor focus")
 		return
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_input", view, action, text, value, mods)
-	if role in [PLAYER_PASSWORD, FILTERS] and result is String:
+	if _edit_receipts() and result is String:
 		if result == "input_unchanged": return
 		if action == "insert" and result in ["input_limit", "input_unrepresentable"]:
 			_reject_edit(true)
@@ -485,7 +488,7 @@ func _send(action: String, text := "", value := 0, mods := 0) -> void:
 			_fail("clipboard guard")
 			return
 		DisplayServer.clipboard_set(result[0])
-		if role == FILTERS and value == KEY_X: _reject_edit(false)
+		if _edit_receipts() and value == KEY_X: _reject_edit(false)
 	elif (action == "insert" and not text.is_empty()) or (action == "key" and value in [KEY_BACKSPACE, KEY_DELETE]):
 		_reject_edit(false)
 

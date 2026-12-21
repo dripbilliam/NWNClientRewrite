@@ -1,14 +1,15 @@
 extends "res://tools/alloy/cx_creation_choice.gd"
-## Read-only spell or feat information, or a group of selectable feats.
+## Read-only spell, feat and associate information, or a selectable feat group.
 ## Only the current chooser can receive the result of its own modal.
 signal finished(accepted: bool, id: int, ticket: Array)
 
 const INFO := 26
 const GROUP := 27
+const OK_SCROLL := 32
 const VIEWPORT := 28
 var entry: Dictionary = {}
 var information: bool:
-	get: return role == INFO
+	get: return role != GROUP
 var selected := -1
 var _rows_dirty := false
 var _content_revision := -1
@@ -19,8 +20,14 @@ func setup(creator, frontend, text, base_catalog, chooser) -> void:
 	setup_choice(creator, frontend, text, base_catalog, INFO, chooser._owner_name, false, chooser._child_tag)
 
 func open_entry(value: Dictionary, read_only: bool, ticket: Array) -> void:
+	_open(value, INFO if read_only else GROUP, ticket)
+
+func open_scroll(value: Dictionary, ticket: Array) -> void:
+	_open(value, OK_SCROLL, ticket)
+
+func _open(value: Dictionary, dialog_role: int, ticket: Array) -> void:
 	if _closed or visible: return
-	role = INFO if read_only else GROUP
+	role = dialog_role
 	entry = value
 	scope = ticket.duplicate()
 	catalog = _chooser.catalog
@@ -33,7 +40,7 @@ func _catalog_current() -> bool:
 
 func _owns_ticket() -> bool:
 	if not art_ready() or scope.is_empty(): return false
-	return _chooser.popup == self and _chooser.is_current() and not _chooser.busy \
+	return _chooser.popup == self and _chooser.is_current() and (role == OK_SCROLL or not _chooser.busy) \
 			and _chooser.popup_identity == scope and data_text == _chooser.data_text
 
 func dismiss() -> void:
@@ -67,10 +74,11 @@ func description() -> String:
 func _labels(first := false) -> String:
 	var issue := super._labels(first)
 	if not issue.is_empty() or not information or (not first and data_text.revision == _content_revision): return issue
-	issue = _label(3, entry_icon(entry))
-	if not issue.is_empty(): return issue
-	issue = _label(4, str(entry.get("infoName", entry.name)))
-	if not issue.is_empty(): return issue
+	if role == INFO:
+		issue = _label(3, entry_icon(entry))
+		if not issue.is_empty(): return issue
+		issue = _label(4, str(entry.get("infoName", entry.name)))
+		if not issue.is_empty(): return issue
 	issue = _label(6, description())
 	if issue.is_empty(): _content_revision = data_text.revision
 	return issue
@@ -105,7 +113,12 @@ func _list_index(slot: int) -> int:
 
 func bounds(tag: String) -> Rect2:
 	var key := tag.to_lower()
-	if information:
+	if role == OK_SCROLL:
+		match key:
+			"okbutton": return slot_bounds(0)
+			"editscroll": return slot_bounds(VIEWPORT)
+			"okscrollpanel": return slot_bounds(PANEL)
+	elif information:
 		match key:
 			"closebutton": return slot_bounds(0)
 			"icon": return slot_bounds(3)

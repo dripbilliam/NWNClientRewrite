@@ -12,9 +12,9 @@ static func source(document: Dictionary) -> Dictionary:
 	if display.has("error"):return {"ready":false,"reason":str(display.error)}
 	var stats:=Skills.source(document);display.skillSource=stats;display.recordSource=Record.source(document,stats);display.spellSource=Spells.source(document,stats)
 	return {"ready":true,"value":display}
-static func compose(display: Dictionary,projection: Dictionary,text,rules,revision: int) -> Dictionary:
+static func compose(display: Dictionary,projection: Dictionary,text,rules,revision: int,engine_text:=false) -> Dictionary:
 	var model: Dictionary=projection.get("record",{})
-	if not model.get("ready",false):return {"ready":false,"dependencies":projection.get("dependencies",[])}
+	if not model.get("ready",false):return {"ready":false,"revision":revision,"dependencies":projection.get("dependencies",[])}
 	var labels:={"title":{"text":text.raw({"strRef":0xf182})+", "+text.name(display,-1)}}
 	var race: String=model.subrace if not str(model.subrace).is_empty() else rules.title("racialtypes",int(model.race));var classes: Array=[]
 	for item in model.classes:classes.append(rules.title("classes",int(item.id))+" ("+Values.integer_text(item.level)+")")
@@ -32,9 +32,10 @@ static func compose(display: Dictionary,projection: Dictionary,text,rules,revisi
 		if page.get("ready",false):
 			for raw in page.get("entries",[]):
 				var entry: Dictionary=raw.duplicate(true)
-				if entry.get("summary",false):entry.name=text.raw({"strRef":entry.nameRef});entry.description={}
-				else:entry.name=rules.title(pair[2],int(entry.id));entry.icon=rules.icon(pair[2],int(entry.id));entry.description=rules.description(pair[2],int(entry.id))
+				if entry.get("summary",false):entry.name=text.raw({"strRef":entry.nameRef});entry.description=PackedByteArray() if engine_text else {}
+				else:entry.name=rules.title(pair[2],int(entry.id));entry.icon=rules.icon(pair[2],int(entry.id));entry.description=rules.record_description(pair[2],int(entry.id),engine_text)
 				entries.append(entry)
-		lists[pair[0]]={"entries":preload("res://systems/native_data/character_record_entries.gd").ordered(entries)}
-	var feats: Array=rules.record_feat_entries(display.get("feats",[]));lists["2"]={"entries":feats if rules.record_errors.is_empty() else []}
+		lists[pair[0]]={"ready":page.get("ready",false),"entries":preload("res://systems/native_data/character_record_entries.gd").ordered(entries)}
+	var feats: Array=rules.record_feat_entries(display.get("feats",[]),[],engine_text)
+	lists["2"]={"ready":rules.record_errors.is_empty(),"entries":feats if rules.record_errors.is_empty() else []}
 	return {"ready":true,"labels":labels,"portrait":rules.portrait({"replicated":display},4),"lists":lists,"revision":revision}

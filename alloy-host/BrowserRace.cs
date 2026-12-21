@@ -20,7 +20,7 @@ internal sealed partial class LiveArea
         private bool IsRace => Role == Race;
         private bool IsClassChoice => Role == ClassChoice;
         private bool IsPackageChoice => Role == PackageChoice;
-        private bool HasChoiceList => IsRace || IsClassChoice || IsPackageChoice || IsSkillChoice || IsDomains;
+        private bool HasChoiceList => IsRace || IsClassChoice || IsPackageChoice || IsSkillChoice || IsDomains || IsAssociate;
         private string _choiceFont = "";
 
         private void CreateChoiceList(GffStruct list)

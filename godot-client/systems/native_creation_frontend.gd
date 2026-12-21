@@ -354,7 +354,17 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		spells.prepared.connect(place)
 	spells.action_requested.connect(spells_action)
 	spells.finished.connect(spells_result)
-	associate=preload("res://systems/native_associate_chooser.gd").new();surface.add_child(associate);associate.configure(painter,text,base_catalog,cache_path);associate.prepared.connect(place);associate.action_requested.connect(associate_action_requested);associate.finished.connect(associate_result)
+	if alloy_creator!=null:
+		associate=load("res://tools/alloy/cx_creation_associate.gd").new()
+		add_child(associate)
+		associate.setup(alloy_creator,self,text,base_catalog)
+	else:
+		associate=preload("res://systems/native_associate_chooser.gd").new()
+		surface.add_child(associate)
+		associate.configure(painter,text,base_catalog,cache_path)
+		associate.prepared.connect(place)
+	associate.action_requested.connect(associate_action_requested)
+	associate.finished.connect(associate_result)
 	if alloy_creator!=null:
 		portrait=load("res://tools/alloy/cx_creation_portrait.gd").new(); add_child(portrait); portrait.setup(alloy_creator,self,text,base_catalog)
 	else:
@@ -598,10 +608,19 @@ func bind_associate(value_scope: Array,value: Dictionary,active_text,art,action:
 	var changed: bool=associate_scope!=value_scope or associate_context!=value or associate_text!=active_text or associate_art!=art
 	if child=="package-associate" and associate_scope==value_scope and associate_context.get("choices")==value.get("choices") and associate_context.get("storedType")==value.get("storedType") and associate.state.current_name==value.get("name") and associate_text==active_text and associate_art==art:changed=false
 	associate_scope=value_scope.duplicate();associate_context=value.duplicate(true);associate_text=active_text;associate_art=art;associate_action=action;associate_commit=commit
-	if changed and not associate_applying and child=="package-associate" and scope==associate_scope:open_associate()
+	if changed and not associate_applying and child=="package-associate" and scope==associate_scope:
+		serial+=1
+		ticket=scope+[serial,child]
+		open_associate()
 	return true
-func open_associate() -> void:
-	associate.set_context(associate_context,associate_text,associate_art,ticket);associate.open();associate.start()
+func open_associate(bind:=true) -> void:
+	if alloy_creator!=null:
+		if bind: associate.set_context(associate_context,associate_text,ticket)
+		associate.open_choice()
+	else:
+		if bind: associate.set_context(associate_context,associate_text,associate_art,ticket)
+		associate.open()
+		if bind: associate.start()
 func associate_action_requested(operation: String,value: Dictionary,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-associate" or not associate_action.is_valid():return
 	associate_applying=true;associate_action.call(operation,value,scope.duplicate(),value_ticket.duplicate());associate_applying=false
@@ -609,7 +628,7 @@ func associate_result(accepted: bool,value: Dictionary,value_ticket: Array) -> v
 	if not owns(value_ticket) or child!="package-associate" or not associate_commit.is_valid():return
 	associate_applying=true;var result: Variant=associate_commit.call(accepted,value,scope.duplicate());associate_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false):associate.open();return
+	if not result is Dictionary or not result.get("accepted",false):open_associate(false);return
 	if not accepted:accept_child(value_ticket,3)
 	else:retire_child();open_child(str(result.next),int(result.code))
 func alloy_dialog():
@@ -628,6 +647,7 @@ func alloy_dialog():
 		"package-domains":return domains
 		"package-school":return school
 		"package-spells":return spells
+		"package-associate":return associate
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
@@ -636,6 +656,7 @@ func open_child(tag: String,code: int=0x8010) -> void:
 	# still owns the draft. Publish Skills from that result before admission.
 	if alloy_creator!=null and tag=="package-configuration": alloy_creator.bind_source_skills()
 	if alloy_creator!=null and tag=="package-school": alloy_creator.bind_source_school()
+	if alloy_creator!=null and tag=="package-associate": alloy_creator.bind_source_associate()
 	if alloy_creator!=null and tag=="package-domains": alloy_creator.bind_source_domains()
 	serial+=1; child=tag; ticket=scope+[serial,tag]; main.dismiss()
 	if alloy_creator!=null: surface.visible=alloy_dialog()==null

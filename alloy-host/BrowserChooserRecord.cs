@@ -36,12 +36,12 @@ internal sealed partial class LiveArea
         private System.Drawing.Rectangle _recordClip, _recordTextClip;
         private int _recordPage = -1, _recordEnabled;
         private bool _recordMeasured, _recordReady;
-        private DbId RecordParent => IsCreation ? _panel : _listPage;
+        private DbId RecordParent => HasCreationRecord ? _panel : _listPage;
 
         internal void BeginRecord(int page, int enabled, string title, string portrait)
         {
             RequireActive();
-            if (!HasRecord || _requested || page is < -1 or > 3 || IsCreation && page < 0 || (enabled & ~15) != 0 ||
+            if (!HasRecord || _requested || page is < -1 or > 3 || HasCreationRecord && page < 0 || (enabled & ~15) != 0 ||
                 page != 0 && portrait.Length != 0 ||
                 page < 0 && (enabled != 0 || title.Length != 0 || portrait.Length != 0) ||
                 portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
@@ -55,16 +55,16 @@ internal sealed partial class LiveArea
             {
                 _recordPage = page;
                 _recordEnabled = enabled;
-                // PRE_PLAYMOD supplies a fixed details page. CG_MAIN attaches the same
+                // PRE_PLAYMOD supplies a fixed details page. Creation attaches the same
                 // sheet directly, with its authored width and resizebar position.
                 const float unit = TextObjects.UnitPerPixel;
-                string hook = IsCreation ? "charactersheet" : "Pages";
+                string hook = HasCreationRecord ? "charactersheet" : "Pages";
                 Vector3 origin = PanelHook(RecordParent, hook);
                 (_recordScene, _recordCamera) = MapScene("pnl_chrsht2");
                 _recordPanel = PartyControl("pnl_chrsht2", _scene, RecordParent, hook);
                 ObjectSlots.JoinScene(_recordPanel, Facade.ObjectShell(_recordPanel), _recordScene,
                     SceneDb.SceneFacade[_recordScene.Index]);
-                if (IsCreation)
+                if (HasCreationRecord)
                 {
                     HitFeed.Fold();
                     Vector4 header = SheetBox(SceneDb.HitObjBMin[_recordPanel.Index], SceneDb.HitObjBMax[_recordPanel.Index]);

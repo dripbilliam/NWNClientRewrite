@@ -33,7 +33,10 @@ func begin(session, creator, receipt: Dictionary) -> String:
 		return "Class requires an accepted Portrait on the current draft"
 	_data = {"original":int(_draft.classId), "picks":[], "visits":[]}
 	if not receipt.has("subraceOK"):
-		_first_class = 10 if OS.get_environment("NWNANALOG_ALLOY_CREATION_CLASS") == "10" else 2
+		match OS.get_environment("NWNANALOG_ALLOY_CREATION_CLASS"):
+			"3": _first_class = 3
+			"10": _first_class = 10
+			_: _first_class = 2
 	receipt.classChoice = _data
 	return _open(session, front)
 

@@ -118,18 +118,28 @@ internal sealed partial class LiveArea
         {
             row.Arrow = PartyControl(list == _feats[0] ? "ctl_cg_btn_right" : "ctl_cg_btn_left",
                 list.Scene, row.Button, "addremovebutton");
-            row.Info = PartyControl("ctl_cg_btn_help", list.Scene, row.Button, "helpbutton");
             SetScrollClip(row.Arrow, "up");
+            AttachRowHelp(row, list.Scene);
+        }
+
+        private static void AttachRowHelp(ChooserRow row, DbId scene)
+        {
+            row.Info = PartyControl("ctl_cg_btn_help", scene, row.Button, "helpbutton");
             SetScrollClip(row.Info, "up");
             ShowNoteObject(row.Info, false);
+        }
+
+        private static void PoseRowHelp(ChooserRow row, bool visible, bool held)
+        {
+            ShowNoteObject(row.Info, visible);
+            SetArrowPose(row.Info, held);
         }
 
         private static void PoseFeatControls(ChooserRow row, int slot, int pressed, int hover, bool busy)
         {
             int arrow = slot + FeatStride, info = arrow + FeatStride;
-            ShowNoteObject(row.Info, !busy && (hover == slot || hover == arrow || hover == info));
+            PoseRowHelp(row, !busy && (hover == slot || hover == arrow || hover == info), !busy && pressed == info);
             SetArrowPose(row.Arrow, !busy && row.Enabled && pressed == arrow);
-            SetArrowPose(row.Info, !busy && pressed == info);
         }
 
         private Vector4 FeatWindow(int side, int top, float sizeTime)

@@ -21,7 +21,10 @@ func _initialize() -> String:
 	var issue := super._initialize()
 	if not issue.is_empty(): return issue
 	_rows_dirty = true
-	return prepare_scroll(0)
+	return prepare_scroll(0) if _has_help else ""
+
+func _row_icon(entry: Dictionary) -> String:
+	return entry.icon
 
 func _publish_rows() -> String:
 	presented = false
@@ -30,7 +33,7 @@ func _publish_rows() -> String:
 	for index in state.entries.size():
 		var entry: Dictionary = state.entries[index]
 		issue = ClassDB.class_call_static(BACKEND, &"pre_list_row", view, 0, index,
-				int(entry.get("enabled", true)), entry.name, entry.icon, "", "", "", "")
+				int(entry.get("enabled", true)), entry.name, _row_icon(entry), "", "", "", "")
 		if not issue.is_empty(): return issue
 	_rows_dirty = false
 	return ""

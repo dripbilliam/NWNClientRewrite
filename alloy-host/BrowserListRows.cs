@@ -141,6 +141,7 @@ internal sealed partial class LiveArea
             if (IsChooser || HasChoiceList)
             {
                 if (list is not (0 or 3) || HasChoiceList && (list != 0 || !IsSkillChoice && third.Length != 0) ||
+                    IsAssociate && (flags != 1 || second.Length != 0) ||
                     fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
                     throw new InvalidDataException("Unknown character list fields.");
                 if (list == 3) AddLobbyPlayer(index, flags, first, second, third);
@@ -186,7 +187,7 @@ internal sealed partial class LiveArea
         internal Vector4 ListWindow(int list, int top, float sizeTime)
         {
             RequireActive();
-            if (IsFeatPopup && list == 0) return FeatPopupWindow(top, sizeTime);
+            if (IsScrollPopup && list == 0) return ScrollPopupWindow(top, sizeTime);
             if (IsPortrait) return PortraitWindow(list, top, sizeTime);
             if (UsesFeatRows) return FeatWindow(list, top, sizeTime);
             if (IsChooser || HasChoiceList) return ChooserWindow(list, top, sizeTime);
@@ -232,9 +233,9 @@ internal sealed partial class LiveArea
         internal void SetListRail(int list, float time, float offset, string up, string down)
         {
             RequireActive();
-            if (IsFeatPopup && list == 0)
+            if (IsScrollPopup && list == 0)
             {
-                if (!_creationHelpMeasured || _requested) throw new InvalidOperationException("Missing Feats popup scroll measurement.");
+                if (!_creationHelpMeasured || _requested) throw new InvalidOperationException("Missing popup scroll measurement.");
                 SetDescriptionRail(time, offset, up, down);
                 return;
             }

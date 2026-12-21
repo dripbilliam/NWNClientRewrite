@@ -28,7 +28,7 @@ internal sealed partial class LiveArea
             "Necromancy", "Transmutation"
         ];
         private bool HasRadioChoices => Role is Alignment or School;
-        internal bool HasCreationHelp => IsGender || HasRadioChoices || IsAttributes || HasChoiceList;
+        internal bool HasCreationHelp => IsGender || HasRadioChoices || IsAttributes || HasChoiceList && !IsAssociate;
         private bool _creationHelpMeasured;
 
         private void CreateCreationHelp(GffStruct source)

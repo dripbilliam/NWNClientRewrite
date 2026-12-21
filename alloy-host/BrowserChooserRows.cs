@@ -45,11 +45,12 @@ internal sealed partial class LiveArea
         private bool _chooserMeasured, _chooserReady;
 
         private DbId ChooserListBox => _controls[IsPortrait ? PortraitGrid : HasChoiceList ? ChoiceList : ChooserList];
-        private Vector4 ChooserViewport() => ChooserViewport(ChooserListBox);
+        private Vector4 ChooserViewport() => ChooserViewport(ChooserListBox, IsAssociate);
 
-        private static Vector4 ChooserViewport(DbId list)
+        private static Vector4 ChooserViewport(DbId list, bool textCorners = false)
         {
-            Vector3 top = PanelHook(list, "top"), bottom = PanelHook(list, "bottom");
+            Vector3 top = PanelHook(list, textCorners ? "text0" : "top");
+            Vector3 bottom = PanelHook(list, textCorners ? "text1" : "bottom");
             return SheetBox(Vector3.Min(top, bottom), Vector3.Max(top, bottom));
         }
 
@@ -152,6 +153,7 @@ internal sealed partial class LiveArea
                 {
                     AttachChoiceIcon(row, scene, icon);
                     if (feats != null) AttachFeatControls(row, feats);
+                    else if (IsAssociate) AttachRowHelp(row, scene);
                     if (IsSkillChoice) AttachSkillControls(row, caption);
                 }
                 else row.Caption = Caption("label0", "label1", caption);
@@ -203,12 +205,16 @@ internal sealed partial class LiveArea
                     (!row.Caption.IsNull && !Attached(row.Caption, row.Button)) ||
                     (!row.Image.IsNull && !Attached(row.Image, row.Button)) ||
                     IsDomains && (!Attached(row.Arrow, row.Button) || !Attached(row.Remove, row.Button)) ||
-                    UsesFeatRows && (!Attached(row.Arrow, row.Button) || !Attached(row.Info, row.Button)) ||
+                    UsesFeatRows && !Attached(row.Arrow, row.Button) ||
+                    (UsesFeatRows || IsAssociate) && !Attached(row.Info, row.Button) ||
                     IsSkillChoice && (!Attached(row.Down, row.Button) || !Attached(row.Up, row.Button) ||
                         !Attached(row.RankBox, row.Button) || !Attached(row.RankText, row.RankBox)))
                     throw new InvalidOperationException("Detached CX character chooser row.");
                 // The existing CG_PACKAGE rows stay mounted during an operation.
-                if (IsPackageChoice) row.Enabled = !busy;
+                if (IsPackageChoice || IsAssociate) row.Enabled = !busy;
+                if (IsAssociate)
+                    PoseRowHelp(row, !busy && (hover == first + i || hover == AssociateInfo + i),
+                        !busy && pressed == AssociateInfo + i);
                 if (IsSkillChoice) PoseSkillArrows(row, i, pressed, busy);
                 if (UsesFeatRows) PoseFeatControls(row, first + i, pressed, hover, busy);
                 if (IsDomains) PoseDomainArrows(row, pressed, chosen);
@@ -239,7 +245,7 @@ internal sealed partial class LiveArea
         private Vector4 ScrollChooserList(DbId list, DbId camera, SheetRail rail, int count, int step,
             int top, float sizeTime, out int actualTop)
         {
-            Vector4 box = ChooserViewport(list);
+            Vector4 box = ChooserViewport(list, IsAssociate);
             int total = checked(count * step);
             actualTop = Math.Clamp(top, 0, Math.Max(0, total - (int)MathF.Round(box.W)));
             DbCamera.SetPosition(camera, new(box.X * TextObjects.UnitPerPixel,
@@ -265,7 +271,8 @@ internal sealed partial class LiveArea
             if (slot is >= 40 and <= 45)
                 return _chooserRail.Bounds(ChooserListBox, slot switch { 44 => 1, 45 => 0, _ => slot - 38 });
             if (IsDomains) return DomainBounds(slot);
-            DbId child = SkillChild(slot);
+            DbId child = IsAssociate && slot >= AssociateInfo && slot - AssociateInfo < _chooserRows.Count
+                ? _chooserRows[slot - AssociateInfo].Info : SkillChild(slot);
             if (!_chooserMeasured || child.IsNull && (uint)(slot - ChooserRowBase) >= _chooserRows.Count)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (IsPortrait) return PortraitCellBounds(_chooserRows[slot - ChooserRowBase]);
@@ -298,7 +305,7 @@ internal sealed partial class LiveArea
         private object ChooserStats => new
         {
             record = RecordStats, server = LobbyServerStats(), players = LobbyPlayersStats(),
-            help = HasChoiceList ? DescriptionReceipt() : null,
+            help = HasChoiceList && HasDescription ? DescriptionReceipt() : null,
             points = IsSkillChoice ? ReadNumber(_labels[SkillPoints]) : null,
             cost = IsSkillChoice ? ReadNumber(_labels[SkillCost]) : null,
             page = _chooserPage, list = ChooserListBox.Value,

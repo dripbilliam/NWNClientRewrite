@@ -17,7 +17,7 @@ internal sealed partial class LiveArea
         ];
 
         private bool IsSkillChoice => Role == Skills;
-        private string ChoiceModel => IsDomains ? DomainRowModel : UsesFeatRows ? FeatRowModel : IsSkillChoice ? SkillRowModel : ChoiceRowModel;
+        private string ChoiceModel => IsAssociate ? AssociateRowModel : IsDomains ? DomainRowModel : UsesFeatRows ? FeatRowModel : IsSkillChoice ? SkillRowModel : ChoiceRowModel;
 
         private void CreateSkillHeader(GffStruct list)
         {

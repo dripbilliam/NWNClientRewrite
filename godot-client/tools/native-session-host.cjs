@@ -1591,6 +1591,7 @@ async function finish(reason){
       [c.view,c.scene,c.camera,c.panel,c.draws,c.frames,c.list,c.listScene,c.listCamera,last].every(positive);
     };
     const verifiedSchool=(s,first,last,p,accept)=>{
+     const familiar=accept&&['1','cancel'].includes(process.env.NWNANALOG_ALLOY_CREATION_FAMILIAR_CHECK);
      const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<9;
      if(s?.role!==30||s.model!=='pnl_chr_genm'||s.classId!==10||p.classId!==s.classId||
         s.packageId!==p.id||s.returnedView!==last||last<=s.view||!s.stale||!s.legacyIdle||
@@ -1600,14 +1601,47 @@ async function finish(reason){
         !s.views.every((v,i)=>v>(i?s.views[i-1]:first))||s.view<=s.views[2]||
         ![s.view,s.scene,s.camera,s.panel,s.draws,s.frames,s.button,s.helpTitle,s.helpDescription,
           s.helpList,s.text,s.inputBytes,s.vertices,s.generalBytes,s.generalVertices,last].every(positive)||
-        s.picks.join(',')!==[5,1000+p.index,3,2,0,2,0,16+s.chosen,accept?0:2,1].join(','))return false;
+        s.picks.join(',')!==[5,1000+p.index,3,2,0,2,0,16+s.chosen,...(familiar?[0,2,0]:[accept?0:2,1])].join(','))return false;
      if(!accept)return s.cancelled&&s.restored&&s.recommendedHelp&&!s.accepted&&s.spells===undefined;
      const b=s.spells;
-     return s.accepted&&s.unchanged&&s.retired&&!s.cancelled&&b?.role===28&&b.view>s.view&&b.view<last&&
-      b.requests===2&&b.slots===10&&b.cancelled&&b.stale&&[b.view,b.scene,b.camera,b.panel,b.issued,b.presents].every(positive);
+     if(!s.accepted||!s.unchanged||!s.retired||s.cancelled||b?.role!==28||b.view<=s.view||b.view>=last||
+        b.requests!==2||b.slots!==10||!b.stale||![b.view,b.scene,b.camera,b.panel,b.issued,b.presents].every(positive))return false;
+     if(!familiar)return b.cancelled&&!b.accepted&&s.familiar===undefined;
+     return b.accepted&&!b.cancelled&&positive(b.known)&&Number.isSafeInteger(b.memorized)&&b.memorized>=0&&
+      verifiedAssociate(s.familiar,b.view,last,p,true);
+    };
+    const verifiedAssociate=(a,first,last,p,accept)=>{
+     const index=n=>Number.isSafeInteger(n)&&n>=0;
+     const v=a?.preview, familiar=p.classId===10;
+     if(a?.role!==31||a.model!=='pnl_chr_genm'||a.classId!==p.classId||(!familiar&&p.classId!==3)||
+        a.packageId!==p.id||a.returnedView!==last||last<=a.view||!a.edited||!a.stale||!a.legacyIdle||
+        !positive(a.count)||!index(a.index)||a.index>=a.count||!index(a.id)||!Array.isArray(a.picks)||
+        !v||!index(v.portrait)||v.serial<=v.initial||
+        ![a.view,a.scene,a.camera,a.panel,a.draws,a.frames,a.list,a.listScene,a.listCamera,a.button,a.nameText,
+          a.nameVertices,a.edit,v.initial,v.serial,v.scene,v.camera,v.panel,v.title,v.fields,last].every(positive))return false;
+     if(familiar){
+      if(!accept||a.arcane!==1||a.view<=first)return false;
+     }else if(![a.views,a.issued,a.presents].every(seq=>Array.isArray(seq)&&seq.length===3&&seq.every(positive))||
+              !a.views.every((n,i)=>n>(i?a.views[i-1]:first))||a.view<=a.views[2])return false;
+     const picks=familiar?[1000+a.index]:[5,1000+p.index,3,2,0,2,0,1000+a.index];
+     if(familiar&&process.env.NWNANALOG_ALLOY_CREATION_FAMILIAR_CHECK==='cancel')return a.cancelled&&!a.accepted&&
+      a.picks.join(',')===[...picks,3,1].join(',')&&!a.customize&&a.unchanged&&a.retired&&a.generated&&a.generateSlot===2;
+     if(accept)return a.picks.join(',')===[...picks,3,0].join(',')&&a.accepted&&a.customize&&a.unchanged&&
+      a.retired&&a.generated&&a.generateSlot===2&&!a.cancelled&&a.help===undefined;
+     const h=a.help,s=a.skills;
+     return a.picks.join(',')===[...picks,100000+a.index,0,3,1].join(',')&&a.cancelled&&a.restored&&!a.accepted&&
+      h?.role===32&&h.model==='pnl_util_ok'&&h.view>a.view&&h.view<last&&h.covered&&h.stale&&
+      Array.isArray(a.tabs)&&a.tabs.join(',')==='17,16'&&s&&
+      [h.view,h.scene,h.camera,h.panel,h.issued,h.presents,h.text,h.inputBytes,h.vertices,
+       s.scene,s.camera,s.list,s.count].every(positive);
     };
     const verifiedPackageChoices=(p,join)=>{
-     const {domains,domainsOK,school,schoolOK,feats,spells,spellsOK,packages,skills,finalView}=p;
+     const {associate,associateOK,domains,domainsOK,school,schoolOK,feats,spells,spellsOK,packages,skills,finalView}=p;
+     if(join===0&&process.env.NWNANALOG_ALLOY_CREATION_CLASS==='3')return domains===undefined&&domainsOK===undefined&&
+      school===undefined&&schoolOK===undefined&&feats===undefined&&spells===undefined&&spellsOK===undefined&&
+      verifiedAssociate(associate,skills.returnedView,associate?.returnedView,packages,false)&&
+      verifiedAssociate(associateOK,associate.returnedView,finalView,packages,true);
+     if(associate!==undefined||associateOK!==undefined)return false;
      if(join===1)return packages.classId===1&&domains===undefined&&domainsOK===undefined&&
       school===undefined&&schoolOK===undefined&&verifiedFeats(feats,spells?.view)&&
       verifiedSpells(spells,spells?.returnedView,packages)&&verifiedSpellCommit(spellsOK,spells,finalView,packages);

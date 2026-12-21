@@ -109,11 +109,12 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 		source_frontend.domains.set_modal_owner(ui.modal_order,"other")
 		source_frontend.school.set_modal_owner(ui.modal_order,"other")
 		source_frontend.spells.set_modal_owner(ui.modal_order,"other")
+		source_frontend.associate.set_modal_owner(ui.modal_order,"other")
 	else:
 		source_frontend.spells.info_popup.set_modal_order(ui.modal_order)
 		ui.modal_surfaces.bind_layer(source_frontend.spells.info_popup,source_frontend)
-	source_frontend.associate.info_popup.set_modal_order(ui.modal_order)
-	ui.modal_surfaces.bind_layer(source_frontend.associate.info_popup,source_frontend)
+		source_frontend.associate.info_popup.set_modal_order(ui.modal_order)
+		ui.modal_surfaces.bind_layer(source_frontend.associate.info_popup,source_frontend)
 	if phase!="closed": stage_source(); refresh_source()
 func try_enter_source() -> void:
 	if dead or phase!="editing" or not is_instance_valid(source_frontend) or source_entered==summary_identity() or not source_frontend.main.layout_ready:return
@@ -231,7 +232,9 @@ func refresh_source() -> void:
 		if (not alloy or active=="package-domains") and source_binding_needed("package-domains",active):bind_source_domains()
 		if source_binding_needed("package-spells",active):source_frontend.bind_spells(summary_identity(),spell_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,enter_source_spells,edit_source_spells,commit_source_spells)
 		source_frontend.bind_post(summary_identity(),continue_source_creation)
-		if source_binding_needed("package-associate",active):source_frontend.bind_associate(summary_identity(),associate_source_model(summary_identity()),ui.text,ui.desktop.art,associate_source_action,commit_source_associate)
+		if (not alloy or active=="package-associate") and source_binding_needed("package-associate",active):bind_source_associate()
+		if active=="package-associate" and source_text_revision!=int(ui.text.revision) and not associate_preview.is_empty():
+			project_associate()
 		source_text_revision=int(ui.text.revision); source_frontend.classes=rules.rows("classes"); source_frontend.context.classBase=int(rules.draft.classId)
 		var signature:=summary_identity()+[int(rules.draft.gender),int(rules.draft.raceId)]
 		if source_binding_needed("portraitbutton",active) and signature!=source_portrait_signature:
@@ -332,6 +335,10 @@ func continue_source_creation(identity: Array,code: int) -> Dictionary:
 	if not result.get("ready",false):return result
 	result.next="package-"+str(result.child) if not str(result.child).is_empty() else ""
 	return result
+func bind_source_associate() -> void:
+	var identity:=summary_identity()
+	source_frontend.bind_associate(identity,associate_source_model(identity),ui.text,null if alloy else ui.desktop.art,associate_source_action,commit_source_associate)
+
 func associate_source_model(identity: Array) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity():return {}
 	var context:=preload("res://systems/native_data/creation_post_feats.gd").creation_source(rules)
@@ -357,7 +364,10 @@ func associate_source_action(operation: String,value: Dictionary,identity: Array
 	elif operation=="name":rules.draft[kind.field+"Name"]=str(value.name)
 	elif operation=="generate":associate_name_request=capture;dispatch_associate_name()
 	elif operation=="preview":
-		associate_preview=capture;var name:=str(value.resource)
+		# A previous selection can finish while the new UTC is still in the asset queue.
+		associate_work.retire()
+		associate_preview=capture
+		var name:=str(value.resource)
 		if associate_templates.has(name):project_associate()
 		else:enqueue(name,2027,"associate",name)
 func dispatch_associate_name(_prepared_scope: Array=[]) -> void:
@@ -369,9 +379,13 @@ func dispatch_associate_name(_prepared_scope: Array=[]) -> void:
 	var id: int=associate_names.request_name(summary_identity())
 	if id>=0:associate_name_jobs[id]=associate_name_request;associate_name_request={}
 func associate_name_ready(id: int,value: Dictionary) -> void:
-	if not associate_name_jobs.has(id):return
-	var request: Dictionary=associate_name_jobs[id];associate_name_jobs.erase(id)
-	if not associate_request_current(request):return
+	var request: Dictionary=associate_name_jobs.get(id,{})
+	associate_name_jobs.erase(id)
+	if not associate_request_current(request):
+		# The worker permits one job per draft. Its retired result still frees
+		# the slot needed by the current panel's queued Generate request.
+		if not associate_name_request.is_empty():dispatch_associate_name()
+		return
 	var accepted: bool=source_frontend.associate.name_result(value,request.ticket,int(request.value.revision),bool(request.value.get("acceptAfter",false)))
 	if accepted and value.get("ready",false) and associate_request_current(request):
 		var context:=preload("res://systems/native_data/creation_post_feats.gd").creation_source(rules)
@@ -391,18 +405,31 @@ func associate_projected() -> void:
 	if not dependencies.is_empty():return
 	var source:=preload("res://systems/native_data/creation_associate_preview.gd").source(associate_templates.get(str(associate_preview.value.resource),{}))
 	if not source.get("ready",false):return
-	var value:=preload("res://systems/native_data/creation_associate_preview.gd").compose(source.value,associate_work.result,ui.text,ui.desktop.rules,int(ui.text.revision))
+	var value:=preload("res://systems/native_data/creation_associate_preview.gd").compose(source.value,associate_work.result,ui.text,ui.desktop.rules,int(ui.text.revision),alloy)
 	source_frontend.associate.present_preview(value,associate_preview.ticket,int(associate_preview.value.selection))
+func release_associate_requests() -> void:
+	associate_preview={}
+	associate_work.retire()
+	associate_name_request={}
+	associate_name_jobs.clear()
+
 func commit_source_associate(accepted: bool,value: Dictionary,identity: Array) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity():return {}
 	if not accepted:
 		if not rules.reset_source_choices():return {}
+		release_associate_requests()
+		if source_spells.owner!=null:
+			spells_request+=1
+			source_spells.close()
+			spells_status={"ready":false}
+		source_feats.reset_selection()
 		source_post.reset();render();return {"accepted":true,"code":3}
 	var model:=associate_source_model(identity);var state:=preload("res://systems/native_data/creation_associate_state.gd").new();state.configure(model.get("choices",{}),model.get("storedType"),model.get("name"))
 	var ids: Array=state.entries.map(func(entry):return int(entry.id));var index:=ids.find(int(value.get("id",-1)))
 	if not state.select_index(index) or not value.get("name") is String:return {}
 	state.set_name(value.name);var committed:=state.commit()
 	if not committed.get("ready",false) or committed.field!=value.get("field"):return {}
+	release_associate_requests()
 	rules.draft[committed.field]=int(committed.id);rules.draft[committed.field+"Name"]=committed.name;render()
 	return {"accepted":true,"code":0,"next":"package-post-skills"}
 func bind_source_school() -> void:
@@ -897,7 +924,7 @@ func observe(state: Dictionary) -> void:
 	elif phase=="waiting" and str(state.get("phase","")) in ["area-loading","playing"]: finish_view()
 func finish_view() -> void:
 	if is_instance_valid(tail):tail.retire()
-	associate_name_request={};associate_name_jobs.clear();associate_preview={};associate_work.retire()
+	release_associate_requests()
 	draft_scope+=1; phase="closed";spells_request+=1;source_spells.close();spells_status={"ready":false};source_entered=[];source_fallback=false
 	if is_instance_valid(preview): preview.stop()
 	if is_instance_valid(voice): voice.reset()

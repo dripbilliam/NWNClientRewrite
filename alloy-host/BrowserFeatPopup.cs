@@ -16,17 +16,17 @@ internal sealed partial class LiveArea
             ["OkButton", "CancelButton", null, null, "TGuiLabel", null, "FeatsList"];
 
         private bool IsFeatPopup => Role is FeatInfo or FeatGroup;
+        private bool IsScrollPopup => IsFeatPopup || Role == OkScroll;
         private int _featGroupCount = -1, _featGroupSelected = -1;
         private DbId FeatText => _labels[CreationHelp];
 
-        private void CreateFeatDocument(GffStruct source)
+        private void CreatePopupDocument(GffStruct source)
         {
-            // Both dialogs use the installed ctl_cg_spinfo, with a wrapped
-            // EditBox for information and individual StringGob lines for choices.
+            // Use the edit control from the active dialog and wrap everything except group choices.
             (_descriptionScene, _descriptionCamera) = MapScene(JournalName(source, "Obj_ResRef"));
             CreateText(CreationHelp, source, DescriptionBox);
             if (Role == FeatGroup) TextSlots.SetColorSelected(FeatText, 1, 1, 0, 1);
-            else _ = JournalAnchor(_panel, "icon");
+            else if (Role == FeatInfo) _ = JournalAnchor(_panel, "icon");
         }
 
         private void SetFeatPopupLabel(int slot, string value)
@@ -91,17 +91,17 @@ internal sealed partial class LiveArea
             if (index + 1 == _featGroupCount) TextSlots.RefreshDisplay(FeatText);
         }
 
-        private void RequireFeatPopup()
+        private void RequirePopupDocument()
         {
             if (Role == FeatGroup && (_featGroupCount < 0 || _featGroupCount > 0 && DescriptionDoc.LineCount != _featGroupCount) ||
                 DescriptionDoc.LineCount == 0 || DescriptionStep <= 0 || DescriptionHeight <= 0)
-                throw new InvalidOperationException("Missing or incomplete Feats popup document.");
+                throw new InvalidOperationException("Missing or incomplete popup document.");
         }
 
-        private Vector4 FeatPopupWindow(int top, float sizeTime)
+        private Vector4 ScrollPopupWindow(int top, float sizeTime)
         {
-            if (_requested || top < 0) throw new InvalidOperationException("Invalid Feats popup scroll input.");
-            RequireFeatPopup();
+            if (_requested || top < 0) throw new InvalidOperationException("Invalid popup scroll input.");
+            RequirePopupDocument();
             _creationHelpMeasured = false;
             var metrics = MeasureDescription(top, sizeTime);
             _creationHelpMeasured = true;

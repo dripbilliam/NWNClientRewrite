@@ -26,7 +26,6 @@ var _encouraged := 0
 var _text_revision := -1
 var _labels_bound := false
 var _status := ""
-var _summary_source: Array = []
 
 func setup(creator, frontend, _painter, text, source, _cache_path: String) -> void:
 	_creator = creator
@@ -101,7 +100,6 @@ func dismiss() -> void:
 	set_process(false)
 	_enabled = 0
 	_encouraged = 0
-	_summary_source.clear()
 	record.retire()
 	for list in _lists: list.top = 0
 
@@ -122,7 +120,6 @@ func _initialize() -> String:
 	if not extent is Rect2 or not extent.is_finite() or not extent.has_area(): return "Missing CG_MAIN extent"
 	_size = extent.size
 	_labels_bound = false
-	_summary_source.clear()
 	admitted_revision = revision
 	return ""
 
@@ -135,41 +132,10 @@ func _captions() -> String:
 		if not issue.is_empty(): return issue
 	return ""
 
-func _statistics(labels: Dictionary) -> String:
-	for ability in Sheet.ABILITIES:
-		var issue := record.send_field("l" + str(ability[1]), text_owner.raw({"strRef":int(ability[2])}))
-		if not issue.is_empty(): return issue
-	for key in labels:
-		if key == "title": continue
-		var hook: String = "racealignclass" if key == "classes" else key
-		var issue := record.send_field(hook, str(labels[key].text))
-		if not issue.is_empty(): return issue
-	# The live creation draft does not supply an imported character history.
-	return ClassDB.class_call_static(BACKEND, &"pre_record_details", view, record.DETAIL_FONT, PackedByteArray())
-
 func _summary() -> String:
 	var model: Dictionary = _front.summary_model
 	if not model.is_empty() and model.get("scope", []) != scope: return "Stale CG_MAIN draft"
-	var source := [view, text_owner.revision, model]
-	if _summary_source == source and record._page == record_index: return record.submit_selection()
-	if _summary_source != source:
-		record.clear_selection()
-		_lists[1].top = 0
-		_lists[2].top = 0
-	_summary_source = source
-	record.change_page(view, record_index)
-	var labels: Dictionary = model.get("labels", {})
-	var title := str(labels.get("title", {}).get("text", ""))
-	var portrait := str(model.get("portrait", "")) if record_index == 0 else ""
-	var issue: String = ClassDB.class_call_static(BACKEND, &"pre_record_begin", view, record_index, 15, title, portrait)
-	if not issue.is_empty(): return issue
-	if record_index == 0:
-		issue = _statistics(labels)
-	else:
-		var data: Dictionary = model.get("lists", {}).get(str(record_index), {})
-		issue = record.publish_entries(data.entries if data.get("ready", false) else [])
-	if not issue.is_empty(): return issue
-	return prepare_scroll(1)
+	return record.creation_summary(model)
 
 func sync() -> String:
 	if view <= 0 or admitted_revision != revision or not is_current(): return "Stale CG_MAIN placement"

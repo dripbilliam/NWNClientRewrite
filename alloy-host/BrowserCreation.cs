@@ -17,7 +17,20 @@ internal sealed partial class LiveArea
         ];
         private int _creationEncouraged;
         private bool IsCreation => Role == Creation;
-        internal bool HasRecord => IsChooser || IsCreation;
+
+        private const int Associate = 31, OkScroll = 32, AssociateInfo = 100000, AssociateNameLimit = 32;
+        private const int AssociateMask = 15 | (15 << 16);
+        private const string AssociateRowModel = "ctl_cg_btn_famil";
+        private static readonly string?[] AssociateTags =
+            ["OkButton", "CancelButton", "GenNameButton", "NameEditBox", "Title", "TGuiLabel", null, "FamListBox"];
+        private static readonly string?[] OkScrollTags = ["OkButton", null, null, null, null, null, "editscroll"];
+        private bool IsAssociate => Role == Associate;
+        private bool AssociateSlot(int slot) => slot is FirstEdit or >= 16 and <= 19 ||
+            slot >= AssociateInfo && slot - AssociateInfo < _chooserRows.Count ||
+            slot >= RecordRowBase && slot - RecordRowBase < _recordRows.Count;
+
+        private bool HasCreationRecord => IsCreation || IsAssociate;
+        internal bool HasRecord => IsChooser || HasCreationRecord;
 
         private void CreateCreation()
         {

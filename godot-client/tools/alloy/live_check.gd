@@ -1114,6 +1114,12 @@ func _check_chooser(lobby, renderer) -> String:
 	if lobby.connection == previous_connection: return "Reused the previous connection"
 	if _chooser_sample.is_empty():
 		if result.has("connectStatus") and not _finish_connect_status(lobby, renderer):
+			var status = lobby.connect_status
+			var native: Dictionary = renderer.stats()
+			result.connectFailure = {"connection":lobby.connection, "observed":_connect_sample.get("connection", -1),
+					"view":_connect_sample.get("view", -1), "wait":_connect_sample.get("waitingView", -1),
+					"retired":native.preBrowserRetired, "chooser":chooser.view, "current":status.view,
+					"visible":status.visible, "presented":status.presented, "released":status.scope.is_empty()}
 			return "Missing CX connection status presentation or retirement before character selection"
 		if not result.choosers.is_empty() and _active_chooser_view(result.choosers.back()) >= chooser.view:
 			return "CX character chooser reused a retired view"

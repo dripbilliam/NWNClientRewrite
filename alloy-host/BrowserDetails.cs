@@ -27,10 +27,10 @@ internal sealed partial class LiveArea
         private float _descriptionSpan;
         private bool _railReady;
         private int _enabled, _checks;
-        private bool HasDescription => Role == Details || HasCreationHelp || IsFeatPopup;
+        private bool HasDescription => Role == Details || HasCreationHelp || IsScrollPopup;
         private int DescriptionSlot => Role == Details ? Description : CreationHelp;
-        private int DescriptionViewport => IsFeatPopup ? 28 : HasCreationHelp ? 29 : Description;
-        private int DescriptionThumb => IsFeatPopup ? 40 : HasCreationHelp ? 50 : 41;
+        private int DescriptionViewport => IsScrollPopup ? 28 : HasCreationHelp ? 29 : Description;
+        private int DescriptionThumb => IsScrollPopup ? 40 : HasCreationHelp ? 50 : 41;
         private DbId DescriptionBox => _controls[DescriptionSlot];
         private TextDoc DescriptionDoc => TextObjects.Of(_labels[DescriptionSlot]) ??
             throw new InvalidOperationException("Missing browser description document.");
@@ -280,7 +280,7 @@ internal sealed partial class LiveArea
             {
                 scene = _descriptionScene.Value, camera = _descriptionCamera.Value, text = _labels[DescriptionSlot].Value,
                 list = DescriptionBox.Value, model = SceneDb.ObjModel[DescriptionBox.Index]?.Name, font = doc.Font?.Name,
-                clipped = !_descriptionClip.IsEmpty, inputBytes = HasCreationHelp ? EditSelect.Joined(doc).Length : (int?)null,
+                clipped = !_descriptionClip.IsEmpty, inputBytes = HasCreationHelp || Role == OkScroll ? EditSelect.Joined(doc).Length : (int?)null,
                 lines = doc.LineCount, vertices = doc.QuadVerts, runs = doc.RunCount, top = metrics.Y, total = metrics.X,
                 step = metrics.Z, viewport = metrics.W, span = _descriptionSpan, rail = _descriptionRail.Stats
             };

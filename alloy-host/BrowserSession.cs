@@ -62,19 +62,20 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is not (>= 2 and <= 4 or 14 or 26 or 27))
+            if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is not (>= 2 and <= 4 or 14 or 26 or 27 or 32))
                 throw new InvalidOperationException("Stale browser dialog admission.");
             if (_preBrowser != null)
             {
                 // Each nested dialog belongs to its own admitted parent.
-                if ((RequireBrowser(parentView).Role, role) is not ((3, 4) or (13, 14) or (25, 26 or 27) or (28, 26)) || _preNotice != null)
+                if ((RequireBrowser(parentView).Role, role) is not ((3, 4) or (13, 14) or (25, 26 or 27) or (28, 26) or (31, 32)) || _preNotice != null)
                     throw new InvalidOperationException("Invalid browser notice owner.");
                 _preBrowserShown = false;
+                if (role == 32) _preBrowser.BlurEditors();
                 _preNotice = new LiveArea.BrowserPanel(_resources!, view, role);
                 return 0;
             }
             var menu = RequirePreMain(parentView);
-            if (!menu.Multiplayer || role is 14 or 26 or 27) throw new InvalidOperationException("Invalid browser dialog owner.");
+            if (!menu.Multiplayer || role is 14 or 26 or 27 or 32) throw new InvalidOperationException("Invalid browser dialog owner.");
             _preMainShown = false;
             menu.CutHint();
             _preBrowser = new LiveArea.BrowserPanel(_resources!, view, role);

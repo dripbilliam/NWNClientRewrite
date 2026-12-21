@@ -416,7 +416,7 @@ func _main_frame(session, delta: float) -> void:
 			_accept("Expired CX character confirmation")
 			return
 		notice = lobby.confirmation
-	if creating and creation in [front.feats, front.spells] and creation.popup.wanted:
+	if creating and creation in [front.feats, front.spells, front.associate] and creation.popup.wanted:
 		if not creation.popup.is_current():
 			_accept("Expired CX character choice popup")
 			return

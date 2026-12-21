@@ -173,6 +173,9 @@ func _spells(session, creator) -> String:
 	retired_view = dialog.view
 	_data.spells = {"role":panel.role, "view":dialog.view, "scene":panel.scene, "camera":panel.camera,
 			"panel":panel.panel, "issued":panel.issued, "presents":panel.presents, "slots":_slot_counts.size()}
+	return _book_action(session, dialog)
+
+func _book_action(session, dialog) -> String:
 	return _click(session, dialog, "cancelbutton", 1)
 
 func finish(creator, receipt: Dictionary, panel: Dictionary) -> String:
