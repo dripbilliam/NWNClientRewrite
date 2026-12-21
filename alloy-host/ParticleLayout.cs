@@ -253,6 +253,51 @@ public static unsafe partial class EngineLayout
         RtDialogCamera = Member("dialogCamera", sizeof(byte));
         RtInCutscene = Member("inCutscene", sizeof(int));
         RequireHostRuntimeLayout();
+
+        // NuiFlush and NuiWindows use the layout of our actual native queue.
+        var nk = NWNAnalog.AlloyHost.NuklearContext.NativeLayout;
+        NkCtxDeltaTime = nk.Delta;
+        NkCtxDrawCmdCount = nk.Count;
+        NkCtxDrawCmdOffset = nk.Offset;
+        NkCtxMemPtr = nk.Memory;
+        NkCtxMemAllocated = nk.Allocated;
+        NkCtxWindowBegin = nk.Begin;
+        NkCtxSeq = nk.Seq;
+        NkWinNext = nk.Next;
+        NkWinSeq = nk.WinSeq;
+        NkWinName = nk.WinName;
+        NkWinFlags = nk.WinFlags;
+        NkWinBounds = nk.WinBounds;
+        NkWinBufBegin = nk.WinBufBegin;
+        NkWinBufEnd = nk.WinBufEnd;
+        NkWinBufLast = nk.WinBufLast;
+        NkCmdType = nk.CmdType;
+        NkCmdNext = nk.CmdNext;
+        NkCmdScissorX = nk.CmdScissorX;
+        NkCmdScissorY = nk.CmdScissorY;
+        NkCmdScissorW = nk.CmdScissorW;
+        NkCmdScissorH = nk.CmdScissorH;
+        NkCmdRectFilledX = nk.CmdRectFilledX;
+        NkCmdRectFilledY = nk.CmdRectFilledY;
+        NkCmdRectFilledW = nk.CmdRectFilledW;
+        NkCmdRectFilledH = nk.CmdRectFilledH;
+        NkCmdLineColor = nk.CmdLineColor;
+        NkCmdCurveColor = nk.CmdCurveColor;
+        NkCmdRectColor = nk.CmdRectColor;
+        NkCmdRectFilledColor = nk.CmdRectFilledColor;
+        NkCmdRectMultiLeft = nk.CmdRectMultiLeft;
+        NkCmdCircleColor = nk.CmdCircleColor;
+        NkCmdCircleFilledColor = nk.CmdCircleFilledColor;
+        NkCmdArcColor = nk.CmdArcColor;
+        NkCmdArcFilledColor = nk.CmdArcFilledColor;
+        NkCmdTriangleColor = nk.CmdTriangleColor;
+        NkCmdTriangleFilledColor = nk.CmdTriangleFilledColor;
+        NkCmdPolygonColor = nk.CmdPolygonColor;
+        NkCmdPolygonFilledColor = nk.CmdPolygonFilledColor;
+        NkCmdPolylineColor = nk.CmdPolylineColor;
+        NkCmdTextBackground = nk.CmdTextBackground;
+        NkCmdImageHandle = nk.CmdImageHandle;
+        NkCmdImageColor = nk.CmdImageColor;
     }
 
     internal static void RequireHostRuntimeLayout()

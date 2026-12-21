@@ -31,6 +31,16 @@ _Static_assert(sizeof(struct nk_draw_vertex_layout_element) == 0x10, "vertex lay
 _Static_assert(NK_FORMAT_FLOAT == 6 && NK_FORMAT_R8G8B8A8 == 11 && NK_FORMAT_COUNT == 19, "vertex formats");
 _Static_assert(NK_COMMAND_SCISSOR == 1 && NK_COMMAND_RECT_FILLED == 5 && NK_COMMAND_IMAGE == 17, "NUI commands");
 
+/* NkWindow.Name spans 64 bytes. NuiWindows uses a 0x400-byte scratch window.
+ * NkCommand.Colours reads contiguous spans for multi-colour and text. */
+_Static_assert(NK_WINDOW_MAX_NAME == 64 && sizeof(struct nk_window) <= 0x400, "NUI window");
+_Static_assert(sizeof(nk_size) == 8 && sizeof(struct nk_rect) == 16 &&
+               sizeof(struct nk_color) == 4 && offsetof(struct nk_color, a) == 3, "NUI command fields");
+_Static_assert(offsetof(struct nk_command_rect_multi_color, right) ==
+               offsetof(struct nk_command_rect_multi_color, left) + 3 * sizeof(struct nk_color), "NUI rect colours");
+_Static_assert(offsetof(struct nk_command_text, foreground) ==
+               offsetof(struct nk_command_text, background) + sizeof(struct nk_color), "NUI text colours");
+
 struct nwn_nui {
     struct nk_context ctx;
     struct nk_buffer cmds;
@@ -96,15 +106,33 @@ API size_t nwn_nui_queued(const struct nwn_nui *n)
     return n && n->initialized ? n->ctx.memory.allocated : 0;
 }
 
-/* Offsets come from this build, never from the original executable. */
-API const int *nwn_nui_layout(void)
+/* Offsets from this build, in NuklearContext.Layout order. Reject mismatched tables. */
+API const int *nwn_nui_layout_checked(size_t bytes)
 {
     static const int layout[] = {
         sizeof(struct nk_context), offsetof(struct nk_context, delta_time_seconds),
         offsetof(struct nk_context, draw_list.cmd_count), offsetof(struct nk_context, draw_list.cmd_offset),
         offsetof(struct nk_context, memory.memory.ptr), offsetof(struct nk_context, memory.allocated),
         offsetof(struct nk_context, begin), offsetof(struct nk_context, seq),
-        sizeof(struct nk_window), offsetof(struct nk_window, next), NK_WINDOW_HIDDEN
+        sizeof(struct nk_window), offsetof(struct nk_window, next), NK_WINDOW_HIDDEN,
+        offsetof(struct nk_window, seq), offsetof(struct nk_window, name_string),
+        offsetof(struct nk_window, flags), offsetof(struct nk_window, bounds),
+        offsetof(struct nk_window, buffer.begin), offsetof(struct nk_window, buffer.end),
+        offsetof(struct nk_window, buffer.last), offsetof(struct nk_command, type),
+        offsetof(struct nk_command, next), offsetof(struct nk_command_scissor, x),
+        offsetof(struct nk_command_scissor, y), offsetof(struct nk_command_scissor, w),
+        offsetof(struct nk_command_scissor, h), offsetof(struct nk_command_rect_filled, x),
+        offsetof(struct nk_command_rect_filled, y), offsetof(struct nk_command_rect_filled, w),
+        offsetof(struct nk_command_rect_filled, h), offsetof(struct nk_command_line, color),
+        offsetof(struct nk_command_curve, color), offsetof(struct nk_command_rect, color),
+        offsetof(struct nk_command_rect_filled, color),
+        offsetof(struct nk_command_rect_multi_color, left), offsetof(struct nk_command_circle, color),
+        offsetof(struct nk_command_circle_filled, color), offsetof(struct nk_command_arc, color),
+        offsetof(struct nk_command_arc_filled, color), offsetof(struct nk_command_triangle, color),
+        offsetof(struct nk_command_triangle_filled, color), offsetof(struct nk_command_polygon, color),
+        offsetof(struct nk_command_polygon_filled, color), offsetof(struct nk_command_polyline, color), offsetof(struct nk_command_text, background), offsetof(struct nk_command_image, img.handle),
+        offsetof(struct nk_command_image, col),
+        offsetof(struct nk_context, count)
     };
-    return layout;
+    return bytes == sizeof(layout) ? layout : NULL;
 }

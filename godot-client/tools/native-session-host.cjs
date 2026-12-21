@@ -2221,6 +2221,7 @@ async function finish(reason){
    if(file.endsWith('.gd')&&!sourceFiles.includes('tools/alloy/'+file))sourceFiles.push('tools/alloy/'+file);
   }
   const host='../alloy-host',bin='../.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64';
+  sourceFiles.push(host+'/nui/context.c');
   for(const dir of [host,bin]){
    for(const entry of await fs.readdir(path.join(project,dir),{withFileTypes:true})){
     if(entry.isFile()&&(dir===host?/\.(cs|csproj|ps1|lock\.json)$/:/\.(dll|deps\.json|runtimeconfig\.json)$/).test(entry.name))

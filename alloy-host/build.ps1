@@ -16,7 +16,7 @@ if ($LASTEXITCODE -or $changes) { throw "The pinned Alloy sources have local cha
 
 # Approved standalone entries live on a separate CX branch. The
 # original source tree remains at its pin. Restore an absent worktree only.
-$posePin = '860c2848b3b916d2f4b807369a41ad025910cd5c'
+$posePin = '67dc2c4ab3855c003c7106eeeb71acafe1e10e3d'
 $poseCx = Join-Path $root 'references/cx-standalone-pose'
 $bundle = Join-Path $PSScriptRoot 'standalone-pose.bundle'
 $listed = git -C $cx bundle list-heads $bundle
@@ -73,6 +73,15 @@ foreach ($lib in 'cxrs', 'cxfsr', 'cxatlas') {
     }
 }
 
+$nuiScript = "$PSScriptRoot/build-nui.ps1"
+$nuiVersion = "$((Get-FileHash -LiteralPath $nuiScript).Hash) $((Get-FileHash -LiteralPath "$PSScriptRoot/nui/context.c").Hash)"
+$nuiStamp = "$native/nwnnui.build"
+if ($RebuildNative -or -not (Test-Path -LiteralPath "$native/nwnnui.dll") -or
+    -not (Test-Path -LiteralPath $nuiStamp) -or (Get-Content -LiteralPath $nuiStamp -Raw).Trim() -ne $nuiVersion) {
+    & $nuiScript -OutputDirectory $native
+    Set-Content -LiteralPath $nuiStamp -Value $nuiVersion
+}
+
 # The test build never overwrites a live client's host assembly or DLL.
 if ($CheckNuiInputs) {
     $jui = Join-Path $root 'runtime-logs/local-multiplayer-server/override/godot_nui_jui.jui'
@@ -82,7 +91,8 @@ if ($CheckNuiInputs) {
     }
     $out = Join-Path $out 'nui56/isolated'
     $bin = Join-Path $out 'bin/NWNAnalog.AlloyHost/release_win-x64'
-    & "$PSScriptRoot/build-nui.ps1" -OutputDirectory $bin
+    $nuiKey = Join-Path $root '../FullDecomp/NwnRootInstall/data/nwn_base.key'
+    if (-not (Test-Path -LiteralPath $nuiKey)) { throw 'Missing installed base key for the NUI draw check.' }
 }
 
 $settings = @{
@@ -103,7 +113,7 @@ try {
     & $dotnet build $project --configuration Release --artifacts-path $out --no-restore -p:UseSharedCompilation=false
     if ($LASTEXITCODE) { throw 'Alloy host build failed.' }
     if ($CheckNuiInputs) {
-        & "$bin/NWNAnalog.AlloyHost.exe" --check-nui-inputs $jui
+        & "$bin/NWNAnalog.AlloyHost.exe" --check-nui-inputs $jui $nuiKey
         if ($LASTEXITCODE) { throw 'Nuklear input lifetime check failed.' }
     }
 } finally {

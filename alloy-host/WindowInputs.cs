@@ -66,6 +66,7 @@ internal static unsafe partial class WindowInputs
         int[] rect = _rect ?? throw new InvalidOperationException("Missing GUI window inputs.");
         fixed (int* p = rect) GuiPass.InstallStandalone(log, p + 2, p + 3);
         if (!GuiPass.Capturing) throw new InvalidOperationException($"CX GUI startup refused. {GuiPass.Stats()}");
+        fixed (int* p = rect) NuiFlush.InstallStandalone(log, p + 2, p + 3);
         LiveClient.InstallUi(log);
     }
 
@@ -96,6 +97,7 @@ internal static unsafe partial class WindowInputs
     {
         if (_rect == null) return;
         LiveClient.ReleaseUi();
+        NuiFlush.ReleaseStandalone();
         GuiPass.ReleaseStandalone();
         ReleaseCodepage();
         fixed (float* clock = _seconds!) FrameDelta.UnbindStandalone(clock);
