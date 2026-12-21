@@ -133,7 +133,7 @@ internal static class NuiInputCheck
     }
 
     private static Bounds CheckWidgetLifetime(VkBackend vk, InstalledScene scene, NuklearContext owner, JsonElement child,
-                                              Bounds? hover = null)
+                                              Bounds? hover = null, bool priorHit = false)
     {
         nint ctx = owner.Live.Context;
         string name = "JsonWindow::" + child.GetProperty("id").GetString();
@@ -155,7 +155,7 @@ internal static class NuiInputCheck
             if (!visible) throw new InvalidOperationException("Missing NUI lifetime window.");
             nint window = nk_window_find(ctx, name);
             RustHost.NuiWidgetStatus(out _, out _, out _);
-            nk_layout_space_begin(ctx, Static, bounds.H, 3);
+            nk_layout_space_begin(ctx, Static, bounds.H, priorHit ? 4 : 3);
             try
             {
                 // Push the label below the current clip and require the real CX cull.
@@ -163,7 +163,17 @@ internal static class NuiInputCheck
                 if (NuiService.RenderStandalone(ctx, window, 1, -1, false, false, [], [],
                         () => throw new InvalidOperationException("CX ran a clipped label.")))
                     throw new InvalidOperationException("CX did not cull the clipped label.");
-                nk_layout_space_push(ctx, new Bounds { X = 0, Y = 0, W = 200, H = 35 });
+                var overlap = new Bounds { X = 0, Y = 0, W = 200, H = 35 };
+                if (priorHit)
+                {
+                    var button = layout.GetProperty("root").GetProperty("children")[1];
+                    nk_layout_space_push(ctx, overlap);
+                    if (!NuiService.RenderStandalone(ctx, window, 2, -1, false, false,
+                            System.Text.Encoding.UTF8.GetBytes(button.GetProperty("id").GetString()!), [],
+                            () => nk_button_label(ctx, button.GetProperty("label").GetString()!)))
+                        throw new InvalidOperationException("CX rejected the button under the failing label.");
+                }
+                nk_layout_space_push(ctx, overlap);
                 failed = nk_widget_bounds(ctx);
                 if (hover.HasValue && (!NuiHitTest.OverCurrent(ctx) || !NuiHitTest.Pointer(ctx, out float x, out float y) ||
                     !NuiHitTest.Contains(failed.X, failed.Y, failed.W, failed.H, x, y)))
@@ -186,16 +196,18 @@ internal static class NuiInputCheck
                         () => nk_label(ctx, label, TextLeft)))
                     throw new InvalidOperationException("CX rejected the next visible label.");
                 RustHost.NuiWidgetStatus(out bool active, out long skipped, out long seen);
-                if (!active || skipped != 1 || seen != 3)
+                if (!active || skipped != 1 || seen != (priorHit ? 4 : 3))
                     throw new InvalidOperationException($"Unexpected widget activity {active} {skipped}/{seen}.");
             }
             finally { nk_layout_space_end(ctx); }
         }
         finally { nk_end(ctx); }
         LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
-        bool stale = NuiHitTest.TryGet(out var candidate);
+        bool hit = NuiHitTest.TryGet(out var candidate);
+        if (hit != priorHit || hit && (candidate.Element != 2 || !candidate.Token().SequenceEqual("third"u8)))
+            throw new InvalidOperationException($"Incorrect post-failure hit. Expected prior={priorHit}, got {candidate.Element}.");
         Console.WriteLine($"NUI input cull=1 callback-error=propagated busy-release=refused visible-retry=drawn " +
-            $"hover-failure={hover.HasValue} published={stale} element={candidate.Element}");
+            $"hover-failure={hover.HasValue} prior={priorHit} published={hit} element={candidate.Element}");
         return failed;
     }
 
@@ -278,6 +290,7 @@ internal static class NuiInputCheck
             if (owner == first) RejectOtherOwner(second);
             var failed = CheckWidgetLifetime(vk, scene, owner, child.RootElement);
             CheckWidgetLifetime(vk, scene, owner, child.RootElement, failed);
+            CheckWidgetLifetime(vk, scene, owner, child.RootElement, failed, priorHit: true);
             CheckButton(vk, scene, owner, child.RootElement);
             Queue(owner.Live.Context, "grandchild", jui.RootElement, 0, 0, false);
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
