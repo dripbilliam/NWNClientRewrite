@@ -15,7 +15,9 @@ internal sealed partial class LiveArea
 
     private static object? ItemMenuStats()
     {
-        if (!RadialService.StandaloneOpen || Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_HUD_CHECK") != "1")
+        if (!RadialService.StandaloneOpen ||
+            (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_HUD_CHECK") != "1" &&
+             Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") != "1"))
             return null;
         var menu = RadialService.StandaloneMenu;
         var level = menu.Level(menu.Depth - 1);

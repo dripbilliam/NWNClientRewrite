@@ -339,6 +339,12 @@ func _input(event: InputEvent) -> void:
 	elif inventory_only:
 		if not inventory._current() or not get_window().has_focus(): return
 	elif not active() or not _focused:
+		# CX's camera remains in-world while the HUD is hidden. Offer the
+		# same physical button to its chord dispatcher, without waking chat.
+		if ui.gui_suspended and not voice_only and not ui.conversation.opened and down and button > 0 \
+				and ui.alloy_interact != null and not ui.blocks_pointer(event.position) \
+				and ui.alloy_interact.press(-button, false):
+			get_viewport().set_input_as_handled()
 		return
 	var dispatched: Variant
 	var bar = null if voice_only or inventory_only or dialog_only else ui.desktop.quickbar_frame.cx_bar

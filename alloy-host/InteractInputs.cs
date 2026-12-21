@@ -89,10 +89,10 @@ public static unsafe partial class LiveClient
                 throw new ArgumentException("Invalid CX Interact key.");
             bool consumed = false;
             if (down == 0) InteractInput.KeyUp(code);
-            else if (free != 0 && GameGate.InGame && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
+            else if (free != 0 && GameGate.InWorld && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
             {
                 var chord = UiHost.ResolveChord(code);
-                if (chord == InteractInput.Chord) consumed = world.Press(code, repeat != 0);
+                if (chord == InteractInput.Chord && GameGate.InGame) consumed = world.Press(code, repeat != 0);
                 else if (chord == MouseLookService.StandaloneToggle)
                 {
                     if (repeat == 0)

@@ -35,6 +35,10 @@ func mouse_input(event: InputEvent) -> bool:
 	return mouse.event_input(self, event)
 
 func release_mouse() -> void:
+	# The window input node can survive a controlled-actor change. Discard
+	# presses, double-click history and hover belonging to this mouse only.
+	if _mouse_active and is_instance_valid(session.world_input) and session.world_input.alloy_mouse == mouse:
+		session.world_input._clear_pointer_state()
 	if mouse.target_serial != 0:
 		_target_serial += 1
 		mouse.target_serial = 0
@@ -182,9 +186,9 @@ func release(code: int) -> void:
 	_failure = ClassDB.class_call_static(BACKEND, &"cx_interact_up", code)
 
 func press(code: int, repeated: bool) -> bool:
-	if not _active or not _current() or code == 0 or not _failure.is_empty(): return false
+	if not _mouse_active or not _current() or code == 0 or not _failure.is_empty(): return false
 	var input = session.world_input
-	var free: bool = ui.presentation_enabled and ui.get_window().has_focus() and not ui.chat.keyboard \
+	var free: bool = (ui.presentation_enabled or ui.gui_suspended) and ui.get_window().has_focus() and not ui.chat.keyboard \
 			and is_instance_valid(input) and input.can_process() and not input.smoke_locked \
 			and not input.is_detached_camera_active() and not ui.key_bindings.blocked() \
 			and session.enhancement_world_input_allowed()

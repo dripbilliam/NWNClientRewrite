@@ -11,6 +11,19 @@ const Interaction = preload("res://systems/native_interaction_policy.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const ALT := {"key":KEY_ALT, "modifiers":0}
 
+# Exercise the actual configured chord on either isolated test profile.
+static func toggle(window: Window, code: int) -> void:
+	if code == KEY_F13:
+		Keys._key(window, KEY_F13)
+	elif code == -4:
+		for down: bool in [true, false]:
+			var event := InputEventMouseButton.new()
+			event.button_index = MOUSE_BUTTON_XBUTTON1
+			event.pressed = down
+			event.position = window.get_visible_rect().get_center()
+			event.global_position = event.position
+			window.push_input(event, true)
+
 static func _current(check, world, visit: Dictionary, owner, view: int) -> bool:
 	var session = check.session
 	if not Scope._scope(check, session, world, visit) or not session.root.has_focus(): return false
@@ -143,15 +156,15 @@ static func run(check, world, visit: Dictionary, owner, proof: Dictionary) -> St
 	var view: int = owner.view
 	var before := _mouse(session._alloy_renderer.stats(), owner)
 	if before.is_empty() or before.allowed or before.crosshair or owner.mouse.action \
-			or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or int(before.toggle) != KEY_F13 or not before.toggleWins:
-		return "Expected the released F13 action camera with feedback enabled"
+			or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or int(before.toggle) not in [KEY_F13, -4] or not before.toggleWins:
+		return "Expected the released action camera with feedback enabled"
 	if proof.has("before") and (before.sent != proof.before.mouse.sent or before.kind != proof.before.mouse.kind \
 			or before.target != proof.before.mouse.target): return "Examine triggered crosshair action feedback"
 	var window: Window = session.root
 	var cursor_mode := Input.mouse_mode
 	var evidence := {"released":false}
 	proof.feedback = evidence
-	Keys._key(window, KEY_F13)
+	toggle(window, before.toggle)
 	Pointer._move(window, window.get_visible_rect().get_center())
 	var issue := await _exercise(check, world, visit, owner, view, before, evidence)
 	# Never toggle a replacement player's camera. Release this capture on
@@ -159,7 +172,7 @@ static func run(check, world, visit: Dictionary, owner, proof: Dictionary) -> St
 	if owner.view == view and is_instance_valid(window) and is_instance_valid(session._alloy_renderer):
 		var live: Variant = session._alloy_renderer.stats().get("interact")
 		if live is Dictionary and live.get("view") == str(view) and live.get("mouse", {}).get("allowed", false):
-			Keys._key(window, KEY_F13)
+			toggle(window, before.toggle)
 			Pointer._move(window, window.get_visible_rect().get_center())
 		var after := _mouse(session._alloy_renderer.stats(), owner)
 		evidence.released = not after.is_empty() and not after.allowed and not after.crosshair \

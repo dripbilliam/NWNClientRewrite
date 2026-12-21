@@ -4,6 +4,7 @@ extends RefCounted
 # without assigning a shortcut or clicking the world on behalf of CX.
 const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Keys = preload("res://tools/alloy/chat_check.gd")
+const Feedback = preload("res://tools/alloy/mouse_feedback_check.gd")
 const Drive = preload("res://tools/alloy/drive_input_check.gd")
 const Bindings = preload("res://systems/native_key_bindings.gd")
 const Project = preload("res://systems/native_data/gui_projection.gd")
@@ -55,7 +56,7 @@ static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dicti
 	var ui = session.gameplay_ui
 	var initial := _state(session, owner)
 	if not _captured(session, owner, initial) or not initial.mouse.inGame or not initial.mouse.inWorld \
-			or initial.mouse.actions <= proof.before.mouse.actions: return "CX did not own the first F13 capture"
+			or initial.mouse.actions <= proof.before.mouse.actions: return "CX did not own the first action capture"
 
 	# Confirm a player intersection before exercising the same ray with CX self hiding.
 	var actor: Node3D = world.instances.get(world.controlled_id)
@@ -104,6 +105,7 @@ static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dicti
 		return "A focused motion did not reacquire action capture"
 	proof.regained = regained
 
+	var expected_actions: int = regained.mouse.actions
 	var hud := Bindings.native_chord(int(ui.key_bindings.active.normal.values.get(61, 0)))
 	if not hud.key: return "Disposable player has no HUD toggle binding"
 	for hidden: bool in [true, false]:
@@ -115,7 +117,7 @@ static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dicti
 			if not _current(check, world, visit, owner, hidden): return "Lost CX mouse owner on HUD toggle"
 			var state := _state(session, owner)
 			if not _captured(session, owner, state) or not state.mouse.inWorld \
-					or state.mouse.actions != regained.mouse.actions: return "HUD toggle interrupted live action capture"
+					or state.mouse.actions != expected_actions: return "HUD toggle interrupted live action capture"
 			if state.mouse.inGame == hidden: continue
 			if hidden:
 				_middle(window, true)
@@ -126,6 +128,19 @@ static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dicti
 				if not owned or pressed.mouseEvents < state.mouseEvents + 2 or pressed.mouse.looks != state.mouse.looks:
 					return "Hidden HUD allowed another drag owner"
 				proof.hiddenHud = pressed
+				Feedback.toggle(window, proof.before.mouse.toggle)
+				_motion(window, 0.0)
+				var off := _state(session, owner)
+				if off.is_empty() or off.mouse.inGame or off.mouse.allowed or off.mouseHeld or owner.mouse.action \
+						or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+					return "Hidden HUD trapped the CX action camera"
+				Feedback.toggle(window, proof.before.mouse.toggle)
+				_motion(window, 0.0)
+				var on := _state(session, owner)
+				expected_actions += 1
+				if not _captured(session, owner, on) or on.mouse.inGame or on.mouse.actions != expected_actions:
+					return "Hidden HUD blocked the CX action-camera toggle"
+				proof.hiddenToggle = {"off":off.mouseHeld, "on":on.mouseHeld, "inWorld":on.mouse.inWorld}
 			else:
 				proof.restoredHud = state
 			ready = true
@@ -178,9 +193,9 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 
 	# Toggle through the real CX chord consumer. A window event acquires
 	# capture, and subsequent presents supply the live aim candidates.
-	if int(before.mouse.toggle) != KEY_F13 or not before.mouse.toggleWins:
+	if int(before.mouse.toggle) not in [KEY_F13, -4] or not before.mouse.toggleWins:
 		return "The isolated action binding did not win CX's chord lookup"
-	Keys._key(window, KEY_F13)
+	Feedback.toggle(window, proof.before.mouse.toggle)
 	_motion(window, 0.0)
 	var target := -1
 	for frame in 180:
@@ -188,7 +203,7 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 		if not _current(check, world, visit, owner): return "Lost focused player while acquiring CX crosshair"
 		if frame == 6 or frame == 179: proof.capture = _state(session, owner)
 		if not owner.mouse.action or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-			if frame >= 6: return "F13 did not capture the live CX action camera"
+			if frame >= 6: return "The toggle did not capture the live CX action camera"
 			continue
 		if not proof.has("restoredHud"):
 			var issue := await _capture_checks(check, world, visit, owner, proof)
@@ -253,7 +268,7 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 				return "Crosshair Examine sent to a different target or generation"
 			proof.erase("received")
 			proof.fired = state
-			Keys._key(window, KEY_F13)
+			Feedback.toggle(window, proof.before.mouse.toggle)
 			_motion(window, 0.0)
 		if ui.stats.examines <= examined or not ui.examine.allows_pointer_capture(): continue
 		var response: Dictionary = ui.examine_message
@@ -302,13 +317,15 @@ static func run(check, world, visit: Dictionary) -> String:
 		if _current(check, world, visit, owner, true): ui.set_gui_suspended(false)
 		if _current(check, world, visit, owner):
 			if desktop.target.get("type") == 40: Keys._key(session.root, KEY_ESCAPE)
-			if owner.mouse.action: Keys._key(session.root, KEY_F13)
+			if owner.mouse.action: Feedback.toggle(session.root, proof.before.mouse.toggle)
 		return issue
 	if proof.requests.size() != 1 or not proof.examineView.get("stale", false):
 		return "Extra Examine request or stale CX Examine view"
 	var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_request", owner.generation, owner.view, PackedByteArray())
 	if not denied is String or denied.is_empty(): return "CX accepted an empty player request"
-	issue = await preload("res://tools/alloy/mouse_feedback_check.gd").run(check, world, visit, owner, proof)
+	issue = await Feedback.run(check, world, visit, owner, proof)
+	if not issue.is_empty(): return issue
+	issue = await preload("res://tools/alloy/mouse_drag_check.gd").run(check, world, visit, owner, proof)
 	if not issue.is_empty(): return issue
 	proof.success = true
 	return ""
