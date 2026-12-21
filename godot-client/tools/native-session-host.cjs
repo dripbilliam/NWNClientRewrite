@@ -1383,11 +1383,39 @@ async function finish(reason){
       [v.view,v.scene,v.camera,v.panel,v.presents,v.issued,v.inputBytes,v.vertices,v.helpScene,v.helpCamera,
        v.list,v.text,v.returnedView].every(positive));
     };
-    const verifiedCreation=(p,view,connection)=>{
+    const verifiedRace=(r,first,last)=>{
+     const edit=r?.subrace;
+     if(!r?.cancelled||!r.reopened||!r.general||!r.accepted||!r.portrait||!r.stale||!r.legacyIdle||
+        r.recommended!==6||!positive(r.generalBytes)||!positive(r.generalVertices)||!positive(r.rowsChecked)||
+        !Number.isSafeInteger(r.iconsBound)||r.iconsBound<0||r.iconsBound>r.rowsChecked||
+        !Number.isSafeInteger(r.original)||r.original<0||!Number.isSafeInteger(r.id)||r.id<0||r.id===r.original||
+        r.id===r.recommended||!Number.isSafeInteger(r.index)||r.index<0||
+        !Array.isArray(r.picks)||r.picks.join(',')!==[7,2,4,1,7,1000+r.index,3,3,1,0].join(',')||
+        !Array.isArray(r.visits)||r.visits.length!==2||r.visits[1]?.returnedView!==last)return false;
+     return r.visits.every((v,i)=>v?.role===17&&v.model==='pnl_chr_genm'&&v.count===r.rowsChecked&&v.id===(i?r.id:r.recommended)&&
+      Number.isSafeInteger(v.index)&&v.index>=0&&v.index<v.count&&(!i||v.index===r.index)&&
+      (v.hasIcon===true?positive(v.image)&&v.recipe>=0:v.hasIcon===false&&v.image===0&&v.recipe===-1)&&
+      v.view>(i?r.visits[0].returnedView:first)&&v.returnedView>v.view&&
+      [v.view,v.returnedView,v.scene,v.camera,v.panel,v.issued,v.presents,v.count,v.list,v.listScene,v.listCamera,
+       v.button,v.nameText,v.nameVertices,v.helpScene,v.helpCamera,v.helpList,v.text,v.inputBytes,v.vertices].every(positive))&&
+      edit?.role===18&&edit.model==='pnl_util_ok'&&edit.edited&&edit.cancelled&&edit.unchanged&&edit.stale&&
+      edit.view>r.visits[1].view&&edit.view<edit.returnedView&&edit.returnedView<last&&
+      [edit.view,edit.scene,edit.camera,edit.panel,edit.issued,edit.presents,edit.edit,edit.message,edit.returnedView].every(positive);
+    };
+    const verifiedSubrace=(p,join)=>{
+     const s=p.subraceOK;
+     if(join===0)return s===undefined&&p.raceView===p.finalView;
+     return s?.role===18&&s.model==='pnl_util_ok'&&s.raceRole===17&&s.raceView>p.raceView&&
+      s.view>s.raceView&&s.returnedView>s.view&&s.returnedView===p.finalView&&s.id===p.race.id&&
+      s.index===p.race.index&&Array.isArray(s.picks)&&s.picks.join(',')==='7,3,3,0'&&
+      [s.raceView,s.view,s.returnedView,s.scene,s.camera,s.panel,s.presents,s.issued,s.edit,s.message].every(positive)&&
+      s.limit===20&&s.full===20&&s.blocked===20&&s.backspace===19&&s.refilled===20&&s.unchanged&&s.accepted&&s.stale;
+    };
+    const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
       p.role===15&&p.model==='pnl_chr_genm'&&p.view>view&&p.returnedView>p.finalView&&
-      verifiedGender(p.gender,p.view,p.finalView)&&
+      verifiedGender(p.gender,p.view,p.genderView)&&verifiedRace(p.race,p.genderView,p.raceView)&&verifiedSubrace(p,join)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&
@@ -1405,7 +1433,7 @@ async function finish(reason){
        p.picks.join(',')===(p.filterClick?'5,':'')+p.slot+',3'&&
        r?.index===p.index&&r.model==='ctl_pre_btn_char'&&r.clip==='checkedup'&&r.portrait&&
        [r.nameText,r.nameVertices,r.captionText,r.captionVertices,r.button].every(positive)&&r.recipe>=0&&
-       verifiedCreation(p.creation,p.view,p.connection)&&verifiedLobbyPages(p.lobbyPages,p.connection)&&verifiedRecordTabs(p.recordTabs)&&sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
+       verifiedCreation(p.creation,p.view,p.connection,i)&&verifiedLobbyPages(p.lobbyPages,p.connection)&&verifiedRecordTabs(p.recordTabs)&&sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
        [sheet.scene,sheet.panel,sheet.body,sheet.title,sheet.portrait,sheet.vertices,sheet.lines,sheet.viewport].every(positive)&&
        (sheet.total<=sheet.viewport||sheet.top>0&&p.detailWheel>0)&&
        c?.role===14&&positive(c.presents)&&positive(c.issued)&&c.view>p.view&&c.dismiss===['escape','cancel'][i]&&

@@ -36,8 +36,7 @@ func open() -> void:
 	super.open()
 	if layout_ready:edit.grab_focus()
 func blocked_key(event: InputEventKey) -> bool:
-	if maximum<=0 or not is_instance_valid(edit) or edit.text.length()<maximum:return false
-	return event.keycode not in [KEY_LEFT,KEY_RIGHT,KEY_DELETE,KEY_BACKSPACE,KEY_ENTER,KEY_KP_ENTER,KEY_ESCAPE]
+	return is_instance_valid(edit) and preload("res://systems/native_data/game_ui_rules.gd").popup_key_blocked(event.keycode,edit.text.length(),maximum)
 func _input(event: InputEvent) -> void:
 	if not available() or not event is InputEventKey or not event.pressed:return
 	if event.keycode==KEY_ESCAPE:

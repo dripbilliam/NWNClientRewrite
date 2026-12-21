@@ -95,7 +95,7 @@ internal sealed partial class LiveArea
         internal void BeginListRows(int list, int count, int selected)
         {
             RequireActive();
-            if (IsChooser) { BeginChooserRows(list, count, selected); return; }
+            if (IsChooser || IsRace) { BeginChooserRows(list, count, selected); return; }
             var rows = RowsFor(list);
             // Row slots 100..299 belong to servers, starting at 300 to game types.
             if (_requested || count < 0 || list == 0 && count > 200 || selected < -1 ||
@@ -115,9 +115,10 @@ internal sealed partial class LiveArea
                               string fourth, string fifth, string sixth)
         {
             RequireActive();
-            if (IsChooser)
+            if (IsChooser || IsRace)
             {
-                if (list is not (0 or 3) || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
+                if (list is not (0 or 3) || IsRace && (list != 0 || third.Length != 0) ||
+                    fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
                     throw new InvalidDataException("Unknown character list fields.");
                 if (list == 3) AddLobbyPlayer(index, flags, first, second, third);
                 else AddChooserRow(index, flags, first, second, third);
@@ -162,7 +163,7 @@ internal sealed partial class LiveArea
         internal Vector4 ListWindow(int list, int top, float sizeTime)
         {
             RequireActive();
-            if (IsChooser) return ChooserWindow(list, top, sizeTime);
+            if (IsChooser || IsRace) return ChooserWindow(list, top, sizeTime);
             var rows = RowsFor(list);
             if (_requested || rows.Count != rows.Next || top < 0)
                 throw new InvalidOperationException("Incomplete browser list or invalid scroll position.");
@@ -205,7 +206,7 @@ internal sealed partial class LiveArea
         internal void SetListRail(int list, float time, float offset, string up, string down)
         {
             RequireActive();
-            if (IsChooser) { SetChooserRail(list, time, offset, up, down); return; }
+            if (IsChooser || IsRace) { SetChooserRail(list, time, offset, up, down); return; }
             var rows = RowsFor(list);
             if (_requested || !rows.Measured) throw new InvalidOperationException("Missing browser list layout.");
             rows.Rail.Set(time, offset, up, down);

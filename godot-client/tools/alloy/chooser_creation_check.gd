@@ -1,5 +1,5 @@
 extends RefCounted
-## Isolated PRE_PLAYMOD trial. Change only the disposable draft's gender,
+## Isolated PRE_PLAYMOD trial. Change only the disposable draft's gender, race and subrace,
 ## then cancel the draft. Never submit, export or change an installed character.
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
@@ -14,6 +14,8 @@ var _parent_view := -1
 var _child_view := -1
 var _radio_changed := false
 var _final_panel := -1
+var _race_probe
+var _subrace_probe
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -52,7 +54,7 @@ func _return_to_chooser(session, lobby, chooser, creator, proof: Dictionary) -> 
 	var panel: Variant = state.get("preBrowser")
 	if not panel is Dictionary or panel.view != chooser.view or panel.role != 13 or panel.issued <= 0 \
 			or state.preBrowserRetired != receipt.finalView or not _stale(receipt.finalView) \
-			or panel.creation != null or panel.gender != null:
+			or panel.creation != null or panel.gender != null or panel.race != null:
 		return "CG_MAIN was not retired on return to PRE_PLAYMOD"
 	var native: Dictionary = panel.chooser
 	if native.page != 0 or native.selected != proof.index or native.rows.size() != proof.count:
@@ -198,9 +200,9 @@ func _after_gender(session, creator, front, receipt: Dictionary, panel: Dictiona
 			or not front.flow.completed.gender or not front.flow.enabled.race or (int(panel.enabled) & (1 << 7)) == 0:
 		return "Gender OK did not commit only the new draft choice and enable Race"
 	evidence.merge({"accepted":true, "stale":true, "legacyIdle":true})
-	receipt.finalView = front.main.view
-	_final_panel = int(panel.panel)
-	return ""
+	receipt.genderView = front.main.view
+	_race_probe = preload("res://tools/alloy/chooser_race_check.gd").new()
+	return _race_probe.begin(session, creator, receipt)
 
 func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -220,11 +222,15 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not is_instance_valid(front) or not front.wanted: return ""
 	if receipt.has("view") and front.generation != _generation: return "Creation draft generation changed"
 	if not front.child.is_empty():
+		if _subrace_probe != null: return _subrace_probe.poll(session, creator, receipt)
+		if _race_probe != null: return _race_probe.poll(session, creator)
 		if _ticket_gender.is_empty(): return "Unexpected child before Gender"
 		return _poll_gender(session, creator, front, receipt.gender)
 	if not front.main.is_visible_in_tree(): return ""
 	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
 		return "A child covered CG_MAIN before the next draft action"
+	if _subrace_probe != null: _child_view = _subrace_probe.retired_view
+	elif _race_probe != null: _child_view = _race_probe.retired_view
 	var main = front.main
 	if main is Control or main.summary_view != null or not front.child.is_empty() or creator.source_fallback \
 			or creator.source_entered != creator.summary_identity() or front.scope != creator.source_entered \
@@ -234,7 +240,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	var panel: Variant = state.get("preBrowser")
 	if not panel is Dictionary or panel.role != 15 or panel.view != main.view or main.view <= proof.confirm.view \
 			or panel.model.to_lower() != "pnl_chr_genm" or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
-			or not panel.creation is Dictionary or panel.gender != null or state.preNotice != null \
+			or not panel.creation is Dictionary or panel.gender != null or panel.race != null or state.preNotice != null \
 			or state.preBrowserRetired != (_child_view if _child_view > 0 else proof.view) \
 			or chooser.view > 0 or chooser.presented or state.inModule or state.mainGate:
 		receipt.ownership = {"main":main.view, "presented":main.presented, "current":main.is_current(),
@@ -276,10 +282,24 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 			return "Missing initial draft gender"
 		receipt.gender = {"original":original, "chosen":1 - original, "picks":[], "visits":[]}
 		return _open_gender(session, front, receipt)
-	if not receipt.has("finalView"):
+	if _race_probe == null:
 		if receipt.gender.visits.is_empty(): return "CG_SEX closed without a dismissal click"
-		var returned := _after_gender(session, creator, front, receipt, panel)
-		if not returned.is_empty() or not receipt.has("finalView"): return returned
+		return _after_gender(session, creator, front, receipt, panel)
+	if not receipt.has("finalView"):
+		if _subrace_probe == null:
+			var returned: String = _race_probe.after_race(session, creator, receipt, panel)
+			if not returned.is_empty() or not receipt.has("finalView"): return returned
+			receipt.raceView = receipt.finalView
+			# The isolated chooser dismisses Delete by Escape on the first
+			# connection and by Cancel only on its second admission.
+			if proof.confirm.dismiss == "cancel":
+				receipt.erase("finalView")
+				_subrace_probe = preload("res://tools/alloy/chooser_subrace_check.gd").new()
+				return _subrace_probe.begin(session, creator, receipt)
+		else:
+			var result: String = _subrace_probe.finish(creator, receipt, panel)
+			if not result.is_empty(): return result
+		_final_panel = int(panel.panel)
 		Pointer._button(session.root, box.get_center(), true)
 		receipt.picks.append(2)
 		return ""

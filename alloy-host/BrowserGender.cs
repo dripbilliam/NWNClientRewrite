@@ -8,63 +8,68 @@ internal sealed partial class LiveArea
 {
     internal sealed partial class BrowserPanel
     {
-        private const int Gender = 16, GenderHelpTitle = 5, GenderHelp = 6;
+        private const int Gender = 16, CreationHelpTitle = 5, CreationHelp = 6;
         private static readonly string?[] GenderTags =
             ["MaleButton", "FemaleButton", "OkButton", "CancelButton", "Title", null, "HelpBox"];
-        internal bool IsGender => Role == Gender;
-        private bool _genderMeasured;
+        private bool IsGender => Role == Gender;
+        internal bool HasCreationHelp => IsGender || IsRace;
+        private bool _creationHelpMeasured;
 
-        private void CreateGenderHelp(GffStruct source)
+        private void CreateCreationHelp(GffStruct source)
         {
             if (source.Get("Obj_Caption")?.Struct is not { } style)
-                throw new InvalidDataException("Missing CG_SEX help text style.");
+                throw new InvalidDataException("Missing character creation help text style.");
             string font = JournalName(style, "AurString_Font");
-            DbId title = _labels[GenderHelpTitle] = TextObjects.Create(_scene, 1);
+            DbId title = _labels[CreationHelpTitle] = TextObjects.Create(_scene, 1);
             if (title.IsNull || TextSlots.SetFont(title, font) < 0 ||
                 TextSlots.AttachCornersToObjects(title, DescriptionBox, "title0", "title1") == 0 ||
                 TextObjects.Of(title) is not { MaxWidth: > 0, MaxHeight: > 0 })
-                throw new InvalidDataException("Missing CG_SEX help title anchors or font.");
+                throw new InvalidDataException("Missing character creation help title anchors or font.");
             TextSlots.SetAlignment(title, JournalNumber(style, "AurString_AlignH"));
-            TextSlots.SetAlignmentVertical(title, .5f);
+            TextSlots.SetAlignmentVertical(title, IsGender ? .5f : JournalNumber(style, "AurString_AlignV"));
             TextSlots.SetTextWrapping(title, false);
             TextSlots.SetColorDefault(title, JournalNumber(style, "AurString_ColorR"), JournalNumber(style, "AurString_ColorG"),
                 JournalNumber(style, "AurString_ColorB"), JournalNumber(style, "AurString_ColorA"));
             (_descriptionScene, _descriptionCamera) = MapScene(JournalName(source, "Obj_ResRef"));
-            DbId body = _labels[GenderHelp] = TextObjects.Create(_descriptionScene, -1);
+            DbId body = _labels[CreationHelp] = TextObjects.Create(_descriptionScene, -1);
             AttachChooserDocument(body, DescriptionBox, font);
         }
 
-        private void SetGenderHelp(int slot, string value)
+        private void SetCreationHelp(int slot, string value)
         {
-            if (_requested || string.IsNullOrWhiteSpace(value))
-                throw new InvalidOperationException("Empty or already submitted CG_SEX help.");
+            if (_requested || IsGender && string.IsNullOrWhiteSpace(value))
+                throw new InvalidOperationException("Invalid or already submitted character creation help.");
             var bytes = WindowInputs.EncodeChat(value);
-            if (slot == GenderHelpTitle)
+            if (slot == CreationHelpTitle)
+            {
+                if (bytes.Length == 0 && TextObjects.Of(_labels[slot]) is { LineCount: 0 })
+                    TextSlots.SetText(_labels[slot], bytes);
                 SetStoreText(_labels[slot], bytes, false);
+            }
             else
             {
-                _genderMeasured = _railReady = false;
+                _creationHelpMeasured = _railReady = false;
                 SetChooserDocument(_labels[slot], bytes, false);
             }
         }
 
-        internal Vector4 GenderWindow(int top, float sizeTime)
+        internal Vector4 CreationHelpWindow(int top, float sizeTime)
         {
             RequireActive();
-            if (!IsGender || _requested || top < 0 || DescriptionDoc.LineCount <= 0 ||
+            if (!HasCreationHelp || _requested || top < 0 || DescriptionDoc.LineCount <= 0 ||
                 DescriptionStep <= 0 || DescriptionHeight <= 0)
-                throw new InvalidOperationException("Missing or invalid CG_SEX help document.");
-            _genderMeasured = false;
+                throw new InvalidOperationException("Missing or invalid character creation help document.");
+            _creationHelpMeasured = false;
             var metrics = MeasureDescription(top, sizeTime);
-            _genderMeasured = true;
+            _creationHelpMeasured = true;
             return metrics;
         }
 
-        internal void SetGenderRail(float time, float offset, string up, string down)
+        internal void SetCreationHelpRail(float time, float offset, string up, string down)
         {
             RequireActive();
-            if (!IsGender || _requested || !_genderMeasured)
-                throw new InvalidOperationException("Missing CG_SEX help scroll measurement.");
+            if (!HasCreationHelp || _requested || !_creationHelpMeasured)
+                throw new InvalidOperationException("Missing character creation help scroll measurement.");
             SetDescriptionRail(time, offset, up, down);
         }
     }

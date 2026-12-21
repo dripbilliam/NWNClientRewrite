@@ -187,6 +187,17 @@ internal sealed partial class LiveArea
         {
             int page = _chooserPage == 0 ? PickRecord(x, y) : PickLobbyPage(x, y, hit, part);
             if (page >= 0) return page;
+            int picked = PickChooserRows(x, y, hit, part);
+            if (picked >= 0) return picked;
+            if (hit.IsNull) return -1;
+            if (hit == _panel) return ListPanelSlot;
+            if (hit == _labels[6]) return ChooserBox;
+            int slot = Array.IndexOf(_controls, hit);
+            return slot >= 0 ? slot : Array.IndexOf(_labels, hit);
+        }
+
+        private int PickChooserRows(int x, int y, DbId hit, int part)
+        {
             int bar = _chooserRail.Pick(hit, part);
             if (bar >= 0) return bar == 0 ? 44 : 39 + bar;
             if (_chooserClip.Contains(x, y))
@@ -194,16 +205,12 @@ internal sealed partial class LiveArea
                 DbId row = CastPanel(_chooserScene, _chooserCamera, x, y, out _);
                 if (!row.IsNull)
                 {
-                    int index = _chooserRows.FindIndex(r => row == r.Button || row == r.Name || row == r.Caption);
+                    int index = _chooserRows.FindIndex(r => row == r.Button || row == r.Name || row == r.Caption || row == r.Image);
                     if (index < 0) throw new InvalidOperationException("Unowned character row hit.");
                     return ChooserRowBase + index;
                 }
             }
-            if (hit.IsNull) return -1;
-            if (hit == _panel) return ListPanelSlot;
-            if (hit == _labels[6]) return ChooserBox;
-            int slot = Array.IndexOf(_controls, hit);
-            return slot >= 0 ? slot : Array.IndexOf(_labels, hit);
+            return -1;
         }
 
         private void ReleaseChooser()

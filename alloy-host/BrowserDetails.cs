@@ -27,9 +27,9 @@ internal sealed partial class LiveArea
         private float _descriptionSpan;
         private bool _railReady;
         private int _enabled, _checks;
-        private int DescriptionSlot => IsGender ? GenderHelp : Description;
-        private int DescriptionViewport => IsGender ? 29 : Description;
-        private int DescriptionThumb => IsGender ? 50 : 41;
+        private int DescriptionSlot => HasCreationHelp ? CreationHelp : Description;
+        private int DescriptionViewport => HasCreationHelp ? 29 : Description;
+        private int DescriptionThumb => HasCreationHelp ? 50 : 41;
         private DbId DescriptionBox => _controls[DescriptionSlot];
         private TextDoc DescriptionDoc => TextObjects.Of(_labels[DescriptionSlot]) ??
             throw new InvalidOperationException("Missing browser description document.");
@@ -225,7 +225,7 @@ internal sealed partial class LiveArea
                 CastPanel(_descriptionScene, _descriptionCamera, x, y, out _) == _labels[DescriptionSlot])
                 return DescriptionViewport;
             if (hit.IsNull) return -1;
-            if (hit == _panel) return IsGender ? Panel : DetailsPanel;
+            if (hit == _panel) return HasCreationHelp ? Panel : DetailsPanel;
             if (hit == DescriptionBox) return DescriptionViewport;
             int slot = Array.IndexOf(_controls, hit);
             if (slot >= 0) return slot;
@@ -261,7 +261,7 @@ internal sealed partial class LiveArea
             {
                 scene = _descriptionScene.Value, camera = _descriptionCamera.Value, text = _labels[DescriptionSlot].Value,
                 list = DescriptionBox.Value, model = SceneDb.ObjModel[DescriptionBox.Index]?.Name, font = doc.Font?.Name,
-                clipped = !_descriptionClip.IsEmpty, inputBytes = IsGender ? EditSelect.Joined(doc).Length : (int?)null,
+                clipped = !_descriptionClip.IsEmpty, inputBytes = HasCreationHelp ? EditSelect.Joined(doc).Length : (int?)null,
                 lines = doc.LineCount, vertices = doc.QuadVerts, runs = doc.RunCount, top = metrics.Y, total = metrics.X,
                 step = metrics.Z, viewport = metrics.W, span = _descriptionSpan, rail = _descriptionRail.Stats
             };

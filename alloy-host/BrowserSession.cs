@@ -249,7 +249,7 @@ public static unsafe partial class LiveClient
             var range = list switch
             {
                 1 when panel.HasRecord => panel.RecordWindow(top, sizeTime),
-                1 when panel.IsGender => panel.GenderWindow(top, sizeTime),
+                1 when panel.HasCreationHelp => panel.CreationHelpWindow(top, sizeTime),
                 2 when panel.HasRecord => panel.RecordRowWindow(top, sizeTime),
                 3 when panel.IsChooser => panel.LobbyPlayersWindow(top, sizeTime),
                 4 when panel.IsChooser => panel.LobbyInfoWindow(top, sizeTime),
@@ -268,7 +268,7 @@ public static unsafe partial class LiveClient
         {
             var panel = RequireBrowser(view);
             if (panel.HasRecord && list == 1) panel.SetRecordRail(time, offset, Text(up), Text(down));
-            else if (panel.IsGender && list == 1) panel.SetGenderRail(time, offset, Text(up), Text(down));
+            else if (panel.HasCreationHelp && list == 1) panel.SetCreationHelpRail(time, offset, Text(up), Text(down));
             else if (panel.HasRecord && list == 2) panel.SetRecordRowRail(time, offset, Text(up), Text(down));
             else if (panel.IsChooser && list == 3) panel.SetLobbyRail(time, offset, Text(up), Text(down));
             else panel.SetListRail(list, time, offset, Text(up), Text(down));

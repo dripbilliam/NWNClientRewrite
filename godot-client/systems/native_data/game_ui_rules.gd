@@ -1,4 +1,8 @@
 extends RefCounted
+# UTIL_EDITPOPUP limits typed input without truncating an existing seed.
+static func popup_key_blocked(key: int, length: int, maximum: int) -> bool:
+	return maximum>0 and length>=maximum and key not in [KEY_LEFT,KEY_RIGHT,KEY_DELETE,KEY_BACKSPACE,KEY_ENTER,KEY_KP_ENTER,KEY_ESCAPE]
+
 func effect_icons(state: Dictionary) -> Array:
 	var entries: Dictionary=state.get("effectIcons",{}); var serials: Dictionary=state.get("effectIconSerials",{}); var result: Array=[]
 	for key in entries:
