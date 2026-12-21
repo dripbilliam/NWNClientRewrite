@@ -1,0 +1,435 @@
+using System.Numerics;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Framework;
+
+namespace NWNAnalog.AlloyHost;
+
+internal sealed partial class LiveArea
+{
+    // A browser dialog owns its own scene and camera, including when an OK
+    // notice covers an existing player-name dialog. The browser owns the lease.
+    internal sealed class BrowserPanel : IDisposable
+    {
+        private const int Direct = 2, Profile = 3, Notice = 4;
+        private const int FirstEdit = 3, Password = 4, Check = 4, Reason = 7, Panel = 8, CheckLabel = 9, Profiles = 10;
+        private static readonly string[] DirectTags =
+        [
+            "OkButton", "CancelButton", "XButton", "IPEditBox", "PasswordEditBox",
+            "TGuiLabel", "PasswordLabel", "TGuiLabel2"
+        ];
+        private static readonly string[] ProfileTags =
+        [
+            "OkButton", "CancelButton", "XButton", "PNameEditBox", "PasswordCheck",
+            "TGuiLabel1", "TGuiLabel", "TGuiReason"
+        ];
+        private static readonly string[] NoticeTags = ["OkButton", "MessageLabel"];
+
+        private readonly SessionCatalog _catalog;
+        private readonly DbId[] _controls = new DbId[Profiles + 1], _labels = new DbId[Profiles + 1];
+        private readonly int[] _refs = new int[Profiles + 1];
+        private readonly PanelEditor?[] _editors = new PanelEditor?[2];
+        private DbId _scene, _camera, _panel;
+        private Vector4 _extent;
+        private int _maskFont = -1, _focus = -1, _presents, _issued;
+        private bool _placed, _requested, _disposed, _pending, _checked;
+
+        internal int View { get; }
+        internal int Role { get; }
+
+        internal BrowserPanel(SessionCatalog catalog, int view, int role)
+        {
+            ArgumentNullException.ThrowIfNull(catalog);
+            if (role is not (Direct or Profile or Notice)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
+                throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
+            Role = role;
+            View = view;
+            _catalog = catalog;
+            Array.Fill(_refs, -1);
+            try { Create(); RequireActive(); }
+            catch { Dispose(); throw; }
+        }
+
+        private bool IsEdit(int slot) =>
+            slot == FirstEdit && Role != Notice || slot == Password && Role == Direct;
+
+        private bool IsButton(int slot) => slot == 0 || Role != Notice && slot is (1 or 2) ||
+            Role == Profile && slot is (Check or Profiles);
+
+        private bool HasSlot(int slot) => (uint)slot < _controls.Length &&
+            (!_controls[slot].IsNull || !_labels[slot].IsNull);
+
+        private void Create()
+        {
+            var (resource, tags) = Role switch
+            {
+                Profile => ("multi_login", ProfileTags),
+                Notice => ("okpanel", NoticeTags),
+                _ => ("directconnect", DirectTags)
+            };
+            GffStruct root = JournalGui(_catalog, resource);
+            string model = JournalName(root, "Obj_ResRef"), parent = JournalName(root, "Obj_Tag");
+            if (root.Get("Obj_Type")?.Integer != 3 ||
+                !model.Equals(Role == Profile ? "pnl_vidopts" : "pnl_util_ok", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Invalid {resource} panel.");
+            var children = JournalChildren(root);
+            (_scene, _camera) = MapScene(model.ToUpperInvariant());
+            _panel = PartyControl(model, _scene);
+            for (int slot = 0; slot < tags.Length; ++slot)
+            {
+                int type = IsEdit(slot) ? 8 : Role == Profile && slot == Check ? 2 :
+                    slot == 2 ? 1 : IsButton(slot) ? 9 : 5;
+                if (!children.TryGetValue(tags[slot], out var source) ||
+                    source.Get("Obj_Type")?.Integer != type ||
+                    !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Invalid {resource} control {tags[slot]}.");
+                DbId owner = _panel;
+                if (type != 5)
+                {
+                    owner = _controls[slot] = PartyControl(JournalName(source, "Obj_ResRef"), _scene);
+                    int part = JournalAnchor(_panel, JournalName(source, "Obj_Parent_Hook"));
+                    ObjectSlots.AttachAt(owner, Facade.ObjectShell(owner), _panel, part, SceneDb.AttachTranslate);
+                    PvpOffset(owner, source, "Obj_");
+                    if (type != 8) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
+                    if (type == 1) continue;
+                    if (type == 2)
+                    {
+                        if (!JournalChildren(source).TryGetValue("TGuiLabel3", out var nested) ||
+                            nested.Get("Obj_Type")?.Integer != 5 ||
+                            !tags[slot].Equals(JournalName(nested, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Missing profile checkbox caption.");
+                        CreateText(CheckLabel, nested, owner);
+                        continue;
+                    }
+                }
+                CreateText(slot, source, owner);
+            }
+
+            HitFeed.Fold();
+            Vector3 lo = SceneDb.HitObjBMin[_panel.Index], hi = SceneDb.HitObjBMax[_panel.Index];
+            foreach (var control in _controls)
+            {
+                if (control.IsNull) continue;
+                lo = Vector3.Min(lo, SceneDb.HitObjBMin[control.Index]);
+                hi = Vector3.Max(hi, SceneDb.HitObjBMax[control.Index]);
+            }
+            _extent = SheetBox(lo, hi);
+            _extent.Z = MathF.Ceiling(_extent.Z);
+            _extent.W = MathF.Ceiling(_extent.W);
+            if (Role == Profile) AddProfilesButton(children["OkButton"]);
+        }
+
+        private void CreateText(int slot, GffStruct source, DbId owner)
+        {
+            bool edit = IsEdit(slot), message = Role == Notice && slot == 1;
+            if (source.Get("Obj_Caption")?.Struct is not { } caption)
+                throw new InvalidDataException($"Missing browser caption {slot}.");
+            if (!edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
+            {
+                if (caption.Get("Obj_StrRef")?.Integer is not long strref || strref is < 0 or > int.MaxValue)
+                    throw new InvalidDataException($"Invalid browser string reference {slot}.");
+                _refs[slot] = (int)strref;
+            }
+            // Single-line input still needs a wrapped document to keep long
+            // values intact and scroll to the caret. Enter is a browser command.
+            DbId text = _labels[slot] = TextObjects.Create(_scene, edit || message ? -1 : 1);
+            ConfigureDialogText(text, source, caption, owner, source.Get("Obj_Type")?.Integer == 5, edit || message);
+            if (Role == Direct && slot == Password)
+            {
+                _maskFont = TextSlots.SetFontPassword(text, JournalName(caption, "AurString_Font"), (byte)'*');
+                if (_maskFont < 0) throw new InvalidDataException("CX refused the Direct Connect password font.");
+            }
+        }
+
+        private void AddProfilesButton(GffStruct ok)
+        {
+            // NWNAnalog's additional Login profiles action uses the installed
+            // button and the OK control's parent hook, depth and caption style.
+            DbId button = _controls[Profiles] = PartyControl("ctl_btn_pre_176", _scene);
+            SetScrollClip(button, "up");
+            int part = JournalAnchor(_panel, JournalName(ok, "Obj_Parent_Hook"));
+            ObjectSlots.AttachAt(button, Facade.ObjectShell(button), _panel, part, SceneDb.AttachTranslate);
+            DbAnim.ComposeFor(button);
+            HitFeed.Fold();
+            Vector4 box = SheetBox(SceneDb.HitObjBMin[button.Index], SceneDb.HitObjBMax[button.Index]);
+            const float unit = TextObjects.UnitPerPixel;
+            var offset = new Vector3((_extent.X + (_extent.Z - box.Z) / 2 - box.X) * unit,
+                (box.Y - _extent.Y - 75) * unit, JournalNumber(ok, "Obj_Z"));
+            if (TextSlots.SetPositionOffset(button, offset) == 0)
+                throw new InvalidOperationException("CX refused the Login profiles button placement.");
+            DbAnim.ComposeFor(button);
+            CreateText(Profiles, ok, button);
+        }
+
+        private bool Masked => _maskFont >= 0 && TextSlots.GetCurrentFontIndex(_labels[Password]) == _maskFont;
+
+        private void RequireActive()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!ReferenceEquals(TexRegistry.SessionSource, _catalog) || !GuiPass.Capturing ||
+                !SceneDb.Scenes.Valid(_scene) || !SceneDb.Cameras.Valid(_camera) || SceneDb.CamScene[_camera.Index] != _scene ||
+                !SceneDb.Objects.Valid(_panel) || SceneDb.ObjScene[_panel.Index] != _scene || Role == Direct && !Masked)
+                throw new InvalidOperationException("Stale or unmasked CX browser panel.");
+            for (int slot = 0; slot < _controls.Length; ++slot)
+            {
+                DbId control = _controls[slot], text = _labels[slot];
+                if (!control.IsNull && (!SceneDb.Objects.Valid(control) ||
+                    SceneDb.ObjScene[control.Index] != _scene || SceneDb.ObjAttachTo[control.Index] != _panel))
+                    throw new InvalidOperationException($"Detached browser control {slot}.");
+                if (text.IsNull) continue;
+                DbId parent = slot == CheckLabel ? _controls[Check] : control.IsNull ? _panel : control;
+                if (TextObjects.Of(text) == null || SceneDb.ObjScene[text.Index] != _scene ||
+                    SceneDb.ObjAttachTo[text.Index] != parent)
+                    throw new InvalidOperationException($"Detached browser caption {slot}.");
+            }
+        }
+
+        internal int Reference(int slot)
+        {
+            RequireActive();
+            if (!HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
+            return _refs[slot];
+        }
+
+        private static void CheckEdit(string text)
+        {
+            if (text.AsSpan().ContainsAny('\r', '\n', '\0') || text.Any(c => !WindowInputs.HasGameByte(c)))
+                throw new InvalidDataException("Browser input requires a single line in the active code page.");
+        }
+
+        internal void Label(int slot, string text)
+        {
+            RequireActive();
+            if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
+                throw new ArgumentOutOfRangeException(nameof(slot));
+            DbId id = _labels[slot];
+            if (!IsEdit(slot))
+            {
+                if (Role == Profile && slot == Reason && text.Length == 0)
+                {
+                    TextObjects.DeleteText(TextObjects.Of(id)!);
+                    TextSlots.RefreshDisplay(id);
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(text)) throw new InvalidDataException("Empty browser caption.");
+                if (slot is 5 or 6 or 7 or CheckLabel) SetFreeOptionsCaption(id, text, null);
+                else SetStoreText(id, text, Role == Notice && slot == 1);
+                return;
+            }
+
+            int index = slot - FirstEdit;
+            var editor = _editors[index];
+            if (Role == Direct && (_placed || editor != null))
+                throw new InvalidOperationException("Direct Connect editor already initialized.");
+            CheckEdit(text);
+            var doc = TextObjects.Of(id)!;
+            byte[] bytes = PanelTextBytes(text);
+            try
+            {
+                // A normalized name or an updated profile replaces the actual
+                // document, clearing any old selection with CX's focus owner.
+                bool restore = editor?.Focused == true;
+                if (restore) editor!.Focus(false);
+                TextSlots.SetText(id, bytes);
+                if (!EditSelect.Joined(doc).SequenceEqual(bytes))
+                    throw new InvalidDataException("Incomplete browser editor content.");
+                TextSlots.RefreshDisplay(id);
+                TextObjects.ShowAsManyLines(doc);
+                DbAnim.ComposeFor(id);
+                _editors[index] ??= new PanelEditor(id);
+                if (restore) editor!.Focus(true);
+            }
+            finally { Array.Clear(bytes); }
+        }
+
+        internal void Place(int x, int y, int pressed, int hover, int focus, bool check, bool pending)
+        {
+            RequireActive();
+            if (pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
+                focus != -1 && !IsEdit(focus) || Role != Profile && (check || pending))
+                throw new InvalidDataException("Invalid browser control state.");
+            if (!_placed)
+            {
+                for (int slot = 0; slot < _labels.Length; ++slot)
+                {
+                    if (_labels[slot].IsNull || Role == Profile && slot == Reason) continue;
+                    if (IsEdit(slot) ? _editors[slot - FirstEdit] == null :
+                        TextObjects.Of(_labels[slot]) is not { LineCount: > 0 })
+                        throw new InvalidOperationException($"Missing browser label {slot}.");
+                }
+            }
+            int c = _camera.Index;
+            if (!_placed || x != SceneDb.CamViewX[c] || y != SceneDb.CamViewY[c])
+            {
+                DbCamera.SetViewPort(_camera, x, y, (int)_extent.Z, (int)_extent.W);
+                DbCamera.SetPosition(_camera, new(_extent.X * TextObjects.UnitPerPixel,
+                    -(_extent.Y + _extent.W) * TextObjects.UnitPerPixel, 10));
+                DbAnim.ComposeFor(SceneDb.CamObj[c]);
+                _presents = _issued = 0;
+            }
+            if (pending) focus = pressed = hover = -1;
+            for (int slot = 0; slot < _controls.Length; ++slot)
+            {
+                if (!IsButton(slot)) continue;
+                string clip;
+                if (slot == Check)
+                    clip = check
+                        ? pressed == slot ? "checkeddown" : hover == slot ? "checkedhilite" : "checkedup"
+                        : pressed == slot ? "uncheckeddown" : hover == slot ? "hilite" : "uncheckedup";
+                else
+                    clip = pending && slot != 2 ? "disabled" : pressed == slot ? "down" :
+                        slot != 2 && hover == slot ? "hilite" : "up";
+                SetScrollClip(_controls[slot], clip);
+            }
+            _editors[0]?.Focus(focus == FirstEdit);
+            _editors[1]?.Focus(focus == Password);
+            _focus = focus;
+            _pending = pending;
+            _checked = check;
+            if (!_placed) HitFeed.Fold();
+            _placed = true;
+        }
+
+        internal Vector4 Bounds(int slot)
+        {
+            RequireActive();
+            if (slot == Panel) return new(0, 0, _extent.Z, _extent.W);
+            if (!HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
+            HitFeed.Fold();
+            Vector4 box;
+            if (_controls[slot].IsNull)
+            {
+                DbId text = _labels[slot];
+                var doc = TextObjects.Of(text)!;
+                Vector3 pos = SceneDb.ObjPos[text.Index];
+                box = new Vector4(pos.X, -pos.Y, doc.MaxWidth, doc.MaxHeight) / TextObjects.UnitPerPixel;
+            }
+            else
+            {
+                int b = _controls[slot].Index;
+                box = SheetBox(SceneDb.HitObjBMin[b], SceneDb.HitObjBMax[b]);
+            }
+            box.X -= _extent.X;
+            box.Y -= _extent.Y;
+            return box;
+        }
+
+        internal int Pick(int x, int y)
+        {
+            RequireActive();
+            if (!_placed || _presents == 0 || _pending) return -1;
+            DbId hit = CastPanel(_scene, _camera, x, y, out _);
+            if (hit.IsNull) return -1;
+            if (hit == _panel) return Panel;
+            if (hit == _labels[CheckLabel]) return Check;
+            int slot = Array.IndexOf(_controls, hit);
+            return slot >= 0 ? slot : Array.IndexOf(_labels, hit);
+        }
+
+        private PanelEditor Editor(int slot)
+        {
+            RequireActive();
+            if (!_placed || !IsEdit(slot) || _editors[slot - FirstEdit] is not { } editor)
+                throw new InvalidOperationException("Missing active browser editor.");
+            return editor;
+        }
+
+        internal string? Input(string action, string text, int value, int mods)
+        {
+            var editor = Editor(_focus);
+            if (!editor.Focused || action is not ("key" or "insert"))
+                throw new InvalidOperationException("Invalid browser edit input.");
+            CheckEdit(text);
+            // A password font only changes the glyphs. Never let a copy or cut
+            // reach the shared editor's clipboard callback for this document.
+            if (_focus == Password && action == "key" &&
+                (mods & CX.Engine.SdlKeymod.Ctrl) != 0 && value is 'c' or 'x' or 'C' or 'X') return null;
+            string? copy = editor.Input(action, text, value, mods);
+            return _focus == Password ? null : copy;
+        }
+
+        internal void Pointer(int x, int y, string mode)
+        {
+            if (mode == "up" && _focus == -1) { RequireActive(); return; }
+            var editor = Editor(_focus);
+            if (_presents == 0) throw new InvalidOperationException("Unpresented browser editor.");
+            editor.Pointer(_scene, _camera, x, y, mode);
+        }
+
+        internal string Content(int slot) => Editor(slot).Content(false);
+
+        internal void RequestView()
+        {
+            RequireActive();
+            if (!_placed || _requested) throw new InvalidOperationException("Invalid browser view request.");
+            RequestGuiView(_scene, _camera);
+            _requested = true;
+        }
+
+        internal void Presented(bool covered = false)
+        {
+            RequireActive();
+            if (!_requested || !covered && (DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd')))
+                throw new InvalidOperationException("CX did not issue the browser view.");
+            _requested = false;
+            // LastIssued belongs to the final scene, e.g. the covering OK panel.
+            _issued = covered ? 0 : DbGui.LastIssued;
+            ++_presents;
+        }
+
+        internal object Stats
+        {
+            get
+            {
+                RequireActive();
+                return new
+                {
+                    view = View, role = Role, scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
+                    model = SceneDb.ObjModel[_panel.Index]?.Name, presents = _presents, issued = _issued,
+                    focus = _focus, masked = Masked, checkedState = _checked, pending = _pending,
+                    controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
+                    {
+                        DbId control = _controls[slot];
+                        return new
+                        {
+                            slot, model = control.IsNull ? null : SceneDb.ObjModel[control.Index]?.Name,
+                            clip = IsButton(slot) ? DbAnim.CurrentAnimation(control) : null,
+                            // Presence is enough. A masked vertex count would reveal input length.
+                            drawn = TextObjects.Of(_labels[slot]) is { QuadVerts: > 0 }
+                        };
+                    }).ToArray()
+                };
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _placed = _requested = false;
+            foreach (var editor in _editors) editor?.Close();
+            _focus = -1;
+            for (int slot = 0; slot < _labels.Length; ++slot)
+            {
+                var label = _labels[slot];
+                if (TextObjects.Of(label) is not { } doc) continue;
+                if (IsEdit(slot))
+                {
+                    TextObjects.DeleteText(doc);
+                    // CX pools its line storage. Clear the retired input bytes
+                    // including any tail left by an earlier, longer value.
+                    foreach (var line in doc.Lines)
+                        if (line != null) Array.Clear(line.Bytes);
+                }
+                TextObjects.Destroy(label);
+            }
+            foreach (var control in _controls)
+                if (SceneDb.Objects.Valid(control)) DestroyModelObject(control);
+            if (SceneDb.Objects.Valid(_panel)) DestroyModelObject(_panel);
+            if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera);
+            if (SceneDb.Scenes.Valid(_scene)) DestroyScene(_scene);
+            _disposed = true;
+        }
+    }
+}

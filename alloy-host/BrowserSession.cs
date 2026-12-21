@@ -1,0 +1,194 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Alloy.Db;
+using CX.Framework;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    // A browser dialog can be the only CX scene (from a browser tab) or a
+    // modal in the already-open Multiplayer catalog. Never open two catalogs.
+    private static LiveArea.BrowserPanel? _preBrowser, _preNotice;
+    private static bool _preBrowserShown, _preNoticeShown;
+    private static int _preBrowserRetired, _preNoticeRetired;
+
+    private static void RequirePregame(int view)
+    {
+        RequireOwner();
+        if (view <= 0 || (_preMain?.View ?? _preBrowser?.View) != view ||
+            _area != null || GameGate.InModule || _ui == 0 || _resources == null ||
+            !ReferenceEquals(_resources, TexRegistry.SessionSource))
+            throw new InvalidOperationException("Stale pregame menu owner.");
+    }
+
+    private static LiveArea.BrowserPanel RequireBrowser(int view, bool presented = false)
+    {
+        RequirePregame(_preMain?.View ?? _preBrowser?.View ?? -1);
+        var panel = _preNotice?.View == view ? _preNotice : _preBrowser;
+        if (panel == null || panel.View != view || presented && !BrowserPresented(panel))
+            throw new InvalidOperationException("Stale browser dialog owner.");
+        return panel;
+    }
+
+    private static bool BrowserPresented(LiveArea.BrowserPanel panel) =>
+        _window?.Aligned == true && (panel == _preNotice ? _preNoticeShown : _preBrowserShown);
+
+    private static void DropNotice()
+    {
+        _preNoticeShown = false;
+        var notice = _preNotice;
+        _preNotice = null;
+        if (notice == null) return;
+        _preNoticeRetired = notice.View;
+        notice.Dispose();
+    }
+
+    private static void DropBrowser()
+    {
+        _preBrowserShown = false;
+        var dialog = _preBrowser;
+        _preBrowser = null;
+        if (dialog != null) _preBrowserRetired = dialog.View;
+        try { DropNotice(); }
+        finally { dialog?.Dispose(); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserOpen(int parentView, int view, int role)
+    {
+        try
+        {
+            if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is < 2 or > 4)
+                throw new InvalidOperationException("Stale browser dialog admission.");
+            if (_preBrowser != null)
+            {
+                // An internal OKPANEL covers the current name document. The
+                // server's pending request can outlive a browser-view refresh.
+                if (RequireBrowser(parentView).Role != 3 || role != 4 || _preNotice != null)
+                    throw new InvalidOperationException("Invalid browser notice owner.");
+                _preBrowserShown = false;
+                _preNotice = new LiveArea.BrowserPanel(_resources!, view, role);
+                return 0;
+            }
+            var menu = RequirePreMain(parentView);
+            if (!menu.Multiplayer) throw new InvalidOperationException("Invalid browser dialog owner.");
+            _preMainShown = false;
+            menu.CutHint();
+            _preBrowser = new LiveArea.BrowserPanel(_resources!, view, role);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserRef(int view, int slot, int* result)
+    {
+        try
+        {
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            *result = RequireBrowser(view).Reference(slot);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserLabel(int view, int slot, byte* text)
+    {
+        try { RequireBrowser(view).Label(slot, Text(text)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserPlace(int view, int x, int y, int pressed, int hover, int focus, int checkedState, int pending)
+    {
+        try { RequireBrowser(view).Place(x, y, pressed, hover, focus, InputBit(checkedState), InputBit(pending)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserBounds(int view, int slot, float* rect)
+    {
+        try
+        {
+            if (rect == null) throw new ArgumentNullException(nameof(rect));
+            RequireBrowser(view).Bounds(slot).CopyTo(new Span<float>(rect, 4));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserPick(int view, int x, int y, int* hit)
+    {
+        try
+        {
+            if (hit == null) throw new ArgumentNullException(nameof(hit));
+            var dialog = RequireBrowser(view);
+            *hit = BrowserPresented(dialog) ? dialog.Pick(x, y) : -1;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserInput(int view, byte* action, byte* text, int value, int mods,
+        nint context, delegate* unmanaged<nint, byte*, void> clipboard)
+    {
+        try
+        {
+            if (clipboard == null || context == 0) throw new ArgumentNullException(nameof(clipboard));
+            string? copy = RequireBrowser(view, true).Input(Text(action), Text(text), value, mods);
+            if (copy != null)
+                fixed (byte* data = Encoding.UTF8.GetBytes(copy + "\0")) clipboard(context, data);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserPointer(int view, int x, int y, byte* mode)
+    {
+        try
+        {
+            string action = Text(mode);
+            RequireBrowser(view, action != "up").Pointer(x, y, action);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserText(int view, int slot, byte* output, int capacity, int* length)
+    {
+        try
+        {
+            if (length == null) throw new ArgumentNullException(nameof(length));
+            string result = RequireBrowser(view, true).Content(slot);
+            *length = checked(Encoding.UTF8.GetByteCount(result) + 1);
+            if (output != null)
+            {
+                if (capacity < *length) throw new InvalidOperationException("browser dialog changed during read.");
+                Write(output, capacity, result);
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreBrowserClose(int view)
+    {
+        try
+        {
+            var panel = RequireBrowser(view);
+            if (panel == _preNotice) { DropNotice(); return 0; }
+            if (_preMain == null) throw new InvalidOperationException("Release the standalone browser catalog.");
+            DropBrowser();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}

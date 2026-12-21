@@ -836,9 +836,8 @@ func _process(_delta: float) -> void:
 				var dialog = browser.profile_dialog
 				if not profile_submitted and is_instance_valid(dialog) and dialog.layout_ready and dialog.is_visible_in_tree() and not dialog.pending:
 					profile_submitted = true
-					dialog.edits.pnameeditbox.text = "AlloyLiveCheck"
-					dialog.buttons.passwordcheck.set_pressed_no_signal(false)
-					dialog.invoke("okbutton")
+					if not session.probe_profile_name("AlloyLiveCheck") or not session.probe_browser_click(dialog, "okbutton", 0) or not dialog.pending:
+						_fail("The CX player name editor or submit button did not own the local profile request")
 				return
 			if not is_instance_valid(browser.entry_menu) or not browser.entry_menu.layout_ready or not browser.entry_menu.is_visible_in_tree():
 				return

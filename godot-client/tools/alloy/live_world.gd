@@ -83,8 +83,8 @@ func configure(viewport: Window) -> String:
 			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
-			&"pre_direct_open", &"pre_direct_ref", &"pre_direct_label", &"pre_direct_place", &"pre_direct_bounds",
-			&"pre_direct_pick", &"pre_direct_input", &"pre_direct_pointer", &"pre_direct_text", &"pre_direct_close",
+			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_browser_bounds",
+			&"pre_browser_pick", &"pre_browser_input", &"pre_browser_pointer", &"pre_browser_text", &"pre_browser_close",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
@@ -269,9 +269,12 @@ const MenuKeys = preload("res://tools/alloy/pre_main_keys.gd")
 var _main_serial := 0
 var _main_view := -1
 var _main_page: PreMain
-var _direct
-var _direct_view := -1
-var _direct_revision := -1
+var _dialog
+var _dialog_view := -1
+var _dialog_revision := -1
+var _notice
+var _notice_view := -1
+var _notice_revision := -1
 var _main_child
 var _main_size := Vector2i.ZERO
 var _retired_observation: Dictionary
@@ -289,26 +292,35 @@ func _release_main_child() -> bool:
 	_main_child = null
 	return not is_instance_valid(child) or _accept(child.release())
 
-func _forget_direct() -> void:
-	if is_instance_valid(_direct):
-		_direct.cancel_input()
-		_direct.presented = false
-		_direct.view = -1
-	_direct = null
-	_direct_view = -1
-	_direct_revision = -1
+func _forget_notice() -> void:
+	if is_instance_valid(_notice):
+		_notice.presented = false
+		_notice.view = -1
+	_notice = null
+	_notice_view = -1
+	_notice_revision = -1
 
-func _admit_direct(dialog, view: int) -> bool:
-	_direct = dialog
-	_direct_revision = dialog.revision
-	_direct_view = view
+func _forget_dialog() -> void:
+	_forget_notice()
+	if is_instance_valid(_dialog):
+		_dialog.cancel_input()
+		_dialog.presented = false
+		_dialog.view = -1
+	_dialog = null
+	_dialog_view = -1
+	_dialog_revision = -1
+
+func _admit_dialog(dialog, view: int) -> bool:
+	_dialog = dialog
+	_dialog_revision = dialog.revision
+	_dialog_view = view
 	dialog.view = view
 	return _accept(dialog.admit())
 
 func _close_main() -> bool:
 	if _main_view < 0: return true
 	var released := _release_main_child()
-	_forget_direct()
+	_forget_dialog()
 	var view := _main_view
 	_main_view = -1
 	_main_size = Vector2i.ZERO
@@ -329,10 +341,25 @@ func _entry_covered(session, page: PreMain) -> bool:
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
 	var browser = session.get("server_browser")
-	var entry: bool = is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain and browser.entry_menu.visible
-	var direct = browser.direct_dialog if is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain else null
-	if not is_instance_valid(direct) or not direct.visible or not direct.is_current(): direct = null
-	var browsing: bool = entry or direct != null
+	var current: bool = is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
+	var entry: bool = current and browser.entry_menu.visible
+	var dialog = null
+	var notice = null
+	if current:
+		var profile = browser.profile_dialog
+		if is_instance_valid(profile) and profile.visible:
+			# A browser error can also appear without an open player-name editor.
+			if profile.external_notice:
+				dialog = profile.notice
+			else:
+				dialog = profile
+				if profile.notice.is_current(): notice = profile.notice
+		else:
+			dialog = browser.direct_dialog
+		if not is_instance_valid(dialog) or not dialog.is_current():
+			dialog = null
+			notice = null
+	var browsing: bool = entry or dialog != null
 	var ui = browser if browsing else (menu.pregame if is_instance_valid(menu) else null)
 	if not browsing and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
 		_close_main()
@@ -343,7 +370,7 @@ func _main_frame(session, delta: float) -> void:
 	# The original main-menu panel still exists underneath pregame Options.
 	# Movie playback, loading and the browser have no such lifetime.
 	var child: bool = not browsing and ui.page in ["options", "client-settings", "keys", "video", "storage"]
-	if not shown and not child and direct == null:
+	if not shown and not child and dialog == null:
 		_close_main()
 		return
 	# The server browser has its own catalog lifetime and never owns the
@@ -352,16 +379,19 @@ func _main_frame(session, delta: float) -> void:
 	# lifetime ends with the dialog. A request from Multiplayer shares
 	# that page's catalog and only releases its own controls.
 	if _main_view >= 0:
-		var same_direct: bool = direct != null and direct == _direct and direct.revision == _direct_revision
+		var same_dialog: bool = dialog != null and dialog == _dialog and dialog.revision == _dialog_revision
 		var keep: bool
 		if not browsing: keep = is_instance_valid(_main_page) and _main_page in [ui.main, ui.options]
 		elif entry: keep = _main_page == page and page.layout_ready
-		else: keep = _main_page == null and same_direct
+		else: keep = _main_page == null and same_dialog
 		if not keep:
 			if not _close_main(): return
-		elif _direct_view > 0 and not same_direct:
-			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_direct_close", _direct_view)): return
-			_forget_direct()
+		elif _dialog_view > 0 and not same_dialog:
+			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_close", _dialog_view)): return
+			_forget_dialog()
+		elif _notice_view > 0 and (notice == null or notice != _notice or notice.revision != _notice_revision):
+			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_close", _notice_view)): return
+			_forget_notice()
 	var active = null if browsing else _active_main_child(ui)
 	if is_instance_valid(_main_child) and _main_child != active:
 		if not _release_main_child(): return
@@ -371,20 +401,21 @@ func _main_frame(session, delta: float) -> void:
 		if _main_view >= 0:
 			_main_size = Vector2i.ZERO
 			if is_instance_valid(_main_page): _main_page.presented = false
-			if is_instance_valid(_direct): _direct.presented = false
+			if is_instance_valid(_dialog): _dialog.presented = false
+			if is_instance_valid(_notice): _notice.presented = false
 		return
 	if _main_view < 0:
 		if options or active != null:
 			_accept("Pregame Options requires the active main-menu catalog")
 			return
-		if (not shown and direct == null) or not _ensure_started() or not _publish_codepage(): return
+		if (not shown and dialog == null) or not _ensure_started() or not _publish_codepage(): return
 		_main_serial += 1
-		var role := 2 if page == null else int(entry)
+		var role: int = dialog.role if page == null else int(entry)
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog, role)): return
 		_main_page = page
 		_main_view = _main_serial
 		if page == null:
-			if not _admit_direct(direct, _main_view): return
+			if not _admit_dialog(dialog, _main_view): return
 		else:
 			page.view = _main_view
 			if not entry and not _accept(MenuKeys.attach(_main_view)): return
@@ -405,14 +436,24 @@ func _main_frame(session, delta: float) -> void:
 		if not _root.transparent:
 			_accept("The pregame UI window refused transparency")
 			return
-	if direct != null and _direct_view < 0:
+	if dialog != null and _dialog_view < 0:
 		_main_serial += 1
-		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_direct_open", _main_view, _main_serial)): return
-		if not _admit_direct(direct, _main_serial): return
-	var covered: bool = entry and (direct != null or _entry_covered(session, page))
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_open", _main_view, _main_serial, dialog.role)): return
+		if not _admit_dialog(dialog, _main_serial): return
+	if notice != null and _notice_view < 0:
+		_main_serial += 1
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_open", _dialog_view, _main_serial, notice.role)): return
+		dialog.presented = false
+		_notice = notice
+		_notice_revision = notice.revision
+		_notice_view = _main_serial
+		notice.view = _notice_view
+		if not _accept(notice.admit()): return
+	var covered: bool = entry and (dialog != null or _entry_covered(session, page))
 	if covered: page.cancel_input()
 	if shown and not _accept(page.sync()): return
-	if direct != null and not _accept(direct.sync()): return
+	if dialog != null and not _accept(dialog.sync()): return
+	if notice != null and not _accept(notice.sync()): return
 	var keys_view := 0
 	var video_view := 0
 	if active != null:
@@ -423,25 +464,27 @@ func _main_frame(session, delta: float) -> void:
 	if not browsing and not _accept(MenuKeys.state(_main_view, _root)): return
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
-		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _direct_view))
+		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view))
 	_main_presenting = false
 	if _main_lost_view >= 0:
 		var lost := _main_lost_view
 		_main_lost_view = -1
 		if lost == _main_view: pre_main_press_lost()
 	if reply == "textures_pending" and size == _main_size and (_main_page == null or _main_page.presented == shown) \
-			and (active == null or active.presented) and (direct == null or direct.presented): return
+			and (active == null or active.presented) and (dialog == null or dialog.presented or notice != null and notice.presented): return
 	if reply == "textures_pending" or reply == "window_pending" or not _accept(reply):
 		_root.transparent_bg = false
 		_main_size = Vector2i.ZERO
 		if _main_page != null: _main_page.presented = false
-		if direct != null: direct.presented = false
+		if dialog != null: dialog.presented = false
+		if notice != null: notice.presented = false
 		if active != null: active.presented = false
 		return
 	_main_size = size
 	_root.transparent_bg = true
 	if _main_page != null: _main_page.presented = shown
-	if direct != null: direct.presented = true
+	if dialog != null: dialog.presented = notice == null
+	if notice != null: notice.presented = true
 	if active != null: active.on_presented()
 
 # Win32 can report focus changes synchronously during surface placement.
@@ -451,7 +494,8 @@ var _main_lost_view := -1
 func pre_main_press_lost() -> void:
 	if _main_view < 0 or not _fault.is_empty(): return
 	if is_instance_valid(_main_page): _main_page.cancel_input()
-	if is_instance_valid(_direct): _direct.cancel_input()
+	if is_instance_valid(_dialog): _dialog.cancel_input()
+	if is_instance_valid(_notice): _notice.cancel_input()
 	if _main_presenting:
 		_main_lost_view = _main_view
 		return
@@ -460,14 +504,18 @@ func pre_main_press_lost() -> void:
 func pre_main_input(event: InputEvent) -> bool:
 	if _main_view < 0 or not _fault.is_empty() or _main_size != _root.size \
 			or not _root.transparent_bg or not is_inside_tree(): return false
-	if _direct_view > 0:
+	if _dialog_view > 0:
 		var profiles = get_tree().get("login_profiles")
 		if is_instance_valid(profiles) and profiles.visible:
-			if is_instance_valid(_direct): _direct.cancel_input()
+			if is_instance_valid(_dialog): _dialog.cancel_input()
+			if is_instance_valid(_notice): _notice.cancel_input()
 			return false
-		if not is_instance_valid(_direct) or _direct.revision != _direct_revision or _direct.view != _direct_view \
-				or not _direct.is_visible_in_tree(): return false
-		return _direct.input(event)
+		if not is_instance_valid(_dialog) or _dialog.revision != _dialog_revision or _dialog.view != _dialog_view: return false
+		if _notice_view > 0:
+			if not is_instance_valid(_notice) or _notice.revision != _notice_revision or _notice.view != _notice_view \
+					or not _notice.is_visible_in_tree(): return false
+			return _notice.input(event)
+		return _dialog.is_visible_in_tree() and _dialog.input(event)
 	if not is_instance_valid(_main_page): return false
 	var menu = get_tree().get("render_menu")
 	if not is_instance_valid(menu) or not is_instance_valid(menu.pregame): return false

@@ -2979,7 +2979,9 @@ func probe_pre_main_click(page,tag: String) -> bool:
 	return true
 
 func await_direct_dialog() -> bool:
-	var dialog = server_browser.direct_dialog
+	return await await_browser_dialog(server_browser.direct_dialog)
+
+func await_browser_dialog(dialog) -> bool:
 	var deadline:=Time.get_ticks_msec()+10000
 	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(dialog) and dialog.visible:
 		if dialog.is_visible_in_tree(): return true
@@ -2987,15 +2989,28 @@ func await_direct_dialog() -> bool:
 	return false
 
 func probe_direct_click(tag: String) -> bool:
+	var slot:=["okbutton","cancelbutton","xbutton","ipeditbox","passwordeditbox"].find(tag)
+	return probe_browser_click(server_browser.direct_dialog,tag,slot)
+
+func probe_profile_name(value: String) -> bool:
+	var dialog=server_browser.profile_dialog
+	if not is_instance_valid(dialog) or dialog.pending or dialog.save_default: return false
+	if not probe_browser_click(dialog,"pnameeditbox",3): return false
+	const Keyboard = preload("res://tools/alloy/chat_check.gd")
+	Keyboard._key(root,KEY_A,0,true)
+	Keyboard._key(root,KEY_BACKSPACE)
+	for i in value.length(): Keyboard._key(root,KEY_UNKNOWN,value.unicode_at(i))
+	return dialog.is_visible_in_tree() and dialog.player_name()==value
+
+func probe_browser_click(dialog, tag: String, expected: int) -> bool:
 	if closing or is_instance_valid(world) or not is_instance_valid(_alloy_renderer): return false
-	var dialog = server_browser.direct_dialog
 	if not is_instance_valid(dialog) or not dialog.is_visible_in_tree(): return false
 	var box: Rect2=dialog.bounds(tag)
 	if not box.has_area() or not box.is_finite(): return false
 	var at:=box.get_center()
 	var pixel: Vector2i=_alloy_renderer._pointer_pixel(at,root.get_final_transform(),root.size)
-	var hit: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_direct_pick",dialog.view,pixel.x,pixel.y)
-	if not hit is int or hit<0 or hit!=["okbutton","cancelbutton","xbutton","ipeditbox","passwordeditbox"].find(tag): return false
+	var hit: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_pick",dialog.view,pixel.x,pixel.y)
+	if not hit is int or hit<0 or hit!=expected: return false
 	var revision: int=dialog.revision
 	for down in [true,false]:
 		if not dialog.is_visible_in_tree() or dialog.revision!=revision: return false
@@ -3108,7 +3123,18 @@ func probe_pregame_entry() -> bool:
 			server_browser.open_profile()
 		checks.profile=is_instance_valid(server_browser.profile_dialog) and server_browser.profile_dialog.visible and (server_browser.profile_first or server_browser.state.get("hasSessionProfile",false)) and not server_browser.panel.visible
 		if checks.profile:
-			server_browser.profile_dialog.edits.pnameeditbox.text="GodotMenuProbe"; server_browser.profile_dialog.invoke("okbutton")
+			if cx:
+				var dialog=server_browser.profile_dialog
+				if not await await_browser_dialog(dialog): return false
+				if report.has("pre_main_check"):
+					var result: Dictionary=await load("res://tools/alloy/pre_main_check.gd").profile(self,server_browser)
+					if not result.get("ok",false):
+						report.pre_main_check.success=false
+						return false
+				if not probe_profile_name("GodotMenuProbe") or not probe_browser_click(dialog,"okbutton",0) or not dialog.pending: return false
+				deadline=Time.get_ticks_msec()+10000
+			else:
+				server_browser.profile_dialog.edits.pnameeditbox.text="GodotMenuProbe"; server_browser.profile_dialog.invoke("okbutton")
 			while Time.get_ticks_msec()<deadline and (server_browser.profile_dialog.pending or server_browser.state.get("busy",false) or not is_instance_valid(server_browser.entry_menu) or not server_browser.entry_menu.layout_ready): await process_frame
 			checks.profile_commit=server_browser.name_edit.text=="GodotMenuProbe" and not server_browser.profile_first and not server_browser.profile_dialog.visible
 		var entry=server_browser.entry_menu
@@ -3147,7 +3173,7 @@ func probe_pregame_entry() -> bool:
 				await RenderingServer.frame_post_draw
 				await RenderingServer.frame_post_draw
 				var restored: Dictionary=_alloy_renderer.stats()
-				checks.direct_released=restored.preDirect==null and restored.preMain is Dictionary and restored.preMain.view==old_view
+				checks.direct_released=restored.preBrowser==null and restored.preNotice==null and restored.preMain is Dictionary and restored.preMain.view==old_view
 				if not probe_pre_main_click(server_browser,"intjoinbutton"): return false
 				await RenderingServer.frame_post_draw
 				await RenderingServer.frame_post_draw
@@ -3185,7 +3211,10 @@ func probe_native_admission() -> void:
 	if checks.prepared:
 		ui.entry_context=true; ui.entry_stage="entry"
 		ui.open_profile(); checks.profile_open=ui.profile_dialog.visible and not ui.panel.visible
-		ui.profile_dialog.edits.pnameeditbox.text="GodotNativeLocalTest"; ui.profile_dialog.buttons.passwordcheck.set_pressed_no_signal(false); ui.profile_dialog.invoke("okbutton")
+		if cx:
+			if not await await_browser_dialog(ui.profile_dialog) or not probe_profile_name("GodotNativeLocalTest") or not probe_browser_click(ui.profile_dialog,"okbutton",0): return
+		else:
+			ui.profile_dialog.edits.pnameeditbox.text="GodotNativeLocalTest"; ui.profile_dialog.buttons.passwordcheck.set_pressed_no_signal(false); ui.profile_dialog.invoke("okbutton")
 		checks.profile_pending=ui.profile_dialog.pending
 		# A committed name can precede the entry menu's asynchronous artwork.
 		# The next click requires the actual visible controls, not just the RPC.

@@ -104,6 +104,7 @@ const localOnly=process.argv.includes('--local-only');
 const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 const alloyRenderer=process.argv.includes('--alloy-renderer');
 const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
+const preMainBrowser={profiles:0,joins:0,saves:0};
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
@@ -506,7 +507,16 @@ async function finish(reason){
    }
   }
   if(preMainTrial){
-   const main=value.pre_main_check, entry=value.pregame_entry, stages=main?.stages;
+   const main=value.pre_main_check, entry=value.pregame_entry, stages=main?.stages, profile=main?.profile;
+   report.preMainBrowser=preMainBrowser;
+   const sameSlots=(slots,expected)=>Array.isArray(slots)&&slots.length===expected.length&&slots.every((slot,i)=>slot===expected[i]);
+   const notice=(n,ref,previous)=>n?.role===4&&n.model==='pnl_util_ok'&&n.view>previous&&n.scene>0&&n.issued>0&&
+    sameSlots(n.labels,[0,1])&&n.ref===ref&&n.covered===(ref!==0)&&n.stale===true&&n.via===(ref===66104?'escape':'ok');
+   const verifiedProfile=profile?.ok===true&&profile.legacyIdle&&profile.invalidImport&&profile.unchanged&&profile.retired&&profile.role===3&&
+    profile.view>main.view&&profile.scene>0&&profile.model==='pnl_vidopts'&&profile.issued>0&&sameSlots(profile.labels,[0,1,5,6,9,10])&&
+    sameSlots(profile.hits,[0,1,2,3,4,10])&&sameSlots(profile.toggles,[true,false])&&profile.notices?.length===2&&
+    notice(profile.notices[0],66256,profile.view)&&notice(profile.notices[1],66104,profile.notices[0].view)&&
+    preMainBrowser.profiles===1&&preMainBrowser.joins===0&&preMainBrowser.saves===0&&entry?.checks?.profile&&entry.checks.profile_commit;
    const order=['admitted','disabled','hover','held','cancelled','gearHover','pressed','released','closed','resumed'];
    report.preMainVerified=!!(main?.success&&main.hintVertices>0&&main.controlsReleased&&main.focusReleased&&main.focused&&main.legacyIdle&&main.disabled&&main.cancelled&&main.hits?.length===7&&
     main.hits.every((v,i)=>v.slot===i)&&stages?.length===order.length&&stages.every((s,i)=>
@@ -521,7 +531,8 @@ async function finish(reason){
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
-    [main.direct,main.listDirect].every(d=>d?.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
+    verifiedProfile&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
+    main.direct.view>profile.notices[1].view&&main.listDirect.view>main.direct.view&&notice(main.listDirect.notice,0,main.listDirect.view)&&
     main.listDirect.invalidPort&&entry?.success&&entry.checks.entry_covered&&entry.checks.entry_retired&&entry.checks.direct_released&&entry.checks.list_direct&&
     entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
     value.network_connections===0&&value.workers_remaining===0&&value.clean_exit&&value.protocol_finish_ack&&report.nativeExit===0);
@@ -2347,7 +2358,23 @@ async function finish(reason){
    }
    if(localCancelCheck&&cancellationStage!==2)return;
    send({kind:'browser-closed',connection:lobby.connection});await lobby.join({connection:lobby.connection,details:{host:'127.0.0.1',port:localPort,name:'GodotNativeLocalTest',credentials:{password:''}}});if(lobby.error)void finish('Local admission failed: '+lobby.error);}return;}
-  if(message.kind==='browser-input'){if(message.operation==='join'&&loginProfiles.busy){browser.status='Wait for the login profile to finish saving';await browser.render();return;}await browser.command(message);return;}
+  if(message.kind==='browser-input'){
+   if(preMainTrial){
+    // Only the ordinary final, unsaved profile commit may leave the chooser.
+    // The invalid profile and endpoint cases must be rejected locally.
+    if(message.operation==='join')preMainBrowser.joins++;
+    if(message.operation==='profile'){
+     preMainBrowser.profiles++;
+     if(message.values?.saveDefault!==false)preMainBrowser.saves++;
+    }
+    if(preMainBrowser.joins||preMainBrowser.saves||preMainBrowser.profiles>1){
+     void finish('Unexpected join, profile save or repeat submission in offline menu check');
+     return;
+    }
+   }
+   if(message.operation==='join'&&loginProfiles.busy){browser.status='Wait for the login profile to finish saving';await browser.render();return;}
+   await browser.command(message);return;
+  }
   if(message.kind==='native-admission-proof'){if(!actionCheck||message.connection!==lobby.connection)throw Error('Native admission proof is not owned');report.nativeAdmission=message;if(!message.success)void finish('Native admission UI check failed');return;}
   if(message.kind==='native-chooser-ready'){
    if(!localCheck||!ownsConnection(message)||!lobby.selectable()||typeof message.key!=='string'||!message.key||message.key!==lobby.selected||message.key!==message.firstKey||message.unadmitted!==true)throw Error('Native chooser readiness is not owned');

@@ -464,9 +464,142 @@ static func check_multiplayer(session) -> String:
 	Pointer._button(window, points[2], false)
 	if not held or frame.has_pointer_capture() or frame.view != view or not frame.input_allowed():
 		return "Multiplayer did not cancel the off-button release"
+	var profile_proof: Dictionary = session.report.pre_main_check.profile
+	var restored: Dictionary = session._alloy_renderer.stats()
+	if restored.preBrowser != null or restored.preNotice != null or restored.preBrowserRetired != profile_proof.view \
+			or not _retired_browser(profile_proof.view): return "Profile controls survived the accepted name"
+	profile_proof.retired = true
 	session.report.pre_main_check.entry = {"view":view, "issued":panel.issued, "hits":points.size(),
 		"hint":hint, "offButton":true, "legacyIdle":true}
 	return ""
+
+# Stats contain glyph presence only. Never put the editable text into a receipt.
+static func _browser_panel(session, dialog, nested: bool, labels: Array) -> Dictionary:
+	if not is_instance_valid(dialog) or dialog is CanvasItem \
+			or not dialog.find_children("*", "CanvasItem", true, false).is_empty() \
+			or not await session.await_browser_dialog(dialog): return {}
+	var view: int = dialog.view
+	for attempt in 120:
+		await RenderingServer.frame_post_draw
+		if session.closing or session.initialized or is_instance_valid(session.world) \
+				or not dialog.is_visible_in_tree() or dialog.view != view: return {}
+		var state: Dictionary = session._alloy_renderer.stats()
+		var panel: Variant = state.preNotice if nested else state.preBrowser
+		if state.mainGate or state.inModule or state.faults != 0 or not state.surfaceAligned or not state.surfaceVisible \
+				or not panel is Dictionary or panel.view != view or panel.role != dialog.role: return {}
+		if panel.issued <= 0 or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.pending: continue
+		var drawn := []
+		for control in panel.controls:
+			if control.drawn: drawn.append(int(control.slot))
+		if labels.all(func(slot): return slot in drawn): return panel
+	return {}
+
+static func _retired_browser(view: int) -> bool:
+	var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
+	return hit is String and "Stale" in hit
+
+static func _notice(session, browser, ref: int, parent_view: int, blocked: Vector2i) -> Dictionary:
+	var owner = browser.profile_dialog
+	var dialog = owner.notice
+	var nested := ref != 0
+	var panel := await _browser_panel(session, dialog, nested, [0, 1])
+	if panel.is_empty() or panel.role != 4 or panel.model.to_lower() != "pnl_util_ok" \
+			or panel.controls.size() != 2 or panel.controls[0].model.to_lower() != "ctl_btn_pre_176" \
+			or owner.external_notice == nested or owner.notice_ref != ref or owner.pending or browser.join_handoff_pending \
+			or not browser.modal_shield.visible or browser.direct_dialog.visible:
+		return {}
+	var state: Dictionary = session._alloy_renderer.stats()
+	if nested:
+		if not state.preBrowser is Dictionary or state.preBrowser.view != parent_view or state.preBrowser.role != 3 \
+				or state.preBrowser.focus != -1 or state.preBrowser.issued != 0 or owner.view != parent_view: return {}
+		var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", parent_view, blocked.x, blocked.y)
+		if not hit is int or hit != -1: return {}
+	elif state.preNotice != null or state.preMain != null or state.preBrowserRetired != parent_view \
+			or not _retired_browser(parent_view): return {}
+	var box: Rect2 = dialog.bounds("okbutton")
+	if not box.has_area() or dialog.pick(box.get_center()) != 0: return {}
+	if ref == 66104:
+		Keyboard._key(session.root, KEY_ESCAPE)
+	elif not session.probe_browser_click(dialog, "okbutton", 0): return {}
+	if dialog.visible or browser.join_handoff_pending: return {}
+	if nested and not await session.await_browser_dialog(owner): return {}
+	await RenderingServer.frame_post_draw
+	state = session._alloy_renderer.stats()
+	if not _retired_browser(panel.view) or state.preNotice != null: return {}
+	if nested:
+		if state.preNoticeRetired != panel.view or owner.view != parent_view or not owner.is_visible_in_tree() \
+				or owner.notice_ref != 0 or owner.pending or not state.preBrowser is Dictionary \
+				or state.preBrowser.view != parent_view or state.preBrowser.focus != 3 or state.preBrowser.issued <= 0: return {}
+	elif owner.visible or state.preBrowser != null or state.preBrowserRetired != panel.view: return {}
+	return {"view":panel.view, "role":panel.role, "scene":panel.scene, "issued":panel.issued,
+		"model":panel.model.to_lower(), "ref":ref, "labels":[0,1], "covered":nested, "stale":true,
+		"via":"escape" if ref == 66104 else "ok"}
+
+static func _profile_input(session, browser, proof: Dictionary) -> String:
+	var dialog = browser.profile_dialog
+	var labels := [0, 1, 5, 6, 9, 10]
+	var panel := await _browser_panel(session, dialog, false, labels)
+	if panel.is_empty() or panel.role != 3 or panel.model.to_lower() != "pnl_vidopts" or panel.focus != 3 \
+			or panel.controls.size() != 10 or panel.checkedState or dialog.save_default or dialog.external_notice \
+			or dialog.notice.visible or browser.join_handoff_pending or browser.panel.visible:
+		return "Missing CX player profile, labels or initial focus"
+	var view: int = dialog.view
+	var scope: Array = dialog.scope.duplicate()
+	proof.merge({"view":view, "role":panel.role, "scene":panel.scene, "model":panel.model.to_lower(),
+		"issued":panel.issued, "labels":labels, "legacyIdle":true, "hits":[], "toggles":[], "notices":[]})
+	var tags := {0:"okbutton", 1:"cancelbutton", 2:"xbutton", 3:"pnameeditbox", 4:"passwordcheck", 10:"loginprofilesbutton"}
+	var blocked := Vector2i.ZERO
+	for slot in tags:
+		var rect: Rect2 = dialog.bounds(tags[slot])
+		if not rect.has_area() or dialog.pick(rect.get_center()) != slot:
+			return "Missing CX player profile hit for slot " + str(slot)
+		if slot == 4:
+			blocked = session._alloy_renderer._pointer_pixel(rect.get_center(), session.root.get_final_transform(), session.root.size)
+		proof.hits.append(slot)
+	for enabled in [true, false]:
+		if not await session.await_browser_dialog(dialog) or not session.probe_browser_click(dialog, "passwordcheck", 4):
+			return "CX Save As Default click failed"
+		panel = await _browser_panel(session, dialog, false, labels)
+		if panel.is_empty() or panel.view != view or panel.checkedState != enabled or dialog.save_default != enabled \
+				or panel.controls[4].model.to_lower() != "ctl_btn_xch" or panel.controls[4].clip not in \
+					(["checkedup", "checkedhilite"] if enabled else ["uncheckedup", "hilite"]):
+			return "CX Save As Default state did not follow the checkbox"
+		proof.toggles.append(panel.checkedState)
+	# Exercise the inbound name boundary without switching a saved login.
+	if not session.probe_profile_name("Previous"): return "Profile replacement setup failed"
+	dialog.replace_name("Invalid" + String.chr(0x1f9ea))
+	panel = await _browser_panel(session, dialog, false, labels + [7])
+	if panel.is_empty() or panel.view != view or not dialog.player_name().is_empty():
+		return "An unsupported profile name left the previous document active"
+	Keyboard._key(session.root, KEY_ENTER)
+	if dialog.notice.visible or dialog.pending or not browser.profile_capture.is_empty():
+		return "An unsupported imported name was submitted"
+	proof.invalidImport = true
+	for ref in [66256, 66104]:
+		var sample := "" if ref == 66256 else "Test?"
+		if not await session.await_browser_dialog(dialog) or not session.probe_profile_name(sample) \
+				or dialog.view != view or dialog.scope != scope or dialog.pending or dialog.save_default \
+				or dialog.player_name() != sample: return "CX profile validation input failed"
+		Keyboard._key(session.root, KEY_ENTER)
+		var notice := await _notice(session, browser, ref, view, blocked)
+		if notice.is_empty() or dialog.scope != scope or dialog.player_name() != ("" if ref == 66256 else "Test"):
+			return "CX profile notice or corrected document failed for " + str(ref)
+		proof.notices.append(notice)
+	if dialog.save_default or dialog.pending or not browser.profile_capture.is_empty() or browser.join_handoff_pending:
+		return "Profile validation changed the submit or save state"
+	proof.unchanged = true
+	return ""
+
+static func profile(session, browser) -> Dictionary:
+	if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK") != "1" or session.server_browser != browser \
+			or not session.report.has("pre_main_check") or session.initialized or is_instance_valid(session.world):
+		return {"ok":false, "failure":"Requires isolated pregame MenuCheck"}
+	var proof := {"ok":false}
+	session.report.pre_main_check.profile = proof
+	var issue := await _profile_input(session, browser, proof)
+	if not issue.is_empty(): proof.failure = issue
+	else: proof.ok = true
+	return proof
 
 static func check_direct(session, from_list: bool) -> String:
 	var browser = session.server_browser
@@ -481,21 +614,21 @@ static func check_direct(session, from_list: bool) -> String:
 		await RenderingServer.frame_post_draw
 		if session.closing or not dialog.is_visible_in_tree() or dialog.view != view: return "Direct Connect retired during admission"
 		state = session._alloy_renderer.stats()
-		panel = state.preDirect
+		panel = state.preBrowser
 		if panel is Dictionary and panel.issued > 0 and panel.controls.size() == 8 \
 				and panel.controls[0].drawn and panel.controls[7].drawn: break
 	if state.inModule or state.mainGate or not state.surfaceVisible or not state.surfaceAligned \
-			or (state.preMain == null) != from_list or panel == null or panel.view != view \
+			or (state.preMain == null) != from_list or panel == null or panel.role != 2 or panel.view != view \
 			or panel.model.to_lower() != "pnl_util_ok" or not panel.masked or panel.focus != 3 \
 			or panel.controls.size() != 8 or panel.issued <= 0 or browser.native_browser.visible:
-		return "Direct Connect presentation, focus or mask failed: " + str(panel)
+		return "Direct Connect presentation, focus or mask failed"
 	for slot in [0,1,5,6,7]:
 		if not panel.controls[slot].drawn: return "Missing Direct Connect caption " + str(slot)
 	for i in 5:
 		var tag: String = ["okbutton","cancelbutton","xbutton","ipeditbox","passwordeditbox"][i]
 		var rect: Rect2 = dialog.bounds(tag)
 		var at: Vector2i = session._alloy_renderer._pointer_pixel(rect.get_center(), window.get_final_transform(), window.size)
-		var hit: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_direct_pick",view,at.x,at.y)
+		var hit: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_pick",view,at.x,at.y)
 		if not rect.has_area() or hit != i: return "Direct Connect hit %s returned %s" % [tag, str(hit)]
 	if panel.controls[4].drawn: return "Unexpected password glyphs on fresh private trial"
 	if not session.probe_direct_click("ipeditbox"): return "Direct Connect address pick failed"
@@ -512,19 +645,19 @@ static func check_direct(session, from_list: bool) -> String:
 	Keyboard._key(window,KEY_Z,122)
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
-	var edit: Dictionary = session._alloy_renderer.stats().preDirect
+	var edit: Dictionary = session._alloy_renderer.stats().preBrowser
 	if edit.focus != 4 or not edit.masked or not edit.controls[4].drawn:
 		return "CX password font or edit admission failed"
 	Keyboard._key(window,KEY_TAB)
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
-	var next: Dictionary = session._alloy_renderer.stats().preDirect
+	var next: Dictionary = session._alloy_renderer.stats().preBrowser
 	if next.focus != 3 or not next.controls[4].drawn or not next.masked: return "CX password glyph or field navigation failed"
 	# Release on a different control, with no submission.
 	Pointer._button(window, dialog.bounds("cancelbutton").get_center(), true)
 	Pointer._button(window, dialog.bounds("xbutton").get_center(), false)
 	if not dialog.is_visible_in_tree() or dialog.view != view: return "Direct Connect accepted an unmatched release"
-	var proof := {"view":view,"hits":5,"issued":panel.issued,"masked":next.masked,"glyphs":next.controls[4].drawn,
+	var proof := {"view":view,"role":panel.role,"hits":5,"issued":panel.issued,"masked":next.masked,"glyphs":next.controls[4].drawn,
 		"fields":true,"legacyIdle":true,"cancelled":true}
 	session.report.pre_main_check["listDirect" if from_list else "direct"] = proof
 	return ""
@@ -534,7 +667,7 @@ static func check_list_direct(session) -> String:
 	var page = browser.native_browser
 	var window: Window = session.root
 	var view: int = session.report.pre_main_check.direct.view
-	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_direct_pick",view,0,0)
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_pick",view,0,0)
 	if not stale is String or not "Stale" in stale: return "Retired Multiplayer Direct Connect still accepted input"
 	for attempt in 3:
 		await RenderingServer.frame_post_draw
@@ -561,16 +694,16 @@ static func check_list_direct(session) -> String:
 			if browser.direct_dialog.address() != invalid or preload("res://systems/native_data/connection_dialog_layout.gd").endpoint(invalid).port != 0:
 				return "Expected a locally rejected address"
 			Keyboard._key(window,KEY_ENTER)
-			await RenderingServer.frame_post_draw
-			if not browser.profile_dialog.visible or not browser.profile_dialog.external_notice or browser.join_handoff_pending:
-				return "Invalid port did not reach browser validation"
-			Keyboard._key(window,KEY_ESCAPE)
+			var notice := await _notice(session, browser, 0, view, Vector2i.ZERO)
+			if notice.is_empty(): return "Invalid port did not reach and retire the standalone CX notice"
+			view = int(notice.view)
+			session.report.pre_main_check.listDirect.notice = notice
 			session.report.pre_main_check.listDirect.invalidPort = true
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		var state: Dictionary = session._alloy_renderer.stats()
 		if not page.is_visible_in_tree() or browser.direct_dialog.visible or browser.modal_shield.visible \
-				or state.preDirect != null or state.preDirectRetired != view or state.catalog != null \
+				or state.preBrowser != null or state.preBrowserRetired != view or state.catalog != null \
 				or state.surfaceVisible or session.root.transparent_bg or state.mainGate or state.inModule:
 			return "Direct Connect did not release to the browser tab on attempt " + str(attempt)
 	return ""

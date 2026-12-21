@@ -371,6 +371,10 @@ Small #39 standalone in-game Options gear connection under the pre-change push r
 
 The user explicitly approved only the #39 standalone main-menu flag and release after the verified pre-change push. UiHostService.RefreshGate reads the lifetime of the real CMainMenuPanel from the original executable. Standalone Record skips that method and SetStandaloneState has no menu input. GameGate defines the UI host as the sole writer. Neither opening a pretend module nor using the in-game Options flag represents pregame. After a verified project checkpoint with matching bundle, give only UiHostService.SetStandaloneState the actual main menu lifetime on the separate branch and clear AtMainMenu on release. Exclude movies, loading, server browser and character creation. Keep the flag while the main menu is hidden by its pregame Options child. Preserve the original RefreshGate, settings window, gear, recording, hit and key decisions, executable startup and pinned checkout.
 
+The user subsequently authorized self-approval of necessary exceptions of any size only after trying to avoid the exception. This supersedes the earlier size limit and the requirement to obtain a separate user reply for a demonstrated necessary exception. It does not waive the pre-change checkpoint rule. Document the actual backend or existing-CX approach tried, its result, the dependency and the minimum change. Before every exception, push the NWNAnalog pre-change checkpoint with its matching standalone bundle and verify the remote commit. Preserve the pinned checkout and original game behavior. Record the exact approved scope and verify the result before continuing. This authorization applies to the Alloy integration only.
+
+Proposed #39 standalone module retirement exception under the verified pre-change push rule. In gear39pregame-j the host called DbFeed.ModuleEdge before closing its world catalog and cleared GameGate.InModule at EndCatalog. The first subsequent menu PostPresent repeated the unload, detaching two live menu models and two textures from lookup on both returns (live-57476.log lines 8433 and 11036). Only AlloyRenderer.EndFrame consumes the module transition. The last actual world PostPresent has completed before the client learns of disconnection. Calling it early or adding an extra EndFrame would advance the camera, wind and frame identity without a presentation. After a verified pre-change push, expose only CX's existing module departure and latch update at standalone retirement on the separate branch. Keep EndFrame's original order and behavior, retain catalog cleanup for unpresented areas, and retire the actual world resources before attaching the next catalog. No fabricated frame, private host writes, shader edits or changes to the pinned checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
@@ -378,8 +382,8 @@ If an additional Alloy-side modification is genuinely unavoidable:
 1. Identify the exact technical dependency.
 2. Demonstrate why backend changes cannot satisfy it.
 3. Explain the smallest necessary exception.
-4. For a small exception covered above, push and verify its pre-change checkpoint. Otherwise request explicit user authorization.
-5. Wait for the required verification or explicit approval before making that modification.
+4. Record the failed attempt to avoid the exception and its narrow scope. Push and verify the pre-change checkpoint and matching bundle for every exception.
+5. Only after this verification may you approve and make that specific change. If the need is unproven, keep the original implementation intact.
 
 Continue independently achievable inventory work while awaiting a decision.
 
