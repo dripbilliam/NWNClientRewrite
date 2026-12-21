@@ -16,6 +16,7 @@ param(
  [switch]$StoreSplit,
  [switch]$StoreRestricted,
  [switch]$Identify,
+ [switch]$Conversation,
  [switch]$Journal,
  [switch]$JournalOverflow
 )
@@ -27,6 +28,9 @@ if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
+if($Conversation -and ($Journal -or $EffectIcons -or $Players -or $PlayerPeer -or $Invitations -or $Barter -or $Identify -or $Store)){
+ throw 'Use the isolated Conversation fixture by itself with one player.'
+}
 if($Store -and ($Journal -or $EffectIcons -or $Players -or $Identify)){throw 'Use the isolated Store fixture by itself.'}
 if($Identify -and ($Journal -or $EffectIcons -or $Players)){throw 'Use the isolated Identify fixture by itself.'}
 if($Journal -and $EffectIcons){throw 'Use a separate isolated trial for each fixture.'}
@@ -42,7 +46,7 @@ if($Players){
  $folder='players-trials'
  $label='Players'
  $prefix=if($Barter){'barter-'}else{'players-'}
-}elseif($Journal -or $Identify -or $Store){
+}elseif($Journal -or $Identify -or $Store -or $Conversation){
  $module='GodotJournal2'
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotJournal2.mod'
  $hash='534BD3868FE3BF8C751E215A7AC3AE12DF5AA21857490B8157EA5A3A6CD88F0E'
@@ -51,8 +55,8 @@ if($Players){
   $hash='4FFA4116D44BE2B93B37FBB6FE12BE1AE9DA674EB6D6F9DA4C45BBAE8D66693E'
  }
  $folder='journal-trials'
- $label=if($Store){'Store'}elseif($Identify){'Identify'}else{'Journal'}
- $prefix=if($Store){'store-'}elseif($Identify){'identify-'}else{'journal-'}
+ $label=if($Store){'Store'}elseif($Identify){'Identify'}elseif($Conversation){'Conversation'}else{'Journal'}
+ $prefix=if($Store){'store-'}elseif($Identify){'identify-'}elseif($Conversation){'conversation-'}else{'journal-'}
 }elseif($EffectIcons){
  $module='GodotBuffs1'
  $fixture=Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotBuffs1.mod'
@@ -135,6 +139,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
+$previous.NWNANALOG_ALLOY_CONVERSATION_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK','Process')
 $previous.NWNANALOG_ALLOY_PLAYERS_BARTER=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_BARTER','Process')
 foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG','NWNANALOG_ALLOY_STORE_MENU','NWNANALOG_ALLOY_STORE_STACK','NWNANALOG_ALLOY_STORE_SPLIT','NWNANALOG_ALLOY_STORE_RESTRICTED'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
@@ -147,7 +152,8 @@ try{
  $env:NWNANALOG_ALLOY_STORE_MENU=if($StoreMenu){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_DRAG=if($StoreDrag){'1'}else{'0'}
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_CHECK',$null,'Process')
- if($EffectIcons -or $Journal -or $Identify -or $Players -or $Store){
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK',$null,'Process')
+ if($EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
    [Environment]::SetEnvironmentVariable($flag.Name,$null,'Process')
@@ -195,6 +201,10 @@ try{
   $env:NWNANALOG_ALLOY_IDENTIFY_CHECK='1'
   $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW='0'
  }
+ elseif($Conversation){
+  $env:NWNANALOG_ALLOY_CONVERSATION_CHECK='1'
+  $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW='0'
+ }
  elseif($Journal){
   $env:NWNANALOG_ALLOY_JOURNAL_CHECK='1'
   $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW=if($JournalOverflow){'1'}else{'0'}
@@ -216,6 +226,11 @@ try{
      $report.storeProof.restrictedPurchase -ne [bool]$StoreRestricted){throw 'Incomplete CX Store verification.'}
  }elseif($Identify){
   if($report.success -ne $true -or $report.identifyVerified -ne $true){throw 'Incomplete CX Identify verification.'}
+ }elseif($Conversation){
+  $native=Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.json") -Raw | ConvertFrom-Json -Depth 100
+  if($report.success -ne $true -or $native.alloy_live_check.success -ne $true -or $native.alloy_live_check.conversation.verified -ne $true){
+   throw 'Incomplete CX Conversation verification.'
+  }
  }elseif($Journal){
   if($report.success -ne $true -or $report.alloyJournalCheck.success -ne $true -or
      $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true -or $report.journalBodyVerified -ne $true){

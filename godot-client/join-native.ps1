@@ -58,7 +58,11 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  $journalTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_JOURNAL_CHECK -ceq '1'
  $identifyTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_IDENTIFY_CHECK -ceq '1'
  $storeTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_STORE_CHECK -ceq '1'
- $journalModule = $journalTrial -or $identifyTrial -or $storeTrial
+ $conversationTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_CONVERSATION_CHECK -ceq '1'
+ $journalModule = $journalTrial -or $identifyTrial -or $storeTrial -or $conversationTrial
+ if($conversationTrial -and ($env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_CONVERSATION_CHECK'
+ }))){throw 'Conversation requires the isolated speaker module without other Alloy checks.'}
  if($storeTrial -and ($env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_STORE_CHECK'
  }))){throw 'Store requires the isolated merchant module without other Alloy checks.'}

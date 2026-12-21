@@ -2177,16 +2177,18 @@ func run() -> void:
 		var associate := OS.get_environment("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1"
 		var effects := OS.get_environment("NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK") == "1"
 		var journal := OS.get_environment("NWNANALOG_ALLOY_JOURNAL_CHECK") == "1"
+		var conversation_trial := OS.get_environment("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1"
 		var store_trial := OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") == "1"
 		var identify_trial := OS.get_environment("NWNANALOG_ALLOY_IDENTIFY_CHECK") == "1"
 		var players_trial := OS.get_environment("NWNANALOG_ALLOY_PLAYERS_CHECK") == "1"
-		if int(associate) + int(effects) + int(journal) + int(identify_trial) + int(store_trial) + int(players_trial) > 1:
+		if int(associate) + int(effects) + int(journal) + int(identify_trial) + int(store_trial) + int(players_trial) + int(conversation_trial) > 1:
 			fail("Select a single isolated Alloy fixture")
 			return
 		var trial := "live_check"
 		if associate: trial = "associate_inventory_check"
 		elif effects: trial = "effect_fixture_check"
 		elif journal: trial = "journal_check"
+		elif conversation_trial: trial = "conversation_check"
 		elif store_trial: trial = "store_check"
 		elif identify_trial: trial = "identify_check"
 		elif players_trial: trial = "players_live_check"
