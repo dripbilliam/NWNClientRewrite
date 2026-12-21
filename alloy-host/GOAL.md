@@ -322,6 +322,11 @@ The user explicitly approved three #39 nameplate connections on the separate sta
 - Allow PlateTable to read actual object IDs and lifetimes, names, reactions, health, visibility, caption overrides, CX camera and projected anchors, and active damage labels. The original table requires game pointers. Keep selection, placement and release in CX.
 - Supply the standalone catalog for portrait lookup and release and connect optional name clicks to CX's existing Tell editor. A click must not send chat.
 
+The user explicitly approved two #39 floating combat text connections limited to the separate standalone CX branch. Verify the project push and matching standalone bundle before editing. Preserve the original game startup and hooks.
+
+- Start and release CombatTextService, its window and font ownership with the standalone UI. Give its existing capture path actual composed text, font and colour from gameplay feedback in place of the unavailable ShowFloatyText hook. Keep classification, colour parsing, stacking, animation and drawing in CX.
+- Supply the existing standalone nameplate identities and live anchors for pending and active combat text and withdraw the exact retired target. Preserve the original game's pointer access and remove matching Godot labels in Alloy mode.
+
 For subsequent small exceptions only, the user authorized proceeding after a successful Git push of the pre-change checkpoint. Document the exact need and scope. Push the current NWNAnalog branch with its matching standalone bundle to the project remote and verify the remote commit before making each such change. A local commit alone does not satisfy this condition. Larger exceptions still require explicit approval.
 
 Small standalone keyboard exception for #39 under the pre-change push rule. The spellbook search, loadout name and radial rename controls use shared TextInput, which compares SDL key codes and calls original clipboard functions. The standalone spell menu also checks SDL arrow codes in CascadeMenu. NWNAnalog supplies actual window keys and clipboard callbacks to SpellbookWindowInput, but these controls cannot receive them. After the verified checkpoint, pass those same inputs only to these three spell editors and the spell context menu. Preserve CX editing, selection, navigation and original defaults for all other callers.
