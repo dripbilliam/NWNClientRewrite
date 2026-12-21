@@ -83,6 +83,8 @@ func configure(viewport: Window) -> String:
 			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
+			&"pre_direct_open", &"pre_direct_ref", &"pre_direct_label", &"pre_direct_place", &"pre_direct_bounds",
+			&"pre_direct_pick", &"pre_direct_input", &"pre_direct_pointer", &"pre_direct_text", &"pre_direct_close",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
@@ -267,6 +269,9 @@ const MenuKeys = preload("res://tools/alloy/pre_main_keys.gd")
 var _main_serial := 0
 var _main_view := -1
 var _main_page: PreMain
+var _direct
+var _direct_view := -1
+var _direct_revision := -1
 var _main_child
 var _main_size := Vector2i.ZERO
 var _retired_observation: Dictionary
@@ -284,9 +289,26 @@ func _release_main_child() -> bool:
 	_main_child = null
 	return not is_instance_valid(child) or _accept(child.release())
 
+func _forget_direct() -> void:
+	if is_instance_valid(_direct):
+		_direct.cancel_input()
+		_direct.presented = false
+		_direct.view = -1
+	_direct = null
+	_direct_view = -1
+	_direct_revision = -1
+
+func _admit_direct(dialog, view: int) -> bool:
+	_direct = dialog
+	_direct_revision = dialog.revision
+	_direct_view = view
+	dialog.view = view
+	return _accept(dialog.admit())
+
 func _close_main() -> bool:
 	if _main_view < 0: return true
 	var released := _release_main_child()
+	_forget_direct()
 	var view := _main_view
 	_main_view = -1
 	_main_size = Vector2i.ZERO
@@ -308,25 +330,39 @@ func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
 	var browser = session.get("server_browser")
 	var entry: bool = is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain and browser.entry_menu.visible
-	var ui = browser if entry else (menu.pregame if is_instance_valid(menu) else null)
-	if not entry and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
+	var direct = browser.direct_dialog if is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain else null
+	if not is_instance_valid(direct) or not direct.visible or not direct.is_current(): direct = null
+	var browsing: bool = entry or direct != null
+	var ui = browser if browsing else (menu.pregame if is_instance_valid(menu) else null)
+	if not browsing and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
 		_close_main()
 		return
-	var options: bool = not entry and ui.page == "options"
-	var page: PreMain = browser.entry_menu if entry else (ui.options if options else ui.main)
-	var shown: bool = (entry or options or ui.page == "main") and page.visible
+	var options: bool = not browsing and ui.page == "options"
+	var page: PreMain = (browser.entry_menu if entry else null) if browsing else (ui.options if options else ui.main)
+	var shown: bool = page != null and (entry or options or ui.page == "main") and page.visible
 	# The original main-menu panel still exists underneath pregame Options.
 	# Movie playback, loading and the browser have no such lifetime.
-	var child: bool = not entry and ui.page in ["options", "client-settings", "keys", "video", "storage"]
-	if not shown and not child:
+	var child: bool = not browsing and ui.page in ["options", "client-settings", "keys", "video", "storage"]
+	if not shown and not child and direct == null:
 		_close_main()
 		return
 	# The server browser has its own catalog lifetime and never owns the
 	# main-menu settings gear. A new browser context retires old picks.
-	if _main_view >= 0 and (not is_instance_valid(_main_page) or (
-			(_main_page != page or not page.layout_ready) if entry else _main_page not in [ui.main, ui.options])):
-		if not _close_main(): return
-	var active = null if entry else _active_main_child(ui)
+	# A Direct Connect request from a list has no other CX page. Its
+	# lifetime ends with the dialog. A request from Multiplayer shares
+	# that page's catalog and only releases its own controls.
+	if _main_view >= 0:
+		var same_direct: bool = direct != null and direct == _direct and direct.revision == _direct_revision
+		var keep: bool
+		if not browsing: keep = is_instance_valid(_main_page) and _main_page in [ui.main, ui.options]
+		elif entry: keep = _main_page == page and page.layout_ready
+		else: keep = _main_page == null and same_direct
+		if not keep:
+			if not _close_main(): return
+		elif _direct_view > 0 and not same_direct:
+			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_direct_close", _direct_view)): return
+			_forget_direct()
+	var active = null if browsing else _active_main_child(ui)
 	if is_instance_valid(_main_child) and _main_child != active:
 		if not _release_main_child(): return
 	var size := _root.size
@@ -334,20 +370,25 @@ func _main_frame(session, delta: float) -> void:
 		if is_instance_valid(_main_child): _main_child.presented = false
 		if _main_view >= 0:
 			_main_size = Vector2i.ZERO
-			_main_page.presented = false
+			if is_instance_valid(_main_page): _main_page.presented = false
+			if is_instance_valid(_direct): _direct.presented = false
 		return
 	if _main_view < 0:
 		if options or active != null:
 			_accept("Pregame Options requires the active main-menu catalog")
 			return
-		if not shown or not _ensure_started() or not _publish_codepage(): return
+		if (not shown and direct == null) or not _ensure_started() or not _publish_codepage(): return
 		_main_serial += 1
-		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog, int(entry))): return
+		var role := 2 if page == null else int(entry)
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog, role)): return
 		_main_page = page
 		_main_view = _main_serial
-		page.view = _main_view
-		if not entry and not _accept(MenuKeys.attach(_main_view)): return
-		if not _accept(page.admit()): return
+		if page == null:
+			if not _admit_direct(direct, _main_view): return
+		else:
+			page.view = _main_view
+			if not entry and not _accept(MenuKeys.attach(_main_view)): return
+			if not _accept(page.admit()): return
 	elif shown and (page != _main_page or not page.layout_ready):
 		_main_serial += 1
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_select", _main_view, _main_serial, int(options))): return
@@ -364,9 +405,14 @@ func _main_frame(session, delta: float) -> void:
 		if not _root.transparent:
 			_accept("The pregame UI window refused transparency")
 			return
-	var covered: bool = entry and _entry_covered(session, page)
+	if direct != null and _direct_view < 0:
+		_main_serial += 1
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_direct_open", _main_view, _main_serial)): return
+		if not _admit_direct(direct, _main_serial): return
+	var covered: bool = entry and (direct != null or _entry_covered(session, page))
 	if covered: page.cancel_input()
 	if shown and not _accept(page.sync()): return
+	if direct != null and not _accept(direct.sync()): return
 	var keys_view := 0
 	var video_view := 0
 	if active != null:
@@ -374,26 +420,28 @@ func _main_frame(session, delta: float) -> void:
 		if not _accept(active.sync_pregame(_main_view)): return
 		if active == ui.keys: keys_view = active.view
 		else: video_view = active.view
-	if not entry and not _accept(MenuKeys.state(_main_view, _root)): return
+	if not browsing and not _accept(MenuKeys.state(_main_view, _root)): return
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
-		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered))
+		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _direct_view))
 	_main_presenting = false
 	if _main_lost_view >= 0:
 		var lost := _main_lost_view
 		_main_lost_view = -1
 		if lost == _main_view: pre_main_press_lost()
-	if reply == "textures_pending" and size == _main_size and _main_page.presented == shown \
-			and (active == null or active.presented): return
+	if reply == "textures_pending" and size == _main_size and (_main_page == null or _main_page.presented == shown) \
+			and (active == null or active.presented) and (direct == null or direct.presented): return
 	if reply == "textures_pending" or reply == "window_pending" or not _accept(reply):
 		_root.transparent_bg = false
 		_main_size = Vector2i.ZERO
-		_main_page.presented = false
+		if _main_page != null: _main_page.presented = false
+		if direct != null: direct.presented = false
 		if active != null: active.presented = false
 		return
 	_main_size = size
 	_root.transparent_bg = true
-	_main_page.presented = shown
+	if _main_page != null: _main_page.presented = shown
+	if direct != null: direct.presented = true
 	if active != null: active.on_presented()
 
 # Win32 can report focus changes synchronously during surface placement.
@@ -403,14 +451,24 @@ var _main_lost_view := -1
 func pre_main_press_lost() -> void:
 	if _main_view < 0 or not _fault.is_empty(): return
 	if is_instance_valid(_main_page): _main_page.cancel_input()
+	if is_instance_valid(_direct): _direct.cancel_input()
 	if _main_presenting:
 		_main_lost_view = _main_view
 		return
 	_accept(ClassDB.class_call_static(BACKEND, &"pre_main_press_lost", _main_view))
 
 func pre_main_input(event: InputEvent) -> bool:
-	if _main_view < 0 or not _fault.is_empty() or not is_instance_valid(_main_page) \
-			or _main_size != _root.size or not _root.transparent_bg or not is_inside_tree(): return false
+	if _main_view < 0 or not _fault.is_empty() or _main_size != _root.size \
+			or not _root.transparent_bg or not is_inside_tree(): return false
+	if _direct_view > 0:
+		var profiles = get_tree().get("login_profiles")
+		if is_instance_valid(profiles) and profiles.visible:
+			if is_instance_valid(_direct): _direct.cancel_input()
+			return false
+		if not is_instance_valid(_direct) or _direct.revision != _direct_revision or _direct.view != _direct_view \
+				or not _direct.is_visible_in_tree(): return false
+		return _direct.input(event)
+	if not is_instance_valid(_main_page): return false
 	var menu = get_tree().get("render_menu")
 	if not is_instance_valid(menu) or not is_instance_valid(menu.pregame): return false
 	var ui = menu.pregame

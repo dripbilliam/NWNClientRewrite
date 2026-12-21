@@ -82,12 +82,22 @@ struct Client {
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
  int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
- int (*pre_main_draw)(int, int, int, double, double, int, int, int, int);
+ int (*pre_main_draw)(int, int, int, double, double, int, int, int, int, int);
  int (*pre_main_ref)(int, int, int*);
  int (*pre_main_label)(int, int, const char*);
  int (*pre_main_place)(int, int, int, int, int, int);
  int (*pre_main_bounds)(int, int, float*);
  int (*pre_main_pick)(int, int, int, int*);
+ decltype(pre_keys_open) pre_direct_open;
+ decltype(pre_main_ref) pre_direct_ref;
+ decltype(pre_main_label) pre_direct_label;
+ decltype(pre_main_place) pre_direct_place;
+ decltype(pre_main_bounds) pre_direct_bounds;
+ decltype(pre_main_pick) pre_direct_pick;
+ int (*pre_direct_input)(int, const char*, const char*, int, int, void*, void (*)(void*, const char*));
+ int (*pre_direct_pointer)(int, int, int, const char*);
+ int (*pre_direct_text)(int, int, char*, int, int*);
+ decltype(pre_main_close) pre_direct_close;
  int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn);
  int (*reload_models)(int, const char* const*, int);
  int (*check_catalog)(ReadFn, KindFn, LocateFn);
@@ -545,6 +555,16 @@ void bind_client() {
  bind("PreMainPick", api.pre_main_pick);
  bind("PreMainPointer", api.pre_main_pointer);
  bind("PreMainPressLost", api.pre_main_press_lost);
+ bind("PreDirectOpen", api.pre_direct_open);
+ bind("PreDirectRef", api.pre_direct_ref);
+ bind("PreDirectLabel", api.pre_direct_label);
+ bind("PreDirectPlace", api.pre_direct_place);
+ bind("PreDirectBounds", api.pre_direct_bounds);
+ bind("PreDirectPick", api.pre_direct_pick);
+ bind("PreDirectInput", api.pre_direct_input);
+ bind("PreDirectPointer", api.pre_direct_pointer);
+ bind("PreDirectText", api.pre_direct_text);
+ bind("PreDirectClose", api.pre_direct_close);
  bind("OpenAreaWithSource", api.open_area);
  bind("ReloadModels", api.reload_models);
  bind("CheckCatalogWithSource", api.check_catalog);
@@ -1660,6 +1680,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
+                PreDirectOpen, PreDirectRef, PreDirectLabel, PreDirectPlace, PreDirectBounds, PreDirectPick, PreDirectInput, PreDirectPointer, PreDirectText, PreDirectClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1708,14 +1729,14 @@ Method methods[] = {
  {Op::CheckOutfit, "check_outfit", "ussff", {"actor", "stage", "clip", "time", "delta"}},
  {Op::CheckPlayback, "check_playback", "usffff", {"actor", "stage", "delta", "x", "y", "z"}},
  {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
- {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "multiplayer"}},
+ {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "role"}},
  {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
  {Op::PreKeysOpen, "pre_keys_open", "ii", {"parent_view", "view"}},
  {Op::PreVideoOpen, "pre_video_open", "ii", {"parent_view", "view"}},
  {Op::PreMainClose, "pre_main_close", "i", {"view"}},
  {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
  {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
- {Op::PreMainDraw, "pre_main_draw", "iiiffiiii", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered"}},
+ {Op::PreMainDraw, "pre_main_draw", "iiiffiiiii", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered", "direct_view"}},
  {Op::PreMainRef, "pre_main_ref", "ii", {"view", "slot"}},
  {Op::PreMainLabel, "pre_main_label", "iis", {"view", "slot", "text"}},
  {Op::PreMainPlace, "pre_main_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "enabled_mask"}},
@@ -1723,6 +1744,16 @@ Method methods[] = {
  {Op::PreMainPick, "pre_main_pick", "iii", {"view", "x", "y"}},
  {Op::PreMainPointer, "pre_main_pointer", "iiiiiiiiis", {"view", "x", "y", "button", "pressed", "clicks", "wheel", "gui", "slot", "unavailable"}},
  {Op::PreMainPressLost, "pre_main_press_lost", "i", {"view"}},
+ {Op::PreDirectOpen, "pre_direct_open", "ii", {"parent_view", "view"}},
+ {Op::PreDirectRef, "pre_direct_ref", "ii", {"view", "slot"}},
+ {Op::PreDirectLabel, "pre_direct_label", "iis", {"view", "slot", "text"}},
+ {Op::PreDirectPlace, "pre_direct_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "focus"}},
+ {Op::PreDirectBounds, "pre_direct_bounds", "ii", {"view", "slot"}},
+ {Op::PreDirectPick, "pre_direct_pick", "iii", {"view", "x", "y"}},
+ {Op::PreDirectInput, "pre_direct_input", "issii", {"view", "action", "text", "value", "mods"}},
+ {Op::PreDirectPointer, "pre_direct_pointer", "iiis", {"view", "x", "y", "mode"}},
+ {Op::PreDirectText, "pre_direct_text", "ii", {"view", "slot"}},
+ {Op::PreDirectClose, "pre_direct_close", "i", {"view"}},
  {Op::BeginArea, "begin_area", "iiifio", {"generation", "width", "height", "transition", "profile", "catalog"}},
  {Op::ReloadModels, "reload_models", "ia", {"generation", "keys"}},
  {Op::CheckCatalog, "check_catalog", "o", {"catalog"}},
@@ -2290,29 +2321,50 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::PreMainDraw:
-   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7], integers[8]);
+   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7], integers[8], integers[9]);
    break;
+  case Op::PreDirectOpen:
+   rc = client.pre_direct_open(integers[0], integers[1]);
+   break;
+  case Op::PreDirectClose:
+   rc = client.pre_direct_close(integers[0]);
+   break;
+  case Op::PreDirectPointer:
+   rc = client.pre_direct_pointer(integers[0], integers[1], integers[2], text[0].c_str());
+   break;
+  case Op::PreDirectRef:
   case Op::PreMainRef: {
+   auto get_ref = method.op == Op::PreDirectRef ? client.pre_direct_ref : client.pre_main_ref;
    int ref{};
-   rc = client.pre_main_ref(integers[0], integers[1], &ref);
+   rc = get_ref(integers[0], integers[1], &ref);
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
   }
-  case Op::PreMainLabel:
-   rc = client.pre_main_label(integers[0], integers[1], text[0].c_str());
+  case Op::PreDirectLabel:
+  case Op::PreMainLabel: {
+   auto label = method.op == Op::PreDirectLabel ? client.pre_direct_label : client.pre_main_label;
+   rc = label(integers[0], integers[1], text[0].c_str());
    break;
-  case Op::PreMainPlace:
-   rc = client.pre_main_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
+  }
+  case Op::PreDirectPlace:
+  case Op::PreMainPlace: {
+   auto place = method.op == Op::PreDirectPlace ? client.pre_direct_place : client.pre_main_place;
+   rc = place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
    break;
+  }
+  case Op::PreDirectBounds:
   case Op::PreMainBounds: {
+   auto bounds = method.op == Op::PreDirectBounds ? client.pre_direct_bounds : client.pre_main_bounds;
    std::array<float, 4> rect{};
-   rc = client.pre_main_bounds(integers[0], integers[1], rect.data());
+   rc = bounds(integers[0], integers[1], rect.data());
    if (!rc) result.emplace(rect);
    break;
   }
+  case Op::PreDirectPick:
   case Op::PreMainPick: {
+   auto pick = method.op == Op::PreDirectPick ? client.pre_direct_pick : client.pre_main_pick;
    int hit{};
-   rc = client.pre_main_pick(integers[0], integers[1], integers[2], &hit);
+   rc = pick(integers[0], integers[1], integers[2], &hit);
    if (!rc) result.emplace(static_cast<int64_t>(hit));
    break;
   }
@@ -2742,16 +2794,22 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::JournalNoteFocus:
    rc = client.journal_note_focus(integers[0], integers[1], integers[2], text[0].c_str());
    break;
+  case Op::PreDirectInput:
   case Op::EditPopupInput:
   case Op::JournalNoteInput:
   case Op::NoteInput: {
    std::optional<Variant> copied;
-   auto input = method.op == Op::EditPopupInput ? client.edit_popup_input :
+   auto clipboard = [](void* out, const char* copied_text) noexcept {
+    static_cast<std::optional<Variant>*>(out)->emplace(copied_text);
+   };
+   if (method.op == Op::PreDirectInput)
+    rc = client.pre_direct_input(integers[0], text[0].c_str(), text[1].c_str(), integers[3], integers[4], &copied, clipboard);
+   else {
+    auto input = method.op == Op::EditPopupInput ? client.edit_popup_input :
                  method.op == Op::JournalNoteInput ? client.journal_note_input : client.note_input;
-   rc = input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(),
-                          integers[5], integers[6], &copied, [](void* out, const char* copied_text) noexcept {
-                            static_cast<std::optional<Variant>*>(out)->emplace(copied_text);
-                          });
+    rc = input(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(),
+               integers[5], integers[6], &copied, clipboard);
+   }
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     if (copied) result->append(*copied);
@@ -2766,16 +2824,23 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = pointer(integers[0], integers[1], integers[2], integers[3], integers[4], text[0].c_str());
    break;
   }
+  case Op::PreDirectText:
   case Op::EditPopupText:
   case Op::JournalNoteText:
   case Op::NoteText: {
-   auto read_text = method.op == Op::EditPopupText ? client.edit_popup_text :
-                 method.op == Op::JournalNoteText ? client.journal_note_text : client.note_text;
+   auto read_text = [&](char* dst, int capacity, int* out_length) {
+    if (method.op == Op::PreDirectText)
+     return client.pre_direct_text(integers[0], integers[1], dst, capacity, out_length);
+    auto read = method.op == Op::EditPopupText ? client.edit_popup_text :
+                method.op == Op::JournalNoteText ? client.journal_note_text : client.note_text;
+    return read(integers[0], integers[1], integers[2], integers[3], dst, capacity, out_length);
+   };
    int length{};
-   rc = read_text(integers[0], integers[1], integers[2], integers[3], nullptr, 0, &length);
+   rc = read_text(nullptr, 0, &length);
    if (rc) break;
+   if (length <= 0) return "Invalid Alloy edit text length";
    std::vector<char> bytes(length);
-   rc = read_text(integers[0], integers[1], integers[2], integers[3], bytes.data(), length, &length);
+   rc = read_text(bytes.data(), length, &length);
    if (!rc) { result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY); result->append(Variant(bytes.data())); }
    break;
   }
@@ -4141,6 +4206,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxChatKey ||
        method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
        method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
+       method.op == Op::PreDirectRef || method.op == Op::PreDirectBounds || method.op == Op::PreDirectPick ||
+       method.op == Op::PreDirectInput || method.op == Op::PreDirectText ||
        method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||

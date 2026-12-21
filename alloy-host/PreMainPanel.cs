@@ -315,13 +315,13 @@ internal sealed partial class LiveArea
             _requested = true;
         }
 
-        internal void Presented()
+        internal void Presented(bool coveredByDirect = false)
         {
             RequireActive();
-            if (!_requested || DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd'))
+            if (!_requested || !coveredByDirect && (DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd')))
                 throw new InvalidOperationException($"CX refused the {Resource} view. {DbGui.Stats()}");
             _requested = false;
-            _issued = DbGui.LastIssued;
+            _issued = coveredByDirect ? 0 : DbGui.LastIssued;
             ++_presents;
         }
 

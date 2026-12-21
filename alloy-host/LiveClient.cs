@@ -106,6 +106,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
+                preDirect = _preDirect?.Stats, preDirectRetired = _preDirectRetired,
                 preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
                 preMainRetired = _preMainRetired, preMainGrab = _preMain != null && CX.Ui.UiHost.HasPointerGrab,
                 preMainGear = _preMain == null ? null : SpellbookCheck.OptionsGear(),
@@ -623,7 +624,7 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_preMain != null) throw new InvalidOperationException("Area retirement during a menu presentation.");
+            if (_preMain != null || _preDirect != null) throw new InvalidOperationException("Area retirement during a menu presentation.");
             ReleaseArea();
             return 0;
         }
@@ -669,7 +670,7 @@ public static unsafe partial class LiveClient
             if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Shutdown on wrong thread.");
             try
             {
-                if (_preMain != null) ReleasePreMain();
+                if (_preMain != null || _preDirect != null) ReleasePreMain();
                 else ReleaseArea();
             }
             finally { CloseRenderer(); }

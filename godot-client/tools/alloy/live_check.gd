@@ -854,7 +854,7 @@ func _process(_delta: float) -> void:
 			if not is_instance_valid(browser.direct_dialog) or not browser.direct_dialog.is_visible_in_tree() or browser.state.get("busy", true):
 				return
 			# The ordinary browser already received the launcher-selected endpoint.
-			var address: String = browser.direct_dialog.edits.ipeditbox.text
+			var address: String = browser.direct_dialog.address()
 			if address not in ENDPOINTS or address != result.get("endpoint", address):
 				_fail("Expected the selected local DensePerf address")
 				return
@@ -863,7 +863,9 @@ func _process(_delta: float) -> void:
 				return
 			result.endpoint = address
 			_advance("character chooser", 75)
-			browser.direct_dialog.invoke("okbutton")
+			if not session.probe_direct_click("okbutton"):
+				_fail("The CX Direct Connect dialog did not own the join click")
+				return
 		"character chooser":
 			if not lobby.state.get("connected", false) and not lobby.state.get("busy", false) and not str(lobby.state.get("error", "")).is_empty():
 				_fail("The local server connection was rejected")

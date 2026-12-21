@@ -468,6 +468,113 @@ static func check_multiplayer(session) -> String:
 		"hint":hint, "offButton":true, "legacyIdle":true}
 	return ""
 
+static func check_direct(session, from_list: bool) -> String:
+	var browser = session.server_browser
+	var dialog = browser.direct_dialog
+	if dialog is CanvasItem or not dialog.find_children("*", "CanvasItem", true, false).is_empty():
+		return "Legacy Direct Connect controls in Alloy"
+	var view: int = dialog.view
+	var window: Window = session.root
+	var state: Dictionary
+	var panel: Variant
+	for attempt in 180:
+		await RenderingServer.frame_post_draw
+		if session.closing or not dialog.is_visible_in_tree() or dialog.view != view: return "Direct Connect retired during admission"
+		state = session._alloy_renderer.stats()
+		panel = state.preDirect
+		if panel is Dictionary and panel.issued > 0 and panel.controls.size() == 8 \
+				and panel.controls[0].drawn and panel.controls[7].drawn: break
+	if state.inModule or state.mainGate or not state.surfaceVisible or not state.surfaceAligned \
+			or (state.preMain == null) != from_list or panel == null or panel.view != view \
+			or panel.model.to_lower() != "pnl_util_ok" or not panel.masked or panel.focus != 3 \
+			or panel.controls.size() != 8 or panel.issued <= 0 or browser.native_browser.visible:
+		return "Direct Connect presentation, focus or mask failed: " + str(panel)
+	for slot in [0,1,5,6,7]:
+		if not panel.controls[slot].drawn: return "Missing Direct Connect caption " + str(slot)
+	for i in 5:
+		var tag: String = ["okbutton","cancelbutton","xbutton","ipeditbox","passwordeditbox"][i]
+		var rect: Rect2 = dialog.bounds(tag)
+		var at: Vector2i = session._alloy_renderer._pointer_pixel(rect.get_center(), window.get_final_transform(), window.size)
+		var hit: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_direct_pick",view,at.x,at.y)
+		if not rect.has_area() or hit != i: return "Direct Connect hit %s returned %s" % [tag, str(hit)]
+	if panel.controls[4].drawn: return "Unexpected password glyphs on fresh private trial"
+	if not session.probe_direct_click("ipeditbox"): return "Direct Connect address pick failed"
+	Keyboard._key(window,KEY_A,0,true)
+	var initial: String = dialog.address()
+	Keyboard._key(window,KEY_UNKNOWN,0x1f9ea)
+	if not dialog.is_visible_in_tree() or dialog.address() != initial:
+		return "CX replaced address content after an unrepresentable character"
+	Keyboard._key(window,KEY_X,120)
+	if dialog.address() != "x": return "CX address selection or replacement failed"
+	Keyboard._key(window,KEY_BACKSPACE)
+	if not dialog.address().is_empty(): return "CX address backspace failed"
+	if not session.probe_direct_click("passwordeditbox"): return "CX password focus failed"
+	Keyboard._key(window,KEY_Z,122)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var edit: Dictionary = session._alloy_renderer.stats().preDirect
+	if edit.focus != 4 or not edit.masked or not edit.controls[4].drawn:
+		return "CX password font or edit admission failed"
+	Keyboard._key(window,KEY_TAB)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var next: Dictionary = session._alloy_renderer.stats().preDirect
+	if next.focus != 3 or not next.controls[4].drawn or not next.masked: return "CX password glyph or field navigation failed"
+	# Release on a different control, with no submission.
+	Pointer._button(window, dialog.bounds("cancelbutton").get_center(), true)
+	Pointer._button(window, dialog.bounds("xbutton").get_center(), false)
+	if not dialog.is_visible_in_tree() or dialog.view != view: return "Direct Connect accepted an unmatched release"
+	var proof := {"view":view,"hits":5,"issued":panel.issued,"masked":next.masked,"glyphs":next.controls[4].drawn,
+		"fields":true,"legacyIdle":true,"cancelled":true}
+	session.report.pre_main_check["listDirect" if from_list else "direct"] = proof
+	return ""
+
+static func check_list_direct(session) -> String:
+	var browser = session.server_browser
+	var page = browser.native_browser
+	var window: Window = session.root
+	var view: int = session.report.pre_main_check.direct.view
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_direct_pick",view,0,0)
+	if not stale is String or not "Stale" in stale: return "Retired Multiplayer Direct Connect still accepted input"
+	for attempt in 3:
+		await RenderingServer.frame_post_draw
+		var button: Button = page.pages[page.active_tab].buttons.dirconnectbutton
+		if not button.is_visible_in_tree() or button.disabled: return "Browser tab Direct Connect unavailable"
+		var at := button.get_global_rect().get_center()
+		Pointer._button(window,at,true)
+		Pointer._button(window,at,false)
+		if not await session.await_direct_dialog(): return "Browser tab did not present CX Direct Connect"
+		if browser.direct_dialog.view <= view: return "Direct Connect reused a retired view"
+		view = browser.direct_dialog.view
+		if attempt == 0:
+			var issue := await check_direct(session,true)
+			if not issue.is_empty(): return issue
+			if not session.probe_direct_click("xbutton"): return "Browser tab X button failed"
+		elif attempt == 1:
+			Keyboard._key(window,KEY_ESCAPE)
+		else:
+			# This suffix is zero after the original unsigned 16-bit conversion.
+			# Only exercise a locally rejected endpoint, never a real connection.
+			var invalid := "127.0.0.1:65536"
+			Keyboard._key(window,KEY_A,0,true)
+			for i in invalid.length(): Keyboard._key(window,KEY_UNKNOWN,invalid.unicode_at(i))
+			if browser.direct_dialog.address() != invalid or preload("res://systems/native_data/connection_dialog_layout.gd").endpoint(invalid).port != 0:
+				return "Expected a locally rejected address"
+			Keyboard._key(window,KEY_ENTER)
+			await RenderingServer.frame_post_draw
+			if not browser.profile_dialog.visible or not browser.profile_dialog.external_notice or browser.join_handoff_pending:
+				return "Invalid port did not reach browser validation"
+			Keyboard._key(window,KEY_ESCAPE)
+			session.report.pre_main_check.listDirect.invalidPort = true
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var state: Dictionary = session._alloy_renderer.stats()
+		if not page.is_visible_in_tree() or browser.direct_dialog.visible or browser.modal_shield.visible \
+				or state.preDirect != null or state.preDirectRetired != view or state.catalog != null \
+				or state.surfaceVisible or session.root.transparent_bg or state.mainGate or state.inModule:
+			return "Direct Connect did not release to the browser tab on attempt " + str(attempt)
+	return ""
+
 static func run(session) -> Dictionary:
 	if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK") != "1" or not is_instance_valid(session) \
 			or session.closing or session.initialized or is_instance_valid(session.world) \

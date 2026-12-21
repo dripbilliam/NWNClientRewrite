@@ -21,40 +21,38 @@ public static unsafe partial class LiveClient
     private static bool _preMainIcons, _preMainShown, _preKeysShown, _preVideoShown;
     private static int _preMainRetired;
     internal static bool IsPreMainSource(object source) =>
-        _preMain != null && _area == null && ReferenceEquals(source, _resources);
+        (_preMain != null || _preDirect != null) && _area == null && ReferenceEquals(source, _resources);
 
     private static LiveArea.PreMainPanel RequirePreMain(int view)
     {
-        RequireOwner();
-        if (_preMain == null || view <= 0 || _preMain.View != view || _area != null ||
-            GameGate.InModule || _ui == 0 || _resources == null || !ReferenceEquals(_resources, TexRegistry.SessionSource))
-            throw new InvalidOperationException("Stale pregame menu owner.");
-        return _preMain;
+        RequirePregame(view);
+        return _preMain ?? throw new InvalidOperationException("Stale pregame menu owner.");
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreMainOpen(int view, delegate* unmanaged<byte*, int, byte**, int> read,
         delegate* unmanaged<byte*, int, int> kind,
-        delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate, int multiplayer)
+        delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate, int role)
     {
         try
         {
             RequireOwner();
-            if (_ui == 0 || _preMain != null || _resources != null || _area != null || _settingsIcons != null ||
-                GameGate.InModule || view <= _preMainRetired || !UiHostService.StandaloneActive || !GuiPass.Capturing)
+            if (_ui == 0 || _preMain != null || _preDirect != null || _resources != null || _area != null || _settingsIcons != null ||
+                GameGate.InModule || view <= Math.Max(_preMainRetired, _preDirectRetired) || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
-            bool browser = InputBit(multiplayer);
+            if (role is < 0 or > 2) throw new InvalidOperationException("Invalid pregame role.");
             _resources = new SessionCatalog(read, kind, locate);
             try
             {
                 AttachCatalog(_resources);
-                if (!browser)
+                if (role == 0)
                 {
                     RadialIcons.BeginStandalone();
                     _preMainIcons = true;
                     AttachPreMainKeys();
                 }
-                _preMain = new LiveArea.PreMainPanel(_resources, view, multiplayer: browser);
+                if (role == 2) _preDirect = new LiveArea.DirectConnectPanel(_resources, view);
+                else _preMain = new LiveArea.PreMainPanel(_resources, view, multiplayer: role == 1);
                 return 0;
             }
             catch { ReleasePreMain(); throw; }
@@ -73,7 +71,7 @@ public static unsafe partial class LiveClient
             // The session, catalog, gear and window input outlive a page.
             // Only the current page can submit a view or accept a hit.
             var next = new LiveArea.PreMainPanel(_resources!, nextView, openOptions);
-            _preMainShown = _preKeysShown = _preVideoShown = false;
+            _preDirectShown = _preMainShown = _preKeysShown = _preVideoShown = false;
             _preMainRetired = previous.View;
             _preMain = next;
             previous.Dispose();
@@ -83,26 +81,31 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView, int covered)
+    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView, int covered, int directView)
     {
         try
         {
-            var menu = RequirePreMain(view);
+            RequirePregame(view);
+            var menu = _preMain;
+            var direct = directView == 0 ? null : RequireDirect(directView);
             bool show = InputBit(visible);
             bool blocked = InputBit(covered);
+            if (direct != _preDirect || menu == null && (direct == null || show) ||
+                direct != null && menu != null && (!menu.Multiplayer || !show || !blocked))
+                throw new InvalidOperationException("Invalid Direct Connect presentation.");
             if (blocked)
             {
-                menu.CutHint();
+                menu?.CutHint();
                 _preMainShown = false;
             }
             if (keysView < 0 || videoView < 0 || (keysView > 0 && videoView > 0) ||
-                ((keysView > 0 || videoView > 0) && (show || !menu.Options)))
+                ((keysView > 0 || videoView > 0) && (show || menu?.Options != true)))
                 throw new InvalidOperationException("Invalid pregame Options child presentation.");
             var vk = _vk!;
             AttachSurface(vk, width, height);
             if (!_window!.TryPlaceBelow(ref width, ref height, false))
             {
-                _preMainShown = _preKeysShown = _preVideoShown = false;
+                _preDirectShown = _preMainShown = _preKeysShown = _preVideoShown = false;
                 return 3;
             }
             if (!TexRegistry.TexturesReady()) return 2;
@@ -113,26 +116,31 @@ public static unsafe partial class LiveClient
                 RenderSnapshot.Building.ViewCount != 0 || DbFeed.ViewCount != 0)
                 throw new InvalidOperationException($"No CX menu frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
                     $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
-            _preMainShown = _preKeysShown = _preVideoShown = false;
-            WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: !menu.Multiplayer);
-            if (show) menu.RequestView();
-            else if (keysView > 0) menu.RequestKeys(keysView);
-            else if (videoView > 0) menu.RequestVideo(videoView);
+            _preDirectShown = _preMainShown = _preKeysShown = _preVideoShown = false;
+            bool main = menu is { Multiplayer: false };
+            WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: main);
+            if (show) menu!.RequestView();
+            else if (keysView > 0) menu!.RequestKeys(keysView);
+            else if (videoView > 0) menu!.RequestVideo(videoView);
+            direct?.RequestView();
             int frames = AlloyRenderer.FrameSeq;
             long presents = vk.Presents;
             if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX menu frame.");
             FrameRegistry.Global.Run(FramePhase.PrePresent);
-            if (!vk.HostFrameHeld || !vk.AcquiredHostImage || GameGate.AtMainMenu == menu.Multiplayer || GameGate.InModule ||
+            if (!vk.HostFrameHeld || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule ||
                 !ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy menu present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
-            if (show) menu.Presented();
-            else if (keysView > 0) menu.KeysPresented();
-            else if (videoView > 0) menu.Video.VideoPresented(true);
+            // DbGui.LastIssued belongs to the last submitted view.
+            if (show) menu!.Presented(direct != null);
+            else if (keysView > 0) menu!.KeysPresented();
+            else if (videoView > 0) menu!.Video.VideoPresented(true);
+            direct?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (vk.HostFrameHeld || FramePump.Presents != unchecked(frames + 1) || AlloyRenderer.FrameSeq != FramePump.Presents)
                 throw new InvalidOperationException("CX menu present did not release its frame.");
             TexRegistry.CheckCatalogAccess();
             if (!_window.TryPlaceBelow(ref width, ref height, true)) return 3;
+            _preDirectShown = direct != null;
             _preMainShown = show && !blocked;
             _preKeysShown = keysView > 0;
             _preVideoShown = videoView > 0;
@@ -227,7 +235,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            RequirePreMain(view);
+            RequirePregame(view);
             CancelPreMainInput();
             return 0;
         }
@@ -237,17 +245,17 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreMainClose(int view)
     {
-        try { RequirePreMain(view); ReleasePreMain(); return 0; }
+        try { RequirePregame(view); ReleasePreMain(); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
     private static void ReleasePreMain()
     {
         _window?.Hide();
-        _preMainShown = _preKeysShown = _preVideoShown = false;
+        _preDirectShown = _preMainShown = _preKeysShown = _preVideoShown = false;
         var menu = _preMain;
         _preMain = null;
-        if (menu != null) _preMainRetired = menu.View;
+        if (menu != null || _preDirect != null) _preMainRetired = menu?.View ?? _preDirect!.View;
         try
         {
             try
@@ -262,7 +270,11 @@ public static unsafe partial class LiveClient
                 try { ReleasePreMainKeys(); }
                 finally
                 {
-                    try { menu?.Dispose(); }
+                    try
+                    {
+                        try { DropDirect(); }
+                        finally { menu?.Dispose(); }
+                    }
                     finally
                     {
                         if (_preMainIcons) RadialIcons.EndStandalone();

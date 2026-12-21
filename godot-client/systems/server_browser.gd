@@ -1,6 +1,7 @@
 extends CanvasLayer
 const Numbers=preload("res://systems/native_data/browser_numbers.gd")
 const CxPreMain=preload("res://tools/alloy/cx_pre_main.gd")
+const CxDirect=preload("res://tools/alloy/cx_direct_connect.gd")
 var fallback_list_builds:=0
 
 signal request(message: Dictionary)
@@ -9,6 +10,9 @@ signal login_profiles_requested
 var connection := 0:
 	set(value):
 		if value!=connection and entry_menu is CxPreMain: entry_menu.dismiss()
+		if value!=connection and direct_dialog is CxDirect and direct_dialog.visible:
+			direct_dialog.dismiss()
+			entry_stage=direct_return
 		connection=value
 var view_id := -1
 var catalog
@@ -117,22 +121,30 @@ func _ready() -> void:
 
 func configure_native(painter,text,catalog,cache_path: String,button_sound: Callable=Callable(),renderer=null) -> void:
 	if is_instance_valid(direct_dialog): return
-	direct_dialog=load("res://systems/native_direct_connect.gd").new(); panel.get_parent().add_child(direct_dialog)
-	direct_dialog.configure(painter,text,catalog,cache_path); direct_dialog.confirmed.connect(confirm_direct); direct_dialog.canceled.connect(return_direct)
-	direct_dialog.prepared.connect(func():
-		if wanted and state.get("kind","")=="browser-view": receive(state))
+	if is_instance_valid(renderer):
+		self.catalog=catalog
+		self.text=text
+		direct_dialog=CxDirect.new()
+		panel.get_parent().add_child(direct_dialog)
+		direct_dialog.configure(self,renderer)
+		if button_sound.is_valid(): direct_dialog.button_sound_requested.connect(button_sound)
+	else:
+		direct_dialog=load("res://systems/native_direct_connect.gd").new(); panel.get_parent().add_child(direct_dialog)
+		direct_dialog.configure(painter,text,catalog,cache_path)
+		direct_dialog.prepared.connect(func():
+			if wanted and state.get("kind","")=="browser-view": receive(state))
+	direct_dialog.confirmed.connect(confirm_direct); direct_dialog.canceled.connect(return_direct)
 	direct_button.show(); direct_button.disabled=true
 	profile_dialog=load("res://systems/native_player_profile.gd").new(); panel.get_parent().add_child(profile_dialog)
 	profile_dialog.configure(painter,text,catalog,cache_path); profile_dialog.profile_confirmed.connect(confirm_profile); profile_dialog.login_profiles_requested.connect(func():login_profiles_requested.emit()); profile_dialog.canceled.connect(func():
 		if profile_first: close()
+		elif wanted and direct_dialog is CxDirect and profile_return=="direct": return_direct()
 		elif wanted: entry_stage=profile_return; refresh_entry())
 	profile_dialog.prepared.connect(func():
 		if wanted and state.get("kind","")=="browser-view": receive(state))
 	profile_dialog.external_notice_closed.connect(refresh_entry)
 	profile_button.show(); profile_button.disabled=true
 	if is_instance_valid(renderer):
-		self.catalog=catalog
-		self.text=text
 		entry_menu=CxPreMain.new()
 		panel.get_parent().add_child(entry_menu)
 		entry_menu.configure_multiplayer(self,renderer)
@@ -169,7 +181,7 @@ func poll_cohorts() -> void:
 	if wanted and profile_first and deferred_profile_notice.is_empty() and view_id>=0 and is_instance_valid(profile_dialog) and profile_dialog.art_ready() and not profile_dialog.visible and not state.get("busy",false): open_profile()
 	refresh_entry()
 	for owner in [entry_menu,native_browser,direct_dialog,profile_dialog,filter_dialog,details_dialog,password_dialog]:
-		if not is_instance_valid(owner) or owner is CxPreMain: continue
+		if not is_instance_valid(owner) or owner is CxPreMain or owner is CxDirect: continue
 		var cohort: Dictionary=owner.cohort_snapshot()
 		if not cohort.ready and cohort.failures.is_empty(): return
 	cohort_timer.stop()
@@ -212,6 +224,7 @@ func confirm_password(password: String,capture: Array) -> void:
 
 func native_browser_action(operation: String,fields: Dictionary,capture: Array) -> void:
 	if not wanted or capture!=[connection,view_id]: return
+	if direct_dialog is CxDirect and direct_dialog.visible: return
 	if operation=="back": back(); return
 	# A list's retained keyboard focus cannot navigate underneath a modal.
 	for dialog in [details_dialog,password_dialog,profile_dialog,direct_dialog,filter_dialog]:
@@ -299,8 +312,12 @@ func profile_result(message: Dictionary) -> void:
 
 func open_direct() -> void:
 	if not wanted or view_id<0 or state.get("busy",false) or not state.get("canJoin",false) or not is_instance_valid(direct_dialog): return
+	if direct_dialog is CxDirect and (join_handoff_pending or direct_dialog.visible or modal_shield.visible or not pending_dialog.is_empty()): return
 	if is_instance_valid(profile_dialog) and profile_dialog.visible: return
-	if name_edit.text.is_empty() and is_instance_valid(profile_dialog): open_profile("direct"); return
+	if name_edit.text.is_empty() and is_instance_valid(profile_dialog):
+		if direct_dialog is CxDirect: direct_return=entry_stage
+		open_profile("direct")
+		return
 	if not direct_dialog.art_ready(): return
 	var address:=host_edit.text+(":"+str(int(port_edit.value)) if int(port_edit.value)!=5121 else "")
 	direct_return=entry_stage
@@ -359,6 +376,9 @@ func refresh_entry() -> void:
 	if is_instance_valid(modal_shield): modal_shield.visible=modal
 	var source_visible: bool=entry_context and wanted and not join_handoff_pending and not profile_first and is_instance_valid(native_browser) and native_browser.art_ready() and str(state.get("tab","")) in ["Internet","History","Favorites"] and (entry_stage=="browser" or entry_stage=="direct" and direct_return=="browser")
 	if is_instance_valid(native_browser):
+		# Godot's list would otherwise cover the CX modal. Retain its live page
+		# and selection until the browser resumes after cancellation.
+		if direct_dialog is CxDirect and direct_dialog.visible: source_visible=false
 		if source_visible: native_browser.set_view(state)
 		native_browser.visible=source_visible
 		if source_visible and native_browser.pages.has(native_browser.active_tab):
@@ -528,7 +548,8 @@ func submit_selected_join(password: String) -> void:
 func begin_join_handoff() -> void:
 	join_handoff_pending=true
 	for dialog in [password_dialog,details_dialog,direct_dialog]:
-		if is_instance_valid(dialog): dialog.hide()
+		if dialog is CxDirect: dialog.dismiss()
+		elif is_instance_valid(dialog): dialog.hide()
 	refresh_entry()
 
 func _enable(enabled: bool) -> void:
@@ -557,7 +578,8 @@ func receive(message: Dictionary) -> void:
 	if details_wanted and message.has("detailsPosition") and int(message.detailsPosition.get("index",-1))<0: details_wanted=false
 	if is_instance_valid(filter_dialog) and filter_dialog.visible and filter_dialog.scope!=[connection,view_id]: filter_dialog.dismiss()
 	if entry_context and message.get("hasSessionProfile",false): profile_first=false
-	if is_instance_valid(direct_dialog) and direct_dialog.visible and direct_dialog.scope!=[connection,view_id]:
+	if is_instance_valid(direct_dialog) and direct_dialog.visible and (direct_dialog.scope!=[connection,view_id] or
+			direct_dialog is CxDirect and (message.get("busy",false) or not message.get("canJoin",false))):
 		direct_dialog.dismiss(); entry_stage=direct_return
 	if is_instance_valid(profile_dialog) and profile_dialog.visible and profile_capture.is_empty() and profile_dialog.scope!=[connection,view_id]:
 		profile_dialog.revision+=1; profile_dialog.scope=[connection,view_id]
@@ -565,6 +587,8 @@ func receive(message: Dictionary) -> void:
 		var draft: Dictionary = message.get("direct", {}); host_edit.text = str(draft.get("host", "127.0.0.1")); port_edit.value = int(draft.get("port", 5121)); name_edit.text = str(draft.get("name", "")); loaded_draft = true
 	var profile_signature:=JSON.stringify(message.get("activeLoginProfile"))
 	if profile_signature!=login_profile_signature:
+		if direct_dialog is CxDirect and direct_dialog.visible:
+			direct_dialog.dismiss(); entry_stage=direct_return
 		login_profile_signature=profile_signature; key_edit.clear(); password_edit.clear(); selection_pending.clear(); name_edit.text=str(message.get("direct",{}).get("name",name_edit.text))
 		if is_instance_valid(profile_dialog) and profile_dialog.visible and not profile_dialog.pending: profile_dialog.edits.pnameeditbox.text=name_edit.text
 	var direct := str(message.tab) == "Direct"; direct_row.visible = direct and not is_instance_valid(direct_dialog); list_box.visible = not direct
@@ -605,7 +629,11 @@ func receive(message: Dictionary) -> void:
 		else: entry_stage="browser"
 	place()
 	if profile_first and is_instance_valid(profile_dialog) and profile_dialog.layout_ready and not profile_dialog.visible and not state.get("busy",false): open_profile()
-	if pending_direct and not state.get("busy",false): pending_direct=false; entry_stage=profile_return if profile_return!="direct" else ("entry" if entry_context else "browser"); open_direct()
+	if pending_direct and not state.get("busy",false):
+		pending_direct=false
+		entry_stage=profile_return if profile_return!="direct" else ("entry" if entry_context else "browser")
+		if direct_dialog is CxDirect: entry_stage=direct_return
+		open_direct()
 	refresh_entry()
 	finish_selection(message)
 

@@ -2978,6 +2978,36 @@ func probe_pre_main_click(page,tag: String) -> bool:
 				or frame.pressed!=hit or not frame.has_pointer_capture()): return false
 	return true
 
+func await_direct_dialog() -> bool:
+	var dialog = server_browser.direct_dialog
+	var deadline:=Time.get_ticks_msec()+10000
+	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(dialog) and dialog.visible:
+		if dialog.is_visible_in_tree(): return true
+		await process_frame
+	return false
+
+func probe_direct_click(tag: String) -> bool:
+	if closing or is_instance_valid(world) or not is_instance_valid(_alloy_renderer): return false
+	var dialog = server_browser.direct_dialog
+	if not is_instance_valid(dialog) or not dialog.is_visible_in_tree(): return false
+	var box: Rect2=dialog.bounds(tag)
+	if not box.has_area() or not box.is_finite(): return false
+	var at:=box.get_center()
+	var pixel: Vector2i=_alloy_renderer._pointer_pixel(at,root.get_final_transform(),root.size)
+	var hit: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_direct_pick",dialog.view,pixel.x,pixel.y)
+	if not hit is int or hit<0 or hit!=["okbutton","cancelbutton","xbutton","ipeditbox","passwordeditbox"].find(tag): return false
+	var revision: int=dialog.revision
+	for down in [true,false]:
+		if not dialog.is_visible_in_tree() or dialog.revision!=revision: return false
+		var event:=InputEventMouseButton.new()
+		event.position=at
+		event.global_position=at
+		event.button_index=MOUSE_BUTTON_LEFT
+		event.button_mask=MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed=down
+		root.push_input(event,true)
+	return true
+
 func await_pregame_page(ui, frame, page: String) -> bool:
 	var deadline:=Time.get_ticks_msec()+10000
 	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and ui.wanted \
@@ -3094,7 +3124,7 @@ func probe_pregame_entry() -> bool:
 						report.pre_main_check.failure=problem
 						report.pre_main_check.success=false
 						return false
-				if not probe_pre_main_click(server_browser,"dirconnectbutton"): return false
+				if not probe_pre_main_click(server_browser,"dirconnectbutton") or not await await_direct_dialog(): return false
 			else: entry.buttons.dirconnectbutton.pressed.emit()
 			checks.direct_modal=server_browser.direct_dialog.visible and entry.visible and not server_browser.panel.visible
 			if cx:
@@ -3104,11 +3134,20 @@ func probe_pregame_entry() -> bool:
 				var pixel: Vector2i=_alloy_renderer._pointer_pixel(rect.get_center(),root.get_final_transform(),root.size)
 				var denied: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_main_pick",old_view,pixel.x,pixel.y)
 				checks.entry_covered=rect.has_area() and not entry.button_admitted("intjoinbutton") and denied is int and denied==-1
-			server_browser.direct_dialog.buttons.cancelbutton.pressed.emit()
+				if report.has("pre_main_check"):
+					var issue: String=await load("res://tools/alloy/pre_main_check.gd").check_direct(self,false)
+					if not issue.is_empty():
+						report.pre_main_check.failure=issue
+						report.pre_main_check.success=false
+						return false
+				if not probe_direct_click("cancelbutton"): return false
+			else: server_browser.direct_dialog.buttons.cancelbutton.pressed.emit()
 			checks.direct_return=entry.visible and not server_browser.direct_dialog.visible and not server_browser.panel.visible
 			if cx:
 				await RenderingServer.frame_post_draw
 				await RenderingServer.frame_post_draw
+				var restored: Dictionary=_alloy_renderer.stats()
+				checks.direct_released=restored.preDirect==null and restored.preMain is Dictionary and restored.preMain.view==old_view
 				if not probe_pre_main_click(server_browser,"intjoinbutton"): return false
 				await RenderingServer.frame_post_draw
 				await RenderingServer.frame_post_draw
@@ -3124,6 +3163,14 @@ func probe_pregame_entry() -> bool:
 		if not checks.browser:
 			report.menu_browser_wait={"entry":server_browser.entry_stage,"wanted":server_browser.wanted,"cohort":server_browser.native_browser.cohort_snapshot(),"busy":server_browser.state.get("busy",false),"tab":server_browser.state.get("tab","")}
 		if checks.browser:
+			if cx and report.has("pre_main_check"):
+				var problem: String=await load("res://tools/alloy/pre_main_check.gd").check_list_direct(self)
+				if not problem.is_empty():
+					report.pre_main_check.failure=problem
+					report.pre_main_check.success=false
+					return false
+				checks.list_direct=true
+				deadline=Time.get_ticks_msec()+10000
 			while Time.get_ticks_msec()<deadline and server_browser.filter_dialog.failure.is_empty() and (not server_browser.filter_dialog.layout_ready or require_art and not server_browser.filter_dialog.art_ready()): await process_frame
 			server_browser.open_filters(); checks.filters=server_browser.filter_dialog.visible and not server_browser.panel.visible and server_browser.modal_shield.visible
 			if checks.filters:
@@ -3146,15 +3193,18 @@ func probe_native_admission() -> void:
 		checks.profile_committed=ui.name_edit.text=="GodotNativeLocalTest" and not ui.profile_dialog.visible and ui.entry_menu.visible and not ui.state.get("busy",false)
 		if checks.profile_committed:
 			ui.host_edit.text="127.0.0.1"; ui.port_edit.value=5125
-			if cx: probe_pre_main_click(ui,"dirconnectbutton")
+			if cx:
+				if not probe_pre_main_click(ui,"dirconnectbutton") or not await await_direct_dialog(): return
 			else: ui.entry_menu.buttons.dirconnectbutton.pressed.emit()
 			checks.direct_open=ui.direct_dialog.visible and ui.entry_menu.visible and not ui.panel.visible
-			checks.endpoint=ui.direct_dialog.edits.ipeditbox.text=="127.0.0.1:5125"
+			checks.endpoint=(ui.direct_dialog.address() if cx else ui.direct_dialog.edits.ipeditbox.text)=="127.0.0.1:5125"
 			checks.saved_key=ui.key_edit.text.is_empty() and ui.state.get("hasSavedCdKey",false)
 	var success: bool=checks.values().all(func(value):return value) and checks.size()==7
 	report.native_admission={"success":success,"checks":checks,"server":"127.0.0.1:5125","public_connections":0,"via":"native profile, Multiplayer and Direct Connect controls"}
 	send({"kind":"native-admission-proof","success":success,"checks":checks,"diagnostic":{"elapsed_deadline_ms":Time.get_ticks_msec()-deadline,"view_id":ui.view_id,"capture":ui.profile_capture.duplicate(),"dialog_scope":ui.profile_dialog.scope.duplicate(),"pending":ui.profile_dialog.pending,"wanted":ui.wanted,"status":ui.status.text,"notice":ui.profile_dialog.notice_ref}})
-	if success: ui.direct_dialog.invoke("okbutton")
+	if success:
+		if cx: probe_direct_click("okbutton")
+		else: ui.direct_dialog.invoke("okbutton")
 func probe_native_desktop() -> void:
 	var deadline:=Time.get_ticks_msec()+15000
 	while is_instance_valid(gameplay_ui) and not gameplay_ui.tables_ready and Time.get_ticks_msec()<deadline: await process_frame
