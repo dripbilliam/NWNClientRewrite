@@ -176,12 +176,17 @@ func escape_profile() -> bool:
 		canceled.emit()
 	return true
 
-func is_current() -> bool:
+func _scope_current() -> bool:
 	if not visible or not art_ready() or not _browser.visible or not _browser.wanted or _browser.join_handoff_pending: return false
 	var state: Dictionary = _browser.state
 	if _browser.view_id < 0 or scope != [_browser.connection, _browser.view_id] or not _browser.modal_shield.visible \
 			or state.get("kind") != "browser-view" or int(state.get("connection", -1)) != _browser.connection \
 			or int(state.get("viewId", -1)) != _browser.view_id: return false
+	return true
+
+func is_current() -> bool:
+	if not _scope_current(): return false
+	var state: Dictionary = _browser.state
 	if role == PROFILE: return _browser.profile_dialog == self and not external_notice
 	if role == PLAYER_PASSWORD: return _browser.password_dialog == self and _browser.password_current(scope)
 	if role == NOTICE:
@@ -469,6 +474,9 @@ func _is_button(slot: int) -> bool:
 func _pointer(event: InputEventMouse) -> void:
 	var hit := pick(event.position)
 	if not is_visible_in_tree(): return
+	_pointer_hit(event, hit)
+
+func _pointer_hit(event: InputEventMouse, hit: int) -> void:
 	_hover = hit if _is_button(hit) else -1
 	if event is InputEventMouseMotion:
 		if _held < 0: return

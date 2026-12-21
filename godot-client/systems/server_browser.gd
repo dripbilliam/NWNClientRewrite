@@ -2,6 +2,7 @@ extends CanvasLayer
 const Numbers=preload("res://systems/native_data/browser_numbers.gd")
 const CxPreMain=preload("res://tools/alloy/cx_pre_main.gd")
 const CxBrowser=preload("res://tools/alloy/cx_browser_dialog.gd")
+const CxDetails=preload("res://tools/alloy/cx_server_details.gd")
 var fallback_list_builds:=0
 var _alloy: bool
 
@@ -12,6 +13,10 @@ var connection := 0:
 	set(value):
 		if value!=connection and entry_menu is CxPreMain: entry_menu.dismiss()
 		if value!=connection and password_dialog is CxBrowser: _dismiss_password()
+		if value!=connection and details_dialog is CxDetails:
+			details_wanted=false
+			details_pending=false
+			details_dialog.dismiss()
 		if value!=connection and direct_dialog is CxBrowser and direct_dialog.visible:
 			direct_dialog.dismiss()
 			entry_stage=direct_return
@@ -188,7 +193,17 @@ func configure_native(painter,text,catalog,cache_path: String,button_sound: Call
 	filter_button.show(); filter_button.disabled=true
 	native_browser=load("res://systems/native_server_browser.gd").new(); parent.add_child(native_browser); native_browser.configure(painter,text,catalog,cache_path); native_browser.action_requested.connect(native_browser_action); native_browser.prepared.connect(refresh_entry)
 	parent.move_child(native_browser,1); parent.move_child(entry_menu,2); parent.move_child(modal_shield,3); parent.move_child(direct_dialog,4); parent.move_child(filter_dialog,5); parent.move_child(profile_dialog,6)
-	details_dialog=load("res://systems/native_server_details.gd").new(); parent.add_child(details_dialog); details_dialog.configure(painter,text,catalog,cache_path); details_dialog.action_requested.connect(details_action); details_dialog.prepared.connect(refresh_entry)
+	if is_instance_valid(renderer):
+		details_dialog=CxDetails.new()
+		parent.add_child(details_dialog)
+		details_dialog.configure(self,renderer,CxDetails.SERVER_DETAILS)
+		if button_sound.is_valid(): details_dialog.button_sound_requested.connect(button_sound)
+	else:
+		details_dialog=load("res://systems/native_server_details.gd").new()
+		parent.add_child(details_dialog)
+		details_dialog.configure(painter,text,catalog,cache_path)
+		details_dialog.prepared.connect(refresh_entry)
+	details_dialog.action_requested.connect(details_action)
 	if is_instance_valid(renderer):
 		password_dialog=CxBrowser.new()
 		parent.add_child(password_dialog)
@@ -200,8 +215,12 @@ func configure_native(painter,text,catalog,cache_path: String,button_sound: Call
 		password_dialog.configure(painter,text,catalog,cache_path)
 	password_dialog.password_confirmed.connect(confirm_password)
 	password_dialog.canceled.connect(func(): _forget_password(); refresh_entry())
-	details_shield=Control.new(); parent.add_child(details_shield); details_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); details_shield.mouse_filter=Control.MOUSE_FILTER_STOP; details_shield.hide()
-	parent.move_child(details_dialog,4); parent.move_child(details_shield,5); parent.move_child(direct_dialog,6); parent.move_child(filter_dialog,7); parent.move_child(password_dialog,8); parent.move_child(profile_dialog,9)
+	parent.move_child(details_dialog,4)
+	if not details_dialog is CxDetails:
+		details_shield=Control.new(); parent.add_child(details_shield); details_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); details_shield.mouse_filter=Control.MOUSE_FILTER_STOP; details_shield.hide()
+		parent.move_child(details_shield,5)
+	var first_modal:=6 if is_instance_valid(details_shield) else 5
+	parent.move_child(direct_dialog,first_modal); parent.move_child(filter_dialog,first_modal+1); parent.move_child(password_dialog,first_modal+2); parent.move_child(profile_dialog,first_modal+3)
 	cohort_notice=Label.new(); parent.add_child(cohort_notice); cohort_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE; cohort_notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER; cohort_notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; cohort_notice.hide()
 	cohort_timer=Timer.new(); add_child(cohort_timer); cohort_timer.wait_time=0.05; cohort_timer.timeout.connect(poll_cohorts); cohort_timer.start()
 
@@ -219,6 +238,7 @@ func poll_cohorts() -> void:
 
 func active_cohort() -> Dictionary:
 	if password_dialog is CxBrowser and password_dialog.visible: return {}
+	if details_dialog is CxDetails and details_dialog.visible: return {}
 	var owner=null
 	match pending_dialog:
 		"profile": owner=profile_dialog
@@ -238,17 +258,25 @@ func profile_notice(message: String) -> void:
 func open_details() -> void:
 	if not wanted or state.get("busy",false) or selected<0 or not is_instance_valid(details_dialog): return
 	if not details_dialog.art_ready(): return
+	if details_dialog is CxDetails:
+		var row: Dictionary=entries.get(selected,{})
+		if not entry_context or entry_stage!="browser" or join_handoff_pending or modal_shield.visible \
+				or view_id<0 or inspect_button.disabled or not row.get("selected",false) or not row.get("allowed",false): return
 	details_wanted=true; details_pending=true
-	if details_dialog.layout_ready: details_dialog.present(state)
+	if not details_dialog is CxDetails and details_dialog.layout_ready: details_dialog.present(state)
 	_inspect(); refresh_entry()
+
+func _close_details() -> void:
+	details_wanted=false; details_dialog.dismiss()
+	if details_pending and state.get("busy",false): _send("cancel-inspect")
+	details_pending=false; refresh_entry()
 
 func details_action(operation: String,capture: Array) -> void:
 	if not wanted or capture!=[connection,view_id]: return
 	if password_dialog is CxBrowser and password_dialog.visible: return
+	if details_dialog is CxDetails and not details_dialog.allows(operation,capture): return
 	if operation=="close":
-		details_wanted=false; details_dialog.dismiss()
-		if details_pending and state.get("busy",false): _send("cancel-inspect")
-		details_pending=false; refresh_entry(); return
+		_close_details(); return
 	if state.get("busy",false): return
 	if operation=="join": _join()
 	elif operation in ["next","previous"]: details_pending=true; _send("details-step",{"direction":1 if operation=="next" else -1})
@@ -285,7 +313,7 @@ func confirm_password(password: String,capture: Array) -> void:
 
 func native_browser_action(operation: String,fields: Dictionary,capture: Array) -> void:
 	if not wanted or capture!=[connection,view_id]: return
-	if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_dialog.visible): return
+	if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_dialog.visible or details_wanted): return
 	if operation=="back": back(); return
 	# A list's retained keyboard focus cannot navigate underneath a modal.
 	for dialog in [details_dialog,password_dialog,profile_dialog,direct_dialog,filter_dialog]:
@@ -436,7 +464,10 @@ func refresh_entry() -> void:
 			entry_menu.visible=entry_requested() and entry_menu.art_ready()
 	var upper_modal: bool=is_instance_valid(profile_dialog) and profile_dialog.visible or is_instance_valid(direct_dialog) and direct_dialog.visible or is_instance_valid(filter_dialog) and filter_dialog.visible or is_instance_valid(password_dialog) and password_dialog.visible
 	if is_instance_valid(details_dialog):
-		if details_wanted and wanted and not password_modal and not join_handoff_pending and details_dialog.art_ready(): details_dialog.present(state)
+		if details_wanted and wanted and not join_handoff_pending and (not details_dialog is CxDetails or not upper_modal) and details_dialog.art_ready():
+			if not details_dialog.present(state) and details_dialog is CxDetails:
+				details_wanted=false
+				details_dialog.dismiss()
 		elif details_dialog.visible: details_dialog.dismiss()
 	var modal: bool=upper_modal or is_instance_valid(details_dialog) and details_dialog.visible
 	if modal: selection_pending.clear()
@@ -446,7 +477,7 @@ func refresh_entry() -> void:
 	if is_instance_valid(native_browser):
 		# Godot's list would otherwise cover the CX modal. Retain its live page
 		# and selection until the browser resumes after cancellation.
-		if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_modal): source_visible=false
+		if direct_dialog is CxBrowser and (direct_dialog.visible or profile_dialog.visible or password_modal or details_dialog.visible): source_visible=false
 		if source_visible: native_browser.set_view(state)
 		native_browser.visible=source_visible
 		if source_visible and native_browser.pages.has(native_browser.active_tab):
@@ -498,7 +529,7 @@ func escape() -> bool:
 	if not wanted: return false
 	if is_instance_valid(profile_dialog) and profile_dialog.visible: profile_dialog.escape_profile()
 	elif is_instance_valid(password_dialog) and password_dialog.visible: _dismiss_password(); refresh_entry()
-	elif is_instance_valid(details_dialog) and details_dialog.visible: details_action("close",[connection,view_id])
+	elif is_instance_valid(details_dialog) and details_dialog.visible: _close_details()
 	elif is_instance_valid(filter_dialog) and filter_dialog.visible: filter_dialog.dismiss(); refresh_entry()
 	elif is_instance_valid(direct_dialog) and direct_dialog.visible: direct_dialog.dismiss(); return_direct()
 	else: back()
@@ -655,6 +686,7 @@ func receive(message: Dictionary) -> void:
 	if message.kind == "browser-closed": wanted = false; join_handoff_pending=false; clear_secrets(); refresh_entry(); return
 	if message.kind == "browser-notice": join_handoff_pending=false; status.text = str(message.text); clear_secrets(); refresh_entry(); return
 	if message.kind != "browser-view" or not wanted and not message.get("reopen", false): return
+	if details_dialog is CxDetails and details_wanted and int(message.viewId)<view_id: return
 	if not message.get("busy",false): join_handoff_pending=false
 	wanted = true; state = message.duplicate(true); view_id = int(message.viewId); panel.show()
 	if entry_context and str(message.get("tab","")) in ["Internet","History","Favorites"]: last_list_tab=str(message.tab)
@@ -701,9 +733,10 @@ func receive(message: Dictionary) -> void:
 		item.set_tooltip_text(0, "Enabled" if row.get("allowed", false) else "Not enabled for this session")
 		if row.get("selected", false): selected = id; item.select(0)
 	tree.set_block_signals(false)
-	var detail = message.get("details"); info.text = "Enter an address or select a server, then request Server info."
-	if detail is Dictionary:
-		info.text = "%s · %s\n%s\n%s" % [detail.get("serverName", "Server"), Numbers.endpoint(detail), detail.get("moduleName", ""), str(detail.get("description", "")).left(4096)]
+	if not entry_context or not details_dialog is CxDetails:
+		var detail = message.get("details"); info.text = "Enter an address or select a server, then request Server info."
+		if detail is Dictionary:
+			info.text = "%s · %s\n%s\n%s" % [detail.get("serverName", "Server"), Numbers.endpoint(detail), detail.get("moduleName", ""), str(detail.get("description", "")).left(4096)]
 	status.text = str(message.get("status", "")); paging.text = "Page %s / %s · %s servers" % [int(message.get("page", 0)) + 1, Numbers.integer(message.get("pages",1)), Numbers.integer(message.get("total",0))]
 	var enabled: bool = not message.get("busy", false); _enable(enabled)
 	if details_pending and enabled: details_pending=false

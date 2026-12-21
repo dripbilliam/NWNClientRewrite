@@ -83,7 +83,7 @@ func configure(viewport: Window) -> String:
 			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
-			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_browser_bounds",
+			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_details_place", &"pre_details_rail", &"pre_browser_bounds",
 			&"pre_browser_pick", &"pre_browser_input", &"pre_browser_pointer", &"pre_browser_text", &"pre_browser_close",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
@@ -356,8 +356,10 @@ func _main_frame(session, delta: float) -> void:
 				if profile.notice.is_current(): notice = profile.notice
 		elif is_instance_valid(browser.password_dialog) and browser.password_dialog.visible:
 			dialog = browser.password_dialog
-		else:
+		elif is_instance_valid(browser.direct_dialog) and browser.direct_dialog.visible:
 			dialog = browser.direct_dialog
+		else:
+			dialog = browser.details_dialog
 		if not is_instance_valid(dialog) or not dialog.is_current():
 			dialog = null
 			notice = null

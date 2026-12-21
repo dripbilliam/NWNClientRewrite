@@ -3,10 +3,12 @@ param(
     [switch]$Showcase,
     [switch]$SettingsHub,
     [switch]$NWSyncLab,
-    [switch]$RendererTrial
+    [switch]$RendererTrial,
+    [switch]$ProtectedDetails
 )
 $ErrorActionPreference = 'Stop'
 if (($Showcase -and $SettingsHub) -or ($NWSyncLab -and ($Showcase -or $SettingsHub))) { throw 'Choose one Dense Performance module.' }
+if ($ProtectedDetails -and (-not $RendererTrial -or $Action -ne 'Start')) { throw 'ProtectedDetails is only for starting the isolated renderer trial.' }
 if ($RendererTrial -and ($Showcase -or $SettingsHub -or $NWSyncLab)) { throw 'RendererTrial uses the standard DensePerf module only.' }
 $denseRoot = Split-Path $PSScriptRoot -Parent
 $hub = $SettingsHub -or $NWSyncLab
@@ -79,6 +81,10 @@ enabled = false
         $denseSettings += "`n[masterserver.key-authentication]`nmode = `"if-reachable`""
     }
     $denseArguments = @('-userdirectory', ('"' + $denseHome + '"'), '-port', "$densePort", '-publicserver', '0', '-servername', ('"' + $denseName + '"'), '-maxclients', '2', '-servervault', '0', '-autosaveinterval', '0', '-module', $denseModule)
+    if ($ProtectedDetails) {
+        # Query-only test. Advertise a real lock without sharing a credential with the client.
+        $denseArguments += @('-playerpassword', [Guid]::NewGuid().ToString('N').Substring(0, 16))
+    }
     $nwsyncReceipt = Join-Path $denseHome 'nwsync-lab.json'
     if ($NWSyncLab -and -not (Test-Path -LiteralPath $nwsyncReceipt -PathType Leaf)) { throw 'The shared DensePerf hub has no verified NWSync manifest.' }
     if ($hub -and (Test-Path -LiteralPath $nwsyncReceipt -PathType Leaf)) {

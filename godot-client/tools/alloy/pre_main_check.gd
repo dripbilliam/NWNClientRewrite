@@ -706,7 +706,9 @@ static func check_list_direct(session) -> String:
 				or state.preBrowser != null or state.preBrowserRetired != view or state.catalog != null \
 				or state.surfaceVisible or session.root.transparent_bg or state.mainGate or state.inModule:
 			return "Direct Connect did not release to the browser tab on attempt " + str(attempt)
-	return await _protected_history(session)
+	var problem := await _protected_history(session)
+	if not problem.is_empty(): return problem
+	return await _server_details(session)
 
 static func _list_click(window: Window, button: Button, twice := false) -> bool:
 	if not button.is_visible_in_tree() or button.disabled or not button.get_global_rect().has_area(): return false
@@ -805,6 +807,122 @@ static func _protected_history(session) -> String:
 			"blank":panel.blankOnOpen,"masked":panel.masked,"legacyIdle":true,"stale":true,"via":"cancel" if attempt else "escape"})
 	if not await _list_tab(session, "tab0", "Internet"): return "Could not return from History"
 	session.report.pre_main_check.protectedHistory = {"ack":true,"rejected":true,"limit":true,"visits":samples}
+	return ""
+
+static func _server_details(session) -> String:
+	if OS.get_environment("NWNANALOG_ALLOY_DETAILS_CHECK") != "1": return ""
+	var browser = session.server_browser
+	var page = browser.native_browser
+	var dialog = browser.details_dialog
+	var window: Window = session.root
+	if not await _list_tab(session, "tab3", "Favorites"): return "Favorites page not reached"
+	var list: Dictionary = page.pages.Favorites
+	if list.rows.size() != 1 or browser.state.rows.size() != 1: return "Missing private Details row"
+	var row: Dictionary = browser.state.rows[0]
+	if row.host != "127.0.0.1" or row.port != 5135 or not row.allowed: return "Wrong Details endpoint"
+	var origin: int = browser.view_id
+	if not _list_click(window,list.rows[0]): return "Favorites row not selectable"
+	var deadline := Time.get_ticks_msec()+10000
+	while not session.closing and Time.get_ticks_msec()<deadline and (browser.view_id==origin or not browser.selection_pending.is_empty()):
+		await session.process_frame
+	var ack: Variant = browser.state.get("selectionAck")
+	if not ack is Dictionary or ack.requestViewId != origin or ack.host != row.host or ack.port != row.port or browser.selected != row.entryId:
+		return "Favorites selection not acknowledged"
+	await RenderingServer.frame_post_draw
+	origin = browser.view_id
+	if not _list_click(window,list.buttons.srvdetailsbutton): return "Server Details is not enabled"
+	deadline = Time.get_ticks_msec()+15000
+	while not session.closing and Time.get_ticks_msec()<deadline and (browser.view_id==origin or browser.state.get("busy",true)):
+		await session.process_frame
+	var data: Variant = browser.state.get("details")
+	if not data is Dictionary or not data.get("extendedReceived",false) or not data.get("passwordRequired",false) \
+			or data.get("host") != row.host or data.get("port") != row.port or data.get("moduleName") != "DensePerf" \
+			or data.get("serverName") != "DensePerf Renderer Trial" or not data.get("allowLocalVaultCharacters",false):
+		return "Expected extended protected DensePerf metadata"
+	# DensePerf discloses every installed value except optional sync availability.
+	var required := [0,1,2,3,4,5,6,7,8,9,10,11,12,14,21]
+	required.append_array(range(23,41))
+	var panel := await _browser_panel(session,dialog,false,required)
+	if panel.is_empty():
+		var observed: Variant = session._alloy_renderer.stats().get("preBrowser")
+		var missing: Array = required.duplicate()
+		if observed is Dictionary and observed.role == 6:
+			for item in observed.controls:
+				if item.drawn: missing.erase(int(item.slot))
+		return "Details submission failed. Visible %s, presented %s, missing slots %s" % [dialog.visible, dialog.presented, missing]
+	if is_instance_valid(browser.details_shield): return "Godot Details shield still installed"
+	if panel.role != 6 or panel.model.to_lower() != "pnl_chr_genm" or not dialog.is_current() \
+			or page.visible or not browser.modal_shield.visible or browser.panel.visible or not browser.details_wanted:
+		return "Unexpected Details input owner"
+	var proof := {"role":panel.role,"model":panel.model.to_lower(),"scene":panel.scene,"issued":panel.issued,
+		"labels":0,"fields":0,"legacyIdle":true,"enabled":panel.enabled,"checks":panel.checks}
+	session.report.pre_main_check.serverDetails = proof
+	var flags := 0
+	var bits := ["pauseAndPlay","passwordRequired","onePartyOnly","itemLevelRestrictions","enforceLegalCharacters","allowLocalVaultCharacters"]
+	for i in bits.size():
+		if data.get(bits[i],false): flags |= 1 << i
+	if int(panel.checks)!=flags or panel.enabled!=3: return "Details check or navigation bits do not match the disclosed state"
+	for control in panel.controls:
+		var slot := int(control.slot)
+		if slot>=23 and slot<=40 and control.drawn: proof.labels += 1
+		if slot>=4 and slot<=14 and control.drawn: proof.fields += 1
+		if slot in [2,3] and control.clip!="disabled": return "Single-row Details navigation not disabled"
+		if slot>=15 and slot<=20 and control.clip!=("checkedup" if flags & (1 << (slot-15)) else "uncheckedup"):
+			return "Details check clip did not follow the server flag"
+	if proof.labels!=18 or proof.fields<10 or panel.description.vertices<=0 or panel.description.rail == null:
+		return "Details caption, body or scrollbar submission missing"
+	var body: Rect2 = dialog.bounds("desceditbox")
+	if not body.has_area() or dialog.pick(body.get_center()) != 21: return "Details description hit lost"
+	proof.body = panel.description.vertices
+	proof.rail = panel.description.rail.bar
+	if proof.rail<=0: return "Details scrollbar has no owner"
+	var shown: int = panel.view
+	for button in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+		Pointer._button(window,body.get_center(),true,button)
+		Pointer._button(window,body.get_center(),false,button)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var scrolled: Variant = session._alloy_renderer.stats().preBrowser
+		if not scrolled is Dictionary or scrolled.view!=shown or scrolled.description.rail.bar!=proof.rail \
+				or scrolled.description.top<0 or scrolled.description.top>maxf(0,scrolled.description.total-scrolled.description.viewport):
+			return "Description wheel left the current CX document"
+		if button==MOUSE_BUTTON_WHEEL_UP and scrolled.description.top!=0: return "Description did not return to its first line"
+	proof.wheel = true
+	var first: int = panel.view
+	var current: int = browser.view_id
+	for tag in ["nextbutton","prevbutton"]:
+		var at: Vector2 = dialog.bounds(tag).get_center()
+		Pointer._button(window,at,true)
+		Pointer._button(window,at,false)
+		await RenderingServer.frame_post_draw
+		if not dialog.is_current() or dialog.view!=first or browser.state.busy or browser.view_id!=current:
+			return "Disabled navigation changed the selected server"
+	proof.disabled = true
+	Pointer._button(window,dialog.bounds("connectbutton").get_center(),true)
+	Pointer._button(window,dialog.bounds("closebutton").get_center(),false)
+	if not dialog.is_current() or browser.password_dialog.visible: return "Unmatched Details release activated"
+	if not session.probe_browser_click(dialog,"connectbutton",1): return "Details Connect pick failed"
+	var child := await _browser_panel(session,browser.password_dialog,false,[0,1,5])
+	if child.is_empty() or child.role!=5 or not child.masked or not child.blankOnOpen or dialog.visible \
+			or not _retired_browser(first) or browser.password_entry!=row.entryId or browser.view_id!=current:
+		return "Details did not transfer the selected protected endpoint"
+	proof.protected = true
+	if not session.probe_browser_click(browser.password_dialog,"cancelbutton",1): return "Nested protected prompt Cancel failed"
+	var restored := await _browser_panel(session,dialog,false,required)
+	if restored.is_empty() or restored.view<=child.view or restored.scene==panel.scene or not _retired_browser(child.view) \
+			or restored.checks!=panel.checks or browser.password_entry!=-1 or browser.view_id!=current or page.visible:
+		return "Details lost the selected endpoint after Cancel"
+	proof.restored = true
+	proof.ordered = first < child.view and child.view < restored.view
+	if not session.probe_browser_click(dialog,"closebutton",0): return "Details close pick failed"
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var state: Dictionary = session._alloy_renderer.stats()
+	if not _retired_browser(restored.view) or state.preBrowser!=null or state.catalog!=null or state.surfaceVisible \
+			or browser.details_wanted or browser.modal_shield.visible or not page.is_visible_in_tree() or page.active_tab!="Favorites":
+		return "Details failed to retire to its Favorites row"
+	proof.retired = true
+	if not await _list_tab(session,"tab0","Internet"): return "Could not return from Favorites"
 	return ""
 
 static func run(session) -> Dictionary:

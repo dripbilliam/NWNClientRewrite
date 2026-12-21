@@ -10,7 +10,7 @@ internal sealed partial class LiveArea
 {
     // A browser dialog owns its own scene and camera, including when an OK
     // notice covers an existing player-name dialog. The browser owns the lease.
-    internal sealed class BrowserPanel : IDisposable
+    internal sealed partial class BrowserPanel : IDisposable
     {
         private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5;
         private const int PasswordLimit = 255;
@@ -29,8 +29,8 @@ internal sealed partial class LiveArea
         private static readonly string?[] PasswordTags = ["OkButton", "CancelButton", null, null, "PasswordEditBox", "TGuiLabel"];
 
         private readonly SessionCatalog _catalog;
-        private readonly DbId[] _controls = new DbId[Profiles + 1], _labels = new DbId[Profiles + 1];
-        private readonly int[] _refs = new int[Profiles + 1];
+        private readonly DbId[] _controls, _labels;
+        private readonly int[] _refs;
         private readonly PanelEditor?[] _editors = new PanelEditor?[2];
         private DbId _scene, _camera, _panel;
         private Vector4 _extent;
@@ -44,12 +44,16 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
+            int count = role == Details ? LastCaption + 1 : Profiles + 1;
+            _controls = new DbId[count];
+            _labels = new DbId[count];
+            _refs = new int[count];
             Array.Fill(_refs, -1);
             try { Create(); RequireActive(); }
             catch { Dispose(); throw; }
@@ -60,7 +64,8 @@ internal sealed partial class LiveArea
         private bool IsEdit(int slot) =>
             slot == FirstEdit && Role is (Direct or Profile) || slot == Password && HasPassword;
 
-        private bool IsButton(int slot) => slot == 0 || slot == 1 && Role != Notice ||
+        private bool IsButton(int slot) => Role == Details ? slot is >= 0 and < 4 :
+            slot == 0 || slot == 1 && Role != Notice ||
             slot == 2 && Role is (Direct or Profile) || Role == Profile && slot is (Check or Profiles);
 
         private bool HasSlot(int slot) => (uint)slot < _controls.Length &&
@@ -68,6 +73,7 @@ internal sealed partial class LiveArea
 
         private void Create()
         {
+            if (Role == Details) { CreateDetails(); return; }
             (string resource, string?[] tags) = Role switch
             {
                 Profile => ("multi_login", ProfileTags),
@@ -100,10 +106,7 @@ internal sealed partial class LiveArea
                 DbId owner = _panel;
                 if (type != 5)
                 {
-                    owner = _controls[slot] = PartyControl(JournalName(source, "Obj_ResRef"), _scene);
-                    int part = JournalAnchor(_panel, JournalName(source, "Obj_Parent_Hook"));
-                    ObjectSlots.AttachAt(owner, Facade.ObjectShell(owner), _panel, part, SceneDb.AttachTranslate);
-                    PvpOffset(owner, source, "Obj_");
+                    owner = AttachBrowserControl(slot, source, _panel);
                     if (type != 8) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
                     if (type == 1) continue;
                     if (type == 2)
@@ -133,12 +136,23 @@ internal sealed partial class LiveArea
             if (Role == Profile) AddProfilesButton(children["OkButton"]);
         }
 
+        private DbId AttachBrowserControl(int slot, GffStruct source, DbId parent)
+        {
+            DbId control = _controls[slot] = PartyControl(JournalName(source, "Obj_ResRef"), _scene);
+            int part = JournalAnchor(parent, JournalName(source, "Obj_Parent_Hook"));
+            ObjectSlots.AttachAt(control, Facade.ObjectShell(control), parent, part, SceneDb.AttachTranslate);
+            PvpOffset(control, source, "Obj_");
+            return control;
+        }
+
         private void CreateText(int slot, GffStruct source, DbId owner)
         {
             bool edit = IsEdit(slot), message = Role == Notice && slot == 1;
+            bool description = Role == Details && slot == Description;
+            bool field = Role == Details && slot is >= 4 and <= Description;
             if (source.Get("Obj_Caption")?.Struct is not { } caption)
                 throw new InvalidDataException($"Missing browser caption {slot}.");
-            if (!edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
+            if (!field && !edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
             {
                 if (caption.Get("Obj_StrRef")?.Integer is not long strref || strref is < 0 or > int.MaxValue)
                     throw new InvalidDataException($"Invalid browser string reference {slot}.");
@@ -146,8 +160,9 @@ internal sealed partial class LiveArea
             }
             // Single-line input still needs a wrapped document to keep long
             // values intact and scroll to the caret. Enter is a browser command.
-            DbId text = _labels[slot] = TextObjects.Create(_scene, edit || message ? -1 : 1);
-            ConfigureDialogText(text, source, caption, owner, source.Get("Obj_Type")?.Integer == 5, edit || message);
+            bool wrap = edit || message || description;
+            DbId text = _labels[slot] = TextObjects.Create(description ? _descriptionScene : _scene, wrap ? -1 : 1);
+            ConfigureDialogText(text, source, caption, owner, source.Get("Obj_Type")?.Integer == 5, wrap);
             if (HasPassword && slot == Password)
             {
                 _maskFont = TextSlots.SetFontPassword(text, JournalName(caption, "AurString_Font"), (byte)'*');
@@ -184,6 +199,7 @@ internal sealed partial class LiveArea
                 !SceneDb.Scenes.Valid(_scene) || !SceneDb.Cameras.Valid(_camera) || SceneDb.CamScene[_camera.Index] != _scene ||
                 !SceneDb.Objects.Valid(_panel) || SceneDb.ObjScene[_panel.Index] != _scene || HasPassword && !Masked)
                 throw new InvalidOperationException("Stale or unmasked CX browser panel.");
+            if (Role == Details) { RequireDetailsAttachments(); return; }
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
                 DbId control = _controls[slot], text = _labels[slot];
@@ -216,6 +232,7 @@ internal sealed partial class LiveArea
             RequireActive();
             if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
                 throw new ArgumentOutOfRangeException(nameof(slot));
+            if (Role == Details) { DetailLabel(slot, text); return; }
             DbId id = _labels[slot];
             if (!IsEdit(slot))
             {
@@ -262,7 +279,7 @@ internal sealed partial class LiveArea
         internal void Place(int x, int y, int pressed, int hover, int focus, bool check, bool pending)
         {
             RequireActive();
-            if (pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
+            if (Role == Details || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
                 focus != -1 && !IsEdit(focus) || Role != Profile && (check || pending))
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
@@ -275,15 +292,7 @@ internal sealed partial class LiveArea
                         throw new InvalidOperationException($"Missing browser label {slot}.");
                 }
             }
-            int c = _camera.Index;
-            if (!_placed || x != SceneDb.CamViewX[c] || y != SceneDb.CamViewY[c])
-            {
-                DbCamera.SetViewPort(_camera, x, y, (int)_extent.Z, (int)_extent.W);
-                DbCamera.SetPosition(_camera, new(_extent.X * TextObjects.UnitPerPixel,
-                    -(_extent.Y + _extent.W) * TextObjects.UnitPerPixel, 10));
-                DbAnim.ComposeFor(SceneDb.CamObj[c]);
-                _presents = _issued = 0;
-            }
+            PositionPanel(x, y, 0);
             if (pending) focus = pressed = hover = -1;
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
@@ -307,14 +316,29 @@ internal sealed partial class LiveArea
             _placed = true;
         }
 
+        private bool PositionPanel(int x, int y, int extra)
+        {
+            int c = _camera.Index;
+            int bottom = checked(y - extra), height = checked((int)_extent.W + extra);
+            if (_placed && x == SceneDb.CamViewX[c] && bottom == SceneDb.CamViewY[c]) return false;
+            DbCamera.SetViewPort(_camera, x, bottom, (int)_extent.Z, height);
+            DbCamera.SetPosition(_camera, new(_extent.X * TextObjects.UnitPerPixel,
+                -(_extent.Y + height) * TextObjects.UnitPerPixel, 10));
+            DbAnim.ComposeFor(SceneDb.CamObj[c]);
+            _presents = _issued = 0;
+            return true;
+        }
+
         internal Vector4 Bounds(int slot)
         {
             RequireActive();
-            if (slot == Panel) return new(0, 0, _extent.Z, _extent.W);
-            if (!HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
+            if (slot == (Role == Details ? DetailsPanel : Panel)) return new(0, 0, _extent.Z, _extent.W);
+            bool document = Role == Details && (slot == Description || slot is >= 41 and <= 46);
+            if (!document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
             HitFeed.Fold();
             Vector4 box;
-            if (_controls[slot].IsNull)
+            if (document) box = DescriptionBounds(slot);
+            else if (_controls[slot].IsNull || Role == Details && slot is >= 4 and < FirstCheck)
             {
                 DbId text = _labels[slot];
                 var doc = TextObjects.Of(text)!;
@@ -334,8 +358,9 @@ internal sealed partial class LiveArea
         internal int Pick(int x, int y)
         {
             RequireActive();
-            if (!_placed || _presents == 0 || _pending) return -1;
-            DbId hit = CastPanel(_scene, _camera, x, y, out _);
+            if (!_placed || _presents == 0 || _pending || Role == Details && !_railReady) return -1;
+            DbId hit = CastPanel(_scene, _camera, x, y, out int part);
+            if (Role == Details) return PickDetails(x, y, hit, part);
             if (hit.IsNull) return -1;
             if (hit == _panel) return Panel;
             if (hit == _labels[CheckLabel]) return Check;
@@ -397,8 +422,10 @@ internal sealed partial class LiveArea
         internal void RequestView()
         {
             RequireActive();
-            if (!_placed || _requested) throw new InvalidOperationException("Invalid browser view request.");
+            if (!_placed || _requested || Role == Details && !_railReady)
+                throw new InvalidOperationException("Invalid browser view request.");
             RequestGuiView(_scene, _camera);
+            if (Role == Details) RequestDescription();
             _requested = true;
         }
 
@@ -423,14 +450,17 @@ internal sealed partial class LiveArea
                     view = View, role = Role, scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
                     model = SceneDb.ObjModel[_panel.Index]?.Name, presents = _presents, issued = _issued,
                     focus = _focus, masked = Masked, checkedState = _checked, pending = _pending,
-                    blankOnOpen = _blankOnOpen,
+                    blankOnOpen = _blankOnOpen, enabled = _enabled, checks = _checks, description = DescriptionStats(),
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
                     {
-                        DbId control = _controls[slot];
+                        DbId control = _controls[slot], text = _labels[slot];
+                        DbId subject = control.IsNull ? text : control;
                         return new
                         {
                             slot, model = control.IsNull ? null : SceneDb.ObjModel[control.Index]?.Name,
-                            clip = IsButton(slot) ? DbAnim.CurrentAnimation(control) : null,
+                            button = control.Value, text = text.Value, parent = SceneDb.ObjAttachTo[subject.Index].Value,
+                            clip = IsButton(slot) || Role == Details && slot is >= FirstCheck and < Description
+                                ? DbAnim.CurrentAnimation(control) : null,
                             // Presence is enough. A masked vertex count would reveal input length.
                             drawn = TextObjects.Of(_labels[slot]) is { QuadVerts: > 0 }
                         };
@@ -444,6 +474,7 @@ internal sealed partial class LiveArea
             if (_disposed) return;
             _placed = _requested = false;
             foreach (var editor in _editors) editor?.Close();
+            if (Role == Details) _descriptionRail.Release();
             _focus = -1;
             for (int slot = 0; slot < _labels.Length; ++slot)
             {
@@ -459,8 +490,11 @@ internal sealed partial class LiveArea
                 }
                 TextObjects.Destroy(label);
             }
-            foreach (var control in _controls)
-                if (SceneDb.Objects.Valid(control)) DestroyModelObject(control);
+            if (SceneDb.Cameras.Valid(_descriptionCamera)) DestroySceneCamera(_descriptionCamera);
+            if (SceneDb.Scenes.Valid(_descriptionScene)) DestroyScene(_descriptionScene);
+            // A field can be attached to an earlier field (MaxLevelEdit).
+            for (int i = _controls.Length - 1; i >= 0; --i)
+                if (SceneDb.Objects.Valid(_controls[i])) DestroyModelObject(_controls[i]);
             if (SceneDb.Objects.Valid(_panel)) DestroyModelObject(_panel);
             if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera);
             if (SceneDb.Scenes.Valid(_scene)) DestroyScene(_scene);

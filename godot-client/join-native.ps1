@@ -221,7 +221,12 @@ if($AlloyRenderer){
 if($LocalOnly-and-not($MenuCheck-or$LocalCheck-or$ActionCheck-or$CreationCheck-or$DirectHandoffCheck-or$LevelUpSourceCheck-or$ScriptFloatingCheck-or$ScriptFloatingVisual)){$nativeStart.ArgumentList.Add('--local-only')}
 if($PlayerName){$nativeStart.ArgumentList.Add('--player-name='+$PlayerName)}
 if($Server){$nativeStart.ArgumentList.Add('--server='+$Server)}
-if($MenuCheck){$nativeStart.ArgumentList.Add('--menu-check')}
+if($MenuCheck){
+ $nativeStart.ArgumentList.Add('--menu-check')
+ if($AlloyRenderer -and $LocalOnly -and $Server -ceq '127.0.0.1:5135' -and $env:NWNANALOG_ALLOY_DETAILS_CHECK -eq '1'){
+  $nativeStart.ArgumentList.Add('--local-only')
+ }
+}
 if($menuExitCheck){$nativeStart.ArgumentList.Add('--menu-exit-check')}
 if($CorrectionCheck){if(-not$ActionCheck){throw 'Correction checks require isolated local action mode'};$nativeStart.ArgumentList.Add('--action-correction-check')}
 if($RadialCheck){if(-not$ActionCheck){throw 'Radial checks require isolated local action mode'};$nativeStart.ArgumentList.Add('--action-radial-check')}

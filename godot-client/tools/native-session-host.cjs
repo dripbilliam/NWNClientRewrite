@@ -104,7 +104,10 @@ const localOnly=process.argv.includes('--local-only');
 const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 const alloyRenderer=process.argv.includes('--alloy-renderer');
 const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
-const preMainBrowser={profiles:0,joins:0,saves:0};
+const detailsTrial=preMainTrial&&process.env.NWNANALOG_ALLOY_DETAILS_CHECK==='1';
+if(detailsTrial&&(!localOnly||arg('server')!=='127.0.0.1:5135'||process.argv.includes('--public-servers')))
+ throw Error('Details requires the private renderer trial on 127.0.0.1:5135');
+const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false};
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
@@ -516,6 +519,11 @@ async function finish(reason){
    const verifiedHistory=protectedHistory?.ack&&protectedHistory.rejected&&protectedHistory.limit&&protectedHistory.visits?.length===2&&
     protectedHistory.visits.every((p,i)=>p?.view>(i?protectedHistory.visits[0].view:main.listDirect.notice.view)&&
      p.role===5&&p.model==='pnl_util_ok_save'&&p.scene>0&&p.issued>0&&p.blank&&p.masked&&p.legacyIdle&&p.stale&&p.via===(i?'cancel':'escape'));
+   const detail=main?.serverDetails;
+   const verifiedDetails=detailsTrial?preMainBrowser.inspects===1&&preMainBrowser.extended&&detail?.role===6&&
+    detail.model==='pnl_chr_genm'&&detail.scene>0&&detail.issued>0&&detail.labels===18&&detail.fields>=10&&detail.wheel&&
+    detail.protected&&detail.legacyIdle&&detail.restored&&detail.retired&&detail.ordered&&detail.disabled&&detail.body>0&&detail.rail>0:
+    preMainBrowser.inspects===0&&!preMainBrowser.extended;
    const verifiedProfile=profile?.ok===true&&profile.legacyIdle&&profile.invalidImport&&profile.unchanged&&profile.retired&&profile.role===3&&
     profile.view>main.view&&profile.scene>0&&profile.model==='pnl_vidopts'&&profile.issued>0&&sameSlots(profile.labels,[0,1,5,6,9,10])&&
     sameSlots(profile.hits,[0,1,2,3,4,10])&&sameSlots(profile.toggles,[true,false])&&profile.notices?.length===2&&
@@ -535,7 +543,7 @@ async function finish(reason){
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
-    verifiedProfile&&verifiedHistory&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
+    verifiedProfile&&verifiedHistory&&verifiedDetails&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
     main.direct.view>profile.notices[1].view&&main.listDirect.view>main.direct.view&&notice(main.listDirect.notice,0,main.listDirect.view)&&
     main.listDirect.invalidPort&&entry?.success&&entry.checks.entry_covered&&entry.checks.entry_retired&&entry.checks.direct_released&&entry.checks.list_direct&&
     entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
@@ -2196,9 +2204,19 @@ async function finish(reason){
   catch(e){if(e.code!=='ENOENT')throw e;}
  }
  const store=new ServerBrowserStore(browserPath,preMainTrial?{
-  importLegacy:async()=>({history:[{host:'127.0.0.1',port:5121,serverName:'Offline menu check',passwordRequired:true}]})
+  importLegacy:async()=>({history:[{host:'127.0.0.1',port:5121,serverName:'Offline menu check',passwordRequired:true}],
+   favorites:detailsTrial?[{host:'127.0.0.1',port:5135}]:[]})
  }:undefined);
- browser=new ServerBrowserService({lobby,policy,store,query:queryLegacyServer,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
+ const browserQuery=preMainTrial?async options=>{
+  if(!detailsTrial||preMainBrowser.inspects!==1||preMainBrowser.extended||options.extended!==true||
+     options.host!=='127.0.0.1'||options.port!==5135)throw Error('Unexpected menu check server query');
+  const reply=await queryLegacyServer(options);
+  if(reply.host!=='127.0.0.1'||reply.port!==5135||reply.extendedReceived!==true||reply.serverName!=='DensePerf Renderer Trial'||
+     !reply.passwordRequired||!reply.moduleName)throw Error('Missing protected DensePerf extended metadata');
+  preMainBrowser.extended=true;
+  return reply;
+ }:queryLegacyServer;
+ browser=new ServerBrowserService({lobby,policy,store,query:browserQuery,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
  const {LoginProfileService}=await import('./login-profile-service.mjs');
  loginProfiles=new LoginProfileService({store:settings,connection:()=>lobby.connection,locked:()=>localCheck||actionCheck||creationCheck||menuCheck||!lobby.snapshot().canJoin||browser.busy,send,onChange:status=>browser.adoptLoginProfile(status)});
  if(selectedServer)browser.lastAttempt={...selectedServer,name:arg('player-name')??(await browser.store.load()).profileDefault};
@@ -2379,8 +2397,16 @@ async function finish(reason){
      preMainBrowser.profiles++;
      if(message.values?.saveDefault!==false)preMainBrowser.saves++;
     }
-    if(['inspect','details-step','favorite','advanced-filter','refresh'].includes(message.operation)){
-     void finish('Unexpected network or storage operation in offline menu check');
+    if(message.operation==='inspect'){
+     const row=browser.view?.entries.get(message.entryId);
+     if(!detailsTrial||++preMainBrowser.inspects!==1||message.direct!==false||!message.values||Object.keys(message.values).length||
+        browser.tab!=='Favorites'||browser.selected!=='127.0.0.1:5135'||row?.host!=='127.0.0.1'||row.port!==5135){
+      void finish('Unexpected inspection in the isolated browser check');
+      return;
+     }
+    }
+    if(['details-step','favorite','advanced-filter','refresh'].includes(message.operation)){
+     void finish('Unexpected network or storage operation in the isolated browser check');
      return;
     }
     if(preMainBrowser.joins||preMainBrowser.saves||preMainBrowser.profiles>1){

@@ -109,6 +109,27 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreDetailsPlace(int view, int x, int y, int pressed, int hover, int enabled, int checks,
+                                      int scroll, float sizeTime, float* metrics)
+    {
+        try
+        {
+            if (metrics == null) throw new ArgumentNullException(nameof(metrics));
+            RequireBrowser(view).PlaceDetails(x, y, pressed, hover, enabled, checks, scroll, sizeTime)
+                .CopyTo(new Span<float>(metrics, 4));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreDetailsRail(int view, float time, float offset, byte* up, byte* down)
+    {
+        try { RequireBrowser(view).SetDetailsRail(time, offset, Text(up), Text(down)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreBrowserBounds(int view, int slot, float* rect)
     {
         try
