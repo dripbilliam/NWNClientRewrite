@@ -1,0 +1,162 @@
+extends Node
+## Only the live CX scene supplies pre_main geometry, captions and hits.
+## The pregame owner decides when the installed menu may accept an action.
+signal action_requested(tag: String)
+signal button_sound_requested
+signal presentation_changed
+
+const BACKEND := &"NwnAlloy"
+const TAGS := ["newbutton", "loadbutton", "multibutton", "moviesbutton",
+	"optionsbutton", "exitbutton", "reponewsbutton"]
+const PANEL := 7
+
+var view := -1
+var revision := -1
+var admitted_revision := -1
+var visible := false
+var presented := false:
+	set(value):
+		if presented == value: return
+		presented = value
+		if not value: cancel_input()
+		if not _closed: presentation_changed.emit()
+var layout_ready: bool:
+	get: return view > 0 and admitted_revision == revision and revision >= 0
+var pressed := -1
+var hover := -1
+var _captured := -1
+var _enabled := 0
+var _origin := Vector2.ZERO
+var _size := Vector2.ZERO
+var _closed := false
+var _owner
+var _renderer
+
+func configure(parent, renderer) -> void:
+	_owner = parent
+	_renderer = renderer
+	get_viewport().size_changed.connect(_resized)
+
+func set_context(value: int, available: Dictionary, requested: bool) -> void:
+	var mask := 0
+	for slot in TAGS.size():
+		if available.get(TAGS[slot], false): mask |= 1 << slot
+	var changed := revision != value or not requested
+	revision = value
+	_enabled = mask
+	visible = requested and not _closed
+	if changed:
+		cancel_input()
+		presented = false
+	elif _captured >= 0 and not _available(_captured): cancel_input()
+
+func _current() -> bool:
+	return visible and not _closed and is_inside_tree() and is_instance_valid(_owner) \
+			and not _owner.closed and _owner.main == self and _owner.wanted and _owner.page == "main" \
+			and _owner.revision == revision and _owner.is_visible_in_tree()
+
+func is_visible_in_tree() -> bool:
+	return presented and layout_ready and _current()
+
+func art_ready() -> bool:
+	return is_visible_in_tree()
+
+func _available(slot: int) -> bool:
+	return slot >= 0 and slot < TAGS.size() and (_enabled & (1 << slot)) != 0
+
+func button_admitted(tag: String) -> bool:
+	return is_visible_in_tree() and _available(TAGS.find(tag))
+
+func admit() -> String:
+	if view <= 0 or not _current(): return "Stale CX pre_main admission"
+	cancel_input()
+	var panel: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_bounds", view, PANEL)
+	if not panel is Rect2: return str(panel)
+	if not panel.is_finite() or not panel.has_area(): return "Missing CX pre_main panel bounds"
+	_size = panel.size
+	for slot in TAGS.size():
+		var reference: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_ref", view, slot)
+		if not reference is int: return str(reference)
+		if reference == -1: continue
+		if reference < 0: return "Invalid CX pre_main caption for " + TAGS[slot]
+		var label: String = _owner.text.raw({"strRef":reference})
+		var error: String = ClassDB.class_call_static(BACKEND, &"pre_main_label", view, slot, label)
+		if not error.is_empty(): return error
+	admitted_revision = revision
+	return ""
+
+func sync() -> String:
+	if not layout_ready or not _current(): return "Stale CX pre_main placement"
+	var viewport := get_viewport().get_visible_rect().size
+	_origin = ((viewport - _size).max(Vector2.ZERO) * 0.5).round()
+	return ClassDB.class_call_static(BACKEND, &"pre_main_place", view, roundi(_origin.x),
+			roundi(viewport.y - _origin.y - _size.y), pressed, hover, _enabled)
+
+func bounds(tag: String) -> Rect2:
+	var slot := PANEL if tag == "pre_main" else TAGS.find(tag)
+	if slot < 0 or not is_visible_in_tree(): return Rect2()
+	var box: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_bounds", view, slot)
+	if not box is Rect2:
+		_renderer._accept(str(box))
+		return Rect2()
+	return Rect2(_origin + box.position, box.size)
+
+func pick(point: Vector2) -> int:
+	if not is_visible_in_tree(): return -1
+	var root := get_window()
+	var pixel: Vector2i = _renderer._pointer_pixel(point, root.get_final_transform(), root.size)
+	if pixel.x < 0: return -1
+	var hit: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_pick", view, pixel.x, pixel.y)
+	if hit is int: return hit
+	_renderer._accept(str(hit))
+	return -1
+
+func has_pointer_capture() -> bool:
+	return _captured >= 0
+
+func cancel_input() -> void:
+	_captured = -1
+	pressed = -1
+	hover = -1
+
+func pointer(event: InputEventMouse) -> bool:
+	if not is_visible_in_tree(): return false
+	var hit := pick(event.position)
+	hover = hit if _available(hit) else -1
+	if event is InputEventMouseMotion:
+		pressed = _captured if hit == _captured else -1
+		return has_pointer_capture() or hit >= 0
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: return hit >= 0
+	if event.pressed:
+		if has_pointer_capture(): return true
+		if hover < 0: return hit >= 0
+		_captured = hit
+		pressed = hit
+		button_sound_requested.emit()
+		return true
+	if not has_pointer_capture(): return false
+	var target := _captured
+	cancel_input()
+	if hit == target and button_admitted(TAGS[target]): action_requested.emit(TAGS[target])
+	return true
+
+func _resized() -> void:
+	cancel_input()
+	presented = false
+
+func dismiss() -> void:
+	cancel_input()
+	visible = false
+	admitted_revision = -1
+	presented = false
+
+func snapshot() -> Dictionary:
+	return {"kind":"pre_main", "ready":layout_ready, "art_ready":art_ready(), "view":view,
+		"revision":revision, "admitted_revision":admitted_revision, "presented":presented,
+		"enabled":_enabled, "cx":true}
+
+func close() -> void:
+	_closed = true
+	dismiss()
+	_owner = null
+	_renderer = null

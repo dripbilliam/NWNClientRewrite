@@ -79,7 +79,7 @@ internal static class SpellbookCheck
         };
     }
 
-    private static object OptionsGear()
+    internal static object OptionsGear()
     {
         var (x, y, w, h) = UiHostService.GearRect;
         return new
@@ -90,7 +90,7 @@ internal static class SpellbookCheck
         };
     }
 
-    private static object? SettingsPanel()
+    internal static object? SettingsPanel()
     {
         if (KnobPanelService.StandalonePanel is not { } panel ||
             KnobPanelService.StandaloneWindow is not { } window) return null;

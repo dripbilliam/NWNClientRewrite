@@ -122,7 +122,10 @@ func set_playing_options_active(active: bool) -> void:
 func configure_pregame(sources: Dictionary,cache_path: String,music_theme: String=SoundOptions.DEFAULT_MENU_THEME,splash_setting: Variant=null) -> void:
 	close_pregame()
 	menu_music_theme=music_theme
-	pregame=preload("res://systems/native_pregame_menu.gd").new(); get_child(0).add_child(pregame); pregame.configure(sources,cache_path,layout_path,window_settings,splash_setting)
+	pregame=preload("res://systems/native_pregame_menu.gd").new()
+	pregame.alloy_renderer=alloy_renderer
+	get_child(0).add_child(pregame)
+	pregame.configure(sources,cache_path,layout_path,window_settings,splash_setting)
 	pregame.set_button_audio_status(false)
 	pregame.button_sound_requested.connect(play_menu_click)
 	pregame.main_menu_admitted.connect(start_menu_music)
@@ -522,6 +525,7 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(native_frame) and is_instance_valid(native_frame.confirmation) and native_frame.confirmation.visible: return native_frame.confirmation.get_global_rect().has_point(point)
 	return panel.get_global_rect().has_point(point)
 func has_pointer_capture() -> bool:
+	if is_instance_valid(alloy_renderer) and is_instance_valid(pregame) and is_instance_valid(pregame.main) and pregame.main.has_pointer_capture(): return true
 	if is_instance_valid(key_owner) and key_owner.visible: return key_owner.has_pointer_capture()
 	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.has_pointer_capture()
 	return dragging or (is_instance_valid(native_frame) and native_frame.has_pointer_capture())
@@ -543,6 +547,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(alloy_renderer) and alloy_renderer.pre_main_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if _menu_visible() and not modal_input_admitted():return
 	if event is InputEventMouseMotion and dragging:
 		var maximum: Vector2=(get_viewport().get_visible_rect().size-panel.size*panel.scale.abs()).max(Vector2.ZERO)
@@ -564,6 +571,9 @@ func _input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		dragging=false
+		if is_instance_valid(alloy_renderer) and is_instance_valid(pregame) and is_instance_valid(pregame.main):
+			alloy_renderer.pre_main_press_lost()
+			pregame.main.cancel_input()
 		if _cx_options():native_frame.cancel_input()
 func _exit_tree() -> void:
 	cancel_native_configuration()

@@ -2093,6 +2093,7 @@ func run() -> void:
 		material_prewarm.start(str(args.get("material-prewarm","true"))=="true" and DisplayServer.get_name()!="headless")
 		report.material_prewarm=material_prewarm.stats
 	render_menu=MainMenu.new(); host.add_child(render_menu); render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
+	render_menu.alloy_renderer=_alloy_renderer
 	render_menu.client_theme_changed.connect(func(value):
 		if is_instance_valid(server_browser): server_browser.panel.theme=value
 		if is_instance_valid(render_menu.pregame) and is_instance_valid(render_menu.pregame.client_tools_button):
@@ -2928,6 +2929,13 @@ func receive_profiled(message: Dictionary) -> void:
 		"probe-original-menu-exit":
 			if args.get("menu-exit-check","")!="true": return
 			var page=render_menu.pregame if is_instance_valid(render_menu) else null
+			if is_instance_valid(_alloy_renderer):
+				report.menu_exit_check={"success":false,"resource":"pre_main","control":"exitbutton","world_present":is_instance_valid(world),"initialized":initialized,"scope":"Actual CX pre_main hit and viewport press/release through the isolated menu owner."}
+				if initialized or is_instance_valid(world) or not probe_pre_main_click(page,"exitbutton"):
+					fail("CX Main Menu Exit control is unavailable")
+					return
+				report.menu_exit_check.success=true
+				return
 			var button=page.main.buttons.get("exitbutton") if is_instance_valid(page) and is_instance_valid(page.main) else null
 			var ready: bool=not initialized and not is_instance_valid(world) and is_instance_valid(button) and button.is_visible_in_tree() and not button.disabled
 			report.menu_exit_check={"success":ready,"resource":"pre_main","control":"exitbutton","world_present":is_instance_valid(world),"initialized":initialized,"scope":"Actual source-defined Exit button pressed signal through original frame, pregame owner and normal application shutdown; no server join or gameplay acceptance."}
@@ -2942,19 +2950,82 @@ func receive_profiled(message: Dictionary) -> void:
 			# Use the same worker retirement and host acknowledgement as Main Menu Exit.
 			shutdown()
 		_: super.receive(message)
+# Isolated graphical checks use the same hit, press and release path as the
+# real menu. A window can retire its page synchronously on button release.
+func probe_pre_main_click(page,tag: String) -> bool:
+	if closing or is_instance_valid(world) or not is_instance_valid(_alloy_renderer) \
+			or not is_instance_valid(render_menu) or not is_instance_valid(page) or render_menu.pregame!=page \
+			or not is_instance_valid(page.main) or page.main.get_script()!=preload("res://tools/alloy/cx_pre_main.gd"): return false
+	var frame=page.main
+	if not frame.button_admitted(tag): return false
+	var box: Rect2=frame.bounds(tag)
+	if not box.has_area() or not box.is_finite(): return false
+	var point:=box.get_center()
+	var hit: int=frame.pick(point)
+	if hit<0 or hit!=frame.TAGS.find(tag): return false
+	var admitted: int=frame.view
+	for down in [true,false]:
+		var event:=InputEventMouseButton.new()
+		event.position=point
+		event.global_position=point
+		event.button_index=MOUSE_BUTTON_LEFT
+		event.button_mask=MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed=down
+		root.push_input(event,true)
+		if down and (not is_instance_valid(frame) or frame.view!=admitted or not frame.button_admitted(tag) \
+				or frame.pressed!=hit or not frame.has_pointer_capture()): return false
+	return true
+
 func probe_pregame_entry() -> bool:
 	if initialized or not is_instance_valid(render_menu.pregame): report.pregame_entry={"success":false,"reason":"Pregame owner requires an unconnected entry"}; return false
 	if server_browser.wanted: server_browser.close()
 	character_lobby.panel.hide(); render_menu.open(false)
 	var ui=render_menu.pregame; var deadline:=Time.get_ticks_msec()+10000; var require_art:=DisplayServer.get_name()!="headless"
-	while Time.get_ticks_msec()<deadline and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or not is_instance_valid(ui.options) or not ui.options.layout_ready or require_art and (not ui.main.art_ready() or not ui.options.art_ready())): await process_frame
+	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or not is_instance_valid(ui.options) or not ui.options.layout_ready or require_art and (not ui.main.art_ready() or not ui.options.art_ready())): await process_frame
+	if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(render_menu) or render_menu.pregame!=ui: return false
 	var checks: Dictionary={"ready":ui.failure.is_empty() and is_instance_valid(ui.main) and ui.main.layout_ready and is_instance_valid(ui.options) and ui.options.layout_ready and (not require_art or ui.main.art_ready() and ui.options.art_ready())}
 	if checks.ready:
+		var cx:=is_instance_valid(_alloy_renderer)
+		var initial_view: int=-1
 		checks.main=ui.main.is_visible_in_tree() and not render_menu.panel.visible
-		ui.main.buttons.optionsbutton.pressed.emit(); checks.options=ui.options.is_visible_in_tree() and ui.page=="options"
-		ui.options.buttons.closebutton.pressed.emit(); checks.return_main=ui.main.is_visible_in_tree() and ui.page=="main"
+		if cx:
+			if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK")=="1":
+				var probe=load("res://tools/alloy/pre_main_check.gd")
+				if probe==null: return false
+				report.pre_main_check=await probe.run(self)
+				if not report.pre_main_check.get("success",false): return false
+				if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.main): return false
+				deadline=Time.get_ticks_msec()+10000
+			initial_view=ui.main.view
+			if not probe_pre_main_click(ui,"optionsbutton"): return false
+		else: ui.main.buttons.optionsbutton.pressed.emit()
+		checks.options=ui.options.is_visible_in_tree() and ui.page=="options"
+		if cx:
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			if closing or not is_instance_valid(ui) or ui.closed: return false
+			var hidden: Dictionary=_alloy_renderer.stats()
+			checks.menu_under_options=hidden.mainGate and not hidden.inModule and hidden.preMain is Dictionary \
+				and hidden.preMain.view==initial_view and not ui.main.is_visible_in_tree()
+		ui.options.buttons.closebutton.pressed.emit()
+		if cx:
+			while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and is_instance_valid(ui.main) and not ui.main.is_visible_in_tree(): await process_frame
+			if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.main): return false
+			checks.new_view=ui.main.view>0 and ui.main.view!=initial_view
+		checks.return_main=ui.main.is_visible_in_tree() and ui.page=="main"
 		var previous: int=server_browser.view_id
-		ui.main.buttons.multibutton.pressed.emit()
+		if cx:
+			var departing: int=ui.main.view
+			if not probe_pre_main_click(ui,"multibutton"): return false
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			if closing or not is_instance_valid(ui) or ui.closed: return false
+			var retired: Dictionary=_alloy_renderer.stats()
+			var stale: Variant=ClassDB.class_call_static(&"NwnAlloy", &"pre_main_pick", departing, 0, 0)
+			checks.menu_retired=not retired.mainGate and not retired.inModule and retired.preMain==null \
+				and retired.preMainRetired==departing and retired.catalog==null and not retired.surfaceVisible \
+				and not root.transparent_bg and stale is String and "Stale pregame menu owner" in stale
+		else: ui.main.buttons.multibutton.pressed.emit()
 		while server_browser.view_id<=previous and Time.get_ticks_msec()<deadline: await process_frame
 		while Time.get_ticks_msec()<deadline and (not is_instance_valid(server_browser.profile_dialog) or not server_browser.profile_dialog.layout_ready): await process_frame
 		# A saved login profile intentionally skips the first-entry name dialog.

@@ -87,8 +87,9 @@ internal static unsafe partial class TexRegistry
     {
         int pending = InFlight;
         long before = _uploads;
-        if (SessionSource == null || !CX.Framework.GameGate.InModule)
-            throw new InvalidOperationException("A world tick needs an active catalog and area.");
+        if (SessionSource == null || !(CX.Framework.GameGate.InModule ||
+            NWNAnalog.AlloyHost.LiveClient.IsPreMainSource(SessionSource)))
+            throw new InvalidOperationException("No active area or pregame catalog for this frame.");
         CX.Framework.FrameRegistry.Global.Run(CX.Framework.FramePhase.Start);
         if (OwnersReady())
         {

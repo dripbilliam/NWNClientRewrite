@@ -13,6 +13,7 @@ const SharedRasters=preload("res://systems/native_data/shared_ui_rasters.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/entry_menu_layout.gd")
 const Page=preload("res://systems/native_entry_menu_frame.gd")
+const CxPreMain=preload("res://tools/alloy/cx_pre_main.gd")
 const Splash=preload("res://systems/native_startup_splash.gd")
 const MoviePlayer=preload("res://systems/native_movie_player.gd")
 const StorageManager=preload("res://systems/native_storage_manager.gd")
@@ -28,6 +29,7 @@ var keys
 var video
 var storage: StorageManager
 var main
+var alloy_renderer
 var options
 var client_tools: Control
 var client_tools_button: Button
@@ -105,8 +107,15 @@ func catalog_ready(_serial: int,value: RefCounted,error: String,stats: Dictionar
 	source_ready.emit(painter,text,catalog,cache_path)
 	bindings=preload("res://systems/native_key_bindings.gd").new(); add_child(bindings); bindings.configure(layout_path)
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.completed.connect(table_ready); assets.request("keymap",2017,"2da")
-	main=Page.new(); add_child(main); main.configure(painter,text,catalog,cache_path,"pre_main"); main.action_requested.connect(main_action); main.prepared.connect(refresh); main.start()
-	main.artwork_ready.connect(refresh)
+	if is_instance_valid(alloy_renderer):
+		main=CxPreMain.new()
+		add_child(main)
+		main.configure(self,alloy_renderer)
+		main.presentation_changed.connect(_cx_main_changed)
+	else:
+		main=Page.new(); add_child(main); main.configure(painter,text,catalog,cache_path,"pre_main")
+		main.prepared.connect(refresh); main.artwork_ready.connect(refresh); main.start()
+	main.action_requested.connect(main_action)
 	main.button_sound_requested.connect(button_sound_requested.emit)
 	options=Page.new(); add_child(options); options.configure(painter,text,catalog,cache_path,"options_pregame"); options.action_requested.connect(options_action); options.prepared.connect(refresh); options.start()
 	options.artwork_ready.connect(refresh)
@@ -119,8 +128,10 @@ func catalog_ready(_serial: int,value: RefCounted,error: String,stats: Dictionar
 func menu_startup_status() -> Dictionary:
 	if bool(startup_status_cache.get("ready",false)): return startup_status_cache
 	var total:=0; var completed:=0; var failures: Array=[]
+	# CX admits the root only after this cohort and the intro have released it.
+	# Its own presentation is checked separately before enabling the menu.
 	for owner in [main,options,keys,video]:
-		if owner==null: continue
+		if owner==null or owner is CxPreMain: continue
 		total+=1
 		if not is_instance_valid(owner): continue
 		if owner.has_method("cohort_snapshot"):
@@ -180,36 +191,49 @@ func refresh() -> void:
 	elif not button_audio_ready:status.text="Preparing menu sound…"
 	elif page in ["main","options"]:
 		var active=main if page=="main" else options
-		if is_instance_valid(active):
+		if active is CxPreMain: status.text="Preparing menu resources…"
+		elif is_instance_valid(active):
 			var cohort: Dictionary=active.cohort_snapshot()
 			if not cohort.failures.is_empty(): status.text="Menu resources unavailable ("+str(cohort.scope)+"): "+str(cohort.failures[0])
 			else: status.text="Preparing menu resources…"
 	if is_instance_valid(main):
-		var state:=Plan.main_state(main.layout_ready,false,true)
-		# Multiplayer-only client mode keeps New/Load and replaying movies unavailable.
-		for tag in state.enabled:
-			state.enabled[tag]=state.enabled[tag] and tag in ["multibutton","optionsbutton","exitbutton"]
-			state.colors[tag]=Color.WHITE if state.enabled[tag] else Color(0.5,0.5,0.5,1)
-		main.set_context(scope(),state.enabled,state.colors)
-		for tag in main.buttons:
-			if tag not in ["multibutton","optionsbutton","exitbutton"]: main.buttons[tag].tooltip_text="Unavailable in this client build."
 		var splash_covered: bool=is_instance_valid(startup_splash) and startup_splash.covers_menu()
 		var admitted: bool=wanted and page=="main" and not movies_covering and not splash_covered and bool(menu_status.get("ready",false)) and (button_audio_ready or not button_audio_failure.is_empty())
-		var became_visible: bool=admitted and not main.visible
-		main.visible=admitted
-		client_tools_button.visible = admitted
-		if became_visible:
-			client_tools_button.move_to_front()
-			main_menu_admitted.emit()
+		var enabled:=Plan.main_enabled(menu_status.ready if main is CxPreMain else main.layout_ready,false,true)
+		# Multiplayer-only client mode keeps New/Load and replaying movies unavailable.
+		for tag in enabled:
+			enabled[tag]=enabled[tag] and tag in ["multibutton","optionsbutton","exitbutton"]
+		if main is CxPreMain:
+			main.set_context(revision,enabled,admitted)
+		else:
+			var colors: Dictionary={}
+			for tag in enabled: colors[tag]=Color.WHITE if enabled[tag] else Color(0.5,0.5,0.5,1)
+			main.set_context(scope(),enabled,colors)
+			for tag in main.buttons:
+				if tag not in ["multibutton","optionsbutton","exitbutton"]: main.buttons[tag].tooltip_text="Unavailable in this client build."
+			var became_visible: bool=admitted and not main.visible
+			main.visible=admitted
+			client_tools_button.visible = admitted
+			if became_visible:
+				client_tools_button.move_to_front()
+				main_menu_admitted.emit()
 	if is_instance_valid(options):
 		options.set_context(scope(),{"gamebutton":true,"videooptsbutton":is_instance_valid(video) and video.art_ready(),"controlbutton":is_instance_valid(keys) and keys.art_ready() and bindings.bindings_ready,"nwsyncbutton":true,"closebutton":true,"xbutton":true})
 		options.visible=wanted and page=="options" and options.art_ready() and (button_audio_ready or not button_audio_failure.is_empty())
 	status.visible=wanted and not movies_covering and (not failure.is_empty() or not button_audio_failure.is_empty() or not button_audio_ready or not bool(menu_status.get("ready",false)) or page=="options" and not options.art_ready())
+	if main is CxPreMain and main.visible and not main.presented: status.show()
 	if layout_ready_ms<0 and is_instance_valid(main) and main.layout_ready and is_instance_valid(options) and options.layout_ready: layout_ready_ms=(Time.get_ticks_usec()-started_at)/1000.0
 	place()
+func _cx_main_changed() -> void:
+	if closed: return
+	client_tools_button.visible = main.is_visible_in_tree()
+	if client_tools_button.visible:
+		refresh()
+		client_tools_button.move_to_front()
+		main_menu_admitted.emit()
 func place() -> void:
 	for view in [main,options]:
-		if is_instance_valid(view) and view.layout_ready: view.position=((get_viewport_rect().size-view.size)*0.5).max(Vector2.ZERO)
+		if is_instance_valid(view) and not view is CxPreMain and view.layout_ready: view.position=((get_viewport_rect().size-view.size)*0.5).max(Vector2.ZERO)
 	if is_instance_valid(client_tools_button):
 		client_tools_button.reset_size()
 		var bottom_right := get_viewport_rect().size - client_tools_button.size - Vector2(20, 20)

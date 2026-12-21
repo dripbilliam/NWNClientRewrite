@@ -60,7 +60,7 @@ internal static unsafe partial class WindowInputs
         LiveClient.InstallUi(log);
     }
 
-    internal static void Publish(float guiScale, float delta)
+    internal static void Publish(float guiScale, float delta, bool atMainMenu = false)
     {
         int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");
         if (!float.IsFinite(delta) || delta < 0f) throw new ArgumentOutOfRangeException(nameof(delta));
@@ -77,7 +77,7 @@ internal static unsafe partial class WindowInputs
             var area = LiveClient.FrameArea;
             CX.Ui.UiHostService.SetStandaloneState(CX.Framework.GameGate.InModule,
                 area is { Ready: true, OptionsActive: false }, area?.HudVisible == true, guiScale,
-                area?.OptionsShown == true);
+                area?.OptionsShown == true, atMainMenu);
         }
     }
 

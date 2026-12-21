@@ -165,7 +165,8 @@ func _process(delta: float) -> void:
 		if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false) or is_instance_valid(session.world) \
 				or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) \
 				or not menu.pregame.main.is_visible_in_tree(): return
-		if state.generation != -1 or state.retired != 1 or state.faults != 0 or state.get("catalog") != null \
+		state = session._alloy_renderer.retired_stats()
+		if state.is_empty() or state.generation != -1 or state.retired != 1 or state.faults != 0 or state.get("catalog") != null \
 				or state.get("conversation") != null or state.textures != 0 or state.textureReferences != 0 or state.actors != 0:
 			_fail("Conversation did not release the native session")
 			return

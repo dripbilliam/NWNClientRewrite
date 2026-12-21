@@ -79,6 +79,9 @@ func configure(viewport: Window) -> String:
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
+			&"pre_main_open", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
+			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
+			&"pre_main_keys", &"pre_main_key",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
@@ -258,12 +261,149 @@ func _device_events(session) -> bool:
 			session.send({"kind":event[0], "connection":_device_connection, "minor":event[1], "ascii":event[2]})
 	return true
 
-func _begin(world, shiny_water: bool) -> bool:
-	if not _ensure_started(): return false
+const PreMain = preload("res://tools/alloy/cx_pre_main.gd")
+const MenuKeys = preload("res://tools/alloy/pre_main_keys.gd")
+var _main_serial := 0
+var _main_view := -1
+var _main_page: PreMain
+var _main_size := Vector2i.ZERO
+var _retired_observation: Dictionary
+
+func retired_stats() -> Dictionary:
+	return _retired_observation.duplicate(true)
+
+func _close_main() -> bool:
+	if _main_view < 0: return true
+	var view := _main_view
+	_main_view = -1
+	_main_size = Vector2i.ZERO
+	_root.transparent_bg = false
+	if is_instance_valid(_main_page):
+		_main_page.cancel_input()
+		_main_page.view = -1
+		_main_page.presented = false
+	_main_page = null
+	return _accept(ClassDB.class_call_static(BACKEND, &"pre_main_close", view))
+
+func _main_frame(session, delta: float) -> void:
+	var menu = session.get("render_menu")
+	var ui = menu.pregame if is_instance_valid(menu) else null
+	if not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain:
+		_close_main()
+		return
+	var page: PreMain = ui.main
+	var shown: bool = page.visible and ui.page == "main"
+	# The original main-menu panel still exists underneath pregame Options.
+	# Movie playback, loading and the browser have no such lifetime.
+	var child: bool = ui.page in ["options", "client-settings", "keys", "video", "storage"]
+	if not shown and not child:
+		_close_main()
+		return
+	if _main_view >= 0 and (page != _main_page or (shown and page.revision != page.admitted_revision)):
+		if not _close_main(): return
+	var size := _root.size
+	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
+		if _main_view >= 0:
+			_main_size = Vector2i.ZERO
+			page.presented = false
+		return
+	if _main_view < 0:
+		if not shown or not _ensure_started() or not _publish_codepage(): return
+		_main_serial += 1
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog)): return
+		_main_page = page
+		_main_view = _main_serial
+		page.view = _main_view
+		if not _accept(MenuKeys.attach(_main_view)) or not _accept(page.admit()): return
+	if not _root.transparent:
+		_root.transparent = true
+		if not _root.transparent:
+			_accept("The pregame UI window refused transparency")
+			return
+	if shown and not _accept(page.sync()): return
+	if not _accept(MenuKeys.state(_main_view, _root)): return
+	_main_presenting = true
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
+		delta, _root.content_scale_factor, int(shown))
+	_main_presenting = false
+	if _main_lost_view >= 0:
+		var lost := _main_lost_view
+		_main_lost_view = -1
+		if lost == _main_view: pre_main_press_lost()
+	if reply == "textures_pending" and size == _main_size and page.presented == shown: return
+	if reply == "textures_pending" or reply == "window_pending" or not _accept(reply):
+		_root.transparent_bg = false
+		_main_size = Vector2i.ZERO
+		page.presented = false
+		return
+	_main_size = size
+	_root.transparent_bg = true
+	page.presented = shown
+
+# Win32 can report focus changes synchronously during surface placement.
+var _main_presenting := false
+var _main_lost_view := -1
+
+func pre_main_press_lost() -> void:
+	if _main_view < 0 or not _fault.is_empty(): return
+	if _main_presenting:
+		_main_lost_view = _main_view
+		return
+	_accept(ClassDB.class_call_static(BACKEND, &"pre_main_press_lost", _main_view))
+
+func pre_main_input(event: InputEvent) -> bool:
+	if _main_view < 0 or not _fault.is_empty() or not is_instance_valid(_main_page) \
+			or _main_size != _root.size or not _root.transparent_bg or not is_inside_tree(): return false
+	var menu = get_tree().get("render_menu")
+	if not is_instance_valid(menu) or not is_instance_valid(menu.pregame): return false
+	var ui = menu.pregame
+	if ui.closed or not ui.wanted or ui.main != _main_page: return false
+	if ui.page == "main" and not _main_page.is_visible_in_tree(): return false
+	if event is InputEventKey:
+		var used: Variant = MenuKeys.key(_main_view, _root, event)
+		if used is bool: return used
+		_accept(used)
+		return true
+	if not event is InputEventMouse: return false
+	if _main_page.has_pointer_capture(): return _main_page.pointer(event)
+	var button := 0
+	var wheel := 0
+	var down := false
+	if event is InputEventMouseButton:
+		down = event.pressed
+		match event.button_index:
+			MOUSE_BUTTON_LEFT: button = 1
+			MOUSE_BUTTON_MIDDLE: button = 2
+			MOUSE_BUTTON_RIGHT: button = 3
+			MOUSE_BUTTON_XBUTTON1: button = 4
+			MOUSE_BUTTON_XBUTTON2: button = 5
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				if not down: return false
+				wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+			_: return false
+	if not _accept(MenuKeys.state(_main_view, _root, event)): return true
+	var tools = ui.client_tools_button
+	var covered: bool = is_instance_valid(tools) and tools.is_visible_in_tree() and tools.get_global_rect().has_point(event.position)
+	var hit := _main_page.pick(event.position)
+	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
+	var flags: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_pointer", _main_view, pixel.x, pixel.y,
+		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
+		int(hit >= 0 or covered))
+	if not flags is int:
+		_accept(flags)
+		return true
+	if flags & 1: return true
+	return not covered and _main_page.pointer(event)
+
+func _publish_codepage() -> bool:
 	var code: int = TextEncoding.legacy_codepage if TextEncoding.legacy_codepage != 0 else TextEncoding.LANGUAGE_CODES[0]
 	var table := TextEncoding.codepage_table(code)
 	if table.is_empty(): return _accept("Missing active HUD code page %d" % code)
-	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_codepage", PackedInt32Array(table.single))): return false
+	return _accept(ClassDB.class_call_static(BACKEND, &"hud_codepage", PackedInt32Array(table.single)))
+
+func _begin(world, shiny_water: bool) -> bool:
+	if not _ensure_started() or not _publish_codepage(): return false
+	_retired_observation = {}
 	_follow_ready = false
 	_drive_ticket = 0
 	_generation = world.generation
@@ -1340,11 +1480,16 @@ func retire(owner: Node = null) -> void:
 	_grass_distance = -1.0
 	_frames = 0
 	_presented_size = Vector2i.ZERO
-	_accept(ClassDB.class_call_static(BACKEND, &"retire"))
+	if _accept(ClassDB.class_call_static(BACKEND, &"retire")) and (_profile or functional_check):
+		# Capture the actual area release before an independent pregame
+		# catalog starts acquiring resources for the next menu.
+		_retired_observation = stats()
+		_retired_observation.transparent_bg = _root.transparent_bg
 
 func _exit_tree() -> void:
 	if not _started: return
 	close_device(_device_connection)
+	_close_main()
 	retire()
 	_root.transparent_bg = false
 	_root.transparent = false
@@ -1380,7 +1525,9 @@ func _process(delta: float) -> void:
 	var world = session.get("world")
 	if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.get("epoch"):
 		retire()
+		if not is_instance_valid(world) and _fault.is_empty(): _main_frame(session, delta)
 		return
+	if not _close_main(): return
 	if _owner_id and (_owner_id != world.get_instance_id() or _generation != world.generation):
 		retire()
 		if not _fault.is_empty(): return

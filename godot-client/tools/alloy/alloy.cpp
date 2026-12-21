@@ -74,6 +74,17 @@ struct Client {
  int (*check_outfit)(int64_t, const char*, const char*, double, double);
  int (*check_playback)(int64_t, const char*, double, double, double, double);
  int (*check_pose)(int64_t, const char*, double, double, double, double, double, double, double);
+ int (*pre_main_open)(int, ReadFn, KindFn, LocateFn);
+ int (*pre_main_close)(int);
+ int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
+                      int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
+ int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
+ int (*pre_main_draw)(int, int, int, double, double, int);
+ int (*pre_main_ref)(int, int, int*);
+ int (*pre_main_label)(int, int, const char*);
+ int (*pre_main_place)(int, int, int, int, int, int);
+ int (*pre_main_bounds)(int, int, float*);
+ int (*pre_main_pick)(int, int, int, int*);
  int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn);
  int (*reload_models)(int, const char* const*, int);
  int (*check_catalog)(ReadFn, KindFn, LocateFn);
@@ -223,6 +234,8 @@ struct Client {
  int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_options_press_lost)(int);
  int (*cx_options_pointer)(int, int, int, int, int, int, int, int, int*);
+ decltype(cx_options_pointer) pre_main_pointer;
+ decltype(cx_options_press_lost) pre_main_press_lost;
  int (*cx_chat_hit)(int, int64_t, int, int, int*);
  int (*cx_chat_tell)(int, int64_t, const char*, int);
  int (*cx_chat_event)(int, int64_t, void*, void (*)(void*, const char*, int, int64_t, const char*, const char*));
@@ -514,6 +527,18 @@ void bind_client() {
  bind("CheckOutfitStep", api.check_outfit);
  bind("CheckPlaybackAt", api.check_playback);
  bind("CheckPose", api.check_pose);
+ bind("PreMainOpen", api.pre_main_open);
+ bind("PreMainClose", api.pre_main_close);
+ bind("PreMainKeys", api.pre_main_keys);
+ bind("PreMainKey", api.pre_main_key);
+ bind("PreMainDraw", api.pre_main_draw);
+ bind("PreMainRef", api.pre_main_ref);
+ bind("PreMainLabel", api.pre_main_label);
+ bind("PreMainPlace", api.pre_main_place);
+ bind("PreMainBounds", api.pre_main_bounds);
+ bind("PreMainPick", api.pre_main_pick);
+ bind("PreMainPointer", api.pre_main_pointer);
+ bind("PreMainPressLost", api.pre_main_press_lost);
  bind("OpenAreaWithSource", api.open_area);
  bind("ReloadModels", api.reload_models);
  bind("CheckCatalogWithSource", api.check_catalog);
@@ -950,7 +975,7 @@ struct Text {
 };
 
 // The session catalog owns lookup, aliasing and raw bytes. Keep the actual
-// RefCounted alive from OpenArea through its final managed disposal.
+// RefCounted alive from pregame or area admission through final managed disposal.
 struct Variant {
  alignas(8) uint8_t data[24];
  explicit Variant(GDExtensionConstVariantPtr value) { copy_variant(data, value); }
@@ -994,7 +1019,13 @@ struct Variant {
   return result;
  }
 };
-std::optional<Variant> catalog;
+// One catalog binding at a time. Retiring a world must never detach pregame.
+struct CatalogBinding : Variant {
+ using Variant::Variant;
+ bool pre_main = false;
+ std::optional<Variant> key_source;
+};
+std::optional<CatalogBinding> catalog;
 std::optional<Variant> spell_owner;
 std::optional<Variant> interact_owner;
 std::optional<Variant> chat_owner;
@@ -1065,19 +1096,49 @@ int window_key(std::optional<Variant>& owner, int64_t view, const char* name) no
  } catch (...) { return -1; }
 }
 
+int window_text(Variant& value, char* dst, int capacity) {
+ if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_STRING || capacity < 0 || (capacity && !dst)) return -1;
+ const auto text = Text(value.data).bytes();
+ if (text.empty()) return 0;
+ if (text.size() >= INT32_MAX) return -1;
+ const int required = static_cast<int>(text.size()) + 1;
+ if (capacity >= required) std::memcpy(dst, text.c_str(), required);
+ return required;
+}
+
 int key_label(std::optional<Variant>& owner, const char* method, int64_t view, int code, char* name, int capacity) noexcept {
  try {
   if (!current_window_owner(owner, view) || capacity < 0 || (capacity && !name)) return -1;
   Variant key(static_cast<int64_t>(code));
   GDExtensionConstVariantPtr args[] = {key.data};
   Variant label(*owner, method, args, 1);
-  if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING) return -1;
-  const auto text = Text(label.data).bytes();
-  if (text.empty()) return 0;
-  if (text.size() >= INT32_MAX) return -1;
-  const int required = static_cast<int>(text.size()) + 1;
-  if (capacity >= required) std::memcpy(name, text.c_str(), required);
-  return required;
+  return window_text(label, name, capacity);
+ } catch (...) { return -1; }
+}
+
+int pre_main_window_key(int64_t owner, const char* name) noexcept {
+ return catalog && catalog->pre_main ? window_key(catalog->key_source, owner, name) : -1;
+}
+
+int pre_main_window_name(int64_t owner, int code, char* name, int capacity) noexcept {
+ return catalog && catalog->pre_main ?
+        key_label(catalog->key_source, "window_key_name", owner, code, name, capacity) : -1;
+}
+
+int pre_main_copy(int64_t owner, const char* text) noexcept {
+ try {
+  if (!text || !catalog || !catalog->pre_main || !current_window_owner(catalog->key_source, owner)) return -1;
+  Variant content(text);
+  GDExtensionConstVariantPtr args[] = {content.data};
+  return Variant(*catalog->key_source, "copy_text", args, 1).integer() == 1 ? 1 : 0;
+ } catch (...) { return -1; }
+}
+
+int pre_main_paste(int64_t owner, char* dst, int capacity) noexcept {
+ try {
+  if (!catalog || !catalog->pre_main || !current_window_owner(catalog->key_source, owner)) return -1;
+  Variant value(*catalog->key_source, "paste_text", nullptr, 0);
+  return window_text(value, dst, capacity);
  } catch (...) { return -1; }
 }
 
@@ -1450,7 +1511,7 @@ struct Invocation {
  }
  Invocation(const Invocation&) = delete;
  void bind(GDExtensionConstVariantPtr source) {
-  if (catalog) throw std::runtime_error("An Alloy area already owns the catalog");
+  if (catalog) throw std::runtime_error("Alloy already owns a resource catalog");
   auto object = object_from_id(object_id(source));
   if (!object || !cast_object(object, class_tag(Name("RefCounted").data)))
    throw std::runtime_error("Alloy requires a live RefCounted resource catalog");
@@ -1592,6 +1653,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
+                PreMainOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1640,6 +1702,18 @@ Method methods[] = {
  {Op::CheckOutfit, "check_outfit", "ussff", {"actor", "stage", "clip", "time", "delta"}},
  {Op::CheckPlayback, "check_playback", "usffff", {"actor", "stage", "delta", "x", "y", "z"}},
  {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
+ {Op::PreMainOpen, "pre_main_open", "io", {"view", "catalog"}},
+ {Op::PreMainClose, "pre_main_close", "i", {"view"}},
+ {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
+ {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
+ {Op::PreMainDraw, "pre_main_draw", "iiiffi", {"view", "width", "height", "delta", "gui_scale", "visible"}},
+ {Op::PreMainRef, "pre_main_ref", "ii", {"view", "slot"}},
+ {Op::PreMainLabel, "pre_main_label", "iis", {"view", "slot", "text"}},
+ {Op::PreMainPlace, "pre_main_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "enabled_mask"}},
+ {Op::PreMainBounds, "pre_main_bounds", "ii", {"view", "slot"}},
+ {Op::PreMainPick, "pre_main_pick", "iii", {"view", "x", "y"}},
+ {Op::PreMainPointer, "pre_main_pointer", "iiiiiiii", {"view", "x", "y", "button", "pressed", "clicks", "wheel", "gui"}},
+ {Op::PreMainPressLost, "pre_main_press_lost", "i", {"view"}},
  {Op::BeginArea, "begin_area", "iiifio", {"generation", "width", "height", "transition", "profile", "catalog"}},
  {Op::ReloadModels, "reload_models", "ia", {"generation", "keys"}},
  {Op::CheckCatalog, "check_catalog", "o", {"catalog"}},
@@ -2029,7 +2103,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
      method.op != Op::ActorFootstep && method.op != Op::ActorPartPose)))
   return std::string("Alloy calls cannot reenter the managed host: ") + method.name + " during " + active->name;
  Invocation invocation(method.name);
- if (!invocation.outer && !reap_reads(method.op == Op::Retire || method.op == Op::Shutdown))
+ if (!invocation.outer && !reap_reads(method.op == Op::Retire || method.op == Op::Shutdown ||
+                                      method.op == Op::PreMainClose))
   return "Godot could not finish the Alloy resource tasks";
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
  int integers[MaxArgs]{};
@@ -2156,6 +2231,73 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CheckTilePixels:
    rc = client.check_tile_pixels();
    break;
+  case Op::PreMainOpen:
+   invocation.bind(args[1]);
+   catalog->pre_main = true;
+   rc = client.pre_main_open(integers[0], read_resource, resource_kind, locate_resource);
+   if (!rc) {
+    // If a callback failed despite admission, unwind the admitted view before
+    // dropping its source. A rejected close leaves the binding for shutdown.
+    invocation.drop_catalog = false;
+    if (!invocation.failure.empty()) {
+     rc = client.pre_main_close(integers[0]);
+     invocation.drop_catalog = !rc;
+    }
+   }
+   break;
+  case Op::PreMainClose:
+   if (!catalog || !catalog->pre_main) return "No active pregame catalog";
+   rc = client.pre_main_close(integers[0]);
+   invocation.drop_catalog = !rc;
+   break;
+  case Op::PreMainKeys: {
+   if (!catalog || !catalog->pre_main || catalog->key_source)
+    return "Missing or already bound pregame keyboard";
+   auto source = object_from_id(object_id(args[1]));
+   if (!source || !cast_object(source, class_tag(Name("RefCounted").data)))
+    return "Expected a live pregame key source";
+   PackedInput keys(args[2], as_indices);
+   catalog->key_source.emplace(args[1]);
+   rc = client.pre_main_keys(integers[0], static_cast<int64_t>(object_id(args[1])), keys.indices(), keys.count,
+                             pre_main_window_key, pre_main_window_name, pre_main_copy, pre_main_paste);
+   if (rc) catalog->key_source.reset();
+   break;
+  }
+  case Op::PreMainKey: {
+   if (!catalog || !catalog->key_source) return "No pregame keyboard source";
+   int flags{};
+   rc = client.pre_main_key(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+                            text[0].c_str(), &flags);
+   if (!rc) result.emplace(static_cast<int64_t>(flags));
+   break;
+  }
+  case Op::PreMainDraw:
+   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5]);
+   break;
+  case Op::PreMainRef: {
+   int ref{};
+   rc = client.pre_main_ref(integers[0], integers[1], &ref);
+   if (!rc) result.emplace(static_cast<int64_t>(ref));
+   break;
+  }
+  case Op::PreMainLabel:
+   rc = client.pre_main_label(integers[0], integers[1], text[0].c_str());
+   break;
+  case Op::PreMainPlace:
+   rc = client.pre_main_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
+   break;
+  case Op::PreMainBounds: {
+   std::array<float, 4> rect{};
+   rc = client.pre_main_bounds(integers[0], integers[1], rect.data());
+   if (!rc) result.emplace(rect);
+   break;
+  }
+  case Op::PreMainPick: {
+   int hit{};
+   rc = client.pre_main_pick(integers[0], integers[1], integers[2], &hit);
+   if (!rc) result.emplace(static_cast<int64_t>(hit));
+   break;
+  }
   case Op::BeginArea:
    invocation.bind(args[5]);
    rc = client.open_area(integers[0], integers[1], integers[2], numbers[3], integers[4],
@@ -2956,13 +3098,18 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(handled));
    break;
   }
+  case Op::PreMainPressLost:
+   rc = client.pre_main_press_lost(integers[0]);
+   break;
   case Op::CxOptionsPressLost:
    rc = client.cx_options_press_lost(integers[0]);
    break;
+  case Op::PreMainPointer:
   case Op::CxOptionsPointer: {
    int flags{};
-   rc = client.cx_options_pointer(integers[0], integers[1], integers[2], integers[3], integers[4],
-                                  integers[5], integers[6], integers[7], &flags);
+   auto pointer = method.op == Op::PreMainPointer ? client.pre_main_pointer : client.cx_options_pointer;
+   rc = pointer(integers[0], integers[1], integers[2], integers[3], integers[4],
+                integers[5], integers[6], integers[7], &flags);
    if (!rc) result.emplace(static_cast<int64_t>(flags));
    break;
   }
@@ -3850,6 +3997,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.hide_world(integers[0]);
    break;
   case Op::Retire:
+   if (catalog && catalog->pre_main) return "Close the pregame menu before retiring a world";
    invocation.drop_catalog = true;
    rc = client.retire();
    menu_owner.reset();
@@ -3887,8 +4035,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (method.op == Op::NameplateHook && rc == 3) return "no_hook";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld || method.op == Op::CastSight) && rc == 2) return "miss";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
- if (method.op == Op::Draw && rc == 2) return "textures_pending";
- if (method.op == Op::Draw && rc == 3) return "window_pending";
+ if (method.op == Op::Draw || method.op == Op::PreMainDraw) {
+  if (rc == 2) return "textures_pending";
+  if (rc == 3) return "window_pending";
+ }
  auto message = output(client.last_error);
  return message.empty() ? "Alloy call failed " + std::to_string(rc) : message;
 }
@@ -3966,6 +4116,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||
+       method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
+       method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
        method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||

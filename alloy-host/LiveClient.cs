@@ -106,6 +106,10 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
+                preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
+                preMainRetired = _preMainRetired, preMainGrab = _preMain != null && CX.Ui.UiHost.HasPointerGrab,
+                preMainGear = _preMain == null ? null : SpellbookCheck.OptionsGear(),
+                preMainSettings = _preMain == null ? null : SpellbookCheck.SettingsPanel(),
                 partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, actionQueue = area?.ActionQueueStats,
                 effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, optionsPanel = area?.OptionsStats, keysPanel = area?.KeysStats, videoPanel = area?.VideoStats, optionsTooltip = area?.OptionsTooltipStats,
                 invitation = area?.InviteStats, store = area?.StoreStats, barter = area?.BarterStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats,
@@ -263,6 +267,17 @@ public static unsafe partial class LiveClient
         }
     }
 
+    private static void AttachCatalog(SessionCatalog catalog)
+    {
+        TexRegistry.SessionSource = catalog;
+        // Travel can replace the catalog between two in-module frame latches.
+        // Give CX the same refresh event the original resource manager sends.
+        TextFontBake.RequestRefresh();
+        AttachMaterialFeed(_log!);
+        catalog.InstallModels();
+        CX.Alloy.Seam.ObjectFns.ResourcePresent = catalog.HasModel;
+    }
+
     internal static void AttachMaterialFeed(ExtenderLog log)
     {
         MtrFeed.Attach(log);
@@ -292,13 +307,7 @@ public static unsafe partial class LiveClient
             claimed = true;
             Weather.ResetArea(awaitingPlacement: true);
             LightmapBake.BeginAreaLoad();
-            TexRegistry.SessionSource = catalog;
-            // Travel can replace the catalog between two in-module frame latches.
-            // Give CX the same refresh event the original resource manager sends.
-            TextFontBake.RequestRefresh();
-            AttachMaterialFeed(_log!);
-            catalog.InstallModels();
-            CX.Alloy.Seam.ObjectFns.ResourcePresent = catalog.HasModel;
+            AttachCatalog(catalog);
             InstalledPalettes.Load();
             _file!.WriteLine(PltPalettes.Note());
             CasterPass.ShadowObservation.BeginArea();
@@ -403,12 +412,8 @@ public static unsafe partial class LiveClient
             if (area == null || area.Generation != generation || !area.Ready) throw new InvalidOperationException("The current area is stale or incomplete.");
             if (!double.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
             var vk = _vk!;
-            if (_window == null)
-            {
-                _window = new SecondaryWindow(width, height, _ui);
-                _window.AttachBelow(vk);
-            }
-            if (!_window.TryPlaceBelow(ref width, ref height, false))
+            AttachSurface(vk, width, height);
+            if (!_window!.TryPlaceBelow(ref width, ref height, false))
             {
                 if (_frames > 0) _pendingDelta += delta;
                 return 3;
@@ -432,13 +437,7 @@ public static unsafe partial class LiveClient
             _pendingDelta = 0;
             timing = _timing;
             timing?.Begin();
-            if (width != _width || height != _height)
-            {
-                PresentTarget.Ensure(width, height);
-                if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
-                _width = width;
-                _height = height;
-            }
+            EnsureTarget(width, height);
             timing?.Animation();
             area.PreparePresentation(checked((uint)controlled), (float)delta);
             timing?.Camera();
@@ -473,6 +472,40 @@ public static unsafe partial class LiveClient
         {
             timing?.Cancel();
             return Fail(error);
+        }
+    }
+
+    private static void DropCatalog()
+    {
+        // Settle CX's remaining work before releasing the catalog callbacks.
+        try { TexRegistry.EndCatalog(); }
+        finally
+        {
+            CX.Alloy.Seam.ObjectFns.ResourcePresent = ModelFeed.Present;
+            if (ReferenceEquals(ModelCache.Source, _resources)) ModelCache.SetSource(null);
+            _resources?.Dispose();
+            _resources = null;
+            _modelCheck = null;
+        }
+    }
+
+    private static void AttachSurface(VkBackend vk, int width, int height)
+    {
+        if (_window == null)
+        {
+            _window = new SecondaryWindow(width, height, _ui);
+            _window.AttachBelow(vk);
+        }
+    }
+
+    private static void EnsureTarget(int width, int height)
+    {
+        if (width != _width || height != _height)
+        {
+            PresentTarget.Ensure(width, height);
+            if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
+            _width = width;
+            _height = height;
         }
     }
 
@@ -574,16 +607,7 @@ public static unsafe partial class LiveClient
             }
             finally
             {
-                // Settle CX's remaining work before releasing the catalog callbacks.
-                try { TexRegistry.EndCatalog(); }
-                finally
-                {
-                    CX.Alloy.Seam.ObjectFns.ResourcePresent = ModelFeed.Present;
-                    if (ReferenceEquals(ModelCache.Source, _resources)) ModelCache.SetSource(null);
-                    _resources?.Dispose();
-                    _resources = null;
-                    _modelCheck = null;
-                }
+                DropCatalog();
             }
             Programs.State.SpliceStale = true;
             CasterPass.ShadowObservation.EndArea();
@@ -596,7 +620,13 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int Retire()
     {
-        try { RequireOwner(); ReleaseArea(); return 0; }
+        try
+        {
+            RequireOwner();
+            if (_preMain != null) throw new InvalidOperationException("Area retirement during a menu presentation.");
+            ReleaseArea();
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -637,7 +667,11 @@ public static unsafe partial class LiveClient
         {
             if (_owner == 0) return 0;
             if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Shutdown on wrong thread.");
-            try { ReleaseArea(); }
+            try
+            {
+                if (_preMain != null) ReleasePreMain();
+                else ReleaseArea();
+            }
             finally { CloseRenderer(); }
             return 0;
         }

@@ -1,0 +1,239 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Engine;
+using CX.Framework;
+using CX.Graphics.Rhi;
+using CX.Graphics;
+using CX.Rhi;
+using CX.Services.Radial;
+using CX.Ui;
+
+namespace NWNAnalog.AlloyHost;
+
+// This lifetime precedes login and can recur after leaving a module.
+// Nothing from the last module, even a camera, is valid here.
+public static unsafe partial class LiveClient
+{
+    private static LiveArea.PreMainPanel? _preMain;
+    private static bool _preMainIcons, _preMainShown;
+    private static int _preMainRetired;
+    internal static bool IsPreMainSource(object source) =>
+        _preMain != null && _area == null && ReferenceEquals(source, _resources);
+
+    private static LiveArea.PreMainPanel RequirePreMain(int view)
+    {
+        RequireOwner();
+        if (_preMain == null || view <= 0 || _preMain.View != view || _area != null ||
+            GameGate.InModule || _ui == 0 || _resources == null || !ReferenceEquals(_resources, TexRegistry.SessionSource))
+            throw new InvalidOperationException("Stale pregame menu owner.");
+        return _preMain;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainOpen(int view, delegate* unmanaged<byte*, int, byte**, int> read,
+        delegate* unmanaged<byte*, int, int> kind,
+        delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _preMain != null || _resources != null || _area != null || _settingsIcons != null ||
+                GameGate.InModule || view <= _preMainRetired || !UiHostService.StandaloneActive || !GuiPass.Capturing)
+                throw new InvalidOperationException("Invalid pregame menu admission.");
+            _resources = new SessionCatalog(read, kind, locate);
+            try
+            {
+                AttachCatalog(_resources);
+                RadialIcons.BeginStandalone();
+                _preMainIcons = true;
+                AttachPreMainKeys();
+                _preMain = new LiveArea.PreMainPanel(_resources, view);
+                return 0;
+            }
+            catch { ReleasePreMain(); throw; }
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible)
+    {
+        try
+        {
+            var menu = RequirePreMain(view);
+            bool show = InputBit(visible);
+            var vk = _vk!;
+            AttachSurface(vk, width, height);
+            if (!_window!.TryPlaceBelow(ref width, ref height, false))
+            {
+                _preMainShown = false;
+                return 3;
+            }
+            if (!TexRegistry.TexturesReady()) return 2;
+            EnsureTarget(width, height);
+            // AlloyGate's world verdict stays Idle on the main menu.
+            // GuiPass owns the actual menu admission independently.
+            if (!GuiPass.Capturing || AlloyGate.Failed || vk.HostFrameHeld || !vk.HostWindowAttached ||
+                RenderSnapshot.Building.ViewCount != 0 || DbFeed.ViewCount != 0)
+                throw new InvalidOperationException($"No CX menu frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
+                    $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
+            _preMainShown = false;
+            WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: true);
+            if (show) menu.RequestView();
+            int frames = AlloyRenderer.FrameSeq;
+            long presents = vk.Presents;
+            if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX menu frame.");
+            FrameRegistry.Global.Run(FramePhase.PrePresent);
+            if (!vk.HostFrameHeld || !vk.AcquiredHostImage || !GameGate.AtMainMenu || GameGate.InModule ||
+                !ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
+                throw new InvalidOperationException($"Alloy menu present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
+            if (show) menu.Presented();
+            FrameRegistry.Global.Run(FramePhase.PostPresent);
+            if (vk.HostFrameHeld || FramePump.Presents != unchecked(frames + 1) || AlloyRenderer.FrameSeq != FramePump.Presents)
+                throw new InvalidOperationException("CX menu present did not release its frame.");
+            TexRegistry.CheckCatalogAccess();
+            if (!_window.TryPlaceBelow(ref width, ref height, true)) return 3;
+            _preMainShown = show;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainRef(int view, int slot, int* result)
+    {
+        try
+        {
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            *result = RequirePreMain(view).LabelRef(slot);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainLabel(int view, int slot, byte* text)
+    {
+        try { RequirePreMain(view).Label(slot, Text(text)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainPlace(int view, int x, int y, int pressed, int hover, int enabledMask)
+    {
+        try { RequirePreMain(view).Place(x, y, pressed, hover, enabledMask); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainBounds(int view, int slot, float* result)
+    {
+        try
+        {
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            RequirePreMain(view).Bounds(slot).CopyTo(new Span<float>(result, 4));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainPick(int view, int x, int y, int* result)
+    {
+        try
+        {
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            var menu = RequirePreMain(view);
+            *result = _preMainShown && _window?.Aligned == true ? menu.Pick(x, y) : -1;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainPointer(int view, int x, int y, int button, int pressed, int clicks, int wheel, int gui, int* flags)
+    {
+        try
+        {
+            RequirePreMain(view);
+            if (!GameGate.AtMainMenu || _window?.Aligned != true)
+                throw new InvalidOperationException("Missing active main-menu surface.");
+            return MenuPointer(x, y, button, pressed, clicks, wheel, gui, flags);
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    private static void CancelPreMainInput()
+    {
+        // The menu has exclusive use of UiHost outside a module. A right
+        // or middle press can be captured here just like a left press.
+        UiHost.ClearPointerGrabs();
+        if (KnobPanelService.StandalonePanel is not { } panel) return;
+        panel.MouseUp();
+        if (panel.WaitingAny) panel.DeclineKey();
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainPressLost(int view)
+    {
+        try
+        {
+            RequirePreMain(view);
+            CancelPreMainInput();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainClose(int view)
+    {
+        try { RequirePreMain(view); ReleasePreMain(); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    private static void ReleasePreMain()
+    {
+        _window?.Hide();
+        _preMainShown = false;
+        var menu = _preMain;
+        _preMain = null;
+        if (menu != null) _preMainRetired = menu.View;
+        try
+        {
+            try
+            {
+                CancelPreMainInput();
+                KnobPanelService.Close();
+                KnobPanelService.StandalonePanel?.ReleaseStandaloneArt();
+                UiHostService.SetStandaloneState(false, false, false, 1f, false, atMainMenu: false);
+            }
+            finally
+            {
+                try { ReleasePreMainKeys(); }
+                finally
+                {
+                    try { menu?.Dispose(); }
+                    finally
+                    {
+                        if (_preMainIcons) RadialIcons.EndStandalone();
+                        _preMainIcons = false;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                TextAtlas.ContentEdge();
+                DbFeed.ModuleEdge(_log);
+                DbFeed.FoldFrame();
+            }
+            finally { DropCatalog(); }
+        }
+    }
+}

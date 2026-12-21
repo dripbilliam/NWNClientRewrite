@@ -103,6 +103,7 @@ const localOnly=process.argv.includes('--local-only');
 // Keep the regular gameplay policy. The host reserves *-check for isolated fixtures.
 const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 const alloyRenderer=process.argv.includes('--alloy-renderer');
+const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
@@ -503,6 +504,18 @@ async function finish(reason){
    if(!report.alloyRenderer||value.custom_renderer===true){
     report.success=false;report.failure??='Requested Alloy renderer was not active';
    }
+  }
+  if(preMainTrial){
+   const main=value.pre_main_check, entry=value.pregame_entry, stages=main?.stages;
+   const order=['admitted','disabled','hover','held','cancelled','gearHover','pressed','released','closed','resumed'];
+   report.preMainVerified=!!(main?.success&&main.focusReleased&&main.focused&&main.legacyIdle&&main.disabled&&main.cancelled&&main.hits?.length===7&&
+    main.hits.every((v,i)=>v.slot===i)&&stages?.length===order.length&&stages.every((s,i)=>
+     s.stage===order[i]&&s.mainGate&&!s.inModule&&s.gear?.visible&&s.gear.vertices>0&&!s.gear.shown&&
+     s.main?.view===main.view&&s.main.issued>0&&s.main.controls?.length===7&&s.main.controls.every(c=>c.vertices>0)&&
+     s.settings?.open===(i===6||i===7)&&s.settings.keyboard===s.settings.open&&(i===0||s.presents>stages[i-1].presents))&&
+    entry?.success&&entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
+    value.network_connections===0&&value.workers_remaining===0&&value.clean_exit&&value.protocol_finish_ack&&report.nativeExit===0);
+   if(!report.preMainVerified){report.success=false;report.failure??='Incomplete CX pregame presentation, input or retirement';}
   }
   if(alloyLiveTrial){
    if(playersFixture){
@@ -2152,7 +2165,7 @@ async function finish(reason){
  if(directHandoffCheck)directHandoffHarness=new NativeDirectHandoffHostCheck({canonicalCharacterContinuity:true,compareCharacterChain:handoffCharacterProof.compareHandoffCharacterChain,compareRetryCharacter:handoffCharacterProof.compareHandoffCharacters,progressDiagnostics:true,fixture:directHandoffFixture,scenario:directHandoffMode.scenario,send,finish:reason=>void finish(reason),getScope:()=>({session,lobby,catalogReady,rawSerial,portalState:directPortal.snapshot(),rawPending:Boolean(rawPending),rawPendingSerial:rawPending?.serial,rawPendingGeneration:rawPending?.generation,pendingCommands:commandPump.tasks.size,lastCommandKind:report.lastCommandKind,socketBytesWritten:socket?.bytesWritten,socketWritableLength:socket?.writableLength,socketBytesRead:socket?.bytesRead,socketDestroyed:socket?.destroyed,...(directRawWire??{})}),rawCombat,characterDigest:bytes=>handoffCharacterProof.readHandoffCharacter(bytes)});
  const queryLegacyServer=options=>queryNetworkServer({...options,legacyCodepage,runGeneralWork:generalWork.available()?generalWork.run:null,onDebugNetwork:networkApplicationJournal.observeServerQuery(lobby.connection)});
  lobby.inspectServer=async({endpoint,signal})=>{const target=policy.require(endpoint);return queryLegacyServer({...target,signal,extended:true});};
- browser=new ServerBrowserService({lobby,policy,store:new ServerBrowserStore(path.join(startup.settingsDirectory,'native-server-browser.json')),query:queryLegacyServer,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
+ browser=new ServerBrowserService({lobby,policy,store:new ServerBrowserStore(path.join(preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory,'native-server-browser.json')),query:queryLegacyServer,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
  const {LoginProfileService}=await import('./login-profile-service.mjs');
  loginProfiles=new LoginProfileService({store:settings,connection:()=>lobby.connection,locked:()=>localCheck||actionCheck||creationCheck||menuCheck||!lobby.snapshot().canJoin||browser.busy,send,onChange:status=>browser.adoptLoginProfile(status)});
  if(selectedServer)browser.lastAttempt={...selectedServer,name:arg('player-name')??(await browser.store.load()).profileDefault};
@@ -3098,7 +3111,7 @@ async function finish(reason){
  const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
  if(alloyRenderer){
   // CX owns both files. Each isolated trial gets a separate empty profile.
-  nativeEnvironment.NWNANALOG_ALLOY_PROFILE=alloyLiveTrial
+  nativeEnvironment.NWNANALOG_ALLOY_PROFILE=alloyLiveTrial||preMainTrial
    ?path.join(root,'.cache','alloy-host','trial-profiles',run)
    :path.join(startup.settingsDirectory,'alloy');
  }

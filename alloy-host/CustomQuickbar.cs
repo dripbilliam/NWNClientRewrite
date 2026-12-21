@@ -91,6 +91,15 @@ public static unsafe partial class LiveClient
             if (_area is not { Ready: true } area || area.Generation != generation || _ui == 0 ||
                 !area.OptionsShown || !GameGate.OptionsOpen || !UiHostService.StandaloneActive)
                 throw new InvalidOperationException("Stale Options event.");
+            return MenuPointer(x, y, button, pressed, clicks, wheel, gui, flags);
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    private static int MenuPointer(int x, int y, int button, int pressed, int clicks, int wheel, int gui, int* flags)
+    {
+        try
+        {
             if (flags == null || button is < 0 or > 5 || clicks is < 1 or > 2 ||
                 wheel is < -1 or > 1 || (button != 0 && wheel != 0))
                 throw new ArgumentException("Invalid Options pointer.");
@@ -113,7 +122,6 @@ public static unsafe partial class LiveClient
             *flags = (outcome == UiInputService.PointerOutcome.Taken ? 1 : 0) | (_resumeOptions ? 2 : 0);
             return 0;
         }
-        catch (Exception error) { return Fail(error); }
         finally { _resumeOptions = false; }
     }
 

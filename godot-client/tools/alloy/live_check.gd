@@ -826,7 +826,9 @@ func _process(_delta: float) -> void:
 			prior_view = browser.view_id
 			profile_submitted = false
 			_advance("multiplayer")
-			menu.pregame.main.buttons.multibutton.pressed.emit()
+			if not session.probe_pre_main_click(menu.pregame, "multibutton"):
+				_fail("The presented CX pre_main Multiplayer button did not own the click")
+				return
 		"multiplayer":
 			if browser.view_id <= prior_view or browser.state.get("busy", true):
 				return
@@ -1730,7 +1732,12 @@ func _process(_delta: float) -> void:
 		"return to menu":
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
-			var current: Dictionary = renderer.stats()
+			# The returned menu already owns its own catalog and surface. Verify the
+			# exact retirement boundary before these new resources were admitted.
+			var current: Dictionary = renderer.retired_stats()
+			if current.is_empty() or current.get("transparent_bg", true) or not session.root.transparent_bg:
+				_fail("No confirmed handoff from the retired world to CX pre_main")
+				return
 			var retired_stream: Dictionary = current.streaming
 			if current.textures != 0 or current.textureReferences != 0 or retired_stream.inFlight != 0 \
 					or retired_stream.receipts != 0 or retired_stream.residentBytes != 0 or retired_stream.idleBytes != 0:
@@ -1779,7 +1786,7 @@ func _process(_delta: float) -> void:
 				return
 			var combat_trial: bool = result.get("kind") == "combat-text"
 			var expected_retired: int = 1 if combat_trial else result.visits.size() + 1 + int(result.has("item_visit"))
-			if session.root.transparent_bg or current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != expected_retired:
+			if current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != expected_retired:
 				_fail("Previous area was not retired")
 				return
 			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DEVICE_CHECK") == "1":

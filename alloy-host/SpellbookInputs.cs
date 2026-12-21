@@ -256,13 +256,8 @@ public static unsafe partial class LiveClient
                 if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true)
                 {
                     var input = session.Window;
-                    used = false;
-                    if (input.Focused && !input.Modal && GameGate.InGame)
-                    {
-                        if (key != 0) used = UiHost.DispatchKey(checked((uint)key), input.Modifiers);
-                        if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true && text != null && *text != 0)
-                            used |= UiHost.DispatchText((nint)text);
-                    }
+                    used = input.Focused && !input.Modal && GameGate.InGame &&
+                        SettingsKeySource.Dispatch(key, text, input.Modifiers);
                 }
                 else
                 {
@@ -298,6 +293,56 @@ public static unsafe partial class LiveClient
     }
 }
 
+// The same settings window can own input in a world or at the main menu.
+// Keep the actual window callbacks bound only to the admitting owner.
+internal sealed unsafe class SettingsKeySource
+{
+    private readonly long _owner;
+    private readonly delegate* unmanaged<long, byte*, int> _windowKey;
+    private readonly delegate* unmanaged<long, int, byte*, int, int> _windowName;
+
+    internal SettingsKeySource(long owner, delegate* unmanaged<long, byte*, int> windowKey,
+        delegate* unmanaged<long, int, byte*, int, int> windowName)
+    {
+        _owner = owner;
+        _windowKey = windowKey;
+        _windowName = windowName;
+    }
+
+    internal KnobPanel.WindowKeys Bind(ITextInputKeys field, uint escape, uint enter, uint keypadEnter,
+        ReadOnlySpan<uint> keys, Func<int> modifiers)
+        => new(field, escape, enter, keypadEnter, keys[0], keys[1], modifiers,
+            new(keys[2], keys[3], keys[4], keys[5], Code, Name));
+
+    internal static bool Dispatch(int key, byte* text, int modifiers)
+    {
+        bool used = key != 0 && UiHost.DispatchKey(checked((uint)key), modifiers);
+        if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true && text != null && *text != 0)
+            used |= UiHost.DispatchText((nint)text);
+        return used;
+    }
+
+    internal int Code(string name)
+    {
+        fixed (byte* text = Encoding.UTF8.GetBytes(name + "\0"))
+        {
+            int key = _windowKey(_owner, text);
+            return key >= 0 ? key : throw new InvalidOperationException("Lost the current window key input.");
+        }
+    }
+
+    private string Name(int key)
+    {
+        const int capacity = 128;
+        byte* text = stackalloc byte[capacity];
+        int size = _windowName(_owner, key, text, capacity);
+        if (size == 0) return "";
+        if (size < 0 || size > capacity || text[size - 1] != 0)
+            throw new InvalidOperationException("Invalid or stale window key name.");
+        return Encoding.UTF8.GetString(text, size - 1);
+    }
+}
+
 internal sealed unsafe class SpellbookConnection : IDisposable
 {
     internal readonly record struct Request(string Kind, uint Spell = 0, uint Target = TargetSnapshot.Invalid,
@@ -313,8 +358,6 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     internal string Paste = "";
     internal bool Installed { get; private set; }
     private readonly delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> _lookup;
-    private readonly delegate* unmanaged<long, byte*, int> _windowKey;
-    private readonly delegate* unmanaged<long, int, byte*, int, int> _windowName;
     private readonly KnobPanel.WindowKeys _settingsKeys;
 
     internal SpellbookConnection(int generation, long view, uint player, string character, ReadOnlySpan<uint> key,
@@ -325,8 +368,7 @@ internal sealed unsafe class SpellbookConnection : IDisposable
         Generation = generation;
         View = view;
         _lookup = lookup;
-        _windowKey = windowKey;
-        _windowName = windowName;
+        var source = new SettingsKeySource(view, windowKey, windowName);
         Input = new()
         {
             PlayerOid = player, CharacterKey = character, Lookup = LookUp,
@@ -351,34 +393,13 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             Escape = key[0], Return = key[1], KpEnter = key[2], Backspace = key[3], Delete = key[4],
             Tab = key[5], Left = key[6], Right = key[7], Up = key[8], Down = key[9], Home = key[10],
             End = key[11], F2 = key[12], A = key[13], C = key[14], E = key[15], Q = key[16], V = key[17], X = key[18],
-            WindowKey = WindowKey,
+            WindowKey = source.Code,
             StockQuickSlot = StockQuickSlot,
             AssignSpell = (slot, packed, sla) => { Packed("bind", packed, sla, slot); return true; },
             CopyText = text => { Events.Enqueue(new("copy", Text: text)); return true; },
             PasteText = () => Paste
         };
-        _settingsKeys = new(Window, Window.Escape, Window.Return, Window.KpEnter, key[19], key[20], () => Window.Modifiers,
-            new(key[21], key[22], key[23], key[24], WindowKey, WindowName));
-    }
-
-    private int WindowKey(string name)
-    {
-        fixed (byte* text = Encoding.UTF8.GetBytes(name + "\0"))
-        {
-            int key = _windowKey(View, text);
-            return key >= 0 ? key : throw new InvalidOperationException("Lost the current spell key input.");
-        }
-    }
-
-    private string WindowName(int key)
-    {
-        const int capacity = 128;
-        byte* text = stackalloc byte[capacity];
-        int size = _windowName(View, key, text, capacity);
-        if (size == 0) return "";
-        if (size < 0 || size > capacity || text[size - 1] != 0)
-            throw new InvalidOperationException("Invalid or stale window key name.");
-        return Encoding.UTF8.GetString(text, size - 1);
+        _settingsKeys = source.Bind(Window, Window.Escape, Window.Return, Window.KpEnter, key[19..], () => Window.Modifiers);
     }
 
     private int StockQuickSlot(int x, int y)
