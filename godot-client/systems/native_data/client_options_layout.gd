@@ -125,11 +125,13 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					help_check("nearby_interaction_enabled_toggle", "Enable nearby interaction shortcuts",
 						"Bind keys or Mouse 4/5 to use or cycle nearby targets. Using a target sends the same request as a click."),
 				] + NearbyOptions.definition())),
+			] + ([] if alloy_interact else [
 				control("column", "enhancements_targeting", {"name": "Target selection"}, [
 					label("Target selection"),
 					help_check("target_selection_enabled_toggle", "Enable target selection shortcuts",
 						"Adds separate shortcuts for cycling, clearing and locking targets. Held Tab continues to highlight the world."),
 				] + TargetOptions.definition(alloy_spellbook)),
+			]) + [
 				control("column", "enhancements_camera", {"name": "Camera controls"}, [
 					label("Camera controls"),
 				] + ([label("Camera profiles, steering and free camera are in CX settings.")] if alloy_interact else [

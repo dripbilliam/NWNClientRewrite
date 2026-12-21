@@ -8,6 +8,7 @@ const BACKEND := &"NwnAlloy"
 const SecondStory := preload("res://systems/native_data/stock_second_story_preferences.gd")
 const GrassGeometry := preload("res://systems/native_render/native_grass_geometry.gd")
 const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
+const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const GoreModel := preload("res://systems/native_render/actor_gore_model.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
@@ -1694,10 +1695,38 @@ func matches_tab(members: Dictionary, roots: int) -> bool:
 		if not members.has(id): return false
 	return true
 
-func _sync_highlights(world, registry, camera: Camera3D) -> bool:
+func _sync_lock_highlight(world, registry, selection, ui, active: bool) -> bool:
+	var state: Array = []
+	if active and registry.hilite_enabled and is_instance_valid(ui) and ui.world_registry == registry and ui.alloy_interact != null:
+		state = ui.alloy_interact.tab_state()
+	if not state.is_empty():
+		if state.size() != 9 or not state[3] is int or state[3] < 0 or state[3] > 0xffffffff \
+				or not state[4] is int or state[4] < 0 or not state[5] is int or state[5] < 0 \
+				or not state[6] is float or not state[7] is float or not state[8] is float:
+			return _accept("Invalid CX TabTarget highlight input")
+		var id: int = state[3]
+		var colour := Vector3(state[6], state[7], state[8])
+		if not colour.is_finite(): return _accept("Invalid CX TabTarget highlight colour")
+		var owner: Node3D = world.instances.get(id)
+		if id != 0 and _admitted(world, id, owner) and registry.native_owners.get(id) == owner \
+				and registry.target_reveal_admitted(id, owner):
+			# CX completed its PostPresent before this frame's replication.
+			# A later disclosure can already own the same numeric ID.
+			var lifetime := Lifetime.token(world.desired[id].object)
+			if lifetime[0][2] == state[4] and lifetime[1][2] == state[5] \
+					and Lifetime.matches(ui.desktop.objects.get(id, {}), lifetime) \
+					and owner.get_meta(&"native_selection_managed_scope", []) == [_owner_id, _generation, world.area_id, id, lifetime]:
+				if not selection.set_lock_highlight(id, owner, colour):
+					return _accept("CX TabTarget channel refused by object " + str(id))
+				return true
+	if not selection.clear_lock_highlight(): return _accept("CX TabTarget channel withdrawal failed")
+	return true
+
+func _sync_highlights(world, registry, camera: Camera3D, ui) -> bool:
 	var selection = registry.native_highlight if is_instance_valid(registry) else null
 	var active: bool = is_instance_valid(selection) and not selection.closed and selection.camera != null \
 			and selection.camera.get_ref() == camera and selection.glow_enabled and selection.style == "glow"
+	if is_instance_valid(selection) and not _sync_lock_highlight(world, registry, selection, ui, active): return false
 	if _glowing.is_empty() and (not active or selection.scene_glow_members().is_empty()): return true
 	var wanted: Dictionary[int, Vector3] = {}
 	if active:
@@ -1742,6 +1771,10 @@ func retire(owner: Node = null) -> void:
 			if is_instance_valid(frame) and frame.generation == _generation:
 				_accept(frame.release())
 		_options_tip = {}
+		var registry = get_tree().get("registry")
+		if is_instance_valid(registry) and is_instance_valid(registry.native_highlight) \
+				and not registry.native_highlight.clear_lock_highlight():
+			_accept("CX TabTarget channel withdrawal failed at area retirement")
 		var ui = get_tree().get("gameplay_ui")
 		if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
 			if is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
@@ -2067,7 +2100,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		if not _accept(ClassDB.class_call_static(BACKEND, &"area_loaded", _generation)): return
 		_area_acknowledged = true
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
-	if not _sync_highlights(world, session.registry, camera): return
+	if not _sync_highlights(world, session.registry, camera, session.gameplay_ui): return
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used
 	# by CX's wave and motion shaders. Read this frame's existing snapshot.
 	var timing: Dictionary = clock.reveal_timing()

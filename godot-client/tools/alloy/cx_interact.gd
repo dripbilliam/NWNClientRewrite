@@ -26,6 +26,8 @@ var _last_view := 0
 var _active := false
 var _mouse_active := false
 var _target_serial := 0
+var _admission := 0
+var _disclosures_changed := false
 var _target_desktop
 var mouse = preload("res://tools/alloy/cx_mouse_look.gd").new()
 
@@ -42,7 +44,9 @@ func release_mouse() -> void:
 	if mouse.target_serial != 0:
 		_target_serial += 1
 		mouse.target_serial = 0
-	if _mouse_active and not session._alloy_renderer.free_active(): mouse.release(self)
+	if _mouse_active and not session._alloy_renderer.free_active():
+		_tab_clear(view, _target_serial, false)
+		mouse.release(self)
 
 func hide_pick(id: int) -> bool:
 	if not _mouse_active or not _current() or not _failure.is_empty(): return true
@@ -67,6 +71,9 @@ func _target_changed(active: bool) -> void:
 	if not active and mouse.target_serial == 0: return
 	_target_serial += 1
 	mouse.target_serial = _target_serial if active else 0
+	_admission = mouse.target_serial
+	if not active:
+		_tab_clear.call_deferred(view, _target_serial, ui.get_window().has_focus())
 	if active and _active and _current() and _target_desktop == ui.desktop:
 		# Prompt creation can run in another CX callback. Do not enter the
 		# native dispatcher until it has returned. Never reuse a new prompt.
@@ -83,7 +90,8 @@ func _owns_target(owner: int, serial: int, binding: Dictionary) -> bool:
 	return is_instance_valid(order) and order.has_pointer_owner(lease)
 
 func _activate_target(owner: int, serial: int, binding: Dictionary) -> void:
-	if not _owns_target(owner, serial, binding): return
+	if serial == 0 or _admission != serial or not _owns_target(owner, serial, binding): return
+	_admission = 0
 	var pointer = session.world_input
 	if not is_instance_valid(pointer) or pointer.registry != ui.world_registry: return
 	var hovered := int(pointer.presented_hover)
@@ -96,11 +104,81 @@ func _activate_target(owner: int, serial: int, binding: Dictionary) -> void:
 	if not result is int:
 		_failure = str(result)
 		return
-	if result == -1: return
-	if result != 0:
-		_failure = "Unexpected CX forced object without a target lock owner"
-		return
+	if result != -1: _fire_target(owner, serial, binding, result)
+
+# The action owner and CX service retire together. Re-read only through
+# that exact owner; no retained target candidate or second lock here.
+func tab_state() -> Array:
+	if not _mouse_active or not _current() or not _failure.is_empty(): return []
+	var state: Variant = ClassDB.class_call_static(BACKEND, &"cx_tab_state", generation, view)
+	if state is Array: return state
+	_failure = str(state)
+	return []
+
+func tab_click(id: int) -> bool:
+	if not _mouse_active or not _current() or not _failure.is_empty(): return true
+	var used: Variant = ClassDB.class_call_static(BACKEND, &"cx_tab_click", generation, view, id)
+	if used is int: return used != 0
+	_failure = str(used)
+	return true
+
+func _source_retired(_scope: Dictionary, _witness: Array) -> void:
+	# The disclosure signal precedes the desktop's record replacement.
+	_disclosures_changed = true
+
+func sync_target_owner() -> String:
+	# When a reader precedes PostPresent, publish the current ownership
+	# after replacement. CX validates the disclosure and any armed prompt.
+	if _disclosures_changed and _mouse_active and _current():
+		_disclosures_changed = false
+		_tab_clear(view, _target_serial, ui.get_window().has_focus(), mouse.target_serial)
+	return _failure
+
+func _tab_clear(owner: int, serial: int, focused: bool, prompt := 0) -> void:
+	if not _mouse_active or not _current() or owner != view or not _failure.is_empty(): return
+	if serial != _target_serial: return
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_tab_key", generation, view,
+			PackedInt32Array([0, 0, 0, 0, 0, int(focused), 1, KEY_TAB, prompt]))
+	if not result is Array: _failure = str(result)
+
+func tab_key(event: InputEventKey, enabled: bool) -> bool:
+	if not _mouse_active or not _current() or not _failure.is_empty(): return false
+	var code := int(event.physical_keycode) if event.physical_keycode else int(event.keycode)
+	if code == 0: return false
+	# Another key, including a release in this event drain, may arrive
+	# before the deferred activation. Deliver the real prompt first.
+	if _admission != 0: _activate_target(view, _admission, ui.desktop.target)
+	var focused: bool = ui.get_window().has_focus()
+	var blocked: bool = not enabled or not _active or ui.chat.keyboard or ui.playing_options_active \
+			or ui.modal_order.has_live_top() or session.camera_cutscene or session.snapshot_transition_waiting() \
+			or not is_instance_valid(session.world_input) or not session.world_input.can_process() \
+			or session.world_input.smoke_locked or session._alloy_renderer.free_active()
+	var owner := view
+	var binding: Dictionary = ui.desktop.target
+	var serial := int(mouse.target_serial)
+	if serial != 0 and not _owns_target(owner, serial, binding): serial = 0
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_tab_key", generation, owner,
+			PackedInt32Array([code, int(event.pressed), int(event.echo), int(code in MODIFIERS),
+				int(event.shift_pressed), int(focused), int(blocked), KEY_TAB, serial]))
+	if not result is Array:
+		_failure = str(result)
+		return true
+	if result[1] != -1:
+		_fire_target(owner, serial, binding, result[1])
+	return bool(result[0])
+
+func _fire_target(owner: int, serial: int, binding: Dictionary, forced: int) -> void:
 	if not _owns_target(owner, serial, binding) or not ui.get_window().has_focus(): return
+	if forced != 0:
+		# CX validated this exact object in the synchronous callback. Use
+		# the world hit coordinates accepted by the pending gameplay action.
+		var facts: Dictionary = _source.target_object(forced)
+		if facts.is_empty(): return
+		var point: Vector3 = facts.position
+		ui.desktop.world_click({"id":forced, "position":Vector3(point.x, point.z, -point.y)})
+		return
+	var pointer = session.world_input
+	if not is_instance_valid(pointer) or pointer.registry != ui.world_registry: return
 	var pick: Dictionary = pointer.alloy_target_click()
 	if pick.has("hit") and _owns_target(owner, serial, binding):
 		ui.desktop.world_click(pick.hit)
@@ -111,7 +189,11 @@ func retire() -> String:
 	_mouse_active = false
 	if is_instance_valid(_target_desktop) and _target_desktop.target_changed.is_connected(_target_changed):
 		_target_desktop.target_changed.disconnect(_target_changed)
+	if is_instance_valid(ui) and ui.speech_source_retired.is_connected(_source_retired):
+		ui.speech_source_retired.disconnect(_source_retired)
 	_target_desktop = null
+	_admission = 0
+	_disclosures_changed = false
 	if _source != null:
 		var error: String = ClassDB.class_call_static(BACKEND, &"cx_interact_end", generation, view)
 		if not error.is_empty(): return error
@@ -168,6 +250,7 @@ func sync(epoch: int, visible := true) -> String:
 		_last_view = id
 		_target_desktop = ui.desktop
 		_target_desktop.target_changed.connect(_target_changed)
+		ui.speech_source_retired.connect(_source_retired)
 	_active = visible
 	_mouse_active = true
 	if not session._alloy_renderer.free_active(): mouse.sync(self)
@@ -192,6 +275,7 @@ func press(code: int, repeated: bool) -> bool:
 			and is_instance_valid(input) and input.can_process() and not input.smoke_locked \
 			and not input.is_detached_camera_active() and not ui.key_bindings.blocked() \
 			and session.enhancement_world_input_allowed()
+	if not sync_target_owner().is_empty(): return true
 	var taken: Variant = ClassDB.class_call_static(BACKEND, &"cx_interact_key", generation, view,
 			code, 1, int(repeated), int(free))
 	if taken is int: return taken != 0

@@ -31,7 +31,7 @@ using SpellWindowKey = int (*)(int64_t, const char*);
 using SpellWindowName = int (*)(int64_t, int, char*, int);
 using InteractThing = int (*)(void*, uint32_t, int, const float*, const float*, int, const int*);
 using InteractQueue = int (*)(void*, int, int, uint32_t);
-using InteractArea = int (*)(int64_t, float*, uint32_t*, uint32_t*, void*, InteractThing, InteractQueue);
+using InteractArea = int (*)(int64_t, float*, uint32_t*, void*, InteractThing, InteractQueue);
 using InteractCancel = int (*)(int64_t, int, int);
 using InteractAct = int (*)(int64_t, uint32_t);
 using InteractWalk = int (*)(int64_t, uint32_t, float*);
@@ -40,6 +40,16 @@ struct MouseObject { uint32_t id; int kind, visible, highlightable; float pos[3]
 static_assert(sizeof(MouseObject) == 28);
 using MouseArea = int (*)(int64_t, MouseObject* (*)(int));
 using MouseActor = int (*)(int64_t, uint8_t*, uint32_t*);
+struct TabObject {
+ uint32_t id;
+ int32_t kind, visible, highlightable;
+ float pos[3];
+ int32_t ai_flags, attitude, combat;
+ float color[3];
+ int64_t native_lifetime, known_lifetime;
+};
+static_assert(sizeof(TabObject) == 72);
+using TabArea = int (*)(int64_t, uint32_t, TabObject* (*)(int), float*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
@@ -215,13 +225,16 @@ struct Client {
  int (*cx_spell_table)(int, int64_t, const char**, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
  int (*cx_spell_player)(int, int64_t, const int32_t*, int, const int32_t*, int, int);
  int (*cx_spell_class)(int, int64_t, int, const char*, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
- int (*cx_spell_state)(int, int64_t, uint32_t, uint32_t, const float*, const int32_t*, int);
+ int (*cx_spell_state)(int, int64_t, uint32_t, const float*, const int32_t*, int);
  int (*cx_spell_key)(int, int64_t, int, const char*, const char*, int*);
  int (*cx_spell_window)(int, int64_t, int, int, int, int*);
  int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
  int (*cx_spell_end)(int, int64_t);
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
-                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea, MouseActor);
+                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea, MouseActor, TabArea);
+ int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
+ int (*cx_tab_click)(int, int64_t, uint32_t, int*);
+ int (*cx_tab_state)(int, int64_t, int64_t*, int, float*);
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int*);
  int (*cx_mouse_request)(int, int64_t, const uint8_t*, int);
  int (*cx_mouse_activate)(int, int64_t, int, uint32_t, const int*, int, int64_t*);
@@ -751,6 +764,9 @@ void bind_client() {
  bind("CxSpellEvent", api.cx_spell_event);
  bind("CxSpellEnd", api.cx_spell_end);
  bind("CxInteractBegin", api.cx_interact_begin);
+ bind("CxTabKey", api.cx_tab_key);
+ bind("CxTabClick", api.cx_tab_click);
+ bind("CxTabState", api.cx_tab_state);
  bind("CxInteractKey", api.cx_interact_key);
  bind("CxMouseRequest", api.cx_mouse_request);
  bind("CxMouseActivate", api.cx_mouse_activate);
@@ -1426,12 +1442,65 @@ int mouse_area(int64_t view, MouseObject* (*borrow)(int)) noexcept {
  } catch (...) { return -1; }
 }
 
+int tab_area(int64_t view, uint32_t id, TabObject* (*borrow)(int), float* colors) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view) || !borrow || !colors) return -1;
+  Variant oid(static_cast<int64_t>(id));
+  GDExtensionConstVariantPtr args[] = {oid.data};
+  Variant area(*interact_owner, "tab_area", args, 1);
+  auto size = [](Variant& array) -> int64_t {
+   if (type_of(array.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+   return Variant(array, "size", nullptr, 0).integer();
+  };
+  auto read_vector = [](Variant& array, int index, float* xyz) {
+   Variant value(array, index);
+   if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3) return false;
+   as_vector3(xyz, value.data);
+   return std::isfinite(xyz[0]) && std::isfinite(xyz[1]) && std::isfinite(xyz[2]);
+  };
+  if (size(area) != 2) return -1;
+  Variant palette(area, 0), rows(area, 1);
+  if (size(palette) != 5) return -1;
+  for (int i = 0; i < 5; ++i)
+   if (!read_vector(palette, i, colors + 3 * i)) return -1;
+  const auto count = size(rows);
+  if (count < 0 || count > INT_MAX || (id && count > 2)) return -1;
+  if (!count) return 0;
+  TabObject* objects = borrow(static_cast<int>(count));
+  if (!objects) return -1;
+  for (int i = 0; i < count; ++i) {
+   Variant row(rows, i);
+   if (size(row) != 11) return -1;
+   const auto target = Variant(row, 0).integer(), kind = Variant(row, 1).integer();
+   Variant visible(row, 2), highlightable(row, 3);
+   const auto ai = Variant(row, 5).integer(), attitude = Variant(row, 6).integer(), combat = Variant(row, 7).integer();
+   const auto native = Variant(row, 9).integer(), known = Variant(row, 10).integer();
+   auto& item = objects[i];
+   if (target < 0 || target > UINT32_MAX || kind < 0 || kind > UINT8_MAX ||
+       type_of(visible.data) != GDEXTENSION_VARIANT_TYPE_BOOL || type_of(highlightable.data) != GDEXTENSION_VARIANT_TYPE_BOOL ||
+       !read_vector(row, 4, item.pos) || !read_vector(row, 8, item.color) ||
+       ai < 0 || ai > UINT16_MAX || attitude < 0 || attitude > UINT8_MAX || combat < 0 || combat > 1 ||
+       native < 0 || known < 0) return -1;
+   item.id = static_cast<uint32_t>(target);
+   item.kind = static_cast<int32_t>(kind);
+   item.visible = booleanize(visible.data);
+   item.highlightable = booleanize(highlightable.data);
+   item.ai_flags = static_cast<int32_t>(ai);
+   item.attitude = static_cast<int32_t>(attitude);
+   item.combat = static_cast<int32_t>(combat);
+   item.native_lifetime = native;
+   item.known_lifetime = known;
+  }
+  return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
+
 // Borrow the disclosed rows only for this press. The managed receiver copies
 // each outline before returning. Nothing here retains a second world or queue.
-int interact_area(int64_t view, float* origin, uint32_t* hovered, uint32_t* lock,
+int interact_area(int64_t view, float* origin, uint32_t* hovered,
                   void* context, InteractThing thing, InteractQueue queued) noexcept {
  try {
-  if (!current_window_owner(interact_owner, view) || !origin || !hovered || !lock || !thing || !queued) return -1;
+  if (!current_window_owner(interact_owner, view) || !origin || !hovered || !thing || !queued) return -1;
   auto size = [](Variant& rows) {
    if (type_of(rows.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) throw std::runtime_error("Expected interaction rows");
    const auto n = Variant(rows, "size", nullptr, 0).integer();
@@ -1449,12 +1518,11 @@ int interact_area(int64_t view, float* origin, uint32_t* hovered, uint32_t* lock
    return static_cast<int>(n);
   };
   Variant area(*interact_owner, "interaction_area", nullptr, 0);
-  if (size(area) != 5) return -1;
-  Variant player(area, 0), things(area, 3), queue(area, 4);
+  if (size(area) != 4) return -1;
+  Variant player(area, 0), things(area, 2), queue(area, 3);
   if (type_of(player.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3) return -1;
   as_vector3(origin, player.data);
   *hovered = id(area, 1);
-  *lock = id(area, 2);
   const int objects = size(things), actions = size(queue);
   for (int i = 0; i < objects; ++i) {
    Variant row(things, i);
@@ -1746,7 +1814,8 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
-                CxInteractBegin, CxInteractKey, CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
+                CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
+                CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
@@ -1996,12 +2065,15 @@ Method methods[] = {
  {Op::CxSpellTable, "cx_spell_table", "ilaIII", {"generation", "view", "labels", "fields", "costs", "domains"}},
  {Op::CxSpellPlayer, "cx_spell_player", "ilIIi", {"generation", "view", "feats", "bonus_feats", "class_count"}},
  {Op::CxSpellClass, "cx_spell_class", "ilisIIIII", {"generation", "view", "index", "name", "fields", "spell_levels", "levels", "known", "slots"}},
- {Op::CxSpellState, "cx_spell_state", "iluuvI", {"generation", "view", "locked", "hovered", "player_position", "input"}},
+ {Op::CxSpellState, "cx_spell_state", "iluvI", {"generation", "view", "hovered", "player_position", "input"}},
  {Op::CxSpellKey, "cx_spell_key", "iliss", {"generation", "view", "key", "entered", "paste"}},
  {Op::CxSpellWindow, "cx_spell_window", "iliii", {"generation", "view", "command", "x", "y"}},
  {Op::CxSpellEvent, "cx_spell_event", "il", {"generation", "view"}},
  {Op::CxSpellEnd, "cx_spell_end", "il", {"generation", "view"}},
  {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
+ {Op::CxTabKey, "cx_tab_key", "ilI", {"generation", "view", "input"}},
+ {Op::CxTabClick, "cx_tab_click", "ilu", {"generation", "view", "id"}},
+ {Op::CxTabState, "cx_tab_state", "il", {"generation", "view"}},
  {Op::CxInteractKey, "cx_interact_key", "iliiii", {"generation", "view", "code", "down", "repeat", "free"}},
  {Op::CxMouseRequest, "cx_mouse_request", "ilB", {"generation", "view", "bytes"}},
  {Op::CxMouseActivate, "cx_mouse_activate", "iliuI", {"generation", "view", "serial", "hovered", "types"}},
@@ -3168,9 +3240,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CxSpellState: {
    float xyz[3];
-   as_vector3(xyz, const_cast<void*>(args[4]));
-   PackedInput input(args[5], as_indices);
-   rc = client.cx_spell_state(integers[0], signed64, object_ids[2], object_ids[3], xyz, input.indices(), input.count);
+   as_vector3(xyz, const_cast<void*>(args[3]));
+   PackedInput input(args[4], as_indices);
+   rc = client.cx_spell_state(integers[0], signed64, object_ids[2], xyz, input.indices(), input.count);
    break;
   }
   case Op::CxSpellKey:
@@ -3209,7 +3281,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    interact_owner.emplace(args[2]);
    rc = client.cx_interact_begin(integers[0], signed64, object_ids[3], keys.indices(), keys.count,
                                  interact_window_key, interact_window_name, interact_game_action, interact_area,
-                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor);
+                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor, tab_area);
    if (rc) interact_owner.reset();
    break;
   }
@@ -3218,6 +3290,38 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int used{};
    rc = client.cx_interact_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5], &used);
    if (!rc) result.emplace(static_cast<int64_t>(used));
+   break;
+  }
+  case Op::CxTabKey: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale TabTarget key owner";
+   PackedInput fields(args[2], as_indices);
+   int used{};
+   int64_t fire = -1;
+   rc = client.cx_tab_key(integers[0], signed64, fields.indices(), fields.count, &used, &fire);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    result->append(Variant(static_cast<int64_t>(used)));
+    result->append(Variant(fire));
+   }
+   break;
+  }
+  case Op::CxTabClick: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale TabTarget click owner";
+   int used{};
+   rc = client.cx_tab_click(integers[0], signed64, object_ids[2], &used);
+   if (!rc) result.emplace(static_cast<int64_t>(used));
+   break;
+  }
+  case Op::CxTabState: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale TabTarget state owner";
+   int64_t fields[6]{};
+   float rgb[3]{};
+   rc = client.cx_tab_state(integers[0], signed64, fields, 6, rgb);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (int64_t value : fields) result->append(Variant(value));
+    for (float value : rgb) result->append(Variant(static_cast<double>(value)));
+   }
    break;
   }
   case Op::CxMouseRequest: {
@@ -4492,6 +4596,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::NoteScrollSpan ||
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
        method.op == Op::AdvanceWorldFollow || method.op == Op::CxFreeWindow || method.op == Op::CxDriveBegin || method.op == Op::CxDriveEnd ||
+       method.op == Op::CxTabKey || method.op == Op::CxTabClick || method.op == Op::CxTabState ||
        method.op == Op::CxInteractKey || method.op == Op::CxMouseActivate || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||

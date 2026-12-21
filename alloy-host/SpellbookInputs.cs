@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Framework;
 using CX.Services.Spellbook;
+using CX.Services.Camera;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
@@ -178,7 +179,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxSpellState(int generation, long view, uint locked, uint hovered, float* position, int* state, int count)
+    public static int CxSpellState(int generation, long view, uint hovered, float* position, int* state, int count)
     {
         try
         {
@@ -187,7 +188,8 @@ public static unsafe partial class LiveClient
                 session.ClassesReceived != session.Input.Classes.Length)
                 throw new InvalidDataException("Incomplete CX spellbook state.");
             session.Input.PlayerPos = new(position[0], position[1], position[2]);
-            session.Input.Lock = locked;
+            session.Input.Lock = _interact?.Active is { TabStarted: true } player && player.Generation == generation &&
+                player.Player == session.Input.PlayerOid ? TabTargetService.Lock : 0;
             session.Input.HoveredOid = hovered;
             var input = session.Window;
             input.Focused = state[0] != 0;

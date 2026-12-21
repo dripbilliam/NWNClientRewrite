@@ -265,18 +265,12 @@ static func _position(source: Dictionary) -> Vector3:
 func player_position() -> Vector3:
 	return _position(_desktop.actor()) if _current() else Vector3.INF
 
-func targets() -> Array:
+func hovered_id() -> int:
 	if not ready or not _current() or not is_instance_valid(world_input) \
 			or world_input.registry != _desktop.owner_ui.world_registry:
-		return [INVALID, INVALID]
-	var selection = world_input._target_selection
-	var lock := INVALID
-	if selection != null and not selection.current.is_empty():
-		var id := int(selection.current.id)
-		if Lifetime.matches(_desktop.objects.get(id, {}), selection.selected.get("lifetime")):
-			lock = id
+		return INVALID
 	var hover := int(world_input.presented_hover)
-	return [lock, hover if hover >= 0 else INVALID]
+	return hover if hover >= 0 else INVALID
 
 func window_key(name: String) -> int:
 	if not _current(): return -1

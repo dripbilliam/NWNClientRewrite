@@ -66,6 +66,8 @@ $symbols += 'cxrs_mouse_look_window_target_start'
 $symbols += 'cxrs_mouse_look_window_activate'
 $symbols += 'cxrs_mouse_look_window_feedback_start'
 $symbols += 'cxrs_mouse_look_window_request'
+$symbols += 'cxrs_tab_target_window_start', 'cxrs_tab_target_window_stop', 'cxrs_tab_target_window_present'
+$symbols += 'cxrs_tab_target_window_key', 'cxrs_tab_target_window_click'
 $lib = [System.Runtime.InteropServices.NativeLibrary]::Load($built)
 try {
     foreach ($symbol in $symbols) { [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($lib, $symbol) }

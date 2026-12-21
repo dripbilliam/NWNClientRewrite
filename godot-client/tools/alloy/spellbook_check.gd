@@ -213,7 +213,7 @@ static func _examine_and_target(run, world, visit: Dictionary, cx) -> String:
 	if not issue.is_empty(): return issue
 	row = _row(proof.last.check.menu, "cast")
 	if row.is_empty() or not proof.last.check.noTarget or proof.last.target != cx.Inputs.INVALID \
-			or cx._data.targets() != [cx.Inputs.INVALID, cx.Inputs.INVALID]:
+			or cx._data.hovered_id() != cx.Inputs.INVALID or run.session._alloy_renderer.stats().interact.tabLock != 0:
 		return "Unsafe target or no single CX cursor action"
 	var casts := []
 	var changes := []

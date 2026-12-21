@@ -1,0 +1,218 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Alloy.Db;
+using CX.Framework;
+using CX.Services.Camera;
+using CX.Ui;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    private sealed partial class InteractArea
+    {
+        internal delegate* unmanaged<long, uint, nint, float*, int> TabArea;
+        internal TabTargetService.WindowObject[] TabObjects = [];
+        internal bool ReadingTab, TabStarted;
+        internal int TabReads, TabRows, TabPresses, TabDefaultActions, TabColours;
+        internal uint Hilite;
+        internal long NativeLifetime, KnownLifetime;
+        internal Vector3 Colour;
+        internal Exception? TabError;
+
+        internal void CheckTab()
+        {
+            if (!TabStarted) throw new InvalidOperationException("No admitted CX target owner.");
+            if (TabError != null) throw new InvalidOperationException("CX target input failed.", TabError);
+        }
+
+        internal object TargetStats()
+        {
+            var s = RustHost.TabTargetStats();
+            return new
+            {
+                cycles = s.Cycles, clicks = s.Clicks, clears = s.Clears, drops = s.Drops,
+                idleDrops = s.OutOfCombatDrops, pending = s.Pending != 0, cast = s.CastMode, aim = s.Aim,
+                lockFires = s.LockFires, cursorFires = s.CursorFires, releaseFires = s.ReleaseFires,
+                reads = TabReads, rows = TabRows, presses = TabPresses, defaults = TabDefaultActions,
+                colours = TabColours, hilite = Hilite, native = NativeLifetime, known = KnownLifetime
+            };
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static TabTargetService.WindowObject* BorrowTargetObjects(int count)
+    {
+        try
+        {
+            if (count <= 0 || _interact?.Active is not { ReadingTab: true } input) return null;
+            if (input.TabObjects.Length < count)
+                input.TabObjects = GC.AllocateArray<TabTargetService.WindowObject>(count, pinned: true);
+            fixed (TabTargetService.WindowObject* data = input.TabObjects) return data;
+        }
+        catch (Exception error)
+        {
+            if (_interact?.Active is { } input) input.TabError ??= error;
+            return null;
+        }
+    }
+
+    // CX requests the whole disclosed area for a cycle, or a specific ID
+    // and the player. No candidate, visibility or combat decisions here.
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte ReadTargetArea(uint id, TabTargetService.WindowArea* result)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.TabStarted || result == null || _area == null) return 0;
+            CurrentInteract(input.Generation, input.View);
+            if (input.ReadingTab) throw new InvalidOperationException("Recursive CX target query.");
+            *result = default;
+            input.ReadingTab = true;
+            int count;
+            try
+            {
+                count = input.TabArea(input.View, id,
+                    (nint)(delegate* unmanaged<int, TabTargetService.WindowObject*>)&BorrowTargetObjects, result->Colours);
+            }
+            finally { input.ReadingTab = false; }
+            if ((uint)count > (uint)input.TabObjects.Length || input != _interact?.Active)
+                throw new InvalidDataException("Invalid live target input.");
+            var camera = _area.Camera;
+            if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Missing CX target camera.");
+            int i = camera.Index;
+            result->Eye = DbCamera.PosOf(camera);
+            result->Rot = DbCamera.RotOf(camera);
+            result->Fov = DbCamera.ViewAngleOf(camera);
+            result->Width = SceneDb.CamViewW[i];
+            result->Height = SceneDb.CamViewH[i];
+            result->Near = SceneDb.CamNear[i];
+            result->Player = input.Player;
+            result->Area = _area.Scene.Value;
+            result->Count = count;
+            fixed (TabTargetService.WindowObject* objects = input.TabObjects)
+                result->Objects = count != 0 ? objects : null;
+            ++input.TabReads;
+            if (id == 0) input.TabRows = count;
+            return 1;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.TabError ??= error;
+            return 0;
+        }
+    }
+
+    // The CX frame callback supplies the lock-channel write for the next
+    // presentation. Retire only that same disclosure when CX releases it.
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte TargetHilite(uint id, long native, long known, float* rgb)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.TabStarted || id == 0) return 0;
+            if (rgb == null)
+            {
+                if (input.Hilite == id && input.NativeLifetime == native && input.KnownLifetime == known)
+                {
+                    input.Hilite = 0;
+                    input.NativeLifetime = input.KnownLifetime = 0;
+                    input.Colour = default;
+                }
+            }
+            else
+            {
+                if (!float.IsFinite(rgb[0] + rgb[1] + rgb[2]) || native < 0 || known < 0)
+                    throw new InvalidDataException("Invalid CX target highlight.");
+                input.Hilite = id;
+                input.NativeLifetime = native;
+                input.KnownLifetime = known;
+                input.Colour = new(rgb[0], rgb[1], rgb[2]);
+                ++input.TabColours;
+            }
+            return 1;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.TabError ??= error;
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxTabKey(int generation, long view, int* fields, int count, int* used, long* fire)
+    {
+        try
+        {
+            var input = CurrentInteract(generation, view).Active!;
+            input.CheckTab();
+            if (fields == null || count != 9 || used == null || fire == null || input.ActivatingTarget ||
+                fields[0] < 0 || fields[7] <= 0 || fields[8] < 0)
+                throw new InvalidDataException("Invalid CX target key.");
+            for (int i = 1; i <= 6; ++i)
+                if ((uint)fields[i] > 1) throw new InvalidDataException("Invalid target key flags.");
+            var key = *(TabTargetService.WindowKey*)fields;
+            if (UiHost.AnyKeyboardOwner || UiHost.AnySuppressChords) key.Blocked = 1;
+            input.ActivatingTarget = key.Serial > 0 && key.Serial == input.TargetSerial;
+            try
+            {
+                *used = TabTargetService.KeyStandalone(key) ? 1 : 0;
+                input.CheckTab();
+                if (input.AimError != null) throw new InvalidOperationException("Target release failed.", input.AimError);
+                *fire = input.TargetFire;
+                if (key.Down != 0 && key.Repeat == 0) ++input.TabPresses;
+            }
+            finally
+            {
+                input.TargetFire = -1;
+                input.ActivatingTarget = false;
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxTabClick(int generation, long view, uint id, int* used)
+    {
+        try
+        {
+            var input = CurrentInteract(generation, view).Active!;
+            input.CheckTab();
+            if (used == null || id == 0 || id == CX.Services.Chat.Core.TypingSignal.ObjectInvalid)
+                throw new InvalidDataException("Invalid CX default action.");
+            *used = TabTargetService.ClickStandalone(id) ? 1 : 0;
+            input.CheckTab();
+            ++input.TabDefaultActions;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxTabState(int generation, long view, long* output, int count, float* rgb)
+    {
+        try
+        {
+            var input = CurrentInteract(generation, view).Active!;
+            input.CheckTab();
+            if (output == null || count != 6 || rgb == null)
+                throw new InvalidDataException("Invalid CX target output.");
+            output[0] = TabTargetService.Lock;
+            output[1] = TabTargetService.Active ? 1 : 0;
+            output[2] = TabTargetService.LockedOn ? 1 : 0;
+            output[3] = input.Hilite;
+            output[4] = input.NativeLifetime;
+            output[5] = input.KnownLifetime;
+            rgb[0] = input.Colour.X;
+            rgb[1] = input.Colour.Y;
+            rgb[2] = input.Colour.Z;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}

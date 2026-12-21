@@ -590,7 +590,8 @@ var arelith_door_block_bash := false
 var _arelith_door_character := ""
 var target_selection_enabled := false
 var target_selection: Dictionary = {}
-var target_options := preload("res://systems/native_data/target_selection_options.gd").new()
+const TargetOptions = preload("res://systems/native_data/target_selection_options.gd")
+var target_options: TargetOptions
 var chat_enhancements_enabled := false
 # The startup-selected Alloy spellbook owns its settings in the CX profile.
 var alloy_spellbook := false
@@ -1003,7 +1004,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	if not alloy_interact:
 		nearby_options = NearbyOptions.new()
 		nearby_interaction = NearbyOptions.clean(config.get_value("enhancements", "nearby_interaction", {}))
-	target_selection = target_options.clean(config.get_value("enhancements", "target_selection", {}))
+		target_options = TargetOptions.new()
+		target_selection = TargetOptions.clean(config.get_value("enhancements", "target_selection", {}))
 	if alloy_nameplates:
 		overhead_enhancements.clear()
 	else:
@@ -1100,8 +1102,9 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		audio_crossfade_duration = duration
 		persist("audio_crossfade_duration", duration, "enhancements")
 		area_mix_changed.emit())
-	if not alloy_interact: nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
-	target_options.bind(built.nodes, target_selection, set_target_selection, alloy_spellbook)
+	if not alloy_interact:
+		nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
+		target_options.bind(built.nodes, target_selection, set_target_selection, alloy_spellbook)
 	for field: String in overhead_enhancements:
 		var control: Control = built.nodes["overhead_" + field]
 		if control is CheckBox:
@@ -1536,7 +1539,8 @@ func set_overhead_preference(value: Variant, field: String) -> void:
 	overhead_enhancements_changed.emit()
 
 func set_target_selection(value: Dictionary) -> void:
-	target_selection = target_options.clean(value)
+	if alloy_interact: return
+	target_selection = TargetOptions.clean(value)
 	persist("target_selection", target_selection, "enhancements")
 	target_selection_changed.emit()
 
@@ -2998,7 +3002,8 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
 	if alloy_nameplates and key == "overhead_enhancements_enabled": return true
-	return (alloy_interact and key in ["nearby_interaction_enabled", "camera_profiles_enabled", "detached_camera_enabled"]) or (alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES)
+	if alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]: return true
+	return alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	if _cx_owns_toggle(key): return

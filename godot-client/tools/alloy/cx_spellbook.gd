@@ -115,7 +115,6 @@ func sync(epoch: int, session) -> String:
 
 func _state(point: Vector2, event: InputEventWithModifiers = null, covered := false) -> String:
 	var at := Vector2i((get_viewport().get_final_transform() * point).floor())
-	var targets: Array = _data.targets()
 	var frame = desktop.quickbar_frame
 	var slot := -1
 	if event is InputEventMouseButton and not event.pressed and frame.cx_bar == null and frame.alloy_pick.is_valid():
@@ -126,8 +125,11 @@ func _state(point: Vector2, event: InputEventWithModifiers = null, covered := fa
 		int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
 		int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)), at.x, at.y,
 		2 if event is InputEventMouseButton and event.double_click else 1, slot])
-	return ClassDB.class_call_static(BACKEND, &"cx_spell_state", generation, view, int(targets[0]),
-		int(targets[1]), _data.player_position(), state)
+	if ui.alloy_interact != null:
+		var issue: String = ui.alloy_interact.sync_target_owner()
+		if not issue.is_empty(): return issue
+	return ClassDB.class_call_static(BACKEND, &"cx_spell_state", generation, view, _data.hovered_id(),
+		_data.player_position(), state)
 
 func _result(value: Variant) -> int:
 	if not value is int:

@@ -1835,7 +1835,7 @@ func _configure_world_input() -> void:
 	if gameplay_ui.alloy_party: world.instance_removed.connect(world_input.retire_plate_hover)
 	world_input.configure(registry,camera,hud,gameplay_ui.alloy_plates.feedback_targets if gameplay_ui.alloy_party else Callable())
 	world_input.camera_controller=controller
-	world_input.action=world_action
+	world_input.action=world_action.bind(true) if gameplay_ui.alloy_party else world_action
 
 func native_mouseover_feedback_enabled() -> bool:return true
 func native_hilite_enabled() -> bool:return true
@@ -2002,7 +2002,7 @@ func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true) -> 
 	if not state.is_empty() and command.has("sequence"): state.driveSequence = command.sequence
 	return true
 
-func world_action(hit: Dictionary) -> bool:
+func world_action(hit: Dictionary, from_pointer := false) -> bool:
 	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return false
 	var desktop=gameplay_ui.desktop if is_instance_valid(gameplay_ui) else null
 	if is_instance_valid(desktop) and desktop.world_click(hit): return false
@@ -2019,6 +2019,9 @@ func world_action(hit: Dictionary) -> bool:
 	if kind == 5 and hit.get("ctrl_pressed",false) and toggle_stock_group_member(id): return false
 	if id==world.controlled_id: return false
 	if id>=0 and kind in [5,9,10]:
+		# Only physical default clicks enter the CX click-to-lock hook.
+		# Interact uses the original default action after its own selection.
+		if from_pointer and gameplay_ui.alloy_interact.tab_click(id): return false
 		var action:="object.use"
 		var creature: Dictionary = selected_object.get("replicated", {})
 		# Use the server's corpse target, just as its existing Loot action does.

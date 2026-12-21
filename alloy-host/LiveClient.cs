@@ -248,6 +248,7 @@ public static unsafe partial class LiveClient
             if (_ui != 0)
             {
                 CX.Services.Camera.MouseLookService.RegisterStandaloneAim(_log);
+                CX.Services.Camera.TabTargetService.RegisterStandalone(_log);
                 CX.Services.Camera.FreeCameraService.RegisterStandalone(_log);
             }
             _vk = AlloyRenderer.StartHost(_log);
@@ -486,6 +487,7 @@ public static unsafe partial class LiveClient
             }
             finally { FrameRegistry.Global.Run(FramePhase.PostPresent); }
             if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);
+            if (_interact?.Active?.TabError is { } targetError) throw new InvalidOperationException("CX target input failed.", targetError);
             if (_interact?.Active?.FeedbackError is { } feedback) throw new InvalidOperationException("CX action feedback failed.", feedback);
             TexRegistry.CheckCatalogAccess();
             timing?.Window();

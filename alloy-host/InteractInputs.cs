@@ -30,13 +30,14 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, byte*, int> windowKey,
         delegate* unmanaged<long, int, byte*, int, int> windowName,
         delegate* unmanaged<long, int, byte*, int, int> gameAction,
-        delegate* unmanaged<long, float*, uint*, uint*, nint, nint, nint, int> area,
+        delegate* unmanaged<long, float*, uint*, nint, nint, nint, int> area,
         delegate* unmanaged<long, int, int, int> cancel,
         delegate* unmanaged<long, uint, int> act,
         delegate* unmanaged<long, uint, float*, int> walk,
         delegate* unmanaged<long, byte*, int> sound,
         delegate* unmanaged<long, nint, int> aimArea,
-        delegate* unmanaged<long, byte*, uint*, int> mouseActor)
+        delegate* unmanaged<long, byte*, uint*, int> mouseActor,
+        delegate* unmanaged<long, uint, nint, float*, int> tabArea)
     {
         try
         {
@@ -44,12 +45,12 @@ public static unsafe partial class LiveClient
             if (_interact?.Active != null || _ui == 0 || _resources == null || _area?.Generation != generation ||
                 !_area.InventoryOwner(player) || view == 0 || keys == null || count != 4 || windowKey == null ||
                 windowName == null || gameAction == null || area == null || cancel == null || act == null ||
-                walk == null || sound == null || aimArea == null || mouseActor == null)
+                walk == null || sound == null || aimArea == null || mouseActor == null || tabArea == null)
                 throw new InvalidOperationException("Invalid CX Interact admission.");
             var input = new InteractArea(generation, view, player)
             {
                 WindowKey = windowKey, WindowName = windowName, GameAction = gameAction,
-                Area = area, Cancel = cancel, Act = act, Walk = walk, Sound = sound, AimArea = aimArea, MouseActor = mouseActor
+                Area = area, Cancel = cancel, Act = act, Walk = walk, Sound = sound, AimArea = aimArea, MouseActor = mouseActor, TabArea = tabArea
             };
             var modifiers = new ReadOnlySpan<uint>(keys, count);
             input.Keys = new(modifiers[0], modifiers[1], modifiers[2], modifiers[3], input.Code, input.Name);
@@ -60,6 +61,8 @@ public static unsafe partial class LiveClient
             try
             {
                 StartMouseLook(input, keys[2]);
+                TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
+                input.TabStarted = true;
                 FeedbackLine.RegisterStandalone();
                 if (first) InteractInput.Use(world);
                 else InteractInput.KeysChanged();
@@ -157,18 +160,33 @@ public static unsafe partial class LiveClient
     {
         if (_interact == null) return;
         var input = _interact.Active;
-        _interact.Active = null;
         try
         {
-            if (input?.MouseActive == true)
+            if (input?.TabStarted == true)
             {
-                try { ReleaseFlight(); }
-                finally { MouseLookService.StopStandalone(); }
-                if (RustHost.TargetFireReady || RustHost.AimAssistReady || RustHost.MouseLookReport().FeedbackReady != 0)
-                    throw new InvalidOperationException("CX retained a retired mouse target owner.");
+                // CX clears the highlighted disclosure through this window.
+                TabTargetService.StopStandalone();
+                input.TabStarted = false;
+                var last = RustHost.TabTargetStats();
+                if (last.Ready != 0 || last.Lock != 0 || last.Pending != 0 || input.Hilite != 0 || input.TabError != null)
+                    throw new InvalidOperationException("CX retained a retired lock or activation.", input.TabError);
             }
         }
-        finally { FeedbackLine.ReleaseStandalone(); }
+        finally
+        {
+            _interact.Active = null;
+            try
+            {
+                if (input?.MouseActive == true)
+                {
+                    try { ReleaseFlight(); }
+                    finally { MouseLookService.StopStandalone(); }
+                    if (RustHost.TargetFireReady || RustHost.AimAssistReady || RustHost.MouseLookReport().FeedbackReady != 0)
+                        throw new InvalidOperationException("CX retained a retired mouse target owner.");
+                }
+            }
+            finally { FeedbackLine.ReleaseStandalone(); }
+        }
     }
 
     private static void ReleaseInteract()
@@ -184,7 +202,7 @@ public static unsafe partial class LiveClient
 
     internal static object? InteractStats() => _interact?.Active?.Stats;
 
-    private sealed class InteractArea(int generation, long view, uint player)
+    private sealed partial class InteractArea(int generation, long view, uint player)
     {
         internal readonly int Generation = generation;
         internal readonly long View = view;
@@ -192,7 +210,7 @@ public static unsafe partial class LiveClient
         internal KeyNames.WindowKeys Keys = null!;
         internal delegate* unmanaged<long, byte*, int> WindowKey;
         internal delegate* unmanaged<long, int, byte*, int, int> WindowName, GameAction;
-        internal delegate* unmanaged<long, float*, uint*, uint*, nint, nint, nint, int> Area;
+        internal delegate* unmanaged<long, float*, uint*, nint, nint, nint, int> Area;
         internal delegate* unmanaged<long, int, int, int> Cancel;
         internal delegate* unmanaged<long, uint, int> Act;
         internal delegate* unmanaged<long, uint, float*, int> Walk;
@@ -284,7 +302,7 @@ public static unsafe partial class LiveClient
             mouse = MouseStats, targetSerial = TargetSerial, targetAdmissions = TargetAdmissions, targetKinds = TargetKinds,
             targetHover = TargetHover, targetFires = TargetFires,
             tabReady = RustHost.TabTargetStats().Ready != 0, tabActive = TabTargetService.Active,
-            tabLock = TabTargetService.Lock
+            tabLock = TabTargetService.Lock, tab = TargetStats()
         };
 
         internal bool Sent(int result)
@@ -352,12 +370,12 @@ public static unsafe partial class LiveClient
             {
                 var input = Input;
                 Vector3 player = default;
-                uint hovered = TypingSignal.ObjectInvalid, locked = TypingSignal.ObjectInvalid;
+                uint hovered = TypingSignal.ObjectInvalid;
                 var handle = GCHandle.Alloc(this);
                 try
                 {
                     _emitting = GCHandle.ToIntPtr(handle);
-                    int result = input.Area(input.View, &player.X, &hovered, &locked, _emitting,
+                    int result = input.Area(input.View, &player.X, &hovered, _emitting,
                         (nint)(delegate* unmanaged<nint, uint, int, float*, float*, int, int*, int>)&EmitThing,
                         (nint)(delegate* unmanaged<nint, int, int, uint, int>)&EmitQueue);
                     _ = Input;
@@ -373,7 +391,7 @@ public static unsafe partial class LiveClient
                 input.Hovered = hovered;
                 input.ActionHeld = MouseLookService.ActionHeld;
                 input.Crosshair = input.ActionHeld ? hovered : TypingSignal.ObjectInvalid;
-                input.Lock = locked;
+                input.Lock = TabTargetService.Lock is var id && id != 0 ? id : TypingSignal.ObjectInvalid;
                 input.Things = _things.Count;
                 input.Queued = _queue.Count;
                 ++input.Picks;

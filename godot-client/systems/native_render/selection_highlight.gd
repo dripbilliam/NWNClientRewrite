@@ -16,6 +16,8 @@ var _glow_members_changed:=false
 var _tab_hidden_latches: Dictionary={}
 var _tab_was_active:=false
 var hovered:=-1
+# The recipient of the last CX channel write, for withdrawal on an owner change.
+var _lock_channel_id := 0
 var camera: WeakRef
 var phase:=0.0
 var revision:=0
@@ -106,35 +108,54 @@ func _register_glow(id: int) -> bool:
 		bounds.forget(id)
 		return false
 	return true
-func _channel(id: int,slot: int,value: Variant) -> void:
+func clear_lock_highlight() -> bool:
+	var id := _lock_channel_id
+	_lock_channel_id = 0
+	return id == 0 or _owner(id) == null or _channel(id, 4, null)
+
+func set_lock_highlight(id: int, owner: Node3D, colour: Vector3) -> bool:
+	if closed or not alloy_projection or id <= 0 or not colour.is_finite(): return false
+	if _lock_channel_id != id and not clear_lock_highlight(): return false
+	if owner == null or _owner(id) != owner: return false
+	_lock_channel_id = id
+	return _channel(id, 4, colour)
+
+func _channel(id: int,slot: int,value: Variant) -> bool:
 	var owner:=_owner(id)
-	if owner==null:return
+	if owner==null:return false
 	var entry: Dictionary=entries[id]
-	var accepted: bool=owner.set_renderer_vector(slot,value,entry.indices)
+	# CX requests glow explicitly on 4. The model's existing channel
+	# priority decides when that colour is visible over the other inputs.
+	var accepted: bool=owner.set_renderer_vector(slot,value,entry.indices,true) if slot==4 else owner.set_renderer_vector(slot,value,entry.indices)
 	stats.channel_writes+=1
-	if not accepted:stats.channel_failures+=1;return
+	if not accepted:stats.channel_failures+=1;return false
 	# Static clones enroll lazily on the first colour command. Retain a weak
 	# endpoint afterwards; per-frame alpha reads never enumerate properties.
 	if entries.has(id) and is_same(entries[id],entry):
 		var layer: Variant=Source.layer(owner)
 		var old_reference: WeakRef=entry.layer
 		var old_layer: Variant=old_reference.get_ref() if old_reference!=null else null
-		entry["tab" if slot==2 else "hover"]=value!=null
+		if slot==1:entry.hover=value!=null
+		elif slot==2:entry.tab=value!=null
 		if old_layer!=layer:
 			entry.layer=weakref(layer) if layer is RefCounted else null
 			if bounds!=null and bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
 		if not alloy_projection:_sync_selection_style(id, entry)
-		if not entries.has(id) or not is_same(entries[id], entry): return
-		if entry.get("effect_scene",false) or entry.indices.size()==1 and entry.indices[0]==0:
+		if not entries.has(id) or not is_same(entries[id], entry): return false
+		if slot==4 or (alloy_projection and entry.get("primary_scene",false)) \
+				or entry.get("effect_scene",false) or entry.indices.size()==1 and entry.indices[0]==0:
 			var state: Variant=layer.models.get(0) if layer!=null and not layer.closed else null
 			if state is PrimaryState and not state.closed:
 				_watch_scene_state(id,entry,state)
 				_scene_membership_changed(id,entry.owner_id)
-				return
+				return true
+			if slot==4:return false
 		if entry.get("primary_scene",false):
 			_unwatch_scene_state(id)
 		else:
 			_set_glow_membership(id,entry.tab or entry.hover)
+		return true
+	return false
 func set_effect_highlight(id: int,owner: Node3D,value: Variant) -> bool:
 	if closed or _owner(id)!=owner or owner==null or not owner.has_method("set_renderer_effect_highlight"):return false
 	var entry: Dictionary=entries[id]
@@ -168,7 +189,7 @@ func _watch_scene_state(id: int,entry: Dictionary,state) -> void:
 func _scene_membership_changed(id: int,owner_id: int) -> void:
 	if closed or not entries.has(id) or entries[id].owner_id!=owner_id or not _scene_watchers.has(id):return
 	var state: Variant=_scene_watchers[id].state.get_ref()
-	if state==null or state.closed or not state.scene_glow_member and state.vector_active[1]==0 and state.vector_active[2]==0 and state.vector_active[3]==0:
+	if state==null or state.closed or not state.scene_glow_member and state.vector_active[1]==0 and state.vector_active[2]==0 and state.vector_active[3]==0 and state.vector_active[4]==0:
 		_unwatch_scene_state(id)
 		return
 	_set_glow_membership(id,state.scene_glow_member)
@@ -226,7 +247,7 @@ func scene_glow_colour(id: int, owner: Node3D) -> Variant:
 	if closed or not glow_enabled or style != "glow" or not _glow_members.has(id) or _owner(id) != owner:
 		return null
 	var entry: Dictionary = entries[id]
-	if _tab_hidden_latches.has(id) and not entry.hover and not entry.get("effect_scene",false):
+	if _tab_hidden_latches.has(id) and not entry.hover and id != _lock_channel_id and not entry.get("effect_scene",false):
 		return null
 	return model_color(0, id)
 
@@ -401,6 +422,8 @@ func _refresh_glow() -> void:
 func forget(id: int) -> void:
 	if not entries.has(id):return
 	var entry: Dictionary=entries[id]
+	if _lock_channel_id==id:clear_lock_highlight()
+	if not entries.has(id) or not is_same(entries[id],entry):return
 	if tab_latched(id):_channel(id,2,null)
 	if not entries.has(id) or not is_same(entries[id],entry):return
 	if hovered==id:_channel(id,1,null);hovered=-1

@@ -73,6 +73,32 @@ func mouse_area() -> Array:
 		else: rows.append([id, facts.type, facts.visible, facts.highlightable, facts.position])
 	return rows
 
+# Cycle reads disclosure order. A lock or camera query needs only the
+# requested object and the controlled creature from that same live owner.
+func tab_area(requested: int) -> Array:
+	if not is_instance_valid(session) or not is_instance_valid(session.registry): return []
+	var palette: Dictionary = session.registry.hilite_palette
+	var colors: Array[Vector3] = []
+	for role in ["enemy", "friend", "neutral", "placeable", "door"]:
+		if not palette.get(role) is Color: return []
+		var color: Color = palette[role]
+		colors.append(Vector3(color.r, color.g, color.b))
+	var rows: Array = []
+	if _interaction_scope().is_empty(): return [colors, rows]
+	var ids := PackedInt64Array()
+	if requested == 0:
+		ids = target_area_ids()
+	else:
+		ids.append(requested)
+		if requested != session.world.controlled_id: ids.append(session.world.controlled_id)
+	for id in ids:
+		var facts := target_object(id)
+		if facts.is_empty() or not facts.lifetime[0][1] or not facts.lifetime[1][1]: continue
+		rows.append([id, facts.type, facts.visible, facts.highlightable, facts.position,
+				facts.get("aiFlags", 0), facts.get("attitude", 0), int(facts.get("combatState", false)),
+				facts.get("hiliteColour", Vector3(-1, -1, -1)), facts.lifetime[0][2], facts.lifetime[1][2]])
+	return [colors, rows]
+
 func mouse_actor() -> Array:
 	if _interaction_scope().is_empty(): return []
 	var state: Dictionary = ui.desktop.actor().get("replicated", {})
@@ -188,7 +214,6 @@ func interaction_area() -> Array:
 	var queue: Array = []
 	for action: Dictionary in ui.desktop.actor().get("playerState", {}).get("actionQueue", []):
 		queue.append([int(action.type), int(action.group), int(action.target)])
-	var lock := INTERACT_INVALID
 	var hover := INTERACT_INVALID
 	if is_instance_valid(session.world_input) and session.world_input.registry == ui.world_registry:
 		# The last real CX pick, after HUD suppression. Assist candidates
@@ -196,12 +221,8 @@ func interaction_area() -> Array:
 		var picked := int(session.world_input.presented_hover)
 		if picked > 0 and _press_targets.has(picked) and session.world_input.last_hit.get("id") == picked:
 			hover = picked
-		var selection = session.world_input._target_selection
-		if selection != null and not selection.current.is_empty():
-			var id := int(selection.current.id)
-			if InteractLifetime.matches(ui.desktop.objects.get(id, {}), selection.selected.get("lifetime")): lock = id
 	_press_scope = scope
-	return [position, hover, lock, things, queue]
+	return [position, hover, things, queue]
 
 func _interaction_current() -> bool:
 	return not _press_scope.is_empty() and _interaction_scope() == _press_scope and session.world.ready_for_control() \

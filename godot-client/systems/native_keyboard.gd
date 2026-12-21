@@ -37,6 +37,7 @@ var minimum_serial:=0
 var require_focus:=true
 var key_bindings
 var interact_press: Callable
+var tab_key: Callable
 var mouse_input: Callable
 var physical_held: Dictionary={}
 # Private, explicit event-admission mode. Public key()/update_input() calls stay
@@ -258,6 +259,9 @@ func _input(event: InputEvent) -> void:
 		# physical key can start movement or reach other world shortcuts.
 		if event.pressed and interact_press.is_valid() and enabled() \
 				and interact_press.call(key_bindings.physical(event), event.echo):
+			get_viewport().set_input_as_handled()
+			return
+		if tab_key.is_valid() and tab_key.call(event, enabled()):
 			get_viewport().set_input_as_handled()
 			return
 		if mapped_input(event,frame_input_admission): get_viewport().set_input_as_handled()

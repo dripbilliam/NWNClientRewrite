@@ -1,0 +1,208 @@
+extends RefCounted
+
+# Functional-only DensePerf rejoin. Use actual window events and the released
+# target state. No test click is ever submitted to a current CX owner.
+const Scope = preload("res://tools/alloy/party_member_check.gd")
+const Drive = preload("res://tools/alloy/drive_input_check.gd")
+const Keys = preload("res://systems/native_key_bindings.gd")
+const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const TAB := {"key":KEY_TAB, "modifiers":0}
+const REVERSE := {"key":KEY_TAB, "modifiers":Keys.SHIFT}
+const CLEAR := {"key":KEY_BACKSPACE, "modifiers":0}
+
+static func _current(check, world, visit: Dictionary, owner) -> bool:
+	var session = check.session
+	if not Scope._scope(check, session, world, visit) or not session.root.has_focus(): return false
+	var ui = session.gameplay_ui
+	var input = session.world_input
+	return is_instance_valid(ui) and ui.presentation_enabled and not ui.gui_suspended and not ui.chat.keyboard \
+			and ui.alloy_interact == owner and owner._current() and owner.view == int(visit.interact.view) \
+			and owner.generation == visit.epoch and ui.desktop.target.is_empty() and not owner.mouse.action \
+			and is_instance_valid(input) and input.key_bindings == ui.key_bindings and not ui.key_bindings.blocked() \
+			and input._target_selection == null and input._target_frame == null and input._target_frame_parent == null \
+			and not ui.key_bindings.target_shortcut_claims.is_valid() and session.render_settings.target_options == null \
+			and not session.controller.target_tracking_focus.is_valid() and not session.controller._target_tracking_active
+
+static func _sample(check, world, visit: Dictionary, owner, tracking := false) -> Dictionary:
+	if not _current(check, world, visit, owner): return {}
+	var session = check.session
+	var renderer = session._alloy_renderer
+	var state: Dictionary = renderer.stats()
+	var cx: Variant = state.get("interact")
+	if not cx is Dictionary or cx.view != str(owner.view) or cx.player != world.controlled_id \
+			or cx.generation != visit.epoch or not cx.tabReady or not cx.tabActive or not cx.targetFireReady \
+			or cx.mouseHeld or cx.tab.pending or state.faults != 0 \
+			or not check.glow_owner_error(state, int(visit.worldScene)).is_empty(): return {}
+	var receipt: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_tab_state", owner.generation, owner.view)
+	if not receipt is Array or receipt.size() != 9 or receipt[0] != cx.tabLock or receipt[1] != 1 \
+			or receipt[2] != int(tracking) or receipt[3] != cx.tab.hilite or receipt[4] != cx.tab.native \
+			or receipt[5] != cx.tab.known or not Vector3(receipt[6], receipt[7], receipt[8]).is_finite(): return {}
+	var input = session.world_input
+	return {"view":cx.view, "generation":cx.generation, "player":cx.player, "tabReady":cx.tabReady,
+		"tabActive":cx.tabActive, "tabLock":cx.tabLock, "tab":cx.tab, "present":state.presents,
+		"held":input.tab, "highlightKey":input.key_bindings.highlight_key, "hover":input.presented_hover,
+		"roots":state.glow.roots, "quads":state.glow.quads, "resident":state.glow.resident,
+		"texture":state.glow.texture, "ownsGlow":renderer.owns_glow(int(cx.tabLock)),
+		"pointerCommands":int(session.report.get("pointer_commands", 0)),
+		"actions":cx.actions, "walks":cx.walks, "fires":cx.targetFires, "admissions":cx.targetAdmissions}
+
+static func _identity(session, owner, sample: Dictionary) -> bool:
+	var id := int(sample.tabLock)
+	if id <= 0 or id == sample.player or id != sample.tab.hilite: return false
+	var disclosed: Dictionary = session.gameplay_ui.desktop.objects.get(id, {})
+	var object: Dictionary = owner._source.target_object(id)
+	return object.get("visible", false) and object.get("highlightable", false) \
+			and Lifetime.matches(disclosed, object.lifetime) and disclosed.get("nativeLifetime") == sample.tab.native \
+			and disclosed.get("clientKnownLifetime") == sample.tab.known
+
+static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, stage: String, prior: Dictionary) -> String:
+	var session = check.session
+	var key := REVERSE if stage == "reverse" else TAB
+	Drive._key(session.root, key, true)
+	var down := _sample(check, world, visit, owner)
+	var issue := ""
+	if down.is_empty() or down.tab.cycles != prior.tab.cycles + 1 or down.tab.presses != prior.tab.presses + 1 \
+			or down.tab.rows < 3 or down.tab.reads <= prior.tab.reads or down.tabLock <= 0 or down.tabLock == prior.tabLock:
+		issue = "CX did not cycle once on %s %s" % [stage, down]
+	elif stage != "reverse" and (not down.held or down.highlightKey != KEY_TAB):
+		issue = "Tab did not also reach world highlight action 97"
+	elif stage == "first":
+		# Keep the first edge held past the real stock double-tap policy.
+		# The following press must not latch permanent highlighting.
+		var bindings = session.world_input.key_bindings
+		var threshold := int(bindings.TooltipPreferences.doubletap_ms)
+		var pressed := int(bindings.highlight_policy.previous)
+		for frame in 180:
+			await session.process_frame
+			if not _current(check, world, visit, owner):
+				issue = "Tab owner changed while held"
+				break
+			if ((Time.get_ticks_msec() - pressed) & 0xffffffff) <= threshold: continue
+			var held := _sample(check, world, visit, owner)
+			if held.is_empty() or not held.held or held.highlightKey != KEY_TAB or held.tabLock != down.tabLock \
+					or held.tab.cycles != down.tab.cycles:
+				issue = "Held Tab lost its CX selection or stock highlight"
+				break
+			if held.present > down.present and held.roots >= 2 and held.quads > 0 and _identity(session, owner, held):
+				proof.held = held
+				break
+		if issue.is_empty() and not proof.has("held"): issue = "No live native highlight while Tab was down"
+	Drive._key(session.root, key, false)
+	if not issue.is_empty(): return issue
+	var released := _sample(check, world, visit, owner)
+	if released.is_empty() or released.held or released.highlightKey != 0 or session.world_input.key_bindings.highlight_policy.held:
+		return "Tab did not release stock highlighting"
+	for frame in 90:
+		await session.process_frame
+		var sample := _sample(check, world, visit, owner)
+		if sample.is_empty() or sample.held or sample.tabLock != down.tabLock or sample.tab.cycles != down.tab.cycles:
+			return "CX lost the %s lock after key release %s" % [stage, sample]
+		if sample.present < released.present + 2 or not session.registry.native_highlight.tab_members.is_empty(): continue
+		if sample.tab.colours <= prior.tab.colours or not _identity(session, owner, sample): continue
+		if not sample.ownsGlow or not sample.resident or sample.texture != "fxpa_dot02" or sample.quads <= 0: continue
+		proof[stage] = sample
+		return ""
+	return "No matching CX lock-channel highlight after %s" % stage
+
+static func _exercise(check, world, visit: Dictionary, owner, proof: Dictionary) -> String:
+	var session = check.session
+	var prior: Dictionary = proof.before
+	for stage in ["first", "second", "reverse"]:
+		var issue := await _cycle(check, world, visit, owner, proof, stage, prior)
+		if not issue.is_empty(): return issue
+		prior = proof[stage]
+	if prior.tabLock != proof.first.tabLock or prior.tab.native != proof.first.tab.native or prior.tab.known != proof.first.tab.known:
+		return "Shift+Tab did not return to the first disclosure"
+	for old in [check.result.visits[0].interact, check.result.visits[0].travel.interact]:
+		if int(old.view) == owner.view or not old.tabReady or not old.tabActive:
+			return "Missing distinct prior CX target admission"
+		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_tab_click",
+				int(old.generation), int(old.view), int(prior.tabLock))
+		if not stale is String or stale.is_empty(): return "Retired CX target owner accepted a click"
+		proof.stale += 1
+	var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_tab_click",
+			owner.generation - 1, owner.view, int(prior.tabLock))
+	if not denied is String or denied.is_empty(): return "Current target accepted a stale generation"
+	proof.stale += 1
+	Drive._key(session.root, CLEAR, true)
+	Drive._key(session.root, CLEAR, false)
+	for frame in 90:
+		await session.process_frame
+		var sample := _sample(check, world, visit, owner)
+		if sample.is_empty() or sample.held or sample.highlightKey != 0 or sample.tabLock != 0 \
+				or sample.tab.clears != prior.tab.clears + 1 or sample.tab.presses != prior.tab.presses + 1 \
+				or sample.tab.cycles != prior.tab.cycles: return "Backspace failed to clear exactly once %s" % [sample]
+		if sample.present < prior.present + 2 or sample.tab.hilite != 0 or sample.tab.native != 0 or sample.tab.known != 0: continue
+		if sample.hover != prior.tabLock and session._alloy_renderer.owns_glow(int(prior.tabLock)): continue
+		proof.clear = sample
+		for field in ["pointerCommands", "actions", "walks", "fires", "admissions"]:
+			if sample[field] != proof.before[field]: return "Target cycling changed " + field
+		for field in ["defaults", "clicks", "drops", "idleDrops", "lockFires", "cursorFires", "releaseFires"]:
+			if sample.tab[field] != proof.before.tab[field]: return "Unexpected CX target event " + field
+		return ""
+	return "CX retained the cleared lock-channel disclosure"
+
+static func run(check, world, visit: Dictionary) -> String:
+	var session = check.session
+	if OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") != "1" or not Scope._scope(check, session, world, visit) \
+			or check.result.visits.size() != 2 or not is_same(visit, check.result.visits[1]) \
+			or visit.connection == check.result.visits[0].connection:
+		return "Tab targeting requires the isolated DensePerf Wizard rejoin"
+	var owner = session.gameplay_ui.alloy_interact
+	if owner == null or not _current(check, world, visit, owner): return "Missing exclusive CX target ownership"
+	var before := _sample(check, world, visit, owner)
+	if before.is_empty() or before.tabLock != 0 or before.tab.hilite != 0 or before.held or before.highlightKey != 0 \
+			or Keys.native_chord(int(session.world_input.key_bindings.active.normal.values.get(97, 0))) != TAB:
+		return "No idle TabTarget owner with stock Tab highlighting %s" % [before]
+	var proof := {"before":before, "legacyIdle":true, "requests":0, "stale":0}
+	visit.tabTarget = proof
+	var desktop = session.gameplay_ui.desktop
+	var requested := func(_request: Dictionary): proof.requests += 1
+	desktop.request.connect(requested)
+	var issue := await _exercise(check, world, visit, owner, proof)
+	if is_instance_valid(desktop): desktop.request.disconnect(requested)
+	if not issue.is_empty(): return issue
+	if proof.requests != 0: return "Target input issued an unexpected desktop command"
+	proof.success = true
+	return ""
+
+static func camera(check, world, visit: Dictionary) -> String:
+	var session = check.session
+	var owner = session.gameplay_ui.alloy_interact
+	var initial := _sample(check, world, visit, owner)
+	if initial.is_empty() or initial.tabLock or not visit.tabTarget.success:
+		return "No idle target for CX lock-on"
+	var follow: Dictionary = session._alloy_renderer.stats().cameraFollow
+	var proof := {"solves":follow.solves, "yaw":session.controller.follow_state.state.yaw}
+	visit.tabCamera = proof
+	var binding := {"key":KEY_F, "modifiers":0}
+	Drive._key(session.root, binding, true)
+	var lock := _sample(check, world, visit, owner, true)
+	Drive._key(session.root, binding, false)
+	if lock.is_empty() or lock.tab.aim != 2 or lock.tabLock <= 0 or lock.tab.presses != initial.tab.presses + 1 \
+			or lock.tab.cycles != initial.tab.cycles or lock.tab.clicks != initial.tab.clicks:
+		return "CX did not lock the camera on the F edge"
+	proof.id = lock.tabLock
+	for frame in 60:
+		await session.process_frame
+		var live := _sample(check, world, visit, owner, true)
+		if live.is_empty() or live.tabLock != lock.tabLock or live.tab.aim != 2:
+			return "Camera lock did not survive release"
+		follow = session._alloy_renderer.stats().cameraFollow
+		if follow.gate or follow.solves < proof.solves + 3 or not _identity(session, owner, live): continue
+		proof.followed = follow.solves
+		proof.followYaw = session.controller.follow_state.state.yaw
+		Drive._key(session.root, binding, true)
+		Drive._key(session.root, binding, false)
+		var free := _sample(check, world, visit, owner)
+		if free.is_empty() or free.tabLock != lock.tabLock or free.tab.aim != 0 or free.tab.presses != lock.tab.presses + 1 \
+				or free.tab.clears != lock.tab.clears or free.tab.cycles != lock.tab.cycles or not _identity(session, owner, free):
+			return "Second F did not release only the camera"
+		Drive._key(session.root, CLEAR, true)
+		Drive._key(session.root, CLEAR, false)
+		var cleared := _sample(check, world, visit, owner)
+		if cleared.is_empty() or cleared.tabLock != 0 or cleared.tab.clears != initial.tab.clears + 1:
+			return "Failed to release the camera target"
+		proof.success = true
+		return ""
+	return "No active camera follow solves under the native lock"

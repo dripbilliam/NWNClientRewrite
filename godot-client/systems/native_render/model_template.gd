@@ -145,8 +145,8 @@ class Placement:
 	func renderer_alpha_model_indices() -> Array[int]:return [0] if not retired else []
 	func set_renderer_alpha(value: float,indices: Array=[0]) -> bool:
 		StaticDrawInvalidation.withdraw(self,"renderer-alpha");return _ensure_renderer_alpha() and renderer_alpha.set_alpha(value,indices)
-	func set_renderer_vector(channel: int,value: Variant,indices: Array=[0]) -> bool:
-		StaticDrawInvalidation.withdraw(self,"renderer-vector");return _ensure_renderer_alpha() and renderer_alpha.set_vector(channel,value,indices)
+	func set_renderer_vector(channel: int,value: Variant,indices: Array=[0],request_glow: Variant=null) -> bool:
+		StaticDrawInvalidation.withdraw(self,"renderer-vector");return _ensure_renderer_alpha() and renderer_alpha.set_vector(channel,value,indices,request_glow)
 	func set_presentation_draw_enabled(value: bool,indices: Array=[0]) -> bool:
 		StaticDrawInvalidation.withdraw(self,"presentation-draw");return _ensure_renderer_alpha() and renderer_alpha.set_presentation_draw_enabled(value,indices)
 	var retired:=false
