@@ -11,8 +11,9 @@ var text_owner
 var catalog
 var wanted: bool:
 	get: return visible
+var help_prefix := ""
 var help_refs: Array:
-	get: return [state.help_title, state.help_description] if _has_help else []
+	get: return _help_sources()
 var modal_lease := preload("res://systems/native_data/modal_lease.gd").new()
 var _modal_kind := ""
 var _creator
@@ -107,6 +108,12 @@ func close() -> void:
 func _caption_slots() -> Array:
 	return [0, 1, 2, 3, 4] if _has_help else [0, 1, 2]
 
+func _help_sources() -> Array:
+	return [state.help_title, state.help_description] if _has_help else []
+
+func _help_changed() -> void:
+	presented = false
+
 func _labels(first := false) -> String:
 	if first or _text_revision != text_owner.revision:
 		for slot in _caption_slots():
@@ -118,12 +125,13 @@ func _labels(first := false) -> String:
 	if not _has_help: return ""
 	var changed: bool = _help_revision != data_text.revision or _shown_help != help_refs
 	if changed:
-		presented = false
+		_help_changed()
 		_lists[1].top = 0
 	if first or changed:
 		var refs := help_refs
 		for index in refs.size():
-			var issue := _label(5 + index, data_text.raw({"strRef":refs[index]}) if refs[index] >= 0 else "")
+			var value: String = data_text.raw({"strRef":refs[index]}) if refs[index] >= 0 else ""
+			var issue := _label(5 + index, help_prefix + value if index == 1 else value)
 			if not issue.is_empty(): return issue
 		_shown_help = refs
 		_help_revision = data_text.revision

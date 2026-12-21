@@ -273,7 +273,18 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		alignment.prepared.connect(place)
 		alignment.start()
 	alignment.finished.connect(alignment_result)
-	attributes=preload("res://systems/native_attributes_chooser.gd").new();surface.add_child(attributes);attributes.configure(painter,text,base_catalog,cache_path);attributes.prepared.connect(place);attributes.action_requested.connect(attributes_action);attributes.finished.connect(attributes_result);attributes.start()
+	if alloy_creator!=null:
+		attributes=load("res://tools/alloy/cx_creation_attributes.gd").new()
+		add_child(attributes)
+		attributes.setup(alloy_creator,self,text,base_catalog)
+	else:
+		attributes=preload("res://systems/native_attributes_chooser.gd").new()
+		surface.add_child(attributes)
+		attributes.configure(painter,text,base_catalog,cache_path)
+		attributes.prepared.connect(place)
+		attributes.start()
+	attributes.action_requested.connect(attributes_action)
+	attributes.finished.connect(attributes_result)
 	packages=preload("res://systems/native_package_chooser.gd").new();surface.add_child(packages);packages.configure(painter,text,base_catalog,cache_path);packages.prepared.connect(place);packages.finished.connect(packages_result);packages.start()
 	skills=preload("res://systems/native_skills_chooser.gd").new();surface.add_child(skills);skills.configure(painter,text,base_catalog,cache_path);skills.prepared.connect(place);skills.action_requested.connect(skills_action);skills.finished.connect(skills_result);skills.start()
 	feats=preload("res://systems/native_feats_chooser.gd").new();surface.add_child(feats);feats.configure(painter,text,base_catalog,cache_path);feats.prepared.connect(place);feats.action_requested.connect(feats_action);feats.finished.connect(feats_result);feats.start()
@@ -388,7 +399,10 @@ func bind_attributes(value_scope: Array,values: Dictionary,recommended: bool,act
 	if changed and not attributes_applying and child=="abilitiesbutton" and scope==attributes_scope:
 		serial+=1;ticket=scope+[serial,child];open_attributes()
 	return true
-func open_attributes() -> void:attributes.set_context(attributes_context,attributes_recommended,attributes_text,ticket);attributes.open()
+func open_attributes(bind:=true) -> void:
+	if bind: attributes.set_context(attributes_context,attributes_recommended,attributes_text,ticket)
+	if alloy_creator!=null: attributes.open_choice()
+	else: attributes.open()
 func bind_packages(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,enter: Callable,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var text_revision: int=int(active_text.revision) if active_text!=null else -1
@@ -511,6 +525,7 @@ func alloy_dialog():
 		"portraitbutton":return portrait
 		"classbutton":return class_chooser
 		"alignbutton":return alignment
+		"abilitiesbutton":return attributes
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
@@ -631,10 +646,10 @@ func attributes_action(operation: String,index: int,value_ticket: Array) -> void
 func attributes_result(accepted: bool,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="abilitiesbutton":return
 	if not accepted:accept_child(value_ticket,2);return
-	if not attributes_commit.is_valid():attributes.open();return
+	if not attributes_commit.is_valid():open_attributes(false);return
 	attributes_applying=true;var result: Variant=attributes_commit.call(scope.duplicate());attributes_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0))!=0x8003:attributes.open();return
+	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0))!=0x8003:open_attributes(false);return
 	accept_child(value_ticket,0x8003)
 func packages_result(operation: String,selected: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="packagesbutton":return

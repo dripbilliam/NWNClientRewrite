@@ -95,6 +95,7 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.class_chooser,source_frontend)
 	source_frontend.alignment.set_modal_owner(ui.modal_order,"other")
 	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.alignment,source_frontend)
+	if alloy: source_frontend.attributes.set_modal_owner(ui.modal_order,"other")
 	source_frontend.packages.set_modal_owner(ui.modal_order,"other")
 	ui.modal_surfaces.bind_layer(source_frontend.packages,source_frontend)
 	source_frontend.skills.set_modal_owner(ui.modal_order,"other")

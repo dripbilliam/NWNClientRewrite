@@ -140,11 +140,16 @@ internal sealed partial class LiveArea
                 else SetStoreText(id, value, false);
                 return;
             }
+            SetDynamicField(id, value, slot is Description or Status);
+        }
+
+        private static void SetDynamicField(DbId id, string value, bool wrap)
+        {
             // Dynamic fields may be genuinely empty. Keep the raw inline
             // colour tags in the document for CX to measure, wrap and draw.
             TextDoc doc = TextObjects.Of(id)!;
             if (value.Length == 0 && doc.LineCount == 0) TextSlots.SetText(id, ReadOnlySpan<byte>.Empty);
-            SetStoreText(id, WindowInputs.EncodeChat(value), slot is Description or Status);
+            SetStoreText(id, WindowInputs.EncodeChat(value), wrap);
         }
 
         internal Vector4 PlaceDetails(int x, int y, int pressed, int hover, int enabled, int checks, int scroll, float sizeTime)
@@ -230,7 +235,7 @@ internal sealed partial class LiveArea
             int slot = Array.IndexOf(_controls, hit);
             if (slot >= 0) return slot;
             slot = Array.IndexOf(_labels, hit);
-            if (slot <= Title) return slot;
+            if (HasCreationHelp || slot <= Title) return slot;
             // A caption attached to a field or checkbox shares its hover.
             return Array.IndexOf(_controls, SceneDb.ObjAttachTo[hit.Index]);
         }

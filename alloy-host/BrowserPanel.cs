@@ -51,14 +51,14 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
             _editors = new PanelEditor?[role == Login ? 3 : 2];
-            int count = IsAlignment ? AlignmentTags.Length : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsAttributes ? AttributeValue + AttributeCount : IsAlignment ? AlignmentTags.Length : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -82,6 +82,7 @@ internal sealed partial class LiveArea
             IsChooser ? slot is >= 0 and <= 5 or >= 9 and <= 11 :
             IsCreation ? slot is >= 0 and < CreationTitle :
             Role == Connect ? slot == 1 :
+            IsAttributes ? slot is >= 0 and < 3 or >= AttributeDown and < AttributeCost :
             IsAlignment ? slot is >= 0 and < 3 or >= FirstAlignment and <= LastAlignment :
             IsClassChoice ? slot is >= 0 and < 3 :
             Role is Details or Gender or Race ? slot is >= 0 and < 4 :
@@ -106,6 +107,7 @@ internal sealed partial class LiveArea
                 Race => ("cg_race", RaceTags),
                 ClassChoice => ("cg_class", ClassTags),
                 Alignment => ("cg_alignment", AlignmentTags),
+                Attributes => ("cg_attributes", AttributeTags),
                 Portrait => ("cg_portrait", PortraitTags),
                 Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
@@ -120,7 +122,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
-                Gender or Race or ClassChoice or Alignment => "pnl_chr_genm",
+                Gender or Race or ClassChoice or Alignment or Attributes => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
@@ -135,7 +137,8 @@ internal sealed partial class LiveArea
             for (int slot = 0; slot < tags.Length; ++slot)
             {
                 if (tags[slot] is not { } tag) continue;
-                int type = IsPortrait && slot == PortraitPreview ? 3 :
+                int type = IsPortrait && slot == PortraitPreview || IsAttributes && slot == AttributeGroup ? 3 :
+                    IsAttributes && slot is >= AttributeName and < AttributeDown ? 9 :
                     IsEdit(slot) || IsStatusMessage(slot) || HasCreationHelp && slot == CreationHelp ||
                     HasChoiceList && slot == ChoiceList ? 8 : IsCheck(slot) ? 2 :
                     slot == 2 && Role is not (Confirm or Subrace or Portrait) && !HasCreationHelp ? 1 : IsButton(slot) ? 9 : 5;
@@ -150,6 +153,11 @@ internal sealed partial class LiveArea
                 {
                     owner = AttachBrowserControl(slot, source, _panel);
                     if (IsPortrait && slot == PortraitPreview) { CreatePortraitGrid(); continue; }
+                    if (IsAttributes && slot is AttributeGroup or >= AttributeName and < AttributeDown)
+                    {
+                        CreateAttributeGroup(slot, source, owner);
+                        continue;
+                    }
                     if (HasCreationHelp && slot == CreationHelp) { CreateCreationHelp(source); continue; }
                     if (HasChoiceList && slot == ChoiceList) { CreateChoiceList(source); continue; }
                     if (type != 8 || IsStatusMessage(slot)) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
@@ -267,7 +275,8 @@ internal sealed partial class LiveArea
             {
                 DbId control = _controls[slot], text = _labels[slot];
                 if (!control.IsNull && (!SceneDb.Objects.Valid(control) ||
-                    SceneDb.ObjScene[control.Index] != _scene || SceneDb.ObjAttachTo[control.Index] != _panel))
+                    SceneDb.ObjScene[control.Index] != _scene ||
+                    SceneDb.ObjAttachTo[control.Index] != (IsAttributes ? AttributeParent(slot) : _panel)))
                     throw new InvalidOperationException($"Detached browser control {slot}.");
                 if (text.IsNull) continue;
                 DbId parent = slot switch
@@ -276,6 +285,7 @@ internal sealed partial class LiveArea
                     NotFullLabel when Role == Filters => _controls[NotFull],
                     ModuleLabel when Role == Filters => _controls[FirstEdit],
                     CreationHelpTitle when HasCreationHelp => DescriptionBox,
+                    >= AttributeValue when IsAttributes => AttributeParent(slot),
                     _ => control.IsNull ? _panel : control
                 };
                 if (TextObjects.Of(text) == null || SceneDb.ObjScene[text.Index] != (HasCreationHelp && slot == CreationHelp ? _descriptionScene : _scene) ||
@@ -308,6 +318,12 @@ internal sealed partial class LiveArea
             if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (Role == Details) { DetailLabel(slot, text); return; }
+            if (IsAttributes && AttributeNumber(slot))
+            {
+                if (_requested) throw new InvalidOperationException("Already submitted ability values.");
+                SetDynamicField(_labels[slot], text, false);
+                return;
+            }
             if (HasCreationHelp && slot is CreationHelpTitle or CreationHelp) { SetCreationHelp(slot, text); return; }
             if (HasRecord) { SetChooserLabel(slot, text); return; }
             if (IsList) { SetListLabel(slot, text); return; }
@@ -385,8 +401,9 @@ internal sealed partial class LiveArea
         internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? alignment = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race => 15, ClassChoice => 7, Alignment => AlignmentButtons, _ => 0 };
-            bool Valid(int slot) => slot == -1 || IsButton(slot) || IsAlignment && slot == 4 || HasChoiceList && (slot == 4 ||
+            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race => 15, ClassChoice => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
+            bool Valid(int slot) => slot == -1 || IsButton(slot) || IsAlignment && slot == 4 ||
+                IsAttributes && AttributeHelpHit(slot) || HasChoiceList && (slot == 4 ||
                 slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count) ||
                 IsPortrait && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count;
             if (IsAlignment != alignment.HasValue || alignment is < -1 or > 8 ||
@@ -413,7 +430,12 @@ internal sealed partial class LiveArea
             {
                 if (!IsButton(slot)) continue;
                 string clip;
-                if (HasChoiceList || IsPortrait || IsAlignment)
+                if (IsAttributes && slot >= AttributeDown)
+                {
+                    // ctl_cg_btn_skdn and ctl_cg_btn_skup have only up and down.
+                    clip = pressed == slot && (checks & (1 << slot)) != 0 ? "down" : "up";
+                }
+                else if (HasChoiceList || IsPortrait || IsAlignment || IsAttributes)
                 {
                     bool active = (checks & (1 << slot)) != 0;
                     if (IsAlignment && slot >= FirstAlignment)
@@ -449,7 +471,7 @@ internal sealed partial class LiveArea
             _checked = Role == Profile && checks != 0;
             if (Role is Filters or Gender) _checks = checks;
             if (IsAlignment) _checks = marked;
-            if (HasChoiceList || IsPortrait || IsAlignment) _enabled = checks;
+            if (HasChoiceList || IsPortrait || IsAlignment || IsAttributes) _enabled = checks;
             if (!_placed) HitFeed.Fold();
             _placed = true;
         }
@@ -640,6 +662,7 @@ internal sealed partial class LiveArea
                     creation = IsCreation ? new { encouraged = _creationEncouraged, record = RecordStats } : null,
                     gender = IsGender ? DescriptionReceipt() : null,
                     alignment = IsAlignment ? DescriptionReceipt() : null,
+                    attributes = IsAttributes ? AttributeStats() : null,
                     race = IsRace ? ChooserStats : null,
                     classChoice = IsClassChoice ? ChooserStats : null,
                     portrait = IsPortrait ? PortraitStats : null,

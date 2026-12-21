@@ -21,7 +21,7 @@ internal sealed partial class LiveArea
             "LGButton", "LNButton", "LEButton", "NGButton", "TNButton", "NEButton", "CGButton", "CNButton", "CEButton"
         ];
         private bool IsAlignment => Role == Alignment;
-        internal bool HasCreationHelp => IsGender || IsAlignment || HasChoiceList;
+        internal bool HasCreationHelp => IsGender || IsAlignment || IsAttributes || HasChoiceList;
         private bool _creationHelpMeasured;
 
         private void CreateCreationHelp(GffStruct source)
