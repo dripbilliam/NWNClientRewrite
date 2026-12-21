@@ -50,6 +50,23 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 			or not source.get("replicated", {}).get("nativeHighlightAdmission", false) \
 			or point.size() != 3 or absf(float(point[1]) - 29.0) > 0.11:
 		return "CX did not choose a disclosed front-row DensePerf brazier: " + str(target)
+	var input = session.gameplay_ui.alloy_interact._source
+	var ids: PackedInt64Array = input.target_area_ids()
+	var player: Dictionary = input.target_object(desktop.actor_id)
+	var object: Dictionary = input.target_object(target)
+	var received: Dictionary = desktop.actor().replicated
+	if not ids.has(desktop.actor_id) or not ids.has(target) or not input.target_object(INVALID).is_empty() \
+			or player.get("type") != 5 or not player.visible or player.position != session.world.motion.objects[desktop.actor_id].render \
+			or player.aiFlags != received.field8D4 or player.combatState != received.field700 or player.attitude != received.reaction \
+			or not Lifetime.matches(desktop.actor(), player.lifetime) or object.get("type") != 9 or not object.visible \
+			or not object.highlightable or not Lifetime.matches(source, object.lifetime) or object.position != Vector3(point[0],point[1],point[2]):
+		return "Missing CX target inputs for %s and %s, %s" % [player, object, ids.size()]
+	var frame := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, session.world, target)
+	if frame.get("id") != target or frame.position != object.position or frame.connection != session.session_connection \
+			or frame.knownLifetime != source.clientKnownLifetime or frame.nativeLifetime != source.nativeLifetime:
+		return "Target frame facts belong to another object " + str(frame)
+	proof.targetInputs = {"areaObjects":ids.size(), "combat":player.combatState, "flags":player.aiFlags,
+			"attitude":player.attitude, "disclosure":frame.knownLifetime, "highlightable":object.highlightable}
 	proof.target = target
 	proof.position = point
 	if previous.is_empty():

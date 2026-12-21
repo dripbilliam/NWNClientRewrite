@@ -52,6 +52,45 @@ func _interaction_visible(source: Dictionary, id: int, kind: int, identity: Arra
 	return placed.get("objectType") == kind and InteractLifetime.matches(placed, identity) \
 			and world.alloy_placement_current(id, world.instances.get(id))
 
+# TabTarget reads the area in disclosure order, including the player.
+# Supply the raw fields. CX owns pickability, range, projection and order.
+func target_area_ids() -> PackedInt64Array:
+	var ids := PackedInt64Array()
+	if _interaction_scope().is_empty(): return ids
+	for source: Dictionary in ui.desktop.objects.values():
+		if source.get("areaId") == session.world.area_id and not source.get("replicationRemoved", false) \
+				and not source.get("destroyed", false):
+			ids.append(int(source.id))
+	return ids
+
+func target_object(id: int) -> Dictionary:
+	if _interaction_scope().is_empty(): return {}
+	var source: Dictionary = ui.desktop.objects.get(id, {})
+	var kind := int(source.get("objectType", 0))
+	if source.get("id") != id or source.get("areaId") != session.world.area_id or source.get("replicationRemoved", false) \
+			or source.get("destroyed", false) or kind not in [5, 9, 10]: return {}
+	var state: Dictionary = source.get("replicated", {})
+	var identity := InteractLifetime.token(source)
+	var model: Node3D = session.world.instances.get(id)
+	var facts := {"type":kind, "lifetime":identity,
+			"visible":_interaction_visible(source, id, kind, identity) and session.registry.target_reveal_admitted(id, model),
+			"highlightable":session._native_tab_admission(source)}
+	if kind == 5:
+		var position: Variant = session.world.motion.objects.get(id, {}).get("render")
+		if not position is Vector3 or not position.is_finite() or not state.has_all(["field8D4", "field700", "reaction"]): return {}
+		facts.position = position
+		facts.aiFlags = int(state.field8D4)
+		facts.combatState = state.field700
+		facts.attitude = int(state.reaction)
+	else:
+		var point := InteractObjects.nwn_position(source)
+		if point.size() != 3: return {}
+		facts.position = Vector3(point[0], point[1], point[2])
+		if not facts.position.is_finite(): return {}
+	var colour: Variant = state.get("light", {}).get("position")
+	if colour is Array and colour.size() == 3: facts.hiliteColour = Vector3(colour[0], colour[1], colour[2])
+	return facts
+
 func _interaction_thing(source: Dictionary, id: int, kind: int, players: Dictionary) -> Array:
 	var state: Dictionary = source.get("replicated", {})
 	var position: Vector3
