@@ -311,6 +311,12 @@ public static unsafe partial class LiveClient
             LightmapBake.BeginAreaLoad();
             AttachCatalog(catalog);
             InstalledPalettes.Load();
+            // Cold area entry may request a shader notice before a menu or
+            // world frame. Use the bound catalog and the actual CX device.
+            int beforeGui = AlloyRenderer.FrameSeq;
+            if (!GuiPassVk.PrepareStandalone(_vk!, _log!) || _vk!.Faults != 0 ||
+                _vk.HostFrameHeld || AlloyRenderer.FrameSeq != beforeGui)
+                throw new InvalidOperationException("CX GUI startup failed before world admission.");
             _file!.WriteLine(PltPalettes.Note());
             CasterPass.ShadowObservation.BeginArea();
             _areaStart = _vk!.Presents;
