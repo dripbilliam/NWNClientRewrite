@@ -1156,6 +1156,24 @@ func _process(_delta: float) -> void:
 			current.connection = session.session_connection
 			current.epoch = int(current.generation)
 			current.area_id = session.world.area_id
+			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DEVICE_CHECK") == "1":
+				var receipt: Variant = current.get("device")
+				if not receipt is Dictionary or receipt.connection != current.connection or receipt.properties < 2:
+					_fail("CX did not announce this connection")
+					return
+				if not result.visits.is_empty() and (receipt.session == result.visits[0].device.session) != _traveling:
+					_fail("CX changed login during travel or retained one on rejoin")
+					return
+				if OS.get_environment("NWNANALOG_ALLOY_POLICY_CHECK") != "":
+					var retain := OS.get_environment("NWNANALOG_ALLOY_POLICY_CHECK") == "retain"
+					var held: bool = result.visits.is_empty() or (_traveling and retain)
+					# The retain fixture sends only on the first login. A release
+					# after rejoin would conceal a stale hold from that login.
+					var expected: int = 1 if held else (0 if retain else (2 if _traveling else 1))
+					if receipt.received != expected or receipt.enforced != held \
+							or receipt.enabled == held or receipt.held != int(held):
+						_fail("Unexpected CX server camera policy " + str(receipt))
+						return
 			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1" and not result.visits.is_empty():
 				var issue := _interact_admission(current)
 				if not issue.is_empty():
@@ -1684,6 +1702,17 @@ func _process(_delta: float) -> void:
 			if session.root.transparent_bg or current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != result.visits.size() + 1 + int(result.has("item_visit")):
 				_fail("Previous area was not retired")
 				return
+			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DEVICE_CHECK") == "1":
+				var device: Dictionary = current.device
+				if device.connection != -1 or device.properties or device.received or device.held or device.enforced:
+					_fail("Retired server retained CX state")
+					return
+				if result.visits.size() < 2 and OS.get_environment("NWNANALOG_ALLOY_POLICY_CHECK") != "":
+					var path := OS.get_environment("NWNANALOG_ALLOY_RELAY_READY")
+					if not path.is_empty():
+						if not FileAccess.file_exists(path): return
+						var ready: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+						if not ready is Dictionary or ready.get("admission") != 2: return
 			if result.visits.size() < 2:
 				_advance("main menu")
 				return

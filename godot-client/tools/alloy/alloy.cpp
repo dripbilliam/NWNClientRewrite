@@ -56,7 +56,7 @@ struct Client {
  int (*start_window)(int64_t, int);
  int (*device_open)(int64_t);
  int (*device_receive)(int64_t, const uint8_t*, int);
- int (*device_event)(int64_t, void*, void (*)(void*, int, const char*));
+ int (*device_event)(int64_t, void*, void (*)(void*, const char*, int, const char*));
  int (*device_close)(int64_t);
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
@@ -1916,9 +1916,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::DeviceEvent: {
    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
-   rc = client.device_event(signed64, &*result, [](void* out, int minor, const char* body) noexcept {
+   rc = client.device_event(signed64, &*result, [](void* out, const char* kind, int number, const char* body) noexcept {
     auto& values = *static_cast<Variant*>(out);
-    values.append(Variant(static_cast<int64_t>(minor)));
+    values.append(Variant(kind));
+    values.append(Variant(static_cast<int64_t>(number)));
     values.append(Variant(body));
    });
    break;

@@ -36,6 +36,14 @@ export function chatSwearFilterDeviceProperty(enabled){
  if(typeof enabled!=='boolean')throw new Error('Invalid native chat swear-filter property');
  return integerDeviceProperty(chatSwearFilterProperty,Number(enabled));
 }
+// CX supplies the complete login set and any subsequent capability refresh.
+// A version of zero is valid, including withdrawal of a previously live item.
+export function cxDeviceProperty(name,value){
+ if(typeof name!=='string'||!Number.isInteger(value)||value<0||value>0x7fffffff||
+    !(name==='CX_ENABLED'?value===1:name==='cx_version'||/^cx_cap_[a-z][a-z0-9_]{0,55}$/.test(name)))
+  throw new Error('Invalid CX device property');
+ return integerDeviceProperty(encodeGffText(name),value);
+}
 // Native login1407a31b0 sends nothing when client waypoint478 is empty.
 // A configured waypoint is text passed to1407c21f0, never a guessed object ID.
 export function loginWaypointResponse(waypoint){

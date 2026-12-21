@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EventEmitter} from 'node:events';
+import {EventEmitter,once} from 'node:events';
+import {NativeCommandPump} from '../native-command-pump.mjs';
+import {createCxDeviceLink} from './cx_device_link.mjs';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {writeGff,gffRecord} from '../../../src/gff_writer.js';
 import {NativeMessageWriter} from '../../../src/native_message.js';
@@ -18,7 +20,7 @@ function fixture(){
  const peer=new EventEmitter(),sent=[],events=[],diagnostics=[];
  peer.sendGameMessage=async packet=>sent.push(Uint8Array.from(packet));
  peer.disconnect=async()=>{};
- const session=new NetworkGameSession({peer,identity:{dispose(){}},build:{build:{},dispose(){}},
+ const session=new NetworkGameSession({peer,identity:{dispose(){}},build:{build:{number:8193,revision:37,postfix:17},dispose(){}},
   resources:{},onDiagnostic:value=>diagnostics.push(value)});
  session.on('message',event=>events.push(event.message));
  const receive=async(...packets)=>{
@@ -83,4 +85,141 @@ test('A native receiver exception closes the owner without exposing callback tex
  assert.deepEqual(events.map(m=>m.kind),['character-confirmed']);
  assert.equal(diagnostics.length,1);
  assert.doesNotMatch(JSON.stringify([diagnostics,events,session.state()]),/private callback|80,54,68/);
+});
+
+const moduleInfo=wire(3,1,w=>{
+ w.writeStringBytes(Buffer.from('module'));
+ w.writeBool(false);w.writeStringBytes(Buffer.from('Module'));
+ w.writeByte(2);w.writeCResRef(Buffer.alloc(16));w.writeDword(0);w.writeByte(0);
+ for(let i=0;i<4;i++)w.writeBool(false);
+});
+const enabled={kind:'cx-property',name:'CX_ENABLED',value:1};
+const version={kind:'cx-property',name:'cx_version',value:2003004};
+const capability={kind:'cx-property',name:'cx_cap_palette',value:1};
+const complete={kind:'cx-login-complete'};
+const contact={kind:'cx-contact',minor:70,ascii:'test@example.invalid'};
+const event={kind:'cx-ui-event',minor:72,ascii:'menu;'};
+
+function linkFixture(timeoutMs){
+ const f=fixture(),{session}=f,connection=3,privateFrames=[];
+ const link=createCxDeviceLink({timeoutMs,current:(owner,id)=>owner===session&&id===connection&&!session.closed&&session.phase!=='transferring',
+  send:(id,value)=>{assert.equal(id,connection);privateFrames.push(value);}});
+ link.attach(session,connection);
+ const command=async data=>{
+  const message={connection,...data};
+  if(!link.admit(session,message))return false;
+  await link.dispatch(session,message);
+  return true;
+ };
+ return {...f,connection,link,command,privateFrames};
+}
+
+function checkProperty(packet,{name,value}){
+ const bytes=Buffer.from(packet);
+ assert.deepEqual([...bytes.subarray(0,3)],[112,54,1]);
+ assert.equal(bytes.length,20+name.length);
+ assert.equal(bytes.readUInt32LE(3),bytes.length-1);
+ assert.equal(bytes.readUInt32LE(7),name.length);
+ assert.equal(bytes.toString('ascii',11,11+name.length),name);
+ assert.equal(bytes.readInt32LE(11+name.length),1);
+ assert.equal(bytes.readInt32LE(15+name.length),value);
+ assert.equal(bytes.at(-1)>>>5,3);
+}
+
+test('CX announcements precede module-ready, with exact device properties, optional contact and live withdrawal',async()=>{
+ const {session,submit,receive,link,connection,sent,command,privateFrames}=linkFixture();
+ await submit();
+ assert.equal(await command(enabled),false);
+ const opened=once(session,'message');
+ const delivery=receive(confirmation,moduleInfo);
+ await opened;
+ assert.deepEqual(privateFrames,[{kind:'cx-device-open'}]);
+ assert.equal(session.moduleReadySent,undefined);
+ assert.equal(await command({...enabled,connection:4}),false);
+ const pending=Promise.withResolvers(),started=Promise.withResolvers();
+ const original=session.peer.sendGameMessage;
+ session.peer.sendGameMessage=async bytes=>{
+  if(bytes[2]===70){started.resolve();await pending.promise;}
+  await original(bytes);
+ };
+ const errors=[];
+ const pump=new NativeCommandPump(message=>link.dispatch(session,message),error=>errors.push(error));
+ const queue=data=>{
+  const message={connection,...data};
+  assert.equal(link.admit(session,message),true);
+  return pump.push(message);
+ };
+ queue(enabled);queue(version);queue(capability);queue(contact);
+ const completion=queue(complete);
+ await started.promise;
+ assert.equal(sent.length,3);
+ assert.equal(session.moduleReadySent,undefined);
+ pending.resolve();
+ await completion;await delivery;
+ assert.deepEqual(errors,[]);
+ assert.equal(sent.length,5);
+ [enabled,version,capability].forEach((property,i)=>checkProperty(sent[i],property));
+ assert.deepEqual(sent[3],Uint8Array.of(112,54,70,...Buffer.from(contact.ascii)));
+ assert.deepEqual([...sent[4]],[112,3,2]);
+ assert.equal(session.nativeCxLogin,null);
+ await command({...capability,value:0});checkProperty(sent[5],{...capability,value:0});
+ await command(event);assert.deepEqual(sent[6],Uint8Array.of(112,54,72,...Buffer.from(event.ascii)));
+ await receive(confirmation);
+ assert.equal(privateFrames.length,1);
+ await session.disconnect();
+});
+
+test('Only admissible CX fields reach the peer, old queued sends expire and completion needs no contact',async()=>{
+ const {session,submit,receive,link,command,connection,privateFrames,sent}=linkFixture();
+ await submit();
+ const opened=once(session,'message'),delivery=receive(confirmation);
+ await opened;
+ for(const invalid of [version,capability,complete,event,contact,{...enabled,value:0},{...enabled,extra:1}])
+  await assert.rejects(command(invalid));
+ await command(enabled);await command(version);
+ for(const name of ['gui_scale','cx_enabled','cx_cap_','cx_cap_not allowed','cx_cap_x\n','cx_version\0','cx_cap_1','cx_cap_'+ 'x'.repeat(100)])
+  await assert.rejects(command({...version,name}));
+ for(const value of [-1,0x80000000,0.5,true,'1'])
+  await assert.rejects(command({...capability,value}));
+ for(const invalid of [enabled,{...contact,minor:72},{...contact,ascii:'x\nx'}, {...complete,extra:1}])
+  await assert.rejects(command(invalid));
+ await command(complete);await delivery;
+ for(const invalid of [complete,enabled,contact,{...event,minor:70}])await assert.rejects(command(invalid));
+ const old={connection,...event};
+ assert.equal(link.admit(session,old),true);
+ await receive(wire(2,18,w=>w.writeDword(1)));
+ assert.equal(privateFrames.at(-1).kind,'cx-device-close');
+ assert.equal(await command(enabled),false);
+ await submit();
+ const reopened=once(session,'message'),retry=receive(confirmation);
+ await reopened;
+ await command(enabled);await command(version);await command(complete);await retry;
+ await link.dispatch(session,old);
+ assert.equal(sent.length,2);
+ session.phase='transferring';
+ assert.equal(await command(event),false);
+ await session.disconnect();
+});
+
+test('Interrupted CX admission cannot release a later module-ready, ordinary sessions do not wait',async()=>{
+ for(const operation of ['disconnect','retire','timeout']){
+  const {session,submit,receive,link,sent}=linkFixture(operation==='timeout'?10:undefined);
+  await submit();
+  const opened=once(session,'message'),delivery=receive(confirmation,moduleInfo);
+  await opened;
+  if(operation==='disconnect')await session.disconnect();
+  else if(operation==='retire')link.retire(session);
+  else await new Promise(resolve=>setTimeout(resolve,30));
+  await delivery;
+  assert.equal(session.closed,true);
+  assert.equal(session.nativeCxLogin,null);
+  assert.equal(session.nativeCxDevice,null);
+  assert.equal(sent.length,0);
+  if(operation==='timeout')assert.equal(session.clientFailure.cause.reason,'Native CX login announcement failed');
+  else assert.equal(session.clientFailure,undefined);
+ }
+ const {session,submit,receive,sent}=fixture();
+ await submit();await receive(confirmation,moduleInfo);
+ assert.deepEqual(sent,[Uint8Array.of(112,3,2)]);
+ await session.disconnect();
 });

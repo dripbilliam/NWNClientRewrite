@@ -309,37 +309,7 @@ const sendForConnection=(connection,value)=>{
 const cxDeviceOwner=(owner,connection)=>alloyRenderer&&authenticated&&!ending&&owner!=null&&
  owner===session&&owner===lobby.session&&!owner.closed&&owner.phase!=='transferring'&&
  Number.isSafeInteger(connection)&&connection===lobby.connection;
-function attachCxDevice(owner,connection){
- owner.on('message',({message})=>{
-  if(!cxDeviceOwner(owner,connection))return;
-  if(message.kind==='character-confirmed'&&owner.characterConfirmed&&!owner.nativeCxDevice){
-   sendForConnection(connection,{kind:'cx-device-open'});
-   owner.nativeCxDevice=bytes=>{
-    if(!cxDeviceOwner(owner,connection)||!owner.characterConfirmed)return false;
-    sendForConnection(connection,{kind:'cx-device',data:Buffer.from(bytes).toString('base64')});
-    return true;
-   };
-  }else if(message.kind==='character-rejected'&&!owner.characterConfirmed&&owner.nativeCxDevice){
-   owner.nativeCxDevice=null;
-   sendForConnection(connection,{kind:'cx-device-close'});
-  }
- });
-}
-// A queued event belongs to the admission that received it, including across
-// a character withdrawal and re-admission on the same peer.
-const cxUiAdmissions=new WeakMap();
-async function sendCxUiEvent(owner,message){
- if(!cxDeviceOwner(owner,message.connection)||!owner.characterConfirmed||!owner.nativeCxDevice||
-    cxUiAdmissions.get(message)!==owner.nativeCxDevice)return;
- const {minor,ascii}=message;
- if(Object.keys(message).length!==4||minor!==72||typeof ascii!=='string'||!ascii.length||
-    ascii.length>65535||/[^\x20-\x7e]/.test(ascii))throw Error('Invalid CX UI event');
- // ClientApi.SendAscii reserves exactly three bytes for p, major and minor.
- const packet=Buffer.alloc(3+ascii.length);
- packet.set([112,54,72]);
- packet.write(ascii,3,'ascii');
- await owner.peer.sendGameMessage(packet);
-}
+let cxDevice=null;
 const generalWork=require('./native-general-work-host.cjs').createGeneralWorkHost({send,currentConnection:()=>lobby?.connection??0});
 const rejectRetired=message=>{if(report.retiredCommands===undefined)report.retiredCommands=[];if(report.retiredCommands.length<64)report.retiredCommands.push({kind:message.kind,connection:message.connection,current:lobby.connection});};
 const ownsConnection=message=>session&&!session.closed&&Number.isSafeInteger(message.connection)&&message.connection===lobby.connection;
@@ -473,6 +443,7 @@ async function finish(reason){
  crashContext.record('finish-request');
  if(ending)return;if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('host','finish:start',{ending,success:report.success===true});ending=true;hostDelay.disable();clearInterval(timer);if(reason)report.failure=reason;
  developmentAssetWatcher?.stop();
+ cxDevice?.retire(session);
  generalWork.close();
  if(levelSourceCheck&&levelSourceHarness){report.levelUpSourceObservations=levelSourceHarness.snapshot();if(!report.levelUpSourceObservations.bounded){report.success=false;report.failure??='Source level-up observation bounds were exceeded';}}
  if(scriptFloatingCheck&&scriptFloatingHarness)report.scriptFloatingObservations=scriptFloatingHarness.snapshot();
@@ -1488,6 +1459,8 @@ async function finish(reason){
  for(const file of [output,nativeReport,...(creationApplyDiagnostic?[nativeReport+'.phases.jsonl',nativeReport+'.runtime.jsonl']:[])]){try{await fs.access(file);throw Error('Native report already exists');}catch(error){if(error.code!=='ENOENT')throw error;}}
  const {NativeCharacterPreviewStore}=await import('./native-character-preview-store.mjs');characterPreviewStore=await new NativeCharacterPreviewStore(path.join(portableData?path.join(portableData,'sessions'):path.join(root,'runtime-logs'),'native-character-previews',run)).open();
  const {NativeCommandPump}=await import('./native-command-pump.mjs');
+ const {createCxDeviceLink,isCxCommand}=await import('./alloy/cx_device_link.mjs');
+ if(alloyRenderer)cxDevice=createCxDeviceLink({current:cxDeviceOwner,send:sendForConnection});
  const {guiPanelEventForHost,guiPanelHeaderForHost}=await import('../../src/network_gui_panel_access.js');
  const {playerRosterHeader}=await import('../../src/network_player_roster.js');
  const {NativeDirectPortal}=await import('./native-direct-portal.mjs');
@@ -1657,6 +1630,7 @@ async function finish(reason){
  const macro=macroTrial?require('./alloy/macro_receipts.cjs').trial(report):null;
  const rememberVaultId=current=>{const state=sessionPersistence.get(current);if(state&&lobby.session===current&&lobby.connection===state.connection)state.vaultId=lobby.vaultId??state.vaultId;return state?.vaultId??null;};
  const retirePresentation=(current,connection)=>{
+  if(current?.nativeCxDevice)cxDevice.retire(current);
   if(current){networkApplicationJournal.retire(current);debugAssertJournal.retire(current);}
   if(current&&nativeClockOwner===current){nativeClockBridge.retire(current,nativeClockConnection);nativeClockOwner=null;nativeClockConnection=-1;}
   if(session!==current)return;
@@ -1960,7 +1934,7 @@ async function finish(reason){
  const attachLiveSession=(current,connection)=>{
   attach(current,connection);
   lobby.attach(current,connection);
-  if(alloyRenderer)attachCxDevice(current,connection);
+  if(alloyRenderer)cxDevice.attach(current,connection);
   networkApplicationJournal.attach(current,connection);
   debugAssertJournal.attach(current,connection);
  };
@@ -2057,7 +2031,7 @@ async function finish(reason){
  }
  let lastTellNotice = -Infinity;
  async function command(message,sessionAtDispatch=session,sendAtDispatch=send,scanSignal){
-  if(message.kind==='cx-ui-event')return sendCxUiEvent(sessionAtDispatch,message);
+  if(isCxCommand(message.kind))return cxDevice.dispatch(sessionAtDispatch,message);
   if(message.kind==='native-player-dm-login'||message.kind==='native-player-dm-logout'){
    await submitNativePlayerDmInput(message,sessionAtDispatch,lobby,authenticated&&!ending&&ownsConnection(message));
    return;
@@ -2791,9 +2765,11 @@ async function finish(reason){
   if(['inventory-open','inventory-close','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
  }
  const commandPump=new NativeCommandPump((message,scanSignal)=>command(message,session,send,scanSignal),(error,message)=>{
-  if(message.kind==='cx-ui-event'){
-   if(cxDeviceOwner(session,message.connection)&&cxUiAdmissions.get(message)===session.nativeCxDevice)
-    void finish('Native CX UI event delivery failed');
+  if(isCxCommand(message.kind)){
+   if(cxDevice?.owns(session,message)){
+    cxDevice.retire(session,'failed');
+    void finish('Native CX device delivery failed');
+   }
    return;
   }
   if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;
@@ -2819,6 +2795,7 @@ async function finish(reason){
  server=net.createServer(client=>{
   if(socket){client.destroy();return;}
   socket=client;report.nativeSocketConnected=true;let buffered='';
+  client.once('close',()=>{if(client===socket)cxDevice?.retire(session);});
   client.on('data',bytes=>{
    buffered+=bytes.toString('utf8');
    if(buffered.length>1024*1024){void finish('Native command exceeds bound');return;}
@@ -2827,12 +2804,9 @@ async function finish(reason){
     const line=buffered.slice(0,at);buffered=buffered.slice(at+1);
     try{
      const message=JSON.parse(line);
-     if(message.kind==='cx-ui-event'){
+     if(isCxCommand(message.kind)){
       if(!authenticated)throw Error('Native session handshake required');
-      if(cxDeviceOwner(session,message.connection)&&session.characterConfirmed&&session.nativeCxDevice){
-       cxUiAdmissions.set(message,session.nativeCxDevice);
-       commandPump.push(message);
-      }
+      if(cxDevice?.admit(session,message))commandPump.push(message);
       continue;
      }
      creationBridge('received',message.kind,Buffer.byteLength(line)+1,{connection:message.connection??null});

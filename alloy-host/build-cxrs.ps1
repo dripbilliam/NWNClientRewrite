@@ -60,6 +60,7 @@ $symbols = [regex]::Matches($api, '\bcxrs_vk_\w+(?=\()').Value | Sort-Object -Un
 if (-not $symbols) { throw 'No Vulkan imports found' }
 $symbols += 'cxrs_anim_pose_standalone_init', 'cxrs_anim_pose_standalone_retire', 'cxrs_anim_pose_standalone_shutdown'
 $symbols += 'cxrs_hotkey_server_link_standalone_start', 'cxrs_hotkey_server_link_standalone_receive', 'cxrs_hotkey_server_link_standalone_stop'
+$symbols += 'cxrs_hotkey_handshake_standalone_accept'
 $lib = [System.Runtime.InteropServices.NativeLibrary]::Load($built)
 try {
     foreach ($symbol in $symbols) { [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($lib, $symbol) }

@@ -101,7 +101,7 @@ public static unsafe partial class LiveClient
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
-                placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(),
+                placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(), device = DeviceReceipt(),
                 catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,

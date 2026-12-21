@@ -19,9 +19,48 @@ internal static class ServerLinkCheck
         {
             if (!ok) throw new InvalidOperationException("CX server link check failed at " + stage);
         }
-        void Open() => HotkeyServerLinkService.StartStandalone(log, (minor, body) => events.Add((minor, body)));
+        var announced = new List<(string, int)>();
+        int contacts = 0;
+        void Open()
+        {
+            HotkeyServerLinkService.StartStandalone(log, (minor, body) => events.Add((minor, body)));
+            HotkeyHandshakeService.AcceptStandalone((name, value) => announced.Add((name, value)), (minor, ascii) =>
+            {
+                Require(minor == HotkeyProtocol.AbuseContactMinor && ascii == HotkeyProtocol.AbuseContact,
+                    "original CX contact");
+                ++contacts;
+            });
+            Require(announced.Count >= 2 && announced[0] == ("CX_ENABLED", 1) &&
+                announced.Skip(1).SequenceEqual(Capabilities.Collect(Product.Version)), "live login properties");
+            Require(contacts == (HotkeyProtocol.AbuseContact.Length == 0 ? 0 : 1), "contact once");
+        }
+        void Close()
+        {
+            HotkeyHandshakeService.StopStandalone();
+            HotkeyServerLinkService.StopStandalone();
+            announced.Clear();
+            contacts = 0;
+            Capabilities.Refresh();
+            Require(announced.Count == 0, "stale property output");
+        }
         bool Feed(ReadOnlySpan<byte> bytes) => HotkeyServerLinkService.ReceiveStandalone(bytes);
         Require(initial && !master.Enforced && ServerPolicy.Count == 0 && ServerPolicy.Send == null, "clean startup");
+        // Fail after the refresh sender has been registered. Rust must return
+        // through the callback, and no subsequent change can reuse the sender.
+        bool rejected = false;
+        try
+        {
+            HotkeyHandshakeService.AcceptStandalone((n, v) => announced.Add((n, v)),
+                (_, _) => throw new InvalidOperationException("test callback detail"));
+        }
+        catch (InvalidOperationException error)
+        {
+            rejected = !error.ToString().Contains("test callback detail", StringComparison.Ordinal);
+        }
+        Require(rejected && announced.Count >= 2, "announcement callback failure");
+        announced.Clear();
+        Capabilities.Refresh();
+        Require(announced.Count == 0, "abandoned login sender");
         Open();
         try
         {
@@ -39,7 +78,7 @@ internal static class ServerLinkCheck
                 events[0] == (ServerPolicy.EventMinor, "inspect;7"), "outbound event");
             Require(Feed("P6Gfree.enabled=0\n"u8) && master.Enforced, "hold before disconnect");
         }
-        finally { HotkeyServerLinkService.StopStandalone(); }
+        finally { Close(); }
         Require(!master.Enforced && master.V == initial && ServerPolicy.Count == 0 &&
             !ServerPolicy.Emit("inspect", "8") && events.Count == 1, "retirement");
         bool accepted;
@@ -54,7 +93,7 @@ internal static class ServerLinkCheck
             Require(Feed("P6Gfree.enabled=0\n"u8) && master.Enforced &&
                 Feed("P6Gfree.*=\n"u8) && !master.Enforced, "wildcard release");
         }
-        finally { HotkeyServerLinkService.StopStandalone(); }
-        return "CX server link passed envelope, consent refusal, camera toggle, event, withdrawal and readmission checks.";
+        finally { Close(); }
+        return "CX server link passed login, envelope, consent refusal, camera toggle, event, withdrawal and readmission checks.";
     }
 }

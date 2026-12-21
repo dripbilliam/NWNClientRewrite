@@ -222,6 +222,9 @@ func device_message(connection: int, message: Dictionary) -> void:
 			if not _ensure_started(): return
 			if _accept(ClassDB.class_call_static(BACKEND, &"device_open", connection)):
 				_device_connection = connection
+				var session = get_tree()
+				if _device_events(session):
+					session.send({"kind":"cx-login-complete", "connection":connection})
 		"cx-device-close":
 			close_device(connection)
 		"cx-device":
@@ -241,7 +244,10 @@ func _device_events(session) -> bool:
 		var event: Variant = ClassDB.class_call_static(BACKEND, &"device_event", _device_connection)
 		if not event is Array: return _accept(event)
 		if event.is_empty(): break
-		session.send({"kind":"cx-ui-event", "connection":_device_connection, "minor":event[0], "ascii":event[1]})
+		if event[0] == "cx-property":
+			session.send({"kind":event[0], "connection":_device_connection, "value":event[1], "name":event[2]})
+		else:
+			session.send({"kind":event[0], "connection":_device_connection, "minor":event[1], "ascii":event[2]})
 	return true
 
 func _begin(world, shiny_water: bool) -> bool:

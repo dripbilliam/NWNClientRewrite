@@ -10,7 +10,17 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     private static long _deviceConnection = -1;
-    private static readonly Queue<(byte Minor, string Text)> DeviceEvents = [];
+    private static int _announced, _received;
+
+    private static object? DeviceReceipt() => !LiveArea.IsPrivateMenuTrial() ? null : new
+    {
+        connection = _deviceConnection,
+        properties = _announced, received = _received, held = ServerPolicy.Count,
+        enforced = CX.Services.Camera.FreeCam.Enabled.Enforced,
+        enabled = CX.Services.Camera.FreeCam.Enabled.V,
+        session = ServerPolicy.Session
+    };
+    private static readonly Queue<(string Kind, int Number, string Text)> DeviceEvents = [];
 
     private static void RequireDevice(long connection)
     {
@@ -32,10 +42,26 @@ public static unsafe partial class LiveClient
                 RequireDevice(connection);
                 if (minor != ServerPolicy.EventMinor || text.Contains('\0'))
                     throw new InvalidOperationException("Invalid CX UI event.");
-                DeviceEvents.Enqueue((minor, text));
+                DeviceEvents.Enqueue(("cx-ui-event", minor, text));
             });
             _deviceConnection = connection;
-            _log!.Info("CX device receiver attached to accepted character.");
+            try
+            {
+                HotkeyHandshakeService.AcceptStandalone((name, value) =>
+                {
+                    RequireDevice(connection);
+                    DeviceEvents.Enqueue(("cx-property", value, name));
+                    ++_announced;
+                }, (minor, text) =>
+                {
+                    RequireDevice(connection);
+                    if (minor != HotkeyProtocol.AbuseContactMinor || text != HotkeyProtocol.AbuseContact)
+                        throw new InvalidOperationException("Invalid CX announcement.");
+                    DeviceEvents.Enqueue(("cx-contact", minor, text));
+                });
+                _log!.Info("CX device receiver attached to accepted character.");
+            }
+            catch { ReleaseDevice(); throw; }
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -49,21 +75,23 @@ public static unsafe partial class LiveClient
             RequireDevice(connection);
             if (bytes == null || size < 3 || !HotkeyServerLinkService.ReceiveStandalone(new(bytes, size)))
                 throw new InvalidOperationException("CX rejected the server device envelope.");
+            ++_received;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly]
-    public static int ReadDeviceEvent(long connection, nint context, delegate* unmanaged<nint, int, byte*, void> emit)
+    public static int ReadDeviceEvent(long connection, nint context, delegate* unmanaged<nint, byte*, int, byte*, void> emit)
     {
         try
         {
             RequireDevice(connection);
             if (context == 0 || emit == null) throw new ArgumentNullException(nameof(emit));
             if (DeviceEvents.TryDequeue(out var item))
+                fixed (byte* kind = Encoding.ASCII.GetBytes(item.Kind + "\0"))
                 fixed (byte* text = Encoding.ASCII.GetBytes(item.Text + "\0"))
-                    emit(context, item.Minor, text);
+                    emit(context, kind, item.Number, text);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -72,10 +100,17 @@ public static unsafe partial class LiveClient
     private static void ReleaseDevice()
     {
         if (_deviceConnection < 0) return;
-        try { HotkeyServerLinkService.StopStandalone(); }
+        // Stop capability refresh before releasing held settings, which can
+        // themselves notify subscribers of a change.
+        try
+        {
+            try { HotkeyHandshakeService.StopStandalone(); }
+            finally { HotkeyServerLinkService.StopStandalone(); }
+        }
         finally
         {
             _deviceConnection = -1;
+            _received = _announced = 0;
             DeviceEvents.Clear();
         }
         _log?.Info($"CX device receiver released. Remaining policy holds {ServerPolicy.Count}.");

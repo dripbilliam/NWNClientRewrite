@@ -338,6 +338,14 @@ export class NetworkGameSession extends EventEmitter {
   if(entryIngress||message.kind==='client-area')this.nativeEntryArrivalDelivery?.(this,message,entryIngress);
   if(nativeNuiLayout)delivery.nuiLayoutSerial=nuiLayoutSerial;
   this.emit('message',delivery);this.publish();
+  // A locally attached CX host starts its announcement on the admission
+  // event above. Hold ordered delivery (including module-ready) until sent.
+  if(message.kind==='character-confirmed'&&this.characterConfirmed&&this.nativeCxDevice&&this.nativeCxLogin){
+   const status=await this.nativeCxLogin;
+   if(this.closed)return;
+   if(status==='retired'){await this.disconnect();return;}
+   if(status!=='sent')throw Error('Native CX login announcement failed');
+  }
  }
  completeLevelUpBegin(){const pending=this.pendingLevelUp;if(pending?.operation!=='begin'||!pending.available)return;let actor,snapshot,protocolFeatures;try{actor=this.controlledActor(pending.areaId,pending.areaGeneration);if(actor.id!==pending.actorId)throw Error('Level-up creature changed');snapshot=networkLevelUpSnapshot(actor);protocolFeatures={multiclassRuleset:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})};}catch{return;}const token=this.levelUpToken=(this.levelUpToken??0)+1;this.levelUpDraft={actorId:pending.actorId,areaId:pending.areaId,areaGeneration:pending.areaGeneration,snapshot,available:pending.available,token};clearTimeout(pending.timer);this.pendingLevelUp=null;pending.resolve({token,snapshot,available:pending.available,protocolFeatures,draftContext:nativeLevelUpDraftContext(actor)});}
  #hasAdmittedDmRole(){

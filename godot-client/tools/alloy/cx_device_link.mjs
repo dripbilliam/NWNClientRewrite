@@ -1,0 +1,100 @@
+import {cxDeviceProperty} from '../../../src/network_runtime_messages.js';
+
+export const isCxCommand=kind=>kind==='cx-property'||kind==='cx-contact'||kind==='cx-login-complete'||kind==='cx-ui-event';
+
+// ClientApi.SendAscii reserves exactly three bytes for p, major and minor.
+function asciiPacket({minor,ascii},contact){
+ if(minor!==(contact?70:72)||typeof ascii!=='string'||!ascii.length||
+    ascii.length>(contact?254:65535)||/[^\x20-\x7e]/.test(ascii)||
+    (contact&&!/^[^\s@;]+@[^\s@;]+$/.test(ascii)))throw Error('Invalid CX device message');
+ const bytes=Buffer.alloc(3+ascii.length);
+ bytes.set([112,54,minor]);
+ bytes.write(ascii,3,'ascii');
+ return bytes;
+}
+
+export function createCxDeviceLink({current,send,timeoutMs=15000}){
+ // Commands can wait behind peer sends. A fresh login on the same peer
+ // must not inherit queued work from a previous character admission.
+ const queued=new WeakMap();
+ let active=null;
+ function live(owner,connection){
+  return active!==null&&active.owner===owner&&active.connection===connection&&
+   current(owner,connection)&&owner.characterConfirmed&&owner.nativeCxDevice===active.receive;
+ }
+ function retire(owner,status='retired'){
+  if(!active||active.owner!==owner)return;
+  const admission=active;
+  active=null;
+  owner.nativeCxDevice=null;
+  admission.settle?.(status);
+ }
+ function attach(owner,connection){
+  function receiveAdmission({message}){
+   if(!current(owner,connection))return;
+   if(message.kind==='character-rejected'&&!owner.characterConfirmed&&active?.owner===owner){
+    retire(owner);
+    send(connection,{kind:'cx-device-close'});
+   }
+   if(message.kind!=='character-confirmed'||!owner.characterConfirmed||active)return;
+   send(connection,{kind:'cx-device-open'});
+   const admission=active={owner,connection,enabled:false,version:false,contact:false};
+   owner.nativeCxDevice=admission.receive=bytes=>{
+    if(active!==admission||!live(owner,connection))return false;
+    send(connection,{kind:'cx-device',data:Buffer.from(bytes).toString('base64')});
+    return true;
+   };
+   owner.nativeCxLogin=new Promise(resolve=>{
+    const timer=setTimeout(()=>retire(owner,'failed'),timeoutMs);
+    timer.unref();
+    admission.settle=status=>{
+     clearTimeout(timer);
+     admission.settle=null;
+     owner.nativeCxLogin=null;
+     resolve(status);
+    };
+   });
+  }
+  owner.on('message',receiveAdmission);
+  owner.once('closed',()=>{
+   owner.off('message',receiveAdmission);
+   retire(owner);
+  });
+ }
+ function admit(owner,message){
+  if(!isCxCommand(message.kind)||!live(owner,message.connection))return false;
+  queued.set(message,active);
+  return true;
+ }
+ function owns(owner,message){
+  return live(owner,message.connection)&&queued.get(message)===active;
+ }
+ async function dispatch(owner,message){
+  if(!owns(owner,message))return;
+  const admission=active;
+  const invalid=()=>{throw Error('Invalid CX device announcement');};
+  if(message.kind==='cx-login-complete'){
+   if(Object.keys(message).length!==2||!admission.settle||!admission.version)invalid();
+   admission.settle('sent');
+   return;
+  }
+  if(Object.keys(message).length!==4)invalid();
+  let packet;
+  if(message.kind==='cx-property'){
+   const {name,value}=message;
+   if(name==='CX_ENABLED'?(admission.enabled||!admission.settle):
+      !admission.enabled||(name!=='cx_version'&&!admission.version))invalid();
+   packet=cxDeviceProperty(name,value);
+  }else if(message.kind==='cx-contact'){
+   if(!admission.settle||!admission.version||admission.contact)invalid();
+   packet=asciiPacket(message,true);
+  }else if(message.kind==='cx-ui-event'&&!admission.settle){
+   packet=asciiPacket(message,false);
+  }else invalid();
+  await owner.peer.sendGameMessage(packet);
+  if(message.name==='CX_ENABLED')admission.enabled=true;
+  if(message.name==='cx_version')admission.version=true;
+  if(message.kind==='cx-contact')admission.contact=true;
+ }
+ return {attach,retire,admit,owns,dispatch};
+}
