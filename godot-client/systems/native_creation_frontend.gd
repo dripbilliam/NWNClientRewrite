@@ -263,7 +263,11 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 	domains=preload("res://systems/native_domains_chooser.gd").new();surface.add_child(domains);domains.configure(painter,text,base_catalog,cache_path);domains.prepared.connect(place);domains.finished.connect(domains_result)
 	spells=preload("res://systems/native_spells_chooser.gd").new();surface.add_child(spells);spells.configure(painter,text,base_catalog,cache_path);spells.prepared.connect(place);spells.action_requested.connect(spells_action);spells.finished.connect(spells_result)
 	associate=preload("res://systems/native_associate_chooser.gd").new();surface.add_child(associate);associate.configure(painter,text,base_catalog,cache_path);associate.prepared.connect(place);associate.action_requested.connect(associate_action_requested);associate.finished.connect(associate_result)
-	portrait=preload("res://systems/native_portrait_chooser.gd").new(); surface.add_child(portrait); portrait.configure(painter,text,base_catalog,cache_path); portrait.prepared.connect(place); portrait.finished.connect(portrait_result); portrait.start()
+	if alloy_creator!=null:
+		portrait=load("res://tools/alloy/cx_creation_portrait.gd").new(); add_child(portrait); portrait.setup(alloy_creator,self,text,base_catalog)
+	else:
+		portrait=preload("res://systems/native_portrait_chooser.gd").new(); surface.add_child(portrait); portrait.configure(painter,text,base_catalog,cache_path); portrait.prepared.connect(place); portrait.start()
+	portrait.finished.connect(portrait_result)
 	if alloy_creator==null:
 		status_view=preload("res://systems/native_creation_status.gd").new();surface.add_child(status_view);status_view.configure(painter,text,base_catalog,cache_path);status_view.prepared.connect(place);status_view.finished.connect(dismiss_status)
 	get_viewport().size_changed.connect(place)
@@ -294,13 +298,21 @@ func bind_races(value_scope: Array,values: Array,current: int,subrace_value: Str
 	if changed and not race_applying and child=="racebutton" and scope==race_scope:
 		serial+=1;ticket=scope+[serial,child];open_race(true)
 	return true
+func open_portrait(bind: bool) -> void:
+	if alloy_creator!=null:
+		if bind: portrait.set_context(portrait_values,current_portrait,ticket,portrait_catalog)
+		portrait.open_choice()
+	else:
+		if bind: portrait.set_context(portrait_values,current_portrait,ticket,portrait_art,portrait_catalog)
+		portrait.open()
+
 func bind_portraits(value_scope: Array,values: Array,current: String,art,catalog,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope: return false
 	portrait_scope=value_scope.duplicate(); portrait_values=values.duplicate(); current_portrait=current; portrait_art=art; portrait_catalog=catalog; portrait_commit=commit
 	if child=="portraitbutton" and scope==portrait_scope:
 		# Keep the same logical child open, but invalidate all held clicks and
 		# previous result tickets when its active catalog/choices are replaced.
-		serial+=1; ticket=scope+[serial,child]; portrait.set_context(portrait_values,current_portrait,ticket,portrait_art,portrait_catalog); portrait.open()
+		serial+=1; ticket=scope+[serial,child]; open_portrait(true)
 	return true
 func bind_classes(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,commit: Callable,choices: Callable=Callable()) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
@@ -465,6 +477,7 @@ func alloy_dialog():
 		"":return main
 		"genderbutton":return gender
 		"racebutton":return race.subrace if race.subrace.wanted else race
+		"portraitbutton":return portrait
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
@@ -472,8 +485,8 @@ func open_child(tag: String,code: int=0x8010) -> void:
 	serial+=1; child=tag; ticket=scope+[serial,tag]; main.dismiss()
 	if alloy_creator!=null: surface.visible=alloy_dialog()==null
 	if is_instance_valid(status_view):status_view.dismiss()
-	if tag=="portraitbutton" and scope==portrait_scope and is_instance_valid(portrait_art) and portrait_catalog!=null:
-		portrait.set_context(portrait_values,current_portrait,ticket,portrait_art,portrait_catalog); portrait.open()
+	if tag=="portraitbutton" and scope==portrait_scope and (alloy_creator!=null or is_instance_valid(portrait_art)) and portrait_catalog!=null:
+		open_portrait(true)
 	elif tag=="genderbutton" and scope==gender_scope and gender_commit.is_valid():
 		gender.set_context(current_gender,ticket);open_gender()
 	elif tag=="racebutton" and scope==race_scope and race_commit.is_valid():
@@ -507,7 +520,7 @@ func portrait_result(accepted: bool,base: String,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="portraitbutton": return
 	if accepted:
 		if not portrait_values.has(base) or not portrait_commit.is_valid() or not bool(portrait_commit.call(base,scope.duplicate())):
-			if owns(value_ticket): portrait.open()
+			if owns(value_ticket): open_portrait(false)
 			return
 		# A commit callback can retire/rebind this frontend. Its return alone
 		# must never validate a result belonging to the replacement draft.

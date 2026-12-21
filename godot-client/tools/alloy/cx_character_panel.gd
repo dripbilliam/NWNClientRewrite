@@ -54,7 +54,7 @@ func prepare_scroll(index: int) -> String:
 	_lists[index].size_time = Rail.size_time(Rail.size_pixels(hooks.size.y))
 	return ""
 
-func _window(index: int, body: int, thumb_slot: int) -> String:
+func _window(index: int, body: int, thumb_slot: int, visible_units := 0) -> String:
 	var list := _lists[index]
 	var metrics: Variant = ClassDB.class_call_static(BACKEND, &"pre_list_window", view, index, list.top, list.size_time)
 	if not metrics is Array: return str(metrics)
@@ -63,8 +63,10 @@ func _window(index: int, body: int, thumb_slot: int) -> String:
 		return "Invalid CX character list scroll metrics"
 	var box: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_bounds", view, body)
 	if not box is Rect2 or not box.has_area(): return "Missing CX character list viewport"
-	list.height = roundi(box.size.y)
-	list.limit = maxi(0, roundi(metrics[0]) - list.height)
+	var viewport := roundi(box.size.y)
+	# CG_PORTRAIT has a partially visible fourth row outside its logical page.
+	list.height = visible_units if visible_units > 0 else viewport
+	list.limit = maxi(0, roundi(metrics[0]) - viewport)
 	list.top = roundi(metrics[1])
 	list.step = roundi(metrics[2])
 	if thumb_slot < 0: return ""

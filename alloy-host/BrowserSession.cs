@@ -213,6 +213,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PrePortraitBegin(int view, int count, int selected, int choices, int range, int step, int columns)
+    {
+        try { RequireBrowser(view).BeginPortraits(count, selected, choices, range, step, columns); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreListBegin(int view, int list, int count, int selected)
     {
         try

@@ -5,12 +5,13 @@ var state
 var data_text
 var _owner_name := ""
 var _help_revision := -1
+var _has_help := true
 var text_owner
 var catalog
 var wanted: bool:
 	get: return visible
 var help_refs: Array:
-	get: return [state.help_title, state.help_description]
+	get: return [state.help_title, state.help_description] if _has_help else []
 var modal_lease := preload("res://systems/native_data/modal_lease.gd").new()
 var _modal_kind := ""
 var _creator
@@ -19,7 +20,8 @@ var _session
 var _text_revision := -1
 var _shown_help: Array = []
 
-func setup_choice(creator, frontend, text, base_catalog, choice_role: int, owner_name: String) -> void:
+func setup_choice(creator, frontend, text, base_catalog, choice_role: int, owner_name: String, with_help := true) -> void:
+	_has_help = with_help
 	_owner_name = owner_name
 	data_text = text
 	_creator = creator
@@ -48,10 +50,13 @@ func _covered() -> bool:
 func available() -> bool:
 	return _interactive()
 
+func _catalog_current() -> bool:
+	return _front.main.base_catalog == catalog
+
 func art_ready() -> bool:
 	return not _closed and is_inside_tree() and failure.is_empty() and is_instance_valid(_front) \
 			and not _front.closed and is_instance_valid(_front.main) and _front.main.art_ready() \
-			and _front.main.text_owner == text_owner and _front.main.catalog == catalog
+			and _front.main.text_owner == text_owner and _catalog_current()
 
 func _owns_ticket() -> bool:
 	if not art_ready() or get_tree() != _session or _session.closing or is_instance_valid(_session.world) \
@@ -98,11 +103,13 @@ func close() -> void:
 
 func _labels(first := false) -> String:
 	if first or _text_revision != text_owner.revision:
-		for slot in 5:
+		for slot in (5 if _has_help else 3):
 			var ref: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_ref", view, slot)
 			if not ref is int or ref < 0: return "Invalid CX creation choice caption reference"
 			var issue := _label(slot, text_owner.raw({"strRef":ref}))
 			if not issue.is_empty(): return issue
+	_text_revision = text_owner.revision
+	if not _has_help: return ""
 	var changed: bool = _help_revision != data_text.revision or _shown_help != help_refs
 	if changed:
 		presented = false
@@ -114,7 +121,6 @@ func _labels(first := false) -> String:
 			if not issue.is_empty(): return issue
 		_shown_help = refs
 		_help_revision = data_text.revision
-	_text_revision = text_owner.revision
 	return ""
 
 func _initialize() -> String:
@@ -125,7 +131,7 @@ func _initialize() -> String:
 	_size = extent.size
 	var issue := _labels(true)
 	if not issue.is_empty(): return issue
-	issue = prepare_scroll(1)
+	issue = prepare_scroll(1 if _has_help else 0)
 	if not issue.is_empty(): return issue
 	admitted_revision = revision
 	return ""
@@ -141,7 +147,7 @@ func place_choice(mask: int) -> String:
 			roundi(viewport.y - _origin.y - _size.y), _pressed if _is_button(_pressed) else -1,
 			_hover if _is_button(_hover) else -1, -1, mask, 0)
 	if not issue.is_empty(): return issue
-	return _window(1, DETAIL_VIEWPORT, DETAIL_THUMB)
+	return _window(1, DETAIL_VIEWPORT, DETAIL_THUMB) if _has_help else ""
 
 func release_ticket() -> Array:
 	var ticket := scope.duplicate()

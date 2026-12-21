@@ -85,7 +85,7 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 	source_frontend.gender.set_modal_owner(ui.modal_order,"other")
 	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.gender,source_frontend)
 	source_frontend.portrait.set_modal_owner(ui.modal_order,"other")
-	ui.modal_surfaces.bind_layer(source_frontend.portrait,source_frontend)
+	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.portrait,source_frontend)
 	source_frontend.race.set_modal_owner(ui.modal_order,"other")
 	source_frontend.race.subrace.set_modal_owner(ui.modal_order,"other")
 	if not alloy:
@@ -172,7 +172,9 @@ func summary_source(identity: Array,mask: int,prefix: String) -> Dictionary:
 	var vitals:=Rules.Vitals.project({"classId":int(d.classId),"race":int(d.raceId),"abilities":d.abilities,"dexterityAdjustment":0},rules.tables,rules.creation_base_hp)
 	if vitals.ready: source.merge(vitals.fields)
 	var result:=SummaryValues.compose(source,mask,rules.tables)
-	result.scope=identity.duplicate(); result.draft_revision=serial; result.portrait=str(d.portrait)+"l" if not str(d.portrait).is_empty() else ""
+	result.scope=identity.duplicate(); result.draft_revision=serial
+	if alloy: result.portrait=preload("res://systems/native_data/portrait_resources.gd").sized(str(d.portrait),4,ui.catalog.has_resource)
+	else: result.portrait=str(d.portrait)+"l" if not str(d.portrait).is_empty() else ""
 	result.lists=preload("res://systems/native_data/creation_summary_lists.gd").compose(rules,ui.desktop.rules,alloy)
 	result.text_revision=int(ui.text.revision)
 	result.pending.append_array(["details","experience"])
@@ -226,7 +228,7 @@ func refresh_source() -> void:
 		source_text_revision=int(ui.text.revision); source_frontend.classes=rules.rows("classes"); source_frontend.context.classBase=int(rules.draft.classId)
 		var signature:=summary_identity()+[int(rules.draft.gender),int(rules.draft.raceId)]
 		if source_binding_needed("portraitbutton",active) and signature!=source_portrait_signature:
-			source_portrait_signature=signature; source_frontend.bind_portraits(summary_identity(),rules.portraits(),str(rules.draft.portrait),ui.desktop.art,ui.catalog,commit_source_portrait)
+			source_portrait_signature=signature; source_frontend.bind_portraits(summary_identity(),rules.portraits(),str(rules.draft.portrait),null if alloy else ui.desktop.art,ui.catalog,commit_source_portrait)
 		else: source_frontend.current_portrait=str(rules.draft.portrait)
 	source_frontend.refresh()
 	source_projection_stats.lastRefreshMs=(Time.get_ticks_usec()-began)/1000.0

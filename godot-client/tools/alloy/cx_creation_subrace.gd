@@ -37,7 +37,7 @@ func _covered() -> bool:
 func art_ready() -> bool:
 	return not _closed and failure.is_empty() and is_instance_valid(_front) and not _front.closed \
 			and is_instance_valid(_front.main) and _front.main.art_ready() \
-			and _front.main.text_owner == text_owner and _front.main.catalog == catalog
+			and _front.main.text_owner == text_owner and _front.main.base_catalog == catalog
 
 func _owns_ticket() -> bool:
 	if not art_ready() or scope.is_empty() or not is_instance_valid(_front.race): return false

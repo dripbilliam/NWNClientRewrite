@@ -1404,18 +1404,33 @@ async function finish(reason){
     };
     const verifiedSubrace=(p,join)=>{
      const s=p.subraceOK;
-     if(join===0)return s===undefined&&p.raceView===p.finalView;
+     if(join===0)return s===undefined&&p.raceView===p.choiceView;
      return s?.role===18&&s.model==='pnl_util_ok'&&s.raceRole===17&&s.raceView>p.raceView&&
-      s.view>s.raceView&&s.returnedView>s.view&&s.returnedView===p.finalView&&s.id===p.race.id&&
+      s.view>s.raceView&&s.returnedView>s.view&&s.returnedView===p.choiceView&&s.id===p.race.id&&
       s.index===p.race.index&&Array.isArray(s.picks)&&s.picks.join(',')==='7,3,3,0'&&
       [s.raceView,s.view,s.returnedView,s.scene,s.camera,s.panel,s.presents,s.issued,s.edit,s.message].every(positive)&&
       s.limit===20&&s.full===20&&s.blocked===20&&s.backspace===19&&s.refilled===20&&s.unchanged&&s.accepted&&s.stale;
+    };
+    const verifiedPortrait=(p,first,last)=>{
+     const s=p?.scroll, valid=n=>Number.isSafeInteger(n)&&n>=0;
+     if(!positive(p?.count)||!p.cancelled||!p.reopened||!p.stalePress||!p.accepted||!p.legacyIdle||!p.stale||!p.classEnabled||
+        !Array.isArray(p.visits)||p.visits.length!==2||p.visits[1]?.returnedView!==last||
+        !Array.isArray(p.picks)||p.picks.join(',')!==[6,1000+p.visits[0]?.slot,1,6,1000+p.visits[1]?.slot,0].join(',')||
+        !Array.isArray(p.summary)||!p.summary.length||!p.summary.every(part=>valid(part?.part)&&valid(part.recipe))||
+        !s?.restored||s.step!==107||s.slot!==0||!positive(s.button)||s.before!==0||
+        !(p.count>=18?positive(s.top)&&positive(s.after):s.top===0&&s.after===s.before))return false;
+     return p.visits.every((v,i)=>v?.role===19&&v.view>(i?p.visits[0].returnedView:first)&&v.returnedView>v.view&&
+      v.pool===Math.min(24,p.count)&&valid(v.slot)&&v.slot<v.pool&&v.index===v.slot&&
+      [v.view,v.returnedView,v.panel,v.scene,v.camera,v.issued,v.presents,v.list,v.gridScene,v.gridCamera,
+       v.rail,v.button,v.texture,v.preview,v.previewTexture].every(positive)&&
+      [v.part,v.recipe,v.previewPart,v.previewRecipe].every(valid));
     };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
       p.role===15&&p.model==='pnl_chr_genm'&&p.view>view&&p.returnedView>p.finalView&&
       verifiedGender(p.gender,p.view,p.genderView)&&verifiedRace(p.race,p.genderView,p.raceView)&&verifiedSubrace(p,join)&&
+      verifiedPortrait(p.portrait,p.choiceView,p.finalView)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&

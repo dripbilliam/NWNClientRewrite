@@ -11,6 +11,7 @@ const STATUS := 13
 const TABS := 15 << 16
 
 var catalog
+var base_catalog
 var text_owner
 var summary_view
 var summary_index: int:
@@ -27,11 +28,12 @@ var _labels_bound := false
 var _status := ""
 var _summary_source: Array = []
 
-func setup(creator, frontend, _painter, text, base_catalog, _cache_path: String) -> void:
+func setup(creator, frontend, _painter, text, source, _cache_path: String) -> void:
 	_creator = creator
 	_front = frontend
 	_session = get_tree()
-	catalog = base_catalog
+	base_catalog = source
+	catalog = creator.ui.catalog
 	text_owner = text
 	configure(_session.server_browser, _session._alloy_renderer, CREATION)
 	add_child(record)
@@ -43,7 +45,8 @@ func art_ready() -> bool:
 	return not _closed and is_inside_tree() and failure.is_empty() and catalog != null and text_owner != null \
 			and is_instance_valid(_renderer) and is_instance_valid(_session) and is_instance_valid(_session.render_menu) \
 			and is_instance_valid(_session.render_menu.pregame) and not _session.render_menu.pregame.closed \
-			and _session.render_menu.pregame.catalog == catalog and _session.render_menu.pregame.text == text_owner
+			and is_instance_valid(_creator) and is_instance_valid(_creator.ui) and _creator.ui.catalog == catalog \
+			and _session.render_menu.pregame.catalog == base_catalog and _session.render_menu.pregame.text == text_owner
 
 func is_current() -> bool:
 	if not visible or not art_ready() or get_tree() != _session or _session.closing or is_instance_valid(_session.world) \
@@ -106,6 +109,7 @@ func close() -> void:
 	if _closed: return
 	super.close()
 	catalog = null
+	base_catalog = null
 	text_owner = null
 	_creator = null
 	_front = null

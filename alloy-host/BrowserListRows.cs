@@ -115,6 +115,13 @@ internal sealed partial class LiveArea
                               string fourth, string fifth, string sixth)
         {
             RequireActive();
+            if (IsPortrait)
+            {
+                if (list != 0 || second.Length != 0 || third.Length != 0 || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
+                    throw new InvalidDataException("Unknown portrait grid fields.");
+                SetPortraitCell(index, flags, first);
+                return;
+            }
             if (IsChooser || IsRace)
             {
                 if (list is not (0 or 3) || IsRace && (list != 0 || third.Length != 0) ||
@@ -163,6 +170,7 @@ internal sealed partial class LiveArea
         internal Vector4 ListWindow(int list, int top, float sizeTime)
         {
             RequireActive();
+            if (IsPortrait) return PortraitWindow(list, top, sizeTime);
             if (IsChooser || IsRace) return ChooserWindow(list, top, sizeTime);
             var rows = RowsFor(list);
             if (_requested || rows.Count != rows.Next || top < 0)
@@ -206,7 +214,7 @@ internal sealed partial class LiveArea
         internal void SetListRail(int list, float time, float offset, string up, string down)
         {
             RequireActive();
-            if (IsChooser || IsRace) { SetChooserRail(list, time, offset, up, down); return; }
+            if (IsChooser || IsRace || IsPortrait) { SetChooserRail(list, time, offset, up, down); return; }
             var rows = RowsFor(list);
             if (_requested || !rows.Measured) throw new InvalidOperationException("Missing browser list layout.");
             rows.Rail.Set(time, offset, up, down);

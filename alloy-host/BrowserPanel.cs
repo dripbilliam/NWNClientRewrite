@@ -51,14 +51,14 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
             _editors = new PanelEditor?[role == Login ? 3 : 2];
-            int count = role == Subrace ? EditPopupTags.Length : IsRace ? RaceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : IsRace ? RaceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -102,6 +102,7 @@ internal sealed partial class LiveArea
                 Connect => ("server_connect", ConnectTags),
                 Gender => ("cg_sex", GenderTags),
                 Race => ("cg_race", RaceTags),
+                Portrait => ("cg_portrait", PortraitTags),
                 Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
                 Notice => ("okpanel", NoticeTags),
@@ -116,6 +117,7 @@ internal sealed partial class LiveArea
             {
                 Connect => "pnl_connectstat",
                 Gender or Race => "pnl_chr_genm",
+                Portrait => "pnl_chr_portrait",
                 Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
                 PlayerPassword => "pnl_util_ok_save",
@@ -129,9 +131,10 @@ internal sealed partial class LiveArea
             for (int slot = 0; slot < tags.Length; ++slot)
             {
                 if (tags[slot] is not { } tag) continue;
-                int type = IsEdit(slot) || IsStatusMessage(slot) || HasCreationHelp && slot == CreationHelp ||
+                int type = IsPortrait && slot == PortraitPreview ? 3 :
+                    IsEdit(slot) || IsStatusMessage(slot) || HasCreationHelp && slot == CreationHelp ||
                     IsRace && slot == RaceList ? 8 : IsCheck(slot) ? 2 :
-                    slot == 2 && Role is not (Confirm or Subrace) && !HasCreationHelp ? 1 : IsButton(slot) ? 9 : 5;
+                    slot == 2 && Role is not (Confirm or Subrace or Portrait) && !HasCreationHelp ? 1 : IsButton(slot) ? 9 : 5;
                 // CG_RACE names the actual panel model as SubRaceButton's parent.
                 string ownerTag = IsRace && slot == 3 ? model : parent;
                 if (!children.TryGetValue(tag, out var source) ||
@@ -142,6 +145,7 @@ internal sealed partial class LiveArea
                 if (type != 5)
                 {
                     owner = AttachBrowserControl(slot, source, _panel);
+                    if (IsPortrait && slot == PortraitPreview) { CreatePortraitGrid(); continue; }
                     if (HasCreationHelp && slot == CreationHelp) { CreateCreationHelp(source); continue; }
                     if (IsRace && slot == RaceList) { CreateRaceList(source); continue; }
                     if (type != 8 || IsStatusMessage(slot)) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
@@ -248,6 +252,7 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("Stale or unmasked CX browser panel.");
             if (Role == Details) { RequireDetailsAttachments(); return; }
             if (IsRace) RequireRaceList();
+            if (IsPortrait) RequirePortraitGrid();
             if (HasCreationHelp && (!SceneDb.Scenes.Valid(_descriptionScene) || !SceneDb.Cameras.Valid(_descriptionCamera) ||
                 SceneDb.CamScene[_descriptionCamera.Index] != _descriptionScene))
                 throw new InvalidOperationException("Stale character creation help view.");
@@ -287,6 +292,7 @@ internal sealed partial class LiveArea
         internal void Label(int slot, string text)
         {
             RequireActive();
+            if (IsPortrait && slot == PortraitPreview) { SetPortraitPreview(text); return; }
             if (Role == Login && !IsEdit(slot))
             {
                 if (slot >= LoginChoice) SetLoginDropItem(slot, text);
@@ -374,10 +380,11 @@ internal sealed partial class LiveArea
         internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender => 3, Profile => 1, Race => 15, _ => 0 };
+            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race => 15, _ => 0 };
             bool Valid(int slot) => slot == -1 || IsButton(slot) || IsRace && (slot == 4 ||
-                slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count);
-            if (HasCreationHelp && _requested || IsGender && checks == 3 ||
+                slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count) ||
+                IsPortrait && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count;
+            if ((HasCreationHelp || IsPortrait) && _requested || IsGender && checks == 3 ||
                 IsList || HasRecord || Role is Details or Login || !Valid(pressed) || !Valid(hover) ||
                 focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
@@ -393,12 +400,13 @@ internal sealed partial class LiveArea
             }
             if (PositionPanel(x, y, 0) && HasCreationHelp) PositionDescription(x, y);
             if (IsRace) PlaceChooserRows(x, y, pressed, hover);
+            if (IsPortrait) PlacePortraits(x, y, pressed);
             if (pending) focus = pressed = hover = -1;
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
                 if (!IsButton(slot)) continue;
                 string clip;
-                if (IsRace)
+                if (IsRace || IsPortrait)
                 {
                     bool active = (checks & (1 << slot)) != 0;
                     clip = !active ? "disabled" : pressed == slot ? "down" : hover == slot ? "hilite" : "up";
@@ -427,7 +435,7 @@ internal sealed partial class LiveArea
             _pending = pending;
             _checked = Role == Profile && checks != 0;
             if (Role is Filters or Gender) _checks = checks;
-            if (IsRace) _enabled = checks;
+            if (IsRace || IsPortrait) _enabled = checks;
             if (!_placed) HitFeed.Fold();
             _placed = true;
         }
@@ -454,7 +462,7 @@ internal sealed partial class LiveArea
             bool document = (Role == Details || HasCreationHelp) &&
                 (slot == DescriptionViewport || (uint)(slot - DescriptionThumb) < 6);
             bool list = (IsList || IsChooser) && slot >= 28 || HasRecord && slot is >= 16 and <= 19 ||
-                IsRace && slot is 28 or >= 40 and <= 45 or >= ChooserRowBase and < RecordRowBase ||
+                (IsRace || IsPortrait) && slot is 28 or >= 40 and <= 45 or >= ChooserRowBase and < RecordRowBase ||
                 IsCreation && slot is 29 or 30 or >= 50 and <= 55 or >= 70 and <= 75 or >= RecordRowBase and < LobbyRowBase;
             if (!list && !document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
             HitFeed.Fold();
@@ -486,7 +494,7 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (!_placed || _presents == 0 || _pending || (Role == Details || HasCreationHelp) && !_railReady ||
-                IsRace && !_chooserReady) return -1;
+                (IsRace || IsPortrait) && !_chooserReady) return -1;
             if (Role == Login && _loginDrop?.Open == true) return PickLoginDrop(x, y);
             DbId hit = CastPanel(_scene, _camera, x, y, out int part);
             if (IsChooser) return PickChooser(x, y, hit, part);
@@ -495,9 +503,10 @@ internal sealed partial class LiveArea
                 int recordHit = PickRecord(x, y);
                 if (recordHit >= 0) return recordHit;
             }
-            if (IsRace)
+            if (IsRace || IsPortrait)
             {
                 int row = PickChooserRows(x, y, hit, part);
+                if (IsPortrait && row >= ChooserRowBase && !_chooserRows[row - ChooserRowBase].Enabled) return 28;
                 if (row >= 0) return row;
                 if (hit == ChooserListBox) return 28;
             }
@@ -582,7 +591,7 @@ internal sealed partial class LiveArea
                 else RequestLobbyView();
             }
             if (IsCreation) RequestRecordView();
-            if (IsRace) RequestChooserRows();
+            if (IsRace || IsPortrait) RequestChooserRows();
             if (Role == Details || HasCreationHelp) RequestDescription();
             if (IsList) RequestListRows();
             _requested = true;
@@ -617,6 +626,7 @@ internal sealed partial class LiveArea
                     creation = IsCreation ? new { encouraged = _creationEncouraged, record = RecordStats } : null,
                     gender = IsGender ? DescriptionReceipt() : null,
                     race = IsRace ? ChooserStats : null,
+                    portrait = IsPortrait ? PortraitStats : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
                     {
@@ -657,7 +667,7 @@ internal sealed partial class LiveArea
                 ReleaseLoginDrop();
             }
             if (Role == Details || HasCreationHelp) _descriptionRail.Release();
-            if (IsRace) ReleaseChooserRows();
+            if (IsRace || IsPortrait) ReleaseChooserRows();
             if (IsChooser) ReleaseChooser();
             if (IsCreation) ReleaseRecord();
             if (IsList) ReleaseListRows();

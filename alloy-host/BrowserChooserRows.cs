@@ -15,7 +15,7 @@ internal sealed partial class LiveArea
 
         private sealed class ChooserRow(bool enabled)
         {
-            internal readonly bool Enabled = enabled;
+            internal bool Enabled = enabled;
             internal DbId Button, Name, Caption, Image;
             internal int PortraitPart = -1;
 
@@ -35,7 +35,7 @@ internal sealed partial class LiveArea
         private int _chooserCount = -1, _chooserSelected = -1, _chooserTop, _chooserStep;
         private bool _chooserMeasured, _chooserReady;
 
-        private DbId ChooserListBox => _controls[IsRace ? RaceList : ChooserList];
+        private DbId ChooserListBox => _controls[IsPortrait ? PortraitGrid : IsRace ? RaceList : ChooserList];
         private Vector4 ChooserViewport() => ChooserViewport(ChooserListBox);
 
         private static Vector4 ChooserViewport(DbId list)
@@ -234,6 +234,7 @@ internal sealed partial class LiveArea
                 return _chooserRail.Bounds(ChooserListBox, slot switch { 44 => 1, 45 => 0, _ => slot - 38 });
             if (!_chooserMeasured || (uint)(slot - ChooserRowBase) >= _chooserRows.Count)
                 throw new ArgumentOutOfRangeException(nameof(slot));
+            if (IsPortrait) return PortraitCellBounds(_chooserRows[slot - ChooserRowBase]);
             int obj = _chooserRows[slot - ChooserRowBase].Button.Index;
             Vector4 rect = SheetBox(SceneDb.HitObjBMin[obj], SceneDb.HitObjBMax[obj]);
             rect.Y -= _chooserTop;
