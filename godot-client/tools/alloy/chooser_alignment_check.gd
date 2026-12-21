@@ -43,7 +43,7 @@ func begin(session, creator, receipt: Dictionary) -> String:
 			_mask |= 1 << (FIRST + i)
 			if chosen < 0 and i not in [original, recommended]: chosen = i
 		elif disabled < 0: disabled = i
-	if chosen < 0 or (disabled < 0 and id != 2): return "Missing expected alignment choices for this class"
+	if chosen < 0 or (disabled < 0 and id not in [2,10]): return "Missing expected alignment choices for this class"
 	_data = {"classId":id, "original":original, "chosen":chosen, "disabled":disabled, "recommended":recommended,
 			"goodEvil":SCORES[chosen % 3], "lawChaos":SCORES[chosen / 3], "picks":[], "visits":[]}
 	receipt.alignment = _data

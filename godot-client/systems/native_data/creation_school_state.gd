@@ -7,8 +7,10 @@ var model: Dictionary={}
 var selected:=0
 var help_title:=381
 var help_description:=381
-func reset(value: Dictionary) -> void:
-	model=value.duplicate(true);selected=0;help_title=381;help_description=381
+func reset(value: Dictionary,retain_selection:=false) -> void:
+	model=value.duplicate(true)
+	if retain_selection:return
+	selected=0;help_title=381;help_description=381
 	# Original SelectTab0 changes the radio state without dispatching a click.
 	# General help381 remains until a physical selection or Recommended.
 func select_index(index: int) -> bool:

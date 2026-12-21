@@ -12,16 +12,23 @@ internal sealed partial class LiveArea
         private static readonly string?[] GenderTags =
             ["MaleButton", "FemaleButton", "OkButton", "CancelButton", "Title", null, "HelpBox"];
         private bool IsGender => Role == Gender;
-        private const int Alignment = 21, FirstAlignment = 16, LastAlignment = FirstAlignment + 8;
-        private const int AlignmentButtons = 7 | (0x1ff << FirstAlignment);
+        private const int Alignment = 21, School = 30, FirstRadio = 16, LastRadio = FirstRadio + 8;
+        private const int RadioButtons = 7 | (0x1ff << FirstRadio);
         private static readonly string?[] AlignmentTags =
         [
             "OkButton", "CancelButton", "RecommendButton", null, "Title", null, "HelpEdit",
-            .. new string?[FirstAlignment - CreationHelp - 1],
+            .. new string?[FirstRadio - CreationHelp - 1],
             "LGButton", "LNButton", "LEButton", "NGButton", "TNButton", "NEButton", "CGButton", "CNButton", "CEButton"
         ];
-        private bool IsAlignment => Role == Alignment;
-        internal bool HasCreationHelp => IsGender || IsAlignment || IsAttributes || HasChoiceList;
+        private static readonly string?[] SchoolTags =
+        [
+            "OkButton", "CancelButton", "RecommendButton", null, "Title", null, "HelpBox",
+            .. new string?[FirstRadio - CreationHelp - 1],
+            "General", "Abjuration", "Conjuration", "Divination", "Enchantment", "Evocation", "Illusion",
+            "Necromancy", "Transmutation"
+        ];
+        private bool HasRadioChoices => Role is Alignment or School;
+        internal bool HasCreationHelp => IsGender || HasRadioChoices || IsAttributes || HasChoiceList;
         private bool _creationHelpMeasured;
 
         private void CreateCreationHelp(GffStruct source)

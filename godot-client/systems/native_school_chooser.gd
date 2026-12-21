@@ -19,9 +19,7 @@ func assemble() -> void:
 	for tag in Layout.BUTTONS:make_button(tag,plan.entries[tag])
 func set_context(model: Dictionary,recommended: bool,active_text,value_scope: Array,retain_selection: bool=false) -> void:
 	if closed:return
-	var selected:=state.selected;var title:=state.help_title;var description:=state.help_description
-	retire_input();scope=value_scope.duplicate();state.reset(model);can_recommend=recommended;data_text=active_text
-	if retain_selection:state.selected=selected;state.help_title=title;state.help_description=description
+	retire_input();scope=value_scope.duplicate();state.reset(model,retain_selection);can_recommend=recommended;data_text=active_text
 	if is_instance_valid(help):help.invalidate()
 	refresh()
 func refresh() -> void:

@@ -51,7 +51,7 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains or School)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
@@ -59,7 +59,7 @@ internal sealed partial class LiveArea
             _catalog = catalog;
             _editors = new PanelEditor?[role == Login ? 3 : 2];
             _feats = UsesFeatRows ? [new(0), new(1)] : [];
-            int count = IsSpells ? SpellCannotLearn + 1 : UsesFeatRows ? FeatTags.Length : IsSkillChoice ? SkillTags.Length : IsAttributes ? AttributeValue + AttributeCount : IsAlignment ? AlignmentTags.Length : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsSpells ? SpellCannotLearn + 1 : UsesFeatRows ? FeatTags.Length : IsSkillChoice ? SkillTags.Length : IsAttributes ? AttributeValue + AttributeCount : HasRadioChoices ? LastRadio + 1 : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -84,7 +84,7 @@ internal sealed partial class LiveArea
             IsCreation ? slot is >= 0 and < CreationTitle :
             Role == Connect ? slot == 1 :
             IsAttributes ? slot is >= 0 and < 3 or >= AttributeDown and < AttributeCost :
-            IsAlignment ? slot is >= 0 and < 3 or >= FirstAlignment and <= LastAlignment :
+            HasRadioChoices ? slot is >= 0 and < 3 or >= FirstRadio and <= LastRadio :
             IsSpells ? slot is >= 0 and < 4 || SpellLevelButton(slot) :
             IsFeatPopup ? slot == 0 || Role == FeatGroup && slot == 1 :
             IsClassChoice || IsSkillChoice || IsDomains ? slot is >= 0 and < 3 :
@@ -117,6 +117,7 @@ internal sealed partial class LiveArea
                 FeatInfo => ("cg_spellinfo", FeatInfoTags),
                 FeatGroup => ("cg_feats_popup", FeatGroupTags),
                 Alignment => ("cg_alignment", AlignmentTags),
+                School => ("cg_school", SchoolTags),
                 Attributes => ("cg_attributes", AttributeTags),
                 Portrait => ("cg_portrait", PortraitTags),
                 Filters => ("serverlist_filt", FilterTags),
@@ -132,7 +133,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
-                Gender or Race or ClassChoice or PackageChoice or Skills or Feats or Spells or Domains or Alignment or Attributes => "pnl_chr_genm",
+                Gender or Race or ClassChoice or PackageChoice or Skills or Feats or Spells or Domains or Alignment or School or Attributes => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 FeatInfo or FeatGroup => "pnl_cg_spinfo",
                 Filters => "pnl_opt_gen",
@@ -193,7 +194,9 @@ internal sealed partial class LiveArea
                         if (type == 2) continue;
                     }
                 }
-                CreateText(slot, source, owner);
+                // CG_SCHOOL's wide General button has a single centered text anchor.
+                if (Role == School && slot == FirstRadio) AnchorCaption(slot, source, owner);
+                else CreateText(slot, source, owner);
             }
 
             HitFeed.Fold();
@@ -432,21 +435,21 @@ internal sealed partial class LiveArea
             ? pressed ? "checkeddown" : hover ? "checkedhilite" : "checkedup"
             : pressed ? "uncheckeddown" : hover ? "hilite" : "uncheckedup";
 
-        internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? alignment = null,
+        internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? radio = null,
             int? skill = null, (int Available, int Known)? feats = null,
             (int Level, bool Empty, bool CannotLearn)? spells = null,
             (int First, int Second, int Available, int Chosen)? domains = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup => 3, Profile or FeatInfo => 1, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills or Domains => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
-            bool Valid(int slot) => slot == -1 || IsButton(slot) || IsAlignment && slot == 4 ||
+            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup => 3, Profile or FeatInfo => 1, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills or Domains => 7, Alignment or School => RadioButtons, Attributes => AttributeButtons, _ => 0 };
+            bool Valid(int slot) => slot == -1 || IsButton(slot) || Role == Alignment && slot == 4 ||
                 IsAttributes && AttributeHelpHit(slot) || IsSkillChoice && !SkillChild(slot).IsNull || UsesFeatRows && IsFeatSlot(slot) ||
                 Role == FeatGroup && slot >= ChooserRowBase && slot - ChooserRowBase < _featGroupCount ||
                 HasChoiceList && !IsSkillChoice && slot == 4 ||
                 IsDomains && !DomainControl(slot).IsNull ||
                 HasChoiceList && !IsDomains && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count ||
                 IsPortrait && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count;
-            if (IsAlignment != alignment.HasValue || alignment is < -1 or > 8 ||
+            if (HasRadioChoices != radio.HasValue || radio is < -1 or > 8 || Role == School && radio == -1 ||
                 IsSkillChoice != skill.HasValue || skill is int index && (index < -1 || index >= _chooserCount) ||
                 IsDomains != domains.HasValue || IsSpells != spells.HasValue || spells is { Level: < -1 or >= SpellLevels } ||
                 UsesFeatRows != feats.HasValue || (HasCreationHelp || IsPortrait || UsesFeatRows || IsFeatPopup) && _requested || IsGender && checks == 3 ||
@@ -473,7 +476,7 @@ internal sealed partial class LiveArea
             if (HasChoiceList) PlaceChooserRows(x, y, pressed, hover, pending);
             if (IsPortrait) PlacePortraits(x, y, pressed);
             if (pending && !IsPackageChoice && !IsSpells) focus = pressed = hover = -1;
-            int marked = alignment is >= 0 ? 1 << (FirstAlignment + alignment.Value) : 0;
+            int marked = radio is >= 0 ? 1 << (FirstRadio + radio.Value) : 0;
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
                 if (!IsButton(slot)) continue;
@@ -488,12 +491,12 @@ internal sealed partial class LiveArea
                     // ctl_cg_btn_skdn and ctl_cg_btn_skup have only up and down.
                     clip = pressed == slot && (checks & (1 << slot)) != 0 ? "down" : "up";
                 }
-                else if (HasChoiceList || IsPortrait || IsAlignment || IsAttributes || UsesFeatRows || IsFeatPopup)
+                else if (HasChoiceList || IsPortrait || HasRadioChoices || IsAttributes || UsesFeatRows || IsFeatPopup)
                 {
                     bool active = (checks & (1 << slot)) != 0;
-                    if (IsAlignment && slot >= FirstAlignment)
+                    if (HasRadioChoices && slot >= FirstRadio)
                     {
-                        // CG_ALIGNMENT sets the check after availability, including a disabled selection.
+                        // CG_ALIGNMENT and CG_SCHOOL retain a programmatic check even on a disabled choice.
                         bool selected = (marked & (1 << slot)) != 0;
                         clip = CheckClip(selected, active && pressed == slot, active && !selected && hover == slot);
                     }
@@ -523,8 +526,8 @@ internal sealed partial class LiveArea
             _pending = pending;
             _checked = Role == Profile && checks != 0;
             if (Role is Filters or Gender) _checks = checks;
-            if (IsAlignment) _checks = marked;
-            if (HasChoiceList || IsPortrait || IsAlignment || IsAttributes || UsesFeatRows || IsFeatPopup) _enabled = checks;
+            if (HasRadioChoices) _checks = marked;
+            if (HasChoiceList || IsPortrait || HasRadioChoices || IsAttributes || UsesFeatRows || IsFeatPopup) _enabled = checks;
             if (!_placed) HitFeed.Fold();
             _placed = true;
         }
@@ -730,7 +733,8 @@ internal sealed partial class LiveArea
                     chooser = IsChooser ? ChooserStats : null,
                     creation = IsCreation ? new { encouraged = _creationEncouraged, record = RecordStats } : null,
                     gender = IsGender ? DescriptionReceipt() : null,
-                    alignment = IsAlignment ? DescriptionReceipt() : null,
+                    alignment = Role == Alignment ? DescriptionReceipt() : null,
+                    school = Role == School ? DescriptionReceipt() : null,
                     attributes = IsAttributes ? AttributeStats() : null,
                     race = IsRace ? ChooserStats : null,
                     classChoice = IsClassChoice ? ChooserStats : null,

@@ -79,7 +79,7 @@ internal sealed partial class LiveArea
 
         }
 
-        // Both CG_ATTRIBUTES and CG_SPELLS have captions on a single text hook.
+        // CG_ATTRIBUTES, CG_SPELLS and CG_SCHOOL have captions on a single text hook.
         private void AnchorCaption(int at, GffStruct control, DbId owner)
         {
             bool dynamicValue = IsAttributes && AttributeNumber(at);

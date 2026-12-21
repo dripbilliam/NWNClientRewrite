@@ -12,7 +12,7 @@ var _ticket := []
 var _previous := -1
 var _view := -1
 var _disabled := -1
-var _cleric := false
+var _first_class := -1
 var retired_view := -1
 
 func _stale(view: int) -> bool:
@@ -32,7 +32,8 @@ func begin(session, creator, receipt: Dictionary) -> String:
 			or not front.flow.completed.portrait or not front.flow.enabled["class"]:
 		return "Class requires an accepted Portrait on the current draft"
 	_data = {"original":int(_draft.classId), "picks":[], "visits":[]}
-	_cleric = not receipt.has("subraceOK")
+	if not receipt.has("subraceOK"):
+		_first_class = 10 if OS.get_environment("NWNANALOG_ALLOY_CREATION_CLASS") == "10" else 2
 	receipt.classChoice = _data
 	return _open(session, front)
 
@@ -83,8 +84,8 @@ func _check_rows(creator, entries: Array, native: Dictionary) -> String:
 		if not available:
 			disabled += 1
 			if _disabled < 0: _disabled = i
-		elif _cleric:
-			if entry.id == 2: alternate = i
+		elif _first_class >= 0:
+			if entry.id == _first_class: alternate = i
 		elif entry.id not in [_data.original, 4, 6]:
 			# Paladin has a special automatic Alignment result.
 			if alternate < 0: alternate = i

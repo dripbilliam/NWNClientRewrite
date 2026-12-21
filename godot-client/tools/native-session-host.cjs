@@ -1448,7 +1448,7 @@ async function finish(reason){
      const choice=n=>Number.isSafeInteger(n)&&n>=0&&n<9;
      if(!a?.cancelled||!a.reopened||!a.stale||!a.accepted||!a.legacyIdle||!a.abilities||!a.help||
         a.classId!==classId||![a.original,a.chosen,a.recommended].every(choice)||a.original===a.chosen||
-        (a.disabled===-1?classId!==2||a.disabledDenied:!choice(a.disabled)||!a.disabledDenied)||
+        (a.disabled===-1?![2,10].includes(classId)||a.disabledDenied:!choice(a.disabled)||!a.disabledDenied)||
         a.chosen===a.disabled||a.chosen===a.recommended||![a.recommendBytes,a.generalBytes,a.generalVertices].every(positive)||
         ![15,50,85].includes(a.goodEvil)||![15,50,85].includes(a.lawChaos)||
         !Array.isArray(a.visits)||a.visits.length!==2||a.visits[1]?.returnedView!==last||!Array.isArray(a.picks))return false;
@@ -1590,6 +1590,35 @@ async function finish(reason){
       c.picks.join(',')===[5,1000+p.index,3,2,0,2,0,2,0].join(',')&&
       [c.view,c.scene,c.camera,c.panel,c.draws,c.frames,c.list,c.listScene,c.listCamera,last].every(positive);
     };
+    const verifiedSchool=(s,first,last,p,accept)=>{
+     const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<9;
+     if(s?.role!==30||s.model!=='pnl_chr_genm'||s.classId!==10||p.classId!==s.classId||
+        s.packageId!==p.id||s.returnedView!==last||last<=s.view||!s.stale||!s.legacyIdle||
+        s.initial!==0||!valid(s.recommended)||!valid(s.chosen)||s.chosen===0||s.chosen===s.recommended||
+        s.enabled!==(7|(511<<16))||s.checks!==(1<<(16+s.chosen))||!Array.isArray(s.picks)||
+        ![s.views,s.issued,s.presents].every(seq=>Array.isArray(seq)&&seq.length===3&&seq.every(positive))||
+        !s.views.every((v,i)=>v>(i?s.views[i-1]:first))||s.view<=s.views[2]||
+        ![s.view,s.scene,s.camera,s.panel,s.draws,s.frames,s.button,s.helpTitle,s.helpDescription,
+          s.helpList,s.text,s.inputBytes,s.vertices,s.generalBytes,s.generalVertices,last].every(positive)||
+        s.picks.join(',')!==[5,1000+p.index,3,2,0,2,0,16+s.chosen,accept?0:2,1].join(','))return false;
+     if(!accept)return s.cancelled&&s.restored&&s.recommendedHelp&&!s.accepted&&s.spells===undefined;
+     const b=s.spells;
+     return s.accepted&&s.unchanged&&s.retired&&!s.cancelled&&b?.role===28&&b.view>s.view&&b.view<last&&
+      b.requests===2&&b.slots===10&&b.cancelled&&b.stale&&[b.view,b.scene,b.camera,b.panel,b.issued,b.presents].every(positive);
+    };
+    const verifiedPackageChoices=(p,join)=>{
+     const {domains,domainsOK,school,schoolOK,feats,spells,spellsOK,packages,skills,finalView}=p;
+     if(join===1)return packages.classId===1&&domains===undefined&&domainsOK===undefined&&
+      school===undefined&&schoolOK===undefined&&verifiedFeats(feats,spells?.view)&&
+      verifiedSpells(spells,spells?.returnedView,packages)&&verifiedSpellCommit(spellsOK,spells,finalView,packages);
+     if(join!==0||feats!==undefined||spells!==undefined||spellsOK!==undefined)return false;
+     if(process.env.NWNANALOG_ALLOY_CREATION_CLASS==='10')return domains===undefined&&domainsOK===undefined&&
+      verifiedSchool(school,skills.returnedView,school?.returnedView,packages,false)&&
+      verifiedSchool(schoolOK,school.returnedView,finalView,packages,true)&&
+      schoolOK.recommended===school.recommended&&schoolOK.chosen===school.chosen;
+     return school===undefined&&schoolOK===undefined&&verifiedDomains(domains,skills.returnedView,domains?.returnedView,packages)&&
+      verifiedDomainCommit(domainsOK,domains,finalView,packages);
+    };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
@@ -1600,11 +1629,7 @@ async function finish(reason){
       verifiedAttributes(p.attributes,p.alignmentView,p.attributesView,p.classChoice.id)&&
       verifiedPackages(p.packages,p.attributesView,p.packagesView,p.classChoice.id,join)&&
       verifiedSkills(p.skills,p.packagesView,join?p.feats?.view:p.skills?.returnedView,p.packages,join===1)&&
-      (join===0?p.feats===undefined&&p.spells===undefined&&p.spellsOK===undefined&&
-       verifiedDomains(p.domains,p.skills.returnedView,p.domains?.returnedView,p.packages)&&
-       verifiedDomainCommit(p.domainsOK,p.domains,p.finalView,p.packages):p.domains===undefined&&p.domainsOK===undefined&&
-       verifiedFeats(p.feats,p.spells?.view)&&verifiedSpells(p.spells,p.spells?.returnedView,p.packages)&&
-       verifiedSpellCommit(p.spellsOK,p.spells,p.finalView,p.packages))&&
+      verifiedPackageChoices(p,join)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&

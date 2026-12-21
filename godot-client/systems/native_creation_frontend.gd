@@ -320,7 +320,17 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		feats.start()
 	feats.action_requested.connect(feats_action)
 	feats.finished.connect(feats_result)
-	school=preload("res://systems/native_school_chooser.gd").new();surface.add_child(school);school.configure(painter,text,base_catalog,cache_path);school.prepared.connect(place);school.finished.connect(school_result);school.start()
+	if alloy_creator!=null:
+		school=load("res://tools/alloy/cx_creation_school.gd").new()
+		add_child(school)
+		school.setup(alloy_creator,self,text,base_catalog)
+	else:
+		school=preload("res://systems/native_school_chooser.gd").new()
+		surface.add_child(school)
+		school.configure(painter,text,base_catalog,cache_path)
+		school.prepared.connect(place)
+		school.start()
+	school.finished.connect(school_result)
 	# Original9c69a0 constructs this class-dependent child on demand. Keep
 	# its preparation off the ordinary pregame/character-picker startup path.
 	if alloy_creator!=null:
@@ -508,7 +518,10 @@ func bind_school(value_scope: Array,values: Dictionary,recommended: bool,active_
 	if changed and not school_applying and child=="package-school" and scope==school_scope:
 		serial+=1;ticket=scope+[serial,child];open_school(preserve)
 	return true
-func open_school(preserve: bool=false) -> void:school.set_context(school_context,school_recommended,school_text,ticket,preserve);school.open()
+func open_school(preserve:=false,bind:=true) -> void:
+	if bind: school.set_context(school_context,school_recommended,school_text,ticket,preserve)
+	if alloy_creator!=null: school.open_choice()
+	else: school.open()
 func bind_domains(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var text_revision: int=int(active_text.revision) if active_text!=null else -1
@@ -613,6 +626,7 @@ func alloy_dialog():
 		"package-configuration":return skills
 		"package-feats":return feats
 		"package-domains":return domains
+		"package-school":return school
 		"package-spells":return spells
 	return null
 
@@ -621,6 +635,7 @@ func open_child(tag: String,code: int=0x8010) -> void:
 	# Configure changes the package and resets ranks while its own panel
 	# still owns the draft. Publish Skills from that result before admission.
 	if alloy_creator!=null and tag=="package-configuration": alloy_creator.bind_source_skills()
+	if alloy_creator!=null and tag=="package-school": alloy_creator.bind_source_school()
 	if alloy_creator!=null and tag=="package-domains": alloy_creator.bind_source_domains()
 	serial+=1; child=tag; ticket=scope+[serial,tag]; main.dismiss()
 	if alloy_creator!=null: surface.visible=alloy_dialog()==null
@@ -805,7 +820,7 @@ func school_result(accepted: bool,selected: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-school" or not school_commit.is_valid():return
 	school_applying=true;var result: Variant=school_commit.call(accepted,selected,scope.duplicate());school_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false):school.open();return
+	if not result is Dictionary or not result.get("accepted",false):open_school(false,false);return
 	if not accepted:accept_child(value_ticket,3)
 	else:retire_child();open_child(str(result.next),int(result.code))
 func domains_result(accepted: bool,selected: Array,value_ticket: Array) -> void:
