@@ -132,14 +132,19 @@ func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 	var plated: bool = _pointer == witness or _tab.get(id) == witness
 	var anchor: Variant = Objects.world_anchor(facts, _world, eye)
 	var portrait: String = _ui.desktop.rules.portrait(_ui.text.objects[id], 3)
+	# The target frame caches its first complete metadata for this identity.
+	# Nameplate positions and combat feedback remain live during a table load.
+	var named: bool = facts.type != 5 or facts.has("name")
+	var portrait_ready: bool = not portrait.is_empty() or not facts.has("portrait") \
+			or facts.portrait < 0 or _ui.text.tables.has("portraits")
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_plate_object", _scope[1], id,
 			facts.nativeLifetime, facts.knownLifetime, facts.type, facts.position, int(facts.visible),
 			int(anchor != null), anchor if anchor != null else Vector3.ZERO, int(plated),
 			int(facts.get("attitude", 0)), int(facts.get("damage", -1)), int(facts.get("overrideMode", 0)),
 			facts.get("name", ""), facts.get("first", ""), facts.get("last", ""), facts.get("overrideName", ""),
-			facts.get("overrideText", ""), portrait)
+			facts.get("overrideText", ""), portrait, int(named and portrait_ready))
 	if error.is_empty():
-		submitted[id] = {"witness":witness, "named":facts.type != 5 or facts.has("name")}
+		submitted[id] = {"witness":witness, "named":named}
 	return error
 
 func _note_ready(submitted: Dictionary, witness: Array) -> bool:

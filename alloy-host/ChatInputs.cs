@@ -102,11 +102,20 @@ public static unsafe partial class LiveClient
                 ChatService.SetStandaloneForeground(front);
                 chat.Foreground = front;
             }
-            if ((InputBit(modal) || !front) && DialogService.StandaloneStock) _area!.CancelConversationPointer();
+            if (InputBit(modal) || !front)
+            {
+                if (DialogService.StandaloneStock) _area!.CancelConversationPointer();
+                if (CX.Services.Camera.TabTargetFrame.Dragging)
+                {
+                    // A modal may consume the release of this left-button grab.
+                    CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
+                }
+            }
             bool prior = chat.Focused;
             chat.Focused = InputBit(focused);
             if (prior && !chat.Focused)
             {
+                CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
                 ChatService.StandaloneFocusLost();
                 VoiceMenu.Panel.CancelGrab();
             }
@@ -197,6 +206,7 @@ public static unsafe partial class LiveClient
         {
             var chat = Chat(generation, view);
             bool press = InputBit(down);
+            CX.Services.Camera.TabTargetFrame.StandalonePointer(x, y);
             bool hasPanel = DialogService.StandaloneStock && chat.Foreground == true;
             if (hasPanel && _area!.ConversationCaptured && (button == 0 || button == 1 && !press))
             {
@@ -241,7 +251,8 @@ public static unsafe partial class LiveClient
             var hit = CX.Framework.GameGate.InGame ? UiHost.HitTest(x, y) : null;
             // Identify CX's own voice hit for the active game menu lease.
             *result = hit != null && hit == chat.VoiceWindow ? 2 :
-                ChatService.OwnsStandaloneWindow(hit) || hit != null && hit == DialogService.StandaloneWindow ||
+                ChatService.OwnsStandaloneWindow(hit) || hit != null && (hit == DialogService.StandaloneWindow ||
+                    hit == CX.Services.Camera.TabTargetFrame.StandaloneWindow) ||
                 DialogService.StandaloneStock && (_area!.ConversationCaptured || _area.ConversationHit(x, y) != -2) ? 1 : 0;
             return 0;
         }

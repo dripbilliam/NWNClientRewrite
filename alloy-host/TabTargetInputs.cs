@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Camera;
+using CX.Services.Nameplate;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
@@ -14,6 +15,7 @@ public static unsafe partial class LiveClient
         internal delegate* unmanaged<long, uint, nint, float*, int> TabArea;
         internal TabTargetService.WindowObject[] TabObjects = [];
         internal bool ReadingTab, TabStarted;
+        internal bool FrameMetadataReady;
         internal int TabReads, TabRows, TabPresses, TabDefaultActions, TabColours;
         internal uint Hilite;
         internal long NativeLifetime, KnownLifetime;
@@ -26,11 +28,54 @@ public static unsafe partial class LiveClient
             if (TabError != null) throw new InvalidOperationException("CX target input failed.", TabError);
         }
 
+        // A numeric ID alone is not a lease. Borrow only the same disclosure
+        // that CX retained on its lock channel for this presentation.
+        internal PlateObject? TargetFrameSource(uint id)
+        {
+            if (_interact?.Active != this || !TabStarted || _area?.Generation != Generation ||
+                !FrameMetadataReady || Hilite != id || _plates == null || !_plates.Objects.TryGetValue(id, out var obj) ||
+                !obj.Identity.Matches(id, NativeLifetime, KnownLifetime) || obj.Retired) return null;
+            return obj;
+        }
+
+        // Observe CX's recorded portrait command without resolving or
+        // acquiring another texture. A selected resource alone is not proof.
+        private static bool FramePortraitDrawn(Window? window, TabTargetCore.FrameRects rect)
+        {
+            if (window == null || !rect.HasPortrait || TabTargetFrame.StandaloneVertices == 0) return false;
+            var list = UiHostService.Windows(window.DrawBand);
+            for (int i = 0; i < list.CmdN; ++i)
+            {
+                var cmd = list.Cmds[i];
+                if (cmd.Kind != UiDrawKind.Portrait || cmd.Tex == 0) continue;
+                for (int j = cmd.First; j < cmd.First + cmd.Count; ++j)
+                {
+                    int v = j * VertexBatch.Floats;
+                    if (list.Verts[v] + cmd.OffX == rect.PortraitX && list.Verts[v + 1] + cmd.OffY == rect.PortraitY)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         internal object TargetStats()
         {
             var s = RustHost.TabTargetStats();
+            var w = TabTargetFrame.StandaloneWindow;
+            var r = TabTargetFrame.StandaloneRects;
+            var target = TabTargetFrame.StandaloneIdentity;
             return new
             {
+                frame = new
+                {
+                    registered = w != null && UiHost.Windows.Contains(w),
+                    id = target.Id, native = target.NativeLifetime, known = target.KnownLifetime,
+                    named = TabTargetFrame.StandaloneNamed, portrait = TabTargetFrame.StandalonePortrait,
+                    portraitDrawn = FramePortraitDrawn(w, r),
+                    vertices = TabTargetFrame.StandaloneVertices, moving = TabTargetFrame.Dragging,
+                    x = r.X, y = r.Y, width = r.W, height = r.H,
+                    closeX = r.CloseX, closeY = r.CloseY, closeSize = r.CloseSize
+                },
                 cycles = s.Cycles, clicks = s.Clicks, clears = s.Clears, drops = s.Drops,
                 idleDrops = s.OutOfCombatDrops, pending = s.Pending != 0, cast = s.CastMode, aim = s.Aim,
                 lockFires = s.LockFires, cursorFires = s.CursorFires, releaseFires = s.ReleaseFires,

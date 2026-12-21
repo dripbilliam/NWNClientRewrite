@@ -253,7 +253,7 @@ struct Client {
  int (*cx_plates_frame)(int, uint32_t, int64_t, int, int, int, void*, void (*)(void*, uint32_t), float*);
  int (*cx_plate_word)(int, int, const char*);
  int (*cx_plate_object)(int, uint32_t, int64_t, int64_t, int, const float*, int, int, const float*, int, int, int, int,
-                        const char*, const char*, const char*, const char*, const char*, const char*);
+                        const char*, const char*, const char*, const char*, const char*, const char*, int);
  int (*cx_plate_line)(int, uint32_t, int64_t, int64_t, int, const uint8_t*, int, double, double, int64_t);
  int (*cx_combat_text)(int, uint32_t, int64_t, int64_t, const uint8_t*, int, const char*, const float*);
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
@@ -1860,7 +1860,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
-constexpr uint32_t MaxArgs = 19;
+constexpr uint32_t MaxArgs = 20;
 struct Method {
  Op op;
  const char* name;
@@ -2091,7 +2091,7 @@ Method methods[] = {
  {Op::CxInteractClose, "cx_interact_close", "l", {"last_view"}},
  {Op::CxPlatesFrame, "cx_plates_frame", "iuliiiaa", {"generation", "area", "revision", "feedback_word", "cutscene", "options_open", "active", "eye"}},
  {Op::CxPlateWord, "cx_plate_word", "iis", {"generation", "row", "word"}},
- {Op::CxPlateObject, "cx_plate_object", "iulliviiviiiissssss", {"generation", "id", "native_lifetime", "known_lifetime", "kind", "position", "visible", "has_anchor", "anchor", "plated", "attitude", "damage", "mode", "name", "first", "last", "override_name", "override_text", "portrait"}},
+ {Op::CxPlateObject, "cx_plate_object", "iulliviiviiiissssssi", {"generation", "id", "native_lifetime", "known_lifetime", "kind", "position", "visible", "has_anchor", "anchor", "plated", "attitude", "damage", "mode", "name", "first", "last", "override_name", "override_text", "portrait", "metadata_ready"}},
  {Op::CxPlateLine, "cx_plate_line", "iulliBffl", {"generation", "id", "native_lifetime", "known_lifetime", "channel", "line", "per_char", "forced", "age_ms"}},
  {Op::CxCombatText, "cx_combat_text", "iullBsv", {"generation", "id", "native_lifetime", "known_lifetime", "line", "font", "colour"}},
  {Op::CxPlateNote, "cx_plate_note", "iull", {"generation", "id", "native_lifetime", "known_lifetime"}},
@@ -3462,7 +3462,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.cx_plate_object(integers[0], object_ids[1], lifetimes[0], lifetimes[1], integers[4], position,
                                integers[6], integers[7], anchor, integers[9], integers[10], integers[11], integers[12],
                                text[0].c_str(), text[1].c_str(), text[2].c_str(), text[3].c_str(),
-                               text[4].c_str(), text[5].c_str());
+                               text[4].c_str(), text[5].c_str(), integers[19]);
    break;
   }
   case Op::CxPlateLine: {

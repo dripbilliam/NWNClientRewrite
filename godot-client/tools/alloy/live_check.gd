@@ -1751,6 +1751,12 @@ func _process(_delta: float) -> void:
 						or current.area_id == result.visits[0].area_id or int(current.generation) <= result.visits[0].generation:
 					_fail("Alloy did not retire the previous area on the original connection")
 					return
+				if result.visits[0].has("tabDeparture"):
+					var incoming: Dictionary = current.interact
+					if not incoming.tabReady or not incoming.tabActive or incoming.tabLock or incoming.tab.hilite \
+							or incoming.tab.pending or not incoming.tab.frame.registered or incoming.tab.frame.id or incoming.tab.frame.vertices:
+						_fail("CX retained an outgoing target in the new area")
+						return
 				result.visits[0].travel = current
 				if not await _check_map(current, ".travel.map.png"): return
 				_capture_client(current, "travel")
@@ -2189,6 +2195,14 @@ func _process(_delta: float) -> void:
 				return
 			_target_owner = null
 			if not await _check_map(result.visits[0], ".map.png"): return
+			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_TAB_FRAME_CHECK") == "1" \
+					and OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") == "1":
+				_advance("CX departure target", 15)
+				var issue: String = await preload("res://tools/alloy/tab_frame_check.gd").leaving(self, world, result.visits[0])
+				if session.closing or not is_processing(): return
+				if not issue.is_empty():
+					_fail(issue)
+					return
 			_advance("trigger", 15)
 		"trigger":
 			if not is_instance_valid(session.transition_targets): return

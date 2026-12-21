@@ -145,9 +145,9 @@ func tab_key(event: InputEventKey, enabled: bool) -> bool:
 	if not _mouse_active or not _current() or not _failure.is_empty(): return false
 	var code := int(event.physical_keycode) if event.physical_keycode else int(event.keycode)
 	if code == 0: return false
-	# Another key, including a release in this event drain, may arrive
-	# before the deferred activation. Deliver the real prompt first.
-	if _admission != 0: _activate_target(view, _admission, ui.desktop.target)
+	# A release in this event drain can precede deferred activation.
+	# Leave presses (including Escape) free to withdraw the prompt.
+	if not event.pressed and _admission != 0: _activate_target(view, _admission, ui.desktop.target)
 	var focused: bool = ui.get_window().has_focus()
 	var blocked: bool = not enabled or not _active or ui.chat.keyboard or ui.playing_options_active \
 			or ui.modal_order.has_live_top() or session.camera_cutscene or session.snapshot_transition_waiting() \

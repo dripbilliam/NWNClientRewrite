@@ -63,6 +63,7 @@ public static unsafe partial class LiveClient
                 StartMouseLook(input, keys[2]);
                 TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
                 input.TabStarted = true;
+                TabTargetFrame.InstallStandalone(_log!, input.TargetFrameSource);
                 FeedbackLine.RegisterStandalone();
                 if (first) InteractInput.Use(world);
                 else InteractInput.KeysChanged();
@@ -165,10 +166,13 @@ public static unsafe partial class LiveClient
             if (input?.TabStarted == true)
             {
                 // CX clears the highlighted disclosure through this window.
-                TabTargetService.StopStandalone();
+                var frame = TabTargetFrame.StandaloneWindow;
+                try { TabTargetFrame.ReleaseStandalone(); }
+                finally { TabTargetService.StopStandalone(); }
                 input.TabStarted = false;
                 var last = RustHost.TabTargetStats();
-                if (last.Ready != 0 || last.Lock != 0 || last.Pending != 0 || input.Hilite != 0 || input.TabError != null)
+                if (frame != null && UiHost.Windows.Contains(frame) || TabTargetFrame.StandaloneWindow != null ||
+                    TabTargetFrame.Dragging || last.Ready != 0 || last.Lock != 0 || last.Pending != 0 || input.Hilite != 0 || input.TabError != null)
                     throw new InvalidOperationException("CX retained a retired lock or activation.", input.TabError);
             }
         }

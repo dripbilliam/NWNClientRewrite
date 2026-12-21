@@ -71,6 +71,8 @@ public static unsafe partial class LiveClient
             *eye = DbCamera.PosOf(area.Camera);
             foreach (uint id in NameplateService.StandaloneIds()) append(output, id);
             foreach (uint id in CombatTextService.StandaloneIds()) append(output, id);
+            uint target = CX.Services.Camera.TabTargetService.Lock;
+            if (target != 0) append(output, target);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -92,7 +94,7 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int CxPlateObject(int generation, uint id, long nativeLifetime, long knownLifetime, int type,
         Vector3* position, int visible, int hasAnchor, Vector3* anchor, int plated, int attitude, int damage,
-        int mode, byte* name, byte* first, byte* last, byte* overrideName, byte* overrideText, byte* portrait)
+        int mode, byte* name, byte* first, byte* last, byte* overrideName, byte* overrideText, byte* portrait, int metadataReady)
     {
         try
         {
@@ -112,6 +114,8 @@ public static unsafe partial class LiveClient
                 OverrideText = ChatConnection.ByteText(Text(overrideText)), Portrait = Text(portrait)
             };
             input.Objects.Add(id, obj);
+            if (_interact?.Active is { TabStarted: true } current && current.Generation == generation && current.Hilite == id)
+                current.FrameMetadataReady = InputBit(metadataReady);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

@@ -7,6 +7,8 @@ const Drive = preload("res://tools/alloy/drive_input_check.gd")
 const Keys = preload("res://tools/alloy/chat_check.gd")
 const Examine = preload("res://tools/alloy/examine_check.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+const Feedback = preload("res://tools/alloy/mouse_feedback_check.gd")
+const Mouse = preload("res://tools/alloy/mouse_target_check.gd")
 const HELD := {"key":KEY_F15, "modifiers":0}
 
 static func _admit(check, world, visit: Dictionary, owner, binding: Dictionary, proof: Dictionary, stage: String) -> String:
@@ -56,6 +58,90 @@ static func _admit(check, world, visit: Dictionary, owner, binding: Dictionary, 
 		return await Examine.close(check, world, visit, proof.kind, proof.id, evidence, Pointer._button)
 	return "No matching server response for " + stage
 
+# With the action camera held, Quick gives MouseLook the first shot. In
+# Preview the same CX cursor is sampled at release with no target locked.
+static func _cursor(check, world, visit: Dictionary, owner, binding: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	var window: Window = session.root
+	var pointer = session.world_input
+	var ui = owner.ui
+	var desktop = ui.desktop
+	var preview := int(proof.cast) == 2
+	var expected := 0 if preview else int(proof.id)
+	var before := Tab._sample(check, world, visit, owner)
+	if before.is_empty() or before.tabLock != expected or ui.examine.visible: return "Missing CX cursor owner"
+	var toggle := int(session._alloy_renderer.stats().interact.mouse.toggle)
+	if toggle != KEY_F13: return "Expected disposable action-camera binding"
+	var examined := int(ui.stats.examines)
+	var id := -1
+	var kind := ""
+	var evidence := {"locked":expected, "requests":[]}
+	proof.cursor = evidence
+	Feedback.toggle(window, toggle)
+	Mouse._motion(window, 0.0)
+	for tick in 150:
+		await session.process_frame
+		if not Mouse._current(check, world, visit, owner) or not owner.mouse.action:
+			return "Lost the active CX cursor"
+		var cx: Dictionary = session._alloy_renderer.stats().interact
+		if cx.tabLock != expected: return "CX lock left the live view during cursor selection"
+		var hit: Dictionary = pointer.alloy_target_click().get("hit", {})
+		var picked := int(hit.get("id", -1))
+		var row: Dictionary = desktop.objects.get(picked, {})
+		if tick % 8 == 7:
+			if not evidence.has("samples"): evidence.samples = []
+			evidence.samples.append([picked, pointer.presented_hover, pointer.last_hit.get("id", -1), int(row.get("objectType", 0))])
+		if picked != expected and picked != world.controlled_id and picked == pointer.presented_hover \
+				and pointer.last_hit.get("id") == picked and int(row.get("objectType", 0)) in [5, 9] \
+				and world.alloy_placement_current(picked, world.instances.get(picked)):
+			id = picked
+			kind = "creature" if row.objectType == 5 else "placeable"
+			break
+		if tick % 8 == 7: Mouse._motion(window, 24.0)
+	if id < 0: return "No distinct live target at the CX cursor"
+	evidence.erase("samples")
+	evidence.id = id
+	var witness := Tab.Lifetime.token(desktop.objects[id])
+	var sent := func(request: Dictionary):
+		if request.get("kind") == "examine":
+			evidence.requests.append([request.get("targetId"), request.get("actorId"), request.get("areaId"), request.get("generation")])
+	desktop.request.connect(sent)
+	if preview: Drive._key(window, HELD, true)
+	desktop.activate(binding)
+	if preview:
+		# Both key edges land in one input drain. With no lock this
+		# cannot fire if admission happens after the release.
+		Drive._key(window, HELD, false)
+	for tick in 8:
+		await session.process_frame
+		if not Mouse._current(check, world, visit, owner) or not Tab.Lifetime.matches(desktop.objects.get(id, {}), witness): break
+		var cx: Dictionary = session._alloy_renderer.stats().interact
+		if cx.targetAdmissions == before.admissions: continue
+		evidence.lockFires = cx.tab.lockFires - before.tab.lockFires
+		evidence.cursorFires = cx.tab.cursorFires - before.tab.cursorFires
+		evidence.releaseFires = cx.tab.releaseFires - before.tab.releaseFires
+		evidence.fires = cx.targetFires - before.fires
+		evidence.accepted = cx.tabLock == expected and cx.targetAdmissions == before.admissions + 1 \
+				and not cx.tab.pending and desktop.target.is_empty() and evidence.lockFires == 0 \
+				and evidence.cursorFires == int(preview) and evidence.releaseFires == int(preview) and evidence.fires == 1
+		break
+	if is_instance_valid(desktop): desktop.request.disconnect(sent)
+	if owner.mouse.action and Mouse._current(check, world, visit, owner):
+		Feedback.toggle(window, toggle)
+		Mouse._motion(window, 0.0)
+	if not evidence.get("accepted", false) or evidence.requests != [[id, world.controlled_id, world.area_id, visit.epoch]]:
+		return "CX cursor release did not dispatch once at the live hit"
+	for tick in 150:
+		await session.process_frame
+		if not Mouse._current(check, world, visit, owner) or owner.mouse.action: return "CX retained cursor capture"
+		if ui.stats.examines <= examined or not ui.examine.allows_pointer_capture(): continue
+		if ui.stats.examines != examined + 1 or ui.examine_message.get("targetId") != id or ui.examine_message.get("type") != kind:
+			return "Wrong response to cursor Examine"
+		evidence.response = id
+		evidence.view = {}
+		return await Examine.close(check, world, visit, kind, id, evidence.view, Pointer._button)
+	return "No response to cursor Examine"
+
 static func run(check, world, visit: Dictionary) -> String:
 	var session = check.session
 	if OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") != "1" or not visit.get("tabTarget", {}).get("success", false) \
@@ -90,10 +176,15 @@ static func run(check, world, visit: Dictionary) -> String:
 		if disclosed.get("id") != id or disclosed.get("objectType") != kind or not Tab._identity(session, owner, prior):
 			return "Examine did not match the lock disclosure"
 		if kind not in [5, 9]: continue
+		if OS.get_environment("NWNANALOG_ALLOY_TAB_FRAME_CHECK") == "1" and kind != 5: continue
 		proof.id = id
 		proof.kind = "creature" if kind == 5 else "placeable"
 		break
 	if not proof.has("id"): return "No disclosed Examine target"
+	var frame_check := OS.get_environment("NWNANALOG_ALLOY_TAB_FRAME_CHECK") == "1"
+	if frame_check:
+		var drag: String = await preload("res://tools/alloy/tab_frame_check.gd").run(check, world, visit, owner, proof.id)
+		if not drag.is_empty(): return drag
 	var sent := func(request: Dictionary):
 		if request.get("kind") == "examine":
 			proof.requests.append([request.get("targetId"), request.get("actorId"), request.get("areaId"), request.get("generation")])
@@ -104,9 +195,19 @@ static func run(check, world, visit: Dictionary) -> String:
 		if not issue.is_empty(): break
 	if is_instance_valid(desktop): desktop.request.disconnect(sent)
 	if not issue.is_empty(): return issue
-	Keys._key(session.root, KEY_BACKSPACE)
+	if int(proof.cast) == 1:
+		issue = await _cursor(check, world, visit, owner, binding, proof)
+		if not issue.is_empty(): return issue
+	if frame_check:
+		issue = await preload("res://tools/alloy/tab_frame_check.gd").close(check, world, visit, owner, proof.id)
+		if not issue.is_empty(): return issue
+	else:
+		Keys._key(session.root, KEY_BACKSPACE)
 	await session.process_frame
 	var clear := Tab._sample(check, world, visit, owner)
 	if clear.is_empty() or clear.tabLock or clear.tab.hilite: return "CX retained the Examine lock"
+	if int(proof.cast) == 2:
+		issue = await _cursor(check, world, visit, owner, binding, proof)
+		if not issue.is_empty(): return issue
 	proof.success = true
 	return ""
