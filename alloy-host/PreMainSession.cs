@@ -18,7 +18,7 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     private static LiveArea.PreMainPanel? _preMain;
-    private static bool _preMainIcons, _preMainShown, _preKeysShown;
+    private static bool _preMainIcons, _preMainShown, _preKeysShown, _preVideoShown;
     private static int _preMainRetired;
     internal static bool IsPreMainSource(object source) =>
         _preMain != null && _area == null && ReferenceEquals(source, _resources);
@@ -69,7 +69,7 @@ public static unsafe partial class LiveClient
             // The session, catalog, gear and window input outlive a page.
             // Only the current page can submit a view or accept a hit.
             var next = new LiveArea.PreMainPanel(_resources!, nextView, openOptions);
-            _preMainShown = _preKeysShown = false;
+            _preMainShown = _preKeysShown = _preVideoShown = false;
             _preMainRetired = previous.View;
             _preMain = next;
             previous.Dispose();
@@ -79,19 +79,20 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView)
+    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView)
     {
         try
         {
             var menu = RequirePreMain(view);
             bool show = InputBit(visible);
-            if (keysView < 0 || (keysView > 0 && (show || !menu.Options)))
-                throw new InvalidOperationException("Invalid pregame Controls presentation.");
+            if (keysView < 0 || videoView < 0 || (keysView > 0 && videoView > 0) ||
+                ((keysView > 0 || videoView > 0) && (show || !menu.Options)))
+                throw new InvalidOperationException("Invalid pregame Options child presentation.");
             var vk = _vk!;
             AttachSurface(vk, width, height);
             if (!_window!.TryPlaceBelow(ref width, ref height, false))
             {
-                _preMainShown = _preKeysShown = false;
+                _preMainShown = _preKeysShown = _preVideoShown = false;
                 return 3;
             }
             if (!TexRegistry.TexturesReady()) return 2;
@@ -102,10 +103,11 @@ public static unsafe partial class LiveClient
                 RenderSnapshot.Building.ViewCount != 0 || DbFeed.ViewCount != 0)
                 throw new InvalidOperationException($"No CX menu frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
                     $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
-            _preMainShown = _preKeysShown = false;
+            _preMainShown = _preKeysShown = _preVideoShown = false;
             WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: true);
             if (show) menu.RequestView();
             else if (keysView > 0) menu.RequestKeys(keysView);
+            else if (videoView > 0) menu.RequestVideo(videoView);
             int frames = AlloyRenderer.FrameSeq;
             long presents = vk.Presents;
             if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX menu frame.");
@@ -115,6 +117,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException($"Alloy menu present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
             if (show) menu.Presented();
             else if (keysView > 0) menu.KeysPresented();
+            else if (videoView > 0) menu.Video.VideoPresented(true);
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (vk.HostFrameHeld || FramePump.Presents != unchecked(frames + 1) || AlloyRenderer.FrameSeq != FramePump.Presents)
                 throw new InvalidOperationException("CX menu present did not release its frame.");
@@ -122,6 +125,7 @@ public static unsafe partial class LiveClient
             if (!_window.TryPlaceBelow(ref width, ref height, true)) return 3;
             _preMainShown = show;
             _preKeysShown = keysView > 0;
+            _preVideoShown = videoView > 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -230,7 +234,7 @@ public static unsafe partial class LiveClient
     private static void ReleasePreMain()
     {
         _window?.Hide();
-        _preMainShown = _preKeysShown = false;
+        _preMainShown = _preKeysShown = _preVideoShown = false;
         var menu = _preMain;
         _preMain = null;
         if (menu != null) _preMainRetired = menu.View;

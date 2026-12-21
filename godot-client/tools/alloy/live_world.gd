@@ -81,7 +81,7 @@ func configure(viewport: Window) -> String:
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
-			&"pre_main_keys", &"pre_main_key", &"pre_keys_open",
+			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
@@ -266,21 +266,26 @@ const MenuKeys = preload("res://tools/alloy/pre_main_keys.gd")
 var _main_serial := 0
 var _main_view := -1
 var _main_page: PreMain
-var _main_keys
+var _main_child
 var _main_size := Vector2i.ZERO
 var _retired_observation: Dictionary
 
 func retired_stats() -> Dictionary:
 	return _retired_observation.duplicate(true)
 
-func _release_main_keys() -> bool:
-	var child = _main_keys
-	_main_keys = null
+func _active_main_child(ui):
+	if ui.page == "keys": return ui.keys
+	if ui.page == "video": return ui.video
+	return null
+
+func _release_main_child() -> bool:
+	var child = _main_child
+	_main_child = null
 	return not is_instance_valid(child) or _accept(child.release())
 
 func _close_main() -> bool:
 	if _main_view < 0: return true
-	var released := _release_main_keys()
+	var released := _release_main_child()
 	var view := _main_view
 	_main_view = -1
 	_main_size = Vector2i.ZERO
@@ -309,18 +314,18 @@ func _main_frame(session, delta: float) -> void:
 		return
 	if _main_view >= 0 and (not is_instance_valid(_main_page) or _main_page not in [ui.main, ui.options]):
 		if not _close_main(): return
-	var controls: bool = ui.page == "keys"
-	if is_instance_valid(_main_keys) and (not controls or _main_keys != ui.keys):
-		if not _release_main_keys(): return
+	var active = _active_main_child(ui)
+	if is_instance_valid(_main_child) and _main_child != active:
+		if not _release_main_child(): return
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
-		if is_instance_valid(_main_keys): _main_keys.presented = false
+		if is_instance_valid(_main_child): _main_child.presented = false
 		if _main_view >= 0:
 			_main_size = Vector2i.ZERO
 			_main_page.presented = false
 		return
 	if _main_view < 0:
-		if options or controls:
+		if options or active != null:
 			_accept("Pregame Options requires the active main-menu catalog")
 			return
 		if not shown or not _ensure_started() or not _publish_codepage(): return
@@ -348,31 +353,33 @@ func _main_frame(session, delta: float) -> void:
 			return
 	if shown and not _accept(page.sync()): return
 	var keys_view := 0
-	if controls:
-		_main_keys = ui.keys
-		if not _accept(_main_keys.sync_pregame(_main_view)): return
-		keys_view = _main_keys.view
+	var video_view := 0
+	if active != null:
+		_main_child = active
+		if not _accept(active.sync_pregame(_main_view)): return
+		if active == ui.keys: keys_view = active.view
+		else: video_view = active.view
 	if not _accept(MenuKeys.state(_main_view, _root)): return
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
-		delta, _root.content_scale_factor, int(shown), keys_view)
+		delta, _root.content_scale_factor, int(shown), keys_view, video_view)
 	_main_presenting = false
 	if _main_lost_view >= 0:
 		var lost := _main_lost_view
 		_main_lost_view = -1
 		if lost == _main_view: pre_main_press_lost()
 	if reply == "textures_pending" and size == _main_size and _main_page.presented == shown \
-			and (not controls or _main_keys.presented): return
+			and (active == null or active.presented): return
 	if reply == "textures_pending" or reply == "window_pending" or not _accept(reply):
 		_root.transparent_bg = false
 		_main_size = Vector2i.ZERO
 		_main_page.presented = false
-		if controls: _main_keys.presented = false
+		if active != null: active.presented = false
 		return
 	_main_size = size
 	_root.transparent_bg = true
 	_main_page.presented = shown
-	if controls: _main_keys.on_presented()
+	if active != null: active.on_presented()
 
 # Win32 can report focus changes synchronously during surface placement.
 var _main_presenting := false
@@ -415,17 +422,18 @@ func pre_main_input(event: InputEvent) -> bool:
 				if not down: return false
 				wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
 			_: return false
-	var controls: bool = ui.page == "keys" and is_instance_valid(_main_keys) and _main_keys == ui.keys and _main_keys.presented
-	if controls and _main_keys.has_pointer_capture():
-		return _main_keys.pointer(event, button, down, wheel, _main_keys.pick(event.position))
+	var active = _active_main_child(ui)
+	var child: bool = is_instance_valid(_main_child) and _main_child == active and active.presented
+	if child and _main_child.has_pointer_capture():
+		return _main_child.pointer(event, button, down, wheel, _main_child.pick(event.position))
 	if not _accept(MenuKeys.state(_main_view, _root, event)): return true
 	var tools = ui.client_tools_button
 	var covered: bool = is_instance_valid(tools) and tools.is_visible_in_tree() and tools.get_global_rect().has_point(event.position)
-	var hit: int = _main_keys.pick(event.position) if controls else _main_page.pick(event.position)
+	var hit: int = _main_child.pick(event.position) if child else _main_page.pick(event.position)
 	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
 	var flags: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_pointer", _main_view, pixel.x, pixel.y,
 		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
-		int(hit >= 0 or covered), -1 if covered else hit, _main_keys.hint_text(hit) if controls else ui.UNAVAILABLE)
+		int(hit >= 0 or covered), -1 if covered else hit, _main_child.hint_text(hit) if child else ui.UNAVAILABLE)
 	if not flags is int:
 		_accept(flags)
 		return true
@@ -433,9 +441,9 @@ func pre_main_input(event: InputEvent) -> bool:
 	# claim both for a current wait and for presses on still-exposed rows.
 	if flags & 4 and ui.page == "keys":
 		ui.keys.stop_capture()
-		if controls and down and button == 1 and hit >= _main_keys.FIRST: return true
+		if child and down and button == 1 and hit >= _main_child.FIRST: return true
 	if flags & 1: return true
-	if controls: return _main_keys.pointer(event, button, down, wheel, hit)
+	if child: return active.pointer(event, button, down, wheel, hit)
 	return not covered and _main_page.pointer(event, hit)
 
 func _publish_codepage() -> bool:

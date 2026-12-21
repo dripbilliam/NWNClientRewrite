@@ -3024,6 +3024,12 @@ func probe_pregame_entry() -> bool:
 					report.pre_main_check.success=false
 					return false
 				report.pre_main_check.controlsReleased=true
+				var resolution=load("res://tools/alloy/video_options_check.gd").new()
+				var issue: String=await resolution.pregame(self)
+				if not issue.is_empty():
+					report.pre_main_check.failure=issue
+					report.pre_main_check.success=false
+					return false
 			var departing_options: int=ui.options.view
 			if not probe_pre_main_click(ui,"closebutton") or not await await_pregame_page(ui,ui.main,"main"): return false
 			checks.new_view=ui.main.view>departing_options and departing_options>initial_view and _alloy_renderer.stats().preMainRetired==departing_options

@@ -1,5 +1,5 @@
 extends RefCounted
-## Isolated in-game Resolution child. Only mode rows, scale arrows, Cancel
+## Isolated pregame and in-game Resolution child. Only mode rows, scale arrows, Cancel
 ## and Escape are admitted. Apply/OK change the real display, and dragging
 ## the title can persist its position even if the draft is discarded.
 const Keyboard = preload("res://tools/alloy/chat_check.gd")
@@ -20,6 +20,8 @@ var _before: Dictionary
 var _proof: Dictionary
 var _modes: Array
 var _view := -1
+var _pregame := false
+var _parent_view := -1
 
 static func detached(video) -> bool:
 	if not video is Node or video is CanvasItem or not video.find_children("*", "CanvasItem", true, false).is_empty():
@@ -40,12 +42,42 @@ func _display() -> Dictionary:
 		"size":_window.size, "screen":_window.current_screen, "mode":_window.mode, "factor":_window.content_scale_factor,
 		"settings":_file(_service.preference_path), "layout":_file(_ctx.menu.layout_path)}
 
+func pregame(session) -> String:
+	_pregame = true
+	var ui = session.render_menu.pregame
+	var current := func() -> bool:
+		return not session.closing and not session.initialized and is_instance_valid(ui) and not ui.closed \
+			and ui.wanted and ui.page in ["options", "video"] and session.render_menu.pregame == ui
+	if not is_instance_valid(ui.video) or not is_instance_valid(ui.window_settings):
+		return "Missing pregame Video service"
+	for frame in 180:
+		if not current.call(): return "Pregame retired before Video"
+		if ui.window_settings.query_ready and not ui.window_settings.resize_pending: break
+		await RenderingServer.frame_post_draw
+	var ctx := {"renderer":session._alloy_renderer, "menu":ui, "scope":ui.scope(), "proof":session.report.pre_main_check}
+	_window = session.root
+	var issue := prepare(ctx, current)
+	if not issue.is_empty(): return issue
+	for reopen in [false, true]:
+		_parent_view = ui.options.view
+		if not session.probe_pre_main_click(ui, "videooptsbutton") or not await session.await_pregame_page(ui, ui.video, "video"):
+			return "Pregame Video did not open from CX Options"
+		issue = await exercise(reopen)
+		if not issue.is_empty(): return issue
+		if not await session.await_pregame_page(ui, ui.options, "options"): return "Video did not return to CX Options"
+		var state: Dictionary = _ctx.renderer.stats()
+		if state.preMainRetired != _parent_view or state.preMain.video != null or state.preMain.view <= _parent_view:
+			return "Pregame Video did not release its parent view"
+		issue = retired(reopen)
+		if not issue.is_empty(): return issue
+	return ""
+
 func prepare(ctx: Dictionary, current: Callable) -> String:
 	_ctx = ctx
 	_current = current
-	_video = ctx.menu.video_owner
+	_video = ctx.menu.video if _pregame else ctx.menu.video_owner
 	_service = ctx.menu.window_settings
-	_window = ctx.check.session.root
+	if not _pregame: _window = ctx.check.session.root
 	if not current.call() or not detached(_video) or not _video.art_ready() or _video.settings != _service \
 			or not _service.query_ready or not _service.error.is_empty() or _service.resize_pending \
 			or _service.mode_change_pending() or not _service.display_error.is_empty():
@@ -58,10 +90,14 @@ func prepare(ctx: Dictionary, current: Callable) -> String:
 	return ""
 
 func _owns() -> bool:
-	return _current.call() and is_instance_valid(_video) and _video == _ctx.menu.video_owner \
-		and _ctx.menu.playing_options_active and _ctx.ui.playing_options_active and not _ctx.ui.presentation_enabled \
-		and not _ctx.frame.visible and not _ctx.editor.visible and not _ctx.menu.modal_lease.active \
-		and _video.visible and _video.modal_lease.active and _video.modal_lease.admits() \
+	if not _current.call() or not is_instance_valid(_video): return false
+	if _pregame:
+		if _ctx.menu.page != "video" or _ctx.menu.video != _video or _ctx.menu.options.view != _parent_view \
+				or _ctx.menu.options.visible or _ctx.menu.main.visible or _ctx.menu.keys.visible: return false
+	elif _video != _ctx.menu.video_owner or not _ctx.menu.playing_options_active or not _ctx.ui.playing_options_active \
+			or _ctx.ui.presentation_enabled or _ctx.frame.visible or _ctx.editor.visible or _ctx.menu.modal_lease.active:
+		return false
+	return _video.visible and _video.modal_lease.active and _video.modal_lease.admits() \
 		and _video.modal_lease.ticket.scope == _ctx.scope and _video.settings == _service \
 		and not _service.mode_change_pending() and (_view < 0 or _video.view == _view)
 
@@ -71,15 +107,22 @@ func _sample(record := true) -> Variant:
 		await RenderingServer.frame_post_draw
 		if not _owns(): return "Resolution lost the active Options owner"
 		var state: Dictionary = _ctx.renderer.stats()
-		if state.faults != 0 or state.generation != _ctx.proof.generation or not detached(_video):
+		if state.faults != 0 or state.generation != (-1 if _pregame else _ctx.proof.generation) or not detached(_video):
 			return "Resolution lost its generation or started a Godot control"
 		if state.presents < previous + 2: continue
-		var panel: Variant = state.get("videoPanel")
+		var panel: Variant = state.preMain.video if _pregame else state.get("videoPanel")
 		if not _video.presented or not panel is Dictionary or panel.presents < 2: continue
-		var gear: Dictionary = state.spells.check.optionsGear
-		if not gear.active or gear.visible or gear.shown or gear.vertices != 0 or state.optionsPanel != null \
-				or state.keysPanel != null or panel.owner != _ctx.proof.owner or panel.owner != _video.player_id \
-				or panel.view != _video.view or _video.generation != state.generation or panel.pending \
+		if _pregame:
+			if state.inModule or not state.mainGate or state.preMain.view != _parent_view or state.preMain.keys != null \
+					or state.videoPanel != null or not state.preMainGear.visible or state.preMainGear.vertices <= 0 \
+					or panel.owner != null or _video.generation != _parent_view:
+				return "Pregame Video lost the menu catalog, gate or gear"
+		else:
+			var gear: Dictionary = state.spells.check.optionsGear
+			if not gear.active or gear.visible or gear.shown or gear.vertices != 0 or panel.owner != _ctx.proof.owner \
+					or panel.owner != _video.player_id or _video.generation != state.generation:
+				return "In-game Video lost its area or Options owner"
+		if state.optionsPanel != null or state.keysPanel != null or panel.view != _video.view or panel.pending \
 				or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.list <= 0 \
 				or panel.model != "pnl_con_vid_mode" or panel.count != _modes.size() or _video.rows != _modes \
 				or absf(panel.top - _video.top) > 0.55 or panel.step <= 0 or panel.viewport <= 0:
@@ -213,7 +256,7 @@ func retired(reopen: bool) -> String:
 	if not _current.call() or _video.visible or _video.presented or _video.view >= 0 or _video.modal_lease.active \
 			or _ctx.renderer.stats().get("videoPanel") != null or _display() != _before:
 		return "Resolution retained its scene, changed the display or wrote preferences"
-	var late: Variant = ClassDB.class_call_static(&"NwnAlloy", &"video_pick", _ctx.world.generation, _view, 0, 0)
+	var late: Variant = ClassDB.class_call_static(&"NwnAlloy", &"video_pick", _parent_view if _pregame else _ctx.world.generation, _view, 0, 0)
 	if not late is String or not "stale" in late.to_lower(): return "Retired Resolution pick was admitted"
 	if reopen:
 		_proof.escaped = true

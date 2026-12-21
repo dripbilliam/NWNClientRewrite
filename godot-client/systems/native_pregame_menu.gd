@@ -15,7 +15,9 @@ const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/entry_menu_layout.gd")
 const Page=preload("res://systems/native_entry_menu_frame.gd")
 const CxPreMain=preload("res://tools/alloy/cx_pre_main.gd")
+const CxOptionsChild=preload("res://tools/alloy/cx_options_child.gd")
 const CxKeySettings=preload("res://tools/alloy/cx_key_settings.gd")
+const CxVideoOptions=preload("res://tools/alloy/cx_video_options.gd")
 const ModalOrder=preload("res://systems/native_data/modal_order.gd")
 const Splash=preload("res://systems/native_startup_splash.gd")
 const MoviePlayer=preload("res://systems/native_movie_player.gd")
@@ -29,7 +31,7 @@ var text=preload("res://systems/native_data/talk_text.gd").new()
 var assets
 var bindings
 var keys
-var _key_order: ModalOrder
+var _child_order: ModalOrder
 var video
 var storage: StorageManager
 var main
@@ -130,17 +132,23 @@ func catalog_ready(_serial: int,value: RefCounted,error: String,stats: Dictionar
 	options.action_requested.connect(options_action)
 	options.button_sound_requested.connect(button_sound_requested.emit)
 	if is_instance_valid(alloy_renderer):
-		_key_order=ModalOrder.new()
+		_child_order=ModalOrder.new()
 		keys=CxKeySettings.new()
 		add_child(keys)
-		keys.configure(self,text,bindings,layout_path,true)
-		keys.set_modal_order(_key_order,null,null)
+		keys.configure(self,text,bindings,layout_path,_child_order)
 	else:
 		keys=preload("res://systems/native_key_settings.gd").new(); add_child(keys); keys.configure(painter,text,catalog,cache_path,bindings,layout_path)
 		keys.prepared.connect(refresh); keys.artwork_ready.connect(refresh)
 	keys.finished.connect(return_options)
 	if is_instance_valid(window_settings):
-		video=preload("res://systems/native_video_options.gd").new(); add_child(video); video.configure(painter,text,catalog,cache_path,window_settings,layout_path); video.prepared.connect(refresh); video.artwork_ready.connect(refresh); video.finished.connect(return_options)
+		if is_instance_valid(alloy_renderer):
+			video=CxVideoOptions.new()
+			add_child(video)
+			video.configure(self,text,window_settings,layout_path,_child_order)
+		else:
+			video=preload("res://systems/native_video_options.gd").new(); add_child(video); video.configure(painter,text,catalog,cache_path,window_settings,layout_path)
+			video.prepared.connect(refresh); video.artwork_ready.connect(refresh)
+		video.finished.connect(return_options)
 	if is_instance_valid(startup_splash): startup_splash.prepare(painter)
 	refresh()
 func menu_startup_status() -> Dictionary:
@@ -149,7 +157,7 @@ func menu_startup_status() -> Dictionary:
 	# CX admits the root only after this cohort and the intro have released it.
 	# Its own presentation is checked separately before enabling the menu.
 	for owner in [main,options,keys,video]:
-		if owner==null or owner is CxPreMain or owner is CxKeySettings: continue
+		if owner==null or owner is CxPreMain or owner is CxOptionsChild: continue
 		total+=1
 		if not is_instance_valid(owner): continue
 		if owner.has_method("cohort_snapshot"):
@@ -171,7 +179,8 @@ func scope() -> Array: return ["pregame",revision]
 func open() -> void:
 	if closed: return
 	revision+=1; wanted=true; page="main"; external_child=false
-	if keys is CxKeySettings and keys.visible: keys.retire_scope()
+	for child in [keys,video]:
+		if child is CxOptionsChild and child.visible: child.retire_scope()
 	show(); set_process(not bool(startup_status_cache.get("ready",false)))
 	var showing_movies := is_instance_valid(startup_movies) and (startup_movies.active or startup_movies.start_intro(
 		bool(sources.get("moviesEnabled",true)),bool(sources.get("introMovieEnabled",true))))
@@ -342,7 +351,7 @@ func close() -> void:
 	dismiss(); closed=true
 	for owner in [main,options,keys,video,storage,bindings,assets,painter,loader]:
 		if is_instance_valid(owner): owner.close()
-	if is_instance_valid(_key_order): _key_order.close()
+	if is_instance_valid(_child_order): _child_order.close()
 	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
 	text.close(); catalog=null
 func _exit_tree() -> void: close()

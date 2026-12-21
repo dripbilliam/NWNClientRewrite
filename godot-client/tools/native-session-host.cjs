@@ -515,6 +515,9 @@ async function finish(reason){
      s.settings?.open===(i===6||i===7)&&s.settings.keyboard===s.settings.open&&(i===0||s.presents>stages[i-1].presents))&&
     main.controls?.retired&&main.controls.overlap&&main.controls.noise>0&&main.controls.top>0&&main.controls.hint>0&&main.controls.vertices>0&&
     main.controls.tabs?.length===4&&main.controls.tabs.every((t,i)=>t.page===[0,2,3,1][i]&&t.issued>0&&t.rows>0)&&
+    main.video?.legacyIdle&&main.video.cancelled&&main.video.escaped&&main.video.stale&&main.video.unchanged&&
+    main.video.rolledBack&&main.video.samples?.length===5&&main.video.samples.every(s=>
+     s.owner==null&&s.issued>0&&s.count>0&&s.count===s.lines&&s.vertices>0)&&
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     entry?.success&&entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&

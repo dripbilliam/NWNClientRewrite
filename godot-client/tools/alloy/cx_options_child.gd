@@ -34,7 +34,11 @@ var _text
 var _order
 var _path := ""
 var _closed := false
-var _pregame := false
+var _pregame_page := ""
+var _pregame_open: StringName
+var _parent_view := -1
+var _pregame: bool:
+	get: return not _pregame_page.is_empty()
 var _model_ticket := -1
 var _new_page := false
 var _hover := -1
@@ -62,6 +66,7 @@ var _close_method: StringName
 var _rail_method: StringName
 
 @abstract func _create(epoch: int, player: int) -> String
+@abstract func _captions(epoch: int) -> String
 @abstract func _display() -> String
 @abstract func _current() -> bool
 @abstract func _enabled(hit: int) -> bool
@@ -93,6 +98,39 @@ func set_modal_order(order, surfaces, canvas) -> void:
 		modal_lease.admission_changed.connect(_focus)
 	if visible and modal_lease.ticket.is_empty(): modal_lease.activate(scope)
 
+func _configure_pregame(page_name: String, opener: StringName, order) -> void:
+	_pregame_page = page_name
+	_pregame_open = opener
+	set_modal_order(order, null, null)
+
+func _pregame_scope(value: Array) -> bool:
+	return is_instance_valid(menu) and not menu.closed and menu.wanted and menu.is_visible_in_tree() \
+		and menu.page == _pregame_page and menu.get(_pregame_page) == self and value == menu.scope() \
+		and is_instance_valid(menu.options) and menu.options.view > 0
+
+func _begin_scope(value: Array) -> bool:
+	if _pregame:
+		if not _pregame_scope(value): return false
+		_parent_view = menu.options.view
+	elif value != menu.native_scope:
+		return false
+	scope = value.duplicate()
+	return true
+
+func _scope_current() -> bool:
+	if _pregame: return _pregame_scope(scope) and menu.options.view == _parent_view
+	return menu.native_scope == scope and menu.playing_options_active
+
+func _hide_page() -> void:
+	cancel_input()
+	presented = false
+	visible = false
+	modal_lease.retire()
+	ticket = -1
+	_parent_view = -1
+	rows = []
+	scope.clear()
+
 func _resized() -> void:
 	if not visible: return
 	cancel_input()
@@ -115,11 +153,26 @@ func _open(epoch: int, player: int, method: StringName) -> String:
 	player_id = player
 	return _bind_view(epoch)
 
-func _open_pregame(parent_view: int, method: StringName) -> String:
-	_serial += 1
-	var issue: String = ClassDB.class_call_static(BACKEND, method, parent_view, _serial)
-	if not issue.is_empty(): return issue
-	return _bind_view(parent_view)
+func sync_pregame(parent_view: int) -> String:
+	if not _pregame: return "Options child does not belong to the pregame menu"
+	if not visible: return release()
+	if _parent_view != parent_view or not _scope_current() or not _current():
+		return "Stale pregame Options child transaction"
+	var issue: String
+	if view >= 0 and _model_ticket != ticket:
+		issue = release()
+		if not issue.is_empty(): return issue
+	if view < 0:
+		_serial += 1
+		issue = ClassDB.class_call_static(BACKEND, _pregame_open, parent_view, _serial)
+		if not issue.is_empty(): return issue
+		issue = _bind_view(parent_view)
+		if issue.is_empty(): issue = _captions(parent_view)
+		if not issue.is_empty():
+			var cleanup := release()
+			return issue if cleanup.is_empty() else issue + " " + cleanup
+	if generation != parent_view: return "Stale pregame Options child view"
+	return _display()
 
 func _bind_view(epoch: int) -> String:
 	view = _serial
@@ -149,8 +202,7 @@ func _save_position() -> void:
 
 func sync(epoch: int, player: int) -> String:
 	if not visible: return release()
-	if _pregame or scope.size() != 4 or scope[1] != epoch or scope[3] != player or scope != menu.native_scope \
-			or not _current() or not menu.playing_options_active:
+	if _pregame or scope.size() != 4 or scope[1] != epoch or scope[3] != player or not _scope_current() or not _current():
 		return "Stale Options child transaction"
 	var issue: String
 	if view >= 0 and _model_ticket != ticket:
@@ -192,7 +244,13 @@ func bounds(slot: int) -> Rect2:
 
 func _admitted() -> bool:
 	return visible and presented and _model_ticket == ticket and modal_lease.active and modal_lease.admits() \
-		and (_pregame or (menu.native_scope == scope and menu.playing_options_active)) and _current()
+		and _scope_current() and _current()
+
+func is_visible_in_tree() -> bool:
+	return is_inside_tree() and _admitted()
+
+func hint_text(_hit: int) -> String:
+	return ""
 
 func pick(point: Vector2) -> int:
 	if not _admitted(): return -1

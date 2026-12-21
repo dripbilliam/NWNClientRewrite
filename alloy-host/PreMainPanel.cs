@@ -43,6 +43,8 @@ internal sealed partial class LiveArea
         private KeysPanel? _keys;
         private bool _keysRequested;
         internal KeysPanel Keys => _keys ??= new(_catalog, CutHint);
+        private VideoPanel? _video;
+        internal VideoPanel Video => _video ??= new(_catalog);
         private string Resource => Options ? "options_pregame" : "pre_main";
 
         internal PreMainPanel(SessionCatalog catalog, int view, bool options = false)
@@ -289,6 +291,14 @@ internal sealed partial class LiveArea
             _keys!.KeysPresented(true);
         }
 
+        internal void RequestVideo(int view)
+        {
+            RequireActive();
+            if (!Options || _video == null) throw new InvalidOperationException("Missing pregame Video panel.");
+            _video.RequireVideo(view);
+            _video.RequestVideoView();
+        }
+
         internal void RequestView()
         {
             RequireActive();
@@ -320,7 +330,7 @@ internal sealed partial class LiveArea
                     model = SceneDb.ObjModel[_panel.Index]?.Name, recipe = Recipe(_panel),
                     x = SceneDb.CamViewX[_camera.Index], y = SceneDb.CamViewY[_camera.Index],
                     presents = _presents, issued = _issued, enabledMask = _enabled,
-                    hint = _hint.Hovering, hintVertices = _hintVertices, keys = _keys?.KeysStats,
+                    hint = _hint.Hovering, hintVertices = _hintVertices, keys = _keys?.KeysStats, video = _video?.VideoStats,
                     controls = _buttons.Select((button, slot) =>
                     {
                         DbId text = _labels[slot];
@@ -354,6 +364,7 @@ internal sealed partial class LiveArea
             if (_disposed) return;
             _placed = _requested = _keysRequested = false;
             _keys?.ReleaseKeys();
+            _video?.ReleaseVideo();
             _hint.Cut();
             if (_hintWindow != null) UiHost.Unregister(_hintWindow);
             _hintWindow = null;

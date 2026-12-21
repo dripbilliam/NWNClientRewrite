@@ -25,8 +25,9 @@ var _selected := -1
 var _pending := false
 var _dirty := false
 
-func configure(parent, text, service, path: String) -> void:
+func configure(parent, text, service, path: String, pregame_order = null) -> void:
 	_configure_page(parent, text, path, "video-options", &"video_bounds", &"video_pick", &"video_close", &"video_rail")
+	if pregame_order != null: _configure_pregame("video", &"pre_video_open", pregame_order)
 	settings = service
 	settings.changed.connect(_settings_changed)
 	settings.video_applied.connect(_result)
@@ -38,12 +39,11 @@ func _current() -> bool:
 	return art_ready() and ticket == _admission
 
 func show_page(value: Array) -> void:
-	if not art_ready() or value != menu.native_scope:
+	if not art_ready() or not _begin_scope(value):
 		finished.emit()
 		return
 	_admission += 1
 	ticket = _admission
-	scope = value.duplicate()
 	cancel_input()
 	choice.begin(settings)
 	visible = true
@@ -78,7 +78,10 @@ func _refresh() -> void:
 
 func _create(epoch: int, player: int) -> String:
 	var issue := _open(epoch, player, &"video_open")
-	if not issue.is_empty(): return issue
+	return _captions(epoch) if issue.is_empty() else issue
+
+func _captions(epoch: int) -> String:
+	var issue: String
 	for slot in [APPLY, OKAY, CANCEL, TITLE]:
 		var ref: Variant = ClassDB.class_call_static(BACKEND, &"video_ref", epoch, view, slot)
 		if not ref is int or ref < 0: return "Missing Video Options caption " + str(ref)
@@ -146,13 +149,7 @@ func _result(accepted: bool) -> void:
 		if not choice.finish(): menu.alloy_renderer._accept(choice.local_error)
 
 func _hide_page() -> void:
-	cancel_input()
-	visible = false
-	presented = false
-	modal_lease.retire()
-	ticket = -1
-	scope.clear()
-	rows = []
+	super()
 	_labels.clear()
 
 func finish_page() -> void:
@@ -173,6 +170,13 @@ func retire_scope() -> void:
 			menu.alloy_renderer._accept(choice.local_error)
 		_hide_page()
 	else: modal_lease.retire()
+
+func snapshot() -> Dictionary:
+	return {"cx":true, "ready":art_ready(), "visible":visible, "presented":presented, "view":view,
+		"parent_view":_parent_view, "scope":scope.duplicate(), "pending_scale":pending_scale,
+		"applied":choice.applied, "applying":not choice.applying.is_empty(), "mode_rows":rows.size(),
+		"mode_selection_enabled":not rows.is_empty() and not _pending,
+		"selected_mode":Choice.Plan.mode_id(selected_mode), "failure":choice.local_error}
 
 func close() -> void:
 	if _closed: return
