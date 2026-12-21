@@ -823,10 +823,16 @@ func _unbind_prop(id: int) -> void:
 	if is_instance_valid(instance) and instance is AnimatedModel and is_instance_valid(instance.rigs):
 		instance.rigs.unbind_alloy_models(_generation, id)
 
+func _suspend_follow() -> void:
+	_follow_ready = false
+	_drive_ticket = 0
+	# Input stops with the subject. Consume CX's HUD and pointer release
+	# now, even if a replacement model never becomes ready to draw.
+	if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
+
 func _invalidate_follow(id: int) -> void:
 	if _follow_ready and (id == _follow_receipt.controlled or id == _follow_receipt.attached):
-		_follow_ready = false
-		_drive_ticket = 0
+		_suspend_follow()
 
 func _unplace(id: int) -> bool:
 	if not _placed.has(id): return true
@@ -2082,11 +2088,11 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	# subject. Keep the attachment and wait for the replacement's controls.
 	var subject: int = session.controller.follow_state.state.get("attachedId", world.controlled_id)
 	if subject != world.controlled_id and not _admitted(world, subject, world.instances.get(subject)):
-		_follow_ready = false
-		_drive_ticket = 0
+		_suspend_follow()
 		return
 	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
 	if not focus is Vector3 or not focus.is_finite():
+		_suspend_follow()
 		if session.gameplay_presentation_allowed() or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()):
 			_accept("No controlled actor position for the Alloy scene")
 		return

@@ -1,6 +1,6 @@
 extends RefCounted
 
-## Only the isolated Wizard rejoin. Drive the real chat editor and window keys,
+## Only the isolated Wizard session. Drive the real chat editor and window keys,
 ## observing the camera used for presentation and the live movement sender.
 const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Chat = preload("res://tools/alloy/chat_check.gd")
@@ -13,20 +13,20 @@ const FOV := 63.0 # The isolated profile's free.fov
 static func _point(xyz: Array) -> Vector3:
 	return Vector3(xyz[0], xyz[1], xyz[2])
 
-static func _current(check, world, visit: Dictionary, initial: Dictionary) -> bool:
+static func _current(check, world, visit: Dictionary, initial: Dictionary, attacking := false) -> bool:
 	var session = check.session
 	if session.closing or not check._same_visit(world, visit) or session.keyboard != initial.keyboard \
 			or session._alloy_renderer != initial.renderer: return false
 	var current: Dictionary = session.keyboard_context()
 	return current.get("identity") == initial.identity and is_same(current.state, initial.state) \
-			and current.drive_allowed and current.position == initial.position
+			and current.drive_allowed and (attacking or current.position == initial.position)
 
-static func _enter(check, world, visit: Dictionary, initial: Dictionary, proof: Dictionary) -> String:
+static func _enter(check, world, visit: Dictionary, initial: Dictionary, proof: Dictionary, attacking := false) -> String:
 	var session = check.session
 	var ui = session.gameplay_ui
 	var window: Window = session.root
 	var chat := await Chat._sample(check, world, visit, false, 0, 0)
-	if chat.is_empty() or not _current(check, world, visit, initial) or not window.has_focus() \
+	if chat.is_empty() or not _current(check, world, visit, initial, attacking) or not window.has_focus() \
 			or not ui.presentation_enabled or ui.gui_suspended or ui.chat.keyboard:
 		return "No idle focused CX chat for free camera"
 	var renderer = initial.renderer
@@ -43,7 +43,7 @@ static func _enter(check, world, visit: Dictionary, initial: Dictionary, proof: 
 	for i in COMMAND.length():
 		Chat._key(window, COMMAND.to_upper().unicode_at(i) as Key, COMMAND.unicode_at(i))
 	var draft := await Chat._sample(check, world, visit, true, COMMAND.length(), chat.view)
-	if not _current(check, world, visit, initial): return "Free camera owner changed before command"
+	if not _current(check, world, visit, initial, attacking): return "Free camera owner changed before command"
 	# localEntry reads CommandRegistry.Knows and compares the live Edit.Text
 	# while typing. Do not submit unknown commands or a different draft.
 	if draft.is_empty() or draft.sent != chat.sent or not window.has_focus() or not ui.chat.keyboard \
@@ -203,30 +203,160 @@ static func _pointer(session, renderer, proof: Dictionary) -> String:
 	proof.pointer = true
 	return ""
 
+static func _initial(session) -> Dictionary:
+	var initial: Dictionary = session.keyboard_context()
+	initial.keyboard = session.keyboard
+	initial.renderer = session._alloy_renderer
+	return initial
+
+static func _source(initial: Dictionary, facts: Dictionary) -> Dictionary:
+	var keyboard = initial.keyboard
+	return {"player":initial.id, "lifetime":initial.state.lifetime, "success":false,
+			"serverMax":facts.serverMax, "request":keyboard.request_serial, "stops":keyboard.stats.stop,
+			"beforeDrive":keyboard.cx_drive_stats.duplicate()}
+
+static func depart(check, world, visit: Dictionary) -> String:
+	var session = check.session
+	if not Scope._scope(check, session, world, visit) or check.result.visits.size() != 1:
+		return "Expected the first private Wizard visit before flight departure"
+	var initial := _initial(session)
+	if initial.get("id") != world.controlled_id or not initial.drive_allowed or initial.keyboard.moving:
+		return "Missing stationary player before departure"
+	var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, initial.id, initial.state.lifetime)
+	if facts.get("combat") != 0 or facts.hudOff: return "No eligible departure camera"
+	var proof := _source(initial, facts)
+	visit.flightDeparture = proof
+	var issue := await _enter(check, world, visit, initial, proof)
+	if not issue.is_empty(): return issue
+	return await _observe(check, world, visit, initial, proof, "entry")
+
+static func arrive(check, world, visit: Dictionary, prior: Dictionary) -> String:
+	var session = check.session
+	var proof: Dictionary = prior.flightDeparture
+	if not Scope._scope(check, session, world, visit) or visit.epoch == prior.epoch or not proof.entry.active \
+			or not session.alloy_free_camera_inputs(prior.connection, prior.epoch, proof.player, proof.lifetime).is_empty():
+		return "Old flight owner is still admitted after travel"
+	var renderer = session._alloy_renderer
+	var follow: Dictionary = renderer._follow_receipt
+	var state: Dictionary = renderer._free_camera
+	if not renderer._follow_ready or follow.generation != visit.epoch or follow.controlled != world.controlled_id \
+			or not state.get("armed", false) or state.active or state.looking or state.entries != 0 \
+			or renderer._free_previous_mode >= 0 or session.gameplay_ui.gui_suspended \
+			or not is_equal_approx(follow.fov, proof.follow.fov) or not is_equal_approx(session.camera.fov, follow.fov):
+		return "New area retained the departed camera " + str([follow, state])
+	proof.arrival = follow.duplicate(true)
+	proof.success = true
+	return ""
+
+# Only the pinned single-player trial module accepts these server commands.
+# Wait for independent replicated game state and a subsequent CX solve.
+static func _server(check, world, visit: Dictionary, proof: Dictionary, command: String) -> String:
+	var session = check.session
+	var renderer = session._alloy_renderer
+	if not Scope._scope(check, session, world, visit) or OS.get_environment("NWNANALOG_ALLOY_FLIGHT_STATE_CHECK") != "1" \
+			or session.gameplay_ui.desktop.state.get("players", []).size() != 1:
+		return "Expected only the isolated Wizard for camera interruption"
+	var watching := command == "-watch53"
+	var fighting := command == "-fight53"
+	var limit := -1.0 if command == "-rest53" else 12.0
+	if renderer.free_active() != (watching or fighting): return "Unexpected flight before " + command
+	session.gameplay_ui.desktop.command({"kind":"chat", "channel":1, "text":command})
+	var until := mini(check.deadline - 500, Time.get_ticks_msec() + 10000)
+	var ready := -1
+	var sample := {}
+	while Time.get_ticks_msec() < until:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or session.closing or session._alloy_renderer != renderer:
+			return "Lost flight session during " + command
+		var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, proof.player, proof.lifetime)
+		var follow: Dictionary = renderer._follow_receipt
+		var state: Dictionary = renderer._free_camera
+		if facts.is_empty() or not renderer._follow_ready or not state.get("armed", false): continue
+		sample = {"combat":facts.combat, "limit":facts.serverMax, "attached":follow.attached, "gate":follow.gate,
+				"fov":follow.fov, "active":state.active, "entries":state.entries, "hudOff":facts.hudOff, "looking":state.looking}
+		if facts.serverMax != limit or facts.combat != int(fighting) or follow.gate != (6 if watching else 0) \
+				or (follow.attached != proof.player) != watching or state.active or state.looking or facts.hudOff \
+				or not session.gameplay_ui.presentation_enabled or renderer._free_previous_mode >= 0 \
+				or not is_equal_approx(follow.fov, proof.followFov) or not is_equal_approx(session.camera.fov, follow.fov):
+			ready = -1
+			continue
+		if follow.generation != visit.epoch or follow.controlled != proof.player or follow.lifetime != proof.lifetime \
+				or session.controller.detached_view_active or session.world_input._detached_controls != null:
+			return "Flight interruption changed camera or player owner"
+		if watching:
+			var row: Dictionary = world.desired.get(follow.attached, {}).get("object", {})
+			if row.get("objectType") != 9 or row.get("replicated", {}).get("appearance") != 57 or state.entries != 0:
+				return "Server attachment did not retire flight on the player"
+		if ready < 0: ready = renderer._frames
+		if renderer._frames <= ready: continue
+		proof[command] = sample
+		return ""
+	return "Missing flight response to " + command + " " + str(sample)
+
+static func _interrupt(check, world, visit: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	for command: String in ["-watch53", "-fight53"]:
+		var initial := _initial(session)
+		var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, proof.player, proof.lifetime)
+		if facts.get("combat") != 0 or facts.serverMax != 12.0 or initial.get("id") != proof.player:
+			return "Lost player or server limit before " + command
+		var before := _source(initial, facts)
+		var issue := await _enter(check, world, visit, initial, before)
+		if not issue.is_empty(): return issue
+		issue = await _observe(check, world, visit, initial, before, "entry")
+		if not issue.is_empty(): return issue
+		proof[command + "Entry"] = before.entry
+		issue = await _server(check, world, visit, proof, command)
+		if not issue.is_empty(): return issue
+		if command == "-fight53":
+			# Let CX refuse its own local command while the real combat bit is set.
+			var refusal := {}
+			# ActionAttack may still be approaching the target. No player key request is allowed.
+			var keyboard = session.keyboard
+			var requests: int = keyboard.request_serial
+			issue = await _enter(check, world, visit, _initial(session), refusal, true)
+			if not issue.is_empty(): return issue
+			var chat := await Chat._sample(check, world, visit, false, 0, refusal.chatView)
+			facts = session.alloy_free_camera_inputs(visit.connection, visit.epoch, proof.player, proof.lifetime)
+			var state: Dictionary = initial.renderer._free_camera
+			if facts.get("combat") != 1 or facts.hudOff or state.active or state.entries != refusal.start.entries \
+					or session.keyboard != keyboard or keyboard.request_serial != requests \
+					or chat.is_empty() or chat.sent != refusal.chatSent:
+				return "CX did not refuse local flight during combat"
+			proof.refused = true
+		issue = await _server(check, world, visit, proof, "-self53" if command == "-watch53" else "-rest53")
+		if not issue.is_empty(): return issue
+	proof.success = true
+	return ""
+
 static func run(check, world, visit: Dictionary) -> String:
 	var session = check.session
 	if not Scope._scope(check, session, world, visit) or check.result.visits.size() != 2 \
 			or not is_same(check.result.visits[1], visit) or visit.has("freeCamera"):
 		return "Free camera requires the isolated 5135 functional Wizard rejoin"
-	var initial: Dictionary = session.keyboard_context()
+	var initial := _initial(session)
 	var keyboard = session.keyboard
 	if initial.get("id") != world.controlled_id or initial.object_type != 5 or not initial.drive_allowed \
 			or keyboard.moving or not keyboard.held.is_empty() or not keyboard.physical_held.is_empty():
 		return "No idle player for CX free camera"
-	initial.keyboard = keyboard
-	initial.renderer = session._alloy_renderer
 	var run_key := Bindings.native_chord(keyboard.key_bindings.active.normal.values[90])
 	if run_key.key != KEY_W or not Bindings.valid_chord(run_key): return "Missing Wizard forward binding"
 	var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, initial.id, initial.state.lifetime)
 	if facts.get("combat") != 0 or facts.hudOff: return "No permitted free camera source"
-	var proof := {"player":initial.id, "lifetime":initial.state.lifetime, "success":false,
-			"serverMax":facts.serverMax, "request":keyboard.request_serial, "stops":keyboard.stats.stop,
-			"beforeDrive":keyboard.cx_drive_stats.duplicate()}
+	var proof := _source(initial, facts)
 	visit.freeCamera = proof
-	var issue := await _enter(check, world, visit, initial, proof)
+	var issue := ""
+	if OS.get_environment("NWNANALOG_ALLOY_FLIGHT_STATE_CHECK") == "1":
+		if facts.serverMax != -1.0 or not check.result.visits[0].get("flightDeparture", {}).get("success", false) \
+				or not check.result.visits[0].travel.get("flightDeparture", {}).get("success", false):
+			return "Missing clean Wizard rejoin after flight"
+		proof.interruptions = {"player":proof.player, "lifetime":proof.lifetime,
+				"followFov":initial.renderer._follow_receipt.fov, "success":false}
+		issue = await _server(check, world, visit, proof.interruptions, "-limit53")
+		if not issue.is_empty(): return issue
+		proof.serverMax = proof.interruptions["-limit53"].limit
+	issue = await _enter(check, world, visit, initial, proof)
 	if not issue.is_empty(): return issue
-	var focus: bool = keyboard.require_focus
-	keyboard.require_focus = false
 	issue = await _observe(check, world, visit, initial, proof, "entry")
 	if issue.is_empty(): issue = _pointer(session, initial.renderer, proof)
 	var controls := {"flight":[run_key], "roll":[{"key":KEY_Z,"modifiers":0}],
@@ -247,7 +377,6 @@ static func run(check, world, visit: Dictionary) -> String:
 		if issue.is_empty(): issue = await _observe(check, world, visit, initial, proof, stage)
 		if session.closing or session.keyboard != keyboard or not check._same_visit(world, visit): break
 		for i in range(keys.size() - 1, -1, -1): Inputs._key(session.root, keys[i], false)
-	if is_instance_valid(keyboard): keyboard.require_focus = focus
 	if not _current(check, world, visit, initial): return "Lost player before free camera exit " + issue
 	if initial.renderer._free_camera.get("active", false): Chat._key(session.root, KEY_ESCAPE)
 	if not issue.is_empty(): return issue
@@ -257,5 +386,10 @@ static func run(check, world, visit: Dictionary) -> String:
 	if chat.is_empty() or chat.sent != proof.chatSent or not _current(check, world, visit, initial):
 		return "CX chat did not restore without a message send"
 	proof.sent = chat.sent - proof.chatSent
+	if proof.has("interruptions"):
+		if proof.leash.limit != 25.0 or proof.leash.leash != 12.0:
+			return "Server leash did not take priority over the separate profile"
+		issue = await _interrupt(check, world, visit, proof.interruptions)
+		if not issue.is_empty(): return issue
 	proof.success = true
 	return ""

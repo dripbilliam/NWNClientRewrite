@@ -59,12 +59,19 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
  $interactTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_INTERACT_STATE_CHECK -ceq '1'
  $cameraAttachTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK -ceq '1'
+ $flightTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_FLIGHT_STATE_CHECK -ceq '1'
  if($cameraAttachTrial -and !$interactTrial){throw 'Camera attachments require the isolated server script.'}
+ if($flightTrial -and (!$interactTrial -or $env:NWNANALOG_ALLOY_FREE_CAMERA_CHECK -cne '1' -or
+    $env:NWNANALOG_ALLOY_TAB_TARGET_CHECK -cne '0' -or $env:NWNANALOG_ALLOY_TAB_FRAME_CHECK -cne '0')){
+  throw 'Flight requires the isolated server script with Tab checks off.'
+ }
+ $interactChecks='NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_INTERACT_STATE_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'
+ if($flightTrial){$interactChecks+='NWNANALOG_ALLOY_FLIGHT_STATE_CHECK','NWNANALOG_ALLOY_FREE_CAMERA_CHECK'}
+ else{$interactChecks+='NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK','NWNANALOG_ALLOY_CAMERA_TURN_CHECK','NWNANALOG_ALLOY_TAB_TARGET_CHECK','NWNANALOG_ALLOY_TAB_FRAME_CHECK'}
  if($interactTrial -and (-not $isolatedTrial -or $Run -cnotmatch '^alloy-join-functional-gui39interact46gear39state46-[a-z0-9-]{1,16}$' -or
-    $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_TAB_TARGET_CHECK -cne '1' -or
+    $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or (!$flightTrial -and $env:NWNANALOG_ALLOY_TAB_TARGET_CHECK -cne '1') -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
-       $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_INTERACT_STATE_CHECK','NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK','NWNANALOG_ALLOY_CAMERA_TURN_CHECK',
-           'NWNANALOG_ALLOY_TAB_TARGET_CHECK','NWNANALOG_ALLOY_TAB_FRAME_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'
+       $_.Value -eq '1' -and $_.Name -notin $interactChecks
     }))){throw 'Interact state requires the isolated solo DensePerf fixture on 5135.'}
  $associateTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_ASSOCIATE_CHECK -ceq '1'
  $effectTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK -ceq '1'
@@ -154,7 +161,8 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
    throw 'Expected the owned two-player trial.'
   }
   if($combatTextTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo feedback trial.'}
-  $moduleHash=if($cameraAttachTrial){'C33BA392FEC3632BAF4ACFB2A72803F64B31E8C89988B65C66D56E2911D93722'}
+  $moduleHash=if($flightTrial){'822370BFD2812E134F4D5E984919B0DE36CB034B336A74A6D52840DA53533CFE'}
+              elseif($cameraAttachTrial){'C33BA392FEC3632BAF4ACFB2A72803F64B31E8C89988B65C66D56E2911D93722'}
               elseif($interactTrial){'FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'}
               elseif($combatTextTrial){'0923E003EF612D80E5B1423661B05AB6492CBC4FF95EDF7E9857751B3FE2A237'}
               elseif($playersTrial){'FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'}

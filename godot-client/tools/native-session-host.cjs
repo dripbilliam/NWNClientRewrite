@@ -119,7 +119,13 @@ if(driveTrial&&(process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.arg
  throw Error('Drive verification requires the isolated functional trial');
 const interactTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_INTERACT_STATE_CHECK==='1';
 const cameraAttachTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK==='1';
+const flightTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_FLIGHT_STATE_CHECK==='1';
 if(cameraAttachTrial&&!interactTrial)throw Error('Camera attach check requires the private solo module');
+if(flightTrial&&(!interactTrial||cameraAttachTrial||process.env.NWNANALOG_ALLOY_CAMERA_TURN_CHECK==='1'||
+   process.env.NWNANALOG_ALLOY_TAB_FRAME_CHECK!=='0'||process.env.NWNANALOG_ALLOY_TAB_TARGET_CHECK!=='0'||
+   process.env.NWNANALOG_ALLOY_FREE_CAMERA_CHECK!=='1'||process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||
+   !process.argv.includes('--native-shadow-lights=4')||!process.argv.includes('--detailed-profiling=off')))
+ throw Error('Flight requires the isolated solo module and private free camera check');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
 const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
@@ -589,6 +595,11 @@ async function finish(reason){
    if(!report.preMainVerified){report.success=false;report.failure??='Incomplete CX pregame presentation, input or retirement';}
   }
   if(alloyLiveTrial){
+   if(flightTrial&&(report.interactRequests!==5||value.alloy_live_check?.functional_only!==true||
+      value.alloy_live_check?.visits?.[1]?.freeCamera?.interruptions?.success!==true)){
+    report.success=false;
+    report.failure??='Incomplete isolated free camera interruptions';
+   }
    if(driveTrial){
     const visit=value.alloy_live_check?.visits?.[1],proof=visit?.cameraDrive;
     const stages=['forward','side','focus'];
@@ -2062,9 +2073,12 @@ async function finish(reason){
  if(interactTrial){
   if(!/^alloy-join-functional-gui39interact46gear39state46-[a-z0-9-]{1,16}$/.test(run)||hudFixture||chatTrial||
      !process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||
-     process.env.NWNANALOG_ALLOY_TAB_TARGET_CHECK!=='1')throw Error('Expected isolated Interact state trial');
+     (!flightTrial&&process.env.NWNANALOG_ALLOY_TAB_TARGET_CHECK!=='1'))throw Error('Expected isolated Interact state trial');
+  if(flightTrial&&path.resolve(process.env.NWNANALOG_ALLOY_SELF_PROFILE??'')!==path.join(root,'.cache','alloy-host','trial-profiles',run))
+   throw Error('Flight requires its own private CX profile');
   const home=path.join(root,'runtime-logs','interact-trials',run);
-  const hash=cameraAttachTrial?'c33ba392fec3632baf4acfb2a72803f64b31e8c89988b65c66d56e2911d93722':'fcf8ecabb6781e99067ac6f6f700a09e3dc497d69b238a684720405b8090c718';
+  const hash=flightTrial?'822370bfd2812e134f4d5e984919b0de36cb034b336a74a6d52840da53533cfe':
+   cameraAttachTrial?'c33ba392fec3632baf4acfb2a72803f64b31e8c89988b65c66d56e2911d93722':'fcf8ecabb6781e99067ac6f6f700a09e3dc497d69b238a684720405b8090c718';
   if(cameraAttachTrial)report.cameraAttachments=[];
   for(const name of ['modules/DensePerf.mod','client/nwm/DensePerf.nwm']){
    const file=path.join(home,name);
@@ -3529,7 +3543,7 @@ async function finish(reason){
     merchantAdmission:alloyRenderer?message.merchantAdmission:undefined});
   else if(message.kind==='chat'){
    if(interactTrial){
-    const steps=['-lock46','-unlock46','-off46','-on46'];
+    const steps=flightTrial?['-limit53','-watch53','-self53','-fight53','-rest53']:['-lock46','-unlock46','-off46','-on46'];
     if(cameraAttachTrial)steps.push('-attach51','-self51');
     if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
        message.recipient!==undefined||message.craftingRequestId!==undefined||report.interactRequests>=steps.length||

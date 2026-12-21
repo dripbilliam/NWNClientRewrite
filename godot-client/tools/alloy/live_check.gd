@@ -1410,6 +1410,7 @@ func _process(_delta: float) -> void:
 			if result.functional_only and result.endpoint == "127.0.0.1:5135" \
 					and (OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") == "1" \
+					or OS.get_environment("NWNANALOG_ALLOY_FREE_CAMERA_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_CAMERA_DRIVE_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") == "1"):
 				if not result.has("hudFocus"):
@@ -1758,9 +1759,21 @@ func _process(_delta: float) -> void:
 							or incoming.tab.pending or not incoming.tab.frame.registered or incoming.tab.frame.id or incoming.tab.frame.vertices:
 						_fail("CX retained an outgoing target in the new area")
 						return
+				if result.visits[0].has("flightDeparture"):
+					var issue: String = preload("res://tools/alloy/free_camera_check.gd").arrive(self, session.world, current, result.visits[0])
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				result.visits[0].travel = current
 				if not await _check_map(current, ".travel.map.png"): return
 				_capture_client(current, "travel")
+				if result.visits[0].has("flightDeparture"):
+					_advance("CX flight before disconnect", 15)
+					var issue: String = await preload("res://tools/alloy/free_camera_check.gd").depart(self, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				_traveling = false
 				_advance("disconnect")
 				return
@@ -1866,7 +1879,7 @@ func _process(_delta: float) -> void:
 						_fail(issue)
 						return
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_FREE_CAMERA_CHECK") == "1":
-					_advance("CX free camera", 35)
+					_advance("CX free camera", 65 if OS.get_environment("NWNANALOG_ALLOY_FLIGHT_STATE_CHECK") == "1" else 35)
 					var issue: String = await preload("res://tools/alloy/free_camera_check.gd").run(self, session.world, current)
 					if session.closing or not is_processing(): return
 					if not issue.is_empty():
@@ -2204,8 +2217,18 @@ func _process(_delta: float) -> void:
 				if not issue.is_empty():
 					_fail(issue)
 					return
+			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_FLIGHT_STATE_CHECK") == "1":
+				_advance("CX free camera departure", 15)
+				var issue: String = await preload("res://tools/alloy/free_camera_check.gd").depart(self, world, result.visits[0])
+				if session.closing or not is_processing(): return
+				if not issue.is_empty():
+					_fail(issue)
+					return
 			_advance("trigger", 15)
 		"trigger":
+			if result.visits[0].has("flightDeparture") and not renderer.free_active():
+				_fail("CX free camera ended before the outgoing exit")
+				return
 			if not is_instance_valid(session.transition_targets): return
 			for id in session.transition_targets.objects:
 				var entity: Dictionary = session.registry.entities.get(id, {})
@@ -2253,11 +2276,22 @@ func _process(_delta: float) -> void:
 				return
 		"disconnect":
 			if not menu.modal_lease.admits() or lobby.state.get("phase") != "playing": return
+			if result.visits.size() == 1 and result.visits[0].get("travel", {}).has("flightDeparture") and not renderer.free_active():
+				_fail("Free camera stopped before disconnect")
+				return
 			_advance("return to menu")
 			menu.choose("disconnect", false)
 		"return to menu":
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
+			if result.visits.size() == 1 and result.visits[0].get("travel", {}).has("flightDeparture"):
+				var prior: Dictionary = result.visits[0].travel
+				var flight: Dictionary = prior.flightDeparture
+				if not renderer._free_camera.is_empty() or renderer._free_previous_mode >= 0 or renderer._follow_ready \
+						or not session.alloy_free_camera_inputs(prior.connection, prior.epoch, flight.player, flight.lifetime).is_empty():
+					_fail("CX retained a free camera owner on disconnect")
+					return
+				flight.success = true
 			# The returned menu already owns its own catalog and surface. Verify the
 			# exact retirement boundary before these new resources were admitted.
 			var current: Dictionary = renderer.retired_stats()

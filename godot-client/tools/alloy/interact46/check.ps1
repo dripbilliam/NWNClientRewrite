@@ -2,8 +2,9 @@
 # one disposable server, client catalog and CX profile for this run only.
 [CmdletBinding()]
 param([ValidatePattern('^[a-z0-9-]{1,16}$')][string]$Tag=[guid]::NewGuid().ToString('N').Substring(0,12),
-      [switch]$Preview,[switch]$Camera,[switch]$Turn)
+      [switch]$Preview,[switch]$Camera,[switch]$Turn,[switch]$Flight)
 $ErrorActionPreference='Stop'
+if($Flight -and ($Preview -or $Camera -or $Turn)){throw 'Use -Flight separately from -Preview, -Camera and -Turn.'}
 $r="alloy-join-functional-gui39interact46gear39state46-$Tag"
 if($Tag -cnotmatch '^[a-z0-9-]{1,16}$' -or !(Test-Path 'godot-client/tools/alloy/interact46/module.mjs')){throw 'Expected project root and lowercase trial tag'}
 if(Get-NetUDPEndpoint -LocalPort 5135 -ErrorAction SilentlyContinue){throw 'Occupied 5135 preserved'}
@@ -15,12 +16,16 @@ $trialEnv=@{
  NWNANALOG_ALLOY_HUD_CHECK='0'
  NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
  NWNANALOG_ALLOY_SELF_CHECK='1'
- NWNANALOG_ALLOY_TAB_TARGET_CHECK='1'
- NWNANALOG_ALLOY_TAB_FRAME_CHECK='1'
+ NWNANALOG_ALLOY_TAB_TARGET_CHECK=$(if($Flight){'0'}else{'1'})
+ NWNANALOG_ALLOY_TAB_FRAME_CHECK=$(if($Flight){'0'}else{'1'})
  NWNANALOG_ALLOY_INTERACT_STATE_CHECK='1'
  NWNANALOG_ALLOY_CAMERA_TURN_CHECK=$(if($Turn){'1'}else{'0'})
  NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK=$(if($Camera){'1'}else{'0'})
  NWN_DO_NOT_NAT_PUNCH='1'
+}
+if($Flight){
+ $trialEnv.NWNANALOG_ALLOY_FLIGHT_STATE_CHECK='1'
+ $trialEnv.NWNANALOG_ALLOY_FREE_CAMERA_CHECK='1'
 }
 $previous=@{}
 foreach($key in $trialEnv.Keys){$previous[$key]=[Environment]::GetEnvironmentVariable($key,'Process')}
@@ -33,6 +38,9 @@ $moduleHash='FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'
 if($Camera){
  $moduleArgs+='--camera'
  $moduleHash='C33BA392FEC3632BAF4ACFB2A72803F64B31E8C89988B65C66D56E2911D93722'
+}elseif($Flight){
+ $moduleArgs+='--flight'
+ $moduleHash='822370BFD2812E134F4D5E984919B0DE36CB034B336A74A6D52840DA53533CFE'
 }
 node godot-client/tools/alloy/interact46/module.mjs @moduleArgs
 if($LASTEXITCODE){throw 'Build module failed'}
@@ -90,6 +98,7 @@ tabtarget.frame=1
 tabtarget.cast=$(if($Preview){2}else{1})
 interact.feedbacktext=1
 "@
+if($Flight){$config+="`nfree.fov=63`nfree.leash=25"}
 foreach($mode in 'chase','topdown','driving'){
  foreach($setting in 'enabled=1','mouselook=1','action=0','autotarget=1','assist=1','assistpx=200','right=1'){
   $config+=[char]10+"$mode.$setting"
@@ -107,12 +116,21 @@ if($LASTEXITCODE){throw "Interact failed, see $log"}
 }
 $expected='INTERACT46_LOCKED=1','INTERACT46_LOCKED=0','INTERACT46_USEABLE=0','INTERACT46_USEABLE=1'
 if($Camera){$expected+='CAMERA51_ATTACH','CAMERA51_SELF'}
-$received=@(Select-String -LiteralPath (Join-Path $testRoot 'logs/nwserverLog1.txt') -Pattern 'INTERACT46_[A-Z]+=[01]|CAMERA51_[A-Z]+' -AllMatches|ForEach-Object {$_.Matches.Value})
+if($Flight){$expected='FLIGHT53_LIMIT','FLIGHT53_WATCH','FLIGHT53_SELF','FLIGHT53_FIGHT','FLIGHT53_REST'}
+$received=@(Select-String -LiteralPath (Join-Path $testRoot 'logs/nwserverLog1.txt') -Pattern 'INTERACT46_[A-Z]+=[01]|CAMERA51_[A-Z]+|FLIGHT53_[A-Z]+' -AllMatches|ForEach-Object {$_.Matches.Value})
 if(($received -join ',') -cne ($expected -join ',')){throw 'Unexpected server lock, usability or camera transitions'}
 $receipt=Get-Content "godot-client/reports/$r.json" -Raw|ConvertFrom-Json -Depth 100
 if(!$receipt.success -or !$receipt.sourceUnchanged -or $receipt.publicConnections -ne 0 -or $receipt.interactRequests -ne $expected.Count){throw 'Incomplete Interact trial'}
 $alloy=Get-Content "godot-client/reports/$r.native.alloy.json" -Raw|ConvertFrom-Json -Depth 100
 $last=$alloy.visits[-1]
+if($Flight){
+ if(!$alloy.success -or !$alloy.functional_only -or $alloy.visits.Count -ne 2 -or
+    $last.freeCamera.interruptions.success -isnot [bool] -or !$last.freeCamera.interruptions.success){
+  throw 'Missing free camera server interruption evidence'
+ }
+ "Passed $r with $($received -join ', ')"
+ return
+}
 if($Camera -and ($receipt.cameraAttachments.Count -ne 2 -or $last.tabCamera.server.returned -isnot [bool] -or !$last.tabCamera.server.returned)){
  throw 'Missing server camera attachment and return receipts'
 }

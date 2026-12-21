@@ -14,7 +14,8 @@ import {OracleScript, writeMod} from '../../../../scripts/native-oracle-data.mjs
 
 const run = /^--run=([a-z0-9-]+)$/.exec(process.argv[2] ?? '')?.[1];
 const camera = process.argv[3] === '--camera';
-assert.ok(run && process.argv.length === (camera ? 4 : 3), 'Provide --run=<lowercase-or-digits-or-dashes> [--camera]');
+const flight = process.argv[3] === '--flight';
+assert.ok(run && process.argv.length === (camera || flight ? 4 : 3), 'Provide --run=<lowercase-or-digits-or-dashes> [--camera|--flight]');
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const source = path.join(root, '.cache/alloy-host/denseperf/modules/DensePerf.mod');
 const entries = new Map(parseErf(await fs.readFile(source)).entries);
@@ -66,6 +67,33 @@ if (camera) {
     script.ifThen({equalString:[op('GetPCChatMessage'), message]}, () => {
       script.statement(op('AttachCamera', pc, target, clear));
       script.statement(op('WriteTimestampedLogEntry', marker));
+      script.byte(0x20, 0);
+    });
+  }
+}
+
+if (flight) {
+  const pc = op('GetPCChatSpeaker');
+  const unset = {float:-1};
+  const limits = max => op('SetCameraLimits', pc, unset, unset, unset, {float:max});
+  // ActionAttack runs on the actual player. The authored crowd is immortal.
+  const fight = new OracleScript(api);
+  const target = prop('crowd_a_12');
+  fight.statement(op('SetIsTemporaryEnemy', target, {self:true}, 1, {float:10}));
+  fight.statement(op('ActionAttack', target, 0));
+  const combat = fight.finish();
+  parseNcs(combat, 'trial53fight');
+  entries.set('trial53fight:2010', combat);
+  for (const [message, marker, ...actions] of [
+    ['-limit53', 'LIMIT', limits(12)],
+    ['-watch53', 'WATCH', op('AttachCamera', pc, prop('prop_a_35'), 0)],
+    ['-self53', 'SELF', op('AttachCamera', pc, pc, 0)],
+    ['-fight53', 'FIGHT', op('ExecuteScript', 'trial53fight', pc)],
+    ['-rest53', 'REST', op('ClearAllActions', 1, pc), limits(-1)],
+  ]) {
+    script.ifThen({equalString:[op('GetPCChatMessage'), message]}, () => {
+      for (const action of actions) script.statement(action);
+      script.statement(op('WriteTimestampedLogEntry', 'FLIGHT53_' + marker));
       script.byte(0x20, 0);
     });
   }
