@@ -36,7 +36,7 @@ internal sealed partial class LiveArea
         private readonly SessionCatalog _catalog;
         private readonly DbId[] _controls, _labels;
         private readonly int[] _refs;
-        private readonly PanelEditor?[] _editors = new PanelEditor?[2];
+        private readonly PanelEditor?[] _editors;
         private DbId _scene, _camera, _panel;
         private Vector4 _extent;
         private int _maskFont = -1, _focus = -1, _presents, _issued;
@@ -49,13 +49,14 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
-            int count = IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            _editors = new PanelEditor?[role == Login ? 3 : 2];
+            int count = role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -64,16 +65,18 @@ internal sealed partial class LiveArea
             catch { Dispose(); throw; }
         }
 
-        private bool HasPassword => Role is Direct or PlayerPassword;
+        private bool HasPassword => Role is Direct or PlayerPassword or Login;
 
         private bool IsEdit(int slot) =>
-            slot == FirstEdit && Role is (Direct or Profile or Filters) || slot == Password && HasPassword;
+            slot == FirstEdit && Role is (Direct or Profile or Filters or Login) || slot == Password && HasPassword ||
+            Role == Login && slot == LoginPlayer;
 
         private bool IsCheck(int slot) =>
             Role == Profile && slot == Check || Role == Filters && slot is (Check or NotFull);
 
         private bool IsButton(int slot) => IsList ? slot is >= 0 and < Status && !_controls[slot].IsNull :
             Role == Details ? slot is >= 0 and < 4 :
+            Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
             slot == 0 || slot == 1 && Role != Notice ||
             slot == 2 && Role is (Direct or Profile or Filters) || IsCheck(slot) || Role == Profile && slot == Profiles;
 
@@ -82,6 +85,7 @@ internal sealed partial class LiveArea
 
         private void Create()
         {
+            if (Role == Login) { CreateLogin(); return; }
             if (Role == Details) { CreateDetails(); return; }
             if (IsList) { CreateList(); return; }
             (string resource, string?[] tags) = Role switch
@@ -172,7 +176,7 @@ internal sealed partial class LiveArea
             bool field = Role == Details && slot is >= 4 and <= Description;
             if (source.Get("Obj_Caption")?.Struct is not { } caption)
                 throw new InvalidDataException($"Missing browser caption {slot}.");
-            if (!field && !edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
+            if (Role != Login && !field && !edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
             {
                 if (caption.Get("Obj_StrRef")?.Integer is not long strref || strref is < 0 or > int.MaxValue)
                     throw new InvalidDataException($"Invalid browser string reference {slot}.");
@@ -230,7 +234,7 @@ internal sealed partial class LiveArea
                 if (text.IsNull) continue;
                 DbId parent = slot switch
                 {
-                    CheckLabel => _controls[Check],
+                    CheckLabel when IsCheck(Check) => _controls[Check],
                     NotFullLabel when Role == Filters => _controls[NotFull],
                     ModuleLabel when Role == Filters => _controls[FirstEdit],
                     _ => control.IsNull ? _panel : control
@@ -254,6 +258,13 @@ internal sealed partial class LiveArea
         internal void Label(int slot, string text)
         {
             RequireActive();
+            if (Role == Login && !IsEdit(slot))
+            {
+                if (slot >= LoginChoice) SetLoginDropItem(slot, text);
+                else if (slot is Status or LoginHelp) SetStoreText(_labels[slot], WindowInputs.EncodeChat(text), true);
+                else throw new ArgumentOutOfRangeException(nameof(slot));
+                return;
+            }
             if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (Role == Details) { DetailLabel(slot, text); return; }
@@ -276,11 +287,12 @@ internal sealed partial class LiveArea
 
             int index = slot - FirstEdit;
             var editor = _editors[index];
-            if (HasPassword && (_placed || editor != null))
+            if (HasPassword && Role != Login && (_placed || editor != null))
                 throw new InvalidOperationException("Browser editor already initialized.");
-            if (!ValidEdit(text) || Role == Filters && text.Length > ModuleLimit)
+            if (!ValidEdit(text) || Role == Filters && text.Length > ModuleLimit ||
+                Role == Login && text.Length > LoginLimit(slot))
                 throw new InvalidDataException("Invalid single-line browser editor value.");
-            if (Role == PlayerPassword && text.Length != 0)
+            if ((Role == PlayerPassword || Role == Login && slot == Password) && text.Length != 0)
                 throw new InvalidDataException("Invalid browser editor seed.");
             var doc = TextObjects.Of(id)!;
             byte[] bytes = PanelTextBytes(text);
@@ -290,10 +302,18 @@ internal sealed partial class LiveArea
                 // document, clearing any old selection with CX's focus owner.
                 bool restore = editor?.Focused == true;
                 if (restore) editor!.Focus(false);
+                if (Role == Login)
+                {
+                    ClearBrowserEdit(doc);
+                    // Joined reuses a shared scratch span. Replace its previous
+                    // edit with the longer public help text, including any tail.
+                    if (slot == Password) _ = EditSelect.Joined(TextObjects.Of(_labels[LoginHelp])!);
+                }
                 TextSlots.SetText(id, bytes);
                 if (!EditSelect.Joined(doc).SequenceEqual(bytes))
                     throw new InvalidDataException("Incomplete browser editor content.");
-                if (Role == PlayerPassword) _blankOnOpen = EditSelect.Total(doc) == 0;
+                if (Role == PlayerPassword || Role == Login && slot == Password)
+                    _blankOnOpen ??= EditSelect.Total(doc) == 0;
                 TextSlots.RefreshDisplay(id);
                 TextObjects.ShowAsManyLines(doc);
                 DbAnim.ComposeFor(id);
@@ -311,7 +331,7 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             int allowed = Role switch { Filters => 3, Profile => 1, _ => 0 };
-            if (IsList || Role == Details || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
+            if (IsList || Role is Details or Login || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
                 focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role != Profile && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
@@ -365,6 +385,7 @@ internal sealed partial class LiveArea
             RequireActive();
             if (slot == (IsList ? ListPanelSlot : Role == Details ? DetailsPanel : Panel))
                 return new(0, 0, _extent.Z, _extent.W);
+            if (Role == Login && slot >= LoginChoice) return LoginDropBounds(slot);
             bool document = Role == Details && (slot == Description || slot is >= 41 and <= 46);
             bool list = IsList && slot >= 28;
             if (!list && !document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
@@ -397,12 +418,13 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (!_placed || _presents == 0 || _pending || Role == Details && !_railReady) return -1;
+            if (Role == Login && _loginDrop?.Open == true) return PickLoginDrop(x, y);
             DbId hit = CastPanel(_scene, _camera, x, y, out int part);
             if (Role == Details) return PickDetails(x, y, hit, part);
             if (IsList) return PickList(x, y, hit, part);
             if (hit.IsNull) return -1;
             if (hit == _panel) return Panel;
-            if (hit == _labels[CheckLabel]) return Check;
+            if (IsCheck(Check) && hit == _labels[CheckLabel]) return Check;
             if (Role == Filters && hit == _labels[NotFullLabel]) return NotFull;
             int slot = Array.IndexOf(_controls, hit);
             return slot >= 0 ? slot : Array.IndexOf(_labels, hit);
@@ -411,7 +433,8 @@ internal sealed partial class LiveArea
         private PanelEditor Editor(int slot)
         {
             RequireActive();
-            if (!_placed || !IsEdit(slot) || _editors[slot - FirstEdit] is not { } editor)
+            if (!_placed || !IsEdit(slot) || Role == Login && (_presents == 0 || (_enabled & (1 << slot)) == 0) ||
+                _editors[slot - FirstEdit] is not { } editor)
                 throw new InvalidOperationException("Missing active browser editor.");
             return editor;
         }
@@ -424,11 +447,11 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("Invalid browser edit input.");
             if (!ValidEdit(text))
             {
-                if (Role == Filters && action == "insert") return "input_unrepresentable";
+                if (Role is (Filters or Login) && action == "insert") return "input_unrepresentable";
                 throw new InvalidDataException("Browser input requires a single line in the active code page.");
             }
             int beforeDelete = -1;
-            if (Role is PlayerPassword or Filters)
+            if (Role is PlayerPassword or Filters or Login)
             {
                 var doc = TextObjects.Of(_labels[_focus])!;
                 if (action == "insert")
@@ -438,7 +461,7 @@ internal sealed partial class LiveArea
                     if (text.Length == 0) return "input_unchanged";
                     int total = EditSelect.Total(doc), anchor = Math.Min(doc.SelAnchor, total);
                     int selected = anchor < 0 ? 0 : Math.Abs(anchor - EditSelect.CaretAt(doc));
-                    int limit = Role == PlayerPassword ? PasswordLimit : ModuleLimit;
+                    int limit = Role == Login ? LoginLimit(_focus) : Role == PlayerPassword ? PasswordLimit : ModuleLimit;
                     if (text.Length > limit - (total - selected)) return "input_limit";
                 }
                 else if (value is 8 or 127) beforeDelete = EditSelect.Total(doc);
@@ -499,6 +522,7 @@ internal sealed partial class LiveArea
                     blankOnOpen = _blankOnOpen, enabled = _enabled, checks = _checks, description = DescriptionStats(),
                     page = _listPage.Value, pageModel = IsList ? SceneDb.ObjModel[_listPage.Index]?.Name : null,
                     pageParent = IsList ? SceneDb.ObjAttachTo[_listPage.Index].Value : 0u,
+                    drop = Role == Login ? LoginDropStats : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
                     {
@@ -519,11 +543,25 @@ internal sealed partial class LiveArea
             }
         }
 
+        private static void ClearBrowserEdit(TextDoc doc)
+        {
+            TextObjects.DeleteText(doc);
+            // CX pools line storage. Include any tail left by an earlier,
+            // longer value when retiring or replacing a profile document.
+            foreach (var line in doc.Lines)
+                if (line != null) Array.Clear(line.Bytes);
+        }
+
         public void Dispose()
         {
             if (_disposed) return;
             _placed = _requested = false;
             foreach (var editor in _editors) editor?.Close();
+            if (Role == Login)
+            {
+                if (TextObjects.Of(_labels[LoginHelp]) is { } help) _ = EditSelect.Joined(help);
+                ReleaseLoginDrop();
+            }
             if (Role == Details) _descriptionRail.Release();
             if (IsList) ReleaseListRows();
             _focus = -1;
@@ -531,14 +569,7 @@ internal sealed partial class LiveArea
             {
                 var label = _labels[slot];
                 if (TextObjects.Of(label) is not { } doc) continue;
-                if (IsEdit(slot))
-                {
-                    TextObjects.DeleteText(doc);
-                    // CX pools its line storage. Clear the retired input bytes
-                    // including any tail left by an earlier, longer value.
-                    foreach (var line in doc.Lines)
-                        if (line != null) Array.Clear(line.Bytes);
-                }
+                if (IsEdit(slot)) ClearBrowserEdit(doc);
                 TextObjects.Destroy(label);
             }
             if (SceneDb.Cameras.Valid(_descriptionCamera)) DestroySceneCamera(_descriptionCamera);

@@ -122,13 +122,17 @@ internal sealed partial class LiveArea
             {
                 byte[] input = PanelTextBytes(text);
                 if (input.Length == 0) return null;
-                EditSelect.BeforeText();
-                int pos = EditSelect.CaretAt(doc);
-                int length = checked(EditSelect.Total(doc) + input.Length);
-                if (!TextSlots.InsertTextAtCaret(_edit, input) || EditSelect.Total(doc) != length ||
-                    !EditSelect.Joined(doc).Slice(pos, input.Length).SequenceEqual(input))
-                    throw new InvalidOperationException("CX did not retain the complete insertion.");
-                MoveCaret(pos + input.Length);
+                try
+                {
+                    EditSelect.BeforeText();
+                    int pos = EditSelect.CaretAt(doc);
+                    int length = checked(EditSelect.Total(doc) + input.Length);
+                    if (!TextSlots.InsertTextAtCaret(_edit, input) || EditSelect.Total(doc) != length ||
+                        !EditSelect.Joined(doc).Slice(pos, input.Length).SequenceEqual(input))
+                        throw new InvalidOperationException("CX did not retain the complete insertion.");
+                    MoveCaret(pos + input.Length);
+                }
+                finally { Array.Clear(input); }
             }
             else if (action != "key") throw new InvalidDataException($"Unknown editor input {action}.");
             else if (!EditSelect.OnKey(checked((uint)value), mods))

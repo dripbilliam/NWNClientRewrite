@@ -104,6 +104,10 @@ const localOnly=process.argv.includes('--local-only');
 const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 const alloyRenderer=process.argv.includes('--alloy-renderer');
 const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
+const loginTrial=process.env.NWNANALOG_ALLOY_LOGIN_CHECK;
+if(loginTrial&&(!['locked','draft'].includes(loginTrial)||!preMainTrial||arg('server')||arg('player-name')||portableData))
+ throw Error('Login profile checks require the offline menu trial');
+const loginOperations=[];
 const detailsTrial=preMainTrial&&process.env.NWNANALOG_ALLOY_DETAILS_CHECK==='1';
 if(detailsTrial&&(!localOnly||arg('server')!=='127.0.0.1:5135'||process.argv.includes('--public-servers')))
  throw Error('Details requires the private renderer trial on 127.0.0.1:5135');
@@ -513,6 +517,18 @@ async function finish(reason){
   if(preMainTrial){
    const main=value.pre_main_check, entry=value.pregame_entry, stages=main?.stages, profile=main?.profile;
    report.preMainBrowser=preMainBrowser;
+   if(loginTrial){
+    const samples=main?.loginProfiles, options=main?.options?.profiles;
+    let unchanged=false;
+    try{await fs.access(path.join(process.env.NWN_DEVELOPMENT_DATA,'Roaming','nwn-model-viewer-research','client-settings.json'));}
+    catch(error){if(error.code==='ENOENT')unchanged=true;}
+    report.loginWindow={unchanged,mode:loginTrial,operations:loginOperations};
+    report.loginWindowVerified=Boolean(unchanged&&loginOperations.join(',')==='open,close,open,close,open,close'&&
+     options?.role===11&&options.client===(loginTrial==='locked')&&options.masked&&options.issued>0&&options.retired&&options.restored&&options.view<samples?.[0]?.view&&
+     samples?.length===2&&samples[1].view>samples[0].view&&samples[0].from===10&&samples[1].from===21&&
+     samples.every(s=>s.role===11&&s.masked&&s.issued>0&&s.dropdown>0&&s.retired&&s.restored&&s.legacyIdle&&
+      (loginTrial==='locked'?s.disabled:s.draft&&s.choice)));
+   }
    const sameSlots=(slots,expected)=>Array.isArray(slots)&&slots.length===expected.length&&slots.every((slot,i)=>slot===expected[i]);
    const notice=(n,ref,previous)=>n?.role===4&&n.model==='pnl_util_ok'&&n.view>previous&&n.scene>0&&n.issued>0&&
     sameSlots(n.labels,[0,1])&&n.ref===ref&&n.covered===(ref!==0)&&n.stale===true&&n.via===(ref===66104?'escape':'ok');
@@ -554,7 +570,7 @@ async function finish(reason){
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
-    verifiedProfile&&verifiedHistory&&verifiedDetails&&verifiedFilters&&verifiedLists&&preMainBrowser.invalidStore&&
+    verifiedProfile&&verifiedHistory&&verifiedDetails&&verifiedFilters&&verifiedLists&&(!loginTrial||report.loginWindowVerified)&&preMainBrowser.invalidStore&&
     preMainBrowser.repaired&&main?.openingFailure?.reopened&&main.openingFailure.retired&&main.openingFailure.issued>0&&main.openingFailure.returned&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
     main.direct.view>profile.notices[1].view&&main.listDirect.view>main.direct.view&&notice(main.listDirect.notice,0,main.listDirect.view)&&
     main.listDirect.invalidPort&&entry?.success&&entry.checks.entry_covered&&entry.checks.entry_retired&&entry.checks.direct_released&&entry.checks.list_direct&&
@@ -1522,6 +1538,14 @@ async function finish(reason){
 (async()=>{
  const chunks=[];let inputBytes=0;for await(const chunk of process.stdin){inputBytes+=chunk.length;if(inputBytes>65536)throw Error('Private native startup request exceeds bound');chunks.push(chunk);}
  let startup;try{startup=JSON.parse(Buffer.concat(chunks).toString('utf8'));}finally{for(const chunk of chunks)chunk.fill(0);}
+ if(loginTrial){
+  const trial=process.env.NWN_DEVELOPMENT_DATA;
+  if(!trial||path.dirname(trial)!==path.join(root,'.cache','alloy-host','trial-profiles')||
+     !path.basename(trial).startsWith('login-')||startup.settingsDirectory!==path.join(trial,'Roaming','nwn-model-viewer-research')||
+     !startup.userDirectory.startsWith(path.join(trial,'Documents')+path.sep)||startup.cdKey||startup.barterPeerCdKey||
+     startup.settings.hasSavedCdKey||startup.settings.hasLegacyCdKey||startup.settings.activeProfileId||startup.settings.loginProfiles.length)
+   throw Error('Offline login check expected a new empty profile directory');
+ }
  let savedKey=startup.cdKey??'';delete startup.cdKey;
  if(actionAssociateRecordCheck){
   const auditPath=await fs.realpath(associateRecordAudit),ownedRoot=await fs.realpath(path.join(project,'.cache/associate-record-gui-server-tests'));
@@ -2210,7 +2234,7 @@ async function finish(reason){
  if(directHandoffCheck)directHandoffHarness=new NativeDirectHandoffHostCheck({canonicalCharacterContinuity:true,compareCharacterChain:handoffCharacterProof.compareHandoffCharacterChain,compareRetryCharacter:handoffCharacterProof.compareHandoffCharacters,progressDiagnostics:true,fixture:directHandoffFixture,scenario:directHandoffMode.scenario,send,finish:reason=>void finish(reason),getScope:()=>({session,lobby,catalogReady,rawSerial,portalState:directPortal.snapshot(),rawPending:Boolean(rawPending),rawPendingSerial:rawPending?.serial,rawPendingGeneration:rawPending?.generation,pendingCommands:commandPump.tasks.size,lastCommandKind:report.lastCommandKind,socketBytesWritten:socket?.bytesWritten,socketWritableLength:socket?.writableLength,socketBytesRead:socket?.bytesRead,socketDestroyed:socket?.destroyed,...(directRawWire??{})}),rawCombat,characterDigest:bytes=>handoffCharacterProof.readHandoffCharacter(bytes)});
  const queryLegacyServer=options=>queryNetworkServer({...options,legacyCodepage,runGeneralWork:generalWork.available()?generalWork.run:null,onDebugNetwork:networkApplicationJournal.observeServerQuery(lobby.connection)});
  lobby.inspectServer=async({endpoint,signal})=>{const target=policy.require(endpoint);return queryLegacyServer({...target,signal,extended:true});};
- const browserPath=path.join(preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory,'native-server-browser.json');
+ const browserPath=path.join(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory,'native-server-browser.json');
  if(preMainTrial){
   try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}
   catch(e){if(e.code!=='ENOENT')throw e;}
@@ -2233,7 +2257,7 @@ async function finish(reason){
  }:queryLegacyServer;
  browser=new ServerBrowserService({lobby,policy,store,query:browserQuery,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
  const {LoginProfileService}=await import('./login-profile-service.mjs');
- loginProfiles=new LoginProfileService({store:settings,connection:()=>lobby.connection,locked:()=>localCheck||actionCheck||creationCheck||menuCheck||!lobby.snapshot().canJoin||browser.busy,send,onChange:status=>browser.adoptLoginProfile(status)});
+ loginProfiles=new LoginProfileService({store:settings,connection:()=>lobby.connection,locked:()=>localCheck||actionCheck||creationCheck||(menuCheck&&loginTrial!=='draft')||!lobby.snapshot().canJoin||browser.busy,send,onChange:status=>browser.adoptLoginProfile(status)});
  if(selectedServer)browser.lastAttempt={...selectedServer,name:arg('player-name')??(await browser.store.load()).profileDefault};
  function nearbyInteractionReceipt(message,sent,text){
   const {kind,connection,generation,areaId,actorId,targetId,nearbyRequestId:requestId}=message;
@@ -2256,7 +2280,16 @@ async function finish(reason){
   const send=value=>sendAtDispatch({connection:message.connection??lobby.connection,...value});
   report.lastCommandKind=message.kind;
   if(authenticated)crashContext.action(message,lobby.connection);
-  if(authenticated&&message.kind==='login-profile-input'){await loginProfiles.command(message);return;}
+  if(authenticated&&message.kind==='login-profile-input'){
+   if(loginTrial){
+    if(!['open','close'].includes(message.operation)||'values' in message||'profileId' in message){
+     void finish('Only opening and closing the isolated profile panel is allowed');
+     return;
+    }
+    loginOperations.push(message.operation);
+   }
+   await loginProfiles.command(message);return;
+  }
   if(!authenticated){
    if(message.kind!=='hello'||message.token!==token)throw Error('Native session handshake failed');
    if(actionNuiObserverCheck){
@@ -3174,6 +3207,15 @@ async function finish(reason){
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
+ if(loginTrial){
+  const prefs=path.join(startup.settingsDirectory,'profile-menu.cfg');
+  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});
+  for(const [name,file] of [['render-preferences',prefs],['menu-layout',path.join(startup.settingsDirectory,'layout.cfg')]]){
+   const index=nativeArgs.findIndex(a=>a.startsWith('--'+name+'='));
+   if(index<0)throw Error('Menu trial requires isolated layout and preferences');
+   nativeArgs[index]='--'+name+'='+file;
+  }
+ }
  if(journalModule||playersFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
  if(invitationFixture){
   const settingsPath=path.join(fixtureHome,'client','native-options.cfg');
@@ -3181,7 +3223,8 @@ async function finish(reason){
   await fs.writeFile(settingsPath,'[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});
   nativeArgs.push('--render-preferences='+settingsPath);
  }
- if(localCheck||menuCheck||denseRendererTrial||alloyLiveTrial)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
+ // The login trial supplies fresh render preferences and has no previous chooser file to import.
+ if(!loginTrial&&(localCheck||menuCheck||denseRendererTrial||alloyLiveTrial))nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');
  if(actionCheck)nativeArgs.push('--preview-check-key='+checkedCharacterKey);
@@ -3230,7 +3273,7 @@ async function finish(reason){
  const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
  if(alloyRenderer){
   // CX owns both files. Each isolated trial gets a separate empty profile.
-  nativeEnvironment.NWNANALOG_ALLOY_PROFILE=alloyLiveTrial||preMainTrial
+  nativeEnvironment.NWNANALOG_ALLOY_PROFILE=loginTrial?path.join(startup.settingsDirectory,'alloy'):alloyLiveTrial||preMainTrial
    ?path.join(root,'.cache','alloy-host','trial-profiles',run)
    :path.join(startup.settingsDirectory,'alloy');
  }

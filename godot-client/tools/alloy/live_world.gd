@@ -83,6 +83,7 @@ func configure(viewport: Window) -> String:
 			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
+			&"pre_login_open", &"pre_login_place", &"pre_login_drop",
 			&"pre_list_place", &"pre_list_begin", &"pre_list_row", &"pre_list_window", &"pre_list_rail",
 			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_details_place", &"pre_details_rail", &"pre_browser_bounds",
 			&"pre_browser_pick", &"pre_browser_input", &"pre_browser_pointer", &"pre_browser_text", &"pre_browser_close",
@@ -268,6 +269,43 @@ func _device_events(session) -> bool:
 const PreMain = preload("res://tools/alloy/cx_pre_main.gd")
 const MenuKeys = preload("res://tools/alloy/pre_main_keys.gd")
 var _main_serial := 0
+var _login
+var _login_view := -1
+var _login_revision := -1
+
+func _release_profiles(retiring := false) -> bool:
+	if _login_view < 0: return true
+	var view := _login_view
+	if is_instance_valid(_login):
+		_login.cancel_input()
+		_login.presented = false
+		_login.view = -1
+		if retiring and _login.visible: _login.close_panel()
+	_login = null
+	_login_view = -1
+	_login_revision = -1
+	return _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_close", view))
+
+func _sync_profiles(owner: int, in_world: bool) -> bool:
+	var profiles = get_tree().get("login_profiles")
+	var active: bool = is_instance_valid(profiles) and profiles.visible
+	if _login_view >= 0 and (not active or _login != profiles or _login_revision != profiles.revision):
+		if not _release_profiles(): return false
+	if not active: return true
+	if _login_view < 0:
+		_main_serial += 1
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_login_open", _main_serial, owner, int(in_world))): return false
+		_login = profiles
+		_login_revision = profiles.revision
+		_login_view = _main_serial
+		profiles.view = _login_view
+		if not _accept(profiles.admit()): return false
+	return _accept(profiles.sync())
+
+func _profiles_presented(success: bool) -> void:
+	if is_instance_valid(_login):
+		_login.presented = success and _login.visible and _login.view == _login_view and _login.revision == _login_revision
+
 var _main_view := -1
 var _main_page: PreMain
 var _dialog
@@ -320,7 +358,8 @@ func _admit_dialog(dialog, view: int) -> bool:
 
 func _close_main() -> bool:
 	if _main_view < 0: return true
-	var released := _release_main_child()
+	var released := _release_profiles(true)
+	released = _release_main_child() and released
 	_forget_dialog()
 	var view := _main_view
 	_main_view = -1
@@ -406,6 +445,7 @@ func _main_frame(session, delta: float) -> void:
 		if not _release_main_child(): return
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
+		_profiles_presented(false)
 		if is_instance_valid(_main_child): _main_child.presented = false
 		if _main_view >= 0:
 			_main_size = Vector2i.ZERO
@@ -458,7 +498,7 @@ func _main_frame(session, delta: float) -> void:
 		_notice_view = _main_serial
 		notice.view = _notice_view
 		if not _accept(notice.admit()): return
-	var covered: bool = entry and (dialog != null or _entry_covered(session, page))
+	var covered: bool = (entry and (dialog != null or _entry_covered(session, page))) or (page != null and is_instance_valid(session.login_profiles) and session.login_profiles.visible)
 	if covered: page.cancel_input()
 	if shown and not _accept(page.sync()): return
 	if dialog != null and not _accept(dialog.sync()): return
@@ -471,6 +511,7 @@ func _main_frame(session, delta: float) -> void:
 		if active == ui.keys: keys_view = active.view
 		else: video_view = active.view
 	if not browsing and not _accept(MenuKeys.state(_main_view, _root)): return
+	if not _sync_profiles(_main_view, false): return
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
 		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view))
@@ -480,8 +521,10 @@ func _main_frame(session, delta: float) -> void:
 		_main_lost_view = -1
 		if lost == _main_view: pre_main_press_lost()
 	if reply == "textures_pending" and size == _main_size and (_main_page == null or _main_page.presented == shown) \
-			and (active == null or active.presented) and (dialog == null or dialog.presented or notice != null and notice.presented): return
+			and (active == null or active.presented) and (_login_view < 0 or _login.presented) \
+			and (dialog == null or dialog.presented or notice != null and notice.presented or _login_view >= 0): return
 	if reply == "textures_pending" or reply == "window_pending" or not _accept(reply):
+		_profiles_presented(false)
 		_root.transparent_bg = false
 		_main_size = Vector2i.ZERO
 		if _main_page != null: _main_page.presented = false
@@ -490,9 +533,10 @@ func _main_frame(session, delta: float) -> void:
 		if active != null: active.presented = false
 		return
 	_main_size = size
+	_profiles_presented(true)
 	_root.transparent_bg = true
 	if _main_page != null: _main_page.presented = shown
-	if dialog != null: dialog.presented = notice == null
+	if dialog != null: dialog.presented = notice == null and _login_view < 0
 	if notice != null: notice.presented = true
 	if active != null: active.on_presented()
 
@@ -513,12 +557,9 @@ func pre_main_press_lost() -> void:
 func pre_main_input(event: InputEvent) -> bool:
 	if _main_view < 0 or not _fault.is_empty() or _main_size != _root.size \
 			or not _root.transparent_bg or not is_inside_tree(): return false
+	var profiles = get_tree().get("login_profiles")
+	if is_instance_valid(profiles) and profiles.visible: return true
 	if _dialog_view > 0:
-		var profiles = get_tree().get("login_profiles")
-		if is_instance_valid(profiles) and profiles.visible:
-			if is_instance_valid(_dialog): _dialog.cancel_input()
-			if is_instance_valid(_notice): _notice.cancel_input()
-			return false
 		if not is_instance_valid(_dialog) or _dialog.revision != _dialog_revision or _dialog.view != _dialog_view: return false
 		if _notice_view > 0:
 			if not is_instance_valid(_notice) or _notice.revision != _notice_revision or _notice.view != _notice_view \
@@ -1607,6 +1648,7 @@ func _sync_highlights(world, registry, camera: Camera3D) -> bool:
 
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
+	_release_profiles(true)
 	if is_inside_tree():
 		if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
 		_free_camera = {}
@@ -1865,6 +1907,7 @@ func _process(delta: float) -> void:
 			checked_player = int(world.controlled_id)
 
 func _hide_world() -> void:
+	_profiles_presented(false)
 	_root.transparent_bg = false
 	if _accept(ClassDB.class_call_static(BACKEND, &"hide_world", _generation)):
 		_presented_size = Vector2i.ZERO
@@ -1954,8 +1997,9 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	if is_instance_valid(active):
 		if not _accept(active.sync(epoch, controlled_id)): return false
 		if not _sync_options_tooltip(active): return false
+	if not _sync_profiles(epoch, true): return false
 	_presenting = true
-	var options_shown := options_active and _options_parent(menu)
+	var options_shown := options_active and _login_view < 0 and _options_parent(menu)
 	var ticket: Dictionary = menu.modal_lease.ticket if options_shown else {}
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", epoch, size.x, size.y,
 			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor, int(options_active), int(options_shown))
@@ -1969,14 +2013,19 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 			if release.is_valid(): release.call()
 	if result == "textures_pending":
 		# Retain an aligned image while the next one waits for residency.
-		if size != _presented_size: _root.transparent_bg = false
+		if size != _presented_size:
+			_root.transparent_bg = false
+			_profiles_presented(false)
 		return false
 	if result == "window_pending":
+		_profiles_presented(false)
 		_root.transparent_bg = false
 		return false
 	if not _accept(result):
+		_profiles_presented(false)
 		_root.transparent_bg = false
 		return false
+	_profiles_presented(true)
 	_options_ticket = ticket
 	if is_instance_valid(frame): frame.presented = frame.visible and frame.view >= 0 and frame.kind == int(frame.confirming)
 	if is_instance_valid(active) and active != frame: active.on_presented()

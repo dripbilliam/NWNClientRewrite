@@ -401,7 +401,71 @@ static func check_capture(session) -> String:
 		await RenderingServer.frame_post_draw
 	if not proof.has("noise"): return "No resident CX solid_noise before menu teardown"
 	session.report.pre_main_check.options.restored = ui.options.view
+	if not OS.get_environment("NWNANALOG_ALLOY_LOGIN_CHECK").is_empty():
+		return await _settings_profiles(session, ui)
 	return ""
+
+static func _settings_click(window: Window, control: Button) -> bool:
+	if not control.is_visible_in_tree() or control.disabled: return false
+	var point := control.get_global_transform_with_canvas() * (control.size * 0.5)
+	if not window.get_visible_rect().has_point(point): return false
+	Pointer._button(window, point, true)
+	Pointer._button(window, point, false)
+	return true
+
+static func _settings_profiles(session, ui) -> String:
+	var settings = session.stock_options
+	var panel = session.login_profiles
+	var window: Window = session.root
+	if not session.probe_pre_main_click(ui, "gamebutton"): return "Client Settings shortcut missed"
+	await RenderingServer.frame_post_draw
+	if ui.page != "client-settings" or not settings.is_visible_in_tree() or panel.visible:
+		return "Client Settings failed to open under Options"
+	var original: Dictionary = settings.preferences.stock_edit_originals.duplicate(true)
+	var colour: Color = settings.modulate
+	# Exercise both shortcuts through the ordinary tab and scrolling controls.
+	var client := OS.get_environment("NWNANALOG_ALLOY_LOGIN_CHECK") == "locked"
+	var button: Button = settings.preferences.client_option_nodes.login_profiles_button if client else settings.controls.login_profiles
+	var tabs: TabContainer = settings.controls.categories
+	for index in tabs.get_tab_count():
+		if tabs.get_tab_control(index).is_ancestor_of(button):
+			if not _settings_click(window, settings.category_buttons[index]): return "Settings category missed"
+			await RenderingServer.frame_post_draw
+			var page := tabs.get_tab_control(index) as ScrollContainer
+			page.ensure_control_visible(button)
+			break
+	await RenderingServer.frame_post_draw
+	if original.is_empty() or not _settings_click(window, button): return "Client Settings profile shortcut missed"
+	if not await _await_empty_profiles(session): return "Missing isolated profile window under Client Settings"
+	var view: int = panel.view
+	var state: Dictionary = session._alloy_renderer.stats()
+	var login: Variant = state.loginProfiles
+	if not login is Dictionary or login.role != 11 or login.view != view or not login.masked or login.issued <= 0 \
+			or state.preBrowser != null or settings.modulate != Color.TRANSPARENT or not settings.is_visible_in_tree():
+		return "Client Settings did not yield to CX profiles"
+	Keyboard._key(window, KEY_ESCAPE)
+	await RenderingServer.frame_post_draw
+	state = session._alloy_renderer.stats()
+	if panel.visible or state.loginRetired != view or state.loginProfiles != null or not _retired_browser(view) \
+			or not button.is_visible_in_tree() or settings.modulate != colour or ui.page != "client-settings" \
+			or settings.preferences.stock_edit_originals != original:
+		return "Closing profiles did not restore the active settings transaction"
+	if not _settings_click(window, settings.controls.cancel) or not await session.await_pregame_page(ui, ui.options, "options"):
+		return "Client Settings Cancel failed to return to Options"
+	session.report.pre_main_check.options.profiles = {"view":view,"role":login.role,"masked":true,"client":client,
+		"issued":login.issued,"restored":true,"retired":true}
+	return ""
+
+static func _await_empty_profiles(session) -> bool:
+	var panel = session.login_profiles
+	var deadline := Time.get_ticks_msec() + 5000
+	while not session.closing and Time.get_ticks_msec() < deadline and panel.visible and (panel.busy or not panel.is_visible_in_tree()):
+		await session.process_frame
+	if not panel.is_visible_in_tree() or panel.busy or panel.view_id < 0: return false
+	await RenderingServer.frame_post_draw
+	return await session.await_browser_dialog(panel) and not panel.busy and panel.selected == 0 \
+			and panel.state.profiles.is_empty() and not panel.state.hasLegacyCdKey \
+			and panel.state.locked == (OS.get_environment("NWNANALOG_ALLOY_LOGIN_CHECK") == "locked")
 
 static func check_multiplayer(session) -> String:
 	var browser = session.server_browser
@@ -535,6 +599,90 @@ static func _notice(session, browser, ref: int, parent_view: int, blocked: Vecto
 		"model":panel.model.to_lower(), "ref":ref, "labels":[0,1], "covered":nested, "stale":true,
 		"via":"escape" if ref == 66104 else "ok"}
 
+static func _login_click(panel, slot: int, root: Window) -> bool:
+	var box: Rect2=panel.slot_bounds(slot)
+	if not box.has_area() or (slot<100 and panel.pick(box.get_center())!=slot): return false
+	Pointer._button(root,box.get_center(),true)
+	Pointer._button(root,box.get_center(),false)
+	return true
+
+static func _login_window(session, parent, source: int) -> String:
+	var mode:=OS.get_environment("NWNANALOG_ALLOY_LOGIN_CHECK")
+	if mode.is_empty(): return ""
+	var panel=session.login_profiles
+	if panel is CanvasItem or is_instance_valid(session.login_profiles_layer) or panel.visible \
+			or not panel.find_children("*","CanvasItem",true,false).is_empty():
+		return "Login profile panel still has a legacy owner"
+	var before: int=parent.view
+	if source==10:
+		if not session.probe_browser_click(parent,"loginprofilesbutton",10): return "Profile shortcut missed"
+	elif not _list_click(session,21): return "List profile shortcut missed"
+	if not await _await_empty_profiles(session) or panel.view<=before:
+		return "CX profile window did not receive the empty trial roster"
+	var view: int=panel.view
+	var state: Dictionary=session._alloy_renderer.stats()
+	var ui: Variant=state.loginProfiles
+	if not ui is Dictionary or ui.role!=11 or ui.view!=view or ui.scene<=0 or ui.issued<=0 or not ui.masked \
+			or not ui.blankOnOpen or ui.drop.count!=1 or ui.drop.vertices<=0 or ui.drop.open or ui.drop.selected!=0 \
+			or state.preBrowser.view!=before or state.preBrowser.issued!=0 or state.preBrowser.focus!=-1:
+		return "CX profile controls or modal coverage missing"
+	var covered: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_pick",before,0,0)
+	if not covered is int or covered!=-1: return "Covered parent remained pickable"
+	var proof:={"view":view,"from":source,"role":ui.role,"masked":ui.masked,"issued":ui.issued,
+			"dropdown":ui.drop.vertices,"legacyIdle":true}
+	var controls := {}
+	var missing := []
+	for slot in [0,1,2,3,4,5,6,7,9,10,11,12,13,14,15,16,22]:
+		var rect: Rect2=panel.slot_bounds(slot)
+		var hit: int=panel.pick(rect.get_center()) if rect.has_area() else -1
+		controls[slot]=[hit,str(rect)]
+		if slot<=10 and hit!=slot: missing.append(slot)
+	if not missing.is_empty():
+		session.report.pre_main_check.loginHits={"source":source,"visible":panel.visible,"presented":panel.presented,
+				"current":panel.is_current(),"view":panel.view,"prior":view,"hits":controls}
+		return "Missing profile control hits "+str(missing)
+	if mode=="locked":
+		if ui.enabled!=6 or not _login_click(panel,6,session.root) or not _login_click(panel,10,session.root):
+			return "Profile lock missing"
+		await RenderingServer.frame_post_draw
+		ui=session._alloy_renderer.stats().loginProfiles
+		if ui.drop.open or panel.selected!=0 or ui.focus!=-1 or panel.busy: return "Locked profile control activated"
+		proof.disabled=true
+	else:
+		if not _login_click(panel,6,session.root) or not await session.await_browser_dialog(panel) or panel.selected!=-1:
+			return "New profile did not open a blank draft"
+		for i in 33: Keyboard._key(session.root,KEY_A,97)
+		# Never read, seed, copy or submit a credential in this check.
+		if panel._read(3)!="a".repeat(32): return "Profile name length check failed"
+		Keyboard._key(session.root,KEY_TAB)
+		Keyboard._key(session.root,KEY_P,112)
+		if panel._read(5)!="p": return "Profile player editor missed input"
+		proof.draft=true
+		if not _login_click(panel,10,session.root): return "Profile selector not pickable"
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		ui=session._alloy_renderer.stats().loginProfiles
+		if not ui.drop.open or ui.drop.listVertices<=0 or not _login_click(panel,100,session.root):
+			return "Profile selection did not use CX dropdown"
+		if not await session.await_browser_dialog(panel) or panel.selected!=0 or not panel._read(3).is_empty():
+			return "Manual profile selection did not clear draft"
+		proof.choice=true
+		proof.rows=ui.drop.listVertices
+	if source==10: Keyboard._key(session.root,KEY_ESCAPE)
+	elif not _login_click(panel,2,session.root): return "Profile X missing"
+	if panel.visible or panel.wanted or not await session.await_browser_dialog(parent) or parent.view!=before:
+		return "Profile owner did not restore its caller"
+	await RenderingServer.frame_post_draw
+	state=session._alloy_renderer.stats()
+	if state.loginProfiles!=null or state.loginRetired!=view or not _retired_browser(view) \
+			or state.preBrowser.view!=before or state.preBrowser.issued<=0 or (source==10 and state.preBrowser.focus!=3):
+		return "Retired login profile window held input or resources"
+	proof.retired=true
+	proof.restored=true
+	if source==10: session.report.pre_main_check.loginProfiles=[]
+	session.report.pre_main_check.loginProfiles.append(proof)
+	return ""
+
 static func _profile_input(session, browser, proof: Dictionary) -> String:
 	var dialog = browser.profile_dialog
 	var labels := [0, 1, 5, 6, 9, 10]
@@ -556,6 +704,8 @@ static func _profile_input(session, browser, proof: Dictionary) -> String:
 		if slot == 4:
 			blocked = session._alloy_renderer._pointer_pixel(rect.get_center(), session.root.get_final_transform(), session.root.size)
 		proof.hits.append(slot)
+	var profiles:=await _login_window(session,dialog,10)
+	if not profiles.is_empty(): return profiles
 	for enabled in [true, false]:
 		if not await session.await_browser_dialog(dialog) or not session.probe_browser_click(dialog, "passwordcheck", 4):
 			return "CX Save As Default click failed"
@@ -671,6 +821,8 @@ static func check_list_direct(session) -> String:
 	if not stale is String or not "Stale" in stale: return "Retired Multiplayer Direct Connect still accepted input"
 	session.report.pre_main_check.serverLists = []
 	if not await _list_presented(session,"Internet"): return "CX Internet page not presented"
+	var profiles:=await _login_window(session,page,21)
+	if not profiles.is_empty(): return profiles
 	var inputs := await _internet_inputs(session)
 	if not inputs.is_empty(): return inputs
 	for attempt in 3:

@@ -25,6 +25,7 @@ public static unsafe partial class LiveClient
 
     private static LiveArea.BrowserPanel RequireBrowser(int view, bool presented = false)
     {
+        if (_loginPanel?.View == view) return RequireLogin(view, presented);
         RequirePregame(_preMain?.View ?? _preBrowser?.View ?? -1);
         var panel = _preNotice?.View == view ? _preNotice : _preBrowser;
         if (panel == null || panel.View != view || presented && !BrowserPresented(panel))
@@ -33,7 +34,8 @@ public static unsafe partial class LiveClient
     }
 
     private static bool BrowserPresented(LiveArea.BrowserPanel panel) =>
-        _window?.Aligned == true && (panel == _preNotice ? _preNoticeShown : _preBrowserShown);
+        _window?.Aligned == true && (_loginPanel != null ? panel == _loginPanel && _loginShown :
+                                     panel == _preNotice ? _preNoticeShown : _preBrowserShown);
 
     private static void DropNotice()
     {
@@ -257,6 +259,7 @@ public static unsafe partial class LiveClient
         try
         {
             var panel = RequireBrowser(view);
+            if (panel == _loginPanel) { DropLogin(); return 0; }
             if (panel == _preNotice) { DropNotice(); return 0; }
             if (_preMain == null) throw new InvalidOperationException("Release the standalone browser catalog.");
             DropBrowser();

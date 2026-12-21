@@ -106,6 +106,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
+                loginProfiles = _loginPanel?.Stats, loginRetired = _loginRetired,
                 preBrowser = _preBrowser?.Stats, preBrowserRetired = _preBrowserRetired,
                 preNotice = _preNotice?.Stats, preNoticeRetired = _preNoticeRetired,
                 preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
@@ -463,6 +464,7 @@ public static unsafe partial class LiveClient
             area.OptionsPresented();
             area.KeysPresented();
             area.VideoPresented();
+            _loginPanel?.Presented();
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);
@@ -470,6 +472,7 @@ public static unsafe partial class LiveClient
             timing?.Window();
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
             area.CameraPresented = aligned;
+            _loginShown = aligned && _loginPanel != null;
             timing?.Complete();
             if (++_frames == 1)
                 _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
@@ -529,6 +532,7 @@ public static unsafe partial class LiveClient
             {
                 try
                 {
+                    DropLogin();
                     // Window registration and font faces belong to the UI host.
                     // Only its active input and native artwork belong to this area.
                     CX.Ui.KnobPanelService.Close();

@@ -1838,8 +1838,18 @@ func run() -> void:
 		var banner:=Label.new(); banner.text="RECORDING AREA LOADS · Quit through Main Menu when finished"; banner.position=Vector2(12,40); banner.add_theme_color_override("font_color",Color.YELLOW); banner.add_theme_color_override("font_outline_color",Color.BLACK); banner.add_theme_constant_override("outline_size",5); banner.mouse_filter=Control.MOUSE_FILTER_IGNORE; banner_layer.add_child(banner)
 	particle_visibility=ParticleVisibility.new(); host.add_child(particle_visibility)
 	render_settings_layer=CanvasLayer.new(); render_settings_layer.layer=31; host.add_child(render_settings_layer)
-	login_profiles_layer=CanvasLayer.new(); login_profiles_layer.layer=60; host.add_child(login_profiles_layer)
-	login_profiles=preload("res://systems/native_login_profiles.gd").new(); login_profiles_layer.add_child(login_profiles); login_profiles.setup(str(args.get("menu-layout","user://native-menu-layout.cfg"))); login_profiles.request.connect(send)
+	var login_layout:=str(args.get("menu-layout","user://native-menu-layout.cfg"))
+	if is_instance_valid(_alloy_renderer):
+		login_profiles=load("res://tools/alloy/cx_login_profiles.gd").new()
+		root.add_child(login_profiles)
+		login_profiles.configure_profiles(_alloy_renderer,login_layout)
+		login_profiles.visibility_changed.connect(_profile_visibility_changed)
+	else:
+		login_profiles_layer=CanvasLayer.new(); login_profiles_layer.layer=60; host.add_child(login_profiles_layer)
+		login_profiles=preload("res://systems/native_login_profiles.gd").new()
+		login_profiles_layer.add_child(login_profiles)
+		login_profiles.setup(login_layout)
+	login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
 	render_settings.alloy_spellbook = is_instance_valid(_alloy_renderer)
 	render_settings.alloy_interact = is_instance_valid(_alloy_renderer)
@@ -2337,7 +2347,28 @@ func open_window_appearance() -> void:
 func open_chat_settings() -> void:
 	var window=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),str(args.get("menu-layout","user://native-menu-layout.cfg")),render_settings.alloy_nameplates)
 	window.open_settings()
+# The original control stays open with its unsaved settings, but its
+# CanvasItem must not obscure the modal on the CX presentation surface.
+var _profile_cover: Dictionary = {}
+
+func _profile_visibility_changed() -> void:
+	if login_profiles.visible:
+		for surface in [stock_options,render_settings]:
+			if is_instance_valid(surface) and surface.is_visible_in_tree() and not _profile_cover.has(surface):
+				_profile_cover[surface]=surface.modulate
+				surface.modulate=Color.TRANSPARENT
+		_alloy_renderer.pre_main_press_lost()
+	else:
+		for surface in _profile_cover:
+			if is_instance_valid(surface): surface.modulate=_profile_cover[surface]
+		_profile_cover.clear()
+	if is_instance_valid(world): apply_playing_options_input()
+
 func open_login_profiles() -> void:
+	if is_instance_valid(_alloy_renderer):
+		if login_profiles.visible: return
+		# First input recipient while the modal is open, including in-game.
+		root.move_child(login_profiles,-1)
 	var player: String=server_browser.player_name() if is_instance_valid(server_browser) else ""
 	login_profiles.open(player,session_connection)
 func server_browser_closed() -> void:
@@ -2376,6 +2407,7 @@ func playing_options_changed(active: bool) -> void:
 	if not active and is_instance_valid(stock_options) and stock_options.visible: stock_options.request_cancel()
 
 func playing_options_blocks_gameplay() -> bool:
+	if is_instance_valid(_alloy_renderer) and is_instance_valid(login_profiles) and login_profiles.visible: return true
 	if not (render_menu is MainMenu and render_menu.playing_options_active): return false
 	# The parent menu and its modal children keep their normal input ownership.
 	return not is_instance_valid(stock_options) or not stock_options.is_visible_in_tree() \
@@ -3625,7 +3657,7 @@ func native_pointer_blocked(point: Vector2) -> bool:
 	if closing or snapshot_transition_waiting() or not is_instance_valid(world) or alloy_entry_blocks_input(): return true
 	if is_instance_valid(stock_debug_selector) and stock_debug_selector.blocks_pointer(point): return true
 	if playing_options_blocks_gameplay() or stock_options_blocks_pointer(point): return true
-	return (is_instance_valid(login_profiles) and login_profiles.visible and login_profiles.get_global_rect().has_point(point)) or (is_instance_valid(server_browser) and server_browser.blocks_pointer(point)) or (is_instance_valid(character_lobby) and character_lobby.blocks_pointer(point)) or (is_instance_valid(gameplay_ui) and gameplay_ui.blocks_pointer(point)) or (is_instance_valid(render_menu) and render_menu.blocks_pointer(point)) or (is_instance_valid(entity_inspector) and entity_inspector.blocks_pointer(point))
+	return (is_instance_valid(login_profiles) and login_profiles.visible and (is_instance_valid(_alloy_renderer) or login_profiles.get_global_rect().has_point(point))) or (is_instance_valid(server_browser) and server_browser.blocks_pointer(point)) or (is_instance_valid(character_lobby) and character_lobby.blocks_pointer(point)) or (is_instance_valid(gameplay_ui) and gameplay_ui.blocks_pointer(point)) or (is_instance_valid(render_menu) and render_menu.blocks_pointer(point)) or (is_instance_valid(entity_inspector) and entity_inspector.blocks_pointer(point))
 func cancel_loading() -> void:
 	request_disconnect(false)
 func character_export_notice(reference: int) -> void:

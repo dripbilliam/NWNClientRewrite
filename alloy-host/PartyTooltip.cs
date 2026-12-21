@@ -98,6 +98,9 @@ internal sealed partial class LiveArea
 
     internal void RequestOptionsTooltipView()
     {
+        // The login modal occupies the top settings layer. The covered
+        // settings surface cannot publish its tooltip over that modal.
+        if (LiveClient.RequestLoginView(this)) return;
         if ((_partyScene.IsNull || _partyImage.Length == 0) && TooltipModel is ("options" or "bindings") &&
             !TooltipSource(TooltipModel).IsNull && !_tipScene.IsNull)
             RequestPartyTipView();

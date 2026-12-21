@@ -4,7 +4,26 @@ const {app,safeStorage,Notification}=require('electron'),path=require('node:path
 app.setName('nwn-model-viewer-research');
 const developmentWorkspace=path.resolve(__dirname,'../..');
 const localFs=require('node:fs');
-const testData=process.env.NWN_DEVELOPMENT_DATA;
+// A profile-window trial must be isolated before Electron resolves the
+// settings directory or the broker asks for the first profile status.
+const profileTrial=process.env.NWNANALOG_ALLOY_LOGIN_CHECK;
+function emptyLoginWorkspace(){
+ if(!['locked','draft'].includes(profileTrial)||process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK!=='1'||
+    !['--menu-check','--alloy-renderer'].every(flag=>process.argv.includes(flag))||
+    process.argv.some(arg=>/^--(.*pipe|player-name|server|public-servers|portable-data)(=|$)/.test(arg)))
+  throw Error('Login window check requires an offline menu with no account arguments');
+ const parent=path.join(developmentWorkspace,'.cache','alloy-host','trial-profiles');
+ localFs.mkdirSync(parent,{recursive:true});
+ if(!localFs.realpathSync(parent).startsWith(localFs.realpathSync(developmentWorkspace)+path.sep))
+  throw Error('Profile trial directory outside workspace');
+ const directory=localFs.mkdtempSync(path.join(parent,'login-'));
+ localFs.writeFileSync(path.join(directory,'.nwnanalog-dev-data'),'',{flag:'wx'});
+ const documents=path.join(directory,'Documents');
+ localFs.mkdirSync(documents);
+ app.setPath('documents',documents);
+ return directory;
+}
+const testData=profileTrial?emptyLoginWorkspace():process.env.NWN_DEVELOPMENT_DATA;
 const developmentData=testData && path.isAbsolute(testData) && localFs.existsSync(path.join(testData,'.nwnanalog-dev-data'))
  ? testData
  : path.join(path.dirname(developmentWorkspace),path.basename(developmentWorkspace)+'-Data');
@@ -23,7 +42,10 @@ app.whenReady().then(async()=>{
  const {ClientSettings,defaultModsDirectory}=await import('../../electron/client_settings.mjs');
  const {windowsProfileProtection}=await import('../../electron/windows_profile_protection.mjs');
  const project=path.resolve(__dirname,'..'),root=path.dirname(project),settingsDirectory=app.getPath('userData'),install=path.resolve(root,'../FullDecomp/NwnRootInstall');
- const settings=new ClientSettings({directory:settingsDirectory,encryption:safeStorage,windowsProtection:windowsProfileProtection(path.join(project,'.tools/native-profile/nwn-windows-profile.exe')),modsDirectory:await defaultModsDirectory(install)});
+ if(profileTrial&&(settingsDirectory!==path.join(testData,'Roaming',app.getName())||
+    localFs.existsSync(path.join(settingsDirectory,'client-settings.json'))))
+  throw Error('Profile trial settings must start empty');
+ const settings=new ClientSettings({directory:settingsDirectory,encryption:safeStorage,windowsProtection:windowsProfileProtection(path.join(project,'.tools/native-profile/nwn-windows-profile.exe')),modsDirectory:profileTrial?path.join(testData,'Mods'):await defaultModsDirectory(install)});
  const loginPipe=process.argv.find(value=>value.startsWith('--private-login-pipe='))?.slice(21);
  let privateTestKey='';
  if(loginPipe){
@@ -51,7 +73,7 @@ app.whenReady().then(async()=>{
  userDirectory??=path.join(app.getPath('documents'),'Neverwinter Nights');
  const args=process.argv.slice(2);let cdKey=privateTestKey;privateTestKey='';
  const child=spawn('node',[path.join(__dirname,'native-session-host.cjs'),...args],{cwd:root,windowsHide:true,env:{...process.env,NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:path.dirname(process.execPath),NWN_CLIENT_MOVIE_RUNTIME:process.execPath},stdio:['pipe','inherit','inherit','ipc']});
- const removeBroker=require('./settings-broker.cjs').installSettingsBroker(child,settings);child.once('exit',removeBroker);
+ const removeBroker=require('./settings-broker.cjs').installSettingsBroker(child,profileTrial?{status:()=>settings.status()}:settings);child.once('exit',removeBroker);
  const removeTellBroker=require('./chat-tell-notice.cjs').installChatTellNoticeBroker(child,Notification);
  child.once('exit',removeTellBroker);
  child.once('error',()=>app.exit(1));child.once('exit',code=>app.exit(code??1));

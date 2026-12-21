@@ -126,6 +126,7 @@ public static unsafe partial class LiveClient
             else if (videoView > 0) menu!.RequestVideo(videoView);
             dialog?.RequestView();
             notice?.RequestView();
+            bool profiles = RequestLoginView(null);
             int frames = AlloyRenderer.FrameSeq;
             long presents = vk.Presents;
             if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX menu frame.");
@@ -134,20 +135,22 @@ public static unsafe partial class LiveClient
                 !ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy menu present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
             // DbGui.LastIssued belongs to the last submitted view.
-            if (show) menu!.Presented(dialog != null);
+            if (show) menu!.Presented(dialog != null || profiles);
             else if (keysView > 0) menu!.KeysPresented();
             else if (videoView > 0) menu!.Video.VideoPresented(true);
-            dialog?.Presented(notice != null);
-            notice?.Presented();
+            dialog?.Presented(notice != null || profiles);
+            notice?.Presented(profiles);
+            _loginPanel?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (vk.HostFrameHeld || FramePump.Presents != unchecked(frames + 1) || AlloyRenderer.FrameSeq != FramePump.Presents)
                 throw new InvalidOperationException("CX menu present did not release its frame.");
             if (show) menu!.VerifyFirstPresent(_file!);
             TexRegistry.CheckCatalogAccess();
             if (!_window.TryPlaceBelow(ref width, ref height, true)) return 3;
-            _preBrowserShown = dialog != null && notice == null;
+            _loginShown = profiles;
+            _preBrowserShown = dialog != null && notice == null && !profiles;
             _preNoticeShown = notice != null;
-            _preMainShown = show && !blocked;
+            _preMainShown = show && !blocked && !profiles;
             _preKeysShown = keysView > 0;
             _preVideoShown = videoView > 0;
             return 0;
@@ -278,7 +281,11 @@ public static unsafe partial class LiveClient
                 {
                     try
                     {
-                        try { DropBrowser(); }
+                        try
+                        {
+                            try { DropLogin(); }
+                            finally { DropBrowser(); }
+                        }
                         finally { menu?.Dispose(); }
                     }
                     finally

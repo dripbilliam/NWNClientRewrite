@@ -363,6 +363,9 @@ struct Client {
  decltype(keys_label) video_modes;
  int (*video_window)(int, int, int, int, int, int, int, int, int, float, float*);
  decltype(keys_rail) video_rail;
+ int (*pre_login_open)(int, int, int);
+ int (*pre_login_place)(int, int, int, int, int, int, int, int);
+ int (*pre_login_drop)(int, int, int, int, int, int*);
  int (*pre_list_place)(int, int, int, int, int, int, int, int, int);
  int (*pre_list_begin)(int, int, int, int);
  int (*pre_list_row)(int, int, int, int, const char*, const char*, const char*, const char*, const char*, const char*);
@@ -568,6 +571,9 @@ void bind_client() {
  bind("PreBrowserPlace", api.pre_browser_place);
  bind("PreDetailsPlace", api.pre_details_place);
  bind("PreDetailsRail", api.pre_details_rail);
+ bind("PreLoginOpen", api.pre_login_open);
+ bind("PreLoginPlace", api.pre_login_place);
+ bind("PreLoginDrop", api.pre_login_drop);
  bind("PreListPlace", api.pre_list_place);
  bind("PreListBegin", api.pre_list_begin);
  bind("PreListRow", api.pre_list_row);
@@ -1694,7 +1700,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1764,6 +1770,9 @@ Method methods[] = {
  {Op::PreBrowserPlace, "pre_browser_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "checked_state", "pending"}},
  {Op::PreDetailsPlace, "pre_details_place", "iiiiiiiif", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "scroll", "size_time"}},
  {Op::PreDetailsRail, "pre_details_rail", "iffss", {"view", "time", "offset", "up", "down"}},
+ {Op::PreLoginOpen, "pre_login_open", "iii", {"view", "owner", "world"}},
+ {Op::PreLoginPlace, "pre_login_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "enabled", "selected"}},
+ {Op::PreLoginDrop, "pre_login_drop", "iiiii", {"view", "action", "x", "y", "value"}},
  {Op::PreListPlace, "pre_list_place", "iiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "sort", "pages"}},
  {Op::PreListBegin, "pre_list_begin", "iiii", {"view", "list", "count", "selected"}},
  {Op::PreListRow, "pre_list_row", "iiiissssss", {"view", "list", "index", "flags", "first", "second", "third", "fourth", "fifth", "sixth"}},
@@ -2374,6 +2383,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.pre_list_row(integers[0], integers[1], integers[2], integers[3], text[0].c_str(), text[1].c_str(),
                             text[2].c_str(), text[3].c_str(), text[4].c_str(), text[5].c_str());
    break;
+  case Op::PreLoginOpen:
+   rc = client.pre_login_open(integers[0], integers[1], integers[2]);
+   break;
+  case Op::PreLoginPlace:
+   rc = client.pre_login_place(integers[0], integers[1], integers[2], integers[3], integers[4],
+                               integers[5], integers[6], integers[7]);
+   break;
+  case Op::PreLoginDrop: {
+   int selected{};
+   rc = client.pre_login_drop(integers[0], integers[1], integers[2], integers[3], integers[4], &selected);
+   if (!rc) result.emplace(static_cast<int64_t>(selected));
+   break;
+  }
   case Op::PreListPlace:
    rc = client.pre_list_place(integers[0], integers[1], integers[2], integers[3], integers[4],
                               integers[5], integers[6], integers[7], integers[8]);
@@ -2874,6 +2896,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    std::vector<char> bytes(length);
    rc = read_text(bytes.data(), length, &length);
    if (!rc) { result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY); result->append(Variant(bytes.data())); }
+   if (method.op == Op::PreBrowserText) SecureZeroMemory(bytes.data(), bytes.size());
    break;
   }
   case Op::JournalNoteMetrics:
@@ -4252,7 +4275,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
        method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
        method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||
-       method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace || method.op == Op::PreListWindow ||
+       method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace || method.op == Op::PreListWindow || method.op == Op::PreLoginDrop ||
        method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||
