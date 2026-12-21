@@ -1258,15 +1258,80 @@ func configure_camera_preferences() -> void:
 	controller.wheel_sensitivity=camera_wheel_sensitivity
 	controller.set_dialog_zoom(dialog_zoom)
 	for field in camera_limits: controller.set_preferred_limit(field,camera_limits[field])
+func _follow_height(object: Dictionary) -> float:
+	var appearance := int(object.get("appearance", {}).get("appearance", -1))
+	if appearance >= 0 and is_instance_valid(world.effects):
+		var height: Variant = CreatureFields.real(CreatureFields.row(world.effects.tables, "appearance", appearance), "HEIGHT")
+		if height != null: return float(height)
+	return 1.0
+
+const CameraLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+
+func _follow_subject_id() -> int:
+	var controlled: int = world.controlled_id
+	if not is_instance_valid(_alloy_renderer) or controller.follow_state == null: return controlled
+	var s: Dictionary = controller.follow_state.state
+	if not s.has("attachedId"): return controlled
+	var id: int = s.attachedId
+	var object: Dictionary = world.desired.get(id, {}).get("object", {})
+	if controlled == s.attachmentOwner and object.get("id") == id and object.get("areaId") == world.area_id \
+			and not object.get("replicationRemoved", false) and not object.get("destroyed", false) \
+			and CameraLifetime.matches(object, s.attachmentLifetime):
+		return id
+	# A withdrawn server target cannot be revived by a later use of its ID.
+	s.erase("attachedId")
+	s.erase("attachmentOwner")
+	s.erase("attachmentLifetime")
+	s.findClearView = false
+	controller.notify_camera_cut()
+	return controlled
+
+func _follow_subject_ready() -> bool:
+	if initial_controlled == null or not world.instances.has(world.controlled_id): return false
+	var subject: Node3D = world.instances.get(_follow_subject_id())
+	return is_instance_valid(subject) and controller.follow_valid(subject.position)
+
+func _attach_camera(command: Dictionary) -> void:
+	if not is_instance_valid(_alloy_renderer) or not is_instance_valid(world): return
+	var id: Variant = command.get("objectId")
+	if not (id is float or id is int) or not is_finite(float(id)) or id != floor(float(id)) \
+			or id < 0 or id > 0xffffffff or not command.get("findClearView") is bool: return
+	var object: Dictionary = world.desired.get(int(id), {}).get("object", {})
+	if object.get("id") != id or object.get("areaId") != world.area_id or object.get("objectType") not in [5,9] \
+			or object.get("replicationRemoved", false) or object.get("destroyed", false):
+		push_warning("Camera attachment unavailable for " + str(id))
+		return
+	var point: Variant = world.motion.objects.get(int(id), {}).get("render")
+	if object.objectType == 9:
+		var raw := preload("res://systems/native_render/object_stream.gd").nwn_position(object)
+		if raw.size() == 3: point = Vector3(raw[0],raw[1],raw[2])
+	if not point is Vector3 or not point.is_finite():
+		push_warning("Missing camera attachment position for " + str(id))
+		return
+	var follow = controller.follow_state
+	follow.attach([point.x,point.y,point.z], _follow_height(object), object.objectType == 5, command.findClearView)
+	if int(id) == world.controlled_id:
+		follow.state.erase("attachedId")
+		follow.state.erase("attachmentOwner")
+		follow.state.erase("attachmentLifetime")
+	else:
+		follow.state.attachedId = int(id)
+		follow.state.attachmentOwner = world.controlled_id
+		follow.state.attachmentLifetime = CameraLifetime.token(object)
+	controller.notify_camera_cut()
+
 func receive_camera_constraint(command: Dictionary, generation := 0) -> void:
 	if command.get("kind") not in ["camera-mode","camera-limits","camera-lock","camera-flags","camera-height",
-			"camera-location","camera-store","camera-restore"]: return
+			"camera-location","camera-store","camera-restore","camera-attach"]: return
 	# The session can have entered the next area before its first snapshot
 	# reaches us. Generation zero denotes the connection before first entry.
 	if generation < 0 or (generation > 0 and generation < epoch): return
 	if (generation > 0 and generation > epoch) or not entry_camera.anchored \
 			or not is_instance_valid(controller) or controller.follow_state == null:
 		pending_camera_constraints.append({"generation":generation, "command":command})
+		return
+	if command.kind == "camera-attach":
+		_attach_camera(command)
 		return
 	if command.kind == "camera-mode":
 		set_camera_mode(command.mode)
@@ -1455,8 +1520,13 @@ func _profile_tick() -> void:
 		var movement: Dictionary=world.motion.objects.get(world.controlled_id,{})
 		if not movement.is_empty():
 			var dialog_inputs:=camera_dialog_inputs() if controller.follow_state!=null and not controller.follow_state.dialog_camera.is_empty() else {}
-			controller.follow_frame(position,rad_to_deg(atan2(movement.orientation.y,movement.orientation.x)),int(movement.animation),root.get_process_delta_time(),1.0,dialog_inputs,native_camera_obstruction_inputs(),
-				world.instances[world.controlled_id] if is_instance_valid(_alloy_renderer) else null)
+			var attached := _follow_subject_id()
+			var subject: Node3D = world.instances.get(attached)
+			if is_instance_valid(subject):
+				var native := is_instance_valid(_alloy_renderer)
+				var height := _follow_height(world.desired.get(attached, {}).get("object", {})) if native else 1.0
+				controller.follow_frame(subject.position,rad_to_deg(atan2(movement.orientation.y,movement.orientation.x)),int(movement.animation),root.get_process_delta_time(),height,dialog_inputs,native_camera_obstruction_inputs(),
+					subject if native else null)
 		FrameProfile.finish("camera_follow_ms", camera_stage_began)
 		camera_stage_began = FrameProfile.begin()
 		native_camera_view_updated(position)
@@ -1468,7 +1538,7 @@ func _profile_tick() -> void:
 	var load_errors: Array=[]
 	for failure in state.errors: load_errors.append(str(failure))
 	for failure in world.terrain.diagnostics.get("errors",[]): load_errors.append(str(failure))
-	var anchored: bool=initial_controlled!=null and world.instances.has(world.controlled_id) and controller.follow_valid(world.instances[world.controlled_id].position)
+	var anchored := _follow_subject_ready()
 	var terrain_ready: bool=world.ready_for_admission()
 	if terrain_ready and acknowledged != epoch:
 		var arrival := entry_player_arrival(native_text_connection(), epoch, world.area_id)
@@ -2170,7 +2240,7 @@ func shutdown() -> void:
 	if is_instance_valid(world) and world.instances.has(world.controlled_id):
 		var player: Vector3=world.instances[world.controlled_id].global_position
 		var screen := preload("res://systems/native_data/gui_projection.gd").world_point(camera,player)
-		report.camera={"player":[player.x,player.y,player.z],"target":[controller.target.x,controller.target.y,controller.target.z],"valid":controller.follow_valid(player),"screen":[screen.x,screen.y] if screen.is_finite() else []}
+		report.camera={"player":[player.x,player.y,player.z],"target":[controller.target.x,controller.target.y,controller.target.z],"valid":_follow_subject_ready(),"screen":[screen.x,screen.y] if screen.is_finite() else []}
 		report.protocol_objects=[]
 		for id in world.desired:
 			var source: Dictionary=world.desired[id].object

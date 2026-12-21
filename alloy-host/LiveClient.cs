@@ -226,6 +226,7 @@ public static unsafe partial class LiveClient
             RegisterObjectFactory(FrameRegistry.Global, _log);
             HitTest.Log = _log;
             HitFeed.Logger(_log);
+            CX.Services.Camera.CameraService.RegisterStandalone(_log);
             if (_ui != 0) CX.Services.Camera.MouseLookService.RegisterStandaloneAim(_log);
             _vk = AlloyRenderer.StartHost(_log);
             Weather.InstallStandalone(_log);

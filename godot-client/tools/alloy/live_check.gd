@@ -989,6 +989,14 @@ func _process(_delta: float) -> void:
 				_fail("Missed a presented frame during the Alloy camera check")
 				return
 			_last_camera_present = present
+			var follow: Dictionary = current.get("cameraFollow", {})
+			if follow.get("generation") != session.epoch or follow.get("controlled") != session.world.controlled_id \
+					or follow.get("attached") != session._follow_subject_id() or follow.get("solves", 0) <= 0 \
+					or follow.get("mode") != session.controller.follow_state.state.mode \
+					or (current.get("interact") is Dictionary and current.interact.cameraMode != follow.mode) \
+					or not session.controller.alloy_follow_error.is_empty():
+				_fail("Missing live CX camera service or invalid follow owner " + str(follow))
+				return
 			if samples > 0:
 				if not _camera_matches(current.lighting, renderer.checked_view, renderer.checked_fov):
 					result.failed_camera = {"native":current.lighting, "view":str(renderer.checked_view), "fov":renderer.checked_fov}

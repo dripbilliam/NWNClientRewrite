@@ -267,7 +267,8 @@ func inherit_constraints(prior: Dictionary) -> void:
 	if prior.is_empty(): return
 	state.rawLimits=prior.rawLimits.duplicate()
 	state.locks=prior.locks.duplicate()
-	state.flags=prior.flags
+	state.flags=prior.get("serverFlags", prior.flags)
+	state.serverFlags=state.flags
 	# Store/Restore belongs to the connection, independent of which
 	# area's actor currently owns Follow.
 	state.savedCamera = prior.get("savedCamera")
@@ -289,7 +290,9 @@ func apply_command(command: Dictionary) -> bool:
 		"camera-flags":
 			var v: Variant = command.get("flags")
 			if not finite_number(v) or float(v) != float(int(v)) or v < -2147483648 or v > 2147483647: return false
-			state.flags = int(v); return true
+			state.serverFlags = int(v)
+			state.flags = state.serverFlags
+			return true
 		"camera-store":
 			state.savedCamera = {"mode":state.mode,"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}; return true
 		"camera-restore":
@@ -497,10 +500,13 @@ func obstruction_prediction(focus: Array, speed: float, seconds: float, position
 	follow(prediction,seconds,position,_profile_geometry)
 	return prediction
 
-func update(actor: Dictionary,seconds: float) -> bool:
+# The game supplies dialog and scripted location rates to either Follow owner.
+# CX already owns orientation, recentering, lag and offsets in its native walk.
+func prepare_controls(actor: Dictionary,seconds: float,alloy: bool) -> bool:
 	if not actor.get("position") is Array or not is_finite(seconds) or seconds < 0: return false
 	if state.get("focus") == null: state.focus = [add(actor.position[0],state.offset[0]),add(actor.position[1],state.offset[1]),add(actor.position[2],state.offset[2])]
-	var zoom: float = state.get("zoomImpulse",0); state.zoomImpulse = 0.0
+	var zoom: float = state.get("zoomImpulse",0)
+	if not alloy: state.zoomImpulse = 0.0
 	var ordinary:=true
 	if not dialog_camera.is_empty():
 		if absf(zoom)>f(0.0001): apply_input_rate("zoom",zoom)
@@ -511,17 +517,49 @@ func update(actor: Dictionary,seconds: float) -> bool:
 		rate(state,"yaw",0); rate(state,"pitch",0)
 		# Camera-relative travel derives facing from this view. Following that
 		# facing immediately would feed the view's own rotation back into input.
-		if not actor.get("camera_relative_drive", false):
+		if not alloy and not actor.get("camera_relative_drive", false):
 			if _profile.is_empty() or not _apply_profile_recenter(actor,seconds): steering(state,actor,seconds)
 		if location(state,seconds,bool(actor.get("paused",false))) and state.scriptLocation != null: state.scriptLocation.rate = 0
 	_profile_geometry = null
-	if _profile_adjusts_focus and _profile_allowed():
+	if not alloy and _profile_adjusts_focus and _profile_allowed():
 		_profile_geometry = _profile
 		_profile_subject = Vector3(actor.position[0],actor.position[2],-actor.position[1])
 	state.rememberedPose = {"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}
 	if actor.has("obstruction"):
 		var query_context: Dictionary = actor.obstruction
-		zoom = obstruction.step(state,query_context,seconds,zoom,query_context.query,obstruction_prediction.bind(seconds,query_context.position))
+		var sample := _accepted_view if alloy else obstruction_prediction.bind(seconds,query_context.position)
+		zoom = obstruction.step(state,query_context,seconds,zoom,query_context.query,sample)
 	if absf(zoom) > f(0.0001): rate(state,"zoom",zoom)
+	return true
+
+# Pull-in uses the last accepted native pose. Never simulate another Follow
+# tick to generate a candidate in a scene where CX owns the camera.
+func _accepted_view(_focus: Array, _speed: float) -> Dictionary:
+	return {"focus":state.focus, "position":state.position}
+
+func accept_alloy_follow(value: Array) -> void:
+	if not state.has("serverFlags"): state.serverFlags = state.flags
+	state.flags = int(value[3])
+	state.manualLatch = int(value[4])
+	state.wasIdle = int(value[5])
+	state.position = value.slice(7,10)
+	state.quaternion = value.slice(10,14)
+	state.focus = value.slice(15,18)
+	state.yaw = value[18]
+	state.pitch = value[19]
+	state.distance = value[20]
+	if state.predictionInputs is Dictionary:
+		state.predictionInputs.turnDelta = value[21]
+		state.predictionInputs.tiltDelta = value[22]
+	state.turn = 0.0
+	state.tilt = 0.0
+	state.speed = 0.0
+	state.turnDelta = 0.0
+	state.tiltDelta = 0.0
+	state.zoomImpulse = 0.0
+	state.manual = 0
+
+func update(actor: Dictionary,seconds: float) -> bool:
+	if not prepare_controls(actor,seconds,false): return false
 	follow(state,seconds,actor.position,_profile_geometry); state.manual = 0
 	return true

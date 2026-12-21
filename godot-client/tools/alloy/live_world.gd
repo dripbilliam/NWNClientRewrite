@@ -177,7 +177,10 @@ func _pick_pixel(generation: int, screen: Vector2, viewport_transform: Transform
 	return PackedVector3Array(endpoints)
 
 func stats() -> Dictionary:
-	return _read_stats(&"stats")
+	var value := _read_stats(&"stats")
+	if _follow_ready and _follow_receipt.get("generation") == _generation:
+		value.cameraFollow = _follow_receipt.duplicate(true)
+	return value
 
 func _read_stats(method: StringName) -> Dictionary:
 	if not _started: return {}
@@ -471,7 +474,41 @@ static func publish_actor_motion(generation: int, id: int, movement: Dictionary,
 		movement.script, movement.newPath, movement.factor, movement.acceleration, step_ms,
 		desired.x, desired.y, movement.correction)
 
-func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStory.DEFAULT) -> bool:
+var _follow_ready := false
+var _follow_receipt: Dictionary = {}
+
+func _advance_follow(session, world, delta: float, controlled: int, geometry: int, focus: Vector3, fov: float) -> bool:
+	_follow_ready = false
+	var controller = session.controller
+	var controls: PackedFloat32Array = controller.alloy_follow_controls()
+	if controls.size() != 26:
+		return _accept("Missing live camera controls " + controller.alloy_follow_error)
+	var follow = controller.follow_state
+	var s: Dictionary = follow.state
+	var id: int = world.controlled_id
+	var attached: int = s.get("attachedId", id)
+	var actor: Dictionary = world.desired.get(id, {}).get("object", {})
+	var movement: Dictionary = world.motion.objects[id]
+	var flags: Variant = actor.get("replicated", {}).get("field700")
+	if not (flags is float or flags is int) or (flags != 0 and flags != 1):
+		return _accept("Missing controlled creature combat state for CX follow")
+	var fields := PackedInt32Array([int(s.mode), int(not follow.dialog_camera.is_empty()), int(session.camera_cutscene),
+			int(s.findClearView), int(actor.objectType), int(movement.animation), int(flags), int(s.flags),
+			int(s.manualLatch), int(s.wasIdle), int(controller._alloy_cut_pending), int(s.get("serverFlags", s.flags))])
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"advance_world_follow", _generation, delta, controlled,
+			geometry, focus, attached, movement.orientation, fields, controls, fov)
+	if result is String: return _accept(result)
+	if not result is Array or result.size() != 23: return _accept("Missing CX follow response")
+	if result[0] == 0: return true
+	controller.apply_alloy_follow(result)
+	if s.findClearView and controller.alloy_follow_error.is_empty(): controller.finish_alloy_clear_view(_generation)
+	if not controller.alloy_follow_error.is_empty(): return _accept(controller.alloy_follow_error)
+	_follow_ready = true
+	_follow_receipt = {"generation":_generation, "controlled":controlled, "attached":attached, "mode":result[1],
+			"gate":result[2], "solves":result[6], "eye":result.slice(7,10), "fov":result[14]}
+	return true
+
+func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStory.DEFAULT, session = null, fov := 0.0) -> bool:
 	if not is_instance_valid(world) or _owner_id != world.get_instance_id() or _generation != world.generation \
 			or world.closed or world.retiring:
 		return _accept("Alloy actor motion targets an inactive world")
@@ -513,7 +550,9 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
 	# Advance existing queues exactly once. New actors already carry the
 	# current gameplay sample, even when the previous draw had to wait.
-	if not _accept(ClassDB.class_call_static(BACKEND, &"advance_world_scene", _generation, delta, controlled,
+	if session != null:
+		if not _advance_follow(session, world, delta, controlled, SecondStory.geometry_flag(mode), focus, fov): return false
+	elif not _accept(ClassDB.class_call_static(BACKEND, &"advance_world_scene", _generation, delta, controlled,
 			SecondStory.geometry_flag(mode), focus.x, focus.y, focus.z)): return false
 	for id in pending:
 		var instance: AnimatedModel = world.instances[id]
@@ -1160,18 +1199,17 @@ func _process(delta: float) -> void:
 	if not _sync_props(world): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
-	# The first camera follow belongs to this generation. Publish the same
-	# view to CX before scene animation, including steps that cannot draw.
+	# The scene step owns follow, including updates that cannot yet draw.
 	if _frames == 0 and session.initial_controlled == null: return
 	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
 	if not focus is Vector3 or not focus.is_finite():
 		if session.gameplay_presentation_allowed() or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()):
 			_accept("No controlled actor position for the Alloy scene")
 		return
-	if not _accept(session.controller.publish_alloy_camera(_generation, settings.fov_degrees)): return
 	if not _accept(publish_keyhole_inputs(_generation, session.controller.detached_view_active,
 			session.camera_cutscene, session.keyhole_policy)): return
-	if not _sync_actors(world, delta, focus, settings.second_story_mode): return
+	if not _sync_actors(world, delta, focus, settings.second_story_mode, session, settings.fov_degrees): return
+	if not _follow_ready: return
 	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
 	if not _sync_blind_lights(world): return
 	if not _area_acknowledged and session.acknowledged == _generation:

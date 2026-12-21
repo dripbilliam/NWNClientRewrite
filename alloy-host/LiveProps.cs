@@ -188,6 +188,7 @@ internal sealed partial class LiveArea
 
     private void FreeProp(DbId obj)
     {
+        if (_followTarget == obj) ReleaseCameraFollow();
         _unposed.Remove(obj);
         ClearViewLights(obj);
         _placeables.Remove(obj);

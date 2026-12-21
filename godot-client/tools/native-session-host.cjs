@@ -1881,7 +1881,7 @@ async function finish(reason){
    });
    if(message.kind==='camera-mode')send({kind:'raw-camera-mode',mode:message.mode,generation:areaGeneration});
    if(message.kind==='cutscene-mode')send({kind:'raw-camera-cutscene',enabled:message.enabled});
-   if(['camera-limits','camera-lock','camera-flags','camera-height','camera-location','camera-store','camera-restore'].includes(message.kind))
+   if(['camera-limits','camera-lock','camera-flags','camera-height','camera-location','camera-store','camera-restore','camera-attach'].includes(message.kind))
     send({kind:'raw-camera-constraints',command:message,generation:areaGeneration});
    if(message.kind==='audio-stream'&&current.resourceResult?.ready)send(message);
    if(message.kind==='resource-override'){

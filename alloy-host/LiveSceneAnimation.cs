@@ -43,7 +43,7 @@ internal sealed partial class LiveArea
         return scene;
     }
 
-    internal unsafe void AdvanceWorldScene(float delta, long controlled, int geometry, Vector3 focus)
+    internal unsafe void AdvanceWorldScene(float delta, long controlled, int geometry, Vector3 focus, bool nativeFollow = false)
     {
         if (!float.IsFinite(delta) || delta < 0 || !float.IsFinite(focus.LengthSquared()))
             throw new ArgumentException("Invalid scene step or focus.");
@@ -57,7 +57,7 @@ internal sealed partial class LiveArea
         ((delegate* unmanaged<nint, Vec3*, void>)SceneSlots.Table[22])(scene, &at);
         SetPlayer(controlled);
         PrepareProps();
-        FollowCameraTarget(controlled);
+        if (!nativeFollow) FollowCameraTarget(controlled);
         StepScene(scene, delta);
     }
 

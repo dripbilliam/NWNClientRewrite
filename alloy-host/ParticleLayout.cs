@@ -130,6 +130,34 @@ public static unsafe partial class EngineLayout
         if (SeamCallBackName != 0 || SeamCallBackFn != 0x20 || SeamCallBackData != 0x28)
             throw new InvalidDataException("Unexpected CX callback fields.");
 
+        record = "CAurBehavior";
+        occupied = new bool[0x90];
+        Array.Fill(occupied, true, 0, sizeof(nint));
+        BehaviorDeps = Member("deps", sizeof(nint));
+        BehaviorDepCount = Member("depCount", sizeof(int));
+        BehaviorOwner = Member("owner", sizeof(nint));
+        BehaviorTarget = Member("target", sizeof(nint));
+        record = "CAurBehaviorCameraFollow";
+        BehaviorTargetObj = Value("target");
+        if (BehaviorTargetObj != BehaviorTarget) throw new InvalidDataException("CX follow target layout mismatch.");
+        FollowFocus = Member("focus", sizeof(Vector3));
+        FollowOffset = Member("offset", sizeof(Vector3));
+        FollowDist = Member("dist", sizeof(float));
+        FollowZoomVel = Member("zoomVel", sizeof(float));
+        FollowLag = Member("lag", sizeof(float));
+        FollowYaw = Member("yaw", sizeof(float));
+        FollowYawVel = Member("yawVel", sizeof(float));
+        FollowPitch = Member("pitch", sizeof(float));
+        FollowPitchVel = Member("pitchVel", sizeof(float));
+        FollowYawClamp = Member("yawClamp", sizeof(float));
+        FollowYawMin = Member("yawMin", 2 * sizeof(float));
+        FollowPitchClamp = Member("pitchClamp", sizeof(float));
+        FollowPitchMin = Member("pitchMin", 2 * sizeof(float));
+        FollowDistClamp = Member("distClamp", sizeof(float));
+        FollowDistMin = Member("distMin", 2 * sizeof(float));
+        FollowYawImpulse = Member("yawImpulse", sizeof(float));
+        FollowPitchImpulse = Member("pitchImpulse", sizeof(float));
+
         record = "Camera";
         SeamCameraSizeof = Value("seamSizeof");
         SeamCameraGobSub = Value("seamGobSub");

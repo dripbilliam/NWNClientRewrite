@@ -135,6 +135,7 @@ struct Client {
  int (*remove_actor)(int, int64_t);
  int (*seed_actor_run)(int, int64_t, int, int, const char*, double, int, double, double, double);
  int (*seal_actor)(int, int64_t);
+ int (*advance_world_follow)(int, double, int64_t, int, const float*, uint32_t, const float*, const int*, int, const float*, int, double, int*, float*);
  int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
  int (*actor_footstep)(int, int64_t, int, int, int, int, int, int, StepSoundFn, void*);
  int (*bind_actor_events)(int, int64_t, int64_t, ActorEventFn);
@@ -510,6 +511,7 @@ void bind_client() {
  bind("RemoveActor", api.remove_actor);
  bind("SeedActorRun", api.seed_actor_run);
  bind("SealActor", api.seal_actor);
+ bind("AdvanceWorldFollow", api.advance_world_follow);
  bind("AdvanceWorldScene", api.advance_world_scene);
  bind("BindActorEvents", api.bind_actor_events);
  bind("UnbindActorEvents", api.unbind_actor_events);
@@ -775,7 +777,7 @@ GDExtensionInterfaceStringNameNewWithUtf8Chars make_name;
 GDExtensionInterfaceStringNewWithUtf8Chars make_string;
 GDExtensionInterfaceStringToUtf8Chars utf8;
 GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes, as_vector3;
-GDExtensionTypeFromVariantConstructorFunc as_vertices, as_indices;
+GDExtensionTypeFromVariantConstructorFunc as_vertices, as_indices, as_scalars;
 GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector3, from_rect2;
 GDExtensionInterfaceVariantNewCopy copy_variant;
 GDExtensionInterfaceVariantConstruct construct_variant;
@@ -786,6 +788,7 @@ GDExtensionInterfaceVariantGetIndexed get_indexed;
 GDExtensionInterfaceVariantSetIndexed set_indexed;
 GDExtensionInterfacePackedByteArrayOperatorIndexConst byte_at;
 GDExtensionInterfacePackedVector3ArrayOperatorIndexConst vertex_at;
+GDExtensionInterfacePackedFloat32ArrayOperatorIndexConst scalar_at;
 GDExtensionInterfacePackedInt32ArrayOperatorIndexConst index_at;
 GDExtensionInterfaceVariantGetObjectInstanceId object_id;
 GDExtensionInterfaceObjectGetInstanceFromId object_from_id;
@@ -1475,7 +1478,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 19;
 struct Method {
  Op op;
@@ -1571,6 +1574,7 @@ Method methods[] = {
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
  {Op::SeedActorRun, "seed_actor_run", "iuiisfifff", {"generation", "id", "model", "queue_index", "clip", "speed", "flags", "time", "weight", "transition"}},
  {Op::SealActor, "seal_actor", "iu", {"generation", "id"}},
+ {Op::AdvanceWorldFollow, "advance_world_follow", "iflivuvIFf", {"generation", "delta", "controlled_id", "geometry", "focus", "attached", "orientation", "state", "controls", "fov"}},
  {Op::AdvanceWorldScene, "advance_world_scene", "iflifff", {"generation", "delta", "controlled_id", "geometry", "focus_x", "focus_y", "focus_z"}},
  {Op::BindActorEvents, "bind_actor_events", "iuol", {"generation", "id", "rig", "binding_serial"}},
  {Op::UnbindActorEvents, "unbind_actor_events", "iul", {"generation", "id", "binding_serial"}},
@@ -1815,6 +1819,7 @@ GDExtensionVariantType type(char code) {
         code == 'a' ? GDEXTENSION_VARIANT_TYPE_ARRAY :
         code == 'v' ? GDEXTENSION_VARIANT_TYPE_VECTOR3 :
         code == 'V' ? GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY :
+        code == 'F' ? GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY :
         code == 'I' ? GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY :
         code == 'B' ? GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY :
         code == 's' ? GDEXTENSION_VARIANT_TYPE_STRING :
@@ -1847,6 +1852,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    return std::string("Wrong Alloy argument type for ") + method.args[i];
   if (kind == GDEXTENSION_VARIANT_TYPE_OBJECT || kind == GDEXTENSION_VARIANT_TYPE_ARRAY ||
       kind == GDEXTENSION_VARIANT_TYPE_VECTOR3 || kind == GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY ||
+      kind == GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY ||
       kind == GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY || kind == GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) continue;
   if (kind == GDEXTENSION_VARIANT_TYPE_STRING) {
    if (strings == text.size()) return "Too many Alloy string arguments";
@@ -2098,6 +2104,23 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.seed_actor_run(integers[0], id, integers[2], integers[3], text[0].c_str(), numbers[5],
                               integers[6], numbers[7], numbers[8], numbers[9]); break;
   case Op::SealActor: rc = client.seal_actor(integers[0], id); break;
+  case Op::AdvanceWorldFollow: {
+   float focus[3], direction[3], pose[16]{};
+   int receipt[7]{};
+   as_vector3(focus, const_cast<void*>(args[4]));
+   as_vector3(direction, const_cast<void*>(args[6]));
+   PackedInput fields(args[7], as_indices), controls(args[8], as_scalars);
+   rc = client.advance_world_follow(integers[0], numbers[1], signed64, integers[3], focus, object_ids[5],
+                                     direction, fields.indices(), fields.count,
+                                     controls.count ? scalar_at(controls.data, 0) : nullptr, controls.count,
+                                     numbers[9], receipt, pose);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (int x : receipt) result->append(Variant(static_cast<int64_t>(x)));
+    for (float x : pose) result->append(Variant(static_cast<double>(x)));
+   }
+   break;
+  }
   case Op::AdvanceWorldScene: rc = client.advance_world_scene(integers[0], numbers[1], signed64, integers[3], numbers[4], numbers[5], numbers[6]); break;
   case Op::BindActorEvents: {
    if (!object_from_id(object_id(args[2]))) return "Invalid Alloy animation rig";
@@ -3421,7 +3444,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::JournalNoteInput || method.op == Op::JournalNoteText || method.op == Op::JournalNoteMetrics ||
        method.op == Op::NoteScrollSpan ||
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
-       method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
+       method.op == Op::AdvanceWorldFollow || method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
@@ -3497,6 +3520,7 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(set_indexed, "variant_set_indexed");
  LOAD(byte_at, "packed_byte_array_operator_index_const");
  LOAD(vertex_at, "packed_vector3_array_operator_index_const");
+ LOAD(scalar_at, "packed_float32_array_operator_index_const");
  LOAD(index_at, "packed_int32_array_operator_index_const");
  LOAD(object_id, "variant_get_object_instance_id");
  LOAD(object_from_id, "object_get_instance_from_id");
@@ -3519,8 +3543,9 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  as_bytes = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
  as_vector3 = to_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
  as_vertices = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY);
+ as_scalars = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY);
  as_indices = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
- if (!as_vertices || !as_indices) return false;
+ if (!as_vertices || !as_indices || !as_scalars) return false;
  from_string = from_type(GDEXTENSION_VARIANT_TYPE_STRING);
  from_int = from_type(GDEXTENSION_VARIANT_TYPE_INT);
  from_double = from_type(GDEXTENSION_VARIANT_TYPE_FLOAT);

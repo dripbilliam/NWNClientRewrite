@@ -252,6 +252,7 @@ internal sealed partial class LiveArea : IDisposable
     internal void SetCamera(Vector3 eye, Quaternion orientation, float fovy)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_followTarget.IsNull) throw new InvalidOperationException("CX follow owns this camera.");
         if (!float.IsFinite(eye.LengthSquared()) || !float.IsFinite(orientation.LengthSquared()) ||
             MathF.Abs(orientation.LengthSquared() - 1f) > .001f || !(fovy > 0f && fovy < 180f))
             throw new ArgumentException("Invalid world camera pose or field of view.");
@@ -267,7 +268,7 @@ internal sealed partial class LiveArea : IDisposable
     {
         if (!_cameraReady) throw new InvalidOperationException("Missing camera for this Alloy frame.");
         _cameraReady = false;
-        FollowCameraTarget(ControlledId);
+        if (_followTarget.IsNull) FollowCameraTarget(ControlledId);
         WorldShaderInputs.HostCamera(Camera, nowMs, _areaFlags, wind);
     }
 
@@ -276,6 +277,7 @@ internal sealed partial class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
+        ReleaseCameraFollow();
         ReleaseShinyWater();
         GrassField.HostEnd(Scene);
         WorldShaderInputs.ReleaseHostCamera(Camera);

@@ -66,6 +66,10 @@ var physical_camera_keys: Dictionary={}
 # Keep a discontinuity until the new camera is accepted. Only CX owns history.
 var _alloy_cut_pending := false
 var _follow_owner := 0
+var _alloy_inputs: Dictionary = {}
+var _alloy_prepared := false
+var _alloy_solved := false
+var alloy_follow_error := ""
 
 func notify_camera_cut() -> void:
 	_alloy_cut_pending = true
@@ -75,6 +79,8 @@ func _observe_follow_subject(subject: Node3D) -> void:
 	if detached_view_active or _target_tracking_active: return
 	if _follow_owner != subject.get_instance_id():
 		_follow_owner = subject.get_instance_id()
+		_alloy_solved = false
+		follow_state.obstruction.reset()
 		notify_camera_cut()
 	observe_subject_snap(subject)
 
@@ -131,6 +137,11 @@ func binding_capture(active: bool) -> void:
 
 func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered: Dictionary = {}, persistent: Variant = null) -> void:
 	camera_obstruction_query.retire()
+	_follow_owner = 0
+	_alloy_inputs.clear()
+	_alloy_prepared = false
+	_alloy_solved = false
+	alloy_follow_error = ""
 	notify_camera_cut()
 	if persistent != null:
 		follow_state = persistent
@@ -299,12 +310,7 @@ func _typing() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
 	return focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit", false))
 
-func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}, alloy_subject: Node3D = null) -> void:
-	if follow_state == null: return
-	# A restored server camera can switch the Follow mode directly.
-	if _camera_profiles_enabled and not _camera_profile_suspended and _profile_mode != int(follow_state.state.mode):
-		_apply_camera_profile(false)
-	if follow_height != height: follow_state.set_height(height,true); follow_height = height
+func _held_follow_controls() -> void:
 	if _typing(): clear_binding_keys()
 	# 0x1406e6401 scales the combined keyboard and edge yaw rate before
 	# submitting it to Follow. Mouse orbit produces a separate impulse.
@@ -323,6 +329,27 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 	var wheel := (float(camera_keys.has(KEY_PAGEUP))-float(camera_keys.has(KEY_PAGEDOWN)))*7.5
 	follow_state.apply_input_rate("yaw",turn); follow_state.rate(follow_state.state,"pitch",tilt)
 	if wheel != 0: follow_state.input({"zoom":wheel})
+
+func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}, alloy_subject: Node3D = null) -> void:
+	if follow_state == null: return
+	# A restored server camera can switch the Follow mode directly.
+	if _camera_profiles_enabled and not _camera_profile_suspended and _profile_mode != int(follow_state.state.mode):
+		_apply_camera_profile(false)
+	if follow_height != height: follow_state.set_height(height,true); follow_height = height
+	if is_instance_valid(alloy_subject):
+		_observe_follow_subject(alloy_subject)
+		# Admission can take several frames. Sample held controls and advance
+		# dialog/location only when the presenter actually requests a step.
+		_alloy_inputs = {"position":[position.x,-position.z,position.y], "seconds":delta}
+		_alloy_inputs.merge(dialog_inputs)
+		if _alloy_solved and not obstruction_inputs.is_empty():
+			var flags := int(follow_state.state.flags)
+			var policy := preload("res://systems/native_render/native_camera_obstruction.gd")
+			if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags):
+				_alloy_inputs.obstruction = {"position":_alloy_inputs.position, "cameraPosition":follow_state.state.position,
+					"flags":flags, "query":_alloy_obstruction.bind(obstruction_inputs.world.generation)}
+		return
+	_held_follow_controls()
 	var actor: Dictionary={"position":[position.x,-position.z,position.y],"facing":facing,"animation":animation}
 	if _camera_relative_drive and profile_steering_allowed(): actor.camera_relative_drive = true
 	if not dialog_inputs.is_empty(): actor.merge(dialog_inputs)
@@ -333,8 +360,8 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 			var previous := _detached_follow_transform.origin if detached_view_active else _target_tracking_stock_view.origin if _target_tracking_active else camera.global_position
 			actor.obstruction = {"position":actor.position,"cameraPosition":[previous.x,-previous.z,previous.y],"flags":flags,"query":camera_obstruction_query.bind_query(obstruction_inputs.world)}
 	if not follow_state.update(actor,delta): return
-	var s: Dictionary = follow_state.state; var p: Array = s.position; var q: Array = s.quaternion; var center: Array = s.focus
-	var view := Transform3D(Basis(Quaternion(Vector3.RIGHT,-PI/2)*Quaternion(q[1],q[2],q[3],q[0])),Vector3(p[0],p[2],-p[1]))
+	var view := _follow_transform()
+	var center: Array = follow_state.state.focus
 	var follow_focus := Vector3(center[0], center[2], -center[1])
 	var was_tracking := _target_tracking_active
 	_target_tracking_active = false
@@ -355,7 +382,81 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 					view.origin = point.move_toward(focus_point, 0.05)
 			_tracking_eye = Vector3(view.origin.x, -view.origin.z, view.origin.y)
 	if was_tracking != _target_tracking_active and not detached_view_active: notify_camera_cut()
-	if is_instance_valid(alloy_subject): _observe_follow_subject(alloy_subject)
+	_apply_follow_view(view, follow_focus)
+
+# Mode 1 only accepts static BSP triangles. With no dynamic object IDs the
+# CX ray still visits the world's static Parts, including tile walkmeshes.
+func _alloy_obstruction(start: Array, end: Array, generation: int) -> Variant:
+	if not alloy_follow_error.is_empty(): return null
+	var hit := [Vector3.ZERO, -1]
+	var reply: String = ClassDB.class_call_static(&"NwnAlloy", &"cast_sight", generation,
+		Vector3(start[0],start[1],start[2]), Vector3(end[0],end[1],end[2]), [], hit)
+	if reply == "miss": return null
+	if not reply.is_empty() or hit[1] != -1:
+		alloy_follow_error = "Alloy camera obstruction failed: " + (reply if not reply.is_empty() else "unexpected dynamic hit")
+		return null
+	var point: Vector3 = hit[0]
+	return [point.x, point.y, point.z]
+
+# Server camera-attach, as in network_camera.js and game_camera.js.
+# The module asks for a clear view once. Query the actual CX result, then
+# give any requested yaw change to the next ordinary scene update.
+func finish_alloy_clear_view(generation: int) -> void:
+	var s: Dictionary = follow_state.state
+	var p: Array = s.position
+	var end: Array = s.focus
+	var dx: float = p[0] - end[0]
+	var dy: float = p[1] - end[1]
+	s.clearViewQueries = 0
+	for option in [[p, 0.0], [[end[0]-dx, end[1]-dy, p[2]], 180.0],
+			[[end[0]-dy, end[1]+dx, p[2]], -90.0], [p, 90.0]]:
+		s.clearViewQueries += 1
+		var hit: Variant = _alloy_obstruction(option[0], end, generation)
+		if not alloy_follow_error.is_empty(): return
+		if hit == null:
+			s.yaw = follow_state.add(s.yaw, option[1])
+			break
+	s.manualLatch = 1
+	s.turning = 0
+	s.findClearView = false
+
+func alloy_follow_controls() -> PackedFloat32Array:
+	if follow_state == null or _alloy_inputs.is_empty() or not is_instance_id_valid(_follow_owner):
+		return PackedFloat32Array()
+	if not _alloy_prepared:
+		_held_follow_controls()
+		if not follow_state.prepare_controls(_alloy_inputs, _alloy_inputs.seconds, true):
+			alloy_follow_error = "Invalid Alloy camera input"
+		_alloy_prepared = true
+	if not alloy_follow_error.is_empty(): return PackedFloat32Array()
+	var s: Dictionary = follow_state.state
+	# The standalone module receives each native impulse separately. The
+	# executable's shared prediction field belongs only to the stock client.
+	return PackedFloat32Array([s.yaw,s.pitch,s.distance,s.spring,s.offset[0],s.offset[1],s.offset[2],
+		s.turn,s.tilt,s.speed,s.turnDelta,s.tiltDelta,
+		s.clampYaw,s.minYaw,s.maxYaw,s.clampPitch,s.minPitch,s.maxPitch,s.clampDist,s.minDist,s.maxDist,
+		s.turnDelta, s.tiltDelta,
+		s.focus[0],s.focus[1],s.focus[2]])
+
+func apply_alloy_follow(value: Array) -> void:
+	if not _alloy_prepared or follow_state == null or not is_instance_id_valid(_follow_owner) or value.size() != 23 or not value[0]:
+		alloy_follow_error = "No current Alloy camera step for this result"
+		return
+	follow_state.accept_alloy_follow(value)
+	_alloy_inputs.clear()
+	_alloy_prepared = false
+	_alloy_solved = true
+	_alloy_cut_pending = false
+	if not remember_detached_follow_fov(value[14]): camera.fov = value[14]
+	_apply_follow_view(_follow_transform(), Vector3(value[15], value[17], -value[16]))
+
+func _follow_transform() -> Transform3D:
+	var p: Array = follow_state.state.position
+	var q: Array = follow_state.state.quaternion
+	return Transform3D(Basis(Quaternion(Vector3.RIGHT,-PI/2)*Quaternion(q[1],q[2],q[3],q[0])),Vector3(p[0],p[2],-p[1]))
+
+func _apply_follow_view(view: Transform3D, follow_focus: Vector3) -> void:
+	var s: Dictionary = follow_state.state
 	var current_view := camera.global_transform
 	# Camera3D can normalize the applied basis. Retain both transforms so
 	# an identical follow request does not republish the same effective view.
@@ -372,6 +473,8 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 # Follow state is stored in NWN coordinates, with the scalar quaternion
 # component first. Preserve roll, shoulder offsets and obstruction corrections.
 func publish_alloy_camera(generation: int, stock_fov: float) -> String:
+	if _follow_owner != 0 and not detached_view_active:
+		return "CX owns this follow camera"
 	var error := _submit_alloy_camera(generation, stock_fov)
 	if error.is_empty(): _alloy_cut_pending = false
 	return error
@@ -394,6 +497,10 @@ func _submit_alloy_camera(generation: int, stock_fov: float) -> String:
 
 func follow_valid(position: Vector3) -> bool:
 	if follow_state == null or follow_state.state.get("position") == null: return false
+	if _follow_owner != 0:
+		if not _alloy_solved or not is_instance_id_valid(_follow_owner) or not alloy_follow_error.is_empty(): return false
+		var subject := instance_from_id(_follow_owner) as Node3D
+		return is_instance_valid(subject) and subject.position == position and camera.global_transform.is_finite()
 	var view := _detached_follow_transform if detached_view_active else _target_tracking_stock_view if _target_tracking_active else camera.global_transform
 	var follow_focus := _target_tracking_stock_focus if _target_tracking_active else target
 	var direction := (follow_focus-view.origin).normalized()

@@ -5,9 +5,14 @@ extends "res://native_session_world.gd"
 const Output := preload("res://tools/alloy/live_world.gd")
 const AreaData := preload("res://systems/native_data/area_definition.gd")
 const Entry := preload("res://systems/native_render/entry_camera.gd")
+const CameraActor := preload("res://systems/native_render/actor_instance.gd")
 const SUBJECT := 101
+const HUMAN := 6
+const STEP := 0.016
+const GEOMETRY := 2
 var _problem := false
 var _samples := 0
+var _previous_follow: Dictionary = {}
 
 func _require(ok: bool, stage: String) -> bool:
 	if not ok:
@@ -21,25 +26,109 @@ func _accepted(error: String, stage: String) -> bool:
 func _history(expected: int, stage: String) -> bool:
 	return _accepted(ClassDB.class_call_static(Output.BACKEND, &"check_camera_cut", epoch, expected), stage)
 
-func _publish(stage: String, cut: bool) -> bool:
-	var subject: Node3D = world.instances[world.controlled_id]
-	controller.follow_frame(subject.position, 0.0, 0, 0.016, 1.0, {}, {}, subject)
-	if not _accepted(controller.publish_alloy_camera(epoch, 45.0), stage): return false
+func _sample_subject() -> void:
+	var id := _follow_subject_id()
+	var subject: Node3D = world.instances[id]
+	var motion: Dictionary = world.motion.objects[world.controlled_id]
+	var dialog := camera_dialog_inputs() if not controller.follow_state.dialog_camera.is_empty() else {}
+	controller.follow_frame(subject.position, rad_to_deg(atan2(motion.orientation.y, motion.orientation.x)),
+			int(motion.animation), STEP, _follow_height(world.desired[id].object), dialog,
+			{"world":world,"keyhole_active":false,"disable_with_keyhole":false}, subject)
+
+func _refused(generation: int, fov: float, stage: String, retire := false) -> bool:
+	# Use the actual inputs from this visit. A stale generation or invalid
+	# angle must fail in the binding itself, before the next scheduled walk.
+	_sample_subject()
+	var controls: PackedFloat32Array = controller.alloy_follow_controls()
+	if not _require(controls.size() == 26, stage + " controls " + controller.alloy_follow_error): return false
+	var id: int = world.controlled_id
+	var motion: Dictionary = world.motion.objects[id]
+	var actor: Dictionary = world.desired[id].object
+	var state: Dictionary = controller.follow_state.state
+	var fields := PackedInt32Array([state.mode, int(not controller.follow_state.dialog_camera.is_empty()),
+		int(camera_cutscene), int(state.findClearView), actor.objectType, motion.animation,
+		actor.replicated.field700, state.flags, state.manualLatch, state.wasIdle, int(controller._alloy_cut_pending),
+		state.get("serverFlags", state.flags)])
+	var attached := _follow_subject_id()
+	if retire and not _accepted(ClassDB.class_call_static(Output.BACKEND, &"retire"), "retire"): return false
+	var reply: Variant = ClassDB.class_call_static(Output.BACKEND, &"advance_world_follow", generation,
+			STEP, id, GEOMETRY, motion.render, attached, motion.orientation, fields, controls, fov)
+	return _require(reply is String and not reply.is_empty(), stage + " accepted")
+
+func _advance() -> bool:
+	var motion: Dictionary = world.motion.objects[world.controlled_id]
+	return _require(_alloy_renderer._advance_follow(self, world, STEP, world.controlled_id, GEOMETRY,
+			motion.render, controller.effective_profile_fov(45.0)), "CX follow " + _alloy_renderer._fault)
+
+func _publish(stage: String, cut: bool, gate := -1) -> bool:
+	for id in world.instances:
+		var instance: CameraActor = world.instances[id]
+		var motion: Dictionary = world.motion.objects[id]
+		if instance.alloy_pose_pending and not _accepted(Output.publish_actor_pose(epoch, id, instance, motion), stage): return false
+		if not _accepted(Output.publish_actor_motion(epoch, id, motion, HUMAN, motion.animation, world.motion.last_delta_ms), stage): return false
+	_sample_subject()
+	if not _require(controller._alloy_cut_pending == cut, stage + " pending reset"): return false
+	if not _advance() or not _require(_alloy_renderer._follow_ready and controller.alloy_follow_error.is_empty(),
+			stage + " no CX follow " + controller.alloy_follow_error): return false
+	var current: Dictionary = _alloy_renderer._follow_receipt
+	var state: Dictionary = controller.follow_state.state
+	var id := _follow_subject_id()
+	var subject: Node3D = world.instances[id]
+	var same: bool = _previous_follow.get("controlled") == world.controlled_id and _previous_follow.get("attached") == id
+	var solves: int = _previous_follow.solves + 1 if same else 1
+	if not _require(current.generation == epoch and current.controlled == world.controlled_id and current.attached == id
+			and current.solves == solves and current.mode == state.mode and current.eye == state.position
+			and (current.gate == gate if gate >= 0 else current.gate in [0, 9])
+			and not controller._alloy_cut_pending and controller.follow_valid(subject.position)
+			and state.turnDelta == 0.0 and state.tiltDelta == 0.0 and state.zoomImpulse == 0.0
+			and not controller._target_tracking_active and controller.alloy_follow_controls().is_empty(),
+			stage + " owner, gate or step " + str(current)): return false
+	if not controller.detached_view_active:
+		var eye := Vector3(current.eye[0], current.eye[2], -current.eye[1])
+		if not _require(camera.global_position.is_equal_approx(eye) and is_equal_approx(camera.fov, current.fov),
+				stage + " gameplay view disagrees with CX"): return false
+	_previous_follow = current
 	if not _history(int(cut), stage) or not _history(0, stage + " consume once"): return false
 	_samples += 1
 	return true
+
+func _admit_subjects() -> bool:
+	# Production admits new models after this walk. The empty scene must not
+	# consume the pending entry cut, a queued impulse or a fabricated pose.
+	controller.orbit(Vector2(12, 0))
+	var impulse: float = controller.follow_state.state.turnDelta
+	_sample_subject()
+	if not _advance() or not _require(not _alloy_renderer._follow_ready and controller._alloy_cut_pending
+			and controller.follow_state.state.position == null and impulse != 0.0
+			and impulse == controller.follow_state.state.turnDelta, "consumed pending admission"): return false
+	if not _history(0, "pending subject"): return false
+	for id in world.instances:
+		var motion: Dictionary = world.motion.objects[id]
+		var actor: CameraActor = world.instances[id]
+		var error: String = ClassDB.class_call_static(Output.BACKEND, &"actor", epoch, id)
+		if error.is_empty():
+			error = Output._admit_alloy_pieces(epoch, id, [{"model":"pmh0", "anchor":"", "parent_model":-1,
+				"follow":false, "bitmap":"", "is_plt":false, "plt_rows":[0,1,2,3,4,5,6,7,176,1791]}])
+		if error.is_empty(): error = Output.publish_actor_pose(epoch, id, actor, motion)
+		if error.is_empty(): error = Output.publish_actor_motion(epoch, id, motion, HUMAN, motion.animation, 0)
+		if error.is_empty(): error = ClassDB.class_call_static(Output.BACKEND, &"seal_actor", epoch, id)
+		if not _accepted(error, "installed pmh0 " + str(id)): return false
+	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
+	return _require(stats.actors == 2 and stats.pieces == 2
+			and stats.worldCamera > 0 and stats.worldScene > 0 and stats.presents == 0, "native actor ownership")
 
 func _receive(id: int, point: Vector3) -> void:
 	world.motion.observe(id, {"position":point, "animation":0, "path":[]}, false, {}, false, true)
 
 func _exercise(start: Vector3) -> bool:
-	if not _history(-1, "world startup"): return false
+	if not _history(-1, "world startup") or not _admit_subjects(): return false
 	if not _publish("entry", true) or not _publish("steady", false): return false
+	if not _require(not controller.publish_alloy_camera(epoch, 45.0).is_empty(), "duplicate camera submission"): return false
+	var old_yaw: float = controller.follow_state.state.yaw
 	controller.orbit(Vector2(140, 10))
-	if not _publish("orbit", false): return false
+	if not _publish("orbit", false) or not _require(old_yaw != controller.follow_state.state.yaw, "orbit ignored"): return false
 	set_camera_mode(2)
-	if not _require(not controller.publish_alloy_camera(epoch - 1, 45.0).is_empty(), "stale accepted"): return false
-	if not _require(not controller.publish_alloy_camera(epoch, 180.0).is_empty(), "invalid FOV accepted"): return false
+	if not _refused(epoch - 1, 45.0, "stale follow") or not _refused(epoch, 180.0, "invalid FOV"): return false
 	if not _history(0, "rejection reset history") or not _publish("accepted mode", true): return false
 	set_camera_mode(2)
 	if not _publish("same mode", false): return false
@@ -75,15 +164,39 @@ func _exercise(start: Vector3) -> bool:
 	world.motion.accept_stock_received_path(SUBJECT, {"path":[start], "reset":start + Vector3.RIGHT * 2})
 	world.apply_pose(SUBJECT)
 	if not _publish("authoritative path reset", true): return false
-	controller.target_tracking_focus = func(): return world.instances[SUBJECT + 1].position
-	if not _publish("tracking", true) or not _publish("same focus", false): return false
+	controller.target_tracking_focus = func():
+		_require(false, "Godot target tracking ran during native follow")
+		return world.instances[SUBJECT + 1].position
+	if not _publish("legacy tracking unplugged", false): return false
+	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":false}, true)
+	if not _require(_follow_subject_id() == SUBJECT, "stale attachment"): return false
+	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":false})
+	if not _publish("tracking", true, 6) or not _publish("same focus", false, 6): return false
+	if not _require(absf(controller.target.x - world.instances[SUBJECT + 1].position.x) < 0.05,
+			"camera failed to follow the second native actor"): return false
 	_receive(SUBJECT, start + Vector3.RIGHT * 9)
 	world.apply_pose(SUBJECT)
-	if not _publish("tracking ignores player snap", false): return false
+	if not _publish("tracking ignores player snap", false, 6): return false
+	_receive(SUBJECT + 1, start)
+	world.apply_pose(SUBJECT + 1)
+	if not _publish("attached actor snap", true, 6) or not _publish("attached actor held", false, 6): return false
+	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":true})
+	if not _publish("find clear view", true, 5): return false
+	var active: Dictionary = controller.follow_state.state
+	if not _require(not active.findClearView and active.get("clearViewQueries", 0) in [1,2,3,4],
+			"clear view did not query CX and release"): return false
+	if not _publish("one shot view complete", false, 6): return false
+	_camera_command({"kind":"camera-attach", "objectId":SUBJECT, "findClearView":false})
 	controller.target_tracking_focus = Callable()
-	if not _publish("return from tracking", true): return false
+	if not _publish("return from tracking", true) or not _publish("player held", false): return false
+	if not _require(_follow_subject_id() == SUBJECT and absf(controller.target.x - world.instances[SUBJECT].position.x) < 0.05,
+			"player did not regain native follow"): return false
+	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":true})
+	if not _publish("attachment before transfer", true, 5): return false
 	world.controlled_id = SUBJECT + 1
 	if not _publish("control transfer", true) or not _publish("same owner", false): return false
+	if not _require(not controller.follow_state.state.has("attachedId") and not controller.follow_state.state.findClearView,
+			"attachment survived control transfer"): return false
 	world.controlled_id = SUBJECT
 	return _publish("control restored", true)
 
@@ -132,22 +245,84 @@ func _server_camera() -> bool:
 			and prior.is_equal_approx(Vector3(state.yaw, state.pitch, state.distance)), "server restore"): return false
 	if not _publish("server restore", true): return false
 	_camera_command({"kind":"camera-restore"})
-	return _publish("empty restore", false)
+	if not _publish("empty restore", false): return false
+	_camera_command({"kind":"camera-lock","axis":"yaw","locked":true})
+	var locked_yaw: float = state.yaw
+	controller.orbit(Vector2(100, 0))
+	if not _publish("locked", false, 7) or not _require(state.yaw == locked_yaw, "native lock ignored"): return false
+	_camera_command({"kind":"camera-lock","axis":"yaw","locked":false})
+	receive({"connection":session_connection,"kind":"raw-camera-cutscene","enabled":true})
+	if not _publish("cutscene", false, 4): return false
+	receive({"connection":session_connection,"kind":"raw-camera-cutscene","enabled":false})
+	receive_camera_dialog({"kind":"dialog-entry","speakerId":SUBJECT + 1}, epoch)
+	receive_camera_dialog({"kind":"dialog-replies","firstCount":1,"flag1":false}, epoch)
+	if not _publish("dialog", false, 3): return false
+	receive_camera_dialog({"kind":"dialog-close"}, epoch)
+	for step in 120:
+		if controller.follow_state.dialog_camera.is_empty(): break
+		if not _advance_dialog(): return false
+	return _require(controller.follow_state.dialog_camera.is_empty(), "dialog did not return control") and _publish("dialog released", false, 0)
+
+func _advance_dialog() -> bool:
+	_sample_subject()
+	if not _advance() or not _require(_alloy_renderer._follow_ready, "dialog step lost follow"): return false
+	var current: Dictionary = _alloy_renderer._follow_receipt
+	# Leaving the dialog gate welds the camera to the first active CX pose.
+	# The service itself notifies this cut even without a backend cut request.
+	var resumed: bool = controller.follow_state.dialog_camera.is_empty()
+	if not _require(current.solves == _previous_follow.solves + 1 and _previous_follow.gate == 3
+			and current.gate == (0 if resumed else 3),
+			"dialog release gate " + str(current)): return false
+	_previous_follow = current
+	_samples += 1
+	return _history(int(resumed), "dialog release") and _history(0, "dialog release consume once")
+
+func _installed_table(name: String) -> Dictionary:
+	var raw: PackedByteArray = catalog.get_resource(name, 2017)
+	if not _require(not raw.is_empty(), "missing " + name): return {}
+	var parser := AreaData.TwoDA.new()
+	var table := parser.parse(AreaData.Binary.new(raw).text(0, raw.size()))
+	if not _require(not table.get("orderedRows", []).is_empty(), name + " " + parser.failure): return {}
+	return table
+
+func _open_grid(area: Dictionary) -> bool:
+	var terrain := AreaStream.new()
+	world.terrain = terrain
+	world.add_child(terrain)
+	terrain.assets = AreaStream.Assets.new()
+	terrain.add_child(terrain.assets)
+	terrain.assets.catalog = catalog
+	terrain.definition = area
+	terrain.light_table = _installed_table("lightcolor")
+	world.effects = preload("res://systems/native_render/effect_world.gd").new()
+	world.add_child(world.effects)
+	world.effects.tables.appearance = _installed_table("appearance")
+	if _problem or not _accepted(terrain.begin_alloy_area(epoch, false, true), "open"): return false
+	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"grass_options", epoch, 0, 900.0, 225.0, 0.0, 0.0, 0), "grass"): return false
+	for _slice in area.tiles.size() + 1:
+		if terrain.alloy_tiles_ready: break
+		if not _accepted(terrain.publish_alloy_tiles(epoch), "DensePerf grid"): return false
+	return _require(terrain.alloy_tiles_ready and terrain.instances.is_empty(), "CX grid ownership")
 
 func _visit(area: Dictionary, start: Vector3) -> bool:
 	epoch += 1
-	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"begin_area", epoch, area.width,
-			area.height, area.transition, 0, catalog), "open"): return false
+	_previous_follow = {}
+	_alloy_renderer._generation = epoch
 	world = World.new()
 	world.generation = epoch
+	world.area_id = epoch
+	world.catalog = catalog
 	world.controlled_id = SUBJECT
 	configure_stock_shader_quality_world(world)
+	if not _open_grid(area): return false
 	for id in [SUBJECT, SUBJECT + 1]:
-		var subject := preload("res://systems/native_render/actor_instance.gd").new()
+		var subject := CameraActor.new()
 		subject.object_id = id
 		world.instances[id] = subject
-		world.desired[id] = {"object":{"id":id, "objectType":5, "replicated":{"position":start}}}
-		world.motion.observe(id, {"position":start}, true)
+		var motion := {"position":start,"orientation":[0,1,0],"animation":0,"walkRate":2000,"runRate":4000,"field700":0}
+		world.motion.observe(id, motion, true)
+		world.desired[id] = {"object":{"id":id, "areaId":world.area_id,"objectType":5,
+				"nativeLifetime":world.motion.objects[id].lifetime, "appearance":{"appearance":HUMAN}, "replicated":motion}}
 		world.apply_pose(id)
 	var saved: Variant = controller.follow_state.state.savedCamera if controller.follow_state != null else null
 	entry_camera = Entry.new()
@@ -181,11 +356,15 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 				"command":{"kind":"camera-flags","flags":32}})
 		passed = _require(controller.follow_state.state.heightOverride == null and controller.follow_state.state.flags == 0,
 				"retiring view took a future command")
+	var retired := _refused(epoch, 45.0, "retired camera", true) if passed else _accepted(ClassDB.class_call_static(Output.BACKEND, &"retire"), "retire")
+	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
+	retired = _require(stats.generation == -1 and stats.actors == 0 and stats.pieces == 0 and stats.worldCamera == 0
+			and stats.worldScene == 0 and stats.textureReferences == 0 and stats.presents == 0
+			and stats.modelRetirement.remaining == 0 and stats.modelRetirement.held.is_empty(), "camera retirement") and retired
 	for owner in world.instances.values(): owner.free()
 	world.instances.clear()
 	world.free()
-	var retired := _accepted(ClassDB.class_call_static(Output.BACKEND, &"retire"), "retire")
-	return passed and retired and _require(not controller.publish_alloy_camera(epoch, 45.0).is_empty(), "retired camera accepted")
+	return passed and retired
 
 func _run_camera_check() -> bool:
 	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
@@ -198,7 +377,7 @@ func _run_camera_check() -> bool:
 	var info: Dictionary = doc.root
 	var start := Vector3(info.Mod_Entry_X, info.Mod_Entry_Y, info.Mod_Entry_Z)
 	var source := AreaData.new()
-	var area := source.load_original(catalog, info.Mod_Entry_Area)
+	var area := source.load_original(catalog, info.Mod_Entry_Area, true)
 	if not _require(not area.is_empty(), source.failure): return false
 	print("DensePerf camera entry ", area.name, " ", start, " ARE ", area.are_sha256)
 	if not GDExtensionManager.is_extension_loaded(Output.EXTENSION):

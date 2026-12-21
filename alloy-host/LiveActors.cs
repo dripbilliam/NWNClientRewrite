@@ -534,6 +534,7 @@ internal sealed partial class LiveArea
         if (!_actors.Remove(id, out var body))
             throw new InvalidDataException($"Removal for missing Alloy actor {id}.");
         _incompleteActors.Remove(id);
+        if (_followTarget == body.Root || (!_followTarget.IsNull && _followPlayer == id)) ReleaseCameraFollow();
         if (SceneDb.CamFollow[Camera.Index] == body.Root)
         {
             SceneDb.CamFollow[Camera.Index] = default;
