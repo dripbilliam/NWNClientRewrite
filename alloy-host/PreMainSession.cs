@@ -59,6 +59,26 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainSelect(int view, int nextView, int options)
+    {
+        try
+        {
+            var previous = RequirePreMain(view);
+            if (nextView <= view) throw new InvalidOperationException("Stale pregame page admission.");
+            bool openOptions = InputBit(options);
+            // The session, catalog, gear and window input outlive a page.
+            // Only the current page can submit a view or accept a hit.
+            var next = new LiveArea.PreMainPanel(_resources!, nextView, openOptions);
+            _preMainShown = false;
+            _preMainRetired = previous.View;
+            _preMain = next;
+            previous.Dispose();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible)
     {
         try

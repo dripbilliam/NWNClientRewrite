@@ -513,6 +513,8 @@ async function finish(reason){
      s.stage===order[i]&&s.mainGate&&!s.inModule&&s.gear?.visible&&s.gear.vertices>0&&!s.gear.shown&&
      s.main?.view===main.view&&s.main.issued>0&&s.main.controls?.length===7&&s.main.controls.every(c=>c.vertices>0)&&
      s.settings?.open===(i===6||i===7)&&s.settings.keyboard===s.settings.open&&(i===0||s.presents>stages[i-1].presents))&&
+    main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
+    main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     entry?.success&&entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
     value.network_connections===0&&value.workers_remaining===0&&value.clean_exit&&value.protocol_finish_ack&&report.nativeExit===0);
    if(!report.preMainVerified){report.success=false;report.failure??='Incomplete CX pregame presentation, input or retirement';}

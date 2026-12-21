@@ -13,14 +13,22 @@ internal sealed partial class LiveArea
     // controlled creature, or world camera exists at this point.
     internal sealed class PreMainPanel : IDisposable
     {
-        private static readonly string[] Tags =
+        private static readonly string[] MainTags =
         [
             "NewButton", "LoadButton", "MultiButton", "MoviesButton",
             "OptionsButton", "ExitButton", "RepoNewsButton"
         ];
+        // Like in-game Options, COptionsPanel removes Sound after importing the GUI.
+        private static readonly string[] PreOptionsTags =
+        [
+            "GameButton", "VideoOptsButton", "ControlButton", "NWSyncButton",
+            "CloseButton", "XButton", "TGuiLabel", "BuildNumber"
+        ];
         private readonly SessionCatalog _catalog;
-        private readonly DbId[] _buttons = new DbId[Tags.Length], _labels = new DbId[Tags.Length];
-        private readonly int[] _refs = new int[Tags.Length];
+        private readonly string[] _tags;
+        private readonly DbId[] _buttons, _labels;
+        private readonly int[] _refs;
+        private Vector3 _buildNumberAnchor;
         private DbId _scene, _camera, _panel;
         private Vector4 _extent;
         private int _enabled, _presents, _issued;
@@ -31,19 +39,27 @@ internal sealed partial class LiveArea
         private bool _placed, _requested, _disposed;
 
         internal int View { get; }
+        internal bool Options { get; }
+        private string Resource => Options ? "options_pregame" : "pre_main";
 
-        internal PreMainPanel(SessionCatalog catalog, int view)
+        internal PreMainPanel(SessionCatalog catalog, int view, bool options = false)
         {
             ArgumentNullException.ThrowIfNull(catalog);
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX main menu view, GUI pass or active pregame catalog.");
             _catalog = catalog;
             View = view;
+            Options = options;
+            _tags = options ? PreOptionsTags : MainTags;
+            _buttons = new DbId[options ? 6 : _tags.Length];
+            _labels = new DbId[_tags.Length];
+            _refs = new int[_tags.Length];
+            Array.Fill(_refs, -1);
             try
             {
                 Create();
                 RequireActive();
-                _hintWindow = new Window(0, 0, 0, 0)
+                if (!Options) _hintWindow = new Window(0, 0, 0, 0)
                 {
                     Focusable = false, HitTestOverride = static (_, _) => false, DrawOver = DrawHint
                 };
@@ -53,34 +69,52 @@ internal sealed partial class LiveArea
 
         private void Create()
         {
-            byte[] data = _catalog.Read("pre_main", 2047) ?? throw new InvalidDataException("Missing pre_main.gui.");
+            byte[] data = _catalog.Read(Resource, 2047) ?? throw new InvalidDataException($"Missing {Resource}.gui.");
             if (Gff.TryParse(data, out string? why) is not { FileType: "GUI " } gui)
-                throw new InvalidDataException($"Invalid pre_main.gui: {why}");
+                throw new InvalidDataException($"Invalid {Resource}.gui: {why}");
             GffStruct root = gui.Top;
             string model = JournalName(root, "Obj_ResRef"), parent = JournalName(root, "Obj_Tag");
-            if (root.Get("Obj_Type")?.Integer != 3 || !model.Equals("pnl_mainmenu", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Invalid pre_main panel.");
+            if (root.Get("Obj_Type")?.Integer != 3 ||
+                !model.Equals(Options ? "pnl_opt_gen" : "pnl_mainmenu", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Invalid {Resource} panel.");
             var children = JournalChildren(root);
             (_scene, _camera) = MapScene(model.ToUpperInvariant());
             _panel = PartyControl(model, _scene);
-            for (int slot = 0; slot < Tags.Length; ++slot)
+            for (int slot = 0; slot < _tags.Length; ++slot)
             {
-                string tag = Tags[slot];
-                if (!children.TryGetValue(tag, out var source) || source.Get("Obj_Type")?.Integer != 9 ||
-                    !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase) ||
-                    source.Get("Obj_Caption")?.Struct is not { } caption)
-                    throw new InvalidDataException($"Missing pre_main control or caption {tag}.");
-                DbId button = _buttons[slot] = PartyControl(JournalName(source, "Obj_ResRef"), _scene);
-                int hook = JournalAnchor(_panel, JournalName(source, "Obj_Parent_Hook"));
-                ObjectSlots.AttachAt(button, Facade.ObjectShell(button), _panel, hook, SceneDb.AttachTranslate);
-                PvpOffset(button, source, "Obj_");
-                SetScrollClip(button, "up");
+                string tag = _tags[slot];
+                bool button = slot < _buttons.Length, closeX = Options && slot == 5;
+                if (!children.TryGetValue(tag, out var source) ||
+                    source.Get("Obj_Type")?.Integer != (button ? closeX ? 1 : 9 : 5) ||
+                    !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Missing {Resource} control {tag}.");
+                DbId control = _panel;
+                if (button)
+                {
+                    control = _buttons[slot] = PartyControl(JournalName(source, "Obj_ResRef"), _scene);
+                    int hook = JournalAnchor(_panel, JournalName(source, "Obj_Parent_Hook"));
+                    ObjectSlots.AttachAt(control, Facade.ObjectShell(control), _panel, hook, SceneDb.AttachTranslate);
+                    PvpOffset(control, source, "Obj_");
+                    SetScrollClip(control, "up");
+                    if (closeX) continue;
+                }
+                if (source.Get("Obj_Caption")?.Struct is not { } caption)
+                    throw new InvalidDataException($"Missing {Resource} caption {tag}.");
                 DbId text = _labels[slot] = TextObjects.Create(_scene, 1);
-                ConfigureDialogText(text, source, caption, button, false, false);
-                // The retail News button stores its literal caption without a StrRef.
+                if (Options)
+                    ConfigureOptionsCaption(text, source, caption, control, button, false, slot == 7, ref _buildNumberAnchor);
+                else
+                    ConfigureDialogText(text, source, caption, control, false, false);
                 long reference = caption.Get("Obj_StrRef")?.Integer ?? -1;
-                _refs[slot] = reference is -1 or uint.MaxValue ? -1 : checked((int)reference);
-                if (_refs[slot] < 0) SetStoreText(text, JournalName(caption, "AurString_Text"), false);
+                int authored = reference is -1 or uint.MaxValue ? -1 : checked((int)reference);
+                _refs[slot] = Options ? slot switch
+                {
+                    1 => 0x1baf, 2 => 0x28ad, 3 or 7 => -1,
+                    _ => authored >= 0 ? authored : throw new InvalidDataException($"Missing {Resource} string ref {tag}.")
+                } : authored;
+                if (Options && slot == 3) SetStoreText(text, "Storage", false);
+                // The retail News button stores its literal caption without a StrRef.
+                if (!Options && authored < 0) SetStoreText(text, JournalName(caption, "AurString_Text"), false);
             }
 
             // PNL_MAINMENU bounds contain the logo only. Include the actual
@@ -105,37 +139,50 @@ internal sealed partial class LiveArea
                 SceneDb.CamScene[_camera.Index] != _scene || !SceneDb.Objects.Valid(_panel) ||
                 SceneDb.ObjScene[_panel.Index] != _scene)
                 throw new InvalidOperationException("Stale CX pregame menu.");
-            for (int slot = 0; slot < Tags.Length; ++slot)
+            for (int slot = 0; slot < _tags.Length; ++slot)
             {
-                DbId button = _buttons[slot], text = _labels[slot];
-                if (!SceneDb.Objects.Valid(button) || SceneDb.ObjScene[button.Index] != _scene ||
-                    SceneDb.ObjAttachTo[button.Index] != _panel || !SceneDb.Objects.Valid(text) ||
-                    SceneDb.ObjScene[text.Index] != _scene || SceneDb.ObjAttachTo[text.Index] != button)
-                    throw new InvalidOperationException($"Detached pre_main control {Tags[slot]}.");
+                DbId parent = _panel;
+                if (slot < _buttons.Length)
+                {
+                    parent = _buttons[slot];
+                    if (!SceneDb.Objects.Valid(parent) || SceneDb.ObjScene[parent.Index] != _scene ||
+                        SceneDb.ObjAttachTo[parent.Index] != _panel)
+                        throw new InvalidOperationException($"Detached {Resource} control {_tags[slot]}.");
+                    if (Options && slot == 5) continue;
+                }
+                DbId text = _labels[slot];
+                if (!SceneDb.Objects.Valid(text) || SceneDb.ObjScene[text.Index] != _scene ||
+                    SceneDb.ObjAttachTo[text.Index] != parent)
+                    throw new InvalidOperationException($"Detached {Resource} caption {_tags[slot]}.");
             }
         }
 
         internal int LabelRef(int slot)
         {
             RequireActive();
-            if ((uint)slot >= Tags.Length) throw new ArgumentOutOfRangeException(nameof(slot));
+            if ((uint)slot >= _refs.Length) throw new ArgumentOutOfRangeException(nameof(slot));
             return _refs[slot];
         }
 
         internal void Label(int slot, string caption)
         {
             RequireActive();
-            if ((uint)slot >= Tags.Length || string.IsNullOrWhiteSpace(caption))
-                throw new InvalidDataException($"Invalid pre_main caption {slot}.");
-            SetStoreText(_labels[slot], caption, false);
+            if ((uint)slot >= _labels.Length || _labels[slot].IsNull || (Options && slot == 3) ||
+                string.IsNullOrWhiteSpace(caption))
+                throw new InvalidDataException($"Invalid {Resource} caption {slot}.");
+            if (Options && slot >= 6) SetFreeOptionsCaption(_labels[slot], caption, slot == 7 ? _buildNumberAnchor : null);
+            else SetStoreText(_labels[slot], caption, false);
         }
 
         internal void Place(int x, int y, int pressed, int hover, int enabledMask)
         {
             RequireActive();
-            if (pressed < -1 || pressed >= Tags.Length || hover < -1 || hover >= Tags.Length ||
-                enabledMask < 0 || enabledMask >= 1 << Tags.Length)
-                throw new InvalidDataException("Invalid pre_main button state.");
+            if (pressed < -1 || pressed >= _buttons.Length || hover < -1 || hover >= _buttons.Length ||
+                enabledMask < 0 || enabledMask >= 1 << _buttons.Length)
+                throw new InvalidDataException($"Invalid {Resource} button state.");
+            for (int slot = 0; slot < _labels.Length; ++slot)
+                if (!_labels[slot].IsNull && TextObjects.Of(_labels[slot]) is not { LineCount: > 0 })
+                    throw new InvalidOperationException($"Missing {Resource} caption {_tags[slot]}.");
             int c = _camera.Index;
             if (!_placed || x != SceneDb.CamViewX[c] || y != SceneDb.CamViewY[c])
             {
@@ -145,11 +192,14 @@ internal sealed partial class LiveArea
                 DbAnim.ComposeFor(SceneDb.CamObj[c]);
                 _presents = _issued = 0;
             }
-            for (int slot = 0; slot < Tags.Length; ++slot)
+            for (int slot = 0; slot < _buttons.Length; ++slot)
             {
-                if (TextObjects.Of(_labels[slot]) is not { LineCount: > 0 })
-                    throw new InvalidOperationException($"Missing pre_main caption {Tags[slot]}.");
                 bool enabled = (enabledMask & (1 << slot)) != 0;
+                if (Options && slot == 5)
+                {
+                    SetScrollClip(_buttons[slot], enabled && pressed == slot ? "down" : "up");
+                    continue;
+                }
                 SetScrollClip(_buttons[slot], !enabled ? "disabled" :
                     pressed == slot ? "down" : hover == slot ? "hilite" : "up");
                 if (!_placed || ((_enabled ^ enabledMask) & (1 << slot)) != 0)
@@ -166,8 +216,8 @@ internal sealed partial class LiveArea
         internal Vector4 Bounds(int slot)
         {
             RequireActive();
-            if (slot == Tags.Length) return new(0, 0, _extent.Z, _extent.W);
-            if ((uint)slot >= Tags.Length) throw new ArgumentOutOfRangeException(nameof(slot));
+            if (slot == _buttons.Length) return new(0, 0, _extent.Z, _extent.W);
+            if ((uint)slot >= _buttons.Length) throw new ArgumentOutOfRangeException(nameof(slot));
             HitFeed.Fold();
             int b = _buttons[slot].Index;
             Vector4 box = SheetBox(SceneDb.HitObjBMin[b], SceneDb.HitObjBMax[b]);
@@ -182,17 +232,19 @@ internal sealed partial class LiveArea
             if (!_placed || _presents == 0) return -1;
             DbId hit = CastPanel(_scene, _camera, x, y, out _);
             if (hit.IsNull) return -1;
-            if (hit == _panel) return Tags.Length;
+            if (hit == _panel) return _buttons.Length;
             int slot = Array.IndexOf(_buttons, hit);
-            return slot >= 0 ? slot : Array.IndexOf(_labels, hit);
+            if (slot >= 0) return slot;
+            int caption = Array.IndexOf(_labels, hit);
+            return caption >= _buttons.Length ? _buttons.Length : caption;
         }
 
         internal void CutHint() => _hint.Cut();
 
         internal void PointHint(int slot, int x, int y, string description)
         {
-            if ((uint)slot < Tags.Length && (_enabled & (1 << slot)) == 0 && description.Length > 0)
-                _hint.Hover(Tags[slot], description, x, y, y);
+            if (!Options && (uint)slot < _buttons.Length && (_enabled & (1 << slot)) == 0 && description.Length > 0)
+                _hint.Hover(_tags[slot], description, x, y, y);
             else _hint.Leave();
         }
 
@@ -219,7 +271,7 @@ internal sealed partial class LiveArea
         internal void RequestView()
         {
             RequireActive();
-            if (!_placed) throw new InvalidOperationException("Unplaced pre_main view.");
+            if (!_placed) throw new InvalidOperationException($"Unplaced {Resource} view.");
             RequestGuiView(_scene, _camera);
             _requested = true;
         }
@@ -228,7 +280,7 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (!_requested || DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd'))
-                throw new InvalidOperationException($"CX refused the pre_main view. {DbGui.Stats()}");
+                throw new InvalidOperationException($"CX refused the {Resource} view. {DbGui.Stats()}");
             _requested = false;
             _issued = DbGui.LastIssued;
             ++_presents;
@@ -243,7 +295,7 @@ internal sealed partial class LiveArea
                 RequireActive();
                 return new
                 {
-                    view = View, scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
+                    view = View, options = Options, scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
                     model = SceneDb.ObjModel[_panel.Index]?.Name, recipe = Recipe(_panel),
                     x = SceneDb.CamViewX[_camera.Index], y = SceneDb.CamViewY[_camera.Index],
                     presents = _presents, issued = _issued, enabledMask = _enabled,
@@ -251,13 +303,24 @@ internal sealed partial class LiveArea
                     controls = _buttons.Select((button, slot) =>
                     {
                         DbId text = _labels[slot];
+                        var doc = text.IsNull ? null : TextObjects.Of(text);
+                        return new
+                        {
+                            slot, tag = _tags[slot], button = button.Value, parent = SceneDb.ObjAttachTo[button.Index].Value,
+                            model = SceneDb.ObjModel[button.Index]?.Name, clip = DbAnim.CurrentAnimation(button),
+                            enabled = (_enabled & (1 << slot)) != 0, recipe = Recipe(button),
+                            labelRef = _refs[slot], text = text.Value, caption = doc == null ? "" : PanelTextString(EditSelect.Joined(doc)),
+                            vertices = doc?.QuadVerts ?? 0
+                        };
+                    }).ToArray(),
+                    labels = Enumerable.Range(0, _labels.Length).Where(slot => !_labels[slot].IsNull).Select(slot =>
+                    {
+                        DbId text = _labels[slot];
                         var doc = TextObjects.Of(text)!;
                         return new
                         {
-                            slot, tag = Tags[slot], button = button.Value, parent = SceneDb.ObjAttachTo[button.Index].Value,
-                            model = SceneDb.ObjModel[button.Index]?.Name, clip = DbAnim.CurrentAnimation(button),
-                            enabled = (_enabled & (1 << slot)) != 0, recipe = Recipe(button),
-                            labelRef = _refs[slot], text = text.Value, caption = PanelTextString(EditSelect.Joined(doc)),
+                            slot, tag = _tags[slot], text = text.Value, parent = SceneDb.ObjAttachTo[text.Index].Value,
+                            labelRef = _refs[slot], caption = PanelTextString(EditSelect.Joined(doc)),
                             vertices = doc.QuadVerts
                         };
                     }).ToArray()

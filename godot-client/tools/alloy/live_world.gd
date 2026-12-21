@@ -79,7 +79,7 @@ func configure(viewport: Window) -> String:
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
-			&"pre_main_open", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
+			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
@@ -291,23 +291,27 @@ func _main_frame(session, delta: float) -> void:
 	if not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain:
 		_close_main()
 		return
-	var page: PreMain = ui.main
-	var shown: bool = page.visible and ui.page == "main"
+	var options: bool = ui.page == "options"
+	var page: PreMain = ui.options if options else ui.main
+	var shown: bool = (options or ui.page == "main") and page.visible
 	# The original main-menu panel still exists underneath pregame Options.
 	# Movie playback, loading and the browser have no such lifetime.
 	var child: bool = ui.page in ["options", "client-settings", "keys", "video", "storage"]
 	if not shown and not child:
 		_close_main()
 		return
-	if _main_view >= 0 and (page != _main_page or (shown and page.revision != page.admitted_revision)):
+	if _main_view >= 0 and (not is_instance_valid(_main_page) or _main_page not in [ui.main, ui.options]):
 		if not _close_main(): return
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
 		if _main_view >= 0:
 			_main_size = Vector2i.ZERO
-			page.presented = false
+			_main_page.presented = false
 		return
 	if _main_view < 0:
+		if options:
+			_accept("Pregame Options requires the active main-menu catalog")
+			return
 		if not shown or not _ensure_started() or not _publish_codepage(): return
 		_main_serial += 1
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog)): return
@@ -315,6 +319,17 @@ func _main_frame(session, delta: float) -> void:
 		_main_view = _main_serial
 		page.view = _main_view
 		if not _accept(MenuKeys.attach(_main_view)) or not _accept(page.admit()): return
+	elif shown and (page != _main_page or not page.layout_ready):
+		_main_serial += 1
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_select", _main_view, _main_serial, int(options))): return
+		_main_page.cancel_input()
+		_main_page.presented = false
+		_main_page.view = -1
+		_main_page = page
+		_main_view = _main_serial
+		_main_size = Vector2i.ZERO
+		page.view = _main_view
+		if not _accept(page.admit()): return
 	if not _root.transparent:
 		_root.transparent = true
 		if not _root.transparent:
@@ -330,15 +345,15 @@ func _main_frame(session, delta: float) -> void:
 		var lost := _main_lost_view
 		_main_lost_view = -1
 		if lost == _main_view: pre_main_press_lost()
-	if reply == "textures_pending" and size == _main_size and page.presented == shown: return
+	if reply == "textures_pending" and size == _main_size and _main_page.presented == shown: return
 	if reply == "textures_pending" or reply == "window_pending" or not _accept(reply):
 		_root.transparent_bg = false
 		_main_size = Vector2i.ZERO
-		page.presented = false
+		_main_page.presented = false
 		return
 	_main_size = size
 	_root.transparent_bg = true
-	page.presented = shown
+	_main_page.presented = shown
 
 # Win32 can report focus changes synchronously during surface placement.
 var _main_presenting := false
@@ -357,15 +372,15 @@ func pre_main_input(event: InputEvent) -> bool:
 	var menu = get_tree().get("render_menu")
 	if not is_instance_valid(menu) or not is_instance_valid(menu.pregame): return false
 	var ui = menu.pregame
-	if ui.closed or not ui.wanted or ui.main != _main_page: return false
-	if ui.page == "main" and not _main_page.is_visible_in_tree(): return false
+	if ui.closed or not ui.wanted or _main_page not in [ui.main, ui.options]: return false
+	if ui.page in ["main", "options"] and not _main_page.is_visible_in_tree(): return false
 	if event is InputEventKey:
 		var used: Variant = MenuKeys.key(_main_view, _root, event)
 		if used is bool: return used
 		_accept(used)
 		return true
 	if not event is InputEventMouse: return false
-	if _main_page.has_pointer_capture(): return _main_page.pointer(event)
+	if _main_page.has_pointer_capture(): return _main_page.pointer(event, _main_page.pick(event.position))
 	var button := 0
 	var wheel := 0
 	var down := false
@@ -398,7 +413,7 @@ func pre_main_input(event: InputEvent) -> bool:
 		ui.bindings.stop_capture()
 		ui.keys.refresh_bindings()
 	if flags & 1: return true
-	return not covered and _main_page.pointer(event)
+	return not covered and _main_page.pointer(event, hit)
 
 func _publish_codepage() -> bool:
 	var code: int = TextEncoding.legacy_codepage if TextEncoding.legacy_codepage != 0 else TextEncoding.LANGUAGE_CODES[0]

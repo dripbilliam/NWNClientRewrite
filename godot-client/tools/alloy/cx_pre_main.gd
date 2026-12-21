@@ -1,5 +1,5 @@
 extends Node
-## Only the live CX scene supplies pre_main geometry, captions and hits.
+## Only the active CX pregame scene supplies geometry, caption references and hits.
 ## The pregame owner decides when the installed menu may accept an action.
 signal action_requested(tag: String)
 signal button_sound_requested
@@ -8,7 +8,15 @@ signal presentation_changed
 const BACKEND := &"NwnAlloy"
 const TAGS := ["newbutton", "loadbutton", "multibutton", "moviesbutton",
 	"optionsbutton", "exitbutton", "reponewsbutton"]
-const PANEL := 7
+const OPTIONS := ["gamebutton", "videooptsbutton", "controlbutton", "nwsyncbutton",
+	"closebutton", "xbutton"]
+const BUILD_NUMBER := 7
+
+var _options := false
+var tags: Array:
+	get: return OPTIONS if _options else TAGS
+var kind: String:
+	get: return "options_pregame" if _options else "pre_main"
 
 var view := -1
 var revision := -1
@@ -32,27 +40,30 @@ var _closed := false
 var _owner
 var _renderer
 
-func configure(parent, renderer) -> void:
+func configure(parent, renderer, options_page := false) -> void:
+	_options = options_page
 	_owner = parent
 	_renderer = renderer
 	get_viewport().size_changed.connect(_resized)
 
 func set_context(value: int, available: Dictionary, requested: bool) -> void:
 	var mask := 0
-	for slot in TAGS.size():
-		if available.get(TAGS[slot], false): mask |= 1 << slot
+	for slot in tags.size():
+		if available.get(tags[slot], false): mask |= 1 << slot
 	var changed := revision != value or not requested
 	revision = value
 	_enabled = mask
 	visible = requested and not _closed
 	if changed:
 		cancel_input()
+		admitted_revision = -1
 		presented = false
 	elif _captured >= 0 and not _available(_captured): cancel_input()
 
 func _current() -> bool:
 	return visible and not _closed and is_inside_tree() and is_instance_valid(_owner) \
-			and not _owner.closed and _owner.main == self and _owner.wanted and _owner.page == "main" \
+			and not _owner.closed and _owner.wanted \
+			and ((_owner.page == "options" and _owner.options == self) if _options else (_owner.page == "main" and _owner.main == self)) \
 			and _owner.revision == revision and _owner.is_visible_in_tree()
 
 func is_visible_in_tree() -> bool:
@@ -62,38 +73,46 @@ func art_ready() -> bool:
 	return is_visible_in_tree()
 
 func _available(slot: int) -> bool:
-	return slot >= 0 and slot < TAGS.size() and (_enabled & (1 << slot)) != 0
+	return slot >= 0 and slot < tags.size() and (_enabled & (1 << slot)) != 0
 
 func button_admitted(tag: String) -> bool:
-	return is_visible_in_tree() and _available(TAGS.find(tag))
+	return is_visible_in_tree() and _available(tags.find(tag))
 
 func admit() -> String:
-	if view <= 0 or not _current(): return "Stale CX pre_main admission"
+	if view <= 0 or not _current(): return "Stale CX " + kind + " admission"
 	cancel_input()
-	var panel: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_bounds", view, PANEL)
+	var panel: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_bounds", view, tags.size())
 	if not panel is Rect2: return str(panel)
-	if not panel.is_finite() or not panel.has_area(): return "Missing CX pre_main panel bounds"
+	if not panel.is_finite() or not panel.has_area(): return "Missing CX " + kind + " panel bounds"
 	_size = panel.size
-	for slot in TAGS.size():
+	# Options adds its title and the client's runtime build label after its buttons.
+	var captions := tags.size() + (2 if _options else 0)
+	for slot in captions:
 		var reference: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_ref", view, slot)
 		if not reference is int: return str(reference)
-		if reference == -1: continue
-		if reference < 0: return "Invalid CX pre_main caption for " + TAGS[slot]
-		var label: String = _owner.text.raw({"strRef":reference})
+		var label: String
+		if _options and slot == BUILD_NUMBER:
+			label = "NWN · Native Alloy"
+		elif reference == -1:
+			continue
+		elif reference < 0:
+			return "Invalid CX %s caption %d" % [kind, slot]
+		else:
+			label = _owner.text.raw({"strRef":reference})
 		var error: String = ClassDB.class_call_static(BACKEND, &"pre_main_label", view, slot, label)
 		if not error.is_empty(): return error
 	admitted_revision = revision
 	return ""
 
 func sync() -> String:
-	if not layout_ready or not _current(): return "Stale CX pre_main placement"
+	if not layout_ready or not _current(): return "Stale CX " + kind + " placement"
 	var viewport := get_viewport().get_visible_rect().size
 	_origin = ((viewport - _size).max(Vector2.ZERO) * 0.5).round()
 	return ClassDB.class_call_static(BACKEND, &"pre_main_place", view, roundi(_origin.x),
 			roundi(viewport.y - _origin.y - _size.y), pressed, hover, _enabled)
 
 func bounds(tag: String) -> Rect2:
-	var slot := PANEL if tag == "pre_main" else TAGS.find(tag)
+	var slot := tags.size() if tag == kind else tags.find(tag)
 	if slot < 0 or not is_visible_in_tree(): return Rect2()
 	var box: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_bounds", view, slot)
 	if not box is Rect2:
@@ -119,9 +138,8 @@ func cancel_input() -> void:
 	pressed = -1
 	hover = -1
 
-func pointer(event: InputEventMouse) -> bool:
+func pointer(event: InputEventMouse, hit: int) -> bool:
 	if not is_visible_in_tree(): return false
-	var hit := pick(event.position)
 	hover = hit if _available(hit) else -1
 	if event is InputEventMouseMotion:
 		pressed = _captured if hit == _captured else -1
@@ -137,7 +155,7 @@ func pointer(event: InputEventMouse) -> bool:
 	if not has_pointer_capture(): return false
 	var target := _captured
 	cancel_input()
-	if hit == target and button_admitted(TAGS[target]): action_requested.emit(TAGS[target])
+	if hit == target and button_admitted(tags[target]): action_requested.emit(tags[target])
 	return true
 
 func _resized() -> void:
@@ -151,7 +169,7 @@ func dismiss() -> void:
 	presented = false
 
 func snapshot() -> Dictionary:
-	return {"kind":"pre_main", "ready":layout_ready, "art_ready":art_ready(), "view":view,
+	return {"kind":kind, "ready":layout_ready, "art_ready":art_ready(), "view":view,
 		"revision":revision, "admitted_revision":admitted_revision, "presented":presented,
 		"enabled":_enabled, "cx":true}
 

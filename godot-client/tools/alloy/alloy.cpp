@@ -75,6 +75,7 @@ struct Client {
  int (*check_playback)(int64_t, const char*, double, double, double, double);
  int (*check_pose)(int64_t, const char*, double, double, double, double, double, double, double);
  int (*pre_main_open)(int, ReadFn, KindFn, LocateFn);
+ int (*pre_main_select)(int, int, int);
  int (*pre_main_close)(int);
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
@@ -528,6 +529,7 @@ void bind_client() {
  bind("CheckPlaybackAt", api.check_playback);
  bind("CheckPose", api.check_pose);
  bind("PreMainOpen", api.pre_main_open);
+ bind("PreMainSelect", api.pre_main_select);
  bind("PreMainClose", api.pre_main_close);
  bind("PreMainKeys", api.pre_main_keys);
  bind("PreMainKey", api.pre_main_key);
@@ -1653,7 +1655,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
-                PreMainOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
+                PreMainOpen, PreMainSelect, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1703,6 +1705,7 @@ Method methods[] = {
  {Op::CheckPlayback, "check_playback", "usffff", {"actor", "stage", "delta", "x", "y", "z"}},
  {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
  {Op::PreMainOpen, "pre_main_open", "io", {"view", "catalog"}},
+ {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
  {Op::PreMainClose, "pre_main_close", "i", {"view"}},
  {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
  {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
@@ -2244,6 +2247,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
      invocation.drop_catalog = !rc;
     }
    }
+   break;
+  case Op::PreMainSelect:
+   rc = client.pre_main_select(integers[0], integers[1], integers[2]);
    break;
   case Op::PreMainClose:
    if (!catalog || !catalog->pre_main) return "No active pregame catalog";

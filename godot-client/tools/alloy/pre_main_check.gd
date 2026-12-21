@@ -170,6 +170,40 @@ static func _exercise(ctx: Dictionary) -> String:
 		return "Main menu did not resume pointer input after Escape"
 	return ""
 
+static func _options(session, ui, panel: Dictionary) -> String:
+	var page = ui.options
+	if not page is Main or page is CanvasItem or not page.find_children("*", "CanvasItem", true, false).is_empty() \
+			or not page.is_visible_in_tree() or panel.view != page.view or not panel.options or panel.issued <= 0 \
+			or panel.model.to_lower() != "pnl_opt_gen" or panel.recipe < 0 or panel.enabledMask != 63 \
+			or panel.controls.size() != 6 or panel.labels.size() != 7:
+		return "Missing CX pregame Options panel or legacy art still active"
+	var tags := ["gamebutton", "videooptsbutton", "controlbutton", "nwsyncbutton", "closebutton", "xbutton", "tguilabel", "buildnumber"]
+	var refs := [52984, 0x1baf, 0x28ad, -1, 71, -1, 195, -1]
+	var hits := []
+	for slot in panel.controls.size():
+		var button: Dictionary = panel.controls[slot]
+		var model := "ctl_btn_pre_360" if slot < 4 else "ctl_btn_pre_176" if slot == 4 else "ctl_btn_x"
+		var box: Rect2 = page.bounds(tags[slot])
+		if button.slot != slot or button.parent != panel.panel or button.tag.to_lower() != tags[slot] \
+				or not button.enabled or button.recipe < 0 or button.model.to_lower() != model or not box.has_area() \
+				or not page.button_admitted(tags[slot]) or page.pick(box.get_center()) != slot:
+			return "CX Options control failed " + str(button)
+		hits.append(slot)
+	var labels := []
+	for label in panel.labels:
+		var slot := int(label.slot)
+		if slot not in [0,1,2,3,4,6,7] or slot in labels: return "Unexpected Options label " + str(slot)
+		var caption: String = ui.text.raw({"strRef":refs[slot]}) if refs[slot] >= 0 else ("Storage" if slot == 3 else "NWN · Native Alloy")
+		if label.parent != (panel.panel if slot >= 6 else panel.controls[slot].button) or label.tag.to_lower() != tags[slot] \
+				or label.vertices <= 0 or label.labelRef != refs[slot] or label.caption != caption or caption.is_empty():
+			return "Wrong Options caption " + str(label)
+		labels.append(slot)
+	var proof: Dictionary = session.report.pre_main_check
+	var old: Variant = ClassDB.class_call_static(Main.BACKEND, &"pre_main_pick", proof.view, 0, 0)
+	if not old is String or "Stale pregame menu owner" not in old: return "Main menu still accepts Options hits"
+	proof.options = {"view":panel.view, "issued":panel.issued, "hits":hits, "labels":labels, "legacyIdle":true}
+	return ""
+
 # Start a binding edit underneath the independent CX gear. Only CX can
 # decide when its settings window takes keyboard ownership.
 static func check_capture(session) -> String:
@@ -177,11 +211,25 @@ static func check_capture(session) -> String:
 	var window: Window = session.root
 	var renderer = session._alloy_renderer
 	if session.initialized or session.closing or not window.has_focus() or ui.page != "options" \
-			or not ui.options.is_visible_in_tree() or ui.options.buttons.controlbutton.disabled:
+			or not ui.options.button_admitted("controlbutton"):
 		return "No active pregame Controls child"
-	ui.options.buttons.controlbutton.pressed.emit()
+	var options_view: int = ui.options.view
+	var issue := _options(session, ui, renderer.stats().preMain)
+	if not issue.is_empty(): return issue
+	var at_control: Vector2 = ui.options.bounds("controlbutton").get_center()
+	Pointer.Tips._move(window, at_control)
+	Pointer._button(window, at_control, true)
+	await RenderingServer.frame_post_draw
+	var held: bool = ui.options.has_pointer_capture() and ui.options.pressed == 2
+	Pointer._button(window, ui.options.bounds("gamebutton").get_center(), false)
+	if not held or ui.options.has_pointer_capture() or ui.page != "options": return "Options off-button release failed"
+	if not session.probe_pre_main_click(ui,"controlbutton"): return "CX missed Controls button"
 	for frame in 3: await RenderingServer.frame_post_draw
 	if session.closing or not ui.keys.is_visible_in_tree() or ui.page != "keys": return "Controls failed to open"
+	var pixel_control: Vector2i = renderer._pointer_pixel(at_control, window.get_final_transform(), window.size)
+	var hidden: Variant = ClassDB.class_call_static(Main.BACKEND, &"pre_main_pick", options_view, pixel_control.x, pixel_control.y)
+	if not hidden is int or hidden != -1: return "Hidden Options accepted input underneath Controls"
+	session.report.pre_main_check.options.hiddenRejected = true
 	var bindings = ui.bindings
 	var ticket: int = ui.keys.ticket
 	if not bindings.valid_transaction(ticket): return "Missing Controls transaction"
@@ -212,8 +260,15 @@ static func check_capture(session) -> String:
 		return "Settings Escape changed the Controls transaction"
 	Keyboard._key(window, KEY_ESCAPE)
 	await RenderingServer.frame_post_draw
-	if ui.page != "options" or ui.keys.visible or not ui.options.visible or bindings.valid_transaction(ticket):
+	if not await session.await_pregame_page(ui, ui.options, "options") or ui.keys.visible or bindings.valid_transaction(ticket):
 		return "Controls did not return to pregame Options"
+	var state: Dictionary = renderer.stats()
+	var stale: Variant = ClassDB.class_call_static(Main.BACKEND, &"pre_main_pick", options_view, 0, 0)
+	if not state.mainGate or state.inModule or state.preMainRetired != options_view or state.preMain.view <= options_view \
+			or state.preMain.view != ui.options.view or state.preMain.issued <= 0 or not state.preMain.options \
+			or not stale is String or "Stale pregame menu owner" not in stale:
+		return "Invalid CX Options lifetime across Controls"
+	session.report.pre_main_check.options.restored = ui.options.view
 	return ""
 
 static func run(session) -> Dictionary:

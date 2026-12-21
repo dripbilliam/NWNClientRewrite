@@ -525,7 +525,9 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(native_frame) and is_instance_valid(native_frame.confirmation) and native_frame.confirmation.visible: return native_frame.confirmation.get_global_rect().has_point(point)
 	return panel.get_global_rect().has_point(point)
 func has_pointer_capture() -> bool:
-	if is_instance_valid(alloy_renderer) and is_instance_valid(pregame) and is_instance_valid(pregame.main) and pregame.main.has_pointer_capture(): return true
+	if is_instance_valid(alloy_renderer) and is_instance_valid(pregame):
+		for surface in [pregame.main,pregame.options]:
+			if is_instance_valid(surface) and surface.has_pointer_capture(): return true
 	if is_instance_valid(key_owner) and key_owner.visible: return key_owner.has_pointer_capture()
 	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.has_pointer_capture()
 	return dragging or (is_instance_valid(native_frame) and native_frame.has_pointer_capture())
@@ -571,9 +573,10 @@ func _input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		dragging=false
-		if is_instance_valid(alloy_renderer) and is_instance_valid(pregame) and is_instance_valid(pregame.main):
+		if is_instance_valid(alloy_renderer) and is_instance_valid(pregame):
 			alloy_renderer.pre_main_press_lost()
-			pregame.main.cancel_input()
+			for surface in [pregame.main,pregame.options]:
+				if is_instance_valid(surface): surface.cancel_input()
 		if _cx_options():native_frame.cancel_input()
 func _exit_tree() -> void:
 	cancel_native_configuration()

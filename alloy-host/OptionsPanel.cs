@@ -190,16 +190,7 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException($"Missing {resource} caption {tag}.");
             bool prompt = confirm && !button;
             DbId text = _optionsLabels[slot] = TextObjects.Create(_optionsScene, prompt ? -1 : 1);
-            if (button && JournalName(source, "Obj_ResRef").Equals("ctl_btn_pre_360", StringComparison.OrdinalIgnoreCase))
-                CreateStorePager(text, control, caption); // Same single centred text hook.
-            else
-                ConfigureDialogText(text, source, caption, control, !button, prompt);
-            if (slot == 10)
-            {
-                _buildNumberAnchor = new(JournalNumber(source, "Obj_Label_X"), JournalNumber(source, "Obj_Label_Y"),
-                    JournalNumber(source, "Obj_Label_Z"));
-                TextSlots.SetColorDefault(text, .4f, .4f, .4f, 1);
-            }
+            ConfigureOptionsCaption(text, source, caption, control, button, prompt, slot == 10, ref _buildNumberAnchor);
             // The original Options controller overrides these after ImportLayoutData.
             _optionsRefs[slot] = confirm ? slot switch { 0 => 0x2052, 1 => 0x2053, _ => -1 } : slot switch
             {
@@ -226,32 +217,47 @@ internal sealed partial class LiveArea
         return _optionsRefs[slot];
     }
 
+    private static void ConfigureOptionsCaption(DbId text, GffStruct source, GffStruct caption, DbId control,
+        bool button, bool prompt, bool buildNumber, ref Vector3 buildAnchor)
+    {
+        if (button && JournalName(source, "Obj_ResRef").Equals("ctl_btn_pre_360", StringComparison.OrdinalIgnoreCase))
+            CreateStorePager(text, control, caption); // Same single centred text hook.
+        else
+            ConfigureDialogText(text, source, caption, control, !button, prompt);
+        if (buildNumber)
+        {
+            buildAnchor = new(JournalNumber(source, "Obj_Label_X"), JournalNumber(source, "Obj_Label_Y"),
+                JournalNumber(source, "Obj_Label_Z"));
+            TextSlots.SetColorDefault(text, .4f, .4f, .4f, 1);
+        }
+    }
+
     internal void SetOptionsLabel(int slot, string value)
     {
         if ((uint)slot >= _optionsLabels.Length || _optionsLabels[slot].IsNull || string.IsNullOrWhiteSpace(value))
             throw new InvalidDataException($"Invalid Options caption {slot}.");
         DbId text = _optionsLabels[slot];
-        if (slot is 9 or 10)
-        {
-            // TGuiLabel and BuildNumber have free anchors. Ask CX for the
-            // unbounded line, then use that line's own size for StringGob hits.
-            TextSlots.SetMaxWidth(text, 0);
-            TextSlots.SetMaxHeight(text, -1e-5f);
-        }
-        SetStoreText(text, value, _optionsKind == 1 && slot == 2);
-        if (slot is 9 or 10)
-        {
-            TextSlots.RefreshDisplay(text);
-            float w = TextSlots.GetLinePixelWidth(text, 0) * TextObjects.UnitPerPixel;
-            float h = TextSlots.GetLinePixelHeight(text, 0) * TextObjects.UnitPerPixel;
-            if (!(w > 0 && h > 0)) throw new InvalidDataException($"Unmeasured Options caption {slot}.");
-            TextSlots.SetMaxWidth(text, w);
-            TextSlots.SetMaxHeight(text, h);
-            if (slot == 10 && TextSlots.SetPositionOffset(text, _buildNumberAnchor - new Vector3(w, 0, 0)) == 0)
-                throw new InvalidOperationException("CX refused the right-anchored build label.");
-            TextSlots.RefreshDisplay(text);
-            DbAnim.ComposeFor(text);
-        }
+        if (slot is 9 or 10) SetFreeOptionsCaption(text, value, slot == 10 ? _buildNumberAnchor : null);
+        else SetStoreText(text, value, _optionsKind == 1 && slot == 2);
+    }
+
+    private static void SetFreeOptionsCaption(DbId text, string value, Vector3? rightAnchor)
+    {
+        // TGuiLabel and BuildNumber have free anchors. Ask CX for the
+        // unbounded line, then use that line's own size for StringGob hits.
+        TextSlots.SetMaxWidth(text, 0);
+        TextSlots.SetMaxHeight(text, -1e-5f);
+        SetStoreText(text, value, false);
+        TextSlots.RefreshDisplay(text);
+        float w = TextSlots.GetLinePixelWidth(text, 0) * TextObjects.UnitPerPixel;
+        float h = TextSlots.GetLinePixelHeight(text, 0) * TextObjects.UnitPerPixel;
+        if (!(w > 0 && h > 0)) throw new InvalidDataException("Unmeasured Options caption.");
+        TextSlots.SetMaxWidth(text, w);
+        TextSlots.SetMaxHeight(text, h);
+        if (rightAnchor is Vector3 anchor && TextSlots.SetPositionOffset(text, anchor - new Vector3(w, 0, 0)) == 0)
+            throw new InvalidOperationException("CX refused the right-anchored build label.");
+        TextSlots.RefreshDisplay(text);
+        DbAnim.ComposeFor(text);
     }
 
     internal void PlaceOptions(int x, int y, int pressed, int hover, int enabledMask)

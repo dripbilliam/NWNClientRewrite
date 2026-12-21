@@ -2956,13 +2956,13 @@ func probe_pre_main_click(page,tag: String) -> bool:
 	if closing or is_instance_valid(world) or not is_instance_valid(_alloy_renderer) \
 			or not is_instance_valid(render_menu) or not is_instance_valid(page) or render_menu.pregame!=page \
 			or not is_instance_valid(page.main) or page.main.get_script()!=preload("res://tools/alloy/cx_pre_main.gd"): return false
-	var frame=page.main
-	if not frame.button_admitted(tag): return false
+	var frame=page.options if page.page=="options" else page.main
+	if not is_instance_valid(frame) or frame.get_script()!=preload("res://tools/alloy/cx_pre_main.gd") or not frame.button_admitted(tag): return false
 	var box: Rect2=frame.bounds(tag)
 	if not box.has_area() or not box.is_finite(): return false
 	var point:=box.get_center()
 	var hit: int=frame.pick(point)
-	if hit<0 or hit!=frame.TAGS.find(tag): return false
+	if hit<0 or hit!=frame.tags.find(tag): return false
 	var admitted: int=frame.view
 	for down in [true,false]:
 		var event:=InputEventMouseButton.new()
@@ -2976,16 +2976,25 @@ func probe_pre_main_click(page,tag: String) -> bool:
 				or frame.pressed!=hit or not frame.has_pointer_capture()): return false
 	return true
 
+func await_pregame_page(ui, frame, page: String) -> bool:
+	var deadline:=Time.get_ticks_msec()+10000
+	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and ui.wanted \
+			and ui.page==page and is_instance_valid(frame) and ui.failure.is_empty():
+		if frame.is_visible_in_tree(): return true
+		await process_frame
+	return false
+
 func probe_pregame_entry() -> bool:
 	if initialized or not is_instance_valid(render_menu.pregame): report.pregame_entry={"success":false,"reason":"Pregame owner requires an unconnected entry"}; return false
 	if server_browser.wanted: server_browser.close()
 	character_lobby.panel.hide(); render_menu.open(false)
 	var ui=render_menu.pregame; var deadline:=Time.get_ticks_msec()+10000; var require_art:=DisplayServer.get_name()!="headless"
-	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or not is_instance_valid(ui.options) or not ui.options.layout_ready or require_art and (not ui.main.art_ready() or not ui.options.art_ready())): await process_frame
+	var cx:=is_instance_valid(_alloy_renderer)
+	# Alloy admits only the requested page, so unopened Options has no art yet.
+	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or not is_instance_valid(ui.options) or not cx and not ui.options.layout_ready or require_art and (not ui.main.art_ready() or not cx and not ui.options.art_ready())): await process_frame
 	if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(render_menu) or render_menu.pregame!=ui: return false
-	var checks: Dictionary={"ready":ui.failure.is_empty() and is_instance_valid(ui.main) and ui.main.layout_ready and is_instance_valid(ui.options) and ui.options.layout_ready and (not require_art or ui.main.art_ready() and ui.options.art_ready())}
+	var checks: Dictionary={"ready":ui.failure.is_empty() and is_instance_valid(ui.main) and ui.main.layout_ready and is_instance_valid(ui.options) and (cx or ui.options.layout_ready) and (not require_art or ui.main.art_ready() and (cx or ui.options.art_ready()))}
 	if checks.ready:
-		var cx:=is_instance_valid(_alloy_renderer)
 		var initial_view: int=-1
 		checks.main=ui.main.is_visible_in_tree() and not render_menu.panel.visible
 		if cx:
@@ -2997,7 +3006,7 @@ func probe_pregame_entry() -> bool:
 				if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.main): return false
 				deadline=Time.get_ticks_msec()+10000
 			initial_view=ui.main.view
-			if not probe_pre_main_click(ui,"optionsbutton"): return false
+			if not probe_pre_main_click(ui,"optionsbutton") or not await await_pregame_page(ui,ui.options,"options"): return false
 		else: ui.main.buttons.optionsbutton.pressed.emit()
 		checks.options=ui.options.is_visible_in_tree() and ui.page=="options"
 		if cx:
@@ -3006,7 +3015,8 @@ func probe_pregame_entry() -> bool:
 			if closing or not is_instance_valid(ui) or ui.closed: return false
 			var hidden: Dictionary=_alloy_renderer.stats()
 			checks.menu_under_options=hidden.mainGate and not hidden.inModule and hidden.preMain is Dictionary \
-				and hidden.preMain.view==initial_view and not ui.main.is_visible_in_tree()
+				and hidden.preMainRetired==initial_view and hidden.preMain.view==ui.options.view and hidden.preMain.options \
+				and hidden.preMain.issued>0 and hidden.preMainGear.visible and not ui.main.is_visible_in_tree()
 			if report.has("pre_main_check"):
 				var conflict: String=await load("res://tools/alloy/pre_main_check.gd").check_capture(self)
 				if not conflict.is_empty():
@@ -3014,11 +3024,15 @@ func probe_pregame_entry() -> bool:
 					report.pre_main_check.success=false
 					return false
 				report.pre_main_check.controlsReleased=true
-		ui.options.buttons.closebutton.pressed.emit()
-		if cx:
-			while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and is_instance_valid(ui.main) and not ui.main.is_visible_in_tree(): await process_frame
-			if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.main): return false
-			checks.new_view=ui.main.view>0 and ui.main.view!=initial_view
+			var departing_options: int=ui.options.view
+			if not probe_pre_main_click(ui,"closebutton") or not await await_pregame_page(ui,ui.main,"main"): return false
+			checks.new_view=ui.main.view>departing_options and departing_options>initial_view and _alloy_renderer.stats().preMainRetired==departing_options
+			if report.has("pre_main_check"):
+				if not probe_pre_main_click(ui,"optionsbutton") or not await await_pregame_page(ui,ui.options,"options"): return false
+				if not probe_pre_main_click(ui,"xbutton") or not await await_pregame_page(ui,ui.main,"main"): return false
+				report.pre_main_check.options.xClosed=true
+			deadline=Time.get_ticks_msec()+10000
+		else: ui.options.buttons.closebutton.pressed.emit()
 		checks.return_main=ui.main.is_visible_in_tree() and ui.page=="main"
 		var previous: int=server_browser.view_id
 		if cx:

@@ -113,13 +113,18 @@ func catalog_ready(_serial: int,value: RefCounted,error: String,stats: Dictionar
 		add_child(main)
 		main.configure(self,alloy_renderer)
 		main.presentation_changed.connect(_cx_main_changed)
+		options=CxPreMain.new()
+		add_child(options)
+		options.configure(self,alloy_renderer,true)
+		options.presentation_changed.connect(_cx_options_changed)
 	else:
 		main=Page.new(); add_child(main); main.configure(painter,text,catalog,cache_path,"pre_main")
 		main.prepared.connect(refresh); main.artwork_ready.connect(refresh); main.start()
+		options=Page.new(); add_child(options); options.configure(painter,text,catalog,cache_path,"options_pregame")
+		options.prepared.connect(refresh); options.artwork_ready.connect(refresh); options.start()
 	main.action_requested.connect(main_action)
 	main.button_sound_requested.connect(button_sound_requested.emit)
-	options=Page.new(); add_child(options); options.configure(painter,text,catalog,cache_path,"options_pregame"); options.action_requested.connect(options_action); options.prepared.connect(refresh); options.start()
-	options.artwork_ready.connect(refresh)
+	options.action_requested.connect(options_action)
 	options.button_sound_requested.connect(button_sound_requested.emit)
 	keys=preload("res://systems/native_key_settings.gd").new(); add_child(keys); keys.configure(painter,text,catalog,cache_path,bindings,layout_path); keys.prepared.connect(refresh); keys.artwork_ready.connect(refresh); keys.finished.connect(return_options)
 	if is_instance_valid(window_settings):
@@ -219,11 +224,16 @@ func refresh() -> void:
 				client_tools_button.move_to_front()
 				main_menu_admitted.emit()
 	if is_instance_valid(options):
-		options.set_context(scope(),{"gamebutton":true,"videooptsbutton":is_instance_valid(video) and video.art_ready(),"controlbutton":is_instance_valid(keys) and keys.art_ready() and bindings.bindings_ready,"nwsyncbutton":true,"closebutton":true,"xbutton":true})
-		options.visible=wanted and page=="options" and options.art_ready() and (button_audio_ready or not button_audio_failure.is_empty())
+		var available := {"gamebutton":true,"videooptsbutton":is_instance_valid(video) and video.art_ready(),"controlbutton":is_instance_valid(keys) and keys.art_ready() and bindings.bindings_ready,"nwsyncbutton":true,"closebutton":true,"xbutton":true}
+		var requested: bool=wanted and page=="options" and (button_audio_ready or not button_audio_failure.is_empty())
+		if options is CxPreMain:
+			options.set_context(revision,available,requested and menu_status.ready and not movies_covering)
+		else:
+			options.set_context(scope(),available)
+			options.visible=requested and options.art_ready()
 	status.visible=wanted and not movies_covering and (not failure.is_empty() or not button_audio_failure.is_empty() or not button_audio_ready or not bool(menu_status.get("ready",false)) or page=="options" and not options.art_ready())
 	if main is CxPreMain and main.visible and not main.presented: status.show()
-	if layout_ready_ms<0 and is_instance_valid(main) and main.layout_ready and is_instance_valid(options) and options.layout_ready: layout_ready_ms=(Time.get_ticks_usec()-started_at)/1000.0
+	if layout_ready_ms<0 and is_instance_valid(main) and main.layout_ready and is_instance_valid(options) and (options is CxPreMain or options.layout_ready): layout_ready_ms=(Time.get_ticks_usec()-started_at)/1000.0
 	place()
 func _cx_main_changed() -> void:
 	if closed: return
@@ -232,6 +242,8 @@ func _cx_main_changed() -> void:
 		refresh()
 		client_tools_button.move_to_front()
 		main_menu_admitted.emit()
+func _cx_options_changed() -> void:
+	if not closed and options.presented: refresh()
 func place() -> void:
 	for view in [main,options]:
 		if is_instance_valid(view) and not view is CxPreMain and view.layout_ready: view.position=((get_viewport_rect().size-view.size)*0.5).max(Vector2.ZERO)
