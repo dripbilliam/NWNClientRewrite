@@ -149,11 +149,13 @@ func place_choice(mask: int) -> String:
 	if not issue.is_empty(): return issue
 	var viewport := get_viewport().get_visible_rect().size
 	_origin = ((viewport - _size).max(Vector2.ZERO) * 0.5).round()
-	issue = ClassDB.class_call_static(BACKEND, &"pre_browser_place", view, roundi(_origin.x),
-			roundi(viewport.y - _origin.y - _size.y), _pressed if _is_button(_pressed) else -1,
-			_hover if _is_button(_hover) else -1, -1, mask, 0)
+	issue = _place(roundi(_origin.x), roundi(viewport.y - _origin.y - _size.y),
+			_pressed if _is_button(_pressed) else -1, _hover if _is_button(_hover) else -1, mask)
 	if not issue.is_empty(): return issue
 	return _window(1, DETAIL_VIEWPORT, DETAIL_THUMB) if _has_help else ""
+
+func _place(x: int, y: int, pressed: int, hover: int, mask: int) -> String:
+	return ClassDB.class_call_static(BACKEND, &"pre_browser_place", view, x, y, pressed, hover, -1, mask, 0)
 
 func release_ticket() -> Array:
 	var ticket := scope.duplicate()

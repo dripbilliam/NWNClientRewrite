@@ -262,7 +262,17 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		class_chooser.prepared.connect(place)
 		class_chooser.start()
 	class_chooser.finished.connect(class_result)
-	alignment=preload("res://systems/native_alignment_chooser.gd").new();surface.add_child(alignment);alignment.configure(painter,text,base_catalog,cache_path);alignment.prepared.connect(place);alignment.finished.connect(alignment_result);alignment.start()
+	if alloy_creator!=null:
+		alignment=load("res://tools/alloy/cx_creation_alignment.gd").new()
+		add_child(alignment)
+		alignment.setup(alloy_creator,self,text,base_catalog)
+	else:
+		alignment=preload("res://systems/native_alignment_chooser.gd").new()
+		surface.add_child(alignment)
+		alignment.configure(painter,text,base_catalog,cache_path)
+		alignment.prepared.connect(place)
+		alignment.start()
+	alignment.finished.connect(alignment_result)
 	attributes=preload("res://systems/native_attributes_chooser.gd").new();surface.add_child(attributes);attributes.configure(painter,text,base_catalog,cache_path);attributes.prepared.connect(place);attributes.action_requested.connect(attributes_action);attributes.finished.connect(attributes_result);attributes.start()
 	packages=preload("res://systems/native_package_chooser.gd").new();surface.add_child(packages);packages.configure(painter,text,base_catalog,cache_path);packages.prepared.connect(place);packages.finished.connect(packages_result);packages.start()
 	skills=preload("res://systems/native_skills_chooser.gd").new();surface.add_child(skills);skills.configure(painter,text,base_catalog,cache_path);skills.prepared.connect(place);skills.action_requested.connect(skills_action);skills.finished.connect(skills_result);skills.start()
@@ -358,8 +368,11 @@ func bind_alignment(value_scope: Array,values: Dictionary,recommended: bool,acti
 	if changed and not alignment_applying and child=="alignbutton" and scope==alignment_scope:
 		serial+=1;ticket=scope+[serial,child];open_alignment()
 	return true
-func open_alignment() -> void:
-	alignment.set_context(alignment_context.data,int(alignment_context.classId),int(alignment_context.goodEvil),int(alignment_context.lawChaos),alignment_recommended,alignment_text,ticket);alignment.open()
+func open_alignment(bind:=true) -> void:
+	if bind:
+		alignment.set_context(alignment_context.data,int(alignment_context.classId),int(alignment_context.goodEvil),int(alignment_context.lawChaos),alignment_recommended,alignment_text,ticket)
+	if alloy_creator!=null: alignment.open_choice()
+	else: alignment.open()
 func main_action(tag: String,value_scope: Array) -> void:
 	if closed or not wanted or not child.is_empty() or value_scope!=scope or not phase_available(tag): return
 	if tag=="cancelbutton": finish(true); return
@@ -497,6 +510,7 @@ func alloy_dialog():
 		"racebutton":return race.subrace if race.subrace.wanted else race
 		"portraitbutton":return portrait
 		"classbutton":return class_chooser
+		"alignbutton":return alignment
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
@@ -586,10 +600,10 @@ func class_result(accepted: bool,selected: int,value_ticket: Array) -> void:
 func alignment_result(accepted: bool,selected: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="alignbutton":return
 	if not accepted:accept_child(value_ticket,2);return
-	if not alignment_commit.is_valid():alignment.open();return
+	if not alignment_commit.is_valid():open_alignment(false);return
 	alignment_applying=true;var result: Variant=alignment_commit.call(selected,scope.duplicate());alignment_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0))!=0x8001:alignment.open();return
+	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0))!=0x8001:open_alignment(false);return
 	accept_child(value_ticket,0x8001)
 func refresh() -> void:
 	if closed or not is_instance_valid(main): return

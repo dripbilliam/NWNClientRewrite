@@ -51,14 +51,14 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
             _editors = new PanelEditor?[role == Login ? 3 : 2];
-            int count = IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsAlignment ? AlignmentTags.Length : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -82,6 +82,7 @@ internal sealed partial class LiveArea
             IsChooser ? slot is >= 0 and <= 5 or >= 9 and <= 11 :
             IsCreation ? slot is >= 0 and < CreationTitle :
             Role == Connect ? slot == 1 :
+            IsAlignment ? slot is >= 0 and < 3 or >= FirstAlignment and <= LastAlignment :
             IsClassChoice ? slot is >= 0 and < 3 :
             Role is Details or Gender or Race ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
@@ -104,6 +105,7 @@ internal sealed partial class LiveArea
                 Gender => ("cg_sex", GenderTags),
                 Race => ("cg_race", RaceTags),
                 ClassChoice => ("cg_class", ClassTags),
+                Alignment => ("cg_alignment", AlignmentTags),
                 Portrait => ("cg_portrait", PortraitTags),
                 Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
@@ -118,7 +120,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
-                Gender or Race or ClassChoice => "pnl_chr_genm",
+                Gender or Race or ClassChoice or Alignment => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
@@ -380,14 +382,15 @@ internal sealed partial class LiveArea
             ? pressed ? "checkeddown" : hover ? "checkedhilite" : "checkedup"
             : pressed ? "uncheckeddown" : hover ? "hilite" : "uncheckedup";
 
-        internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending)
+        internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? alignment = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race => 15, ClassChoice => 7, _ => 0 };
-            bool Valid(int slot) => slot == -1 || IsButton(slot) || HasChoiceList && (slot == 4 ||
+            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race => 15, ClassChoice => 7, Alignment => AlignmentButtons, _ => 0 };
+            bool Valid(int slot) => slot == -1 || IsButton(slot) || IsAlignment && slot == 4 || HasChoiceList && (slot == 4 ||
                 slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count) ||
                 IsPortrait && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count;
-            if ((HasCreationHelp || IsPortrait) && _requested || IsGender && checks == 3 ||
+            if (IsAlignment != alignment.HasValue || alignment is < -1 or > 8 ||
+                (HasCreationHelp || IsPortrait) && _requested || IsGender && checks == 3 ||
                 IsList || HasRecord || Role is Details or Login || !Valid(pressed) || !Valid(hover) ||
                 focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
@@ -405,14 +408,21 @@ internal sealed partial class LiveArea
             if (HasChoiceList) PlaceChooserRows(x, y, pressed, hover);
             if (IsPortrait) PlacePortraits(x, y, pressed);
             if (pending) focus = pressed = hover = -1;
+            int marked = alignment is >= 0 ? 1 << (FirstAlignment + alignment.Value) : 0;
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
                 if (!IsButton(slot)) continue;
                 string clip;
-                if (HasChoiceList || IsPortrait)
+                if (HasChoiceList || IsPortrait || IsAlignment)
                 {
                     bool active = (checks & (1 << slot)) != 0;
-                    clip = !active ? "disabled" : pressed == slot ? "down" : hover == slot ? "hilite" : "up";
+                    if (IsAlignment && slot >= FirstAlignment)
+                    {
+                        // CG_ALIGNMENT sets the check after availability, including a disabled selection.
+                        bool selected = (marked & (1 << slot)) != 0;
+                        clip = CheckClip(selected, active && pressed == slot, active && !selected && hover == slot);
+                    }
+                    else clip = !active ? "disabled" : pressed == slot ? "down" : hover == slot ? "hilite" : "up";
                     if (!_placed || ((_enabled ^ checks) & (1 << slot)) != 0)
                     {
                         float light = active ? 1 : .5f;
@@ -438,7 +448,8 @@ internal sealed partial class LiveArea
             _pending = pending;
             _checked = Role == Profile && checks != 0;
             if (Role is Filters or Gender) _checks = checks;
-            if (HasChoiceList || IsPortrait) _enabled = checks;
+            if (IsAlignment) _checks = marked;
+            if (HasChoiceList || IsPortrait || IsAlignment) _enabled = checks;
             if (!_placed) HitFeed.Fold();
             _placed = true;
         }
@@ -628,6 +639,7 @@ internal sealed partial class LiveArea
                     chooser = IsChooser ? ChooserStats : null,
                     creation = IsCreation ? new { encouraged = _creationEncouraged, record = RecordStats } : null,
                     gender = IsGender ? DescriptionReceipt() : null,
+                    alignment = IsAlignment ? DescriptionReceipt() : null,
                     race = IsRace ? ChooserStats : null,
                     classChoice = IsClassChoice ? ChooserStats : null,
                     portrait = IsPortrait ? PortraitStats : null,

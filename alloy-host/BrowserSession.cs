@@ -132,6 +132,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreAlignmentPlace(int view, int x, int y, int pressed, int hover, int enabled, int selected)
+    {
+        try { RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, false, selected); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreCreationPlace(int view, int x, int y, int pressed, int hover, int enabled, int encouraged)
     {
         try { RequireBrowser(view).PlaceCreation(x, y, pressed, hover, enabled, encouraged); return 0; }

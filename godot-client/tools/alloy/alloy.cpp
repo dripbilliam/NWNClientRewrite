@@ -367,6 +367,7 @@ struct Client {
  int (*pre_login_place)(int, int, int, int, int, int, int, int);
  int (*pre_login_drop)(int, int, int, int, int, int*);
  int (*pre_creation_place)(int, int, int, int, int, int, int);
+ decltype(pre_creation_place) pre_alignment_place;
  decltype(pre_creation_place) pre_portrait_begin;
  int (*pre_list_place)(int, int, int, int, int, int, int, int, int);
  int (*pre_record_begin)(int, int, int, const char*, const char*);
@@ -583,6 +584,7 @@ void bind_client() {
  bind("PreLoginPlace", api.pre_login_place);
  bind("PreLoginDrop", api.pre_login_drop);
  bind("PreCreationPlace", api.pre_creation_place);
+ bind("PreAlignmentPlace", api.pre_alignment_place);
  bind("PrePortraitBegin", api.pre_portrait_begin);
  bind("PreListPlace", api.pre_list_place);
  bind("PreRecordBegin", api.pre_record_begin);
@@ -1716,7 +1718,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreAlignmentPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1791,6 +1793,7 @@ Method methods[] = {
  {Op::PreLoginDrop, "pre_login_drop", "iiiii", {"view", "action", "x", "y", "value"}},
  {Op::PreCreationPlace, "pre_creation_place", "iiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "encouraged"}},
  {Op::PrePortraitBegin, "pre_portrait_begin", "iiiiiii", {"view", "count", "selected", "choices", "range", "step", "columns"}},
+ {Op::PreAlignmentPlace, "pre_alignment_place", "iiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "selected"}},
  {Op::PreListPlace, "pre_list_place", "iiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "sort", "pages"}},
  {Op::PreRecordBegin, "pre_record_begin", "iiiss", {"view", "page", "enabled", "title", "portrait"}},
  {Op::PreRecordField, "pre_record_field", "iss", {"view", "hook", "text"}},
@@ -2455,6 +2458,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::PrePortraitBegin:
    rc = client.pre_portrait_begin(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::PreAlignmentPlace:
+   rc = client.pre_alignment_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
   case Op::PreListPlace:
    rc = client.pre_list_place(integers[0], integers[1], integers[2], integers[3], integers[4],

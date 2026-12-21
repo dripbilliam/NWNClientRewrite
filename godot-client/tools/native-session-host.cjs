@@ -1444,12 +1444,27 @@ async function finish(reason){
        v.rail,v.button,v.texture,v.preview,v.previewTexture].every(positive)&&
       [v.part,v.recipe,v.previewPart,v.previewRecipe].every(valid));
     };
+    const verifiedAlignment=(a,first,last,classId)=>{
+     const choice=n=>Number.isSafeInteger(n)&&n>=0&&n<9;
+     if(!a?.cancelled||!a.reopened||!a.stale||!a.accepted||!a.legacyIdle||!a.abilities||!a.disabledDenied||!a.help||
+        a.classId!==classId||![a.original,a.chosen,a.disabled,a.recommended].every(choice)||a.original===a.chosen||
+        a.chosen===a.disabled||a.chosen===a.recommended||![a.recommendBytes,a.generalBytes,a.generalVertices].every(positive)||
+        ![15,50,85].includes(a.goodEvil)||![15,50,85].includes(a.lawChaos)||
+        !Array.isArray(a.visits)||a.visits.length!==2||a.visits[1]?.returnedView!==last||!Array.isArray(a.picks))return false;
+     const chosen=16+a.chosen, disabled=16+a.disabled;
+     return a.picks.join(',')===[0,chosen,2,chosen,4,disabled,1,0,chosen,0].join(',')&&
+      a.visits.every((v,i)=>v?.role===21&&v.view>(i?a.visits[0].returnedView:first)&&v.returnedView>v.view&&
+       v.checks===(1<<chosen)&&(v.enabled&v.checks)!==0&&(v.enabled&(1<<disabled))===0&&v.button!==v.disabledButton&&
+       [v.view,v.returnedView,v.scene,v.camera,v.panel,v.issued,v.presents,v.button,v.disabledButton,
+        v.helpTitle,v.helpDescription,v.helpScene,v.helpCamera,v.helpList,v.text,v.inputBytes,v.vertices].every(positive));
+    };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
       p.role===15&&p.model==='pnl_chr_genm'&&p.view>view&&p.returnedView>p.finalView&&
       verifiedGender(p.gender,p.view,p.genderView)&&verifiedRace(p.race,p.genderView,p.raceView)&&verifiedSubrace(p,join)&&
-      verifiedPortrait(p.portrait,p.choiceView,p.portraitView)&&verifiedClass(p.classChoice,p.portraitView,p.finalView)&&
+      verifiedPortrait(p.portrait,p.choiceView,p.portraitView)&&verifiedClass(p.classChoice,p.portraitView,p.classView)&&
+      verifiedAlignment(p.alignment,p.classView,p.finalView,p.classChoice.id)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&
