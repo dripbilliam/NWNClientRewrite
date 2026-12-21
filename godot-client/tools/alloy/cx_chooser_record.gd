@@ -1,61 +1,27 @@
-extends Node
+extends "res://tools/alloy/cx_record_pages.gd"
 ## PRE_PLAYMOD's selected character. Only the approved preview ticket and
 ## active game tables supply the pregame record worker. CX owns its controls.
-const BACKEND := &"NwnAlloy"
 const Worker = preload("res://systems/native_data/character_picker_work.gd")
 const Rules = preload("res://systems/native_data/game_ui_rules.gd")
-const Values = preload("res://systems/native_data/character_record_values.gd")
 const Details = preload("res://systems/native_data/pregame_record_details.gd")
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
-const Summary = preload("res://systems/native_data/character_summary_layout.gd")
-const DETAIL_FONT := "ttf fnt_default 14"
 const Entries = preload("res://systems/native_data/character_record_entries.gd")
 
-# An original summary row changes the radio selection while retaining the
-# last real spell's description and scroll. Keep those two indices separate.
-class Page:
-	var selected := -1
-	var help_index := -1
-	var detail_top := 0
-	var list_top := 0
-
-var entries: Array = []
-var selected: int:
-	get: return _pages[_page].selected if _page > 0 else -1
-var help_index: int:
-	get: return _pages[_page].help_index if _page > 0 else -1
-var revision := 0
-var _pages: Array[Page] = [Page.new(), Page.new(), Page.new(), Page.new()]
-var _select_dirty := false
-var _help_dirty := false
-
 var work := Worker.new()
-var _chooser
 var _lobby
-var _view := -1
-var _page := -1
 var _source: Array = []
 var _dirty := false
 
 func setup(chooser) -> void:
-	_chooser = chooser
+	super.setup(chooser)
 	_lobby = chooser.owner_ui
 	add_child(work)
 	work.completed.connect(_prepared)
 
-func _reset_pages() -> void:
-	revision += 1
-	for index in _pages.size(): _pages[index] = Page.new()
-	entries.clear()
-	_select_dirty = false
-	_help_dirty = false
-
 func retire() -> void:
-	_reset_pages()
+	super.retire()
 	work.retire()
 	_source.clear()
-	_view = -1
-	_page = -1
 	_dirty = false
 
 func close() -> void:
@@ -97,7 +63,7 @@ func refresh() -> void:
 	var value := _preview()
 	var next := [scope, text.revision, _row(), value]
 	if next == _source: return
-	_reset_pages()
+	clear_selection()
 	_chooser._lists[1].top = 0
 	_chooser._lists[2].top = 0
 	_source = next
@@ -138,27 +104,14 @@ func choose_page(index: int) -> void:
 	_chooser.presented = false
 
 func admits(index: int) -> bool:
-	return _page > 0 and _view == _chooser.view and _page == _chooser.record_index and not _dirty \
-			and index >= 0 and index < entries.size() and (enabled() & (1 << _page)) != 0 \
+	return super.admits(index) and not _dirty and (enabled() & (1 << _page)) != 0 \
 			and not _source.is_empty() and _source[0] == _scope() and _source[1] == _chooser.text_owner.revision
-
-func select(index: int) -> void:
-	if not _chooser._interactive() or not admits(index): return
-	_pages[_page].selected = index
-	_select_dirty = true
-	if not entries[index].get("summary", false):
-		_pages[_page].help_index = index
-		_help_dirty = true
-		_chooser._lists[1].top = 0
 
 func _word(ref: int) -> String:
 	return _chooser.text_owner.raw({"strRef":ref})
 
 func hint(slot: int) -> String:
 	return _word(Summary.TAB_REFS[slot - 16]) if slot in [16, 17, 18, 19] and _current() else ""
-
-func _field(hook: String, value: String) -> String:
-	return ClassDB.class_call_static(BACKEND, &"pre_record_field", _view, hook, value)
 
 func _heading(value: Dictionary, model: Dictionary) -> String:
 	var classes := PackedStringArray()
@@ -199,11 +152,11 @@ func _abilities(value: Dictionary, model: Dictionary) -> String:
 			modifier = model.abilities[i].modifier
 		elif score != null:
 			modifier = Values.modifier(int(score), _chooser.text_owner.tables)
-		var error := _field("l" + Rules.ABILITIES[i].to_lower(), _word(Values.LABEL_REFS[i]))
+		var error := send_field("l" + Rules.ABILITIES[i].to_lower(), _word(Values.LABEL_REFS[i]))
 		if not error.is_empty(): return error
-		error = _field(prefix + "stat", Values.integer_text(score))
+		error = send_field(prefix + "stat", Values.integer_text(score))
 		if not error.is_empty(): return error
-		error = _field(prefix + "mod", Values.integer_text(modifier))
+		error = send_field(prefix + "mod", Values.integer_text(modifier))
 		if not error.is_empty(): return error
 	return ""
 
@@ -214,23 +167,23 @@ func _vitals(value: Dictionary, model: Dictionary) -> String:
 		hp = Values.integer_text(imported.currentHP) + "/" + Values.integer_text(imported.maximumHP)
 	elif value.has_all(["currentHitPoints", "hitPoints"]):
 		hp = Values.integer_text(value.currentHitPoints) + "/" + Values.integer_text(value.hitPoints)
-	var error := _field("hitpoints", hp)
+	var error := send_field("hitpoints", hp)
 	if not error.is_empty(): return error
-	error = _field("armorclass", Values.integer_text(imported.get("armorClass", value.get("armorClass"))))
+	error = send_field("armorclass", Values.integer_text(imported.get("armorClass", value.get("armorClass"))))
 	if not error.is_empty(): return error
-	error = _field("lac", "" if value.is_empty() else _word(321))
+	error = send_field("lac", "" if value.is_empty() else _word(321))
 	if not error.is_empty(): return error
-	error = _field("lhp", "" if value.is_empty() else _word(320))
+	error = send_field("lhp", "" if value.is_empty() else _word(320))
 	if not error.is_empty(): return error
 	var xp := Values.integer_text(model.get("experience", value.get("experience")))
-	error = _field("experience", "" if xp.is_empty() else _word(314) + ": " + xp)
+	error = send_field("experience", "" if xp.is_empty() else _word(314) + ": " + xp)
 	if not error.is_empty(): return error
 	var next := Values.integer_text(model.get("nextExperience"))
 	if int(model.get("nextMaximumRef", -1)) >= 0: next = _word(model.nextMaximumRef)
-	return _field("nextlevel", "" if next.is_empty() else _word(315) + ": " + next)
+	return send_field("nextlevel", "" if next.is_empty() else _word(315) + ": " + next)
 
 func _statistics(value: Dictionary, model: Dictionary) -> String:
-	var error := _field("racealignclass", _heading(value, model))
+	var error := send_field("racealignclass", _heading(value, model))
 	if not error.is_empty(): return error
 	error = _abilities(value, model)
 	if not error.is_empty(): return error
@@ -272,57 +225,12 @@ func _entries() -> Array:
 			return Entries.ordered(rows)
 	return []
 
-func _description(index: int) -> String:
-	if index < 0 or index >= entries.size(): return "Stale character record selection"
-	var entry: Dictionary = entries[index]
-	if not entry.description is PackedByteArray or entry.description.has(0):
-		return "Invalid pregame character description in the active code page"
-	return ClassDB.class_call_static(BACKEND, &"pre_record_description", _view, _page, index,
-			int(entry.id), entry.description)
-
-func _submit_selection() -> String:
-	if _page <= 0 or not _select_dirty: return ""
-	# Restore original help first when returning to a selected summary.
-	if _help_dirty and help_index != selected:
-		var error := _description(help_index)
-		if not error.is_empty(): return error
-	_help_dirty = false
-	_select_dirty = false
-	return _description(selected)
-
-func _publish_entries() -> String:
-	entries = _entries()
-	var error: String = ClassDB.class_call_static(BACKEND, &"pre_list_begin", _view, 2, entries.size(), -1)
-	if not error.is_empty(): return error
-	for index in entries.size():
-		var entry: Dictionary = entries[index]
-		var icon := str(entry.icon)
-		var score := Values.integer_text(entry.value) if _page == 1 else ""
-		error = ClassDB.class_call_static(BACKEND, &"pre_record_row", _view, _page, index,
-				int(entry.id), str(entry.name), "" if icon == "****" else icon, score, int(entry.get("lostAbilities", false)))
-		if not error.is_empty(): return error
-	_select_dirty = selected >= 0
-	_help_dirty = help_index >= 0
-	error = _submit_selection()
-	if not error.is_empty(): return error
-	return _chooser.prepare_scroll(2)
-
 func sync(view: int) -> String:
 	var page: int = _chooser.record_index if _chooser.page_index == 0 else -1
-	if _page == page and _view == view and (page == -1 or not _dirty): return _submit_selection()
-	# Replacing this record retires its own native controls and their picks.
-	_chooser.presented = false
-	revision += 1
-	if _page >= 0:
-		_pages[_page].detail_top = _chooser._lists[1].top
-		_pages[_page].list_top = _chooser._lists[2].top
-	_view = view
-	_page = page
+	if _page == page and _view == view and (page == -1 or not _dirty): return submit_selection()
+	change_page(view, page)
 	_dirty = false
-	entries.clear()
 	if page < 0: return ClassDB.class_call_static(BACKEND, &"pre_record_begin", view, -1, 0, "", "")
-	_chooser._lists[1].top = _pages[page].detail_top
-	_chooser._lists[2].top = _pages[page].list_top
 	var value := _row().duplicate()
 	value.merge(_preview(), true)
 	var title := ""
@@ -335,6 +243,6 @@ func sync(view: int) -> String:
 	var error: String = ClassDB.class_call_static(BACKEND, &"pre_record_begin", view, page, _available(), title, portrait)
 	if not error.is_empty(): return error
 	if page == 0: error = _statistics(value, work.result.get("record", {}))
-	else: error = _publish_entries()
+	else: error = publish_entries(_entries())
 	if not error.is_empty(): return error
 	return _chooser.prepare_scroll(1)

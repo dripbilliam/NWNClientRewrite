@@ -199,12 +199,15 @@ func request_create() -> void:
 	if alloy:
 		if not _chooser_active(): return
 		native_selection.clear()
-		native_chooser.dismiss()
+		native_chooser.leave_for_creation()
 	else: panel.hide()
 	creation_requested.emit()
 
 func _apply_alloy_state(value: Dictionary, phase: String) -> void:
 	var selecting := selecting_character()
+	# A lobby update can precede the server's creating acknowledgement.
+	var gameplay=get_tree().get("gameplay_ui")
+	if selecting and is_instance_valid(gameplay) and gameplay.creator.phase!="closed": selecting=false
 	# Only disclosed keys are eligible. No ItemList, selected index or
 	# display label mirrors either the server selection or its preview.
 	keys.clear()

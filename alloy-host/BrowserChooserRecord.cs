@@ -36,17 +36,18 @@ internal sealed partial class LiveArea
         private System.Drawing.Rectangle _recordClip, _recordTextClip;
         private int _recordPage = -1, _recordEnabled;
         private bool _recordMeasured, _recordReady;
+        private DbId RecordParent => IsCreation ? _panel : _listPage;
 
         internal void BeginRecord(int page, int enabled, string title, string portrait)
         {
             RequireActive();
-            if (!IsChooser || _requested || page is < -1 or > 3 || (enabled & ~15) != 0 ||
+            if (!HasRecord || _requested || page is < -1 or > 3 || IsCreation && page < 0 || (enabled & ~15) != 0 ||
                 page != 0 && portrait.Length != 0 ||
                 page < 0 && (enabled != 0 || title.Length != 0 || portrait.Length != 0) ||
                 portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
                 portrait.Length != 0 && string.IsNullOrWhiteSpace(portrait))
                 throw new InvalidDataException("Invalid character chooser record.");
-            ReleaseLobbyPage();
+            if (IsChooser) ReleaseLobbyPage();
             ReleaseRecord();
             _presents = _issued = 0;
             if (page < 0) return;
@@ -54,15 +55,25 @@ internal sealed partial class LiveArea
             {
                 _recordPage = page;
                 _recordEnabled = enabled;
-                // PRE_PLAYMOD clips CPanelCharSheet(mode 0) to the installed details page.
-                // Keep the attachment to CharTab.Pages while giving that view its own camera.
+                // PRE_PLAYMOD supplies a fixed details page. CG_MAIN attaches the same
+                // sheet directly, with its authored width and resizebar position.
                 const float unit = TextObjects.UnitPerPixel;
-                Vector3 origin = PanelHook(_listPage, "Pages");
+                string hook = IsCreation ? "charactersheet" : "Pages";
+                Vector3 origin = PanelHook(RecordParent, hook);
                 (_recordScene, _recordCamera) = MapScene("pnl_chrsht2");
-                _recordPanel = PartyControl("pnl_chrsht2", _scene, _listPage, "Pages");
+                _recordPanel = PartyControl("pnl_chrsht2", _scene, RecordParent, hook);
                 ObjectSlots.JoinScene(_recordPanel, Facade.ObjectShell(_recordPanel), _recordScene,
                     SceneDb.SceneFacade[_recordScene.Index]);
-                SetSheetHookY(_recordPanel, "resizebar", origin.Y - _recordBox.W * unit);
+                if (IsCreation)
+                {
+                    HitFeed.Fold();
+                    Vector4 header = SheetBox(SceneDb.HitObjBMin[_recordPanel.Index], SceneDb.HitObjBMax[_recordPanel.Index]);
+                    float height = (origin.Y - PanelHook(_recordPanel, "resizebar").Y) / unit;
+                    if (!float.IsFinite(height) || height <= header.W)
+                        throw new InvalidDataException("Invalid character creation sheet height.");
+                    _recordBox = new(origin.X / unit, -origin.Y / unit, MathF.Round(header.Z), MathF.Round(height));
+                }
+                else SetSheetHookY(_recordPanel, "resizebar", origin.Y - _recordBox.W * unit);
                 _recordFooter = PartyControl("ctl_chrsht_nosiz", _recordScene, _recordPanel, "resizebar");
                 _recordTitle = SheetLabel(_recordScene, _recordPanel, WindowInputs.EncodeChat(title), "title", 1, 1, 1);
                 for (int i = 0; i < _recordTabs.Length; ++i)
@@ -109,8 +120,8 @@ internal sealed partial class LiveArea
         private void RequireRecord(bool document)
         {
             RequireActive();
-            if (!IsChooser || _requested || _recordPage < 0 || !View(_recordScene, _recordCamera) ||
-                !Child(_recordPanel, _recordScene, _listPage) || !Child(_recordBody, _recordScene, _recordPanel) ||
+            if (!HasRecord || _requested || _recordPage < 0 || !View(_recordScene, _recordCamera) ||
+                !Child(_recordPanel, _recordScene, RecordParent) || !Child(_recordBody, _recordScene, _recordPanel) ||
                 !Child(_recordTitle, _recordScene, _recordPanel) || !Child(_recordFooter, _recordScene, _recordPanel) ||
                 document && (!View(_recordTextScene, _recordTextCamera) ||
                     !Child(_recordList, _recordScene, _recordBody) || !Child(_recordText, _recordTextScene, _recordList)))
@@ -247,7 +258,7 @@ internal sealed partial class LiveArea
 
         private void RequestRecordView()
         {
-            if (_chooserPage != 0) return;
+            if (IsChooser && _chooserPage != 0) return;
             RequireRecord(true);
             if (!_recordReady) throw new InvalidOperationException("Missing character record scroll state.");
             _recordClip = SubmitChooserView(_recordScene, _recordCamera);

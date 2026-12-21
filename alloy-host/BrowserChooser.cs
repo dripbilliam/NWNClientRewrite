@@ -53,8 +53,8 @@ internal sealed partial class LiveArea
             Vector4 rect = SheetBox(SceneDb.HitObjBMin[_panel.Index], SceneDb.HitObjBMax[_panel.Index]);
             _extent = new(MathF.Round(rect.X), MathF.Round(rect.Y), MathF.Round(rect.Z), MathF.Round(rect.W));
             // NWNAnalog's local update and status messages sit immediately outside the original frame.
-            Message(ChooserNotice, _extent.Y - 28, 26);
-            Message(ChooserStatus, _extent.Y + _extent.W + 4, 45);
+            CreateCharacterMessage(ChooserNotice, frame, style, _extent.Y - 28, 26, false);
+            CreateCharacterMessage(ChooserStatus, frame, style, _extent.Y + _extent.W + 4, 45, true);
             _extent.Y -= 28;
             _extent.W += 28 + 4 + 45;
             MeasureChooserPage();
@@ -82,36 +82,37 @@ internal sealed partial class LiveArea
                 return node;
             }
 
-            void Message(int slot, float top, float height)
-            {
-                const float unit = TextObjects.UnitPerPixel;
-                DbId text = _labels[slot] = TextObjects.Create(_scene, -1);
-                if (text.IsNull || TextSlots.SetFont(text, JournalName(style, "AurString_Font")) < 0)
-                    throw new InvalidDataException("Missing character chooser message font.");
-                TextSlots.AttachToPart(text, _panel, JournalAnchor(_panel, frame), 1);
-                if (TextSlots.SetPositionOffset(text, new(_extent.X * unit, -top * unit, .1f)) == 0)
-                    throw new InvalidOperationException("CX refused the character chooser message position.");
-                TextSlots.SetTextWrapping(text, slot == ChooserStatus);
-                TextSlots.SetAlignment(text, slot == ChooserNotice ? .5f : 0);
-                TextSlots.SetMaxWidth(text, _extent.Z * unit);
-                TextSlots.SetMaxHeight(text, height * unit);
-                DbAnim.ComposeFor(text);
-            }
+        }
+
+        private void CreateCharacterMessage(int slot, string frame, GffStruct style, float top, float height, bool wrap)
+        {
+            const float unit = TextObjects.UnitPerPixel;
+            DbId text = _labels[slot] = TextObjects.Create(_scene, -1);
+            if (text.IsNull || TextSlots.SetFont(text, JournalName(style, "AurString_Font")) < 0)
+                throw new InvalidDataException("Missing character panel message font.");
+            TextSlots.AttachToPart(text, _panel, JournalAnchor(_panel, frame), 1);
+            if (TextSlots.SetPositionOffset(text, new(_extent.X * unit, -top * unit, .1f)) == 0)
+                throw new InvalidOperationException("CX refused the character panel message position.");
+            TextSlots.SetTextWrapping(text, wrap);
+            TextSlots.SetAlignment(text, wrap ? 0 : .5f);
+            TextSlots.SetMaxWidth(text, _extent.Z * unit);
+            TextSlots.SetMaxHeight(text, height * unit);
+            DbAnim.ComposeFor(text);
         }
 
         private void SetChooserLabel(int slot, string value)
         {
             if (_requested) throw new InvalidOperationException("Cannot change a submitted chooser label.");
             DbId text = _labels[slot];
-            if (slot is ChooserStatus or ChooserNotice)
+            if (IsCreation ? slot == CreationStatus : slot is ChooserStatus or ChooserNotice)
             {
                 if (value.Length == 0 && TextObjects.Of(text) is { LineCount: 0 })
                     TextSlots.SetText(text, ReadOnlySpan<byte>.Empty);
-                SetStoreText(text, WindowInputs.EncodeChat(value), slot == ChooserStatus);
+                SetStoreText(text, WindowInputs.EncodeChat(value), IsCreation || slot == ChooserStatus);
                 return;
             }
             if (string.IsNullOrWhiteSpace(value)) throw new InvalidDataException($"Empty character chooser label {slot}.");
-            SetStoreText(text, value, slot == 6);
+            SetStoreText(text, value, IsChooser && slot == 6);
         }
 
         private void RequireChooser()

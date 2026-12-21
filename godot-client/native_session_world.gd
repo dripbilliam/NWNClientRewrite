@@ -2143,6 +2143,9 @@ func run() -> void:
 		if stock_options.visible: return stock_options.escape()
 		if is_instance_valid(character_lobby) and is_instance_valid(character_lobby.connect_status) and character_lobby.connect_status.escape(): return true
 		if is_instance_valid(character_lobby) and character_lobby.alloy and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.escape(): return true
+		if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_party and gameplay_ui.creator.phase!="closed":
+			var front=gameplay_ui.creator.source_frontend
+			if is_instance_valid(front) and front.main.escape(): return true
 		if is_instance_valid(server_browser) and server_browser.wanted: return server_browser.escape()
 		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and loading_screen.world_ready()
 		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced or holding_loading_screen): cancel_loading(); return true
@@ -2251,6 +2254,10 @@ func open_pending_creation() -> void:
 	if not creation_entry_current(int(request.connection)):
 		pending_creator.clear();return
 	if not is_instance_valid(gameplay_ui):return
+	if character_lobby.alloy and not is_instance_valid(gameplay_ui.creator.source_frontend):
+		var pregame=render_menu.pregame if is_instance_valid(render_menu) else null
+		if not is_instance_valid(pregame) or not is_instance_valid(pregame.painter) or pregame.catalog==null:return
+		gameplay_ui.creator.configure_source(pregame.painter,pregame.text,pregame.catalog,pregame.cache_path)
 	pending_creator.clear()
 	if gameplay_ui.creator.phase=="closed":gameplay_ui.creator.open(int(request.connection))
 func apply_window_appearance() -> void:
@@ -2529,7 +2536,7 @@ func _profile_tick() -> void:
 			if is_instance_valid(input_owner): input_owner.process_mode=Node.PROCESS_MODE_DISABLED
 	if not pending_creator.is_empty():open_pending_creation()
 	# Pregame source readiness may arrive after the first creation request.
-	if not closing and is_instance_valid(gameplay_ui) and gameplay_ui.creator.phase!="closed" and not is_instance_valid(gameplay_ui.creator.source_frontend) and is_instance_valid(render_menu):
+	if not closing and is_instance_valid(gameplay_ui) and not gameplay_ui.alloy_party and gameplay_ui.creator.phase!="closed" and not is_instance_valid(gameplay_ui.creator.source_frontend) and is_instance_valid(render_menu):
 		var pregame=render_menu.pregame
 		if is_instance_valid(pregame) and is_instance_valid(pregame.painter) and pregame.catalog!=null: gameplay_ui.creator.configure_source(pregame.painter,pregame.text,pregame.catalog,pregame.cache_path)
 	if not closing and is_instance_valid(gameplay_ui) and gameplay_ui.desktop.level_owner!=null and not gameplay_ui.desktop.level_owner.source_configured and is_instance_valid(render_menu):

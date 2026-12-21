@@ -85,7 +85,7 @@ func configure(viewport: Window) -> String:
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"pre_login_open", &"pre_login_place", &"pre_login_drop",
-			&"pre_record_begin", &"pre_record_field", &"pre_record_details", &"pre_record_row", &"pre_record_description", &"pre_lobby_info",
+			&"pre_record_begin", &"pre_record_field", &"pre_record_details", &"pre_record_row", &"pre_record_description", &"pre_lobby_info", &"pre_creation_place",
 			&"pre_list_place", &"pre_list_begin", &"pre_list_row", &"pre_list_window", &"pre_list_rail",
 			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_details_place", &"pre_details_rail", &"pre_browser_bounds",
 			&"pre_browser_pick", &"pre_browser_input", &"pre_browser_pointer", &"pre_browser_text", &"pre_browser_close",
@@ -382,7 +382,7 @@ func _entry_covered(session, page: PreMain) -> bool:
 
 func release_chooser(chooser) -> void:
 	# The session catalog is retired synchronously, before the next UI tick.
-	if is_instance_valid(chooser) and _dialog == chooser: _close_main()
+	if is_instance_valid(_dialog) and (_dialog == chooser or _dialog.role == 15): _close_main()
 
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
@@ -392,17 +392,22 @@ func _main_frame(session, delta: float) -> void:
 	var joining: bool = is_instance_valid(status) and status.visible
 	var chooser = lobby.native_chooser if is_instance_valid(lobby) and lobby.alloy else null
 	var selecting: bool = is_instance_valid(chooser) and chooser.visible
-	if joining and selecting:
-		_accept("Overlapping CX join and character selection")
+	var game = session.get("gameplay_ui")
+	var creator = game.creator if is_instance_valid(game) and game.alloy_party else null
+	var front = creator.source_frontend if is_instance_valid(creator) and creator.phase != "closed" else null
+	var creation = front.main if is_instance_valid(front) and not front.closed and front.child.is_empty() else null
+	var creating: bool = is_instance_valid(creation) and creation.visible
+	if (joining and selecting) or (creating and (joining or selecting)):
+		_accept("Overlapping CX connection, selection or creation")
 		return
-	if (joining and not status.is_current()) or (selecting and not chooser.is_current()):
+	if (joining and not status.is_current()) or (selecting and not chooser.is_current()) or (creating and not creation.is_current()):
 		# A direct join can precede the base catalog. Retire the last
 		# interactive browser view while the status screen is waiting.
 		_close_main()
 		return
-	var current: bool = not joining and not selecting and is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
+	var current: bool = not joining and not selecting and not creating and is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
 	var entry: bool = current and browser.entry_menu.visible
-	var dialog = status if joining else chooser if selecting else null
+	var dialog = status if joining else chooser if selecting else creation if creating else null
 	var notice = null
 	if selecting and is_instance_valid(lobby.confirmation) and lobby.confirmation.visible:
 		if not lobby.confirmation.is_current():
@@ -432,7 +437,7 @@ func _main_frame(session, delta: float) -> void:
 			dialog = null
 			notice = null
 	var browsing: bool = entry or dialog != null
-	var ui = chooser if selecting else browser if browsing and not joining else (menu.pregame if is_instance_valid(menu) else null)
+	var ui = creation if creating else chooser if selecting else browser if browsing and not joining else (menu.pregame if is_instance_valid(menu) else null)
 	if not browsing and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
 		_close_main()
 		return

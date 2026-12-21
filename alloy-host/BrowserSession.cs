@@ -132,6 +132,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreCreationPlace(int view, int x, int y, int pressed, int hover, int enabled, int encouraged)
+    {
+        try { RequireBrowser(view).PlaceCreation(x, y, pressed, hover, enabled, encouraged); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreListPlace(int view, int x, int y, int pressed, int hover, int enabled, int checks, int sort, int pages)
     {
         try
@@ -211,7 +218,7 @@ public static unsafe partial class LiveClient
         try
         {
             var panel = RequireBrowser(view);
-            if (panel.IsChooser && list == 2) panel.BeginRecordRows(count, selected);
+            if (panel.HasRecord && list == 2) panel.BeginRecordRows(count, selected);
             else if (panel.IsChooser && list == 3) panel.BeginLobbyPlayers(count, selected);
             else panel.BeginListRows(list, count, selected);
             return 0;
@@ -241,8 +248,8 @@ public static unsafe partial class LiveClient
             var panel = RequireBrowser(view);
             var range = list switch
             {
-                1 when panel.IsChooser => panel.RecordWindow(top, sizeTime),
-                2 when panel.IsChooser => panel.RecordRowWindow(top, sizeTime),
+                1 when panel.HasRecord => panel.RecordWindow(top, sizeTime),
+                2 when panel.HasRecord => panel.RecordRowWindow(top, sizeTime),
                 3 when panel.IsChooser => panel.LobbyPlayersWindow(top, sizeTime),
                 4 when panel.IsChooser => panel.LobbyInfoWindow(top, sizeTime),
                 _ => panel.ListWindow(list, top, sizeTime)
@@ -259,8 +266,8 @@ public static unsafe partial class LiveClient
         try
         {
             var panel = RequireBrowser(view);
-            if (panel.IsChooser && list == 1) panel.SetRecordRail(time, offset, Text(up), Text(down));
-            else if (panel.IsChooser && list == 2) panel.SetRecordRowRail(time, offset, Text(up), Text(down));
+            if (panel.HasRecord && list == 1) panel.SetRecordRail(time, offset, Text(up), Text(down));
+            else if (panel.HasRecord && list == 2) panel.SetRecordRowRail(time, offset, Text(up), Text(down));
             else if (panel.IsChooser && list == 3) panel.SetLobbyRail(time, offset, Text(up), Text(down));
             else panel.SetListRail(list, time, offset, Text(up), Text(down));
             return 0;

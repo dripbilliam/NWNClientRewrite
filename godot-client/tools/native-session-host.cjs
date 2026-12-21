@@ -1373,6 +1373,15 @@ async function finish(reason){
       Array.isArray(proof.returns)&&proof.returns.length===2&&proof.returns.every(positive)&&proof.returns[0]!==proof.returns[1]&&
       wire?.sent.join(',')==='1,2,1,2'&&wire.received===0&&wire.closedBeforePlay===true&&wire.extended===true;
     };
+    const verifiedCreation=(p,view,connection)=>{
+     const pair=report.chooserDrafts?.find(d=>d.connection===connection);
+     return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
+      p.role===15&&p.model==='pnl_chr_genm'&&p.view>view&&p.returnedView>p.view&&
+      [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
+       p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
+      Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&
+      p.stale&&p.restored&&p.unchanged&&p.legacyIdle&&!report.nativeCreation&&!report.nativeExportRequests;
+    };
     const picks=report.chooserAdmissions;
     report.chooserVerified=!!(report.connectVerified&&Array.isArray(check?.choosers)&&check.choosers.length===2&&
      Array.isArray(picks)&&picks.length===2&&check.choosers.every((p,i)=>{
@@ -1385,7 +1394,7 @@ async function finish(reason){
        p.picks.join(',')===(p.filterClick?'5,':'')+p.slot+',3'&&
        r?.index===p.index&&r.model==='ctl_pre_btn_char'&&r.clip==='checkedup'&&r.portrait&&
        [r.nameText,r.nameVertices,r.captionText,r.captionVertices,r.button].every(positive)&&r.recipe>=0&&
-       verifiedLobbyPages(p.lobbyPages,p.connection)&&verifiedRecordTabs(p.recordTabs)&&sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
+       verifiedCreation(p.creation,p.view,p.connection)&&verifiedLobbyPages(p.lobbyPages,p.connection)&&verifiedRecordTabs(p.recordTabs)&&sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
        [sheet.scene,sheet.panel,sheet.body,sheet.title,sheet.portrait,sheet.vertices,sheet.lines,sheet.viewport].every(positive)&&
        (sheet.total<=sheet.viewport||sheet.top>0&&p.detailWheel>0)&&
        c?.role===14&&positive(c.presents)&&positive(c.issued)&&c.view>p.view&&c.dismiss===['escape','cancel'][i]&&
@@ -2617,6 +2626,9 @@ async function finish(reason){
   }
   if(message.kind==='lobby-play'){
    if(connectTrial){
+    const draft=report.chooserDrafts?.find(d=>d.connection===message.connection);
+    if(!draft?.began||!draft.cancelled||lobby.creating||session.characterSubmitted||session.characterUploaded)
+     throw Error('The isolated chooser must cancel its untouched draft before Play');
     const wire=report.chooserPageWire.find(w=>w.connection===message.connection);
     // Play would close the subscription itself, hiding a missing tab close.
     wire.closedBeforePlay=!!(lobby.connection===message.connection&&session===lobby.session&&!session.closed&&
@@ -2632,6 +2644,7 @@ async function finish(reason){
    await lobby.play(message);return;
   }
   if(message.kind==='lobby-disconnect'){lobby.requireOwner(message);if(lobby.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');rememberVaultId(lobby.session);const cleanup=directPortal.cancel(lobby.session,message.connection),leaving=lobby.leave(message);await Promise.all([cleanup,leaving]);return;}
+  if(message.kind==='lobby-export'&&connectTrial)throw Error('Export is forbidden during the isolated chooser trial');
   if(message.kind==='lobby-export'){report.nativeExportRequests=(report.nativeExportRequests??0)+1;if(actionQuickbarCheck&&session?.world.quickbar[35]?.type===18)report.quickbarMacroExportRequested={at:Date.now(),index:35};await lobby.export(message);return;}
   if(message.kind==='lobby-cancel-join'){
    lobby.requireOwner(message);if(!lobby.snapshot().canCancelJoin)throw Error('No connection attempt to cancel');const retiring=session,connection=lobby.connection,cleanup=directPortal.cancel(lobby.session,connection),leaving=lobby.cancelJoin(message);await Promise.all([cleanup,leaving]);
@@ -2646,13 +2659,24 @@ async function finish(reason){
   if(message.kind==='creation-proof'){if(!creationCheck||!ownsConnection(message))return;if(creationApplyDiagnostic)creationApplyDiagnostic.record('native',{kind:message.kind,phase:'Source controls completed',checks:message.checks,connection:message.connection});report.creationProof=message;if(creationReconnectFrom)report.creationReconnectSelection=message.reconnectSelection??{success:false};if(!message.success)void finish('Native character creation probe failed: '+JSON.stringify(message.failures));return;}
   if(message.kind.startsWith('native-creation-')){
    if(!ownsConnection(message))throw Error('Character creation belongs to a retired connection');
+   if(connectTrial){
+    const pair=(report.chooserDrafts??=[]).find(d=>d.connection===message.connection);
+    const begin=message.kind==='native-creation-begin',cancel=message.kind==='native-creation-cancel';
+    if(session.characterSubmitted||session.characterUploaded||lobby.pageIndex||(!begin&&!cancel)||
+       (begin&&(lobby.creating||pair))||(cancel&&(!lobby.creating||!pair?.began||pair.cancelled||pair.draft!==message.draft)))
+     throw Error('Only one New and matching Cancel are permitted per isolated chooser connection');
+   }
    // Capture the requesting draft before any asynchronous character upload.
    // A reply must never inherit a replacement global session/draft identity.
    const creationOwner=session,creationReply={kind:'native-creation-result',connection:message.connection,draft:message.draft,operation:message.kind};
    try{
     if(!Number.isSafeInteger(message.draft)||message.draft<1)throw Error('Character creation draft is unavailable');
-    if(message.kind==='native-creation-begin'){if(!lobby.selectable()||!session.resourceResult?.ready)throw Error('Character creation is not available');lobby.creating=true;lobby.emit();}
-    else if(message.kind==='native-creation-cancel'){if(session.characterUploaded||session.characterSubmitted)throw Error('Character is already submitted');lobby.creating=false;lobby.emit();}
+    if(message.kind==='native-creation-begin'){if(!lobby.selectable()||!session.resourceResult?.ready)throw Error('Character creation is not available');
+     if(connectTrial)report.chooserDrafts.push({connection:message.connection,draft:message.draft,began:true,cancelled:false});
+     lobby.creating=true;lobby.emit();}
+    else if(message.kind==='native-creation-cancel'){if(session.characterUploaded||session.characterSubmitted)throw Error('Character is already submitted');
+     if(connectTrial)report.chooserDrafts.find(d=>d.connection===message.connection).cancelled=true;
+     lobby.creating=false;lobby.emit();}
     else if(message.kind==='native-creation-submit'){
      if(!lobby.creating||!lobby.selectable()||typeof message.data!=='string'||message.data.length>4*1024*1024)throw Error('Character submission is stale or too large');
      const bytes=Buffer.from(message.data,'base64');try{if(bytes.toString('base64')!==message.data)throw Error('Invalid character encoding');report.nativeCreation={bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),nativeGenerated:true};if(creationCheck){const {parseGff,getGffFieldTypes,getGffStructType}=await import('../../src/gff.js');const creationRoot=parseGff(bytes,'BIC ').root;report.nativeCreation.hitpoints=require('./native-creation-hp-proof.cjs').snapshot(creationRoot,getGffFieldTypes);if(arg('creation-class')==='cleric'){const classProof=require('./native-creation-class-proof.cjs');report.nativeCreation.classFields=classProof.snapshot(creationRoot,getGffStructType,getGffFieldTypes);report.nativeCreation.classShape=classProof.verifySource(report.nativeCreation.classFields);if(!report.nativeCreation.classShape.success)throw Error('Native Cleric upload field shape differs from original first-level writer');}}await creationOwner.selectCharacter(bytes,{createOnServer:creationOwner.localVaultAllowed!==true});}finally{bytes.fill(0);}

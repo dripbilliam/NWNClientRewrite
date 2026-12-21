@@ -8,6 +8,7 @@ signal status_dismissed(status: String,scope: Array)
 const Flow=preload("res://systems/native_data/creation_main_state.gd")
 var flow:=Flow.new()
 var main
+var alloy_creator
 var portrait
 var gender
 var gender_scope: Array=[]
@@ -194,10 +195,13 @@ func ensure_lists() -> void:
 		page.configure_view(main.frame,main.summary_view.definition.models,main.models,main.summary_view.pages[index].size,index,summary_art,list_identity,list_available)
 		summary_lists[str(index)]=page; page.show()
 func pull_summary() -> void:
-	if closed or not is_instance_valid(main.summary_view) or summary_scope!=scope or not summary_provider.is_valid(): return
+	if closed or (alloy_creator==null and not is_instance_valid(main.summary_view)) or summary_scope!=scope or not summary_provider.is_valid(): return
 	var identity:=scope.duplicate(); var epoch:=generation; var provider:=summary_provider
 	var value: Variant=provider.call(identity,flow.summary_mask,main.text_owner.raw({"strRef":61826}))
 	if closed or epoch!=generation or scope!=identity or summary_scope!=identity or provider!=summary_provider: return
+	if alloy_creator!=null:
+		summary_model=value if value is Dictionary and value.get("scope",[])==identity else {}
+		return
 	if not value is Dictionary or value.get("scope",[])!=identity:
 		summary_model={}; summary_portrait_key=[]; main.summary_view.clear_values(main.text_owner.raw({"strRef":61826})); main.summary_view.portrait.texture=null
 		if is_instance_valid(summary_art): summary_art.unbind(main.summary_view.portrait)
@@ -214,7 +218,13 @@ func pull_summary() -> void:
 		if not str(value.get("portrait","")).is_empty(): summary_art.bind_portrait(main.summary_view.portrait,str(value.portrait))
 func configure(painter,text,base_catalog,cache_path: String) -> void:
 	layer=40; surface=Control.new(); add_child(surface); surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); surface.mouse_filter=Control.MOUSE_FILTER_STOP; surface.hide()
-	main=preload("res://systems/native_creation_main_frame.gd").new(); surface.add_child(main); main.configure(painter,text,base_catalog,cache_path); main.prepared.connect(refresh); main.action_requested.connect(main_action); main.start()
+	if alloy_creator!=null:
+		main=load("res://tools/alloy/cx_creation_main.gd").new()
+		add_child(main)
+		main.setup(alloy_creator,self,painter,text,base_catalog,cache_path)
+		main.action_requested.connect(main_action)
+	else:
+		main=preload("res://systems/native_creation_main_frame.gd").new(); surface.add_child(main); main.configure(painter,text,base_catalog,cache_path); main.prepared.connect(refresh); main.action_requested.connect(main_action); main.start()
 	gender=preload("res://systems/native_gender_chooser.gd").new();surface.add_child(gender);gender.configure(painter,text,base_catalog,cache_path);gender.prepared.connect(place);gender.finished.connect(gender_result);gender.start()
 	race=preload("res://systems/native_race_chooser.gd").new();surface.add_child(race);race.configure(painter,text,base_catalog,cache_path);race.prepared.connect(place);race.finished.connect(race_result);race.start()
 	class_chooser=preload("res://systems/native_class_chooser.gd").new();surface.add_child(class_chooser);class_chooser.configure(painter,text,base_catalog,cache_path);class_chooser.prepared.connect(place);class_chooser.finished.connect(class_result);class_chooser.start()
@@ -230,7 +240,8 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 	spells=preload("res://systems/native_spells_chooser.gd").new();surface.add_child(spells);spells.configure(painter,text,base_catalog,cache_path);spells.prepared.connect(place);spells.action_requested.connect(spells_action);spells.finished.connect(spells_result)
 	associate=preload("res://systems/native_associate_chooser.gd").new();surface.add_child(associate);associate.configure(painter,text,base_catalog,cache_path);associate.prepared.connect(place);associate.action_requested.connect(associate_action_requested);associate.finished.connect(associate_result)
 	portrait=preload("res://systems/native_portrait_chooser.gd").new(); surface.add_child(portrait); portrait.configure(painter,text,base_catalog,cache_path); portrait.prepared.connect(place); portrait.finished.connect(portrait_result); portrait.start()
-	status_view=preload("res://systems/native_creation_status.gd").new();surface.add_child(status_view);status_view.configure(painter,text,base_catalog,cache_path);status_view.prepared.connect(place);status_view.finished.connect(dismiss_status)
+	if alloy_creator==null:
+		status_view=preload("res://systems/native_creation_status.gd").new();surface.add_child(status_view);status_view.configure(painter,text,base_catalog,cache_path);status_view.prepared.connect(place);status_view.finished.connect(dismiss_status)
 	get_viewport().size_changed.connect(place)
 func bind_gender(value_scope: Array,current: int,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
@@ -413,6 +424,7 @@ func associate_result(accepted: bool,value: Dictionary,value_ticket: Array) -> v
 func open_child(tag: String,code: int=0x8010) -> void:
 	if closed or not wanted: return
 	serial+=1; child=tag; ticket=scope+[serial,tag]; main.dismiss()
+	if alloy_creator!=null: surface.show()
 	if is_instance_valid(status_view):status_view.dismiss()
 	if tag=="portraitbutton" and scope==portrait_scope and is_instance_valid(portrait_art) and portrait_catalog!=null:
 		portrait.set_context(portrait_values,current_portrait,ticket,portrait_art,portrait_catalog); portrait.open()
@@ -503,6 +515,9 @@ func alignment_result(accepted: bool,selected: int,value_ticket: Array) -> void:
 	accept_child(value_ticket,0x8001)
 func refresh() -> void:
 	if closed or not is_instance_valid(main): return
+	# Loading and editing share the same CX draft. begin() publishes the
+	# initial editing state after the bindings have all been supplied.
+	if alloy_creator!=null and not wanted: return
 	var enabled:=flow.enabled.duplicate(); enabled.cancel=true; enabled.reset=true
 	if phase in ["preparing","waiting"]:
 		for key in enabled:enabled[key]=false
@@ -514,6 +529,7 @@ func refresh() -> void:
 	main.visible=wanted and child.is_empty() and main.layout_ready
 	refresh_status()
 	if not wanted: surface.hide()
+	elif alloy_creator!=null: surface.visible=not child.is_empty()
 	place()
 func attributes_action(operation: String,index: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="abilitiesbutton" or not attributes_edit.is_valid():return
@@ -623,7 +639,7 @@ func place() -> void:
 	if closed or not is_instance_valid(surface): return
 	var extent:=get_viewport().get_visible_rect().size
 	for panel in [main,portrait,gender,race,class_chooser,alignment,attributes,packages,skills,feats,school,domains,spells,associate]:
-		if not is_instance_valid(panel) or panel.size.x<=0 or panel.size.y<=0: continue
+		if not is_instance_valid(panel) or not panel is Control or panel.size.x<=0 or panel.size.y<=0: continue
 		var factor:=minf(1.0,minf(extent.x/panel.size.x,extent.y/panel.size.y)); panel.scale=Vector2.ONE*factor; panel.position=(extent-panel.size*factor)*0.5
 	# Keep the source notice entirely within the embedded summary footprint;
 	# CG_MAIN's left-hand buttons remain visible even at smaller viewports.
@@ -632,6 +648,7 @@ func place() -> void:
 		var factor:=minf(1.0,minf(area.size.x/status_view.size.x,area.size.y/status_view.size.y))
 		status_view.scale=Vector2.ONE*factor;status_view.position=area.position+(area.size-status_view.size*factor)*0.5
 func _input(event: InputEvent) -> void:
+	if alloy_creator!=null: return
 	if not closed and wanted and child.is_empty() and phase in ["preparing","waiting"] and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
 		if phase=="preparing":finish(true)
 		get_viewport().set_input_as_handled()

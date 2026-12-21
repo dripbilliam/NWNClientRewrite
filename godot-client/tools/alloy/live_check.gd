@@ -26,6 +26,7 @@ var _chooser_sample := {}
 var _chooser_prompt := {}
 var _record_probe
 var _pages_probe
+var _creation_probe
 var profile_submitted := false
 var _first_axis := Vector3.ZERO
 var _peak := 0.0
@@ -1075,6 +1076,9 @@ func _check_chooser_prompt(lobby, chooser, renderer) -> String:
 
 # All fixtures enter through the same browser and installed character rows.
 # A select acknowledgement precedes asynchronous delivery of the BIC bytes.
+func _active_chooser_view(proof: Dictionary) -> int:
+	return int(proof.get("creation", {}).get("returnedView", proof.view))
+
 func _check_chooser(lobby, renderer) -> String:
 	const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 	var chooser = lobby.native_chooser
@@ -1082,11 +1086,15 @@ func _check_chooser(lobby, renderer) -> String:
 			or session.session_connection != lobby.connection):
 		return "Character chooser lost its connection"
 	if not _chooser_prompt.is_empty(): return _check_chooser_prompt(lobby, chooser, renderer)
+	if _creation_probe != null:
+		var creation_error: String = _creation_probe.poll(session, lobby, chooser, _chooser_sample)
+		if _chooser_sample.creation.get("restored", false): _creation_probe = null
+		return creation_error
 	if _chooser_sample.get("play", false):
 		if lobby.state.get("phase") == "character-rejected": return "Server rejected the installed character"
 		if is_instance_valid(chooser) and (chooser.visible or chooser.presented or chooser.view > 0): return ""
 		var retired: Dictionary = renderer.stats()
-		var view := int(_chooser_sample.view)
+		var view := _active_chooser_view(_chooser_sample)
 		if retired.preBrowser != null or retired.preBrowserRetired != view: return "CX retained character chooser ownership after Play"
 		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
 		if not stale is String or not "Stale" in stale: return "Retired character chooser accepted a pick"
@@ -1107,12 +1115,12 @@ func _check_chooser(lobby, renderer) -> String:
 	if _chooser_sample.is_empty():
 		if result.has("connectStatus") and not _finish_connect_status(lobby, renderer):
 			return "Missing CX connection status presentation or retirement before character selection"
-		if not result.choosers.is_empty() and result.choosers.back().view >= chooser.view:
+		if not result.choosers.is_empty() and _active_chooser_view(result.choosers.back()) >= chooser.view:
 			return "CX character chooser reused a retired view"
 		_chooser_sample = {"connection":lobby.connection, "view":chooser.view, "filterClick":false,
 			"wheel":0, "picks":[], "legacyIdle":true}
 		result.choosers.append(_chooser_sample)
-	if _chooser_sample.view != chooser.view: return "CX character chooser changed owner before Play"
+	if _active_chooser_view(_chooser_sample) != chooser.view: return "CX character chooser changed owner before Play"
 	if not chooser.automatic_selection.is_empty() or not lobby.native_selection.is_empty(): return ""
 	var choices: Array = lobby.state.get("choices", []).filter(func(row): return row.get("key") == _character)
 	if choices.size() != 1: return "Expected exactly one installed character " + _character
@@ -1209,6 +1217,11 @@ func _check_chooser(lobby, renderer) -> String:
 		if not issue.is_empty() or not proof.get("recordTabs", {}).get("restored", false): return issue
 		_record_probe = null
 		return ""
+	if result.has("connectStatus") and not proof.has("creation"):
+		if _character != CHARACTER or not proof.lobbyPages.restored or source.get("storageSource") != "installed":
+			return "New Character check requires the original installed Wizard"
+		_creation_probe = preload("res://tools/alloy/chooser_creation_check.gd").new()
+		return _creation_probe.begin(session, lobby, chooser, proof)
 	if not session.probe_browser_click(chooser, "playbutton", 3):
 		var at: Rect2 = chooser.bounds("playbutton")
 		proof.playHit = [str(at),chooser.pick(at.get_center()),str(chooser.slot_bounds(29)),str(chooser.slot_bounds(16)),str(chooser.slot_bounds(65)),chooser.presented,chooser.view]

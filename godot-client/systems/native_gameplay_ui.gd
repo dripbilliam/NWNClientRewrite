@@ -291,7 +291,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	examine_skin=preload("res://tools/alloy/cx_examine.gd").new() if alloy_party else preload("res://systems/native_examine_frame.gd").new()
 	add_child(examine_skin); examine_skin.configure(self,catalog,cache_path)
 	nui=preload("res://systems/native_nui.gd").new(); add_child(nui); nui.configure(self,nui_observer_version); nui.request.connect(request.emit)
-	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
+	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self,alloy_party); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)
 	configure_stock_window_slots()
 	if alloy_party:

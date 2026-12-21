@@ -10,6 +10,8 @@ const STEPS=["Gender","Race","Portrait","Class","Alignment","Package","Abilities
 var rules:=Rules.new()
 var ui
 var view
+var alloy:=false
+var begin_refused:=false
 var assets
 var connection:=-1
 var phase:="closed"
@@ -69,13 +71,17 @@ const SummaryValues=preload("res://systems/native_data/creation_summary_values.g
 func summary_identity() -> Array: return [connection,draft_scope]
 func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 	if dead or is_instance_valid(source_frontend): return
-	source_frontend=preload("res://systems/native_creation_frontend.gd").new(); add_child(source_frontend); source_frontend.configure(painter,text,base_catalog,cache_path)
+	source_frontend=preload("res://systems/native_creation_frontend.gd").new()
+	if alloy: source_frontend.alloy_creator=self
+	add_child(source_frontend)
+	source_frontend.configure(painter,text,base_catalog,cache_path)
 	source_frontend.finished.connect(source_finished)
 	source_frontend.command_requested.connect(source_command)
 	source_frontend.status_dismissed.connect(source_status_dismissed)
 	source_frontend.child_requested.connect(source_child_requested)
-	source_frontend.main.prepared.connect(try_enter_source)
-	tail=preload("res://systems/native_creation_tail.gd").new();add_child(tail);tail.configure(self,painter,text,base_catalog,cache_path)
+	if not alloy:
+		source_frontend.main.prepared.connect(try_enter_source)
+		tail=preload("res://systems/native_creation_tail.gd").new();add_child(tail);tail.configure(self,painter,text,base_catalog,cache_path)
 	source_frontend.gender.set_modal_owner(ui.modal_order,"other")
 	ui.modal_surfaces.bind_layer(source_frontend.gender,source_frontend)
 	source_frontend.portrait.set_modal_owner(ui.modal_order,"other")
@@ -108,7 +114,8 @@ func try_enter_source() -> void:
 	# generates an actual active-LTR name when an unedited new name is empty.
 	if rules.draft.get("familiarName")=="Familiar":rules.draft.familiarName=""
 	if rules.draft.get("companionName")=="Companion":rules.draft.companionName=""
-	refresh_source();view.reset()
+	refresh_source()
+	if is_instance_valid(view): view.reset()
 	source_frontend.begin(identity,{"classBase":int(rules.draft.get("classId",-1))},rules.rows("classes"))
 func source_finished(cancelled: bool,identity: Array) -> void:
 	if dead or phase=="closed" or identity!=summary_identity() or source_entered!=identity:return
@@ -130,12 +137,25 @@ func source_command(operation: String,identity: Array) -> void:
 func source_child_requested(tag: String,value_ticket: Array) -> void:
 	if dead or phase!="editing" or not source_frontend.owns(value_ticket) or source_entered!=summary_identity():return
 	if tag not in ["appearance","customizebutton"]:return
+	if alloy and not is_instance_valid(tail):
+		# The appearance and voice children own these resources only while
+		# the creation workflow needs them. CG_MAIN never opens a generic wizard.
+		var menu=get_tree().render_menu.pregame
+		var surface=preload("res://systems/creation_preview.gd").new()
+		add_child(surface)
+		surface.set_active(false)
+		var player=preload("res://systems/creation_audio.gd").new()
+		add_child(player)
+		_attach_creation_media(surface,player)
+		tail=preload("res://systems/native_creation_tail.gd").new()
+		add_child(tail)
+		tail.configure(self,menu.painter,menu.text,menu.catalog,menu.cache_path)
 	if is_instance_valid(tail):tail.open(value_ticket)
 func stage_source() -> void:
 	if not is_instance_valid(source_frontend): return
 	source_portrait_signature=[]
 	source_frontend.stage_draft(summary_identity(),{"classBase":int(rules.draft.get("classId",-1))},rules.rows("classes"))
-	source_frontend.bind_summary(summary_identity(),summary_source,ui.desktop.art)
+	source_frontend.bind_summary(summary_identity(),summary_source,null if alloy else ui.desktop.art)
 func summary_source(identity: Array,mask: int,prefix: String) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity() or rules.draft.is_empty(): return {}
 	var projection_key:=identity+[mask,prefix,serial,int(ui.text.revision),associate_table_revision]
@@ -152,7 +172,7 @@ func summary_source(identity: Array,mask: int,prefix: String) -> Dictionary:
 	if vitals.ready: source.merge(vitals.fields)
 	var result:=SummaryValues.compose(source,mask,rules.tables)
 	result.scope=identity.duplicate(); result.draft_revision=serial; result.portrait=str(d.portrait)+"l" if not str(d.portrait).is_empty() else ""
-	result.lists=preload("res://systems/native_data/creation_summary_lists.gd").compose(rules,ui.desktop.rules)
+	result.lists=preload("res://systems/native_data/creation_summary_lists.gd").compose(rules,ui.desktop.rules,alloy)
 	result.text_revision=int(ui.text.revision)
 	result.pending.append_array(["details","experience"])
 	for page in ["1","2","3"]:
@@ -505,12 +525,16 @@ func commit_source_alignment(selected: int,identity: Array) -> Dictionary:
 	var result:=state.result(int(rules.draft.goodEvil),int(rules.draft.lawChaos));rules.draft.goodEvil=int(result.goodEvil);rules.draft.lawChaos=int(result.lawChaos)
 	if is_instance_valid(source_frontend) and source_frontend.flow.enabled.packages:rules.reset_choices()
 	render();result.accepted=true;return result
-func configure(owner) -> void:
+func _attach_creation_media(surface,player) -> void:
+	preview=preload("res://systems/native_creation_preview.gd").new(); add_child(preview); preview.configure(ui,surface,assets)
+	voice=preload("res://systems/native_creation_voice.gd").new(); add_child(voice); voice.configure(ui.catalog,player)
+func configure(owner,use_alloy:=false) -> void:
+	alloy=use_alloy
 	ui=owner; rules.tables=ui.text.tables.duplicate(); rules.catalog=ui.catalog;synchronize_source_tables()
-	view=preload("res://systems/server_creation.gd").new(); add_child(view); view.request.connect(input)
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(ui.catalog); assets.cache_directory=ui.assets.cache_directory; assets.completed.connect(prepared)
-	preview=preload("res://systems/native_creation_preview.gd").new(); add_child(preview); preview.configure(ui,view.appearance_preview,assets)
-	voice=preload("res://systems/native_creation_voice.gd").new(); add_child(voice); voice.configure(ui.catalog,view.voice_audio)
+	if not alloy:
+		view=preload("res://systems/server_creation.gd").new(); add_child(view); view.request.connect(input)
+		_attach_creation_media(view.appearance_preview,view.voice_audio)
 	associate_names=preload("res://systems/native_associate_names.gd").new();add_child(associate_names);associate_names.prepared.connect(dispatch_associate_name);associate_names.name_ready.connect(associate_name_ready)
 	associate_work=preload("res://systems/native_data/character_picker_work.gd").new();add_child(associate_work);associate_work.completed.connect(associate_projected)
 func publish_source_table(name: String,value: Variant) -> void:
@@ -562,8 +586,11 @@ func commit_source_attributes(identity: Array) -> Dictionary:
 	render();return {"accepted":true,"code":0x8003}
 func open(scope: int) -> void:
 	if dead or phase!="closed": return
-	draft_scope+=1; connection=scope; phase="loading"; step=0; dependencies=false; status="Reading character choices…";source_feats=preload("res://systems/native_data/creation_feat_state.gd").new();source_post.reset();source_spells.close();spells_request+=1;spells_status={"ready":false};source_entered=[];source_fallback=false; view.open()
+	draft_scope+=1; connection=scope; phase="loading"; step=0; dependencies=false; status="Reading character choices…";source_feats=preload("res://systems/native_data/creation_feat_state.gd").new();source_post.reset();source_spells.close();spells_request+=1;spells_status={"ready":false};source_entered=[];source_fallback=false
+	begin_refused=false
+	if not alloy: view.open()
 	stage_source()
+	if alloy: source_frontend.main.show_loading()
 	request.emit({"kind":"native-creation-begin","connection":connection,"draft":draft_scope})
 	for name in ["packages","appearance","gender","phenotype","soundset","chargenclothes","masterfeats"]: table(name)
 	for pair in [["skin","pal_skin01"],["hair","pal_hair01"],["tattoo1","pal_tattoo01"],["tattoo2","pal_tattoo01"]]: enqueue(str(pair[1]),3,"palette",str(pair[0]))
@@ -613,7 +640,7 @@ func _process(_delta: float) -> void:
 				phase="waiting"; status="Waiting for the server to admit your character…"; render()
 				request.emit({"kind":"native-creation-submit","connection":connection,"draft":draft_scope,"data":Marshalls.raw_to_base64(build_result.bytes)})
 		build_result.clear()
-	if phase not in ["loading","recommending"] or not ui.tables_ready or not jobs.is_empty() or not resource_queue.is_empty(): return
+	if begin_refused or phase not in ["loading","recommending"] or not ui.tables_ready or not jobs.is_empty() or not resource_queue.is_empty(): return
 	if phase=="loading" and not dependencies:
 		dependencies=true
 		for data in rules.rows("racialtypes"): table(str(rules.cell(data,"FeatsTable","")))
@@ -639,6 +666,10 @@ func input_field(items: Array,label: String,key: String,max_length: int=32,multi
 	add(items,"input",label,"field",key,{"value":str(rules.draft[key]),"maxLength":max_length,"multiline":multiline,"tag":key})
 func render() -> void:
 	if phase=="closed" or dead: return
+	if alloy and source_entered!=summary_identity():
+		if phase=="editing" and rules.num(rules.cls(),"LearnScroll")!=0 and not rules.draft.get("sourceSpellChoices",false) and not rules.draft.get("packageSource",false):
+			rules.draft.known[0]=rules.spell_options(0)
+		return
 	if source_entered==summary_identity() and not source_fallback:
 		controls.clear();serial+=1;refresh_source();source_frontend.set_phase(phase,status);return
 	controls.clear(); serial+=1; var items: Array=[]; var d: Dictionary=rules.draft
@@ -844,26 +875,43 @@ func observe(state: Dictionary) -> void:
 func finish_view() -> void:
 	if is_instance_valid(tail):tail.retire()
 	associate_name_request={};associate_name_jobs.clear();associate_preview={};associate_work.retire()
-	draft_scope+=1; phase="closed";spells_request+=1;source_spells.close();spells_status={"ready":false};source_entered=[];source_fallback=false; preview.stop(); voice.reset(); view.reset()
+	draft_scope+=1; phase="closed";spells_request+=1;source_spells.close();spells_status={"ready":false};source_entered=[];source_fallback=false
+	if is_instance_valid(preview): preview.stop()
+	if is_instance_valid(voice): voice.reset()
+	if is_instance_valid(view): view.reset()
 	if is_instance_valid(source_frontend): source_frontend.dismiss()
 	closed.emit()
 func cancel() -> void:
+	if alloy and begin_refused:
+		finish_view()
+		get_tree().character_lobby.resume_lobby()
+		return
 	request.emit({"kind":"native-creation-cancel","connection":connection,"draft":draft_scope}); finish_view()
 func result(message: Dictionary) -> void:
 	if dead or phase=="closed" or int(message.get("connection",-1))!=connection or int(message.get("draft",-1))!=draft_scope:return
 	var operation:=str(message.get("operation",""))
 	if operation not in ["native-creation-begin","native-creation-submit"]:return
 	if operation=="native-creation-submit" and phase!="waiting" or operation=="native-creation-begin" and phase not in ["loading","editing"]:return
+	if alloy and operation=="native-creation-begin" and not message.get("accepted",false):
+		begin_refused=true
+		phase="loading"
+		status=str(message.get("text","Character creation failed."))
+		stage_source()
+		source_frontend.main.show_loading()
+		return
 	if not message.get("accepted",false): phase="editing" if not rules.draft.is_empty() else "loading"; status=str(message.get("text","Character creation failed.")); render()
 func close() -> void:
 	if dead: return
 	dead=true
 	if is_instance_valid(tail):tail.close()
-	preview.close(); voice.close(); assets.close()
+	if is_instance_valid(preview): preview.close()
+	if is_instance_valid(voice): voice.close()
+	assets.close()
 	associate_names.close();associate_work.close();associate_name_jobs.clear();associate_templates.clear();associate_preview={};associate_name_request={}
 	if is_instance_valid(package_names):package_names.close()
 	spells_request+=1;source_spells.close();spells_status={"ready":false}
 	if is_instance_valid(source_frontend): source_frontend.close()
 	if build_task>=0: WorkerThreadPool.wait_for_task_completion(build_task); build_task=-1
-	build_result.clear(); resource_queue.clear(); jobs.clear(); view.reset()
+	build_result.clear(); resource_queue.clear(); jobs.clear()
+	if is_instance_valid(view): view.reset()
 func _exit_tree() -> void: close()

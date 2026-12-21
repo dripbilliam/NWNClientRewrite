@@ -366,6 +366,7 @@ struct Client {
  int (*pre_login_open)(int, int, int);
  int (*pre_login_place)(int, int, int, int, int, int, int, int);
  int (*pre_login_drop)(int, int, int, int, int, int*);
+ int (*pre_creation_place)(int, int, int, int, int, int, int);
  int (*pre_list_place)(int, int, int, int, int, int, int, int, int);
  int (*pre_record_begin)(int, int, int, const char*, const char*);
  int (*pre_record_field)(int, const char*, const char*);
@@ -580,6 +581,7 @@ void bind_client() {
  bind("PreLoginOpen", api.pre_login_open);
  bind("PreLoginPlace", api.pre_login_place);
  bind("PreLoginDrop", api.pre_login_drop);
+ bind("PreCreationPlace", api.pre_creation_place);
  bind("PreListPlace", api.pre_list_place);
  bind("PreRecordBegin", api.pre_record_begin);
  bind("PreRecordField", api.pre_record_field);
@@ -1712,7 +1714,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1785,6 +1787,7 @@ Method methods[] = {
  {Op::PreLoginOpen, "pre_login_open", "iii", {"view", "owner", "world"}},
  {Op::PreLoginPlace, "pre_login_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "enabled", "selected"}},
  {Op::PreLoginDrop, "pre_login_drop", "iiiii", {"view", "action", "x", "y", "value"}},
+ {Op::PreCreationPlace, "pre_creation_place", "iiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "encouraged"}},
  {Op::PreListPlace, "pre_list_place", "iiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "sort", "pages"}},
  {Op::PreRecordBegin, "pre_record_begin", "iiiss", {"view", "page", "enabled", "title", "portrait"}},
  {Op::PreRecordField, "pre_record_field", "iss", {"view", "hook", "text"}},
@@ -2444,6 +2447,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(selected));
    break;
   }
+  case Op::PreCreationPlace:
+   rc = client.pre_creation_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
   case Op::PreListPlace:
    rc = client.pre_list_place(integers[0], integers[1], integers[2], integers[3], integers[4],
                               integers[5], integers[6], integers[7], integers[8]);
