@@ -141,6 +141,17 @@ internal sealed partial class LiveArea
 
     private bool _queuePublished;
 
+    internal void MouseQueue(uint player, out byte panel, out byte current, out int queued)
+    {
+        panel = current = 0;
+        queued = 0;
+        if (!HasPlayerPanel(player) || _queueScene.IsNull || !SceneDb.Objects.Valid(_queuePanel)) return;
+        panel = 1;
+        if (!_queuePublished || _queueOwner != player) return;
+        current = QueueSlot(0).Serial >= 0 ? (byte)1 : (byte)0;
+        queued = _queueControls.Count - 1;
+    }
+
     internal object? ActionQueueStats => !_queuePublished ? null : new
     {
         scene = _queueScene.Value, camera = _queueCamera.Value, owner = _queueOwner, view = _queueView,

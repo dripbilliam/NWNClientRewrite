@@ -145,6 +145,9 @@ export class NetworkPeer extends EventEmitter {
   if(!isNetworkBytes(bytes)||bytes.length<3||bytes[0]!==112)throw new Error('Invalid native player request');
   if(this.closed||this.disconnecting||this.login?.phase!=='admitted'||!this.window)return Promise.reject(new Error('Native game connection is not ready'));
   const major=bytes[1],minor=bytes[2],length=bytes.length;
+  // Only player and group input belongs to the local gameplay listener.
+  // Keep the original request intact, before the reliable transport splits it.
+  if((major===6||major===38)&&this.listenerCount('playerInput'))this.emit('playerInput',Uint8Array.from(bytes));
   const frames=packetizeUncompressedMessage(Uint8Array.from(bytes));
   return this.enqueue(async()=>{
    // Local cancellation is a request outcome, not a failed protocol operation.

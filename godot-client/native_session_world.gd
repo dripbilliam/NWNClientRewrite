@@ -2655,6 +2655,13 @@ func receive_profiled(message: Dictionary) -> void:
 			return
 		_alloy_renderer.device_message(session_connection, message)
 		return
+	if message.get("kind") == "cx-player-input":
+		if not is_instance_valid(_alloy_renderer):
+			fail("CX player input outside an Alloy session")
+			return
+		if is_instance_valid(gameplay_ui) and not gameplay_ui.closed and gameplay_ui.alloy_interact != null:
+			gameplay_ui.alloy_interact.player_input(session_connection, message)
+		return
 	if message.get("kind") == "arelith-door-skills":
 		if is_instance_valid(gameplay_ui) and message.get("skills") is Array:
 			gameplay_ui.door_checks.observe_skills([session_connection, int(message.generation),

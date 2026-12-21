@@ -486,6 +486,7 @@ public static unsafe partial class LiveClient
             }
             finally { FrameRegistry.Global.Run(FramePhase.PostPresent); }
             if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);
+            if (_interact?.Active?.FeedbackError is { } feedback) throw new InvalidOperationException("CX action feedback failed.", feedback);
             TexRegistry.CheckCatalogAccess();
             timing?.Window();
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);

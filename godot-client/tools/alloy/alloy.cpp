@@ -39,6 +39,7 @@ using InteractSound = int (*)(int64_t, const char*);
 struct MouseObject { uint32_t id; int kind, visible, highlightable; float pos[3]; };
 static_assert(sizeof(MouseObject) == 28);
 using MouseArea = int (*)(int64_t, MouseObject* (*)(int));
+using MouseActor = int (*)(int64_t, uint8_t*, uint32_t*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
@@ -220,8 +221,9 @@ struct Client {
  int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
  int (*cx_spell_end)(int, int64_t);
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
-                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea);
+                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea, MouseActor);
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int*);
+ int (*cx_mouse_request)(int, int64_t, const uint8_t*, int);
  int (*cx_mouse_activate)(int, int64_t, int, uint32_t, const int*, int, int64_t*);
  int (*cx_mouse_window)(int, int64_t, const int*, int, int*, float*);
  int (*cx_mouse_walk)(int, int64_t, int*);
@@ -750,6 +752,7 @@ void bind_client() {
  bind("CxSpellEnd", api.cx_spell_end);
  bind("CxInteractBegin", api.cx_interact_begin);
  bind("CxInteractKey", api.cx_interact_key);
+ bind("CxMouseRequest", api.cx_mouse_request);
  bind("CxMouseActivate", api.cx_mouse_activate);
  bind("CxMouseWindow", api.cx_mouse_window);
  bind("CxMouseWalk", api.cx_mouse_walk);
@@ -1372,6 +1375,22 @@ struct PackedInput {
 };
 
 // The callback fills the player's pinned buffer. No retained object mirrors.
+int mouse_actor(int64_t view, uint8_t* state, uint32_t* target) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view) || !state || !target) return -1;
+  Variant actor(*interact_owner, "mouse_actor", nullptr, 0);
+  if (type_of(actor.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto size = Variant(actor, "size", nullptr, 0).integer();
+  if (!size) return 0;
+  if (size != 2) return -1;
+  const auto ai = Variant(actor, 0).integer(), id = Variant(actor, 1).integer();
+  if (ai < 0 || ai > UINT8_MAX || id < 0 || id > UINT32_MAX) return -1;
+  *state = static_cast<uint8_t>(ai);
+  *target = static_cast<uint32_t>(id);
+  return 1;
+ } catch (...) { return -1; }
+}
+
 int mouse_area(int64_t view, MouseObject* (*borrow)(int)) noexcept {
  try {
   if (!current_window_owner(interact_owner, view) || !borrow) return -1;
@@ -1727,7 +1746,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
-                CxInteractBegin, CxInteractKey, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
+                CxInteractBegin, CxInteractKey, CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
@@ -1984,6 +2003,7 @@ Method methods[] = {
  {Op::CxSpellEnd, "cx_spell_end", "il", {"generation", "view"}},
  {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
  {Op::CxInteractKey, "cx_interact_key", "iliiii", {"generation", "view", "code", "down", "repeat", "free"}},
+ {Op::CxMouseRequest, "cx_mouse_request", "ilB", {"generation", "view", "bytes"}},
  {Op::CxMouseActivate, "cx_mouse_activate", "iliuI", {"generation", "view", "serial", "hovered", "types"}},
  {Op::CxMouseWindow, "cx_mouse_window", "ilI", {"generation", "view", "input"}},
  {Op::CxMouseHide, "cx_mouse_hide", "ilu", {"generation", "view", "hit"}},
@@ -3189,7 +3209,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    interact_owner.emplace(args[2]);
    rc = client.cx_interact_begin(integers[0], signed64, object_ids[3], keys.indices(), keys.count,
                                  interact_window_key, interact_window_name, interact_game_action, interact_area,
-                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area);
+                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor);
    if (rc) interact_owner.reset();
    break;
   }
@@ -3198,6 +3218,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int used{};
    rc = client.cx_interact_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5], &used);
    if (!rc) result.emplace(static_cast<int64_t>(used));
+   break;
+  }
+  case Op::CxMouseRequest: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale CX action owner";
+   Variant data(args[2]);
+   const auto length = Variant(data, "size", nullptr, 0).integer();
+   if (length < 3 || length > INT32_MAX) return "Invalid CX action request size";
+   PackedBytes storage(data);
+   rc = client.cx_mouse_request(integers[0], signed64, byte_at(storage.data, 0), static_cast<int>(length));
    break;
   }
   case Op::CxMouseActivate: {

@@ -62,8 +62,20 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
     };
    });
   }
+  const peer=owner.peer;
+  function playerInput(bytes){
+   if(!live(owner,connection)||owner.peer!==peer||owner.phase!=='playing'||!owner.areaReadySent)return;
+   const {world,areaGeneration:generation}=owner,actorId=world.localObjectId,areaId=world.areaId;
+   const actor=world.registry.get(actorId);
+   if(actor?.objectType!==5||actor.areaId!==areaId||actor.replicationRemoved||actor.destroyed)return;
+   const lifetime=world.entityDisclosures.existingToken(actor);
+   if(!Number.isSafeInteger(lifetime)||lifetime<1)return;
+   send(connection,{kind:'cx-player-input',generation,areaId,actorId,lifetime,data:Buffer.from(bytes).toString('base64')});
+  }
+  peer.on('playerInput',playerInput);
   owner.on('message',receiveAdmission);
   owner.once('closed',()=>{
+   peer.off('playerInput',playerInput);
    owner.off('message',receiveAdmission);
    retire(owner);
   });

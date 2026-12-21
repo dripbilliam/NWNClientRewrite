@@ -64,6 +64,8 @@ $symbols += 'cxrs_hotkey_handshake_standalone_accept'
 $symbols += 'cxrs_load_bar_standalone'
 $symbols += 'cxrs_mouse_look_window_target_start'
 $symbols += 'cxrs_mouse_look_window_activate'
+$symbols += 'cxrs_mouse_look_window_feedback_start'
+$symbols += 'cxrs_mouse_look_window_request'
 $lib = [System.Runtime.InteropServices.NativeLibrary]::Load($built)
 try {
     foreach ($symbol in $symbols) { [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($lib, $symbol) }

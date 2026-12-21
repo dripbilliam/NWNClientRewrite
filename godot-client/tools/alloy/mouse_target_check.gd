@@ -213,6 +213,21 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 	if target < 0: return "No matching presented hover and current CX crosshair hit"
 	var witness := Lifetime.token(desktop.objects[target])
 	var instance = world.instances[target]
+	# A placeable key over a real creature must be refused by CX. The
+	# nearby braziers would otherwise provide valid default actions.
+	if proof.kind == "creature":
+		var held: Dictionary = proof.held
+		if not held.enabled or held.keys[6] != "F9": return "Expected the isolated CX activatable binding"
+		var commands := int(session.report.get("pointer_commands", 0))
+		Keys._key(window, KEY_F9)
+		var after := _state(session, owner)
+		proof.pointed = after
+		if after.is_empty() or not after.bound or after.lastCode != KEY_F9 or after.picks != held.picks + 1 \
+				or not after.actionHeld or after.hovered != target or after.crosshair != target \
+				or after.feedback != held.feedback + 1 or after.lastFeedback != "You can't do that with your target." \
+				or after.actions != held.actions or after.walks != held.walks or after.cancellations != held.cancellations \
+				or int(session.report.get("pointer_commands", 0)) != commands:
+			return "CX activatable input ignored the live creature crosshair"
 	var examined: int = ui.stats.examines
 	desktop.activate(binding)
 	for frame in 300:
@@ -291,5 +306,9 @@ static func run(check, world, visit: Dictionary) -> String:
 		return issue
 	if proof.requests.size() != 1 or not proof.examineView.get("stale", false):
 		return "Extra Examine request or stale CX Examine view"
+	var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_request", owner.generation, owner.view, PackedByteArray())
+	if not denied is String or denied.is_empty(): return "CX accepted an empty player request"
+	issue = await preload("res://tools/alloy/mouse_feedback_check.gd").run(check, world, visit, owner, proof)
+	if not issue.is_empty(): return issue
 	proof.success = true
 	return ""

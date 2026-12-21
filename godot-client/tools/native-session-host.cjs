@@ -336,7 +336,7 @@ const send=value=>{if(scriptFloatingCheck&&scriptFloatingHarness&&value.kind==='
 const sendForConnection=(connection,value)=>{
  // These frames can include a prior-consent token. Keep them on the private
  // authenticated socket, out of the loading recorder and diagnostic traces.
- if(value.kind==='cx-device'||value.kind==='cx-device-open'||value.kind==='cx-device-close'){
+ if(value.kind==='cx-device'||value.kind==='cx-device-open'||value.kind==='cx-device-close'||value.kind==='cx-player-input'){
   if(!socket||socket.destroyed||socket.writableEnded)throw Error('Native CX device socket unavailable');
   socket.write(JSON.stringify({...value,connection})+'\n');
   return;

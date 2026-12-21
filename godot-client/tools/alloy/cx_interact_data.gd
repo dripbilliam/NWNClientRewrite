@@ -73,6 +73,12 @@ func mouse_area() -> Array:
 		else: rows.append([id, facts.type, facts.visible, facts.highlightable, facts.position])
 	return rows
 
+func mouse_actor() -> Array:
+	if _interaction_scope().is_empty(): return []
+	var state: Dictionary = ui.desktop.actor().get("replicated", {})
+	if not state.has("field8D6"): return []
+	return [int(state.field8D6), int(state.get("field8D8", 0))]
+
 func target_object(id: int, combat := true) -> Dictionary:
 	if _interaction_scope().is_empty(): return {}
 	var source: Dictionary = ui.desktop.objects.get(id, {})

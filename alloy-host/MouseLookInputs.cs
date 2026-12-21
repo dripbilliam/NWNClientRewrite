@@ -11,8 +11,50 @@ public static unsafe partial class LiveClient
     private static void StartMouseLook(InteractArea input, int alt)
     {
         MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim, &FireMouseTarget,
-            _feedbackMinors ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."));
+            _feedbackMinors ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."),
+            &ReadMouseFeedback);
         input.MouseActive = true;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte ReadMouseFeedback(MouseLookService.WindowFeedback* result)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.MouseActive || result == null || _area == null) return 0;
+            CurrentInteract(input.Generation, input.View);
+            MouseLookService.WindowFeedback facts = default;
+            _area.MouseQueue(input.Player, out facts.HasPanel, out facts.HasCurrent, out facts.QueuedCount);
+            int present = input.MouseActor(input.View, &facts.AiState, &facts.AiTarget);
+            if ((uint)present > 1 || input != _interact?.Active)
+                throw new InvalidDataException("Invalid CX mouse feedback actor.");
+            facts.HasCreature = (byte)present;
+            *result = facts;
+            ++input.FeedbackReads;
+            return 1;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.FeedbackError ??= error;
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxMouseRequest(int generation, long view, byte* bytes, int count)
+    {
+        try
+        {
+            var input = CurrentInteract(generation, view).Active!;
+            if (!input.MouseActive || bytes == null || count < 3 || bytes[0] != 112 ||
+                !MouseLookService.RequestStandalone(bytes, count))
+                throw new InvalidOperationException("CX refused the player input.");
+            ++input.RequestCount;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
     }
 
     // Return only the click requested by CX. The client must finish the

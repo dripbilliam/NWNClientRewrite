@@ -169,6 +169,45 @@ test('CX announcements precede module-ready, with exact device properties, optio
  await session.disconnect();
 });
 
+test('CX player input belongs to one admitted area and disclosed actor',async()=>{
+ const {session,submit,receive,command,privateFrames}=linkFixture();
+ const {useObjectRequest}=await import('../../../src/network_player_requests.js');
+ const packet=useObjectRequest({targetId:0x80000008});
+ const input=()=>session.peer.emit('playerInput',packet);
+ input();
+ assert.deepEqual(privateFrames,[]);
+ await submit();
+ const opened=once(session,'message'),delivery=receive(confirmation);
+ await opened;
+ await command(enabled);await command(version);await command(complete);await delivery;
+ input();
+ assert.equal(privateFrames.length,1);
+ const actor={id:0xffffffff,areaId:0x80000001,objectType:5};
+ const world=session.world;
+ world.areaId=actor.areaId;
+ world.localObjectId=actor.id;
+ world.registry.addObjectAtPos(actor.id,actor);
+ const lifetime=world.entityDisclosures.token(actor);
+ assert.ok(Number.isSafeInteger(lifetime)&&lifetime>0);
+ session.phase='playing';session.areaReadySent=true;session.areaGeneration=2;
+ input();
+ assert.deepEqual(privateFrames[1],{kind:'cx-player-input',generation:2,areaId:actor.areaId,
+  actorId:actor.id,lifetime,data:Buffer.from(packet).toString('base64')});
+ actor.replicationRemoved=true;
+ input();
+ actor.replicationRemoved=false;
+ session.areaReadySent=false;
+ input();
+ session.areaReadySent=true;
+ session.phase='transferring';
+ input();
+ assert.equal(privateFrames.length,2);
+ await session.disconnect();
+ input();
+ assert.equal(privateFrames.length,2);
+ assert.equal(session.peer.listenerCount('playerInput'),0);
+});
+
 test('Only admissible CX fields reach the peer, old queued sends expire and completion needs no contact',async()=>{
  const {session,submit,receive,link,command,connection,privateFrames,sent}=linkFixture();
  await submit();

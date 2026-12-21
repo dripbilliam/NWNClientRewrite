@@ -169,6 +169,14 @@ func sync(epoch: int, visible := true) -> String:
 	if not session._alloy_renderer.free_active(): mouse.sync(self)
 	return _failure
 
+func player_input(connection: int, message: Dictionary) -> void:
+	if not _current() or not _failure.is_empty() or session.session_connection != connection \
+			or message.get("generation") != generation or message.get("actorId") != _player \
+			or message.get("areaId") != ui.desktop.area_id or _source._interaction_scope().is_empty() \
+			or message.get("lifetime") != ui.desktop.actor().get("clientKnownLifetime"): return
+	var bytes := Marshalls.base64_to_raw(message.data)
+	_failure = ClassDB.class_call_static(BACKEND, &"cx_mouse_request", generation, view, bytes)
+
 func release(code: int) -> void:
 	if _last_view == 0 or code == 0 or not _failure.is_empty(): return
 	_failure = ClassDB.class_call_static(BACKEND, &"cx_interact_up", code)

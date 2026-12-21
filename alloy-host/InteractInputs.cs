@@ -35,7 +35,8 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, int> act,
         delegate* unmanaged<long, uint, float*, int> walk,
         delegate* unmanaged<long, byte*, int> sound,
-        delegate* unmanaged<long, nint, int> aimArea)
+        delegate* unmanaged<long, nint, int> aimArea,
+        delegate* unmanaged<long, byte*, uint*, int> mouseActor)
     {
         try
         {
@@ -43,12 +44,12 @@ public static unsafe partial class LiveClient
             if (_interact?.Active != null || _ui == 0 || _resources == null || _area?.Generation != generation ||
                 !_area.InventoryOwner(player) || view == 0 || keys == null || count != 4 || windowKey == null ||
                 windowName == null || gameAction == null || area == null || cancel == null || act == null ||
-                walk == null || sound == null || aimArea == null)
+                walk == null || sound == null || aimArea == null || mouseActor == null)
                 throw new InvalidOperationException("Invalid CX Interact admission.");
             var input = new InteractArea(generation, view, player)
             {
                 WindowKey = windowKey, WindowName = windowName, GameAction = gameAction,
-                Area = area, Cancel = cancel, Act = act, Walk = walk, Sound = sound, AimArea = aimArea
+                Area = area, Cancel = cancel, Act = act, Walk = walk, Sound = sound, AimArea = aimArea, MouseActor = mouseActor
             };
             var modifiers = new ReadOnlySpan<uint>(keys, count);
             input.Keys = new(modifiers[0], modifiers[1], modifiers[2], modifiers[3], input.Code, input.Name);
@@ -163,7 +164,7 @@ public static unsafe partial class LiveClient
             {
                 try { ReleaseFlight(); }
                 finally { MouseLookService.StopStandalone(); }
-                if (RustHost.TargetFireReady || RustHost.AimAssistReady)
+                if (RustHost.TargetFireReady || RustHost.AimAssistReady || RustHost.MouseLookReport().FeedbackReady != 0)
                     throw new InvalidOperationException("CX retained a retired mouse target owner.");
             }
         }
@@ -238,6 +239,9 @@ public static unsafe partial class LiveClient
         internal Exception? AimError;
         internal MouseLookService.WindowObject[] AimObjects = [];
         internal delegate* unmanaged<long, nint, int> AimArea;
+        internal delegate* unmanaged<long, byte*, uint*, int> MouseActor;
+        internal int RequestCount, FeedbackReads;
+        internal Exception? FeedbackError;
         internal object MouseStats
         {
             get
@@ -253,6 +257,7 @@ public static unsafe partial class LiveClient
                     scanned = r.Scanned, hits = r.Hits, fires = r.Fires,
                     drag = r.DragState, looks = r.Looks, clicks = r.Clicks, actions = r.Actions,
                     refused = r.WalksRefused, hidden = r.SelfHidden,
+                    requests = RequestCount, samples = FeedbackReads,
                     feedbackReady = r.FeedbackReady != 0, feedbackOn = r.FeedbackOn != 0,
                     sent = r.FbSent, kind = r.FbKind, target = r.FbTarget, pending = r.FbQueued,
                     attacking = r.FbAttacking != 0, aiTarget = r.FbAiTarget
