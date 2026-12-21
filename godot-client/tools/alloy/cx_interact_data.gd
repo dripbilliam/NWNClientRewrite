@@ -171,14 +171,19 @@ func interaction_area() -> Array:
 	for action: Dictionary in ui.desktop.actor().get("playerState", {}).get("actionQueue", []):
 		queue.append([int(action.type), int(action.group), int(action.target)])
 	var lock := INTERACT_INVALID
+	var hover := INTERACT_INVALID
 	if is_instance_valid(session.world_input) and session.world_input.registry == ui.world_registry:
+		# The last real CX pick, after HUD suppression. Assist candidates
+		# and the cursor's screen position are not object identities.
+		var picked := int(session.world_input.presented_hover)
+		if picked > 0 and _press_targets.has(picked) and session.world_input.last_hit.get("id") == picked:
+			hover = picked
 		var selection = session.world_input._target_selection
 		if selection != null and not selection.current.is_empty():
 			var id := int(selection.current.id)
 			if InteractLifetime.matches(ui.desktop.objects.get(id, {}), selection.selected.get("lifetime")): lock = id
 	_press_scope = scope
-	# Mouse hover isn't an action-camera crosshair.
-	return [position, INTERACT_INVALID, lock, things, queue]
+	return [position, hover, lock, things, queue]
 
 func _interaction_current() -> bool:
 	return not _press_scope.is_empty() and _interaction_scope() == _press_scope and session.world.ready_for_control() \

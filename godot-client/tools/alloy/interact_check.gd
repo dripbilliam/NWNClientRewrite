@@ -20,6 +20,15 @@ static func _key(window: Window, down: bool, repeated := false) -> void:
 static func _press(session, before: Dictionary, proof: Dictionary, previous: Dictionary) -> String:
 	var desktop = session.gameplay_ui.desktop
 	var queue: Array = desktop.actor().playerState.get("actionQueue", [])
+	var pointer = session.world_input
+	var hovered := INVALID
+	if OS.get_environment("NWNANALOG_ALLOY_MOUSE_INPUT_CHECK") == "1":
+		var subject := preload("res://tools/alloy/plate_target_check.gd")._subject(session, session.world)
+		if subject.is_empty(): return "No visible CX creature for the ordinary pointer check"
+		pointer._pointer_at(0.05, subject.point)
+		if pointer.presented_hover != subject.id or pointer.last_hit.get("id") != subject.id:
+			return "Real creature hit did not reach the ordinary hover owner"
+		hovered = subject.id
 	var sent: Array[Dictionary] = []
 	var observe := func(command: Dictionary):
 		if command.get("kind") == "native-cancel-action": sent.append(command.duplicate())
@@ -32,6 +41,8 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 	var after: Variant = session._alloy_renderer.stats().get("interact")
 	if not first is Dictionary or not after is Dictionary: return "Lost CX Interact while pressing F9"
 	proof.input = after
+	if hovered != INVALID and (first.hovered != hovered or first.actionHeld or first.crosshair != INVALID):
+		return "Ordinary hover was lost or treated as an active CX crosshair " + str(first)
 	if first.view != before.view or after.view != before.view or not first.bound or first.lastCode != KEY_F9 \
 			or first.presses != before.presses + 1 or first.picks != before.picks + 1 \
 			or first.queued != queue.size() or first.locked != INVALID or first.crosshair != INVALID \

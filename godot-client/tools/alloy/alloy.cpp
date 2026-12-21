@@ -1078,10 +1078,10 @@ struct PackedInput {
 
 // Borrow the disclosed rows only for this press. The managed receiver copies
 // each outline before returning. Nothing here retains a second world or queue.
-int interact_area(int64_t view, float* origin, uint32_t* crosshair, uint32_t* lock,
+int interact_area(int64_t view, float* origin, uint32_t* hovered, uint32_t* lock,
                   void* context, InteractThing thing, InteractQueue queued) noexcept {
  try {
-  if (!current_window_owner(interact_owner, view) || !origin || !crosshair || !lock || !thing || !queued) return -1;
+  if (!current_window_owner(interact_owner, view) || !origin || !hovered || !lock || !thing || !queued) return -1;
   auto size = [](Variant& rows) {
    if (type_of(rows.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) throw std::runtime_error("Expected interaction rows");
    const auto n = Variant(rows, "size", nullptr, 0).integer();
@@ -1103,7 +1103,7 @@ int interact_area(int64_t view, float* origin, uint32_t* crosshair, uint32_t* lo
   Variant player(area, 0), things(area, 3), queue(area, 4);
   if (type_of(player.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3) return -1;
   as_vector3(origin, player.data);
-  *crosshair = id(area, 1);
+  *hovered = id(area, 1);
   *lock = id(area, 2);
   const int objects = size(things), actions = size(queue);
   for (int i = 0; i < objects; ++i) {

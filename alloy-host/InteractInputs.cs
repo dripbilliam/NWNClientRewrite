@@ -217,6 +217,8 @@ public static unsafe partial class LiveClient
         internal int Presses, Picks, Things, Queued, Sees, Blocked, Cancellations, Actions, Walks, Feedback, Sounds;
         internal int Rejected, Conversations, LastCode, LastAction = -1, LastGroup = -1;
         internal uint LastTarget = TypingSignal.ObjectInvalid, Crosshair = TypingSignal.ObjectInvalid, Lock = TypingSignal.ObjectInvalid;
+        internal uint Hovered = TypingSignal.ObjectInvalid;
+        internal bool ActionHeld;
         internal string LastFeedback = "";
         internal double[]? LastWalkPoint;
         internal object Stats => new
@@ -229,7 +231,7 @@ public static unsafe partial class LiveClient
             conversations = Conversations, lastCode = LastCode, bound = InteractInput.Chord.WantsKey(LastCode),
             lastTarget = LastTarget, lastAction = LastAction, lastGroup = LastGroup, lastFeedback = LastFeedback,
             lastWalkPoint = LastWalkPoint,
-            crosshair = Crosshair, locked = Lock
+            hovered = Hovered, actionHeld = ActionHeld, crosshair = Crosshair, locked = Lock
         };
 
         internal bool Sent(int result)
@@ -297,12 +299,12 @@ public static unsafe partial class LiveClient
             {
                 var input = Input;
                 Vector3 player = default;
-                uint crosshair = TypingSignal.ObjectInvalid, locked = TypingSignal.ObjectInvalid;
+                uint hovered = TypingSignal.ObjectInvalid, locked = TypingSignal.ObjectInvalid;
                 var handle = GCHandle.Alloc(this);
                 try
                 {
                     _emitting = GCHandle.ToIntPtr(handle);
-                    int result = input.Area(input.View, &player.X, &crosshair, &locked, _emitting,
+                    int result = input.Area(input.View, &player.X, &hovered, &locked, _emitting,
                         (nint)(delegate* unmanaged<nint, uint, int, float*, float*, int, int*, int>)&EmitThing,
                         (nint)(delegate* unmanaged<nint, int, int, uint, int>)&EmitQueue);
                     _ = Input;
@@ -315,7 +317,9 @@ public static unsafe partial class LiveClient
                     handle.Free();
                 }
                 Player = player;
-                input.Crosshair = crosshair;
+                input.Hovered = hovered;
+                input.ActionHeld = MouseLookService.ActionHeld;
+                input.Crosshair = input.ActionHeld ? hovered : TypingSignal.ObjectInvalid;
                 input.Lock = locked;
                 input.Things = _things.Count;
                 input.Queued = _queue.Count;
