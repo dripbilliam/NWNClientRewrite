@@ -1583,8 +1583,10 @@ func keyboard_context() -> Dictionary:
 	var player_flags:=int(object.get("playerState",{}).get("playerFlags",0))
 	# Stock held drive tests the replicated creature drive bit and player
 	# control flag before interpreting a direction.
-	var drive_allowed:=bool(int(replicated.get("field8D4",0))&2) and bool(player_flags&0x800)
-	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"drive_allowed":drive_allowed,"force_walk":bool(player_flags&0x80),"ready_waypoint_mode":int(replicated.get("field8D6",0)),"ready_waypoint_target_id":int(replicated.get("field8D8",0x7f000000))}
+	var ai_flags:=int(replicated.get("field8D4",0))
+	var drive_enabled:=bool(player_flags&0x800)
+	var drive_allowed:=bool(ai_flags&2) and drive_enabled
+	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"object_type":int(object.get("objectType",0)),"ai_flags":ai_flags,"drive_enabled":drive_enabled,"drive_allowed":drive_allowed,"force_walk":bool(player_flags&0x80),"ready_waypoint_mode":int(replicated.get("field8D6",0)),"ready_waypoint_target_id":int(replicated.get("field8D8",0x7f000000))}
 var stock_movement_sequence := StockMovementSequence.new()
 
 func stock_ready_waypoint_ground(actor_id: int, point: Vector3, previous_z: float) -> Variant:

@@ -167,12 +167,20 @@ func request(current: Dictionary,value: Dictionary) -> void:
 	value.merge({"kind":"drive","actorId":current.id})
 	request_serial+=1; value.requestId=request_serial; value.lifetime=int(current.state.get("lifetime",0))
 	if transmit.is_valid(): transmit.call(value)
+# UpdateDriveMode reads the six held slots and the walk key separately,
+# before the stock sender encodes mutually exclusive directions.
+func drive_keys() -> PackedInt32Array:
+	return PackedInt32Array([int(held.has(KEY_W)), int(held.has(KEY_S) or held.has(KEY_DOWN)),
+			int(held.has(KEY_A) or held.has(KEY_LEFT)), int(held.has(KEY_D) or held.has(KEY_RIGHT)),
+			int(held.has(KEY_Q)), int(held.has(KEY_E))])
+func drive_walk() -> int:
+	return int(held.has(KEY_UP))
 func drive_flags(current: Dictionary) -> int:
 	if physical_held.is_empty(): return Driver.flags(held,walking)
 	var forward:=0
 	if held.has(KEY_W):
 		forward=1 if current.get("force_walk",false) else 3
-	elif held.has(KEY_UP):
+	elif drive_walk():
 		forward=1
 	elif held.has(KEY_S):
 		forward=2
