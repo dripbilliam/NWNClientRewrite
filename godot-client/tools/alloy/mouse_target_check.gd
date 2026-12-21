@@ -4,16 +4,20 @@ extends RefCounted
 # without assigning a shortcut or clicking the world on behalf of CX.
 const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Keys = preload("res://tools/alloy/chat_check.gd")
+const Drive = preload("res://tools/alloy/drive_input_check.gd")
+const Bindings = preload("res://systems/native_key_bindings.gd")
+const Project = preload("res://systems/native_data/gui_projection.gd")
 const Examine = preload("res://tools/alloy/examine_check.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 
-static func _current(check, world, visit: Dictionary, owner) -> bool:
+static func _current(check, world, visit: Dictionary, owner, hidden := false) -> bool:
 	var session = check.session
 	return Scope._scope(check, session, world, visit) and session.root.has_focus() \
 			and is_instance_valid(session.gameplay_ui) and session.gameplay_ui.alloy_interact == owner \
 			and owner.generation == visit.epoch and owner.view != 0 and owner._current() \
-			and session.gameplay_ui.presentation_enabled and session.world_input.alloy_mouse == owner.mouse
+			and session.gameplay_ui.presentation_admitted and session.gameplay_ui.gui_suspended == hidden \
+			and session.gameplay_ui.presentation_enabled != hidden and session.world_input.alloy_mouse == owner.mouse
 
 static func _state(session, owner) -> Dictionary:
 	var stats: Dictionary = session._alloy_renderer.stats()
@@ -30,6 +34,105 @@ static func _motion(window: Window, dx: float) -> void:
 	event.relative = Vector2(dx, 0)
 	event.screen_relative = event.relative
 	window.push_input(event, true)
+
+static func _captured(session, owner, state: Dictionary) -> bool:
+	return not state.is_empty() and state.mouseHeld and state.mouse.allowed and state.mouse.crosshair \
+			and owner.mouse.action and owner.mouse.owns_look and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
+			and state.mouse.drag == 0 and not session.controller.dragging
+
+static func _middle(window: Window, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = window.get_visible_rect().get_center()
+	event.global_position = event.position
+	event.pressed = down
+	event.button_index = MOUSE_BUTTON_MIDDLE
+	event.button_mask = MOUSE_BUTTON_MASK_MIDDLE if down else 0
+	window.push_input(event, true)
+
+static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dictionary) -> String:
+	var session = check.session
+	var window: Window = session.root
+	var ui = session.gameplay_ui
+	var initial := _state(session, owner)
+	if not _captured(session, owner, initial) or not initial.mouse.inGame or not initial.mouse.inWorld \
+			or initial.mouse.actions <= proof.before.mouse.actions: return "CX did not own the first F13 capture"
+
+	# Confirm a player intersection before exercising the same ray with CX self hiding.
+	var actor: Node3D = world.instances.get(world.controlled_id)
+	if not is_instance_valid(actor) or session.registry.native_owners.get(world.controlled_id) != actor \
+			or not session.registry.alloy_pointer_bound or not session.camera.has_meta(&"alloy_map_to_screen"):
+		return "Missing live CX player pick owner"
+	for height: float in [1.1, 0.8, 1.4, 0.4]:
+		var pixel := Project.world_point(session.camera, actor.global_position + Vector3.UP * height, true)
+		if not pixel.is_finite() or not window.get_visible_rect().has_point(pixel): continue
+		var hit: Dictionary = session.registry.pick(session.camera, pixel)
+		if hit.get("id") != world.controlled_id or session.registry.alloy_ground_pending: continue
+		var filtered: Dictionary = session.world_input._alloy_pick(pixel, -1)
+		if not filtered.has("hit") or not filtered.hit.is_empty(): return "CX retained an action-mode player hit"
+		proof.selfPick = hit.id
+		break
+	if not proof.has("selfPick"): return "No native self intersection in the live camera"
+	if owner.pointer_walk_allowed(): return "Action camera admitted a pointer walk"
+	var gated := _state(session, owner)
+	if not _captured(session, owner, gated) or gated.mouse.hidden != initial.mouse.hidden + 1 \
+			or gated.mouse.refused != initial.mouse.refused + 1: return "Missing CX self-hide or walk refusal"
+	proof.gated = gated
+
+	var alt := {"key":KEY_ALT, "modifiers":0}
+	Drive._key(window, alt, true)
+	var cursor := _state(session, owner)
+	var freed: bool = not cursor.is_empty() and not cursor.mouseHeld and not cursor.mouse.crosshair \
+			and cursor.mouse.allowed and not owner.mouse.action and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED \
+			and owner.pointer_walk_allowed() and not owner.hide_pick(proof.selfPick)
+	Drive._key(window, alt, false)
+	var resumed := _state(session, owner)
+	if not freed or not _captured(session, owner, resumed) or resumed.mouse.actions != gated.mouse.actions + 1:
+		return "Alt did not release and reacquire CX action capture"
+	proof.cursor = cursor
+	proof.resumed = resumed
+
+	# Exercise the focus-loss handler without moving focus to another application.
+	owner.release_mouse()
+	var lost := _state(session, owner)
+	if lost.is_empty() or lost.mouseHeld or lost.mouse.crosshair or not lost.mouse.allowed or owner.mouse.action \
+			or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or lost.mouseEvents <= resumed.mouseEvents:
+		return "CX retained action capture on focus release"
+	proof.focusRelease = lost
+	_motion(window, 0.0)
+	var regained := _state(session, owner)
+	if not _captured(session, owner, regained) or regained.mouse.actions != resumed.mouse.actions + 1:
+		return "A focused motion did not reacquire action capture"
+	proof.regained = regained
+
+	var hud := Bindings.native_chord(int(ui.key_bindings.active.normal.values.get(61, 0)))
+	if not hud.key: return "Disposable player has no HUD toggle binding"
+	for hidden: bool in [true, false]:
+		Drive._key(window, hud, true)
+		Drive._key(window, hud, false)
+		var ready := false
+		for frame in 30:
+			await session.process_frame
+			if not _current(check, world, visit, owner, hidden): return "Lost CX mouse owner on HUD toggle"
+			var state := _state(session, owner)
+			if not _captured(session, owner, state) or not state.mouse.inWorld \
+					or state.mouse.actions != regained.mouse.actions: return "HUD toggle interrupted live action capture"
+			if state.mouse.inGame == hidden: continue
+			if hidden:
+				_middle(window, true)
+				_motion(window, 1.0)
+				var pressed := _state(session, owner)
+				var owned := _captured(session, owner, pressed)
+				_middle(window, false)
+				if not owned or pressed.mouseEvents < state.mouseEvents + 2 or pressed.mouse.looks != state.mouse.looks:
+					return "Hidden HUD allowed another drag owner"
+				proof.hiddenHud = pressed
+			else:
+				proof.restoredHud = state
+			ready = true
+			break
+		if not ready: return "CX did not publish the actual HUD gate"
+	return ""
+
 
 static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionary, proof: Dictionary) -> String:
 	var session = check.session
@@ -86,6 +189,10 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 		if frame == 6 or frame == 179: proof.capture = _state(session, owner)
 		if not owner.mouse.action or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			if frame >= 6: return "F13 did not capture the live CX action camera"
+			continue
+		if not proof.has("restoredHud"):
+			var issue := await _capture_checks(check, world, visit, owner, proof)
+			if not issue.is_empty(): return issue
 			continue
 		var hit: Dictionary = pointer.alloy_target_click().get("hit", {})
 		var id := int(hit.get("id", -1))
@@ -177,6 +284,7 @@ static func run(check, world, visit: Dictionary) -> String:
 		desktop.request.disconnect(sent)
 		desktop.target_changed.disconnect(changed)
 	if not issue.is_empty():
+		if _current(check, world, visit, owner, true): ui.set_gui_suspended(false)
 		if _current(check, world, visit, owner):
 			if desktop.target.get("type") == 40: Keys._key(session.root, KEY_ESCAPE)
 			if owner.mouse.action: Keys._key(session.root, KEY_F13)

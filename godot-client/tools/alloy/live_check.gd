@@ -1404,11 +1404,12 @@ func _process(_delta: float) -> void:
 					result.pending_window = pending
 					_record()
 				return
-			# The private HUD check sends keyboard events without the
+			# The private HUD and mouse checks send keyboard events without the
 			# user's normal activating click. Request focus once, and let
 			# the window and live chat publish it before any test inputs.
 			if result.functional_only and result.endpoint == "127.0.0.1:5135" \
-					and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
+					and (OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1" \
+					or OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") == "1"):
 				if not result.has("hudFocus"):
 					var focused: bool = session.root.has_focus()
 					result.hudFocus = {"requested":not focused, "admitted":[]}

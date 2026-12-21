@@ -239,7 +239,15 @@ func device_message(connection: int, message: Dictionary) -> void:
 				_accept("Invalid CX login lifetime")
 				return
 			if not _ensure_started(): return
-			if _accept(ClassDB.class_call_static(BACKEND, &"device_open", connection)):
+			var minors: Variant = message.get("feedbackMinors")
+			if not minors is Array or minors.size() != 6:
+				_accept("Missing CX player request IDs")
+				return
+			for code in minors:
+				if not (code is int or code is float) or code != int(code) or code <= 0 or code > 255:
+					_accept("Invalid CX player request ID")
+					return
+			if _accept(ClassDB.class_call_static(BACKEND, &"device_open", connection, PackedByteArray(minors))):
 				_device_connection = connection
 				var session = get_tree()
 				if _device_events(session):

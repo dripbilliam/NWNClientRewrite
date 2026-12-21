@@ -133,7 +133,7 @@ test('CX announcements precede module-ready, with exact device properties, optio
  const opened=once(session,'message');
  const delivery=receive(confirmation,moduleInfo);
  await opened;
- assert.deepEqual(privateFrames,[{kind:'cx-device-open'}]);
+ assert.deepEqual(privateFrames,[{kind:'cx-device-open',feedbackMinors:[20,8,9,11,18,37]}]);
  assert.equal(session.moduleReadySent,undefined);
  assert.equal(await command({...enabled,connection:4}),false);
  const pending=Promise.withResolvers(),started=Promise.withResolvers();

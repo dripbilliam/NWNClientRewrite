@@ -1,5 +1,6 @@
 import {NativeMessageWriter} from './native_message.js';
 import {OBJECT_INVALID} from './game_object_array.js';
+export const SCRIPT_TARGET_SELECTION_MINOR=37;
 // Client receiver770c80 branch77a378 reads three DWORDs. EnterTargetingMode
 // 98d5f0 maps script object-mask bits to client object kinds, including ground2.
 export function readScriptTargeting(r){return{kind:'script-targeting',objectMask:r.readDword(),cursor:r.readDword(),badCursor:r.readDword()};}
@@ -11,5 +12,5 @@ export function scriptTargetAllowed(mode,target){return scriptTargetKinds(mode.o
 // This reports a script selection; it is not a client-authored spell cast.
 export function scriptTargetSelectionRequest({targetId=OBJECT_INVALID,position}){
  if(!Number.isInteger(targetId)||targetId<0||targetId>0xffffffff||!Array.isArray(position)||position.length!==3||!position.every(v=>Number.isFinite(v)&&Number.isFinite(Math.fround(v))))throw Error('Invalid native script target selection');
- const w=new NativeMessageWriter(1);w.create(16,0xffffffff,1);w.writeObjectIdClient(targetId);for(const v of position)w.writeFloat(Math.fround(v),1,32);w.setPrefix(Uint8Array.of(112,6,37));return Uint8Array.from(w.getWriteMessage().data);
+ const w=new NativeMessageWriter(1);w.create(16,0xffffffff,1);w.writeObjectIdClient(targetId);for(const v of position)w.writeFloat(Math.fround(v),1,32);w.setPrefix(Uint8Array.of(112,6,SCRIPT_TARGET_SELECTION_MINOR));return Uint8Array.from(w.getWriteMessage().data);
 }

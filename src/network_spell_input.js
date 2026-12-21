@@ -1,5 +1,6 @@
 import {NativeMessageWriter} from './native_message.js';
 import {OBJECT_INVALID} from './game_object_array.js';
+export const SPELL_CAST_MINOR=18;
 const f=Math.fround,uint=v=>Number.isInteger(v)&&v>=0&&v<=0xffffffff,byte=v=>Number.isInteger(v)&&v>=0&&v<=255;
 const present=point=>{const[x,y,z]=point,s=f(f(f(x*x)+f(y*y))+f(z*z));return(s>0?f(Math.sqrt(s)):0)>=f(1e-5);};
 
@@ -22,7 +23,7 @@ export function spellCastRequest({spellId,classIndex=0,domainLevel=0,metamagic=0
  if(!uint(spellId)||!uint(targetId)||![classIndex,domainLevel,metamagic].every(byte)||![false,true,0,1].includes(spontaneous)||!Number.isInteger(targetType)||targetType<0||targetType>65535||!Array.isArray(position)||position.length!==3||!position.every(v=>Number.isFinite(v)&&Number.isFinite(f(v))))throw new Error('Invalid native spell cast request');
  const point=position.map(f),[x,y,z]=point,hasPoint=present(point),hasTarget=targetId!==OBJECT_INVALID;
  const w=new NativeMessageWriter(1);w.create(4,0xffffffff,1);w.writeDword(spellId);w.writeByte(classIndex);w.writeByte(domainLevel);w.writeByte(metamagic);w.writeByte(Number(hasTarget)|Number(hasPoint)<<1|Number(Boolean(spontaneous))<<2);
- if(hasTarget)w.writeObjectIdClient(targetId);if(hasPoint)for(const v of [x,y,f(z+f(.3))])w.writeFloat(v,1,32);w.writeWord(targetType);w.setPrefix(Uint8Array.of(112,6,18));return Uint8Array.from(w.getWriteMessage().data);
+ if(hasTarget)w.writeObjectIdClient(targetId);if(hasPoint)for(const v of [x,y,f(z+f(.3))])w.writeFloat(v,1,32);w.writeWord(targetType);w.setPrefix(Uint8Array.of(112,6,SPELL_CAST_MINOR));return Uint8Array.from(w.getWriteMessage().data);
 }
 // Ordinary innate sender7bf6e0 ->4531b0 subtype35. It has a caster-level BYTE,
 // no class/domain/meta/TargetType fields, and the same target/point convention.

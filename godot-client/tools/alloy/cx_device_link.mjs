@@ -1,4 +1,11 @@
 import {cxDeviceProperty} from '../../../src/network_runtime_messages.js';
+import {CANCEL_ACTION_MINOR,TALK_TO_MINOR,USE_OBJECT_MINOR} from '../../../src/network_player_requests.js';
+import {ITEM_USE_MINOR} from '../../../src/network_item_input.js';
+import {SPELL_CAST_MINOR} from '../../../src/network_spell_input.js';
+import {SCRIPT_TARGET_SELECTION_MINOR} from '../../../src/network_script_targeting.js';
+
+const feedbackMinors=Object.freeze([CANCEL_ACTION_MINOR,TALK_TO_MINOR,ITEM_USE_MINOR,USE_OBJECT_MINOR,
+ SPELL_CAST_MINOR,SCRIPT_TARGET_SELECTION_MINOR]);
 
 export const isCxCommand=kind=>kind==='cx-property'||kind==='cx-contact'||kind==='cx-login-complete'||kind==='cx-ui-event';
 
@@ -37,7 +44,7 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
     send(connection,{kind:'cx-device-close'});
    }
    if(message.kind!=='character-confirmed'||!owner.characterConfirmed||active)return;
-   send(connection,{kind:'cx-device-open'});
+   send(connection,{kind:'cx-device-open',feedbackMinors});
    const admission=active={owner,connection,enabled:false,version:false,contact:false};
    owner.nativeCxDevice=admission.receive=bytes=>{
     if(active!==admission||!live(owner,connection))return false;

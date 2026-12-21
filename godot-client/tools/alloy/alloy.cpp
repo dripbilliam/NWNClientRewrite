@@ -54,7 +54,7 @@ using StepSoundFn = int (*)(void*, int64_t, int, int, const char*, int);
 using RunFn = int (*)(void*, const char*, int, float, float, float, float);
 struct Client {
  int (*start_window)(int64_t, int);
- int (*device_open)(int64_t);
+ int (*device_open)(int64_t, const uint8_t*, int);
  int (*device_receive)(int64_t, const uint8_t*, int);
  int (*device_event)(int64_t, void*, void (*)(void*, const char*, int, const char*));
  int (*device_close)(int64_t);
@@ -1781,7 +1781,7 @@ struct Method {
 };
 Method methods[] = {
  {Op::Start, "start", "li", {"window_handle", "shadow_lights"}},
- {Op::DeviceOpen, "device_open", "l", {"connection"}},
+ {Op::DeviceOpen, "device_open", "lB", {"connection", "feedback_minors"}},
  {Op::DeviceReceive, "device_receive", "lB", {"connection", "message"}},
  {Op::DeviceEvent, "device_event", "l", {"connection"}},
  {Op::DeviceClose, "device_close", "l", {"connection"}},
@@ -2307,7 +2307,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.start_window(signed64, integers[1]);
    if (!rc) started = true;
    break;
-  case Op::DeviceOpen: rc = client.device_open(signed64); break;
+  case Op::DeviceOpen: {
+   Variant data(args[1]);
+   const auto length = Variant(data, "size", nullptr, 0).integer();
+   if (length != 6) return "Invalid CX player request IDs";
+   PackedBytes storage(data);
+   rc = client.device_open(signed64, byte_at(storage.data, 0), static_cast<int>(length));
+   break;
+  }
   case Op::DeviceReceive: {
    Variant data(args[1]);
    const auto length = Variant(data, "size", nullptr, 0).integer();

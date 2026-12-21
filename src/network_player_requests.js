@@ -1,6 +1,10 @@
 import {NativeMessageWriter} from './native_message.js';
 import {OBJECT_INVALID} from './game_object_array.js';
 
+export const TALK_TO_MINOR=8;
+export const USE_OBJECT_MINOR=11;
+export const CANCEL_ACTION_MINOR=20;
+
 const uint=value=>Number.isInteger(value)&&value>=0&&value<=0xffffffff;
 // Original sender1407c0970; receiver140455860; envelope dispatcher458b90.
 // Preserve the native client namespace on the wire. No path, movement, action
@@ -54,7 +58,7 @@ export function doorActionRequest({targetId,action}){
  if(!Number.isInteger(action)||action<0||action>65535)throw new Error('Invalid native door action');
  return targetRequest(targetId,3,6,w=>w.writeWord(action));
 }
-export const talkToRequest=({targetId})=>targetRequest(targetId,8,4);
+export const talkToRequest=({targetId})=>targetRequest(targetId,TALK_TO_MINOR,4);
 export const attackRequest=({targetId})=>targetRequest(targetId,2,4);
 // Stock 7bfd90 uses input 6/22 with the receiving stack first.
 export function mergeItemRequest({targetItemId,itemId}){
@@ -75,14 +79,14 @@ export function learnScrollRequest({itemId}){
 // dispatcher4531b0 subtype20 calls CancelAction; it owns removal/results.
 export function cancelActionRequest({actionId,groupId}){
  if(![actionId,groupId].every(v=>Number.isInteger(v)&&v>=0&&v<=65535))throw new Error('Invalid native action cancellation');
- const w=new NativeMessageWriter(1);w.create(4,0xffffffff,1);w.writeWord(actionId);w.writeWord(groupId);w.setPrefix(Uint8Array.of(112,6,20));return Uint8Array.from(w.getWriteMessage().data);
+ const w=new NativeMessageWriter(1);w.create(4,0xffffffff,1);w.writeWord(actionId);w.writeWord(groupId);w.setPrefix(Uint8Array.of(112,6,CANCEL_ACTION_MINOR));return Uint8Array.from(w.getWriteMessage().data);
 }
 // Client7bfa80 -> server4531b0 subtype5. Lore/identification and all
 // description/stat disclosure remain server-authoritative.
 export const examineRequest=({targetId})=>targetRequest(targetId,5,4);
 export function useObjectRequest({targetId,flag0=false,flag1=false}){
  if(![true,false,0,1].includes(flag0)||![true,false,0,1].includes(flag1))throw new Error('Invalid native object-use flags');
- return targetRequest(targetId,11,12,w=>{w.writeBool(Number(flag0));w.writeBool(Number(flag1));});
+ return targetRequest(targetId,USE_OBJECT_MINOR,12,w=>{w.writeBool(Number(flag0));w.writeBool(Number(flag1));});
 }
 // Sender7bbc50 -> server448a00/ReplyDialog. Reply IDs are wire IDs, not a
 // client-reconstructed DLG index. entryId echoes the current server reply set.
