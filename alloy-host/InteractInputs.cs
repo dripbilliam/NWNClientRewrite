@@ -248,7 +248,10 @@ public static unsafe partial class LiveClient
             hovered = Hovered, actionHeld = ActionHeld, crosshair = Crosshair, locked = Lock,
             mouseActive = MouseActive, mouseEvents = MouseEvents, mouseFlags = MouseFlags,
             cameraMode = CameraService.Mode, mouseHeld = MouseLookService.ActionHeld, cursor = AimAssist.CursorId(),
-            aimReads = AimReads, aimCount = AimCount, aimTarget = AimAssist.AssistTarget
+            aimReads = AimReads, aimCount = AimCount, aimTarget = AimAssist.AssistTarget,
+            aimReady = RustHost.AimAssistReady, targetFireReady = RustHost.TargetFireReady,
+            tabReady = RustHost.TabTargetStats().Ready != 0, tabActive = TabTargetService.Active,
+            tabLock = TabTargetService.Lock
         };
 
         internal bool Sent(int result)
