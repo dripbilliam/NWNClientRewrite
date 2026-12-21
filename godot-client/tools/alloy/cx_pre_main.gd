@@ -10,13 +10,21 @@ const TAGS := ["newbutton", "loadbutton", "multibutton", "moviesbutton",
 	"optionsbutton", "exitbutton", "reponewsbutton"]
 const OPTIONS := ["gamebutton", "videooptsbutton", "controlbutton", "nwsyncbutton",
 	"closebutton", "xbutton"]
+const MULTIPLAYER := ["newbutton", "loadbutton", "intjoinbutton", "lanjoinbutton",
+	"dirconnectbutton", "cancelbutton"]
 const BUILD_NUMBER := 7
 
 var _options := false
+var is_multiplayer := false
+var _connection := -1
 var tags: Array:
-	get: return OPTIONS if _options else TAGS
+	get:
+		if is_multiplayer: return MULTIPLAYER
+		return OPTIONS if _options else TAGS
 var kind: String:
-	get: return "options_pregame" if _options else "pre_main"
+	get:
+		if is_multiplayer: return "pre_multiplayer"
+		return "options_pregame" if _options else "pre_main"
 
 var view := -1
 var revision := -1
@@ -46,11 +54,19 @@ func configure(parent, renderer, options_page := false) -> void:
 	_renderer = renderer
 	get_viewport().size_changed.connect(_resized)
 
+func configure_multiplayer(browser, renderer) -> void:
+	is_multiplayer = true
+	configure(browser, renderer)
+
 func set_context(value: int, available: Dictionary, requested: bool) -> void:
+	if _closed: return
 	var mask := 0
 	for slot in tags.size():
 		if available.get(tags[slot], false): mask |= 1 << slot
 	var changed := revision != value or not requested
+	if is_multiplayer:
+		if _connection != _owner.connection: changed = true
+		_connection = _owner.connection
 	revision = value
 	_enabled = mask
 	visible = requested and not _closed
@@ -61,8 +77,10 @@ func set_context(value: int, available: Dictionary, requested: bool) -> void:
 	elif _captured >= 0 and not _available(_captured): cancel_input()
 
 func _current() -> bool:
-	return visible and not _closed and is_inside_tree() and is_instance_valid(_owner) \
-			and not _owner.closed and _owner.wanted \
+	if not visible or _closed or not is_inside_tree() or not is_instance_valid(_owner): return false
+	if is_multiplayer:
+		return _owner.entry_menu == self and _owner.entry_current(_connection, revision)
+	return not _owner.closed and _owner.wanted \
 			and ((_owner.page == "options" and _owner.options == self) if _options else (_owner.page == "main" and _owner.main == self)) \
 			and _owner.revision == revision and _owner.is_visible_in_tree()
 
@@ -75,8 +93,16 @@ func art_ready() -> bool:
 func _available(slot: int) -> bool:
 	return slot >= 0 and slot < tags.size() and (_enabled & (1 << slot)) != 0
 
+# A covered multiplayer page is still presented under the active dialog.
+func input_allowed() -> bool:
+	return _current() and (not is_multiplayer or _owner.entry_input_allowed())
+
+func hint_text(hit: int) -> String:
+	if hit < 0 or hit >= tags.size() or _available(hit) or not input_allowed(): return ""
+	return _owner.entry_hint(tags[hit]) if is_multiplayer else _owner.UNAVAILABLE
+
 func button_admitted(tag: String) -> bool:
-	return is_visible_in_tree() and _available(tags.find(tag))
+	return presented and layout_ready and input_allowed() and _available(tags.find(tag))
 
 func admit() -> String:
 	if view <= 0 or not _current(): return "Stale CX " + kind + " admission"
@@ -121,7 +147,7 @@ func bounds(tag: String) -> Rect2:
 	return Rect2(_origin + box.position, box.size)
 
 func pick(point: Vector2) -> int:
-	if not is_visible_in_tree(): return -1
+	if not presented or not layout_ready or not input_allowed(): return -1
 	var root := get_window()
 	var pixel: Vector2i = _renderer._pointer_pixel(point, root.get_final_transform(), root.size)
 	if pixel.x < 0: return -1
@@ -139,7 +165,7 @@ func cancel_input() -> void:
 	hover = -1
 
 func pointer(event: InputEventMouse, hit: int) -> bool:
-	if not is_visible_in_tree(): return false
+	if not presented or not layout_ready or not input_allowed(): return false
 	hover = hit if _available(hit) else -1
 	if event is InputEventMouseMotion:
 		pressed = _captured if hit == _captured else -1

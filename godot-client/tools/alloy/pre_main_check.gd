@@ -403,6 +403,71 @@ static func check_capture(session) -> String:
 	session.report.pre_main_check.options.restored = ui.options.view
 	return ""
 
+static func check_multiplayer(session) -> String:
+	var browser = session.server_browser
+	var frame = browser.entry_menu
+	if not frame is Main or not frame.is_multiplayer or frame is CanvasItem \
+			or not frame.find_children("*", "CanvasItem", true, false).is_empty():
+		return "Legacy Multiplayer control owner"
+	var window: Window = session.root
+	var tags := ["newbutton", "loadbutton", "intjoinbutton", "lanjoinbutton", "dirconnectbutton", "cancelbutton"]
+	var refs := [68720, 68721, 193, 68488, 104, 67]
+	var enabled := (1 << 2) | (1 << 4) | (1 << 5)
+	var view: int = frame.view
+	var state: Dictionary
+	var panel: Variant
+	# Catalog admission precedes the asynchronous upload of this view's textures.
+	for attempt in 300:
+		await RenderingServer.frame_post_draw
+		if session.closing or frame.view != view or not frame.input_allowed(): return "Multiplayer retired before residency"
+		state = session._alloy_renderer.stats()
+		panel = state.preMain
+		if panel is Dictionary and panel.recipe >= 0 and panel.issued > 0 \
+				and panel.enabledMask == enabled and panel.controls.all(func(c):return c.recipe >= 0 and c.vertices > 0):
+			break
+	if state.mainGate or state.inModule or not state.surfaceVisible or not state.surfaceAligned \
+			or not panel is Dictionary or not panel.multiplayer or panel.view != view or panel.options \
+			or panel.model.to_lower() != "pnl_mainmenu" or panel.recipe < 0 or panel.issued <= 0 \
+			or panel.controls.size() != 6 or panel.enabledMask != enabled or frame.revision != browser.view_id \
+			or state.preMainGear.visible or state.preMainGear.vertices != 0:
+		return "Invalid native Multiplayer view or main-menu gear " + str({
+			"gate":state.mainGate,"module":state.inModule,"visible":state.surfaceVisible,"aligned":state.surfaceAligned,
+			"gear":state.preMainGear,"expected":view,"revision":frame.revision,"browser":browser.view_id,
+			"page":null if panel == null else [panel.multiplayer,panel.view,panel.options,panel.model,panel.recipe,
+				panel.issued,panel.controls.size(),panel.enabledMask,panel.presents,panel.controls.map(func(c):return c.recipe)], "join":browser.state.get("canJoin",false)})
+	var points: Array[Vector2] = []
+	for i in tags.size():
+		var control: Dictionary = panel.controls[i]
+		var at: Vector2 = frame.bounds(tags[i]).get_center()
+		if control.slot != i or control.tag.to_lower() != tags[i] or control.parent != panel.panel \
+				or control.labelRef != refs[i] or control.caption != browser.text.raw({"strRef":refs[i]}) \
+				or control.text <= 0 or control.vertices <= 0 or control.recipe < 0 or control.model.to_lower() != "ctl_btn_pre_176" \
+				or frame.button_admitted(tags[i]) != bool(enabled & (1 << i)) or frame.pick(at) != i:
+			return "Invalid Multiplayer button " + str(control)
+		points.append(at)
+	Pointer.Tips._move(window, points[3])
+	var hint := 0
+	for attempt in 300:
+		await RenderingServer.frame_post_draw
+		if session.closing or frame.view != view or not frame.input_allowed(): return "Multiplayer retired during LAN hover"
+		var sample: Dictionary = session._alloy_renderer.stats()
+		if sample.mainGate or sample.preMainGear.visible: return "Main menu returned during Multiplayer"
+		if sample.preMain.hintVertices > 0:
+			hint = sample.preMain.hintVertices
+			break
+	if hint == 0: return "No CX explanation for unavailable LAN discovery"
+	Pointer._button(window, points[3], true)
+	if frame.has_pointer_capture(): return "LAN acquired a press despite being disabled"
+	Pointer._button(window, points[3], false)
+	Pointer._button(window, points[5], true)
+	var held: bool = frame.has_pointer_capture()
+	Pointer._button(window, points[2], false)
+	if not held or frame.has_pointer_capture() or frame.view != view or not frame.input_allowed():
+		return "Multiplayer did not cancel the off-button release"
+	session.report.pre_main_check.entry = {"view":view, "issued":panel.issued, "hits":points.size(),
+		"hint":hint, "offButton":true, "legacyIdle":true}
+	return ""
+
 static func run(session) -> Dictionary:
 	if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK") != "1" or not is_instance_valid(session) \
 			or session.closing or session.initialized or is_instance_valid(session.world) \

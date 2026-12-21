@@ -845,10 +845,11 @@ func _process(_delta: float) -> void:
 			if not browser.state.get("localOnly", false) or browser.state.get("canDiscover", true):
 				_fail("Expected an isolated local browser")
 				return
-			if browser.entry_menu.buttons.dirconnectbutton.disabled:
-				return
+			if not browser.entry_menu.button_admitted("dirconnectbutton"): return
 			_advance("direct connect")
-			browser.entry_menu.buttons.dirconnectbutton.pressed.emit()
+			if not session.probe_pre_main_click(browser, "dirconnectbutton"):
+				_fail("The CX Multiplayer panel did not own Direct Connect")
+				return
 		"direct connect":
 			if not is_instance_valid(browser.direct_dialog) or not browser.direct_dialog.is_visible_in_tree() or browser.state.get("busy", true):
 				return

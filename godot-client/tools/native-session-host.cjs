@@ -520,7 +520,8 @@ async function finish(reason){
      s.owner==null&&s.issued>0&&s.count>0&&s.count===s.lines&&s.vertices>0)&&
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
-    entry?.success&&entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
+    main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
+    entry?.success&&entry.checks.entry_covered&&entry.checks.entry_retired&&entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
     value.network_connections===0&&value.workers_remaining===0&&value.clean_exit&&value.protocol_finish_ack&&report.nativeExit===0);
    if(!report.preMainVerified){report.success=false;report.failure??='Incomplete CX pregame presentation, input or retirement';}
   }

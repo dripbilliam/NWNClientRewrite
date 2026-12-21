@@ -74,7 +74,7 @@ struct Client {
  int (*check_outfit)(int64_t, const char*, const char*, double, double);
  int (*check_playback)(int64_t, const char*, double, double, double, double);
  int (*check_pose)(int64_t, const char*, double, double, double, double, double, double, double);
- int (*pre_main_open)(int, ReadFn, KindFn, LocateFn);
+ int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, int);
  int (*pre_main_select)(int, int, int);
  int (*pre_keys_open)(int, int);
  int (*pre_video_open)(int, int);
@@ -82,7 +82,7 @@ struct Client {
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
  int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
- int (*pre_main_draw)(int, int, int, double, double, int, int, int);
+ int (*pre_main_draw)(int, int, int, double, double, int, int, int, int);
  int (*pre_main_ref)(int, int, int*);
  int (*pre_main_label)(int, int, const char*);
  int (*pre_main_place)(int, int, int, int, int, int);
@@ -1708,14 +1708,14 @@ Method methods[] = {
  {Op::CheckOutfit, "check_outfit", "ussff", {"actor", "stage", "clip", "time", "delta"}},
  {Op::CheckPlayback, "check_playback", "usffff", {"actor", "stage", "delta", "x", "y", "z"}},
  {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
- {Op::PreMainOpen, "pre_main_open", "io", {"view", "catalog"}},
+ {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "multiplayer"}},
  {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
  {Op::PreKeysOpen, "pre_keys_open", "ii", {"parent_view", "view"}},
  {Op::PreVideoOpen, "pre_video_open", "ii", {"parent_view", "view"}},
  {Op::PreMainClose, "pre_main_close", "i", {"view"}},
  {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
  {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
- {Op::PreMainDraw, "pre_main_draw", "iiiffiii", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view"}},
+ {Op::PreMainDraw, "pre_main_draw", "iiiffiiii", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered"}},
  {Op::PreMainRef, "pre_main_ref", "ii", {"view", "slot"}},
  {Op::PreMainLabel, "pre_main_label", "iis", {"view", "slot", "text"}},
  {Op::PreMainPlace, "pre_main_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "enabled_mask"}},
@@ -2243,7 +2243,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreMainOpen:
    invocation.bind(args[1]);
    catalog->pre_main = true;
-   rc = client.pre_main_open(integers[0], read_resource, resource_kind, locate_resource);
+   rc = client.pre_main_open(integers[0], read_resource, resource_kind, locate_resource, integers[2]);
    if (!rc) {
     // If a callback failed despite admission, unwind the admitted view before
     // dropping its source. A rejected close leaves the binding for shutdown.
@@ -2290,7 +2290,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::PreMainDraw:
-   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7]);
+   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7], integers[8]);
    break;
   case Op::PreMainRef: {
    int ref{};

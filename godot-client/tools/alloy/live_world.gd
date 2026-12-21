@@ -2,6 +2,7 @@ extends Node
 ## The active session supplies its own area definition and camera. No draw lists
 ## or Godot geometry are collected. Alloy owns its own Vulkan world window.
 signal failed(reason: String)
+signal pregame_retired(view: int)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const SecondStory := preload("res://systems/native_data/stock_second_story_preferences.gd")
@@ -295,26 +296,37 @@ func _close_main() -> bool:
 		_main_page.view = -1
 		_main_page.presented = false
 	_main_page = null
-	return _accept(ClassDB.class_call_static(BACKEND, &"pre_main_close", view)) and released
+	if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_close", view)): return false
+	pregame_retired.emit(view)
+	return released
+
+func _entry_covered(session, page: PreMain) -> bool:
+	var profiles = session.get("login_profiles")
+	return not page.input_allowed() or (is_instance_valid(profiles) and profiles.visible)
 
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
-	var ui = menu.pregame if is_instance_valid(menu) else null
-	if not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain:
+	var browser = session.get("server_browser")
+	var entry: bool = is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain and browser.entry_menu.visible
+	var ui = browser if entry else (menu.pregame if is_instance_valid(menu) else null)
+	if not entry and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
 		_close_main()
 		return
-	var options: bool = ui.page == "options"
-	var page: PreMain = ui.options if options else ui.main
-	var shown: bool = (options or ui.page == "main") and page.visible
+	var options: bool = not entry and ui.page == "options"
+	var page: PreMain = browser.entry_menu if entry else (ui.options if options else ui.main)
+	var shown: bool = (entry or options or ui.page == "main") and page.visible
 	# The original main-menu panel still exists underneath pregame Options.
 	# Movie playback, loading and the browser have no such lifetime.
-	var child: bool = ui.page in ["options", "client-settings", "keys", "video", "storage"]
+	var child: bool = not entry and ui.page in ["options", "client-settings", "keys", "video", "storage"]
 	if not shown and not child:
 		_close_main()
 		return
-	if _main_view >= 0 and (not is_instance_valid(_main_page) or _main_page not in [ui.main, ui.options]):
+	# The server browser has its own catalog lifetime and never owns the
+	# main-menu settings gear. A new browser context retires old picks.
+	if _main_view >= 0 and (not is_instance_valid(_main_page) or (
+			(_main_page != page or not page.layout_ready) if entry else _main_page not in [ui.main, ui.options])):
 		if not _close_main(): return
-	var active = _active_main_child(ui)
+	var active = null if entry else _active_main_child(ui)
 	if is_instance_valid(_main_child) and _main_child != active:
 		if not _release_main_child(): return
 	var size := _root.size
@@ -330,11 +342,12 @@ func _main_frame(session, delta: float) -> void:
 			return
 		if not shown or not _ensure_started() or not _publish_codepage(): return
 		_main_serial += 1
-		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog)): return
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog, int(entry))): return
 		_main_page = page
 		_main_view = _main_serial
 		page.view = _main_view
-		if not _accept(MenuKeys.attach(_main_view)) or not _accept(page.admit()): return
+		if not entry and not _accept(MenuKeys.attach(_main_view)): return
+		if not _accept(page.admit()): return
 	elif shown and (page != _main_page or not page.layout_ready):
 		_main_serial += 1
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_select", _main_view, _main_serial, int(options))): return
@@ -351,6 +364,8 @@ func _main_frame(session, delta: float) -> void:
 		if not _root.transparent:
 			_accept("The pregame UI window refused transparency")
 			return
+	var covered: bool = entry and _entry_covered(session, page)
+	if covered: page.cancel_input()
 	if shown and not _accept(page.sync()): return
 	var keys_view := 0
 	var video_view := 0
@@ -359,10 +374,10 @@ func _main_frame(session, delta: float) -> void:
 		if not _accept(active.sync_pregame(_main_view)): return
 		if active == ui.keys: keys_view = active.view
 		else: video_view = active.view
-	if not _accept(MenuKeys.state(_main_view, _root)): return
+	if not entry and not _accept(MenuKeys.state(_main_view, _root)): return
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
-		delta, _root.content_scale_factor, int(shown), keys_view, video_view)
+		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered))
 	_main_presenting = false
 	if _main_lost_view >= 0:
 		var lost := _main_lost_view
@@ -387,6 +402,7 @@ var _main_lost_view := -1
 
 func pre_main_press_lost() -> void:
 	if _main_view < 0 or not _fault.is_empty(): return
+	if is_instance_valid(_main_page): _main_page.cancel_input()
 	if _main_presenting:
 		_main_lost_view = _main_view
 		return
@@ -398,9 +414,15 @@ func pre_main_input(event: InputEvent) -> bool:
 	var menu = get_tree().get("render_menu")
 	if not is_instance_valid(menu) or not is_instance_valid(menu.pregame): return false
 	var ui = menu.pregame
-	if ui.closed or not ui.wanted or _main_page not in [ui.main, ui.options]: return false
-	if ui.page in ["main", "options"] and not _main_page.is_visible_in_tree(): return false
-	if event is InputEventKey:
+	var entry := _main_page.is_multiplayer
+	if entry:
+		if _entry_covered(get_tree(), _main_page):
+			_main_page.cancel_input()
+			return false
+	else:
+		if ui.closed or not ui.wanted or _main_page not in [ui.main, ui.options]: return false
+		if ui.page in ["main", "options"] and not _main_page.is_visible_in_tree(): return false
+	if not entry and event is InputEventKey:
 		var used: Variant = MenuKeys.key(_main_view, _root, event)
 		if used is bool: return used
 		_accept(used)
@@ -422,24 +444,24 @@ func pre_main_input(event: InputEvent) -> bool:
 				if not down: return false
 				wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
 			_: return false
-	var active = _active_main_child(ui)
+	var active = null if entry else _active_main_child(ui)
 	var child: bool = is_instance_valid(_main_child) and _main_child == active and active.presented
 	if child and _main_child.has_pointer_capture():
 		return _main_child.pointer(event, button, down, wheel, _main_child.pick(event.position))
-	if not _accept(MenuKeys.state(_main_view, _root, event)): return true
+	if not entry and not _accept(MenuKeys.state(_main_view, _root, event)): return true
 	var tools = ui.client_tools_button
-	var covered: bool = is_instance_valid(tools) and tools.is_visible_in_tree() and tools.get_global_rect().has_point(event.position)
+	var covered: bool = not entry and is_instance_valid(tools) and tools.is_visible_in_tree() and tools.get_global_rect().has_point(event.position)
 	var hit: int = _main_child.pick(event.position) if child else _main_page.pick(event.position)
 	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
 	var flags: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_pointer", _main_view, pixel.x, pixel.y,
 		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
-		int(hit >= 0 or covered), -1 if covered else hit, _main_child.hint_text(hit) if child else ui.UNAVAILABLE)
+		int(hit >= 0 or covered), -1 if covered else hit, _main_child.hint_text(hit) if child else _main_page.hint_text(hit))
 	if not flags is int:
 		_accept(flags)
 		return true
 	# A binding wait receives keys before the menu. Respect CX's keyboard
 	# claim both for a current wait and for presses on still-exposed rows.
-	if flags & 4 and ui.page == "keys":
+	if not entry and flags & 4 and ui.page == "keys":
 		ui.keys.stop_capture()
 		if child and down and button == 1 and hit >= _main_child.FIRST: return true
 	if flags & 1: return true

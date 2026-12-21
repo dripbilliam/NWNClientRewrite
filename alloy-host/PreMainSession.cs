@@ -35,7 +35,7 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreMainOpen(int view, delegate* unmanaged<byte*, int, byte**, int> read,
         delegate* unmanaged<byte*, int, int> kind,
-        delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
+        delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate, int multiplayer)
     {
         try
         {
@@ -43,14 +43,18 @@ public static unsafe partial class LiveClient
             if (_ui == 0 || _preMain != null || _resources != null || _area != null || _settingsIcons != null ||
                 GameGate.InModule || view <= _preMainRetired || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
+            bool browser = InputBit(multiplayer);
             _resources = new SessionCatalog(read, kind, locate);
             try
             {
                 AttachCatalog(_resources);
-                RadialIcons.BeginStandalone();
-                _preMainIcons = true;
-                AttachPreMainKeys();
-                _preMain = new LiveArea.PreMainPanel(_resources, view);
+                if (!browser)
+                {
+                    RadialIcons.BeginStandalone();
+                    _preMainIcons = true;
+                    AttachPreMainKeys();
+                }
+                _preMain = new LiveArea.PreMainPanel(_resources, view, multiplayer: browser);
                 return 0;
             }
             catch { ReleasePreMain(); throw; }
@@ -64,7 +68,7 @@ public static unsafe partial class LiveClient
         try
         {
             var previous = RequirePreMain(view);
-            if (nextView <= view) throw new InvalidOperationException("Stale pregame page admission.");
+            if (previous.Multiplayer || nextView <= view) throw new InvalidOperationException("Stale pregame page admission.");
             bool openOptions = InputBit(options);
             // The session, catalog, gear and window input outlive a page.
             // Only the current page can submit a view or accept a hit.
@@ -79,12 +83,18 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView)
+    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView, int covered)
     {
         try
         {
             var menu = RequirePreMain(view);
             bool show = InputBit(visible);
+            bool blocked = InputBit(covered);
+            if (blocked)
+            {
+                menu.CutHint();
+                _preMainShown = false;
+            }
             if (keysView < 0 || videoView < 0 || (keysView > 0 && videoView > 0) ||
                 ((keysView > 0 || videoView > 0) && (show || !menu.Options)))
                 throw new InvalidOperationException("Invalid pregame Options child presentation.");
@@ -104,7 +114,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException($"No CX menu frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
                     $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
             _preMainShown = _preKeysShown = _preVideoShown = false;
-            WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: true);
+            WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: !menu.Multiplayer);
             if (show) menu.RequestView();
             else if (keysView > 0) menu.RequestKeys(keysView);
             else if (videoView > 0) menu.RequestVideo(videoView);
@@ -112,7 +122,7 @@ public static unsafe partial class LiveClient
             long presents = vk.Presents;
             if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX menu frame.");
             FrameRegistry.Global.Run(FramePhase.PrePresent);
-            if (!vk.HostFrameHeld || !vk.AcquiredHostImage || !GameGate.AtMainMenu || GameGate.InModule ||
+            if (!vk.HostFrameHeld || !vk.AcquiredHostImage || GameGate.AtMainMenu == menu.Multiplayer || GameGate.InModule ||
                 !ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy menu present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
             if (show) menu.Presented();
@@ -123,7 +133,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("CX menu present did not release its frame.");
             TexRegistry.CheckCatalogAccess();
             if (!_window.TryPlaceBelow(ref width, ref height, true)) return 3;
-            _preMainShown = show;
+            _preMainShown = show && !blocked;
             _preKeysShown = keysView > 0;
             _preVideoShown = videoView > 0;
             return 0;
@@ -189,7 +199,7 @@ public static unsafe partial class LiveClient
         try
         {
             var menu = RequirePreMain(view);
-            if (!GameGate.AtMainMenu || _window?.Aligned != true)
+            if (GameGate.AtMainMenu == menu.Multiplayer || _window?.Aligned != true)
                 throw new InvalidOperationException("Missing active main-menu surface.");
             int status = MenuPointer(x, y, button, pressed, clicks, wheel, gui, flags);
             if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true) *flags |= 4;

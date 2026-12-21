@@ -1,12 +1,18 @@
 extends CanvasLayer
 const Numbers=preload("res://systems/native_data/browser_numbers.gd")
+const CxPreMain=preload("res://tools/alloy/cx_pre_main.gd")
 var fallback_list_builds:=0
 
 signal request(message: Dictionary)
 signal closed
 signal login_profiles_requested
-var connection := 0
+var connection := 0:
+	set(value):
+		if value!=connection and entry_menu is CxPreMain: entry_menu.dismiss()
+		connection=value
 var view_id := -1
+var catalog
+var text
 var state: Dictionary = {}
 var panel: PanelContainer
 var host_edit: LineEdit
@@ -109,7 +115,7 @@ func _ready() -> void:
 	filter_button=_button("Filters…",open_filters); buttons.add_child(filter_button); filter_button.hide()
 	panel.hide(); get_viewport().size_changed.connect(place)
 
-func configure_native(painter,text,catalog,cache_path: String,button_sound: Callable=Callable()) -> void:
+func configure_native(painter,text,catalog,cache_path: String,button_sound: Callable=Callable(),renderer=null) -> void:
 	if is_instance_valid(direct_dialog): return
 	direct_dialog=load("res://systems/native_direct_connect.gd").new(); panel.get_parent().add_child(direct_dialog)
 	direct_dialog.configure(painter,text,catalog,cache_path); direct_dialog.confirmed.connect(confirm_direct); direct_dialog.canceled.connect(return_direct)
@@ -124,13 +130,27 @@ func configure_native(painter,text,catalog,cache_path: String,button_sound: Call
 		if wanted and state.get("kind","")=="browser-view": receive(state))
 	profile_dialog.external_notice_closed.connect(refresh_entry)
 	profile_button.show(); profile_button.disabled=true
-	entry_menu=load("res://systems/native_entry_menu_frame.gd").new(); panel.get_parent().add_child(entry_menu); entry_menu.configure(painter,text,catalog,cache_path,"pre_multiplayer"); entry_menu.action_requested.connect(entry_action); entry_menu.prepared.connect(refresh_entry); entry_menu.artwork_ready.connect(refresh_entry)
+	if is_instance_valid(renderer):
+		self.catalog=catalog
+		self.text=text
+		entry_menu=CxPreMain.new()
+		panel.get_parent().add_child(entry_menu)
+		entry_menu.configure_multiplayer(self,renderer)
+		profile_dialog.visibility_changed.connect(entry_menu.cancel_input)
+	else:
+		entry_menu=load("res://systems/native_entry_menu_frame.gd").new()
+		panel.get_parent().add_child(entry_menu)
+		entry_menu.configure(painter,text,catalog,cache_path,"pre_multiplayer")
+		entry_menu.prepared.connect(refresh_entry)
+		entry_menu.artwork_ready.connect(refresh_entry)
+	entry_menu.action_requested.connect(entry_action)
 	if button_sound.is_valid(): entry_menu.button_sound_requested.connect(button_sound)
-	entry_menu.start()
+	if not entry_menu is CxPreMain: entry_menu.start()
 	filter_dialog=load("res://systems/native_server_filters.gd").new(); panel.get_parent().add_child(filter_dialog); filter_dialog.configure(painter,text,catalog,cache_path)
 	filter_dialog.filters_confirmed.connect(confirm_filters); filter_dialog.canceled.connect(refresh_entry); filter_dialog.prepared.connect(func():
 		if wanted and state.get("kind","")=="browser-view": receive(state))
 	modal_shield=Control.new(); panel.get_parent().add_child(modal_shield); modal_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); modal_shield.mouse_filter=Control.MOUSE_FILTER_STOP; modal_shield.hide()
+	if entry_menu is CxPreMain: modal_shield.visibility_changed.connect(entry_menu.cancel_input)
 	var parent:=panel.get_parent(); parent.move_child(entry_menu,1); parent.move_child(modal_shield,2); parent.move_child(direct_dialog,3); parent.move_child(filter_dialog,4); parent.move_child(profile_dialog,5)
 	filter_button.show(); filter_button.disabled=true
 	native_browser=load("res://systems/native_server_browser.gd").new(); parent.add_child(native_browser); native_browser.configure(painter,text,catalog,cache_path); native_browser.action_requested.connect(native_browser_action); native_browser.prepared.connect(refresh_entry)
@@ -149,7 +169,7 @@ func poll_cohorts() -> void:
 	if wanted and profile_first and deferred_profile_notice.is_empty() and view_id>=0 and is_instance_valid(profile_dialog) and profile_dialog.art_ready() and not profile_dialog.visible and not state.get("busy",false): open_profile()
 	refresh_entry()
 	for owner in [entry_menu,native_browser,direct_dialog,profile_dialog,filter_dialog,details_dialog,password_dialog]:
-		if not is_instance_valid(owner): continue
+		if not is_instance_valid(owner) or owner is CxPreMain: continue
 		var cohort: Dictionary=owner.cohort_snapshot()
 		if not cohort.ready and cohort.failures.is_empty(): return
 	cohort_timer.stop()
@@ -160,6 +180,7 @@ func active_cohort() -> Dictionary:
 		"profile": owner=profile_dialog
 	if owner==null:
 		owner=profile_dialog if profile_first else entry_menu if entry_stage=="entry" else native_browser
+	if owner is CxPreMain: return {}
 	return owner.cohort_snapshot() if is_instance_valid(owner) else {"scope":"multiplayer","ready":false,"failures":[],"pending":["GUI layout"]}
 
 func profile_notice(message: String) -> void:
@@ -288,8 +309,28 @@ func open_direct() -> void:
 func return_direct() -> void:
 	if wanted: entry_stage=direct_return; refresh_entry()
 
+func entry_requested() -> bool:
+	return wanted and not join_handoff_pending and entry_context and not profile_first \
+		and (entry_stage=="entry" or entry_stage=="direct" and direct_return=="entry")
+
+func entry_current(owner_connection: int,owner_view: int) -> bool:
+	return entry_requested() and visible and owner_view>=0 and owner_view==view_id and owner_connection==connection \
+		and state.get("kind","")=="browser-view" and int(state.get("connection",-1))==connection \
+		and int(state.get("viewId",-1))==view_id
+
+func entry_input_allowed() -> bool:
+	return entry_stage=="entry" and not state.get("busy",false) and pending_dialog.is_empty() \
+		and is_instance_valid(modal_shield) and not modal_shield.visible and not profile_dialog.visible
+
+func entry_hint(tag: String) -> String:
+	match tag:
+		"lanjoinbutton": return "LAN discovery is not implemented yet."
+		"newbutton","loadbutton": return "Hosting a new or saved game is not implemented yet."
+	return ""
+
 func entry_action(tag: String) -> void:
 	if not wanted or not entry_context or entry_stage!="entry" or state.get("busy",false): return
+	if entry_menu is CxPreMain and not entry_menu.button_admitted(tag): return
 	match tag:
 		"dirconnectbutton": open_direct()
 		"intjoinbutton": entry_stage="browser"; entry_menu.dismiss(); _tab("Internet"); refresh_entry()
@@ -297,12 +338,17 @@ func entry_action(tag: String) -> void:
 
 func refresh_entry() -> void:
 	if is_instance_valid(entry_menu):
-		var ready: bool=entry_menu.layout_ready and entry_menu.failure.is_empty() and not state.get("busy",false)
-		entry_menu.set_context([connection,view_id],{"newbutton":false,"loadbutton":false,"intjoinbutton":ready,"lanjoinbutton":false,"dirconnectbutton":ready and state.get("canJoin",false) and is_instance_valid(direct_dialog) and direct_dialog.art_ready(),"cancelbutton":ready})
-		for tag in ["newbutton","loadbutton","lanjoinbutton"]:
-			if entry_menu.buttons.has(tag): entry_menu.buttons[tag].tooltip_text="LAN discovery is not implemented yet." if tag=="lanjoinbutton" else "Hosting a new or saved game is not implemented yet."
-		entry_menu.position=((get_viewport().get_visible_rect().size-entry_menu.size)*0.5).max(Vector2.ZERO)
-		entry_menu.visible=wanted and not join_handoff_pending and entry_context and not profile_first and entry_menu.art_ready() and (entry_stage=="entry" or entry_stage=="direct" and direct_return=="entry")
+		var ready: bool=not state.get("busy",false) and (entry_menu is CxPreMain or entry_menu.layout_ready and entry_menu.failure.is_empty())
+		var available:={"newbutton":false,"loadbutton":false,"intjoinbutton":ready,"lanjoinbutton":false,"dirconnectbutton":ready and state.get("canJoin",false) and is_instance_valid(direct_dialog) and direct_dialog.art_ready(),"cancelbutton":ready}
+		if entry_menu is CxPreMain:
+			entry_menu.set_context(view_id,available,entry_current(connection,view_id))
+			if not entry_input_allowed(): entry_menu.cancel_input()
+		else:
+			entry_menu.set_context([connection,view_id],available)
+			for tag in ["newbutton","loadbutton","lanjoinbutton"]:
+				if entry_menu.buttons.has(tag): entry_menu.buttons[tag].tooltip_text=entry_hint(tag)
+			entry_menu.position=((get_viewport().get_visible_rect().size-entry_menu.size)*0.5).max(Vector2.ZERO)
+			entry_menu.visible=entry_requested() and entry_menu.art_ready()
 	var upper_modal: bool=is_instance_valid(profile_dialog) and profile_dialog.visible or is_instance_valid(direct_dialog) and direct_dialog.visible or is_instance_valid(filter_dialog) and filter_dialog.visible or is_instance_valid(password_dialog) and password_dialog.visible
 	if is_instance_valid(details_dialog):
 		if details_wanted and wanted and not join_handoff_pending and details_dialog.art_ready(): details_dialog.present(state)
@@ -331,7 +377,7 @@ func refresh_entry() -> void:
 	panel.visible=wanted and not join_handoff_pending and not modal and not source_visible and not entry_context
 	if is_instance_valid(cohort_notice):
 		var cohort: Dictionary=active_cohort() if wanted and entry_context and not join_handoff_pending else {"ready":true,"failures":[]}
-		cohort_notice.visible=wanted and entry_context and not modal and not join_handoff_pending and not cohort.ready
+		cohort_notice.visible=wanted and entry_context and not modal and not join_handoff_pending and not cohort.is_empty() and not cohort.ready
 		if cohort_notice.visible:
 			cohort_notice.text="Menu resources unavailable ("+str(cohort.scope)+"): "+str(cohort.failures[0]) if not cohort.failures.is_empty() else "Preparing "+str(cohort.scope)+" resources…"
 			cohort_notice.position=Vector2(24,24); cohort_notice.size=Vector2(maxf(300,get_viewport().get_visible_rect().size.x-48),90)
@@ -376,6 +422,8 @@ func close_native() -> void:
 	if is_instance_valid(direct_dialog): direct_dialog.close()
 	if is_instance_valid(profile_dialog): profile_dialog.close()
 	if is_instance_valid(entry_menu): entry_menu.close()
+	text=null
+	catalog=null
 	if is_instance_valid(filter_dialog): filter_dialog.close()
 	if is_instance_valid(native_browser): native_browser.close()
 	if is_instance_valid(details_dialog): details_dialog.close()
@@ -562,6 +610,10 @@ func receive(message: Dictionary) -> void:
 	finish_selection(message)
 
 func blocks_pointer(point: Vector2) -> bool:
-	return panel.visible and panel.get_global_rect().has_point(point) or is_instance_valid(modal_shield) and modal_shield.visible or is_instance_valid(entry_menu) and entry_menu.visible and entry_menu.get_global_rect().has_point(point) or is_instance_valid(native_browser) and native_browser.visible and native_browser.get_global_rect().grow_individual(0,0,0,90).has_point(point)
+	if panel.visible and panel.get_global_rect().has_point(point) or is_instance_valid(modal_shield) and modal_shield.visible: return true
+	if is_instance_valid(entry_menu) and entry_menu.visible:
+		if entry_menu is CxPreMain: return entry_menu.pick(point)>=0
+		if entry_menu.get_global_rect().has_point(point): return true
+	return is_instance_valid(native_browser) and native_browser.visible and native_browser.get_global_rect().grow_individual(0,0,0,90).has_point(point)
 
 func _exit_tree() -> void: close_native()

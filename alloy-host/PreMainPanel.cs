@@ -18,6 +18,10 @@ internal sealed partial class LiveArea
             "NewButton", "LoadButton", "MultiButton", "MoviesButton",
             "OptionsButton", "ExitButton", "RepoNewsButton"
         ];
+        private static readonly string[] MultiplayerTags =
+        [
+            "NewButton", "LoadButton", "IntJoinButton", "LANJoinButton", "DirConnectButton", "CancelButton"
+        ];
         // Like in-game Options, COptionsPanel removes Sound after importing the GUI.
         private static readonly string[] PreOptionsTags =
         [
@@ -40,22 +44,25 @@ internal sealed partial class LiveArea
 
         internal int View { get; }
         internal bool Options { get; }
+        internal bool Multiplayer { get; }
         private KeysPanel? _keys;
         private bool _keysRequested;
         internal KeysPanel Keys => _keys ??= new(_catalog, CutHint);
         private VideoPanel? _video;
         internal VideoPanel Video => _video ??= new(_catalog);
-        private string Resource => Options ? "options_pregame" : "pre_main";
+        private string Resource => Options ? "options_pregame" : Multiplayer ? "pre_multiplayer" : "pre_main";
 
-        internal PreMainPanel(SessionCatalog catalog, int view, bool options = false)
+        internal PreMainPanel(SessionCatalog catalog, int view, bool options = false, bool multiplayer = false)
         {
             ArgumentNullException.ThrowIfNull(catalog);
+            if (options && multiplayer) throw new ArgumentException("Ambiguous pregame page.");
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX main menu view, GUI pass or active pregame catalog.");
             _catalog = catalog;
             View = view;
             Options = options;
-            _tags = options ? PreOptionsTags : MainTags;
+            Multiplayer = multiplayer;
+            _tags = options ? PreOptionsTags : multiplayer ? MultiplayerTags : MainTags;
             _buttons = new DbId[options ? 6 : _tags.Length];
             _labels = new DbId[_tags.Length];
             _refs = new int[_tags.Length];
@@ -258,7 +265,8 @@ internal sealed partial class LiveArea
         private void DrawHint()
         {
             _hintVertices = 0;
-            if ((!_requested && !_keysRequested) || !GameGate.AtMainMenu || KnobPanelService.IsOpen)
+            bool active = Multiplayer ? !GameGate.AtMainMenu && !GameGate.InModule : GameGate.AtMainMenu;
+            if ((!_requested && !_keysRequested) || !active || KnobPanelService.IsOpen)
             {
                 _hint.Cut();
                 return;
@@ -326,7 +334,8 @@ internal sealed partial class LiveArea
                 RequireActive();
                 return new
                 {
-                    view = View, options = Options, scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
+                    view = View, options = Options, multiplayer = Multiplayer,
+                    scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
                     model = SceneDb.ObjModel[_panel.Index]?.Name, recipe = Recipe(_panel),
                     x = SceneDb.CamViewX[_camera.Index], y = SceneDb.CamViewY[_camera.Index],
                     presents = _presents, issued = _issued, enabledMask = _enabled,
