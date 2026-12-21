@@ -267,7 +267,11 @@ func finish_page(commit: bool=false) -> void:
 	if commit and is_instance_valid(bindings) and not bindings.commit(ticket): refresh_bindings(); return
 	if not commit and is_instance_valid(bindings): bindings.retire()
 	if dragging: dragging=false; save_position()
-	revision+=1; held.clear();modal_lease.retire(); hide(); finished.emit()
+	revision+=1; held.clear();modal_lease.retire(); hide()
+	# Opening a page binds additional row artwork. If it is still loading
+	# when the parent returns, notify that same parent when it is ready.
+	if not closed and not art_ready(): artwork_announced=false
+	finished.emit()
 func retire_scope() -> void:
 	if visible: finish_page(false)
 	elif is_instance_valid(bindings): bindings.retire()

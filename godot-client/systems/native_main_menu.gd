@@ -18,6 +18,7 @@ var escape_override: Callable
 var fallback: VBoxContainer
 var fallback_style: StyleBoxFlat
 var native_frame
+var alloy_renderer
 var video_owner
 var window_settings
 var key_bindings
@@ -51,20 +52,30 @@ var modal_order
 var modal_surfaces
 var native_configuration: Dictionary={}
 var native_configuration_serial:=0
+const CxOptions = preload("res://tools/alloy/cx_options.gd")
+
+func _cx_options() -> bool:
+	return native_frame is CxOptions
+
+func _menu_visible() -> bool:
+	return native_frame.visible if _cx_options() else panel.visible
+
 func set_modal_order(order,surfaces=null) -> void:
 	modal_order=order;modal_surfaces=surfaces;modal_lease.configure(self,order,surfaces,self)
 	if not modal_lease.admission_changed.is_connected(modal_admission_changed):modal_lease.admission_changed.connect(modal_admission_changed)
 	if is_instance_valid(native_frame):native_frame.set_modal_order(order,surfaces,self,modal_lease.admits)
 	if is_instance_valid(video_owner):video_owner.set_modal_order(order,surfaces,self)
 	if is_instance_valid(key_owner):key_owner.set_modal_order(order,surfaces,self)
-	if native_playing and is_instance_valid(panel) and panel.visible:modal_lease.activate(native_scope)
+	if native_playing and is_instance_valid(panel) and _menu_visible():modal_lease.activate(native_scope)
 func modal_admission_changed(admitted: bool) -> void:
 	if not admitted:
 		dragging=false
-		if is_instance_valid(native_frame):
+		if _cx_options(): native_frame.cancel_input()
+		elif is_instance_valid(native_frame):
 			native_frame.held.clear()
 			for button in native_frame.buttons.values():native_frame.release_button(button)
 func modal_input_admitted() -> bool:
+	if _cx_options(): return native_frame.confirmation_admitted() if native_frame.confirming else modal_lease.admits()
 	if is_instance_valid(native_frame) and is_instance_valid(native_frame.confirmation) and native_frame.confirmation.visible:return native_frame.confirmation_lease.admits()
 	return modal_lease.admits()
 func _ready() -> void:
@@ -95,6 +106,11 @@ func open(playing: bool) -> void:
 		if is_instance_valid(native_frame): native_frame.dismiss()
 		panel.hide(); pregame.open(); return
 	if is_instance_valid(pregame): pregame.dismiss()
+	if playing and _cx_options():
+		update_native()
+		native_frame.open()
+		modal_lease.activate(native_scope)
+		return
 	if playing and is_instance_valid(native_frame): native_frame.start(); show_fallback(); update_native()
 	else: show_fallback()
 	panel.show(); place()
@@ -208,18 +224,36 @@ func close_pregame() -> void:
 	menu_music_admitted=false
 	if is_instance_valid(pregame): pregame.close(); pregame_cleanup=pregame.snapshot(); pregame.queue_free()
 	pregame=null
-func configure_native(shared_frame,text,catalog,cache_path: String,value: Array) -> void:
-	cancel_native_configuration()
-	if is_instance_valid(pregame): pregame.dismiss()
-	detach_native()
-	native_scope=value.duplicate(); native_frame=preload("res://systems/native_entry_menu_frame.gd").new(); panel.add_child(native_frame); native_frame.configure(shared_frame,text,catalog,cache_path)
-	native_frame.set_modal_order(modal_order,modal_surfaces,self,modal_lease.admits)
+func _create_native_parent() -> void:
+	if is_instance_valid(alloy_renderer):
+		panel.hide()
+		fallback.hide()
+		modal_lease.bind_input(null)
+		native_frame=CxOptions.new()
+		add_child(native_frame)
+	else:
+		native_frame=preload("res://systems/native_entry_menu_frame.gd").new()
+		panel.add_child(native_frame)
+
+func _bind_parent_signals() -> void:
+	if _cx_options(): return
 	native_frame.prepared.connect(func():update_native(); place())
 	native_frame.artwork_ready.connect(func():update_native(); place())
 	native_frame.action_requested.connect(native_action)
 	native_frame.button_sound_requested.connect(play_menu_click)
 	native_frame.title_input.connect(drag_title)
-	native_frame.start(); configure_client_style(shared_frame)
+
+func configure_native(shared_frame,text,catalog,cache_path: String,value: Array) -> void:
+	cancel_native_configuration()
+	if is_instance_valid(pregame): pregame.dismiss()
+	detach_native()
+	native_scope=value.duplicate(); _create_native_parent()
+	if _cx_options(): native_frame.configure(self,text)
+	else: native_frame.configure(shared_frame,text,catalog,cache_path)
+	native_frame.set_modal_order(modal_order,modal_surfaces,self,modal_lease.admits)
+	_bind_parent_signals()
+	if not _cx_options(): native_frame.start()
+	configure_client_style(shared_frame)
 	if is_instance_valid(window_settings):
 		video_owner=preload("res://systems/native_video_options.gd").new(); get_child(0).add_child(video_owner); video_owner.configure(shared_frame,text,catalog,cache_path,window_settings,layout_path)
 		video_owner.set_modal_order(modal_order,modal_surfaces,self)
@@ -286,18 +320,18 @@ func native_configuration_step(state: Dictionary) -> Dictionary:
 			# the shared gameplay theme is configured later in this continuation.
 			if is_instance_valid(pregame) and is_instance_valid(pregame.painter):configure_client_style(pregame.painter)
 		7:
-			if is_instance_valid(fallback):show_fallback()
+			if is_instance_valid(fallback) and not is_instance_valid(alloy_renderer):show_fallback()
 		8:
-			native_scope=state.scope.duplicate();native_frame=preload("res://systems/native_entry_menu_frame.gd").new();panel.add_child(native_frame)
+			native_scope=state.scope.duplicate();_create_native_parent()
 			if not native_configuration_current(state):return {"done":true,"accepted":false}
-			native_frame.configure(state.frame,state.text,state.catalog,str(state.cache))
+			if _cx_options():native_frame.configure(self,state.text)
+			else:native_frame.configure(state.frame,state.text,state.catalog,str(state.cache))
 		9:
 			native_frame.set_modal_order(modal_order,modal_surfaces,self,modal_lease.admits)
 			if not native_configuration_current(state):return {"done":true,"accepted":false}
-			native_frame.prepared.connect(func():update_native();place());native_frame.artwork_ready.connect(func():update_native();place())
-			native_frame.action_requested.connect(native_action);native_frame.title_input.connect(drag_title)
-			native_frame.button_sound_requested.connect(play_menu_click)
-		10:native_frame.start()
+			_bind_parent_signals()
+		10:
+			if not _cx_options():native_frame.start()
 		11:
 			configure_client_style(state.frame,true)
 			state.entry_style=client_style
@@ -379,6 +413,7 @@ func update_native() -> void:
 	# Stock Save and Load require a server hosted by this client process.
 	# The connected server and character-export capabilities are independent.
 	native_frame.set_context(native_scope,{"resumegamebutton":true,"xbutton":true,"gamebutton":true,"controlsbutton":is_instance_valid(key_owner) and key_owner.art_ready() and key_bindings.bindings_ready,"videooptionsbutton":is_instance_valid(video_owner) and video_owner.art_ready(),"exitbutton":connected and not busy,"savecharbutton":connected and not busy and str(lobby_state.get("phase","")) in ["playing","area-loading"]})
+	if _cx_options():return
 	if native_playing and native_frame.art_ready():
 		fallback.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=native_frame.definition.size; panel.size=native_frame.definition.size; native_frame.show()
 		modal_lease.bind_input(native_frame.stage)
@@ -421,7 +456,7 @@ func child_closed() -> void:
 	var restore: bool=not child_return_scope.is_empty() and child_return_scope==native_scope and native_playing and is_instance_valid(native_frame) and bool(lobby_state.get("connected",false))
 	child_return_scope.clear()
 	if restore: open(true)
-	elif not panel.visible: set_playing_options_active(false)
+	elif not _menu_visible(): set_playing_options_active(false)
 func detach_native() -> void:
 	cancel_native_configuration()
 	modal_lease.retire()
@@ -438,6 +473,9 @@ func detach_native() -> void:
 	if is_instance_valid(pregame) and is_instance_valid(pregame.painter): configure_client_style(pregame.painter)
 	if is_instance_valid(fallback): show_fallback()
 func place() -> void:
+	if _cx_options():
+		native_frame.place()
+		return
 	var maximum: Vector2=(get_viewport().get_visible_rect().size-panel.size*panel.scale.abs()).max(Vector2.ZERO)
 	panel.position=retained_position.clamp(Vector2.ZERO,maximum) if native_playing and retained_position.is_finite() else maximum*0.5
 func drag_title(event: InputEvent) -> void:
@@ -445,14 +483,15 @@ func drag_title(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		dragging=event.pressed
 		if dragging: drag_offset=event.global_position-panel.global_position
-func save_position() -> void:
-	retained_position=panel.position
+func save_position(location: Vector2=Vector2.INF) -> void:
+	retained_position=location if location.is_finite() else panel.position
 	if layout_path.is_empty(): return
 	var saved:=ConfigFile.new(); saved.load(layout_path); saved.set_value("positions","ingame_options",retained_position); saved.save(layout_path)
 func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(pregame) and pregame.visible: return true
 	if is_instance_valid(key_owner) and key_owner.visible: return key_owner.get_global_rect().has_point(point)
 	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.get_global_rect().has_point(point)
+	if _cx_options():return native_frame.pick(point)>=0
 	if not panel.visible: return false
 	if is_instance_valid(native_frame) and is_instance_valid(native_frame.confirmation) and native_frame.confirmation.visible: return native_frame.confirmation.get_global_rect().has_point(point)
 	return panel.get_global_rect().has_point(point)
@@ -468,15 +507,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if is_instance_valid(key_owner) and key_owner.visible or is_instance_valid(video_owner) and video_owner.visible:return
-	if panel.visible and not modal_input_admitted():return
+	if _menu_visible() and not modal_input_admitted():return
 	if event.keycode!=KEY_ESCAPE: return
 	if escape_override.is_valid() and escape_override.call(): pass
-	elif panel.visible: dismiss()
+	elif _menu_visible(): dismiss()
 	else: open(playing_query.call() if playing_query.is_valid() else false)
 	get_viewport().set_input_as_handled()
 
 func _input(event: InputEvent) -> void:
-	if panel.visible and not modal_input_admitted():return
+	if _menu_visible() and not modal_input_admitted():return
 	if event is InputEventMouseMotion and dragging:
 		var maximum: Vector2=(get_viewport().get_visible_rect().size-panel.size*panel.scale.abs()).max(Vector2.ZERO)
 		panel.global_position=(event.position-drag_offset).clamp(Vector2.ZERO,maximum)
@@ -489,13 +528,15 @@ func _input(event: InputEvent) -> void:
 	if is_instance_valid(video_owner) and video_owner.visible:
 		if video_owner.modal_lease.admits():video_owner.finish_page(); get_viewport().set_input_as_handled()
 		return
-	if panel.visible:
+	if _menu_visible():
 		if is_instance_valid(native_frame) and native_frame.confirmation_admitted(): native_frame.confirm_result(false)
 		else: dismiss()
 		get_viewport().set_input_as_handled()
 	elif escape_override.is_valid() and escape_override.call(): get_viewport().set_input_as_handled()
 func _notification(what: int) -> void:
-	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT: dragging=false
+	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		dragging=false
+		if _cx_options():native_frame.cancel_input()
 func _exit_tree() -> void:
 	cancel_native_configuration()
 	modal_lease.close()

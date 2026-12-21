@@ -225,6 +225,8 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException("CX refused the world camera.");
         LiveClient.FrameArea?.RequestPartyView();
         LiveClient.FrameArea?.RequestConversationView();
+        LiveClient.FrameArea?.RequestOptionsView();
+        LiveClient.FrameArea?.RequestOptionsTooltipView();
         int resolves = PostChain.ResolveSeq, frames = FrameSeq;
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX frame.");
         if (LiveClient.FrameArea != null) CasterPass.ShadowObservation.BeforeView();

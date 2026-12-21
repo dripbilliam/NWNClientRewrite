@@ -3550,7 +3550,7 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			tail.needs_options=is_instance_valid(gameplay_ui) and not gameplay_ui.options_requested.is_connected(open_game_options)
 			entry_snapshot_tail_next(state,tail,"menu_bindings" if tail.needs_options else "radial")
 		"menu_bindings":
-			tail.menu=render_menu;render_menu.key_bindings=gameplay_ui.key_bindings
+			tail.menu=render_menu;render_menu.key_bindings=gameplay_ui.key_bindings;render_menu.alloy_renderer=_alloy_renderer
 			entry_snapshot_tail_next(state,tail,"menu_modal")
 		"menu_modal":
 			if tail.menu!=render_menu:entry_snapshot_tail_next(state,tail,"menu_bindings");return {"done":false}
@@ -3722,7 +3722,7 @@ func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentat
 	if args.get("offline-replay","")=="true" and is_instance_valid(character_lobby): character_lobby.panel.hide()
 	if is_instance_valid(gameplay_ui) and not gameplay_ui.options_requested.is_connected(open_game_options):
 		entry_began=FrameProfile.begin()
-		render_menu.key_bindings=gameplay_ui.key_bindings
+		render_menu.key_bindings=gameplay_ui.key_bindings;render_menu.alloy_renderer=_alloy_renderer
 		render_menu.set_modal_order(gameplay_ui.modal_order,gameplay_ui.modal_surfaces)
 		if not raw_snapshot_current(snapshot,context):return
 		creation_trace("raw-world:menu-configure-before")

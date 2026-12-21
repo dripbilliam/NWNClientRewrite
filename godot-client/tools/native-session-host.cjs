@@ -1218,16 +1218,18 @@ async function finish(reason){
      }));
    }
    if(optionsGearTrial){
-    const expected=['idle','options','controls','returned','hover','pressed','released','closed','reopened','held','interrupted','newParent','staleRelease','resumed','dismissed'];
+    const expected=['idle','options','confirmation','cancelled','controls','returned','hover','pressed','released','closed','reopened','held','interrupted','newParent','staleRelease','resumed','dismissed'];
     const admissions=[first,travel,rejoined];
     report.optionsGearVerified=!!(functionalOnly&&admissions.every(v=>{
      const p=v?.optionsGear;
-     return p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.released&&
+     return p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
       p.stages?.length===expected.length&&p.stages.every((s,i)=>{
-       const parent=['options','returned','hover','pressed','reopened','held','newParent','staleRelease'].includes(s.stage);
+       const parent=['options','cancelled','returned','hover','pressed','reopened','held','newParent','staleRelease'].includes(s.stage);
        const open=['pressed','released','held','interrupted','newParent','staleRelease','resumed'].includes(s.stage);
        return s.stage===expected[i]&&s.parent===parent&&s.child===(s.stage==='controls')&&
-        s.gear.active===(s.parent||s.child)&&s.gear.shown===parent&&s.gear.visible===parent&&
+        s.legacyIdle&&s.disabledHost&&(s.stage!=='returned'||s.controls)&&s.confirmation===(s.stage==='confirmation')&&
+        (parent||s.confirmation?s.panel?.owner===p.owner&&s.panel.presents>=2&&s.panel.kind===Number(s.confirmation):s.panel===null)&&
+        s.gear.active===(s.parent||s.child||s.confirmation)&&s.gear.shown===parent&&s.gear.visible===parent&&
         (parent?s.gear.vertices>0&&s.resume:s.gear.vertices===0)&&
         (s.stage!=='hover'||s.gear.hover)&&s.settings.open===open&&s.settings.keyboard===open&&
         s.settings.suppress===open&&(open?s.settings.vertices>0:s.settings.vertices===0);

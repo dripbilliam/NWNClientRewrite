@@ -3,6 +3,7 @@ extends RefCounted
 # CPregameOptionsPanel8be9f0. Layout/action metadata, not a visible menu owner.
 const Geometry=preload("res://systems/native_data/inventory_equipment_layout.gd")
 const Gui=preload("res://systems/native_data/inventory_frame_layout.gd")
+const HOST_ONLY:="Available only when the client hosts the game."
 const MENUS={
 	"pre_main":{"buttons":{"newbutton":"0x140711400","loadbutton":"0x140710b40","multibutton":"0x140710fd0","moviesbutton":"0x140710e40","optionsbutton":"0x140711c50","exitbutton":"0x1407105b0","reponewsbutton":"0x140712200"},"labels":[],"caption_refs":{}},
 	"pre_multiplayer":{"buttons":{"newbutton":"0x140711570","loadbutton":"0x140710c30","intjoinbutton":"0x1407107e0","lanjoinbutton":"0x140710840","dirconnectbutton":"0x140710480","cancelbutton":"0x14070f740"},"labels":[],"caption_refs":{}},
@@ -41,7 +42,7 @@ static func parse(kind: String,root: Dictionary,models: Dictionary) -> Dictionar
 		entry.callback=source.buttons[tag]
 		if kind=="options_main" and tag in ["loadbutton","savebutton"]:
 			entry.applicability="host_only"
-			entry.applicability_reason="Available only when the client hosts the game."
+			entry.applicability_reason=HOST_ONLY
 		# Keep the stored GUI caption and runtime replacement separate. The
 		# current client changes these after ImportLayoutData; GUI-only is wrong.
 		entry.source_caption=entry.caption.duplicate(true)
