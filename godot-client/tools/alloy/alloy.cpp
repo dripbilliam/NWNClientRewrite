@@ -370,6 +370,7 @@ struct Client {
  decltype(pre_creation_place) pre_radio_place;
  decltype(pre_browser_place) pre_skills_place;
  int (*pre_domains_place)(int, int, int, int, int, int, int, int, int, int);
+ int (*pre_information_voice)(int, int);
  int (*pre_appearance_begin)(int, int);
  int (*pre_appearance_piece)(int, int, const char*, const char*, double, int, const char*, int, const char*, int, int, const int32_t*, int);
  int (*pre_appearance_pose)(int, int, double, double, double, const char*);
@@ -596,6 +597,7 @@ void bind_client() {
  bind("PreRadioPlace", api.pre_radio_place);
  bind("PreSkillsPlace", api.pre_skills_place);
  bind("PreDomainsPlace", api.pre_domains_place);
+ bind("PreInformationVoice", api.pre_information_voice);
  bind("PreAppearanceBegin", api.pre_appearance_begin);
  bind("PreAppearancePiece", api.pre_appearance_piece);
  bind("PreAppearancePose", api.pre_appearance_pose);
@@ -1737,7 +1739,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1813,6 +1815,7 @@ Method methods[] = {
  {Op::PreCreationPlace, "pre_creation_place", "iiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "encouraged"}},
  {Op::PreSkillsPlace, "pre_skills_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "selected", "busy"}},
  {Op::PreDomainsPlace, "pre_domains_place", "iiiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "one_id", "two_id", "available_index", "chosen_index"}},
+ {Op::PreInformationVoice, "pre_information_voice", "ii", {"view", "selected"}},
  {Op::PreAppearanceBegin, "pre_appearance_begin", "ii", {"view", "revision"}},
  {Op::PreAppearancePiece, "pre_appearance_piece", "iissfisisiiI", {"view", "revision", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap", "parent", "graft", "rows"}},
  {Op::PreAppearancePose, "pre_appearance_pose", "iifffs", {"view", "revision", "yaw", "pitch", "zoom", "animation"}},
@@ -2490,6 +2493,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreDomainsPlace:
    rc = client.pre_domains_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
      integers[6], integers[7], integers[8], integers[9]);
+   break;
+  case Op::PreInformationVoice:
+   rc = client.pre_information_voice(integers[0], integers[1]);
    break;
   case Op::PreAppearanceBegin:
    rc = client.pre_appearance_begin(integers[0], integers[1]);

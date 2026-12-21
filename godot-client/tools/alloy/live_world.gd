@@ -85,7 +85,7 @@ func configure(viewport: Window) -> String:
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"pre_login_open", &"pre_login_place", &"pre_login_drop",
-			&"pre_record_begin", &"pre_record_field", &"pre_record_details", &"pre_record_row", &"pre_record_description", &"pre_lobby_info", &"pre_creation_place", &"pre_radio_place", &"pre_skills_place", &"pre_feats_place", &"pre_appearance_place", &"pre_appearance_begin", &"pre_appearance_piece", &"pre_appearance_pose", &"pre_appearance_color", &"pre_domains_place", &"pre_spells_place", &"pre_portrait_begin",
+			&"pre_record_begin", &"pre_record_field", &"pre_record_details", &"pre_record_row", &"pre_record_description", &"pre_lobby_info", &"pre_creation_place", &"pre_radio_place", &"pre_skills_place", &"pre_feats_place", &"pre_information_voice", &"pre_appearance_place", &"pre_appearance_begin", &"pre_appearance_piece", &"pre_appearance_pose", &"pre_appearance_color", &"pre_domains_place", &"pre_spells_place", &"pre_portrait_begin",
 			&"pre_list_place", &"pre_list_begin", &"pre_list_row", &"pre_list_window", &"pre_list_rail",
 			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_details_place", &"pre_details_rail", &"pre_browser_bounds",
 			&"pre_browser_pick", &"pre_browser_input", &"pre_browser_pointer", &"pre_browser_text", &"pre_browser_close",
@@ -416,7 +416,8 @@ func _main_frame(session, delta: float) -> void:
 			_accept("Expired CX character confirmation")
 			return
 		notice = lobby.confirmation
-	if creating and creation in [front.feats, front.spells, front.associate] and creation.popup.wanted:
+	if creating and (creation in [front.feats, front.spells, front.associate] \
+			or is_instance_valid(creator.tail) and creation == creator.tail.information) and creation.popup.wanted:
 		if not creation.popup.is_current():
 			_accept("Expired CX character choice popup")
 			return

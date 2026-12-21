@@ -44,8 +44,10 @@ internal sealed partial class LiveArea
         private int _chooserCount = -1, _chooserSelected = -1, _chooserTop, _chooserStep;
         private bool _chooserMeasured, _chooserReady;
 
-        private DbId ChooserListBox => _controls[IsPortrait ? PortraitGrid : HasChoiceList ? ChoiceList : ChooserList];
-        private Vector4 ChooserViewport() => ChooserViewport(ChooserListBox, IsAssociate);
+        private bool UsesChoiceRows => HasChoiceList || IsInformation;
+        private string ChooserButtonModel => IsInformation ? InformationVoiceModel : HasChoiceList ? ChoiceModel : ChooserRowModel;
+        private DbId ChooserListBox => _controls[IsInformation ? InformationVoices : IsPortrait ? PortraitGrid : HasChoiceList ? ChoiceList : ChooserList];
+        private Vector4 ChooserViewport() => ChooserViewport(ChooserListBox, IsAssociate || IsInformation);
 
         private static Vector4 ChooserViewport(DbId list, bool textCorners = false)
         {
@@ -56,7 +58,7 @@ internal sealed partial class LiveArea
 
         private void InitializeChooserRows()
         {
-            string model = HasChoiceList ? ChoiceModel : ChooserRowModel;
+            string model = ChooserButtonModel;
             (_chooserScene, _chooserCamera) = MapScene(model);
             DbId list = ChooserListBox;
             _ = JournalAnchor(list, "listitem");
@@ -98,8 +100,8 @@ internal sealed partial class LiveArea
             if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1) ||
                 IsPackageChoice && flags != 1)
                 throw new InvalidDataException("Invalid character chooser row.");
-            if (HasChoiceList)
-                AddChooserControl(ChoiceModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
+            if (UsesChoiceRows)
+                AddChooserControl(ChooserButtonModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
                     flags == 1, name, third, "", icon: second);
             else AddChooserControl(ChooserRowModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
                     flags == 1, name, second, third);
@@ -156,7 +158,7 @@ internal sealed partial class LiveArea
                     else if (IsAssociate) AttachRowHelp(row, scene);
                     if (IsSkillChoice) AttachSkillControls(row, caption);
                 }
-                else row.Caption = Caption("label0", "label1", caption);
+                else if (model != InformationVoiceModel) row.Caption = Caption("label0", "label1", caption);
                 rows.Add(row);
             }
             catch { row.Release(); throw; }
@@ -245,7 +247,7 @@ internal sealed partial class LiveArea
         private Vector4 ScrollChooserList(DbId list, DbId camera, SheetRail rail, int count, int step,
             int top, float sizeTime, out int actualTop)
         {
-            Vector4 box = ChooserViewport(list, IsAssociate);
+            Vector4 box = ChooserViewport(list, IsAssociate || IsInformation);
             int total = checked(count * step);
             actualTop = Math.Clamp(top, 0, Math.Max(0, total - (int)MathF.Round(box.W)));
             DbCamera.SetPosition(camera, new(box.X * TextObjects.UnitPerPixel,
@@ -316,7 +318,7 @@ internal sealed partial class LiveArea
             clipped = !_chooserClip.IsEmpty, rail = _chooserRail.Stats,
             chosen = IsDomains ? _domainChosen.Select(ChoiceRowStats).ToArray() : null,
             selectedChosen = _domainChosenIndex,
-            rows = HasChoiceList ? _chooserRows.Select(ChoiceRowStats).ToArray() : _chooserRows.Select(ChooserRowStats).ToArray()
+            rows = UsesChoiceRows ? _chooserRows.Select(ChoiceRowStats).ToArray() : _chooserRows.Select(ChooserRowStats).ToArray()
         };
 
         private static object ChooserRowStats(ChooserRow row, int index) => new

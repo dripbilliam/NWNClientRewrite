@@ -51,15 +51,15 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains or School or Associate or OkScroll or Appearance)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains or School or Associate or OkScroll or Appearance or Information)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
-            _editors = new PanelEditor?[role == Login ? 3 : 2];
+            _editors = new PanelEditor?[IsInformation ? 4 : role == Login ? 3 : 2];
             _feats = UsesFeatRows ? [new(0), new(1)] : [];
-            int count = IsAppearance ? AppearanceBoard : IsSpells ? SpellCannotLearn + 1 : UsesFeatRows ? FeatTags.Length : IsSkillChoice ? SkillTags.Length : IsAttributes ? AttributeValue + AttributeCount : HasRadioChoices ? LastRadio + 1 : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsInformation ? InformationVoiceLabel + 1 : IsAppearance ? AppearanceBoard : IsSpells ? SpellCannotLearn + 1 : UsesFeatRows ? FeatTags.Length : IsSkillChoice ? SkillTags.Length : IsAttributes ? AttributeValue + AttributeCount : HasRadioChoices ? LastRadio + 1 : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -74,7 +74,7 @@ internal sealed partial class LiveArea
 
         private bool IsEdit(int slot) =>
             slot == FirstEdit && Role is (Direct or Profile or Filters or Login or Subrace or Associate) || slot == Password && HasPassword ||
-            Role == Login && slot == LoginPlayer;
+            Role == Login && slot == LoginPlayer || IsInformation && slot is >= FirstEdit and <= Biography;
 
         private bool IsCheck(int slot) =>
             Role == Profile && slot == Check || Role == Filters && slot is (Check or NotFull);
@@ -82,6 +82,7 @@ internal sealed partial class LiveArea
         private bool IsButton(int slot) => IsList ? slot is >= 0 and < Status && !_controls[slot].IsNull :
             IsChooser ? slot is >= 0 and <= 5 or >= 9 and <= 11 :
             IsCreation ? slot is >= 0 and < CreationTitle :
+            IsInformation ? slot is 0 or 1 or 2 or 7 :
             IsAppearance ? slot is 0 or 1 or >= AppearanceArrow and < AppearanceBoard :
             Role == Connect ? slot == 1 :
             IsAttributes ? slot is >= 0 and < 3 or >= AttributeDown and < AttributeCost :
@@ -121,6 +122,7 @@ internal sealed partial class LiveArea
                 Alignment => ("cg_alignment", AlignmentTags),
                 School => ("cg_school", SchoolTags),
                 Associate => ("cg_familiar", AssociateTags),
+                Information => ("cg_char_info", InformationTags),
                 OkScroll => ("okscrollpanel", OkScrollTags),
                 Attributes => ("cg_attributes", AttributeTags),
                 Portrait => ("cg_portrait", PortraitTags),
@@ -137,7 +139,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
-                Gender or Race or ClassChoice or PackageChoice or Skills or Feats or Spells or Domains or Alignment or School or Associate or Attributes => "pnl_chr_genm",
+                Gender or Race or ClassChoice or PackageChoice or Skills or Feats or Spells or Domains or Alignment or School or Associate or Attributes or Information => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 FeatInfo or FeatGroup => "pnl_cg_spinfo",
                 Filters => "pnl_opt_gen",
@@ -155,9 +157,9 @@ internal sealed partial class LiveArea
                 if (tags[slot] is not { } tag) continue;
                 int type = IsPortrait && slot == PortraitPreview || IsAttributes && slot == AttributeGroup ? 3 :
                     IsAttributes && slot is >= AttributeName and < AttributeDown ? 9 :
-                    IsEdit(slot) || IsStatusMessage(slot) || HasDescription && slot == DescriptionSlot ||
+                    IsEdit(slot) || IsStatusMessage(slot) || IsInformation && slot == InformationVoices || HasDescription && slot == DescriptionSlot ||
                     HasChoiceList && slot == ChoiceList || UsesFeatRows && slot is FeatAvailable or FeatKnown ? 8 : IsCheck(slot) ? 2 :
-                    slot == 2 && Role is not (Confirm or Subrace or Portrait or Feats or Spells or Associate) && !HasCreationHelp ? 1 : IsButton(slot) ? 9 : 5;
+                    slot == 2 && Role is not (Confirm or Subrace or Portrait or Feats or Spells or Associate or Information) && !HasCreationHelp ? 1 : IsButton(slot) ? 9 : 5;
                 // CG_RACE names the actual panel model as SubRaceButton's parent.
                 string ownerTag = IsRace && slot == 3 ? model : parent;
                 if (!children.TryGetValue(tag, out var source) ||
@@ -173,6 +175,11 @@ internal sealed partial class LiveArea
                     {
                         CreateAttributeGroup(slot, source, owner);
                         continue;
+                    }
+                    if (IsInformation && type == 8)
+                    {
+                        CreateInformationFields(slot, source);
+                        if (slot == InformationVoices) continue;
                     }
                     if (HasCreationHelp && slot == CreationHelp) { CreateCreationHelp(source); continue; }
                     if (IsScrollPopup && slot == CreationHelp) { CreatePopupDocument(source); continue; }
@@ -286,7 +293,7 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("Stale or unmasked CX browser panel.");
             if (Role == Details) { RequireDetailsAttachments(); return; }
             if (IsAppearance) RequireAppearanceBoard();
-            if (HasChoiceList) RequireChoiceList();
+            if (HasChoiceList || IsInformation) RequireChoiceList();
             if (UsesFeatRows) { RequireFeatList(0, false); RequireFeatList(1, false); }
             if (IsPortrait) RequirePortraitGrid();
             if (HasDescription && (!SceneDb.Scenes.Valid(_descriptionScene) || !SceneDb.Cameras.Valid(_descriptionCamera) ||
@@ -299,11 +306,13 @@ internal sealed partial class LiveArea
                 DbId control = _controls[slot], text = _labels[slot];
                 if (!control.IsNull && (!SceneDb.Objects.Valid(control) ||
                     SceneDb.ObjScene[control.Index] != _scene ||
-                    SceneDb.ObjAttachTo[control.Index] != (IsAppearance ? AppearanceParent(slot) : IsAttributes ? AttributeParent(slot) : IsSpells ? SpellParent(slot) : _panel)))
+                    SceneDb.ObjAttachTo[control.Index] != (IsInformation && slot is >= FirstEdit and < Biography ? _controls[Biography] :
+                        IsAppearance ? AppearanceParent(slot) : IsAttributes ? AttributeParent(slot) : IsSpells ? SpellParent(slot) : _panel)))
                     throw new InvalidOperationException($"Detached browser control {slot}.");
                 if (text.IsNull) continue;
                 DbId parent = slot switch
                 {
+                    > InformationTitle when IsInformation => InformationCaptionParent(slot),
                     CheckLabel when IsCheck(Check) => _controls[Check],
                     NotFullLabel when Role == Filters => _controls[NotFull],
                     ModuleLabel when Role == Filters => _controls[FirstEdit],
@@ -330,10 +339,13 @@ internal sealed partial class LiveArea
         private static bool ValidEdit(string text) =>
             !text.AsSpan().ContainsAny('\r', '\n', '\0') && text.All(WindowInputs.HasGameByte);
 
+        private bool ValidEditorInput(int slot, string text) =>
+            IsInformation && slot == Biography ? !text.Contains('\0') && text.All(WindowInputs.HasGameByte) : ValidEdit(text);
+
         internal void Label(int slot, string text)
         {
             RequireActive();
-            if (IsAppearance && _requested) throw new InvalidOperationException("Already submitted CG_APPEARANCE.");
+            if ((IsAppearance || IsInformation) && _requested) throw new InvalidOperationException("Already submitted creation dialog.");
             if (IsPortrait && slot == PortraitPreview) { SetPortraitPreview(text); return; }
             if (IsSpells && SpellLevelButton(slot)) { BindSpellLevel(slot, text); return; }
             if (IsFeatPopup && slot is FeatPopupImage or FeatPopupTitle or CreationHelp) { SetFeatPopupLabel(slot, text); return; }
@@ -394,7 +406,7 @@ internal sealed partial class LiveArea
                         TextObjects.ShowAsManyLines(status);
                     }
                 }
-                else if (slot is 5 or 6 or 7 or CheckLabel || IsAppearance && slot is >= AppearanceRow and < AppearancePanel ||
+                else if (IsInformation ? slot > InformationTitle : slot is 5 or 6 or 7 or CheckLabel || IsAppearance && slot is >= AppearanceRow and < AppearancePanel ||
                          Role == Filters && slot == ModuleLabel ||
                          IsSkillChoice && slot >= SkillHeader || Role == Feats && slot >= FeatHeader ||
                          IsSpells && slot >= SpellEmpty)
@@ -407,9 +419,9 @@ internal sealed partial class LiveArea
             var editor = _editors[index];
             if (HasPassword && Role != Login && (_placed || editor != null))
                 throw new InvalidOperationException("Browser editor already initialized.");
-            if (!ValidEdit(text) || Role == Filters && text.Length > ModuleLimit ||
+            if (!ValidEditorInput(slot, text) || Role == Filters && text.Length > ModuleLimit ||
                 Role == Login && text.Length > LoginLimit(slot) || IsAssociate && text.Length > AssociateNameLimit)
-                throw new InvalidDataException("Invalid single-line browser editor value.");
+                throw new InvalidDataException("Invalid browser editor value.");
             if ((Role == PlayerPassword || Role == Login && slot == Password) && text.Length != 0)
                 throw new InvalidDataException("Invalid browser editor seed.");
             var doc = TextObjects.Of(id)!;
@@ -420,12 +432,12 @@ internal sealed partial class LiveArea
                 // document, clearing any old selection with CX's focus owner.
                 bool restore = editor?.Focused == true;
                 if (restore) editor!.Focus(false);
-                if (Role == Login || IsAssociate)
+                if (Role == Login || IsAssociate || IsInformation)
                 {
                     ClearBrowserEdit(doc);
                     // Joined reuses a shared scratch span. Replace its previous
                     // edit with the longer public help text, including any tail.
-                    if (slot == Password) _ = EditSelect.Joined(TextObjects.Of(_labels[LoginHelp])!);
+                    if (Role == Login && slot == Password) _ = EditSelect.Joined(TextObjects.Of(_labels[LoginHelp])!);
                 }
                 TextSlots.SetText(id, bytes);
                 if (!EditSelect.Joined(doc).SequenceEqual(bytes))
@@ -451,11 +463,12 @@ internal sealed partial class LiveArea
             (int First, int Second, int Available, int Chosen)? domains = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup => 3, Profile or FeatInfo or OkScroll => 1, Associate => AssociateMask, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills or Domains => 7, Alignment or School => RadioButtons, Attributes => AttributeButtons, _ => 0 };
+            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup => 3, Profile or FeatInfo or OkScroll => 1, Associate => AssociateMask, Information => InformationMask, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills or Domains => 7, Alignment or School => RadioButtons, Attributes => AttributeButtons, _ => 0 };
             bool Valid(int slot) => slot == -1 || IsButton(slot) || Role == Alignment && slot == 4 ||
                 IsAttributes && AttributeHelpHit(slot) || IsSkillChoice && !SkillChild(slot).IsNull || UsesFeatRows && IsFeatSlot(slot) ||
                 Role == FeatGroup && slot >= ChooserRowBase && slot - ChooserRowBase < _featGroupCount ||
                 IsAssociate && AssociateSlot(slot) ||
+                IsInformation && (IsEdit(slot) || InformationVoiceSlot(slot)) ||
                 HasChoiceList && !IsSkillChoice && !IsAssociate && slot == 4 ||
                 IsDomains && !DomainControl(slot).IsNull ||
                 HasChoiceList && !IsDomains && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count ||
@@ -463,10 +476,10 @@ internal sealed partial class LiveArea
             if (HasRadioChoices != radio.HasValue || radio is < -1 or > 8 || Role == School && radio == -1 ||
                 IsSkillChoice != skill.HasValue || skill is int index && (index < -1 || index >= _chooserCount) ||
                 IsDomains != domains.HasValue || IsSpells != spells.HasValue || spells is { Level: < -1 or >= SpellLevels } ||
-                UsesFeatRows != feats.HasValue || (HasCreationHelp || IsPortrait || UsesFeatRows || IsScrollPopup || IsAssociate) && _requested || IsGender && checks == 3 ||
+                UsesFeatRows != feats.HasValue || (HasCreationHelp || IsPortrait || UsesFeatRows || IsScrollPopup || IsAssociate || IsInformation) && _requested || IsGender && checks == 3 ||
                 IsList || HasRecord && !IsAssociate || Role is Details or Login or Appearance || !Valid(pressed) || !Valid(hover) ||
-                IsAssociate && (pending && checks != 0 || focus != -1 && (checks & (1 << FirstEdit)) == 0) ||
-                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Associate) && pending)
+                (IsAssociate || IsInformation) && (pending && checks != 0 || focus != -1 && (checks & (1 << focus)) == 0) ||
+                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Associate or Information) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
             {
@@ -486,7 +499,7 @@ internal sealed partial class LiveArea
                 PlaceDomains(selection.First, selection.Second, selection.Available, selection.Chosen, pressed, hover);
             if (skill.HasValue) _chooserSelected = skill.Value;
             if (IsAssociate) PlaceRecord(x, y, 0, pressed, checks >> 16);
-            if (HasChoiceList) PlaceChooserRows(x, y, pressed, hover, pending);
+            if (HasChoiceList || IsInformation) PlaceChooserRows(x, y, pressed, hover, pending);
             if (IsPortrait) PlacePortraits(x, y, pressed);
             if (pending && !IsPackageChoice && !IsSpells) focus = pressed = hover = -1;
             int marked = radio is >= 0 ? 1 << (FirstRadio + radio.Value) : 0;
@@ -504,7 +517,7 @@ internal sealed partial class LiveArea
                     // ctl_cg_btn_skdn and ctl_cg_btn_skup have only up and down.
                     clip = pressed == slot && (checks & (1 << slot)) != 0 ? "down" : "up";
                 }
-                else if (HasChoiceList || IsPortrait || HasRadioChoices || IsAttributes || UsesFeatRows || IsScrollPopup)
+                else if (HasChoiceList || IsPortrait || HasRadioChoices || IsAttributes || UsesFeatRows || IsScrollPopup || IsInformation)
                 {
                     bool active = (checks & (1 << slot)) != 0;
                     if (HasRadioChoices && slot >= FirstRadio)
@@ -533,14 +546,13 @@ internal sealed partial class LiveArea
                         (slot != 2 || IsGender) && hover == slot ? "hilite" : "up";
                 SetScrollClip(_controls[slot], clip);
             }
-            _editors[0]?.Focus(focus == FirstEdit);
-            _editors[1]?.Focus(focus == Password);
+            for (int i = 0; i < _editors.Length; ++i) _editors[i]?.Focus(focus == FirstEdit + i);
             _focus = focus;
             _pending = pending;
             _checked = Role == Profile && checks != 0;
             if (Role is Filters or Gender) _checks = checks;
             if (HasRadioChoices) _checks = marked;
-            if (HasChoiceList || IsPortrait || HasRadioChoices || IsAttributes || UsesFeatRows || IsScrollPopup) _enabled = checks;
+            if (HasChoiceList || IsPortrait || HasRadioChoices || IsAttributes || UsesFeatRows || IsScrollPopup || IsInformation) _enabled = checks;
             if (!_placed) HitFeed.Fold();
             _placed = true;
         }
@@ -569,9 +581,10 @@ internal sealed partial class LiveArea
             bool document = HasDescription &&
                 (slot == DescriptionViewport || (uint)(slot - DescriptionThumb) < 6 || Role == FeatGroup && slot >= ChooserRowBase);
             bool list = (IsList || IsChooser || UsesFeatRows) && slot >= 28 || HasRecord && slot is >= 16 and <= 19 ||
-                (HasChoiceList || IsPortrait) && slot is 28 or >= 40 and <= 45 or >= ChooserRowBase and < RecordRowBase ||
+                (HasChoiceList || IsPortrait || IsInformation) && slot is 28 or >= 40 and <= 45 or >= ChooserRowBase and < RecordRowBase ||
                 HasCreationRecord && slot is 29 or 30 or >= 50 and <= 55 or >= 70 and <= 75 or >= RecordRowBase and < LobbyRowBase;
-            if (!list && !document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
+            bool biography = IsInformation && slot is 29 or >= 50 and <= 55;
+            if (!list && !document && !biography && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
             HitFeed.Fold();
             Vector4 box;
             if (list)
@@ -579,9 +592,9 @@ internal sealed partial class LiveArea
                 box = IsList ? ListBounds(slot) : UsesFeatRows ? FeatBounds(slot) : ChooserBounds(slot);
                 if (box == default) return box;
             }
-            else if (document)
+            else if (document || biography)
             {
-                box = DescriptionBounds(slot);
+                box = biography ? BiographyBounds(slot) : DescriptionBounds(slot);
                 if (box == default) return box;
             }
             else if (_controls[slot].IsNull || IsStatusMessage(slot) || IsSpells && slot >= SpellEmpty || Role == Details && slot is >= 4 and < FirstCheck)
@@ -604,13 +617,20 @@ internal sealed partial class LiveArea
         internal int Pick(int x, int y)
         {
             RequireActive();
-            if (!_placed || _presents == 0 || _pending && !IsPackageChoice && !IsSpells || HasDescription && !_railReady ||
-                (HasChoiceList || IsPortrait) && !_chooserReady ||
+            if (!_placed || _presents == 0 || _pending && !IsPackageChoice && !IsSpells || (HasDescription || IsInformation) && !_railReady ||
+                (HasChoiceList || IsPortrait || IsInformation) && !_chooserReady ||
                 UsesFeatRows && (!_feats[0].Ready || !_feats[1].Ready)) return -1;
             if (Role == Login && _loginDrop?.Open == true) return PickLoginDrop(x, y);
             if (IsAppearance && _appearanceBoard >= 0) return PickAppearanceBoard(x, y, out _) ? AppearanceBoard : -1;
             DbId hit = CastPanel(_scene, _camera, x, y, out int part, out var point);
             if (IsAppearance) return PickAppearance(hit, point);
+            if (IsInformation)
+            {
+                int rail = _descriptionRail.Pick(hit, part);
+                if (rail >= 0) return rail == 0 ? 54 : 49 + rail;
+                int voice = PickInformationVoice(x, y, hit, part);
+                if (voice >= 0) return voice;
+            }
             if (IsChooser) return PickChooser(x, y, hit, part);
             if (UsesFeatRows)
             {
@@ -647,7 +667,7 @@ internal sealed partial class LiveArea
         private PanelEditor Editor(int slot)
         {
             RequireActive();
-            if (!_placed || !IsEdit(slot) || (Role == Login || IsAssociate) && (_presents == 0 || (_enabled & (1 << slot)) == 0) ||
+            if (!_placed || !IsEdit(slot) || (Role == Login || IsAssociate || IsInformation) && (_presents == 0 || (_enabled & (1 << slot)) == 0) ||
                 _editors[slot - FirstEdit] is not { } editor)
                 throw new InvalidOperationException("Missing active browser editor.");
             return editor;
@@ -659,36 +679,36 @@ internal sealed partial class LiveArea
             var editor = Editor(_focus);
             if (!editor.Focused || action is not ("key" or "insert"))
                 throw new InvalidOperationException("Invalid browser edit input.");
-            if (!ValidEdit(text))
+            if (!ValidEditorInput(_focus, text))
             {
-                if (Role is (Filters or Login or Associate) && action == "insert") return "input_unrepresentable";
+                if (Role is (Filters or Login or Associate or Information) && action == "insert") return "input_unrepresentable";
                 throw new InvalidDataException("Browser input requires a single line in the active code page.");
             }
             var keys = WindowInputs.EditKeys;
             int beforeDelete = -1;
-            if (Role is PlayerPassword or Filters or Login or Associate)
+            if (Role is PlayerPassword or Filters or Login or Associate or Information)
             {
                 var doc = TextObjects.Of(_labels[_focus])!;
-                if (action == "insert")
+                if (action == "insert" && text.Length == 0) return "input_unchanged";
+                if (action == "insert" && !IsInformation)
                 {
                     // Refuse the entire insertion before CX consumes a selection.
                     // Each admitted character takes one byte in the game document.
-                    if (text.Length == 0) return "input_unchanged";
                     int total = EditSelect.Total(doc), anchor = Math.Min(doc.SelAnchor, total);
                     int selected = anchor < 0 ? 0 : Math.Abs(anchor - EditSelect.CaretAt(doc));
                     int limit = IsAssociate ? AssociateNameLimit : Role == Login ? LoginLimit(_focus) : Role == PlayerPassword ? PasswordLimit : ModuleLimit;
                     if (text.Length > limit - (total - selected)) return "input_limit";
                 }
-                else if (value == keys.Backspace || value == keys.Delete) beforeDelete = EditSelect.Total(doc);
+                else if (action == "key" && (value == keys.Backspace || value == keys.Delete)) beforeDelete = EditSelect.Total(doc);
             }
             // A password font only changes the glyphs. Never let a copy or cut
             // reach the shared editor's clipboard callback for this document.
-            if (_focus == Password && action == "key" &&
+            if (HasPassword && _focus == Password && action == "key" &&
                 (mods & keys.CtrlMask) != 0 && (value == keys.C || value == keys.X)) return null;
             string? result = editor.Input(action, text, value, mods);
             if (beforeDelete >= 0 && EditSelect.Total(TextObjects.Of(_labels[_focus])!) == beforeDelete)
                 return "input_unchanged";
-            if (_focus != Password) copy = result;
+            if (!HasPassword || _focus != Password) copy = result;
             return null;
         }
 
@@ -705,7 +725,7 @@ internal sealed partial class LiveArea
         internal void RequestView()
         {
             RequireActive();
-            if (!_placed || _requested || HasDescription && !_railReady)
+            if (!_placed || _requested || (HasDescription || IsInformation) && !_railReady)
                 throw new InvalidOperationException("Invalid browser view request.");
             RequestGuiView(_scene, _camera);
             if (IsAppearance)
@@ -720,7 +740,7 @@ internal sealed partial class LiveArea
                 else RequestLobbyView();
             }
             if (HasCreationRecord) RequestRecordView();
-            if (HasChoiceList || IsPortrait) RequestChooserRows();
+            if (HasChoiceList || IsPortrait || IsInformation) RequestChooserRows();
             if (UsesFeatRows) RequestFeatLists();
             if (HasDescription) RequestDescription();
             if (IsList) RequestListRows();
@@ -778,6 +798,7 @@ internal sealed partial class LiveArea
                     featPopup = IsFeatPopup ? FeatPopupStats() : null,
                     associate = IsAssociate ? ChooserStats : null,
                     appearance = IsAppearance ? AppearanceStats : null,
+                    information = IsInformation && _placed ? InformationStats() : null,
                     okScroll = Role == OkScroll ? DescriptionReceipt() : null,
                     portrait = IsPortrait ? PortraitStats : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
@@ -819,9 +840,9 @@ internal sealed partial class LiveArea
                 if (TextObjects.Of(_labels[LoginHelp]) is { } help) _ = EditSelect.Joined(help);
                 ReleaseLoginDrop();
             }
-            if (HasDescription) _descriptionRail.Release();
+            if (HasDescription || IsInformation) _descriptionRail.Release();
             if (IsAppearance) ReleaseAppearance();
-            if (HasChoiceList || IsPortrait) ReleaseChooserRows();
+            if (HasChoiceList || IsPortrait || IsInformation) ReleaseChooserRows();
             foreach (var list in _feats) list.Release();
             if (IsChooser) ReleaseChooser();
             if (HasCreationRecord) ReleaseRecord();
@@ -836,6 +857,10 @@ internal sealed partial class LiveArea
             }
             if (SceneDb.Cameras.Valid(_descriptionCamera)) DestroySceneCamera(_descriptionCamera);
             if (SceneDb.Scenes.Valid(_descriptionScene)) DestroyScene(_descriptionScene);
+            // DescEdit is the parent of all three single-line controls.
+            if (IsInformation)
+                for (int i = FirstEdit; i < Biography; ++i)
+                    if (SceneDb.Objects.Valid(_controls[i])) DestroyModelObject(_controls[i]);
             // A field can be attached to an earlier field (MaxLevelEdit).
             for (int i = _controls.Length - 1; i >= 0; --i)
                 if (SceneDb.Objects.Valid(_controls[i])) DestroyModelObject(_controls[i]);

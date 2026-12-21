@@ -84,14 +84,27 @@ func configure(owner,painter,text,base_catalog,cache_path: String) -> void:
 	front.get_viewport().size_changed.connect(place)
 
 func configure_information(painter,text,base_catalog,cache_path: String) -> void:
-	information=preload("res://systems/native_character_info_chooser.gd").new()
-	front.surface.add_child(information)
-	information.configure(painter,text,base_catalog,cache_path)
-	information.prepared.connect(place)
+	if creator.alloy:
+		information=load("res://tools/alloy/cx_creation_information.gd").new()
+		front.add_child(information)
+		information.setup(creator,front,text,base_catalog)
+		information.set_modal_owner(creator.ui.modal_order,"other")
+	else:
+		information=preload("res://systems/native_character_info_chooser.gd").new()
+		front.surface.add_child(information)
+		information.configure(painter,text,base_catalog,cache_path)
+		information.prepared.connect(place)
 	information.finished.connect(information_result)
 	information.voice_requested.connect(voice_requested)
 	information.random_requested.connect(random_requested)
-	information.start()
+	if not creator.alloy:information.start()
+
+func open_information() -> void:
+	if creator.alloy:
+		front.surface.visible=false
+		information.open_choice()
+		information.set_status(failure)
+	else:information.open()
 
 func open_appearance() -> void:
 	if creator.alloy:
@@ -220,12 +233,11 @@ func apply_appearance(accepted: bool,value: Dictionary,value_ticket: Array) -> v
 	release_preview();stage="information"
 	var model:=Provider.character_info(creator.rules.tables,d,creator.ui.text)
 	if not model.ready:failure=model.reason;stage="appearance";open_appearance();show_status();return
-	if creator.alloy:
-		if not is_instance_valid(information):
-			var menu=get_tree().render_menu.pregame
-			configure_information(menu.painter,menu.text,menu.catalog,menu.cache_path)
-		front.surface.visible=true
-	information.set_context(model.context,ticket);information.open();place()
+	if creator.alloy and not is_instance_valid(information):
+		var menu=get_tree().render_menu.pregame
+		configure_information(null,menu.text,menu.catalog,"")
+	failure=""
+	information.set_context(model.context,ticket);open_information();place()
 	names.configure(creator.ui.catalog,ticket,model.context.namePlan)
 func voice_requested(id: int,resref: String,sample: int,value_ticket: Array) -> void:
 	if current() and ticket==value_ticket and stage=="information" and information.state.by_id.has(id) and information.state.voices[int(information.state.by_id[id])].resRef==resref:creator.voice.play_sample(id,resref,sample)
@@ -247,9 +259,9 @@ func apply_information(accepted: bool,value: Dictionary,value_ticket: Array) -> 
 	if not current() or ticket!=value_ticket or stage!="information":return
 	if not accepted:finish(2);return
 	var actual: Dictionary=information.state.result()
-	if not actual.get("available",false) or actual.get("value")!=value:failure="The current character information has changed.";information.open();return
+	if not actual.get("available",false) or actual.get("value")!=value:failure="The current character information has changed.";open_information();return
 	var patch:=TailBic.information(value)
-	if not patch.ready:failure=patch.reason;information.open();return
+	if not patch.ready:failure=patch.reason;open_information();return
 	var d: Dictionary=creator.rules.draft
 	for field in ["firstName","lastName","age","deity","soundset"]:d[field]=value[field]
 	d.biography=value.description;d.sourceTailInformation=value.duplicate(true);d.sourceTailChoices=true

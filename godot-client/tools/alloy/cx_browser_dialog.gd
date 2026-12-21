@@ -467,9 +467,15 @@ func _reject_edit(rejected: bool) -> void:
 func _edit_receipts() -> bool:
 	return role in [PLAYER_PASSWORD, FILTERS]
 
+func _accepts_insert(text: String) -> bool:
+	return _filter_text(text) if role == FILTERS else _representable(text)
+
+func _can_copy(slot: int) -> bool:
+	return slot == FIRST_EDIT
+
 func _send(action: String, text := "", value := 0, mods := 0) -> void:
 	# Do not turn a rejected paste into a shortened address or password.
-	if action == "insert" and not (_filter_text(text) if role == FILTERS else _representable(text)):
+	if action == "insert" and not _accepts_insert(text):
 		_reject_edit(true)
 		return
 	if not sync().is_empty():
@@ -484,7 +490,7 @@ func _send(action: String, text := "", value := 0, mods := 0) -> void:
 	if not result is Array or result.size() > 1:
 		_fail("editor input")
 	elif not result.is_empty():
-		if _focus != FIRST_EDIT or not result[0] is String:
+		if not _can_copy(_focus) or not result[0] is String:
 			_fail("clipboard guard")
 			return
 		DisplayServer.clipboard_set(result[0])

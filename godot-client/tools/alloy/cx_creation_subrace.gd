@@ -1,5 +1,5 @@
 extends "res://tools/alloy/cx_browser_dialog.gd"
-## The active Race ticket owns this UTIL_EDITPOPUP. The only editable text
+## The active Race or Character Information ticket owns this UTIL_EDITPOPUP. The only editable text
 ## after admission lives in CX's focused PanelEditor document.
 signal finished(accepted: bool, value: String, ticket: Array)
 const SUBRACE := 18
@@ -13,10 +13,12 @@ var maximum := -1
 var title_ref := -1
 var modal_lease := preload("res://systems/native_data/modal_lease.gd").new()
 var _front
+var _information
 var _modal_kind := ""
 
-func setup(creator, frontend, text, base_catalog) -> void:
+func setup(creator, frontend, text, base_catalog, information = null) -> void:
 	_front = frontend
+	_information = information
 	text_owner = text
 	catalog = base_catalog
 	var session = creator.get_tree()
@@ -40,7 +42,11 @@ func art_ready() -> bool:
 			and _front.main.text_owner == text_owner and _front.main.base_catalog == catalog
 
 func _owns_ticket() -> bool:
-	if not art_ready() or scope.is_empty() or not is_instance_valid(_front.race): return false
+	if not art_ready() or scope.is_empty(): return false
+	if _information != null:
+		return is_instance_valid(_information) and _information.popup == self and _information.is_current() \
+				and _information.popup_identity == scope
+	if not is_instance_valid(_front.race): return false
 	var race = _front.race
 	return race.subrace == self and race.is_current() and race.subrace_scope == scope
 
@@ -61,19 +67,19 @@ func open_choice() -> void:
 	modal_lease.activate(scope, _modal_kind)
 
 func _initialize() -> String:
-	if view <= 0 or not is_current() or admitted_revision == revision: return "Stale Subrace editor"
+	if view <= 0 or not is_current() or admitted_revision == revision: return "Stale creation editor"
 	cancel_input()
 	var extent: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_bounds", view, PANEL)
-	if not extent is Rect2 or not extent.is_finite() or not extent.has_area(): return "Missing Subrace panel extent"
+	if not extent is Rect2 or not extent.is_finite() or not extent.has_area(): return "Missing creation editor extent"
 	_size = extent.size
 	for slot in 2:
 		var ref: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_ref", view, slot)
-		if not ref is int or ref < 0: return "Invalid Subrace caption reference"
+		if not ref is int or ref < 0: return "Invalid creation editor caption reference"
 		var issue := _label(slot, text_owner.raw({"strRef":ref}))
 		if not issue.is_empty(): return issue
 	_title = text_owner.raw({"strRef":title_ref})
-	if not _label(2, _title).is_empty(): return "Cannot set Subrace prompt"
-	if not _label(FIRST_EDIT, _seed_text).is_empty(): return "Cannot initialize Subrace field"
+	if not _label(2, _title).is_empty(): return "Cannot set creation editor prompt"
+	if not _label(FIRST_EDIT, _seed_text).is_empty(): return "Cannot initialize creation editor field"
 	admitted_revision = revision
 	return ""
 
@@ -85,7 +91,7 @@ func bounds(tag: String) -> Rect2:
 	if slot < 0 or not is_visible_in_tree(): return Rect2()
 	var box: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_bounds", view, slot)
 	if not box is Rect2:
-		_fail("Subrace bounds")
+		_fail("creation editor bounds")
 		return Rect2()
 	return Rect2(_origin + box.position, box.size)
 
@@ -97,6 +103,7 @@ func _is_button(slot: int) -> bool:
 
 func _activate(slot: int) -> void:
 	if not _is_button(slot) or not is_visible_in_tree() or _covered() or _blocked(): return
+	if slot == 0 and _information != null and _rejected != 0: return
 	var ticket := scope.duplicate()
 	var value := _read(FIRST_EDIT) if slot == 0 else ""
 	if not is_current() or scope != ticket: return
@@ -125,4 +132,5 @@ func close() -> void:
 	modal_lease.close()
 	catalog = null
 	text_owner = null
+	_information = null
 	_front = null

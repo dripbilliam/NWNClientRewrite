@@ -1646,15 +1646,30 @@ async function finish(reason){
       JSON.stringify(a.picks)==='[8,19,23,24,28,1]'&&batch(a.revisions)&&batch(a.pieces)&&batch(a.issued)&&
       a.revisions.every((v,i,r)=>!i||v>r[i-1])&&a.legacyIdle===true&&a.stale===true&&a.cancelled===true&&a.unchanged===true;
     };
+    const verifiedInformation=(i,first,last,accept)=>{
+     return !!i&&i.previous===first&&i.role===34&&i.accept===accept&&i.play===accept&&
+      [i.appearance,i.view,i.popup,i.panel,i.issued,i.scene,i.camera,i.voices,i.list,i.button,i.glyphs,i.lines,i.vertices,i.returnedView].every(positive)&&
+      first<i.appearance&&i.appearance<i.view&&i.view<i.popup&&i.popup<last&&i.returnedView===last&&
+      Array.isArray(i.documents)&&i.documents.length===4&&i.documents.every(positive)&&new Set(i.documents).size===4&&
+      Number.isSafeInteger(i.serial)&&i.serial>=0&&positive(i.generated)&&i.generated>i.serial&&
+      i.voices>1&&Number.isSafeInteger(i.original)&&i.original>=-1&&i.original<i.voices&&
+      Number.isSafeInteger(i.chosen)&&i.chosen>=0&&i.chosen<i.voices&&i.chosen!==i.original&&
+      Number.isSafeInteger(i.voice)&&i.voice>=0&&i.voice<=65535&&i.sample===true&&i.lines>=2&&
+      i.legacyIdle===true&&i.released===true&&i.stale===true&&i.restored===true&&
+      JSON.stringify(i.picks)===JSON.stringify([8,0,2,1000+i.chosen,3,4,5,6,7,3,0,accept?0:1]);
+    };
     const verifiedPackageChoices=(p,join)=>{
      const {associate,associateOK,domains,domainsOK,school,schoolOK,feats,spells,spellsOK,packages,skills,finalView}=p;
      const preview=join===0&&process.env.NWNANALOG_ALLOY_CREATION_CLASS==='3'&&process.env.NWNANALOG_ALLOY_APPEARANCE_CHECK==='1';
-     if(!preview&&p.appearance!==undefined)return false;
+     const info=preview&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1';
+     if(!preview&&p.appearance!==undefined||!info&&(p.information!==undefined||p.informationOK!==undefined))return false;
      if(join===0&&process.env.NWNANALOG_ALLOY_CREATION_CLASS==='3')return domains===undefined&&domainsOK===undefined&&
       school===undefined&&schoolOK===undefined&&feats===undefined&&spells===undefined&&spellsOK===undefined&&
       verifiedAssociate(associate,skills.returnedView,associate?.returnedView,packages,false)&&
       verifiedAssociate(associateOK,associate.returnedView,preview?p.appearance?.previous:finalView,packages,true)&&
-      (!preview||verifiedAppearance(p.appearance,associateOK.returnedView,finalView));
+      (!preview||verifiedAppearance(p.appearance,associateOK.returnedView,info?p.information?.previous:finalView))&&
+      (!info||verifiedInformation(p.information,p.appearance.returnedView,p.informationOK?.previous,false)&&
+       verifiedInformation(p.informationOK,p.information.returnedView,finalView,true));
      if(associate!==undefined||associateOK!==undefined)return false;
      if(join===1)return packages.classId===1&&domains===undefined&&domainsOK===undefined&&
       school===undefined&&schoolOK===undefined&&verifiedFeats(feats,spells?.view)&&
@@ -3623,6 +3638,7 @@ async function finish(reason){
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
+ if(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1')nativeArgs.unshift('--audio-driver','Dummy');
  if(loginTrial){
   const prefs=path.join(startup.settingsDirectory,'profile-menu.cfg');
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});

@@ -26,6 +26,7 @@ var _feats_probe
 var _spells_probe
 var _package_retry
 var _appearance_probe
+var _information_probe
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -250,6 +251,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not is_instance_valid(front) or not front.wanted: return ""
 	if receipt.has("view") and front.generation != _generation: return "Creation draft generation changed"
 	if not front.child.is_empty():
+		if _information_probe != null: return _information_probe.poll(session, creator)
 		if _appearance_probe != null: return _appearance_probe.poll(session, creator)
 		if _package_retry != null: return _package_retry.poll(session, creator)
 		if front.child == "package-feats" and _feats_probe == null:
@@ -271,7 +273,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not front.main.is_visible_in_tree(): return ""
 	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
 		return "A child covered CG_MAIN before the next draft action"
-	if _appearance_probe != null: _child_view = _appearance_probe.retired_view
+	if _information_probe != null: _child_view = _information_probe.retired_view
+	elif _appearance_probe != null: _child_view = _appearance_probe.retired_view
 	elif _package_retry != null: _child_view = _package_retry.retired_view
 	elif _spells_probe != null: _child_view = _spells_probe.retired_view
 	elif _feats_probe != null: _child_view = _feats_probe.retired_view
@@ -311,15 +314,16 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if record.page != 0 or record.panel <= 0 or record.body <= 0 or record.title <= 0 or record.parent != panel.panel \
 			or record.icons.size() != 6 or record.fields.size() != 25 or record.tabs.size() != 4:
 		return "CG_MAIN did not attach its creation summary"
-	if (int(panel.enabled) & (1 << 2)) == 0 or (int(panel.enabled) & (1 << 4)) != 0:
-		return "Expected enabled Cancel and disabled Play for an incomplete draft"
+	var complete := _information_probe != null and receipt.has("informationOK")
+	if (int(panel.enabled) & (1 << 2)) == 0 or ((int(panel.enabled) & (1 << 4)) != 0) != complete:
+		return "Unexpected Play eligibility in the current draft"
 	var cancel: Dictionary = panel.controls[2]
 	var play: Dictionary = panel.controls[4]
 	for control in [cancel, play]:
 		if control.button <= 0 or control.model.to_lower() != "ctl_btn_pre_118" or control.parent != panel.panel:
 			return "Missing CG_MAIN Cancel or Play control"
 		if not control.drawn or not control.visible: return ""
-	if cancel.slot != 2 or play.slot != 4 or play.clip != "disabled": return "Unexpected CG_MAIN control state"
+	if cancel.slot != 2 or play.slot != 4 or (play.clip == "disabled") == complete: return "Unexpected CG_MAIN control state"
 	var box: Rect2 = main.slot_bounds(2)
 	if not box.has_area() or main.pick(box.get_center()) != 2: return "Missing native Cancel hit"
 	if not receipt.has("view"):
@@ -393,9 +397,18 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		_skills_probe = preload("res://tools/alloy/chooser_skills_check.gd").new()
 		return _skills_probe.begin(session, creator, receipt)
 	if not receipt.has("finalView"):
-		if _appearance_probe != null:
+		if _information_probe != null:
+			var result: String = _information_probe.finish(creator, receipt, panel)
+			if not result.is_empty(): return result
+			if not receipt.has("informationOK"):
+				_information_probe = _information_probe.get_script().new()
+				return _information_probe.begin(session, creator, receipt)
+		elif _appearance_probe != null:
 			var result: String = _appearance_probe.finish(creator, receipt, panel)
 			if not result.is_empty(): return result
+			if OS.get_environment("NWNANALOG_ALLOY_INFORMATION_CHECK") == "1":
+				_information_probe = preload("res://tools/alloy/chooser_information_check.gd").new()
+				return _information_probe.begin(session, creator, receipt)
 		elif _package_retry != null:
 			var result: String = _package_retry.finish(creator, receipt, panel)
 			if not result.is_empty(): return result

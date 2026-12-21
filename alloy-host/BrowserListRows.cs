@@ -97,7 +97,7 @@ internal sealed partial class LiveArea
             RequireActive();
             if (Role == FeatGroup) { BeginFeatGroup(list, count, selected); return; }
             if (UsesFeatRows) { BeginFeatList(list, count, selected); return; }
-            if (IsChooser || HasChoiceList) { BeginChooserRows(list, count, selected); return; }
+            if (IsChooser || UsesChoiceRows) { BeginChooserRows(list, count, selected); return; }
             var rows = RowsFor(list);
             // Row slots 100..299 belong to servers, starting at 300 to game types.
             if (_requested || count < 0 || list == 0 && count > 200 || selected < -1 ||
@@ -138,10 +138,10 @@ internal sealed partial class LiveArea
                 AddFeatRow(list, index, flags, first, second);
                 return;
             }
-            if (IsChooser || HasChoiceList)
+            if (IsChooser || UsesChoiceRows)
             {
-                if (list is not (0 or 3) || HasChoiceList && (list != 0 || !IsSkillChoice && third.Length != 0) ||
-                    IsAssociate && (flags != 1 || second.Length != 0) ||
+                if (list is not (0 or 3) || UsesChoiceRows && (list != 0 || !IsSkillChoice && third.Length != 0) ||
+                    (IsAssociate || IsInformation) && (flags != 1 || second.Length != 0) ||
                     fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
                     throw new InvalidDataException("Unknown character list fields.");
                 if (list == 3) AddLobbyPlayer(index, flags, first, second, third);
@@ -190,7 +190,8 @@ internal sealed partial class LiveArea
             if (IsScrollPopup && list == 0) return ScrollPopupWindow(top, sizeTime);
             if (IsPortrait) return PortraitWindow(list, top, sizeTime);
             if (UsesFeatRows) return FeatWindow(list, top, sizeTime);
-            if (IsChooser || HasChoiceList) return ChooserWindow(list, top, sizeTime);
+            if (IsInformation && list == 1) return WindowBiography(top, sizeTime);
+            if (IsChooser || UsesChoiceRows) return ChooserWindow(list, top, sizeTime);
             var rows = RowsFor(list);
             if (_requested || rows.Count != rows.Next || top < 0)
                 throw new InvalidOperationException("Incomplete browser list or invalid scroll position.");
@@ -240,7 +241,8 @@ internal sealed partial class LiveArea
                 return;
             }
             if (UsesFeatRows) { SetFeatRail(list, time, offset, up, down); return; }
-            if (IsChooser || HasChoiceList || IsPortrait) { SetChooserRail(list, time, offset, up, down); return; }
+            if (IsInformation && list == 1) { RailBiography(time, offset, up, down); return; }
+            if (IsChooser || UsesChoiceRows || IsPortrait) { SetChooserRail(list, time, offset, up, down); return; }
             var rows = RowsFor(list);
             if (_requested || !rows.Measured) throw new InvalidOperationException("Missing browser list layout.");
             rows.Rail.Set(time, offset, up, down);
