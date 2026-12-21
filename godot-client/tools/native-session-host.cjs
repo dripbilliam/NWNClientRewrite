@@ -1383,6 +1383,29 @@ async function finish(reason){
       [v.view,v.scene,v.camera,v.panel,v.presents,v.issued,v.inputBytes,v.vertices,v.helpScene,v.helpCamera,
        v.list,v.text,v.returnedView].every(positive));
     };
+    const verifiedChoiceRow=(v,role,count)=>v?.role===role&&v.model==='pnl_chr_genm'&&v.count===count&&
+      Number.isSafeInteger(v.index)&&v.index>=0&&v.index<v.count&&Number.isSafeInteger(v.id)&&v.id>=0&&
+      (v.hasIcon===true?positive(v.image)&&Number.isSafeInteger(v.recipe)&&v.recipe>=0:v.hasIcon===false&&v.image===0&&v.recipe===-1)&&
+      [v.view,v.scene,v.camera,v.panel,v.issued,v.presents,v.count,v.list,v.listScene,v.listCamera,
+       v.button,v.nameText,v.nameVertices,v.helpScene,v.helpCamera,v.helpList,v.text,v.inputBytes,v.vertices].every(positive);
+    const verifiedClass=(c,first,last)=>{
+     if(!c?.cancelled||!c.reopened||!c.general||!c.accepted||!c.alignment||!c.stale||!c.legacyIdle||
+        c.recommended!==4||!positive(c.generalBytes)||!positive(c.generalVertices)||!positive(c.rowsChecked)||
+        !Number.isSafeInteger(c.iconsBound)||c.iconsBound<0||c.iconsBound>c.rowsChecked||
+        !Number.isSafeInteger(c.disabledCount)||c.disabledCount<0||c.disabledCount>=c.rowsChecked||
+        !Number.isSafeInteger(c.original)||c.id===c.original||c.id===c.recommended||
+        !Array.isArray(c.visits)||c.visits.length!==2||c.visits[1]?.returnedView!==last)return false;
+     const d=c.disabled, picks=[3,2,4];
+     if(c.disabledCount){
+      if(!verifiedChoiceRow(d,20,c.rowsChecked)||!d.okDenied||d.view!==c.visits[0]?.view||
+         d.id===c.id||d.id===c.recommended||!Number.isSafeInteger(d.top)||d.top<0)return false;
+      picks.push(1000+d.index);
+     }else if(d!==undefined)return false;
+     picks.push(1,3,1000+c.index,0);
+     return Array.isArray(c.picks)&&c.picks.join(',')===picks.join(',')&&
+      c.visits.every((v,i)=>verifiedChoiceRow(v,20,c.rowsChecked)&&v.id===(i?c.id:c.recommended)&&(!i||v.index===c.index)&&
+       v.view>(i?c.visits[0].returnedView:first)&&positive(v.returnedView)&&v.returnedView>v.view);
+    };
     const verifiedRace=(r,first,last)=>{
      const edit=r?.subrace;
      if(!r?.cancelled||!r.reopened||!r.general||!r.accepted||!r.portrait||!r.stale||!r.legacyIdle||
@@ -1392,12 +1415,8 @@ async function finish(reason){
         r.id===r.recommended||!Number.isSafeInteger(r.index)||r.index<0||
         !Array.isArray(r.picks)||r.picks.join(',')!==[7,2,4,1,7,1000+r.index,3,3,1,0].join(',')||
         !Array.isArray(r.visits)||r.visits.length!==2||r.visits[1]?.returnedView!==last)return false;
-     return r.visits.every((v,i)=>v?.role===17&&v.model==='pnl_chr_genm'&&v.count===r.rowsChecked&&v.id===(i?r.id:r.recommended)&&
-      Number.isSafeInteger(v.index)&&v.index>=0&&v.index<v.count&&(!i||v.index===r.index)&&
-      (v.hasIcon===true?positive(v.image)&&v.recipe>=0:v.hasIcon===false&&v.image===0&&v.recipe===-1)&&
-      v.view>(i?r.visits[0].returnedView:first)&&v.returnedView>v.view&&
-      [v.view,v.returnedView,v.scene,v.camera,v.panel,v.issued,v.presents,v.count,v.list,v.listScene,v.listCamera,
-       v.button,v.nameText,v.nameVertices,v.helpScene,v.helpCamera,v.helpList,v.text,v.inputBytes,v.vertices].every(positive))&&
+     return r.visits.every((v,i)=>verifiedChoiceRow(v,17,r.rowsChecked)&&v.id===(i?r.id:r.recommended)&&(!i||v.index===r.index)&&
+      v.view>(i?r.visits[0].returnedView:first)&&positive(v.returnedView)&&v.returnedView>v.view)&&
       edit?.role===18&&edit.model==='pnl_util_ok'&&edit.edited&&edit.cancelled&&edit.unchanged&&edit.stale&&
       edit.view>r.visits[1].view&&edit.view<edit.returnedView&&edit.returnedView<last&&
       [edit.view,edit.scene,edit.camera,edit.panel,edit.issued,edit.presents,edit.edit,edit.message,edit.returnedView].every(positive);
@@ -1430,7 +1449,7 @@ async function finish(reason){
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
       p.role===15&&p.model==='pnl_chr_genm'&&p.view>view&&p.returnedView>p.finalView&&
       verifiedGender(p.gender,p.view,p.genderView)&&verifiedRace(p.race,p.genderView,p.raceView)&&verifiedSubrace(p,join)&&
-      verifiedPortrait(p.portrait,p.choiceView,p.finalView)&&
+      verifiedPortrait(p.portrait,p.choiceView,p.portraitView)&&verifiedClass(p.classChoice,p.portraitView,p.finalView)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&

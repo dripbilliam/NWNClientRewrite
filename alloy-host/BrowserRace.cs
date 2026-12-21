@@ -9,40 +9,44 @@ internal sealed partial class LiveArea
 {
     internal sealed partial class BrowserPanel
     {
-        private const int Race = 17, RaceList = 7;
-        private const string RaceRowModel = "ctl_cg_btn_class";
+        private const int Race = 17, ClassChoice = 20, ChoiceList = 7;
+        private const string ChoiceRowModel = "ctl_cg_btn_class";
         private static readonly string?[] RaceTags =
             ["OkButton", "CancelButton", "RecommendButton", "SubRaceButton", "Title", null, "HelpBox", "RaceListBox"];
+        private static readonly string?[] ClassTags =
+            ["OkButton", "CancelButton", "RecommendButton", null, "Title", null, "HelpBox", "ClassListBox"];
         private bool IsRace => Role == Race;
-        private string _raceFont = "";
+        private bool IsClassChoice => Role == ClassChoice;
+        private bool HasChoiceList => IsRace || IsClassChoice;
+        private string _choiceFont = "";
 
-        private void CreateRaceList(GffStruct list)
+        private void CreateChoiceList(GffStruct list)
         {
             if (list.Get("Obj_Caption")?.Struct is not { } caption)
-                throw new InvalidDataException("Missing CG_RACE list caption.");
-            _raceFont = JournalName(caption, "AurString_Font");
+                throw new InvalidDataException("Missing character choice list caption.");
+            _choiceFont = JournalName(caption, "AurString_Font");
             InitializeChooserRows();
         }
 
-        private void RequireRaceList()
+        private void RequireChoiceList()
         {
             if (!SceneDb.Scenes.Valid(_chooserScene) || !SceneDb.Cameras.Valid(_chooserCamera) ||
                 SceneDb.CamScene[_chooserCamera.Index] != _chooserScene || !SceneDb.Objects.Valid(ChooserListBox))
-                throw new InvalidOperationException("Stale CG_RACE list.");
+                throw new InvalidOperationException("Stale character choice list.");
         }
 
-        private void AttachRaceIcon(ChooserRow row, string icon)
+        private void AttachChoiceIcon(ChooserRow row, string icon)
         {
             if (icon.Length == 0) return;
             if (icon.Length > 16 || !System.Text.Ascii.IsValid(icon) || string.IsNullOrWhiteSpace(icon))
-                throw new InvalidDataException("Invalid CG_RACE icon.");
+                throw new InvalidDataException("Invalid character choice icon.");
             row.Image = PartyControl("gui_icon_1x1s", _chooserScene, row.Button, "icon");
             if (ObjectTex.Replace(row.Image, "gui_replace01", icon, kind: TexKind.Plain) != 1 ||
                 !icon.Equals(SheetImage(SheetPart(row.Image, "icon")), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Missing CG_RACE icon binding.");
+                throw new InvalidDataException("Missing character choice icon binding.");
         }
 
-        private static object RaceRowStats(ChooserRow row, int index)
+        private static object ChoiceRowStats(ChooserRow row, int index)
         {
             int part = row.Image.IsNull ? -1 : SheetPart(row.Image, "icon");
             return new

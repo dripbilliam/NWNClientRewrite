@@ -4,6 +4,7 @@ extends "res://tools/alloy/cx_character_panel.gd"
 var state
 var data_text
 var _owner_name := ""
+var _child_tag := ""
 var _help_revision := -1
 var _has_help := true
 var text_owner
@@ -20,9 +21,11 @@ var _session
 var _text_revision := -1
 var _shown_help: Array = []
 
-func setup_choice(creator, frontend, text, base_catalog, choice_role: int, owner_name: String, with_help := true) -> void:
+func setup_choice(creator, frontend, text, base_catalog, choice_role: int, owner_name: String,
+		with_help := true, child_tag := "") -> void:
 	_has_help = with_help
 	_owner_name = owner_name
+	_child_tag = child_tag if not child_tag.is_empty() else owner_name + "button"
 	data_text = text
 	_creator = creator
 	_front = frontend
@@ -61,7 +64,7 @@ func art_ready() -> bool:
 func _owns_ticket() -> bool:
 	if not art_ready() or get_tree() != _session or _session.closing or is_instance_valid(_session.world) \
 			or not is_instance_valid(_creator) or _creator.dead or _creator.phase != "editing" \
-			or _creator.source_frontend != _front or _front.get(_owner_name) != self or _front.child != _owner_name + "button" \
+			or _creator.source_frontend != _front or _front.get(_owner_name) != self or _front.child != _child_tag \
 			or not _front.owns(scope) or _front.scope != _creator.summary_identity() or _creator.source_entered != _front.scope \
 			or _creator.connection != _session.session_connection or _creator.connection == _session.cancelled_connection \
 			or not is_instance_valid(_session.gameplay_ui) or _session.gameplay_ui != _creator.ui \
@@ -101,9 +104,12 @@ func close() -> void:
 	text_owner = null
 	data_text = null
 
+func _caption_slots() -> Array:
+	return [0, 1, 2, 3, 4] if _has_help else [0, 1, 2]
+
 func _labels(first := false) -> String:
 	if first or _text_revision != text_owner.revision:
-		for slot in (5 if _has_help else 3):
+		for slot in _caption_slots():
 			var ref: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_ref", view, slot)
 			if not ref is int or ref < 0: return "Invalid CX creation choice caption reference"
 			var issue := _label(slot, text_owner.raw({"strRef":ref}))

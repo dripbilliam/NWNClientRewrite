@@ -1,5 +1,5 @@
 extends RefCounted
-## Isolated PRE_PLAYMOD trial. Change only a disposable draft through Portrait,
+## Isolated PRE_PLAYMOD trial. Change only a disposable draft through Class,
 ## then cancel the draft. Never submit, export or change an installed character.
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
@@ -17,6 +17,7 @@ var _final_panel := -1
 var _race_probe
 var _subrace_probe
 var _portrait_probe
+var _class_probe
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -223,6 +224,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not is_instance_valid(front) or not front.wanted: return ""
 	if receipt.has("view") and front.generation != _generation: return "Creation draft generation changed"
 	if not front.child.is_empty():
+		if _class_probe != null: return _class_probe.poll(session, creator)
 		if _portrait_probe != null: return _portrait_probe.poll(session, creator)
 		if _subrace_probe != null: return _subrace_probe.poll(session, creator, receipt)
 		if _race_probe != null: return _race_probe.poll(session, creator)
@@ -231,7 +233,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not front.main.is_visible_in_tree(): return ""
 	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
 		return "A child covered CG_MAIN before the next draft action"
-	if _portrait_probe != null: _child_view = _portrait_probe.retired_view
+	if _class_probe != null: _child_view = _class_probe.retired_view
+	elif _portrait_probe != null: _child_view = _portrait_probe.retired_view
 	elif _subrace_probe != null: _child_view = _subrace_probe.retired_view
 	elif _race_probe != null: _child_view = _race_probe.retired_view
 	var main = front.main
@@ -243,7 +246,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	var panel: Variant = state.get("preBrowser")
 	if not panel is Dictionary or panel.role != 15 or panel.view != main.view or main.view <= proof.confirm.view \
 			or panel.model.to_lower() != "pnl_chr_genm" or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
-			or not panel.creation is Dictionary or panel.gender != null or panel.race != null or panel.portrait != null or state.preNotice != null \
+			or not panel.creation is Dictionary or panel.gender != null or panel.race != null or panel.portrait != null \
+			or panel.classChoice != null or state.preNotice != null \
 			or state.preBrowserRetired != (_child_view if _child_view > 0 else proof.view) \
 			or chooser.view > 0 or chooser.presented or state.inModule or state.mainGate:
 		receipt.ownership = {"main":main.view, "presented":main.presented, "current":main.is_current(),
@@ -306,8 +310,15 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		receipt.erase("finalView")
 		_portrait_probe = preload("res://tools/alloy/chooser_portrait_check.gd").new()
 		return _portrait_probe.begin(session, creator, receipt)
-	if not receipt.has("finalView"):
+	if not receipt.has("portraitView"):
 		var returned: String = _portrait_probe.finish(session, creator, receipt, panel)
+		if not returned.is_empty() or not receipt.has("finalView"): return returned
+		receipt.portraitView = receipt.finalView
+		receipt.erase("finalView")
+		_class_probe = preload("res://tools/alloy/chooser_class_check.gd").new()
+		return _class_probe.begin(session, creator, receipt)
+	if not receipt.has("finalView"):
+		var returned: String = _class_probe.finish(session, creator, receipt, panel)
 		if not returned.is_empty() or not receipt.has("finalView"): return returned
 		_final_panel = int(panel.panel)
 		Pointer._button(session.root, box.get_center(), true)

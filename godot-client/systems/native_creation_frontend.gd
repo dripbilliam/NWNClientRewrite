@@ -251,7 +251,17 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		race.prepared.connect(place)
 		race.start()
 	race.finished.connect(race_result)
-	class_chooser=preload("res://systems/native_class_chooser.gd").new();surface.add_child(class_chooser);class_chooser.configure(painter,text,base_catalog,cache_path);class_chooser.prepared.connect(place);class_chooser.finished.connect(class_result);class_chooser.start()
+	if alloy_creator!=null:
+		class_chooser=load("res://tools/alloy/cx_creation_class.gd").new()
+		add_child(class_chooser)
+		class_chooser.setup(alloy_creator,self,text,base_catalog)
+	else:
+		class_chooser=preload("res://systems/native_class_chooser.gd").new()
+		surface.add_child(class_chooser)
+		class_chooser.configure(painter,text,base_catalog,cache_path)
+		class_chooser.prepared.connect(place)
+		class_chooser.start()
+	class_chooser.finished.connect(class_result)
 	alignment=preload("res://systems/native_alignment_chooser.gd").new();surface.add_child(alignment);alignment.configure(painter,text,base_catalog,cache_path);alignment.prepared.connect(place);alignment.finished.connect(alignment_result);alignment.start()
 	attributes=preload("res://systems/native_attributes_chooser.gd").new();surface.add_child(attributes);attributes.configure(painter,text,base_catalog,cache_path);attributes.prepared.connect(place);attributes.action_requested.connect(attributes_action);attributes.finished.connect(attributes_result);attributes.start()
 	packages=preload("res://systems/native_package_chooser.gd").new();surface.add_child(packages);packages.configure(painter,text,base_catalog,cache_path);packages.prepared.connect(place);packages.finished.connect(packages_result);packages.start()
@@ -314,6 +324,14 @@ func bind_portraits(value_scope: Array,values: Array,current: String,art,catalog
 		# previous result tickets when its active catalog/choices are replaced.
 		serial+=1; ticket=scope+[serial,child]; open_portrait(true)
 	return true
+func open_class(bind: bool) -> void:
+	if alloy_creator!=null:
+		if bind: class_chooser.set_context(class_values,class_recommended,class_text,ticket)
+		class_chooser.open_choice()
+	else:
+		if bind: class_chooser.set_context(class_values,class_recommended,class_text,class_art,ticket)
+		class_chooser.open()
+
 func bind_classes(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,commit: Callable,choices: Callable=Callable()) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var active := not class_applying and child=="classbutton" and scope==value_scope
@@ -323,7 +341,7 @@ func bind_classes(value_scope: Array,values: Dictionary,recommended: bool,active
 	class_scope=value_scope.duplicate();class_choices_provider=choices;class_values=entries.duplicate(true)
 	class_recommended=recommended;class_text=active_text;class_text_revision=text_revision;class_art=art;class_commit=commit
 	if changed and active:
-		serial+=1;ticket=scope+[serial,child];class_chooser.set_context(class_values,class_recommended,class_text,class_art,ticket);class_chooser.open()
+		serial+=1;ticket=scope+[serial,child];open_class(true)
 	return true
 func begin(value_scope: Array,rule_context: Dictionary,active_classes: Array) -> void:
 	if closed: return
@@ -478,6 +496,7 @@ func alloy_dialog():
 		"genderbutton":return gender
 		"racebutton":return race.subrace if race.subrace.wanted else race
 		"portraitbutton":return portrait
+		"classbutton":return class_chooser
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
@@ -493,7 +512,7 @@ func open_child(tag: String,code: int=0x8010) -> void:
 		open_race(true)
 	elif tag=="classbutton" and scope==class_scope and class_commit.is_valid():
 		if class_choices_provider.is_valid():class_values=class_choices_provider.call()
-		class_chooser.set_context(class_values,class_recommended,class_text,class_art,ticket);class_chooser.open()
+		open_class(true)
 	elif tag=="alignbutton" and scope==alignment_scope and alignment_commit.is_valid():open_alignment()
 	elif tag=="abilitiesbutton" and scope==attributes_scope and attributes_commit.is_valid() and attributes_edit.is_valid():open_attributes()
 	elif tag=="packagesbutton" and scope==packages_scope and packages_enter.is_valid() and packages_commit.is_valid():
@@ -559,10 +578,10 @@ func dispatch() -> void:
 func class_result(accepted: bool,selected: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="classbutton":return
 	if not accepted:accept_child(value_ticket,2);return
-	if not class_commit.is_valid():class_chooser.open();return
+	if not class_commit.is_valid():open_class(false);return
 	class_applying=true;var result: Variant=class_commit.call(selected,scope.duplicate());class_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0))!=0x8004:class_chooser.open();return
+	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0))!=0x8004:open_class(false);return
 	context.classBase=int(result.classId);accept_child(value_ticket,0x8004)
 func alignment_result(accepted: bool,selected: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="alignbutton":return

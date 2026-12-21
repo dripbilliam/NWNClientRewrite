@@ -12,7 +12,7 @@ internal sealed partial class LiveArea
         private static readonly string?[] GenderTags =
             ["MaleButton", "FemaleButton", "OkButton", "CancelButton", "Title", null, "HelpBox"];
         private bool IsGender => Role == Gender;
-        internal bool HasCreationHelp => IsGender || IsRace;
+        internal bool HasCreationHelp => IsGender || HasChoiceList;
         private bool _creationHelpMeasured;
 
         private void CreateCreationHelp(GffStruct source)

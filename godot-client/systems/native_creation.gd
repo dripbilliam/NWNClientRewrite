@@ -92,7 +92,7 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 		ui.modal_surfaces.bind_layer(source_frontend.race,source_frontend)
 		ui.modal_surfaces.bind_layer(source_frontend.race.subrace,source_frontend)
 	source_frontend.class_chooser.set_modal_owner(ui.modal_order,"other")
-	ui.modal_surfaces.bind_layer(source_frontend.class_chooser,source_frontend)
+	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.class_chooser,source_frontend)
 	source_frontend.alignment.set_modal_owner(ui.modal_order,"other")
 	ui.modal_surfaces.bind_layer(source_frontend.alignment,source_frontend)
 	source_frontend.packages.set_modal_owner(ui.modal_order,"other")
@@ -214,7 +214,7 @@ func refresh_source() -> void:
 		# can open. No inactive menu scans the active feat/spell tables per click.
 		if source_binding_needed("genderbutton",active):source_frontend.bind_gender(summary_identity(),int(rules.draft.gender),commit_source_gender)
 		if source_binding_needed("racebutton",active):source_frontend.bind_races(summary_identity(),preload("res://systems/native_data/creation_race_state.gd").choices(rules.rows("racialtypes"),ui.text),int(rules.draft.raceId),str(rules.draft.subrace),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,commit_source_race)
-		if source_binding_needed("classbutton",active):source_frontend.bind_classes(summary_identity(),{},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_class,class_choices)
+		if source_binding_needed("classbutton",active):source_frontend.bind_classes(summary_identity(),{},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,commit_source_class,class_choices)
 		if source_binding_needed("alignbutton",active):source_frontend.bind_alignment(summary_identity(),{"data":rules.cls().duplicate(true),"classId":int(rules.draft.classId),"goodEvil":int(rules.draft.goodEvil),"lawChaos":int(rules.draft.lawChaos)},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_alignment)
 		if source_binding_needed("abilitiesbutton",active):source_frontend.bind_attributes(summary_identity(),attribute_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_attributes,commit_source_attributes)
 		if source_binding_needed("packagesbutton",active):source_frontend.bind_packages(summary_identity(),preload("res://systems/native_data/creation_package_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,enter_source_packages,commit_source_package)

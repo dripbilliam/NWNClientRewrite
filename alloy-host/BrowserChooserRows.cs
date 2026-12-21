@@ -35,7 +35,7 @@ internal sealed partial class LiveArea
         private int _chooserCount = -1, _chooserSelected = -1, _chooserTop, _chooserStep;
         private bool _chooserMeasured, _chooserReady;
 
-        private DbId ChooserListBox => _controls[IsPortrait ? PortraitGrid : IsRace ? RaceList : ChooserList];
+        private DbId ChooserListBox => _controls[IsPortrait ? PortraitGrid : HasChoiceList ? ChoiceList : ChooserList];
         private Vector4 ChooserViewport() => ChooserViewport(ChooserListBox);
 
         private static Vector4 ChooserViewport(DbId list)
@@ -46,7 +46,7 @@ internal sealed partial class LiveArea
 
         private void InitializeChooserRows()
         {
-            string model = IsRace ? RaceRowModel : ChooserRowModel;
+            string model = HasChoiceList ? ChoiceRowModel : ChooserRowModel;
             (_chooserScene, _chooserCamera) = MapScene(model);
             DbId list = ChooserListBox;
             _ = JournalAnchor(list, "listitem");
@@ -85,8 +85,8 @@ internal sealed partial class LiveArea
         {
             if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1))
                 throw new InvalidDataException("Invalid character chooser row.");
-            if (IsRace)
-                AddChooserControl(RaceRowModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
+            if (HasChoiceList)
+                AddChooserControl(ChoiceRowModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
                     flags == 1, name, "", "", icon: caption);
             else AddChooserControl(ChooserRowModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
                     flags == 1, name, caption, portrait);
@@ -135,7 +135,7 @@ internal sealed partial class LiveArea
                     if (row.PortraitPart < 0) throw new InvalidDataException("Missing CX character portrait binding.");
                 }
                 row.Name = Caption("text0", "text1", name);
-                if (model == RaceRowModel) AttachRaceIcon(row, icon);
+                if (model == ChoiceRowModel) AttachChoiceIcon(row, icon);
                 else row.Caption = Caption("label0", "label1", caption);
                 rows.Add(row);
             }
@@ -149,14 +149,14 @@ internal sealed partial class LiveArea
                 {
                     _ = SheetPart(row.Button, first);
                     _ = SheetPart(row.Button, last);
-                    if (TextSlots.SetFont(id, model == RaceRowModel ? _raceFont : "fnt_galahad14") < 0 ||
+                    if (TextSlots.SetFont(id, model == ChoiceRowModel ? _choiceFont : "fnt_galahad14") < 0 ||
                         TextSlots.AttachCornersToObjects(id, row.Button, first, last) == 0 ||
                         TextObjects.Of(id) is not { MaxWidth: > 0, MaxHeight: > 0 })
                         throw new InvalidDataException("Missing character row label font or anchors.");
                     TextSlots.SetAlignment(id, 0);
                     TextSlots.SetAlignmentVertical(id, .5f);
                     TextSlots.SetTextWrapping(id, false);
-                    float colour = model == LobbyRowModel || model == RaceRowModel && !enabled ? .5f : 1;
+                    float colour = model == LobbyRowModel || model == ChoiceRowModel && !enabled ? .5f : 1;
                     TextSlots.SetColorDefault(id, colour, colour, colour, 1);
                     SetStoreText(id, WindowInputs.EncodeChat(value), false);
                     return id;
@@ -173,7 +173,7 @@ internal sealed partial class LiveArea
             PoseChooserRows(_chooserRows, ChooserListBox, _chooserScene, SheetRowChain, _chooserSelected, pressed, hover);
         }
 
-        private static void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover)
+        private void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover)
         {
             for (int i = 0; i < rows.Count; ++i)
             {
@@ -184,7 +184,8 @@ internal sealed partial class LiveArea
                     (!row.Image.IsNull && !Attached(row.Image, row.Button)))
                     throw new InvalidOperationException("Detached CX character chooser row.");
                 bool down = pressed == ChooserRowBase + i;
-                string clip = !row.Enabled ? "disabled" : i == selected ? (down ? "checkeddown" : "checkedup")
+                // CG_CLASS permits selecting an unavailable class to read its requirements.
+                string clip = !row.Enabled && !IsClassChoice ? "disabled" : i == selected ? (down ? "checkeddown" : "checkedup")
                     : down ? "uncheckeddown" : hover == ChooserRowBase + i ? "hilite" : "uncheckedup";
                 if (DbAnim.CurrentAnimation(row.Button) != clip) SetScrollClip(row.Button, clip);
             }
@@ -258,14 +259,14 @@ internal sealed partial class LiveArea
         private object ChooserStats => new
         {
             record = RecordStats, server = LobbyServerStats(), players = LobbyPlayersStats(),
-            help = IsRace ? DescriptionReceipt() : null,
+            help = HasChoiceList ? DescriptionReceipt() : null,
             page = _chooserPage, list = ChooserListBox.Value,
             model = SceneDb.ObjModel[ChooserListBox.Index]?.Name,
             scene = _chooserScene.Value, camera = _chooserCamera.Value,
             count = _chooserCount, selected = _chooserSelected, top = _chooserTop, step = _chooserStep,
             total = _chooserRows.Count * _chooserStep, viewport = MathF.Round(ChooserViewport().W),
             clipped = !_chooserClip.IsEmpty, rail = _chooserRail.Stats,
-            rows = IsRace ? _chooserRows.Select(RaceRowStats).ToArray() : _chooserRows.Select(ChooserRowStats).ToArray()
+            rows = HasChoiceList ? _chooserRows.Select(ChoiceRowStats).ToArray() : _chooserRows.Select(ChooserRowStats).ToArray()
         };
 
         private static object ChooserRowStats(ChooserRow row, int index) => new
