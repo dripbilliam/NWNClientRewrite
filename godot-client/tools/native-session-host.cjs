@@ -1362,6 +1362,17 @@ async function finish(reason){
       p?.page===i+1&&Number.isSafeInteger(p.index)&&p.index>=0&&p.index<p.count&&p.slot===1000000+p.index&&
       Number.isSafeInteger(p.definition)&&p.definition>=0&&
       [p.count,p.body,p.list,p.button,p.text,p.bytes,p.vertices].every(positive));
+    const verifiedLobbyPages=(proof,connection)=>{
+     const server=proof?.server,wire=report.chooserPageWire?.find(v=>v.connection===connection);
+     return proof?.restored===true&&proof.unchanged===true&&Array.isArray(proof.picks)&&
+      proof.picks.join(',')==='10,11,9,11,9'&&Array.isArray(proof.pages)&&proof.pages.join(',')==='1,2,0,2,0'&&
+      server?.extended===true&&server.running===true&&
+      [server.panel,server.text,server.scene,server.camera,server.vertices,server.lines,server.bytes].every(positive)&&
+      Array.isArray(proof.rosters)&&proof.rosters.length===2&&proof.rosters[0].list!==proof.rosters[1].list&&
+      proof.rosters.every(r=>r?.count===0&&r.clipped===false&&[r.list,r.scene,r.camera,r.step,r.rail].every(positive))&&
+      Array.isArray(proof.returns)&&proof.returns.length===2&&proof.returns.every(positive)&&proof.returns[0]!==proof.returns[1]&&
+      wire?.sent.join(',')==='1,2,1,2'&&wire.received===0&&wire.closedBeforePlay===true&&wire.extended===true;
+    };
     const picks=report.chooserAdmissions;
     report.chooserVerified=!!(report.connectVerified&&Array.isArray(check?.choosers)&&check.choosers.length===2&&
      Array.isArray(picks)&&picks.length===2&&check.choosers.every((p,i)=>{
@@ -1374,7 +1385,7 @@ async function finish(reason){
        p.picks.join(',')===(p.filterClick?'5,':'')+p.slot+',3'&&
        r?.index===p.index&&r.model==='ctl_pre_btn_char'&&r.clip==='checkedup'&&r.portrait&&
        [r.nameText,r.nameVertices,r.captionText,r.captionVertices,r.button].every(positive)&&r.recipe>=0&&
-       verifiedRecordTabs(p.recordTabs)&&sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
+       verifiedLobbyPages(p.lobbyPages,p.connection)&&verifiedRecordTabs(p.recordTabs)&&sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
        [sheet.scene,sheet.panel,sheet.body,sheet.title,sheet.portrait,sheet.vertices,sheet.lines,sheet.viewport].every(positive)&&
        (sheet.total<=sheet.viewport||sheet.top>0&&p.detailWheel>0)&&
        c?.role===14&&positive(c.presents)&&positive(c.issued)&&c.view>p.view&&c.dismiss===['escape','cancel'][i]&&
@@ -1910,6 +1921,18 @@ async function finish(reason){
   if(scriptFloatingCheck)current.peer.on('message',bytes=>{if(ending||session!==current||lobby.connection!==connection)return;try{scriptFloatingHarness.packet(current,connection,bytes);}catch{scriptFloatingHarness.failure??='ScriptFloating original packet observation failed';}});
   if(localCheck){localPlaying=false;localWork=null;localWalk=false;localWalkAt=0;localWalkProof=null;localWalkOrigin=null;localWalkGeneration=-1;authoritativeDistance=0;localCycleEnding=false;report.firstPlayable=null;report.movementWhileStreaming=null;report.nativeChooserReady=null;report.characterPreviewProof=null;}
   if(creationCheck){const originalSend=current.peer.sendGameMessage.bind(current.peer);report.creationWireSent=[];current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===2&&[1,2,14,17,19].includes(bytes[2])){if(report.creationWireSent.length>=8)throw Error('Owned creation wire evidence exceeded its bound');const row={at:Date.now(),major:bytes[1],minor:bytes[2],bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};if([2,14,17].includes(bytes[2])){const selected=current.selectedServerCharacter;row.source=selected?.source;row.resref=selected?.resref;row.generation=current.characterListGeneration;if(selected){const canonical=creationSelectionCodec.serverCharacterPlayRequest(selected);row.canonical=Buffer.from(bytes).equals(Buffer.from(canonical));}else row.canonical=false;}report.creationWireSent.push(row);}return originalSend(bytes,...options);};}
+  if(connectTrial){
+   // Only count successful sends belonging to this exact isolated join.
+   const wire={connection,sent:[],received:0};
+   (report.chooserPageWire??=[]).push(wire);
+   const originalSend=current.peer.sendGameMessage.bind(current.peer);
+   current.peer.sendGameMessage=async(bytes,...options)=>{
+    const minor=bytes.length===3&&bytes[0]===112&&bytes[1]===49?bytes[2]:null;
+    const result=await originalSend(bytes,...options);
+    if(minor!==null)wire.sent.push(minor);
+    return result;
+   };
+  }
   if(actionLobbyPagesCheck){
    report.lobbyPageWire={sent:[],received:[]};const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===49&&[1,2].includes(bytes[2]))report.lobbyPageWire.sent.push([...bytes]);return originalSend(bytes,...options);};
@@ -2085,6 +2108,9 @@ async function finish(reason){
      if(typeof text==='string'&&/^NATIVE_PLAYERS_GUI_(?:(?:TYPE|INT):-?\d+|TARGET:(?:NativeBarterPartner)?)$/.test(text))
       report.playersEvents.push(text);
     }
+   }
+   if(connectTrial&&message.kind==='server-character-player'&&current===session&&connection===lobby.connection){
+    report.chooserPageWire.find(w=>w.connection===connection).received++;
    }
    if(actionLobbyPagesCheck&&message.kind==='server-character-player'&&current===session&&connection===lobby.connection)report.lobbyPageWire.received.push({present:message.present,id:message.character.id,classes:message.character.classes??[]});
    if(actionPlayersCheck&&message.kind==='object-updates')for(const row of message.records){const misc=row.state?.light;if(misc?.field270!==undefined){report.captionTrace??=[];if(report.captionTrace.length>=64)report.captionTrace.shift();report.captionTrace.push({at:Date.now(),id:row.id,mode:misc.field270,text:String(misc.field278??'').slice(0,256)});}}
@@ -2591,6 +2617,12 @@ async function finish(reason){
   }
   if(message.kind==='lobby-play'){
    if(connectTrial){
+    const wire=report.chooserPageWire.find(w=>w.connection===message.connection);
+    // Play would close the subscription itself, hiding a missing tab close.
+    wire.closedBeforePlay=!!(lobby.connection===message.connection&&session===lobby.session&&!session.closed&&
+     session.lobbyPlayersOpen===false&&lobby.pageIndex===0&&!session.characterSubmitted&&
+     session.world.registry.objects.size===0&&!lobby.players.size&&!lobby.pageError);
+    wire.extended=!!(lobby.serverDetails?.extendedReceived&&lobby.serverStatus===2&&!lobby.infoController);
     const selection=lobby.selectionAck,source=lobby.locals.get(message.key)?.nativeFile;
     (report.chooserAdmissions??=[]).push({connection:message.connection,
      requestId:selection?.connection===message.connection&&selection.key===message.key?selection.requestId:null,

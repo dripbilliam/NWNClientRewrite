@@ -525,7 +525,8 @@ internal sealed partial class LiveArea
             if (IsChooser)
             {
                 RequestChooserRows();
-                RequestRecordView();
+                if (_chooserPage == 0) RequestRecordView();
+                else RequestLobbyView();
             }
             if (Role == Details) RequestDescription();
             if (IsList) RequestListRows();

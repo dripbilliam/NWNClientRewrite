@@ -25,6 +25,7 @@ var _connect_sample := {}
 var _chooser_sample := {}
 var _chooser_prompt := {}
 var _record_probe
+var _pages_probe
 var profile_submitted := false
 var _first_axis := Vector3.ZERO
 var _peak := 0.0
@@ -1135,9 +1136,16 @@ func _check_chooser(lobby, renderer) -> String:
 			active.get("scene"), active.get("camera"), active.get("panel"), active.get("presents"), active.get("chooser") is Dictionary])
 	var roster: Dictionary = panel.chooser
 	if panel.pending or panel.issued <= 0 or roster.count != chooser.row_keys.size(): return ""
-	if roster.page != 0 or roster.model.to_lower() != "ctl_pre_plmodlst" or roster.list <= 0 \
+	if roster.model.to_lower() != "ctl_pre_plmodlst" or roster.list <= 0 \
 			or roster.count != roster.rows.size() or roster.scene <= 0 or roster.camera <= 0:
 		return "CX character list was not attached to the chooser"
+	if result.has("connectStatus") and proof.get("recordTabs", {}).get("restored", false) \
+			and not proof.get("lobbyPages", {}).get("restored", false):
+		if _pages_probe == null: _pages_probe = preload("res://tools/alloy/chooser_pages_check.gd").new()
+		var pages_error: String = _pages_probe.poll(session, lobby, chooser, proof, panel)
+		if proof.get("lobbyPages", {}).get("restored", false): _pages_probe = null
+		return pages_error
+	if roster.page != 0: return "CX chooser did not return to Character before Play"
 	var index: int = chooser.row_keys.find(_character)
 	var slot := 1000 + index
 	proof.last = [roster.top, roster.count, roster.selected, index, panel.enabled, roster.rows[index].clip,
@@ -1200,6 +1208,7 @@ func _check_chooser(lobby, renderer) -> String:
 		var issue: String = _record_probe.poll(session.root, lobby, chooser, proof, roster.record)
 		if not issue.is_empty() or not proof.get("recordTabs", {}).get("restored", false): return issue
 		_record_probe = null
+		return ""
 	if not session.probe_browser_click(chooser, "playbutton", 3):
 		var at: Rect2 = chooser.bounds("playbutton")
 		proof.playHit = [str(at),chooser.pick(at.get_center()),str(chooser.slot_bounds(29)),str(chooser.slot_bounds(16)),str(chooser.slot_bounds(65)),chooser.presented,chooser.view]

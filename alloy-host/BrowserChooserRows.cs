@@ -34,9 +34,10 @@ internal sealed partial class LiveArea
         private int _chooserCount = -1, _chooserSelected = -1, _chooserTop, _chooserStep;
         private bool _chooserMeasured, _chooserReady;
 
-        private Vector4 ChooserViewport()
+        private Vector4 ChooserViewport() => ChooserViewport(_controls[ChooserList]);
+
+        private static Vector4 ChooserViewport(DbId list)
         {
-            DbId list = _controls[ChooserList];
             Vector3 top = PanelHook(list, "top"), bottom = PanelHook(list, "bottom");
             return SheetBox(Vector3.Min(top, bottom), Vector3.Max(top, bottom));
         }
@@ -79,29 +80,39 @@ internal sealed partial class LiveArea
 
         private void AddChooserRow(int index, int flags, string name, string caption, string portrait)
         {
-            if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1) ||
+            if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1))
+                throw new InvalidDataException("Invalid character chooser row.");
+            AddChooserControl(ChooserRowModel, _controls[ChooserList], _chooserScene, _chooserRows, SheetRowChain,
+                flags == 1, name, caption, portrait);
+        }
+
+        private void AddChooserControl(string model, DbId list, DbId scene, List<ChooserRow> rows, int chain,
+            bool enabled, string name, string caption, string portrait)
+        {
+            if (
                 portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
                 portrait.Length != 0 && string.IsNullOrWhiteSpace(portrait))
                 throw new InvalidDataException("Invalid character chooser row.");
 
-            var row = new ChooserRow(flags == 1);
+            int index = rows.Count;
+            var row = new ChooserRow(enabled);
             try
             {
                 if (index == 0)
                 {
-                    row.Button = PartyControl(ChooserRowModel, _scene, _controls[ChooserList], "listitem");
-                    ObjectSlots.JoinScene(row.Button, Facade.ObjectShell(row.Button), _chooserScene,
-                        SceneDb.SceneFacade[_chooserScene.Index]);
+                    row.Button = PartyControl(model, _scene, list, "listitem");
+                    ObjectSlots.JoinScene(row.Button, Facade.ObjectShell(row.Button), scene,
+                        SceneDb.SceneFacade[scene.Index]);
                 }
-                else if (index % SheetRowChain == 0)
+                else if (index % chain == 0)
                 {
                     // Preserve CX's maximum attachment depth at the actual next hook.
-                    DbAnim.PartGetWorld(SheetPart(_chooserRows[^1].Button, "next"), out var position, out var rotation);
-                    row.Button = PartyControl(ChooserRowModel, _chooserScene);
+                    DbAnim.PartGetWorld(SheetPart(rows[^1].Button, "next"), out var position, out var rotation);
+                    row.Button = PartyControl(model, scene);
                     MapPose(row.Button, position, rotation);
                 }
-                else row.Button = PartyControl(ChooserRowModel, _chooserScene, _chooserRows[^1].Button, "next");
-                SetScrollClip(row.Button, "uncheckedup");
+                else row.Button = PartyControl(model, scene, rows[^1].Button, "next");
+                SetScrollClip(row.Button, model == LobbyRowModel ? "disabled" : "uncheckedup");
 
                 // Without a disclosed portrait, leave the installed material untouched.
                 if (portrait.Length != 0)
@@ -119,13 +130,13 @@ internal sealed partial class LiveArea
                 }
                 row.Name = Caption("text0", "text1", name);
                 row.Caption = Caption("label0", "label1", caption);
-                _chooserRows.Add(row);
+                rows.Add(row);
             }
             catch { row.Release(); throw; }
 
             DbId Caption(string first, string last, string value)
             {
-                DbId id = TextObjects.Create(_chooserScene, 1);
+                DbId id = TextObjects.Create(scene, 1);
                 if (id.IsNull) throw new InvalidOperationException("CX refused a character row label.");
                 try
                 {
@@ -138,7 +149,8 @@ internal sealed partial class LiveArea
                     TextSlots.SetAlignment(id, 0);
                     TextSlots.SetAlignmentVertical(id, .5f);
                     TextSlots.SetTextWrapping(id, false);
-                    TextSlots.SetColorDefault(id, 1, 1, 1, 1);
+                    float colour = model == LobbyRowModel ? .5f : 1;
+                    TextSlots.SetColorDefault(id, colour, colour, colour, 1);
                     SetStoreText(id, WindowInputs.EncodeChat(value), false);
                     return id;
                 }
@@ -150,24 +162,26 @@ internal sealed partial class LiveArea
         {
             if (_chooserCount != _chooserRows.Count)
                 throw new InvalidOperationException("Incomplete character list.");
-            Vector4 box = ChooserViewport();
-            DbCamera.SetViewPort(_chooserCamera, checked(x + (int)MathF.Round(box.X - _extent.X)),
-                checked(y + (int)MathF.Round(_extent.Y + _extent.W - box.Y - box.W)),
-                checked((int)MathF.Round(box.Z)), checked((int)MathF.Round(box.W)));
-            for (int i = 0; i < _chooserRows.Count; ++i)
+            PositionChooserCamera(_chooserCamera, ChooserViewport(), x, y, true);
+            PoseChooserRows(_chooserRows, _controls[ChooserList], _chooserScene, SheetRowChain, _chooserSelected, pressed, hover);
+        }
+
+        private static void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover)
+        {
+            for (int i = 0; i < rows.Count; ++i)
             {
-                var row = _chooserRows[i];
-                DbId parent = i == 0 ? _controls[ChooserList] : i % SheetRowChain == 0 ? default : _chooserRows[i - 1].Button;
+                var row = rows[i];
+                DbId parent = i == 0 ? list : i % chain == 0 ? default : rows[i - 1].Button;
                 if (!Attached(row.Button, parent) || !Attached(row.Name, row.Button) || !Attached(row.Caption, row.Button))
                     throw new InvalidOperationException("Detached CX character chooser row.");
                 bool down = pressed == ChooserRowBase + i;
-                string clip = !row.Enabled ? "disabled" : i == _chooserSelected ? (down ? "checkeddown" : "checkedup")
+                string clip = !row.Enabled ? "disabled" : i == selected ? (down ? "checkeddown" : "checkedup")
                     : down ? "uncheckeddown" : hover == ChooserRowBase + i ? "hilite" : "uncheckedup";
                 if (DbAnim.CurrentAnimation(row.Button) != clip) SetScrollClip(row.Button, clip);
             }
 
             bool Attached(DbId id, DbId parent) => SceneDb.Objects.Valid(id) &&
-                SceneDb.ObjScene[id.Index] == _chooserScene && SceneDb.ObjAttachTo[id.Index] == parent;
+                SceneDb.ObjScene[id.Index] == scene && SceneDb.ObjAttachTo[id.Index] == parent;
         }
 
         private Vector4 ChooserWindow(int list, int top, float sizeTime)
@@ -175,15 +189,22 @@ internal sealed partial class LiveArea
             if (_requested || list != 0 || top < 0 || _chooserCount != _chooserRows.Count)
                 throw new InvalidOperationException("Invalid character chooser scroll.");
             _chooserReady = _chooserMeasured = false;
-            Vector4 box = ChooserViewport();
-            int total = checked(_chooserCount * _chooserStep);
-            _chooserTop = Math.Clamp(top, 0, Math.Max(0, total - (int)MathF.Round(box.W)));
-            DbCamera.SetPosition(_chooserCamera, new(box.X * TextObjects.UnitPerPixel,
-                -(box.Y + box.W + _chooserTop) * TextObjects.UnitPerPixel, 10));
-            DbAnim.ComposeFor(SceneDb.CamObj[_chooserCamera.Index]);
-            float span = _chooserRail.Begin(_scene, _controls[ChooserList], sizeTime);
+            var range = ScrollChooserList(_controls[ChooserList], _chooserCamera, _chooserRail, _chooserCount, _chooserStep,
+                top, sizeTime, out _chooserTop);
             _chooserMeasured = true;
-            return new(total, _chooserTop, _chooserStep, span);
+            return range;
+        }
+
+        private Vector4 ScrollChooserList(DbId list, DbId camera, SheetRail rail, int count, int step,
+            int top, float sizeTime, out int actualTop)
+        {
+            Vector4 box = ChooserViewport(list);
+            int total = checked(count * step);
+            actualTop = Math.Clamp(top, 0, Math.Max(0, total - (int)MathF.Round(box.W)));
+            DbCamera.SetPosition(camera, new(box.X * TextObjects.UnitPerPixel,
+                -(box.Y + box.W + actualTop) * TextObjects.UnitPerPixel, 10));
+            DbAnim.ComposeFor(SceneDb.CamObj[camera.Index]);
+            return new(total, actualTop, step, rail.Begin(_scene, list, sizeTime));
         }
 
         private void SetChooserRail(int list, float time, float offset, string up, string down)
@@ -196,6 +217,7 @@ internal sealed partial class LiveArea
 
         private Vector4 ChooserBounds(int slot)
         {
+            if (slot is 31 or 32 or >= 80 and <= 85 or >= LobbyRowBase) return LobbyBounds(slot);
             if (slot is 30 or >= 70 and <= 75 or >= RecordRowBase) return RecordRowBounds(slot);
             if (slot is >= 16 and <= 19 or 29 or >= 50 and <= 55) return RecordBounds(slot);
             if (slot == 28) return ChooserViewport();
@@ -220,31 +242,28 @@ internal sealed partial class LiveArea
         {
             if (!_chooserReady || _chooserCount != _chooserRows.Count)
                 throw new InvalidOperationException("Missing character chooser row publication.");
-            _chooserClip = default;
-            if (_chooserRows.Count == 0) return;
-            RequestGuiView(_chooserScene, _chooserCamera);
-            var frame = RenderSnapshot.Building;
-            ref readonly var view = ref frame.Views[frame.ViewCount - 1];
-            _chooserClip = new(view.X, view.Y, view.W, view.H);
+            _chooserClip = _chooserRows.Count == 0 ? default : SubmitChooserView(_chooserScene, _chooserCamera);
         }
 
         private object ChooserStats => new
         {
-            record = RecordStats,
+            record = RecordStats, server = LobbyServerStats(), players = LobbyPlayersStats(),
             page = _chooserPage, list = _controls[ChooserList].Value,
             model = SceneDb.ObjModel[_controls[ChooserList].Index]?.Name,
             scene = _chooserScene.Value, camera = _chooserCamera.Value,
             count = _chooserCount, selected = _chooserSelected, top = _chooserTop, step = _chooserStep,
             total = _chooserRows.Count * _chooserStep, viewport = MathF.Round(ChooserViewport().W),
             clipped = !_chooserClip.IsEmpty, rail = _chooserRail.Stats,
-            rows = _chooserRows.Select((row, index) => new
-            {
-                index, button = row.Button.Value, parent = SceneDb.ObjAttachTo[row.Button.Index].Value,
-                model = SceneDb.ObjModel[row.Button.Index]?.Name, clip = DbAnim.CurrentAnimation(row.Button),
-                nameText = row.Name.Value, nameVertices = TextObjects.Of(row.Name)!.QuadVerts,
-                captionText = row.Caption.Value, captionVertices = TextObjects.Of(row.Caption)!.QuadVerts,
-                portrait = row.PortraitPart >= 0, recipe = row.PortraitPart < 0 ? -1 : SceneDb.PartRecipe[row.PortraitPart]
-            }).ToArray()
+            rows = _chooserRows.Select(ChooserRowStats).ToArray()
+        };
+
+        private static object ChooserRowStats(ChooserRow row, int index) => new
+        {
+            index, button = row.Button.Value, parent = SceneDb.ObjAttachTo[row.Button.Index].Value,
+            model = SceneDb.ObjModel[row.Button.Index]?.Name, clip = DbAnim.CurrentAnimation(row.Button), enabled = row.Enabled,
+            nameText = row.Name.Value, nameVertices = TextObjects.Of(row.Name)!.QuadVerts,
+            captionText = row.Caption.Value, captionVertices = TextObjects.Of(row.Caption)!.QuadVerts,
+            portrait = row.PortraitPart >= 0, recipe = row.PortraitPart < 0 ? -1 : SceneDb.PartRecipe[row.PortraitPart]
         };
 
         private void ClearChooserRows()

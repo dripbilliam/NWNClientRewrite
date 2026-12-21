@@ -8,16 +8,20 @@ const Keys = preload("res://systems/native_data/character_lobby_keys.gd")
 const Repeat = preload("res://systems/native_data/gui_repeat.gd")
 const Rail = preload("res://systems/native_data/scrollbar_layout.gd")
 const ThumbRange = preload("res://systems/native_data/gui_scroll_range.gd")
+const LobbyPages = preload("res://tools/alloy/cx_lobby_pages.gd")
 const TAGS := ["newcharbutton", "customcharbutton", "deletecharbutton", "playbutton",
 		"cancelbutton", "savegamebox", "savelabel", "title", "buttonlist",
-		"characters", "players", "server", "status", "localnotice"]
+		"characters", "server", "players", "status", "localnotice"]
 const VIEWPORT := 28
 const DETAIL_VIEWPORT := 29
 const ENTRY_VIEWPORT := 30
+const SERVER_VIEWPORT := 31
+const PLAYER_VIEWPORT := 32
 const THUMB := 40
 const DETAIL_THUMB := 50
 const ENTRY_THUMB := 70
-const THUMBS := [THUMB, DETAIL_THUMB, ENTRY_THUMB]
+const PLAYER_THUMB := 80
+const THUMBS := [THUMB, DETAIL_THUMB, ENTRY_THUMB, PLAYER_THUMB]
 const UP := 1
 const DOWN := 2
 const TRACK := 3
@@ -26,12 +30,14 @@ const HOOKS := 5
 const EXTENT := 65
 const ROW := 1000
 const RECORD_ROW := 1000000
+const PLAYER_ROW := 2000000
 
 var owner_ui
 var text_owner
 var catalog
 var rules := Rules.new()
 var record := preload("res://tools/alloy/cx_chooser_record.gd").new()
+var lobby_pages := LobbyPages.new()
 var record_index := 0
 var projection_work:
 	get: return record.work
@@ -76,7 +82,8 @@ class ListScroll:
 	func scroll(amount: float) -> void:
 		top = clampi(top + roundi(amount), 0, limit)
 
-var _lists: Array[ListScroll] = [ListScroll.new(), ListScroll.new(), ListScroll.new()]
+var _lists: Array[ListScroll] = [ListScroll.new(), ListScroll.new(), ListScroll.new(),
+		ListScroll.new(), ListScroll.new()]
 var _drag_start := 0
 var _drag_offset := 0.0
 var _point := Vector2.ZERO
@@ -155,6 +162,7 @@ func dismiss() -> void:
 	pregen_disabled = true
 	for list in _lists: list.top = 0
 	if is_instance_valid(record): record.retire()
+	lobby_pages.retire()
 	if leave_page: owner_ui._send({"kind":"lobby-page", "page":0})
 
 func close() -> void:
@@ -217,6 +225,7 @@ func refresh() -> void:
 	_selectable = selectable
 	_selected = selected
 	record.refresh()
+	lobby_pages.refresh(self)
 
 func _enabled() -> int:
 	var state: Dictionary = owner_ui.state
@@ -231,6 +240,7 @@ func _enabled() -> int:
 	return bits
 
 func _is_button(slot: int) -> bool:
+	if slot >= PLAYER_ROW: return false
 	if slot >= RECORD_ROW: return record.admits(slot - RECORD_ROW)
 	if slot >= ROW: return slot - ROW < row_keys.size() and owner_ui.can_select()
 	return slot >= 0 and slot <= 19 and (_enabled() & (1 << slot)) != 0
@@ -333,6 +343,9 @@ func sync() -> String:
 		_rows_dirty = false
 	issue = record.sync(view)
 	if not issue.is_empty(): return issue
+	if page_index != 0:
+		issue = lobby_pages.sync(self)
+		if not issue.is_empty(): return issue
 	var message := _notice()
 	if _captions_dirty or message != _status:
 		issue = _label(12, message)
@@ -350,7 +363,9 @@ func sync() -> String:
 			_hover if _is_button(_hover) else -1, _enabled(), int(show_pregenerated), page_index, 0)
 	if not issue.is_empty(): return issue
 	issue = _window(0, VIEWPORT, THUMB)
-	if not issue.is_empty() or page_index != 0: return issue
+	if not issue.is_empty(): return issue
+	if page_index == LobbyPages.SERVER: return _window(LobbyPages.SERVER_INFO, SERVER_VIEWPORT, -1)
+	if page_index == LobbyPages.PLAYERS: return _window(LobbyPages.PLAYER_LIST, PLAYER_VIEWPORT, PLAYER_THUMB)
 	issue = _window(1, DETAIL_VIEWPORT, DETAIL_THUMB)
 	if not issue.is_empty() or record_index == 0: return issue
 	return _window(2, ENTRY_VIEWPORT, ENTRY_THUMB)
@@ -359,7 +374,8 @@ func _window(index: int, body: int, thumb_slot: int) -> String:
 	var list := _lists[index]
 	var metrics: Variant = ClassDB.class_call_static(BACKEND, &"pre_list_window", view, index, list.top, list.size_time)
 	if not metrics is Array: return str(metrics)
-	if metrics.size() != 4 or metrics[0] < 0 or metrics[1] < 0 or metrics[2] <= 0 or metrics[3] <= 0:
+	if metrics.size() != 4 or metrics[0] < 0 or metrics[1] < 0 or metrics[2] <= 0 \
+			or (metrics[3] != 0 if thumb_slot < 0 else metrics[3] <= 0):
 		return "Invalid CX character list scroll metrics"
 	var box: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_bounds", view, body)
 	if not box is Rect2 or not box.has_area(): return "Missing CX character list viewport"
@@ -367,6 +383,7 @@ func _window(index: int, body: int, thumb_slot: int) -> String:
 	list.limit = maxi(0, roundi(metrics[0]) - list.height)
 	list.top = roundi(metrics[1])
 	list.step = roundi(metrics[2])
+	if thumb_slot < 0: return ""
 	var thumb := ThumbRange.thumb(list.limit + 1, list.height, metrics[3])
 	list.travel = Rail.thumb_travel(metrics[3], thumb.pixels)
 	return ClassDB.class_call_static(BACKEND, &"pre_list_rail", view, index, thumb.time,
@@ -392,6 +409,7 @@ func _change_page(index: int) -> void:
 	page_index = index
 	cancel_input()
 	record.refresh()
+	lobby_pages.refresh(self)
 	owner_ui._send({"kind":"lobby-page", "page":index})
 
 func _lease() -> Array:
@@ -467,6 +485,9 @@ func cancel_input() -> void:
 	super.cancel_input()
 
 func _list_index(slot: int) -> int:
+	if slot == SERVER_VIEWPORT: return LobbyPages.SERVER_INFO if page_index == LobbyPages.SERVER else -1
+	if slot >= PLAYER_ROW or slot == PLAYER_VIEWPORT or (slot >= PLAYER_THUMB and slot <= PLAYER_THUMB + HOOKS):
+		return LobbyPages.PLAYER_LIST if page_index == LobbyPages.PLAYERS else -1
 	if slot >= RECORD_ROW or slot == ENTRY_VIEWPORT or (slot >= ENTRY_THUMB and slot <= ENTRY_THUMB + HOOKS):
 		return 2 if page_index == 0 and record_index > 0 else -1
 	if slot >= ROW or slot in [8, VIEWPORT] or (slot >= THUMB and slot <= THUMB + HOOKS): return 0
@@ -506,6 +527,7 @@ func _pointer_hit(event: InputEventMouse, hit: int) -> void:
 			if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				list.scroll(list.step * event.factor * (-3 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3))
 				return
+			if index == LobbyPages.SERVER_INFO: return
 			var part: int = hit - THUMBS[index]
 			if event.button_index == MOUSE_BUTTON_LEFT and part in [0, UP, DOWN, BAR]:
 				if list.limit <= 0: return

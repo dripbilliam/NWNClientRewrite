@@ -370,6 +370,7 @@ struct Client {
  int (*pre_record_begin)(int, int, int, const char*, const char*);
  int (*pre_record_field)(int, const char*, const char*);
  int (*pre_record_details)(int, const char*, const uint8_t*, int);
+ decltype(pre_record_details) pre_lobby_info;
  int (*pre_record_row)(int, int, int, int, const char*, const char*, const char*, int);
  int (*pre_record_description)(int, int, int, int, const uint8_t*, int);
  int (*pre_list_begin)(int, int, int, int);
@@ -583,6 +584,7 @@ void bind_client() {
  bind("PreRecordBegin", api.pre_record_begin);
  bind("PreRecordField", api.pre_record_field);
  bind("PreRecordDetails", api.pre_record_details);
+ bind("PreLobbyInfo", api.pre_lobby_info);
  bind("PreRecordRow", api.pre_record_row);
  bind("PreRecordDescription", api.pre_record_description);
  bind("PreListBegin", api.pre_list_begin);
@@ -1710,7 +1712,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreRecordRow, PreRecordDescription, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1787,6 +1789,7 @@ Method methods[] = {
  {Op::PreRecordBegin, "pre_record_begin", "iiiss", {"view", "page", "enabled", "title", "portrait"}},
  {Op::PreRecordField, "pre_record_field", "iss", {"view", "hook", "text"}},
  {Op::PreRecordDetails, "pre_record_details", "isB", {"view", "font", "payload"}},
+ {Op::PreLobbyInfo, "pre_lobby_info", "isB", {"view", "font", "payload"}},
  {Op::PreRecordRow, "pre_record_row", "iiiisssi", {"view", "page", "index", "definition", "label", "icon", "value", "lostAbilities"}},
  {Op::PreRecordDescription, "pre_record_description", "iiiiB", {"view", "page", "index", "definition", "payload"}},
  {Op::PreListBegin, "pre_list_begin", "iiii", {"view", "list", "count", "selected"}},
@@ -2397,13 +2400,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreRecordField:
    rc = client.pre_record_field(integers[0], text[0].c_str(), text[1].c_str());
    break;
+  case Op::PreLobbyInfo:
   case Op::PreRecordDetails: {
    Variant payload(args[2]);
    const auto length = Variant(payload, "size", nullptr, 0).integer();
-   if (length < 0 || length > INT32_MAX) return "Invalid character preview byte count";
+   if (length < 0 || length > INT32_MAX) return "Invalid chooser document length";
    PackedBytes storage(payload);
-   rc = client.pre_record_details(integers[0], text[0].c_str(),
-                                  length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
+   auto submit = method.op == Op::PreLobbyInfo ? client.pre_lobby_info : client.pre_record_details;
+   rc = submit(integers[0], text[0].c_str(),
+               length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
    break;
   }
   case Op::PreRecordRow:

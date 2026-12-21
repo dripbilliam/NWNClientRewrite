@@ -46,6 +46,7 @@ internal sealed partial class LiveArea
                 portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
                 portrait.Length != 0 && string.IsNullOrWhiteSpace(portrait))
                 throw new InvalidDataException("Invalid character chooser record.");
+            ReleaseLobbyPage();
             ReleaseRecord();
             _presents = _issued = 0;
             if (page < 0) return;
@@ -157,33 +158,44 @@ internal sealed partial class LiveArea
             }
             (_recordTextScene, _recordTextCamera) = MapScene(model);
             _recordText = TextObjects.Create(_recordTextScene, -1);
-            if (_recordText.IsNull || TextSlots.SetFont(_recordText, font) < 0 ||
-                TextSlots.AttachCornersToObjects(_recordText, _recordList, "text0", "text1") == 0 ||
-                TextObjects.Of(_recordText) is not { MaxWidth: > 0, MaxHeight: > 0 } doc)
-                throw new InvalidDataException("Missing character record details attachment or font.");
-            Vector3 top = PanelHook(_recordList, "text0");
-            _recordTextBox = new(top.X / unit, -top.Y / unit, MathF.Round(doc.MaxWidth / unit), MathF.Round(doc.MaxHeight / unit));
-            TextSlots.SetAlignment(_recordText, 0);
-            TextSlots.SetAlignmentVertical(_recordText, 0);
-            TextSlots.SetColorDefault(_recordText, 1, 1, 1, 1);
-            TextSlots.SetTextWrapping(_recordText, true);
+            _recordTextBox = AttachChooserDocument(_recordText, _recordList, font);
             SetRecordDocument(payload);
             HitFeed.Fold();
+        }
+
+        private static Vector4 AttachChooserDocument(DbId text, DbId panel, string font)
+        {
+            const float unit = TextObjects.UnitPerPixel;
+            if (text.IsNull || TextSlots.SetFont(text, font) < 0 ||
+                TextSlots.AttachCornersToObjects(text, panel, "text0", "text1") == 0 ||
+                TextObjects.Of(text) is not { MaxWidth: > 0, MaxHeight: > 0 } doc)
+                throw new InvalidDataException("Missing character chooser document attachment or font.");
+            Vector3 top = PanelHook(panel, "text0");
+            TextSlots.SetAlignment(text, 0);
+            TextSlots.SetAlignmentVertical(text, 0);
+            TextSlots.SetColorDefault(text, 1, 1, 1, 1);
+            TextSlots.SetTextWrapping(text, true);
+            return new(top.X / unit, -top.Y / unit, MathF.Round(doc.MaxWidth / unit), MathF.Round(doc.MaxHeight / unit));
         }
 
         private void SetRecordDocument(ReadOnlySpan<byte> payload)
         {
             _recordReady = _recordMeasured = false;
-            TextDoc doc = TextObjects.Of(_recordText)!;
-            TextSlots.SetText(_recordText, payload);
+            SetChooserDocument(_recordText, payload, _recordPage == 0);
+        }
+
+        private static void SetChooserDocument(DbId text, ReadOnlySpan<byte> payload, bool statistics)
+        {
+            TextDoc doc = TextObjects.Of(text)!;
+            TextSlots.SetText(text, payload);
             if (!EditSelect.Joined(doc).SequenceEqual(payload))
-                throw new InvalidDataException("Incomplete character record details.");
-            if (_recordPage == 0)
-                for (int i = 0; i < doc.LineCount; ++i) TextSlots.SetLinePixelHeight(_recordText, i, DetailLinePixels);
-            TextSlots.RefreshDisplay(_recordText);
-            TextSlots.ScrollToPixel(_recordText, 0);
+                throw new InvalidDataException("Incomplete character chooser document.");
+            if (statistics)
+                for (int i = 0; i < doc.LineCount; ++i) TextSlots.SetLinePixelHeight(text, i, DetailLinePixels);
+            TextSlots.RefreshDisplay(text);
+            TextSlots.ScrollToPixel(text, 0);
             TextObjects.ShowAsManyLines(doc);
-            DbAnim.ComposeFor(_recordText);
+            DbAnim.ComposeFor(text);
         }
 
         internal Vector4 RecordWindow(int top, float sizeTime)
@@ -211,25 +223,26 @@ internal sealed partial class LiveArea
             if (page != 0) return;
             RequireRecord(true);
             for (int i = 0; i < _recordTabs.Length; ++i) SetRecordTab(i, enabled, pressed);
-            Position(_recordCamera, _recordBox);
-            Position(_recordTextCamera, _recordTextBox);
+            PositionChooserCamera(_recordCamera, _recordBox, x, y, false);
+            PositionChooserCamera(_recordTextCamera, _recordTextBox, x, y, false);
             if (_recordPage != 0)
             {
                 RequireRecordRows();
-                Position(_recordRowCamera, _recordRowBox);
+                PositionChooserCamera(_recordRowCamera, _recordRowBox, x, y, true);
                 SetSheetRowClips(_recordRows, _recordSelected, pressed >= RecordRowBase ? pressed - RecordRowBase : -1);
             }
 
-            void Position(DbId camera, Vector4 box)
-            {
-                const float unit = TextObjects.UnitPerPixel;
-                DbCamera.SetViewPort(camera, checked(x + (int)MathF.Round(box.X - _extent.X)),
-                    checked(y + (int)MathF.Round(_extent.Y + _extent.W - box.Y - box.W)),
-                    checked((int)box.Z), checked((int)box.W));
-                if (camera == _recordRowCamera) return; // RecordRowWindow supplies the scrolled origin.
-                DbCamera.SetPosition(camera, new(box.X * unit, -(box.Y + box.W) * unit, 10));
-                DbAnim.ComposeFor(SceneDb.CamObj[camera.Index]);
-            }
+        }
+
+        private void PositionChooserCamera(DbId camera, Vector4 box, int x, int y, bool scrollRows)
+        {
+            const float unit = TextObjects.UnitPerPixel;
+            DbCamera.SetViewPort(camera, checked(x + (int)MathF.Round(box.X - _extent.X)),
+                checked(y + (int)MathF.Round(_extent.Y + _extent.W - box.Y - box.W)),
+                checked((int)MathF.Round(box.Z)), checked((int)MathF.Round(box.W)));
+            if (scrollRows) return; // The row window supplies the scrolled camera origin.
+            DbCamera.SetPosition(camera, new(box.X * unit, -(box.Y + box.W) * unit, 10));
+            DbAnim.ComposeFor(SceneDb.CamObj[camera.Index]);
         }
 
         private void RequestRecordView()
@@ -237,22 +250,22 @@ internal sealed partial class LiveArea
             if (_chooserPage != 0) return;
             RequireRecord(true);
             if (!_recordReady) throw new InvalidOperationException("Missing character record scroll state.");
-            _recordClip = Submit(_recordScene, _recordCamera);
-            _recordTextClip = TextQuads.Build(TextObjects.Of(_recordText)!) ? Submit(_recordTextScene, _recordTextCamera) : default;
+            _recordClip = SubmitChooserView(_recordScene, _recordCamera);
+            _recordTextClip = TextQuads.Build(TextObjects.Of(_recordText)!) ? SubmitChooserView(_recordTextScene, _recordTextCamera) : default;
             if (_recordPage != 0)
             {
                 RequireRecordRows();
                 if (!_recordRowsReady) throw new InvalidOperationException("Missing character record list scroll state.");
-                _recordRowClip = _recordRows.Count != 0 ? Submit(_recordRowScene, _recordRowCamera) : default;
+                _recordRowClip = _recordRows.Count != 0 ? SubmitChooserView(_recordRowScene, _recordRowCamera) : default;
             }
+        }
 
-            static System.Drawing.Rectangle Submit(DbId scene, DbId camera)
-            {
-                RequestGuiView(scene, camera);
-                var frame = RenderSnapshot.Building;
-                ref readonly var view = ref frame.Views[frame.ViewCount - 1];
-                return new(view.X, view.Y, view.W, view.H);
-            }
+        private static System.Drawing.Rectangle SubmitChooserView(DbId scene, DbId camera)
+        {
+            RequestGuiView(scene, camera);
+            var frame = RenderSnapshot.Building;
+            ref readonly var view = ref frame.Views[frame.ViewCount - 1];
+            return new(view.X, view.Y, view.W, view.H);
         }
 
         private Vector4 RecordBounds(int slot)

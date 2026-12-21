@@ -7,7 +7,7 @@ const Text=preload("res://systems/server_text.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const INFO_FONT="ttf fnt_default 14" # CTlkTable default pointer14128f1d8.
-const Values=preload("res://systems/native_data/character_record_values.gd")
+const LobbyText=preload("res://systems/native_data/character_lobby_text.gd")
 var frame
 var data_art
 var text_owner
@@ -73,18 +73,7 @@ func present(index: int,state: Dictionary,connection: int) -> void:
 	signature=JSON.stringify([connection,state.get("players",[]),text_owner.revision])
 	if signature!=player_signature: rebuild_players(state.get("players",[])); player_signature=signature
 func format_info(data: Dictionary,endpoint: Dictionary) -> String:
-	var lines: Array=[]
-	if data.has("moduleName"):
-		lines.append(text_owner.raw({"strRef":0x1fc7})+": "+str(data.moduleName))
-		lines.append(text_owner.raw({"strRef":0x1fc8})+": "+Values.integer_text(data.get("playerCount"))+" / "+Values.integer_text(data.get("maximumPlayers")))
-		lines.append(text_owner.raw({"strRef":0x1fc9})+": "+Values.integer_text(data.get("minimumLevel"))+" - "+Values.integer_text(data.get("maximumLevel")))
-		lines.append(text_owner.raw({"strRef":0x1fcb})+": "+str(data.get("address",endpoint.get("host","")))+":"+Values.integer_text(endpoint.get("port")))
-		var pvp:=int(data.get("pvpSetting",-1)); var value: String=text_owner.raw({"strRef":[0x1f54,0x1f52,0x1f53][pvp]}) if pvp>=0 and pvp<=2 else ""
-		lines.append(text_owner.raw({"strRef":0x1f51})+": "+value)
-		if not str(data.get("serverVersion","")).is_empty(): lines.append(text_owner.raw({"strRef":0x10494})+": "+str(data.serverVersion))
-	var status:=int(data.get("serverStatus",-1)); var value: String=text_owner.raw({"strRef":[0xcf4a,0xcf4b,0xcf4c][status]}) if status>=0 and status<=2 else ""
-	lines.append(text_owner.raw({"strRef":0xcf49})+": "+value)
-	return "\n".join(lines)+"\n"
+	return LobbyText.info(text_owner,data,endpoint)
 func row_label(button: Button,rect: Rect2,value: String) -> Label:
 	var label: Label=frame.create_label({"rect":rect,"caption":Plan.CAPTION},button); label.text=value; label.modulate=Color(0.5,0.5,0.5); return label
 func rebuild_players(values: Array) -> void:
@@ -94,10 +83,9 @@ func rebuild_players(values: Array) -> void:
 	for data in values:
 		var offset: Vector2=player_geometry.first+model.hooks.next*rows.size(); var entry:=Sheet.entry(definition.models,"ctl_pre_btn_plyr",offset)
 		var button: Button=frame.create_button(entry,player_content,models,true); button.disabled=true
-		var point: Vector2=offset-entry.rect.position; var name: String=text_owner.name({"firstName":data.get("firstName",{}),"lastName":data.get("lastName",{})},int(data.id))
+		var point: Vector2=offset-entry.rect.position; var name: String=LobbyText.player_name(text_owner,data)
 		row_label(button,Sheet.box(model,"text0","text1",point),name)
-		var classes:=""
-		for item in data.get("classes",[]): classes+=rules.title("classes",int(item.id))+"("+Values.integer_text(item.get("level"))+") "
+		var classes:=LobbyText.player_classes(rules,data)
 		row_label(button,Sheet.box(model,"label0","label1",point),classes)
 		var portrait:=TextureRect.new(); button.add_child(portrait); portrait.mouse_filter=Control.MOUSE_FILTER_IGNORE; portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode=TextureRect.STRETCH_SCALE
 		var rect: Rect2=player_geometry.portrait.bounds; portrait.position=point+rect.position; portrait.size=rect.size; data_art.bind_portrait(portrait,rules.portrait({"replicated":data},1))

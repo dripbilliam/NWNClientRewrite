@@ -160,6 +160,7 @@ internal sealed partial class LiveArea
 
             PositionPanel(x, y, 0);
             PlaceRecord(x, y, page, pressed, enabled >> 16);
+            if (page != 0) PlaceLobbyPage(x, y, page);
             for (int slot = 0; slot <= 11; ++slot)
             {
                 if (!IsButton(slot)) continue;
@@ -183,8 +184,8 @@ internal sealed partial class LiveArea
 
         private int PickChooser(int x, int y, DbId hit, int part)
         {
-            int record = PickRecord(x, y);
-            if (record >= 0) return record;
+            int page = _chooserPage == 0 ? PickRecord(x, y) : PickLobbyPage(x, y, hit, part);
+            if (page >= 0) return page;
             int bar = _chooserRail.Pick(hit, part);
             if (bar >= 0) return bar == 0 ? 44 : 39 + bar;
             if (_chooserClip.Contains(x, y))
@@ -206,6 +207,7 @@ internal sealed partial class LiveArea
 
         private void ReleaseChooser()
         {
+            ReleaseLobbyPage();
             ReleaseRecord();
             ReleaseChooserRows();
             // The checkbox and custom action are both children of ButtonList.

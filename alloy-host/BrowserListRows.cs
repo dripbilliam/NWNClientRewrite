@@ -117,9 +117,10 @@ internal sealed partial class LiveArea
             RequireActive();
             if (IsChooser)
             {
-                if (list != 0 || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
+                if (list is not (0 or 3) || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
                     throw new InvalidDataException("Unknown character list fields.");
-                AddChooserRow(index, flags, first, second, third);
+                if (list == 3) AddLobbyPlayer(index, flags, first, second, third);
+                else AddChooserRow(index, flags, first, second, third);
                 return;
             }
             var rows = RowsFor(list);
