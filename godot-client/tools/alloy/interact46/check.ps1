@@ -2,7 +2,7 @@
 # one disposable server, client catalog and CX profile for this run only.
 [CmdletBinding()]
 param([ValidatePattern('^[a-z0-9-]{1,16}$')][string]$Tag=[guid]::NewGuid().ToString('N').Substring(0,12),
-      [switch]$Preview)
+      [switch]$Preview,[switch]$Camera,[switch]$Turn)
 $ErrorActionPreference='Stop'
 $r="alloy-join-functional-gui39interact46gear39state46-$Tag"
 if($Tag -cnotmatch '^[a-z0-9-]{1,16}$' -or !(Test-Path 'godot-client/tools/alloy/interact46/module.mjs')){throw 'Expected project root and lowercase trial tag'}
@@ -18,6 +18,8 @@ $trialEnv=@{
  NWNANALOG_ALLOY_TAB_TARGET_CHECK='1'
  NWNANALOG_ALLOY_TAB_FRAME_CHECK='1'
  NWNANALOG_ALLOY_INTERACT_STATE_CHECK='1'
+ NWNANALOG_ALLOY_CAMERA_TURN_CHECK=$(if($Turn){'1'}else{'0'})
+ NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK=$(if($Camera){'1'}else{'0'})
  NWN_DO_NOT_NAT_PUNCH='1'
 }
 $previous=@{}
@@ -26,10 +28,16 @@ $owned=$null
 try {
 $testRoot=Join-Path (Get-Location).Path "runtime-logs/interact-trials/$r"
 if(Test-Path -LiteralPath $testRoot){throw 'Expected fresh isolated run'}
-node godot-client/tools/alloy/interact46/module.mjs "--run=$r"
+$moduleArgs=@("--run=$r")
+$moduleHash='FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'
+if($Camera){
+ $moduleArgs+='--camera'
+ $moduleHash='C33BA392FEC3632BAF4ACFB2A72803F64B31E8C89988B65C66D56E2911D93722'
+}
+node godot-client/tools/alloy/interact46/module.mjs @moduleArgs
 if($LASTEXITCODE){throw 'Build module failed'}
 $mod=Join-Path $testRoot 'modules/DensePerf.mod'
-if((Get-FileHash -LiteralPath $mod).Hash -cne 'FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'){throw 'Wrong state module'}
+if((Get-FileHash -LiteralPath $mod).Hash -cne $moduleHash){throw 'Wrong state module'}
 [void][IO.Directory]::CreateDirectory((Join-Path $testRoot 'client/nwm'))
 Copy-Item -LiteralPath $mod -Destination (Join-Path $testRoot 'client/nwm/DensePerf.nwm')
 @"
@@ -73,7 +81,7 @@ tabtarget.enabled=1
 tabtarget.filter=1
 tabtarget.objects=1
 tabtarget.range=80
-tabtarget.camera=0
+tabtarget.camera=$(if($Turn){1}else{0})
 tabtarget.clearafter=0
 tabtarget.cyclekey=Tab
 tabtarget.clearkey=Backspace
@@ -98,12 +106,26 @@ if($LASTEXITCODE){throw "Interact failed, see $log"}
  }
 }
 $expected='INTERACT46_LOCKED=1','INTERACT46_LOCKED=0','INTERACT46_USEABLE=0','INTERACT46_USEABLE=1'
-$received=@(Select-String -LiteralPath (Join-Path $testRoot 'logs/nwserverLog1.txt') -Pattern 'INTERACT46_[A-Z]+=[01]' -AllMatches|ForEach-Object {$_.Matches.Value})
-if(($received -join ',') -cne ($expected -join ',')){throw 'Unexpected server lock or usability transitions'}
+if($Camera){$expected+='CAMERA51_ATTACH','CAMERA51_SELF'}
+$received=@(Select-String -LiteralPath (Join-Path $testRoot 'logs/nwserverLog1.txt') -Pattern 'INTERACT46_[A-Z]+=[01]|CAMERA51_[A-Z]+' -AllMatches|ForEach-Object {$_.Matches.Value})
+if(($received -join ',') -cne ($expected -join ',')){throw 'Unexpected server lock, usability or camera transitions'}
 $receipt=Get-Content "godot-client/reports/$r.json" -Raw|ConvertFrom-Json -Depth 100
-if(!$receipt.success -or !$receipt.sourceUnchanged -or $receipt.publicConnections -ne 0 -or $receipt.interactRequests -ne 4){throw 'Incomplete Interact trial'}
+if(!$receipt.success -or !$receipt.sourceUnchanged -or $receipt.publicConnections -ne 0 -or $receipt.interactRequests -ne $expected.Count){throw 'Incomplete Interact trial'}
 $alloy=Get-Content "godot-client/reports/$r.native.alloy.json" -Raw|ConvertFrom-Json -Depth 100
 $last=$alloy.visits[-1]
+if($Camera -and ($receipt.cameraAttachments.Count -ne 2 -or $last.tabCamera.server.returned -isnot [bool] -or !$last.tabCamera.server.returned)){
+ throw 'Missing server camera attachment and return receipts'
+}
+if($Turn -and ($alloy.visits[0].cameraTurn.initial -ne 1 -or $alloy.visits[0].cameraTurn.settled -ne 0)){
+ throw 'No automatic camera turn and settlement'
+}
+if($Camera){
+ $first,$second=$receipt.cameraAttachments
+ if($first.objectId -ne $last.tabCamera.server.target -or !$first.findClearView -or $second.findClearView -or
+    $first.controlled -ne $last.tabCamera.server.player -or $second.objectId -ne $first.controlled -or
+    $first.connection -ne $last.connection -or $second.connection -ne $last.connection -or
+    $first.areaGeneration -ne $last.epoch -or $second.areaGeneration -ne $last.epoch){throw 'Camera commands did not match CX subject and lifetime'}
+}
 $click=$last.tabClick
 if(!$alloy.success -or !$alloy.functional_only -or $last.tabCast.cast -ne $(if($Preview){2}else{1}) -or
    !$click.success -or !$click.withdrawn -or !$click.locks[0].refused -or $click.locks[1].locked -or

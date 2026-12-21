@@ -823,8 +823,14 @@ func _unbind_prop(id: int) -> void:
 	if is_instance_valid(instance) and instance is AnimatedModel and is_instance_valid(instance.rigs):
 		instance.rigs.unbind_alloy_models(_generation, id)
 
+func _invalidate_follow(id: int) -> void:
+	if _follow_ready and (id == _follow_receipt.controlled or id == _follow_receipt.attached):
+		_follow_ready = false
+		_drive_ticket = 0
+
 func _unplace(id: int) -> bool:
 	if not _placed.has(id): return true
+	_invalidate_follow(id)
 	_unbind_prop(id)
 	if not _accept(_placeable_lights.detach_alloy(_generation, id)): return false
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
@@ -837,9 +843,7 @@ func _admitted(world, id: int, instance: Variant) -> bool:
 
 func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	if not _actors.has(id): return true
-	if _follow_ready and (id == _follow_receipt.controlled or id == _follow_receipt.attached):
-		_follow_ready = false
-		_drive_ticket = 0
+	_invalidate_follow(id)
 	var actor := instance_from_id(_actors[id].owner)
 	if is_instance_valid(actor) and actor.has_meta(&"native_nameplate_height"):
 		actor.remove_meta(&"native_nameplate_height")
@@ -2074,6 +2078,13 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	# The scene step owns follow, including updates that cannot yet draw.
 	if _frames == 0 and session.initial_controlled == null: return
+	# A same-lifetime model swap may temporarily remove the displayed
+	# subject. Keep the attachment and wait for the replacement's controls.
+	var subject: int = session.controller.follow_state.state.get("attachedId", world.controlled_id)
+	if subject != world.controlled_id and not _admitted(world, subject, world.instances.get(subject)):
+		_follow_ready = false
+		_drive_ticket = 0
+		return
 	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
 	if not focus is Vector3 or not focus.is_finite():
 		if session.gameplay_presentation_allowed() or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()):

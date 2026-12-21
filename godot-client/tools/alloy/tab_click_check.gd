@@ -221,6 +221,27 @@ static func run(check, world, visit: Dictionary) -> String:
 		return "Physical Tab lock requires the isolated Wizard rejoin after the cycling check"
 	var owner = session.gameplay_ui.alloy_interact
 	if owner == null or not Tab._current(check, world, visit, owner): return "Missing CX target input ownership"
+	if int(visit.tabCast.cast) == 2:
+		# The entry search now faces straight down the row of braziers.
+		# Orbit across the aisle before choosing a lock so the crosshair
+		# can also pick a creature. Require actual CX motion and a new view.
+		var follow: Dictionary = session.controller.follow_state.state
+		var yaw: float = follow.yaw
+		var eye: Array = follow.position
+		session.controller.orbit(Vector2(-session.root.get_visible_rect().size.x * 0.15625, 0))
+		var held := 0
+		for frame in 120:
+			await RenderingServer.frame_post_draw
+			if not Tab._current(check, world, visit, owner): return "Lost camera owner before Preview lock"
+			var next: Array = follow.position
+			if yaw != follow.yaw and eye == next:
+				held += 1
+				if held == 2: break
+			else:
+				held = 0
+			eye = next
+		if held != 2: return "CX did not settle the Preview orbit"
+		visit.previewOrbit = [yaw, follow.yaw]
 	var before := Tab._sample(check, world, visit, owner)
 	var desktop = owner.ui.desktop
 	var input = session.world_input

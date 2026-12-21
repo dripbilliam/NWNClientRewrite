@@ -1236,11 +1236,25 @@ func receive_area_audio_pause(mask: int,value: int) -> void:
 		world.effects.world_audio.set_placed_paused(area_audio_paused)
 	if is_instance_valid(world) and is_instance_valid(world.targeting_feedback):
 		world.targeting_feedback.set_pause_flags(area_audio_pause_flags)
+func _anchor_entry_camera(position: Vector3) -> bool:
+	if not entry_camera.anchor(camera, controller, position, camera_memory, active_camera_mode): return false
+	# Consume this only on the first posed CX solve. Explicit attachments
+	# queued for this area take precedence, including a request for no search.
+	if is_instance_valid(_alloy_renderer): controller.follow_state.state.findClearView = true
+	return true
+
+func _camera_mode_height() -> void:
+	if is_instance_valid(_alloy_renderer) and is_instance_valid(world) and controller.follow_state != null:
+		var player: Dictionary = world.desired.get(world.controlled_id, {}).get("object", {})
+		controller.follow_state.state.modeAppearanceHeight = _follow_height(player)
+
 func set_camera_mode(value: int) -> void:
 	var changed := value != active_camera_mode
 	active_camera_mode=value
 	if value in [0,1]: last_non_driving_camera_mode=value
-	if is_instance_valid(controller): controller.set_follow_mode(value)
+	if is_instance_valid(controller):
+		_camera_mode_height()
+		controller.set_follow_mode(value)
 	if changed and value in [0,1,2] and is_instance_valid(gameplay_ui) and gameplay_ui.controlled_id != -1:
 		gameplay_ui.present({"kind":"combat-feedback","type":[258,255,256][value]})
 func toggle_camera_mode() -> void:
@@ -1294,6 +1308,18 @@ func _follow_height(object: Dictionary) -> float:
 
 const CameraLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 
+# Hidden objects can keep their server record after their CX placement
+# is gone. A model swap instead keeps the same target until it is ready.
+func _camera_target_hidden(id: int, object: Dictionary) -> bool:
+	if world.hidden.has(id) or world.failed_objects.has(id): return true
+	var instance: Node3D = world.instances.get(id)
+	if is_instance_valid(instance) and instance.has_method("presentation_draw_enabled") and not instance.presentation_draw_enabled():
+		return true
+	if object.get("objectType") == 9 and not object.has("staticState"):
+		var pose: Variant = world.desired[id].get("model_pose")
+		if pose is Dictionary and (pose.is_empty() or pose.get("scale") == 0): return true
+	return false
+
 func _follow_subject_id() -> int:
 	var controlled: int = world.controlled_id
 	if not is_instance_valid(_alloy_renderer) or controller.follow_state == null: return controlled
@@ -1303,13 +1329,20 @@ func _follow_subject_id() -> int:
 	var object: Dictionary = world.desired.get(id, {}).get("object", {})
 	if controlled == s.attachmentOwner and object.get("id") == id and object.get("areaId") == world.area_id \
 			and not object.get("replicationRemoved", false) and not object.get("destroyed", false) \
-			and CameraLifetime.matches(object, s.attachmentLifetime):
+			and CameraLifetime.matches(world.desired.get(controlled, {}).get("object", {}), s.attachmentOwnerLifetime) \
+			and CameraLifetime.matches(object, s.attachmentLifetime) and not _camera_target_hidden(id, object):
 		return id
 	# A withdrawn server target cannot be revived by a later use of its ID.
 	s.erase("attachedId")
 	s.erase("attachmentOwner")
+	s.erase("attachmentOwnerLifetime")
 	s.erase("attachmentLifetime")
 	s.findClearView = false
+	s.erase("clearViewQueries")
+	var point: Variant = world.motion.objects.get(controlled, {}).get("render")
+	if point is Vector3 and point.is_finite():
+		controller.follow_height = _follow_height(world.desired.get(controlled, {}).get("object", {}))
+		controller.follow_state.attach([point.x, point.y, point.z], controller.follow_height)
 	controller.notify_camera_cut()
 	return controlled
 
@@ -1324,8 +1357,12 @@ func _attach_camera(command: Dictionary) -> void:
 	if not (id is float or id is int) or not is_finite(float(id)) or id != floor(float(id)) \
 			or id < 0 or id > 0xffffffff or not command.get("findClearView") is bool: return
 	var object: Dictionary = world.desired.get(int(id), {}).get("object", {})
-	if object.get("id") != id or object.get("areaId") != world.area_id or object.get("objectType") not in [5,9] \
-			or object.get("replicationRemoved", false) or object.get("destroyed", false):
+	# JSON carries numeric object types as floats. Compare the values
+	# directly so a fractional or missing type cannot become a valid one.
+	var kind: Variant = object.get("objectType")
+	if object.get("id") != id or object.get("areaId") != world.area_id or (kind != 5 and kind != 9) \
+			or object.get("replicationRemoved", false) or object.get("destroyed", false) \
+			or _camera_target_hidden(int(id), object):
 		push_warning("Camera attachment unavailable for " + str(id))
 		return
 	var point: Variant = world.motion.objects.get(int(id), {}).get("render")
@@ -1336,14 +1373,20 @@ func _attach_camera(command: Dictionary) -> void:
 		push_warning("Missing camera attachment position for " + str(id))
 		return
 	var follow = controller.follow_state
-	follow.attach([point.x,point.y,point.z], _follow_height(object), object.objectType == 5, command.findClearView)
+	controller.follow_height = _follow_height(object)
+	follow.state.erase("clearViewQueries")
+	follow.attach([point.x,point.y,point.z], controller.follow_height, object.objectType == 5, command.findClearView)
 	if int(id) == world.controlled_id:
 		follow.state.erase("attachedId")
 		follow.state.erase("attachmentOwner")
+		follow.state.erase("attachmentOwnerLifetime")
 		follow.state.erase("attachmentLifetime")
 	else:
 		follow.state.attachedId = int(id)
+		# Commands can precede model admission. Keep the server's identity
+		# on both ends, and let the presenter wait for that same binding.
 		follow.state.attachmentOwner = world.controlled_id
+		follow.state.attachmentOwnerLifetime = CameraLifetime.token(world.desired.get(world.controlled_id, {}).get("object", {}))
 		follow.state.attachmentLifetime = CameraLifetime.token(object)
 	controller.notify_camera_cut()
 
@@ -1365,6 +1408,7 @@ func receive_camera_constraint(command: Dictionary, generation := 0) -> void:
 		return
 	var state: Dictionary = controller.follow_state.state
 	var restoring: bool = command.kind == "camera-restore" and state.savedCamera != null
+	if restoring: _camera_mode_height()
 	if not controller.follow_state.apply_command(command): return
 	if restoring:
 		set_camera_mode(int(state.mode))
@@ -1533,13 +1577,13 @@ func _profile_tick() -> void:
 		var pending_pose: Dictionary=world.object_pose(world.desired[world.controlled_id].object) if world.desired.has(world.controlled_id) else {}
 		if not pending_pose.is_empty() or world.has_priority_origin:
 			var position: Vector3=pending_pose.position if not pending_pose.is_empty() else world.priority_origin
-			if entry_camera.anchor(camera,controller,position,camera_memory,active_camera_mode):
+			if _anchor_entry_camera(position):
 				flush_camera_constraints()
 				world.stats.camera_anchor_ms=(Time.get_ticks_usec()-world.opened_at)/1000.0
 	if world.instances.has(world.controlled_id):
 		var position: Vector3=world.instances[world.controlled_id].position
 		if initial_controlled==null:
-			initial_controlled=position; entry_camera.anchor(camera,controller,position,camera_memory,active_camera_mode)
+			initial_controlled=position; _anchor_entry_camera(position)
 			flush_camera_constraints()
 			world.stats.controlled_camera_bound_ms=(Time.get_ticks_usec()-world.opened_at)/1000.0
 		FrameProfile.finish("camera_entry_anchor_ms", camera_stage_began)

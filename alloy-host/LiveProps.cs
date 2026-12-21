@@ -126,15 +126,13 @@ internal sealed partial class LiveArea
             var turn = Quaternion.Normalize(rotation);
             if (!initial && SceneDb.ObjPos[o] == position && SceneDb.ObjRot[o] == turn &&
                 SceneDb.ObjScale[o] == scale) return;
-            SceneDb.ObjPos[o] = position;
-            SceneDb.ObjRot[o] = turn;
             SceneDb.ObjScale[o] = scale;
+            Facade.SetXform(obj, Facade.ObjectShell(obj), position, turn);
             if (initial)
             {
                 DbScene.JoinNew(Scene, obj);
                 BuildObjectTree(obj);
             }
-            else SceneDb.Objects.Mark(o, Dirty.Xform);
             DbAnim.ComposeFor(obj);
             if (initial) _unposed.Remove(obj);
         }

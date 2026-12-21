@@ -58,10 +58,12 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  else{$denseAllowed+=@('DenseRendererCheck','CustomRenderer')}
  $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
  $interactTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_INTERACT_STATE_CHECK -ceq '1'
+ $cameraAttachTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK -ceq '1'
+ if($cameraAttachTrial -and !$interactTrial){throw 'Camera attachments require the isolated server script.'}
  if($interactTrial -and (-not $isolatedTrial -or $Run -cnotmatch '^alloy-join-functional-gui39interact46gear39state46-[a-z0-9-]{1,16}$' -or
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_TAB_TARGET_CHECK -cne '1' -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
-       $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_INTERACT_STATE_CHECK',
+       $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_INTERACT_STATE_CHECK','NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK','NWNANALOG_ALLOY_CAMERA_TURN_CHECK',
            'NWNANALOG_ALLOY_TAB_TARGET_CHECK','NWNANALOG_ALLOY_TAB_FRAME_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'
     }))){throw 'Interact state requires the isolated solo DensePerf fixture on 5135.'}
  $associateTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_ASSOCIATE_CHECK -ceq '1'
@@ -152,7 +154,8 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
    throw 'Expected the owned two-player trial.'
   }
   if($combatTextTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo feedback trial.'}
-  $moduleHash=if($interactTrial){'FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'}
+  $moduleHash=if($cameraAttachTrial){'C33BA392FEC3632BAF4ACFB2A72803F64B31E8C89988B65C66D56E2911D93722'}
+              elseif($interactTrial){'FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'}
               elseif($combatTextTrial){'0923E003EF612D80E5B1423661B05AB6492CBC4FF95EDF7E9857751B3FE2A237'}
               elseif($playersTrial){'FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'}
               elseif($journalTrial -and $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1'){'A0FFA191009EAFE2636F4EA48A869A024A459CF1828143EACFF7695E42A5B1FD'}

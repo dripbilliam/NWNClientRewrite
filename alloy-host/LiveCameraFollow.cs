@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Services.Camera;
 
@@ -60,8 +61,21 @@ internal sealed partial class LiveArea
     private DbId FollowObject(uint id)
     {
         if (_actors.TryGetValue(id, out var actor) && actor.Posed && !actor.IsItem) return actor.Root;
-        if (_props.TryGetValue(id, out DbId obj) && !_unposed.Contains(obj)) return obj;
-        return default;
+        if (!_props.TryGetValue(id, out DbId obj) || _unposed.Contains(obj) || !_placeables.Contains(obj))
+            return default;
+        // An ordinary prop only needs its scene record. Follow takes a Gob
+        // reference. Bind CX's facade to that same placement for its remaining
+        // lifetime. ObjectSlots or the owning static cell retires it.
+        if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != Scene)
+            throw new InvalidOperationException($"Stale camera placement {id}.");
+        if (Facade.ObjectShell(obj) == 0)
+        {
+            nint shell = Facade.Mint(FacadeKind.Object, obj);
+            if (shell == 0) throw new InvalidOperationException($"CX could not bind camera placement {id}.");
+            ObjectFns.SeedShell(shell);
+            Facade.SetXform(obj, shell, SceneDb.ObjPos[obj.Index], SceneDb.ObjRot[obj.Index]);
+        }
+        return obj;
     }
 
     internal void AdvanceWorldFollow(float delta, long controlled, int geometry, Vector3 focus, uint attached,

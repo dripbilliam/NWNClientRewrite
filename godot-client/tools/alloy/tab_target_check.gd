@@ -58,6 +58,10 @@ static func _identity(session, owner, sample: Dictionary) -> bool:
 static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, stage: String, prior: Dictionary) -> String:
 	var session = check.session
 	var key := REVERSE if stage == "reverse" else TAB
+	var once := stage == "first" and is_same(visit, check.result.visits[0]) \
+			and OS.get_environment("NWNANALOG_ALLOY_CAMERA_TURN_CHECK") == "1"
+	var state: Dictionary = session.controller.follow_state.state
+	var start := Vector2(state.yaw, state.pitch)
 	Drive._key(session.root, key, true)
 	var down := _sample(check, world, visit, owner)
 	var issue := ""
@@ -66,6 +70,8 @@ static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, st
 		issue = "CX did not cycle once on %s %s" % [stage, down]
 	elif stage != "reverse" and (not down.held or down.highlightKey != KEY_TAB):
 		issue = "Tab did not also reach world highlight action 97"
+	elif once and down.tab.aim != 1:
+		issue = "CX did not accept the configured rotate-once request"
 	elif stage == "first":
 		# Keep the first edge held past the real stock double-tap policy.
 		# The following press must not latch permanent highlighting.
@@ -92,7 +98,7 @@ static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, st
 	var released := _sample(check, world, visit, owner)
 	if released.is_empty() or released.held or released.highlightKey != 0 or session.world_input.key_bindings.highlight_policy.held:
 		return "Tab did not release stock highlighting"
-	for frame in 90:
+	for frame in (360 if once else 90):
 		await session.process_frame
 		var sample := _sample(check, world, visit, owner)
 		if sample.is_empty() or sample.held or sample.tabLock != down.tabLock or sample.tab.cycles != down.tab.cycles:
@@ -100,6 +106,15 @@ static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, st
 		if sample.present < released.present + 2 or not session.registry.native_highlight.tab_members.is_empty(): continue
 		if sample.tab.colours <= prior.tab.colours or not _identity(session, owner, sample): continue
 		if not sample.ownsGlow or not sample.resident or sample.texture != "fxpa_dot02" or sample.quads <= 0: continue
+		if once:
+			if sample.tab.aim == 1: continue
+			var follow: Dictionary = session._alloy_renderer.stats().cameraFollow
+			var finish := Vector2(state.yaw, state.pitch)
+			if sample.tab.aim != 0 or sample.tab.presses != down.tab.presses or follow.gate != 0 \
+					or follow.attached != world.controlled_id or start.is_equal_approx(finish):
+				return "CX turn did not move and settle on the original target without further input"
+			visit.cameraTurn = {"id":sample.tabLock, "from":[start.x,start.y], "to":[finish.x,finish.y],
+				"initial":down.tab.aim, "settled":sample.tab.aim, "solves":follow.solves}
 		proof[stage] = sample
 		return ""
 	return "No matching CX lock-channel highlight after %s" % stage
@@ -166,6 +181,65 @@ static func run(check, world, visit: Dictionary) -> String:
 	proof.success = true
 	return ""
 
+# Called only on the pinned local module, after the solo Interact check.
+# Both transitions must come from real 16/10 commands.
+static func _server_camera(check, world, visit: Dictionary, owner, proof: Dictionary) -> String:
+	var session = check.session
+	var desktop = owner.ui.desktop
+	var player := int(world.controlled_id)
+	var state: Dictionary = session.controller.follow_state.state
+	var start: Dictionary = session._alloy_renderer.stats().cameraFollow
+	if not _current(check, world, visit, owner) or start.attached != player or state.has("attachedId") \
+			or not visit.get("tabClick", {}).get("success", false) or desktop.state.get("players", []).size() != 1:
+		return "Expected idle controlled camera before the server command"
+	var receipt := {"player":player, "returned":false}
+	proof.server = receipt
+	for command: String in ["-attach51", "-self51"]:
+		desktop.command({"kind":"chat", "channel":1, "text":command})
+		var until := mini(check.deadline - 500, Time.get_ticks_msec() + 6000)
+		while Time.get_ticks_msec() < until:
+			await RenderingServer.frame_post_draw
+			if not _current(check, world, visit, owner) or world.controlled_id != player or desktop != owner.ui.desktop \
+					or not is_same(state, session.controller.follow_state.state):
+				return "Lost the live camera owner during server attachment"
+			var follow: Dictionary = session._alloy_renderer.stats().cameraFollow
+			if follow.is_empty() or follow.generation != visit.epoch or follow.controlled != player:
+				return "Wrong server camera epoch or player"
+			if command == "-attach51":
+				if follow.attached == player or follow.gate == 5: continue
+				var id := int(follow.attached)
+				var row: Dictionary = world.desired.get(id, {}).get("object", {})
+				if follow.gate != 6 or row.get("objectType") != 9 or row.get("replicated", {}).get("appearance") != 57 \
+						or state.get("attachedId") != id or state.attachmentOwner != player \
+						or not Lifetime.matches(row, state.attachmentLifetime) or state.findClearView \
+						or state.get("clearViewQueries", 0) < 1 or state.clearViewQueries > 4:
+					return "CX did not bind the attached brazier and complete clear-view"
+				receipt.target = id
+				receipt.queries = state.clearViewQueries
+				receipt.gate = follow.gate
+				# Mode commands use the player's appearance even when
+				# the position target is a placeable.
+				var original: int = state.mode
+				var height: float = session._follow_height(world.desired[player].object)
+				for mode: int in [2 if original != 2 else 0, original]:
+					session.set_camera_mode(mode)
+					await RenderingServer.frame_post_draw
+					if not _current(check, world, visit, owner): return "Lost owner on attached mode change"
+					follow = session._alloy_renderer.stats().cameraFollow
+					if follow.attached != id or follow.mode != mode or state.appearanceHeight != height:
+						return "Attachment replaced player mode height or lost its CX binding"
+				receipt.modeHeight = height
+				break
+			if follow.attached != player: continue
+			if follow.gate != 0 or state.has("attachedId") or state.has("attachmentOwner") \
+					or state.has("attachmentOwnerLifetime") or state.has("attachmentLifetime") or state.findClearView:
+				return "Server return retained prior camera ownership"
+			receipt.returned = true
+			break
+		if (command == "-attach51" and not receipt.has("target")) or (command == "-self51" and not receipt.returned):
+			return "No solved server camera after " + command
+	return ""
+
 static func camera(check, world, visit: Dictionary) -> String:
 	var session = check.session
 	var owner = session.gameplay_ui.alloy_interact
@@ -190,6 +264,7 @@ static func camera(check, world, visit: Dictionary) -> String:
 			return "Camera lock did not survive release"
 		follow = session._alloy_renderer.stats().cameraFollow
 		if follow.gate or follow.solves < proof.solves + 3 or not _identity(session, owner, live): continue
+		if is_equal_approx(proof.yaw, session.controller.follow_state.state.yaw): continue
 		proof.followed = follow.solves
 		proof.followYaw = session.controller.follow_state.state.yaw
 		Drive._key(session.root, binding, true)
@@ -203,6 +278,9 @@ static func camera(check, world, visit: Dictionary) -> String:
 		var cleared := _sample(check, world, visit, owner)
 		if cleared.is_empty() or cleared.tabLock != 0 or cleared.tab.clears != initial.tab.clears + 1:
 			return "Failed to release the camera target"
+		if OS.get_environment("NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK") == "1":
+			var server := await _server_camera(check, world, visit, owner, proof)
+			if not server.is_empty(): return server
 		proof.success = true
 		return ""
 	return "No active camera follow solves under the native lock"

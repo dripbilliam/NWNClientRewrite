@@ -87,8 +87,11 @@ func _publish(stage: String, cut: bool, gate := -1) -> bool:
 		var eye := Vector3(current.eye[0], current.eye[2], -current.eye[1])
 		if not _require(camera.global_position.is_equal_approx(eye) and is_equal_approx(camera.fov, current.fov),
 				stage + " gameplay view disagrees with CX"): return false
+	# After the initial search, CX snaps to the first active pose and
+	# requests its own history reset even without a new backend cut.
+	var resumed: bool = same and _previous_follow.gate == 5 and current.gate == 0
 	_previous_follow = current
-	if not _history(int(cut), stage) or not _history(0, stage + " consume once"): return false
+	if not _history(int(cut or resumed), stage) or not _history(0, stage + " consume once"): return false
 	_samples += 1
 	return true
 
@@ -122,7 +125,10 @@ func _receive(id: int, point: Vector3) -> void:
 
 func _exercise(start: Vector3) -> bool:
 	if not _history(-1, "world startup") or not _admit_subjects(): return false
-	if not _publish("entry", true) or not _publish("steady", false): return false
+	if not _publish("entry", true, 5): return false
+	var initial: Dictionary = controller.follow_state.state
+	if not _require(not initial.findClearView and initial.get("clearViewQueries", 0) in [1,2,3,4], "entry search"): return false
+	if not _publish("entry resume", false, 0) or not _publish("steady", false, 0): return false
 	if not _require(not controller.publish_alloy_camera(epoch, 45.0).is_empty(), "duplicate camera submission"): return false
 	var old_yaw: float = controller.follow_state.state.yaw
 	controller.orbit(Vector2(140, 10))
@@ -170,8 +176,18 @@ func _exercise(start: Vector3) -> bool:
 	if not _publish("legacy tracking unplugged", false): return false
 	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":false}, true)
 	if not _require(_follow_subject_id() == SUBJECT, "stale attachment"): return false
-	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":false})
-	if not _publish("tracking", true, 6) or not _publish("same focus", false, 6): return false
+	initial_controlled = world.instances[SUBJECT].position
+	var replacement: Node3D = world.instances[SUBJECT + 1]
+	world.instances.erase(SUBJECT + 1)
+	_camera_command({"kind":"camera-attach", "objectId":float(SUBJECT + 1), "findClearView":false})
+	var pending := _follow_subject_id() == SUBJECT + 1 and not _follow_subject_ready()
+	world.instances[SUBJECT + 1] = replacement
+	if not _require(pending, "lost attachment before model admission"): return false
+	if not _publish("tracking", true, 6) or not _require(_follow_subject_ready(), "attachment not ready"): return false
+	world.instances.erase(SUBJECT + 1)
+	var waiting := _follow_subject_id() == SUBJECT + 1 and not _follow_subject_ready()
+	world.instances[SUBJECT + 1] = replacement
+	if not _require(waiting, "lost attachment while replacing model") or not _publish("same focus", false, 6): return false
 	if not _require(absf(controller.target.x - world.instances[SUBJECT + 1].position.x) < 0.05,
 			"camera failed to follow the second native actor"): return false
 	_receive(SUBJECT, start + Vector3.RIGHT * 9)
@@ -180,12 +196,36 @@ func _exercise(start: Vector3) -> bool:
 	_receive(SUBJECT + 1, start)
 	world.apply_pose(SUBJECT + 1)
 	if not _publish("attached actor snap", true, 6) or not _publish("attached actor held", false, 6): return false
+	_camera_command({"kind":"camera-height", "height":3.5})
+	world.hidden[SUBJECT + 1] = true
+	if not _publish("hidden target", true): return false
 	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":true})
-	if not _publish("find clear view", true, 5): return false
+	world.hidden.erase(SUBJECT + 1)
+	if not _require(_follow_subject_id() == SUBJECT and controller.follow_state.state.heightOverride == null,
+			"hidden target retained or regained attachment"): return false
+	if not _publish("hidden target refused", false): return false
+	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":false})
+	var player: Dictionary = world.desired[SUBJECT].object
+	var lifetime: int = player.nativeLifetime
+	player.nativeLifetime = lifetime + 1
+	var revoked := _follow_subject_id() == SUBJECT
+	player.nativeLifetime = lifetime
+	if not _require(revoked and _follow_subject_id() == SUBJECT, "new player inherited attachment"): return false
+	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":true})
 	var active: Dictionary = controller.follow_state.state
+	var remembered: Dictionary = active.rememberedPose
+	var distance: float = active.distance
+	_camera_command({"kind":"camera-location", "mask":15, "yawRadians":3.2,
+			"pitch":35.0, "distance":5.0, "transition":90})
+	if not _publish("find clear view", true, 5): return false
+	if not _require(is_same(active.rememberedPose, remembered) and active.scriptLocation.rate == 90
+			and active.distance == distance, "clear view consumed script " + str([distance, active.distance])): return false
 	if not _require(not active.findClearView and active.get("clearViewQueries", 0) in [1,2,3,4],
 			"clear view did not query CX and release"): return false
 	if not _publish("one shot view complete", false, 6): return false
+	if not _require(not is_same(active.rememberedPose, remembered) and active.distance < distance,
+			"script did not resume after clear view"): return false
+	_camera_command({"kind":"camera-location", "mask":0})
 	_camera_command({"kind":"camera-attach", "objectId":SUBJECT, "findClearView":false})
 	controller.target_tracking_focus = Callable()
 	if not _publish("return from tracking", true) or not _publish("player held", false): return false
@@ -239,6 +279,32 @@ func _drive_transfer() -> bool:
 
 func _camera_command(command: Dictionary, old := false) -> void:
 	receive({"connection":session_connection - int(old), "kind":"raw-camera-constraints", "command":command})
+
+func _collision() -> bool:
+	# Put the accepted eye across the installed terrain with collisions
+	# temporarily disabled, then give that same view to normal follow.
+	var follow = controller.follow_state
+	var state: Dictionary = follow.state
+	var maximum: float = follow.preferred_limits.maxPitch
+	follow.set_preferred_limit("maxPitch", 120.0)
+	follow.refresh_limits(false)
+	_camera_command({"kind":"camera-flags","flags":2})
+	_camera_command({"kind":"camera-location","mask":6,"pitch":120.0,"distance":8.0})
+	if not _publish("across terrain", true): return false
+	var hit: Variant = controller._alloy_obstruction(state.focus, state.position, epoch)
+	if not _require(hit != null and state.distance == 8.0 and follow.obstruction.primary.distance == 0.0,
+			"no CX obstruction " + str([state.focus, state.position, state.pitch, state.distance, hit])): return false
+	_camera_command({"kind":"camera-flags","flags":0})
+	if not _publish("blocked view", false): return false
+	var pulled: float = state.distance
+	if not _require(pulled > 0.0 and pulled < 8.0 and follow.obstruction.primary.distance == 8.0,
+			"no pull-in " + str([hit, pulled, follow.obstruction.primary])): return false
+	follow.set_preferred_limit("maxPitch", maximum)
+	follow.refresh_limits(false)
+	_camera_command({"kind":"camera-location","mask":4,"pitch":35.0})
+	if not _publish("leave obstruction", true) or not _publish("recover", false): return false
+	print("Camera obstruction ", hit, " distance 8 -> ", pulled, " -> ", state.distance)
+	return _require(state.distance > pulled and state.distance <= 8.0, "no recovery")
 
 func _free_limit() -> bool:
 	var follow = controller.follow_state
@@ -300,6 +366,20 @@ func _server_camera() -> bool:
 		if not _advance_dialog(): return false
 	return _require(controller.follow_state.dialog_camera.is_empty(), "dialog did not return control") and _publish("dialog released", false, 0)
 
+func _withdraw_attached() -> bool:
+	var id := SUBJECT + 1
+	_camera_command({"kind":"camera-attach", "objectId":id, "findClearView":false})
+	if not _publish("pre-withdrawal", true, 6): return false
+	_camera_command({"kind":"camera-height", "height":3.5})
+	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"remove_actor", epoch, id), "withdraw"): return false
+	world.instances[id].free()
+	world.instances.erase(id)
+	world.desired.erase(id)
+	if not _publish("withdrawn", true, 0) or not _publish("after withdrawal", false, 0): return false
+	var state: Dictionary = controller.follow_state.state
+	return _require(not state.has("attachedId") and state.heightOverride == null
+			and _previous_follow.attached == SUBJECT, "withdrawn subject retained")
+
 func _advance_dialog() -> bool:
 	_sample_subject()
 	if not _advance() or not _require(_alloy_renderer._follow_ready, "dialog step lost follow"): return false
@@ -358,7 +438,10 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 		world.instances[id] = subject
 		var motion := {"position":start,"orientation":[0,1,0],"animation":0,"walkRate":2000,"runRate":4000,"field700":0}
 		world.motion.observe(id, motion, true)
-		world.desired[id] = {"object":{"id":id, "areaId":world.area_id,"objectType":5,
+		# The native session receives object fields as JSON numbers. Keep
+		# the first area typed and test the real wire representation on rejoin.
+		var kind: Variant = JSON.parse_string("5") if epoch == 42 else 5
+		world.desired[id] = {"object":{"id":id, "areaId":world.area_id,"objectType":kind,
 				"nativeLifetime":world.motion.objects[id].lifetime, "appearance":{"appearance":HUMAN}, "replicated":motion}}
 		world.apply_pose(id)
 	var saved: Variant = controller.follow_state.state.savedCamera if controller.follow_state != null else null
@@ -367,7 +450,7 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 	receive({"connection":session_connection,"kind":"raw-camera-mode","mode":2})
 	_camera_command({"kind":"camera-restore"})
 	var queued := _require(pending_camera_constraints.size() == (4 if epoch == 42 else 3), "pre-admission command order")
-	var anchored := entry_camera.anchor(camera, controller, Vector3(start.x, start.z, -start.y))
+	var anchored := _anchor_entry_camera(Vector3(start.x, start.z, -start.y))
 	if epoch == 42:
 		queued = _require(saved is Dictionary and controller.follow_state.state.savedCamera == saved, "lost Store on travel") and queued
 	flush_camera_constraints()
@@ -384,7 +467,7 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 	var admitted := _require(pending_camera_constraints.is_empty() and active_camera_mode == 1 \
 			and controller.follow_state.state.savedCamera == null and controller.follow_state.state.mode == 1,
 			"restore across queued mode change")
-	var passed := _require(anchored, "entry anchor") and queued and admitted and _exercise(start) and _server_camera() and _free_limit()
+	var passed := _require(anchored, "entry anchor") and queued and admitted and _exercise(start) and _server_camera() and _collision() and _free_limit() and _withdraw_attached()
 	if epoch == 41 and passed:
 		_camera_command({"kind":"camera-store"})
 		receive({"connection":session_connection,"generation":epoch+1,"kind":"raw-camera-constraints",

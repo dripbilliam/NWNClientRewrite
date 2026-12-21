@@ -507,6 +507,9 @@ func prepare_controls(actor: Dictionary,seconds: float,alloy: bool) -> bool:
 	if state.get("focus") == null: state.focus = [add(actor.position[0],state.offset[0]),add(actor.position[1],state.offset[1]),add(actor.position[2],state.offset[2])]
 	var zoom: float = state.get("zoomImpulse",0)
 	if not alloy: state.zoomImpulse = 0.0
+	# A one-shot search owns this tick. Keep any script sent with the
+	# attachment intact until CX has returned the new target's view.
+	var searching: bool = alloy and state.findClearView
 	var ordinary:=true
 	if not dialog_camera.is_empty():
 		if absf(zoom)>f(0.0001): apply_input_rate("zoom",zoom)
@@ -519,12 +522,14 @@ func prepare_controls(actor: Dictionary,seconds: float,alloy: bool) -> bool:
 		# facing immediately would feed the view's own rotation back into input.
 		if not alloy and not actor.get("camera_relative_drive", false):
 			if _profile.is_empty() or not _apply_profile_recenter(actor,seconds): steering(state,actor,seconds)
-		if location(state,seconds,bool(actor.get("paused",false))) and state.scriptLocation != null: state.scriptLocation.rate = 0
+		if not searching and location(state, seconds, bool(actor.get("paused", false))) and state.scriptLocation != null:
+			state.scriptLocation.rate = 0
 	_profile_geometry = null
 	if not alloy and _profile_adjusts_focus and _profile_allowed():
 		_profile_geometry = _profile
 		_profile_subject = Vector3(actor.position[0],actor.position[2],-actor.position[1])
-	state.rememberedPose = {"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}
+	if not searching:
+		state.rememberedPose = {"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}
 	if actor.has("obstruction"):
 		var query_context: Dictionary = actor.obstruction
 		var sample := _accepted_view if alloy else obstruction_prediction.bind(seconds,query_context.position)

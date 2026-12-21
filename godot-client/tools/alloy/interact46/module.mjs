@@ -13,7 +13,8 @@ import {decodeResourceText, parseErf} from '../../../../src/resource_archive.js'
 import {OracleScript, writeMod} from '../../../../scripts/native-oracle-data.mjs';
 
 const run = /^--run=([a-z0-9-]+)$/.exec(process.argv[2] ?? '')?.[1];
-assert.ok(run && process.argv.length === 3, 'Provide one --run=<lowercase-or-digits-or-dashes>');
+const camera = process.argv[3] === '--camera';
+assert.ok(run && process.argv.length === (camera ? 4 : 3), 'Provide --run=<lowercase-or-digits-or-dashes> [--camera]');
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const source = path.join(root, '.cache/alloy-host/denseperf/modules/DensePerf.mod');
 const entries = new Map(parseErf(await fs.readFile(source)).entries);
@@ -54,6 +55,20 @@ for (const [message, operation, value, marker] of [
     script.statement(op('SendMessageToPC', op('GetPCChatSpeaker'), line));
     script.byte(0x20, 0); // Return from this command only.
   });
+}
+
+if (camera) {
+  const pc = op('GetPCChatSpeaker');
+  for (const [message, target, clear, marker] of [
+    ['-attach51', prop('prop_a_35'), 1, 'CAMERA51_ATTACH'],
+    ['-self51', pc, 0, 'CAMERA51_SELF'],
+  ]) {
+    script.ifThen({equalString:[op('GetPCChatMessage'), message]}, () => {
+      script.statement(op('AttachCamera', pc, target, clear));
+      script.statement(op('WriteTimestampedLogEntry', marker));
+      script.byte(0x20, 0);
+    });
+  }
 }
 
 // Unmatched chat reaches the original travel script with every relative

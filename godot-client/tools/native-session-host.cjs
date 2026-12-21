@@ -115,6 +115,8 @@ const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false,filte
 const trialFilter=v=>v?.module==='DensePerf'&&v.hideEmpty===true&&v.hideFull===true&&Object.keys(v).length===3;
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const interactTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_INTERACT_STATE_CHECK==='1';
+const cameraAttachTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK==='1';
+if(cameraAttachTrial&&!interactTrial)throw Error('Camera attach check requires the private solo module');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
 const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
@@ -2040,9 +2042,11 @@ async function finish(reason){
      !process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||
      process.env.NWNANALOG_ALLOY_TAB_TARGET_CHECK!=='1')throw Error('Expected isolated Interact state trial');
   const home=path.join(root,'runtime-logs','interact-trials',run);
+  const hash=cameraAttachTrial?'c33ba392fec3632baf4acfb2a72803f64b31e8c89988b65c66d56e2911d93722':'fcf8ecabb6781e99067ac6f6f700a09e3dc497d69b238a684720405b8090c718';
+  if(cameraAttachTrial)report.cameraAttachments=[];
   for(const name of ['modules/DensePerf.mod','client/nwm/DensePerf.nwm']){
    const file=path.join(home,name);
-   if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!=='fcf8ecabb6781e99067ac6f6f700a09e3dc497d69b238a684720405b8090c718')
+   if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==hash)
     throw Error('Expected the isolated Interact fixture in both catalogs');
   }
   startup.userDirectory=path.join(home,'client');
@@ -2566,6 +2570,8 @@ async function finish(reason){
    if(message.kind==='stock-group-selection'&&current.world.module)sendForConnection(connection,{
     kind:'raw-stock-group-selection',generation:areaGeneration,areaId:current.world.areaId,operation:message.operation,objectIds:message.objectIds
    });
+   if(cameraAttachTrial&&message.kind==='camera-attach')
+    report.cameraAttachments.push({connection,areaGeneration,objectId:message.objectId,findClearView:message.findClearView,controlled:current.world.localObjectId});
    if(message.kind==='camera-mode')send({kind:'raw-camera-mode',mode:message.mode,generation:areaGeneration});
    if(message.kind==='cutscene-mode')send({kind:'raw-camera-cutscene',enabled:message.enabled});
    if(['camera-limits','camera-lock','camera-flags','camera-height','camera-location','camera-store','camera-restore','camera-attach'].includes(message.kind))
@@ -3496,6 +3502,7 @@ async function finish(reason){
   else if(message.kind==='chat'){
    if(interactTrial){
     const steps=['-lock46','-unlock46','-off46','-on46'];
+    if(cameraAttachTrial)steps.push('-attach51','-self51');
     if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
        message.recipient!==undefined||message.craftingRequestId!==undefined||report.interactRequests>=steps.length||
        message.text!==steps[report.interactRequests]){
