@@ -290,6 +290,7 @@ internal sealed partial class LiveArea : IDisposable
         ClearSkyModels();
         ClearAreaLights();
         EndInventory();
+        ReleaseVideo();
         ReleaseKeys();
         ReleaseOptions();
         RetirePartyPanel();

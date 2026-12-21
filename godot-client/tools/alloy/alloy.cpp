@@ -328,6 +328,15 @@ struct Client {
  int (*keys_row)(int, int, int, int, const char*, const char*);
  int (*keys_window)(int, int, int, int, int, int, int, int, float, float*);
  int (*keys_rail)(int, int, float, float, const char*, const char*);
+ decltype(keys_open) video_open;
+ decltype(keys_ref) video_ref;
+ decltype(keys_label) video_label;
+ decltype(keys_bounds) video_bounds;
+ decltype(keys_pick) video_pick;
+ decltype(keys_close) video_close;
+ decltype(keys_label) video_modes;
+ int (*video_window)(int, int, int, int, int, int, int, int, int, float, float*);
+ decltype(keys_rail) video_rail;
  decltype(note_input) edit_popup_input;
  decltype(note_pointer) edit_popup_pointer;
  decltype(note_text) edit_popup_text;
@@ -744,6 +753,15 @@ void bind_client() {
  bind("KeysRow", api.keys_row);
  bind("KeysWindow", api.keys_window);
  bind("KeysRail", api.keys_rail);
+ bind("VideoOpen", api.video_open);
+ bind("VideoRef", api.video_ref);
+ bind("VideoLabel", api.video_label);
+ bind("VideoBounds", api.video_bounds);
+ bind("VideoPick", api.video_pick);
+ bind("VideoClose", api.video_close);
+ bind("VideoModes", api.video_modes);
+ bind("VideoWindow", api.video_window);
+ bind("VideoRail", api.video_rail);
  bind("EditPopupOpen", api.edit_popup_open);
  bind("StackPopupOpen", api.stack_popup_open);
  bind("InventorySplit", api.inventory_split);
@@ -1576,6 +1594,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
+                VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
                 EditPopupOpen, StackPopupOpen, InventorySplit, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
                 BarterOpen, BarterLabel, BarterPortrait, BarterItem, BarterWindow, BarterDrag, BarterBounds, BarterPick, BarterRef, BarterCell, BarterGold, BarterReturn, BarterClose,
                 StoreOpen, StoreLabel, StoreItem, StoreWindow, StoreDrag, StoreBounds, StorePick, StoreClose, StoreMetrics, StoreSpan, StoreScroll,
@@ -1868,6 +1887,15 @@ Method methods[] = {
  {Op::KeysRow, "keys_row", "iiiiss", {"generation", "view", "index", "flags", "name", "binding"}},
  {Op::KeysWindow, "keys_window", "iiiiiiiif", {"generation", "view", "x", "y", "top", "selected", "pressed", "hover", "size_time"}},
  {Op::KeysRail, "keys_rail", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
+ {Op::VideoOpen, "video_open", "iiu", {"generation", "view", "owner"}},
+ {Op::VideoRef, "video_ref", "iii", {"generation", "view", "slot"}},
+ {Op::VideoLabel, "video_label", "iiis", {"generation", "view", "slot", "text"}},
+ {Op::VideoBounds, "video_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::VideoPick, "video_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::VideoClose, "video_close", "ii", {"generation", "view"}},
+ {Op::VideoModes, "video_modes", "iiis", {"generation", "view", "count", "text"}},
+ {Op::VideoWindow, "video_window", "iiiiiiiiif", {"generation", "view", "x", "y", "top", "selected", "pressed", "hover", "pending", "size_time"}},
+ {Op::VideoRail, "video_rail", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
  {Op::StackPopupOpen, "stack_popup_open", "iiuui", {"generation", "view", "owner", "item", "serial"}},
  {Op::InventorySplit, "inventory_split", "iului", {"generation", "owner", "view", "item", "amount"}},
  {Op::EditPopupOpen, "edit_popup_open", "iiuii", {"generation", "view", "owner", "slot", "serial"}},
@@ -3293,26 +3321,37 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::KeysRow:
    rc = client.keys_row(integers[0], integers[1], integers[2], integers[3], text[0].c_str(), text[1].c_str());
    break;
+  case Op::VideoWindow:
   case Op::KeysWindow: {
-   if (std::abs(numbers[8]) > FLT_MAX) return "Alloy key size time exceeds Float32";
+   const double time = numbers[method.op == Op::VideoWindow ? 9 : 8];
+   if (std::abs(time) > FLT_MAX) return "Alloy size time exceeds Float32";
    std::array<float, 4> metrics{};
-   rc = client.keys_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
-                           integers[6], integers[7], static_cast<float>(numbers[8]), metrics.data());
+   if (method.op == Op::VideoWindow)
+    rc = client.video_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+                             integers[6], integers[7], integers[8], static_cast<float>(time), metrics.data());
+   else
+    rc = client.keys_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+                            integers[6], integers[7], static_cast<float>(time), metrics.data());
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     for (float n : metrics) result->append(Variant(static_cast<double>(n)));
    }
    break;
   }
-  case Op::KeysRail:
-   if (std::abs(numbers[2]) > FLT_MAX || std::abs(numbers[3]) > FLT_MAX) return "Alloy key rail argument exceeds Float32";
-   rc = client.keys_rail(integers[0], integers[1], static_cast<float>(numbers[2]), static_cast<float>(numbers[3]),
-                         text[0].c_str(), text[1].c_str());
+  case Op::VideoRail:
+  case Op::KeysRail: {
+   if (std::abs(numbers[2]) > FLT_MAX || std::abs(numbers[3]) > FLT_MAX) return "Alloy rail argument exceeds Float32";
+   auto rail = method.op == Op::VideoRail ? client.video_rail : client.keys_rail;
+   rc = rail(integers[0], integers[1], static_cast<float>(numbers[2]), static_cast<float>(numbers[3]),
+             text[0].c_str(), text[1].c_str());
    break;
+  }
+  case Op::VideoClose:
   case Op::KeysClose:
   case Op::OptionsClose:
   case Op::InviteClose:
-   rc = (method.op == Op::KeysClose ? client.keys_close :
+   rc = (method.op == Op::VideoClose ? client.video_close :
+         method.op == Op::KeysClose ? client.keys_close :
          method.op == Op::OptionsClose ? client.options_close : client.invite_close)(integers[0], integers[1]);
    break;
   case Op::StackPopupOpen:
@@ -3404,9 +3443,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::ExamineClose:
    rc = client.examine_close(integers[0], integers[1]);
    break;
+  case Op::VideoOpen:
   case Op::KeysOpen:
   case Op::PvpOpen:
-   rc = (method.op == Op::KeysOpen ? client.keys_open : client.pvp_open)(integers[0], integers[1], object_ids[2]);
+   rc = (method.op == Op::VideoOpen ? client.video_open :
+         method.op == Op::KeysOpen ? client.keys_open : client.pvp_open)(integers[0], integers[1], object_ids[2]);
    break;
   case Op::PvpAction:
    rc = client.pvp_action(integers[0], integers[1], integers[2], text[0].c_str(), integers[4]);
@@ -3461,6 +3502,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::InviteRef:
   case Op::OptionsRef:
   case Op::KeysRef:
+  case Op::VideoRef:
   case Op::PvpRef:
   case Op::JournalLabelRef: {
    int ref{};
@@ -3468,6 +3510,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::InviteRef ? client.invite_ref :
                  method.op == Op::OptionsRef ? client.options_ref :
                  method.op == Op::KeysRef ? client.keys_ref :
+                 method.op == Op::VideoRef ? client.video_ref :
                  method.op == Op::PvpRef ? client.pvp_ref : client.journal_label_ref)(integers[0], integers[1], integers[2], &ref);
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
@@ -3488,6 +3531,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::InviteLabel:
   case Op::OptionsLabel:
   case Op::KeysLabel:
+  case Op::VideoLabel:
+  case Op::VideoModes:
   case Op::PvpLabel:
   case Op::JournalLabel:
    rc = (method.op == Op::StoreLabel ? client.store_label :
@@ -3495,6 +3540,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::InviteLabel ? client.invite_label :
                  method.op == Op::OptionsLabel ? client.options_label :
                  method.op == Op::KeysLabel ? client.keys_label :
+                 method.op == Op::VideoLabel ? client.video_label :
+                 method.op == Op::VideoModes ? client.video_modes :
                  method.op == Op::PvpLabel ? client.pvp_label : client.journal_label)(integers[0], integers[1], integers[2], text[0].c_str());
    break;
   case Op::SheetOpen:
@@ -3574,6 +3621,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::InviteBounds:
   case Op::OptionsBounds:
   case Op::KeysBounds:
+  case Op::VideoBounds:
   case Op::PvpBounds:
   case Op::JournalBounds:
   case Op::SheetBounds: {
@@ -3584,6 +3632,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::InviteBounds ? client.invite_bounds :
                  method.op == Op::OptionsBounds ? client.options_bounds :
                  method.op == Op::KeysBounds ? client.keys_bounds :
+                 method.op == Op::VideoBounds ? client.video_bounds :
                  method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
    rc = bounds(integers[0], integers[1], integers[2], rect.data());
    if (!rc) result.emplace(rect);
@@ -3599,6 +3648,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::InvitePick:
   case Op::OptionsPick:
   case Op::KeysPick:
+  case Op::VideoPick:
   case Op::PvpPick:
   case Op::JournalPick:
   case Op::SheetPick: {
@@ -3609,6 +3659,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::InvitePick ? client.invite_pick :
                  method.op == Op::OptionsPick ? client.options_pick :
                  method.op == Op::KeysPick ? client.keys_pick :
+                 method.op == Op::VideoPick ? client.video_pick :
                  method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
    rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
@@ -3939,6 +3990,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::InviteRef || method.op == Op::InviteBounds || method.op == Op::InvitePick ||
        method.op == Op::OptionsRef || method.op == Op::OptionsBounds || method.op == Op::OptionsPick ||
        method.op == Op::KeysRef || method.op == Op::KeysBounds || method.op == Op::KeysPick || method.op == Op::KeysWindow ||
+       method.op == Op::VideoRef || method.op == Op::VideoBounds || method.op == Op::VideoPick || method.op == Op::VideoWindow ||
        method.op == Op::EditPopupRef || method.op == Op::EditPopupBounds || method.op == Op::EditPopupPick ||
        method.op == Op::PvpRef || method.op == Op::PvpBounds || method.op == Op::PvpPick ||
        method.op == Op::PvpRows || method.op == Op::PvpSpan ||

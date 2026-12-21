@@ -24,21 +24,24 @@ var layout_ready:=false
 var artwork_announced:=false
 var closed:=false
 var failure:=""
-var pending_scale:=1.0
-var displayed_scale:=1.0
-var applied:=false
-var applying:=""
-var close_after_apply:=false
-var selected_mode: Dictionary={}
-var attempted_mode_id: Array=[]
-var local_error:=""
+const Choice = preload("res://systems/native_data/video_choice.gd")
+var choice := Choice.new()
+var pending_scale: float:
+	get: return choice.pending_scale
+var displayed_scale: float:
+	get: return choice.displayed_scale
+var selected_mode: Dictionary:
+	get: return choice.selected_mode
+var applied: bool:
+	get: return choice.applied
+var applying: String:
+	get: return choice.applying
 var row_buttons: Array[Button]=[]
 var mode_list: VBoxContainer
 var mode_scroll: ScrollContainer
 var scrollbar
 var repeat_clock:=Repeat.new()
 var arrow:=0
-var mode_signature: Array=[]
 var mode_screen: int=-1
 var layout_path:="user://native-menu-layout.cfg"
 var retained_position:=Vector2.INF
@@ -188,16 +191,7 @@ func _input(event: InputEvent) -> void:
 func show_page(value: Array) -> void:
 	if closed or not art_ready(): return
 	revision+=1; scope=value.duplicate(); held.clear(); reset_pointer_capture()
-	displayed_scale=settings.applied_scale; pending_scale=displayed_scale
-	if applying.is_empty(): applied=false
-	close_after_apply=false; local_error=""
-	attempted_mode_id=Plan.mode_id(settings.active_selection)
-	# CVideoModePanel only selects its current/nearest row on opening in
-	# fullscreen. Ordinary windowed panels open without a selected row.
-	selected_mode=settings.active_selection if not settings.current().windowed else {}
-	if selected_mode.is_empty() and not settings.current().windowed:
-		var mode: Dictionary=settings.current()
-		selected_mode=Plan.mode_for_startup(settings.modes(),Vector2i(mode.width,mode.height),int(mode.refresh),settings.screen_info().get("current",{}))
+	choice.begin(settings)
 	refresh(); show(); place()
 	modal_lease.activate(scope)
 func capture(tag: String) -> void:
@@ -209,19 +203,11 @@ func if_arrow(tag: String) -> void:
 	arrow=1 if tag=="intupbutton" else -1; step_scale(); repeat_clock.begin()
 func step_scale() -> void:
 	if closed or not is_visible_in_tree() or arrow==0 or not modal_lease.admits() or settings.mode_change_pending(): return
-	var current: Dictionary=settings.current()
-	pending_scale=Plan.scale_step(pending_scale,arrow>0,float(current.minimum),draft_maximum(current)); refresh()
-func draft_maximum(current: Dictionary) -> float:
-	if selected_mode.is_empty(): return float(current.maximum)
-	return Plan.desired_scale(int(selected_mode.width),int(selected_mode.height),current.unconstrained)
+	choice.step(arrow)
+	refresh()
 func select_mode(row: Dictionary) -> void:
-	if closed or not is_visible_in_tree() or not modal_lease.admits() or settings.mode_change_pending() or row.is_empty() or mode_signature.is_empty(): return
-	var selected_id := Plan.mode_id(row)
-	var available_rows: Array = mode_signature[0]
-	if not available_rows.any(func(available): return Plan.mode_id(available) == selected_id): return
-	selected_mode=row
-	local_error=""
-	pending_scale=minf(pending_scale,draft_maximum(settings.current()))
+	if closed or not is_visible_in_tree() or not modal_lease.admits(): return
+	choice.select_mode(row)
 	refresh()
 func _process(delta: float) -> void:
 	if not closed and not artwork_announced:
@@ -233,87 +219,48 @@ func invoke(tag: String) -> void:
 	held.erase(tag)
 	if tag in ["cancelbutton","xbutton"]: finish_page(); return
 	if tag in ["applybutton","okbutton"]:
-		if settings.mode_change_pending(): return
-		var selected_id:=Plan.mode_id(selected_mode)
-		var changed_mode:=not selected_id.is_empty() and selected_id!=attempted_mode_id
-		var previous_id:=attempted_mode_id
-		if changed_mode or selected_id.is_empty(): local_error=""
-		if changed_mode:
-			attempted_mode_id=selected_id
-		applying=tag
-		if not settings.apply_video_choice(pending_scale,selected_mode if changed_mode else {}):
-			attempted_mode_id=previous_id
-			applying=""
+		choice.apply_choice(tag)
 func video_result(accepted: bool) -> void:
 	if applying.is_empty(): return
-	var tag:=applying
-	applying=""
-	if accepted:
-		applied=true
-		if not settings.display_error.is_empty(): local_error=settings.display_error
-		pending_scale=settings.applied_scale
-		refresh()
-	var should_close:=close_after_apply or (accepted and tag=="okbutton")
-	close_after_apply=false
+	var should_close := choice.resolve(accepted)
+	if accepted: refresh()
 	if should_close:
 		if visible: finish_page()
 		elif applied: settings.commit()
 func finish_page() -> void:
 	if closed: return
-	if not applying.is_empty():
-		close_after_apply=true
-		return
 	if dragging: dragging=false; save_position()
-	if applied and settings.commit()!=OK:
-		local_error="The display settings could not be saved"
+	if not choice.finish():
 		refresh()
 		return
-	applied=false; revision+=1; held.clear(); stop_arrow();modal_lease.retire(); hide(); finished.emit()
+	revision+=1; held.clear(); stop_arrow();modal_lease.retire(); hide(); finished.emit()
 func retire_scope() -> void:
 	if visible and applying.is_empty(): finish_page()
 	elif visible:
 		# A departing world or lobby no longer owns focus. The window owner
 		# can settle this application-wide transaction without reopening it.
-		modal_lease.retire(); hide(); close_after_apply=true
+		choice.retire_pending()
+		choice = Choice.new()
+		modal_lease.retire(); hide()
 	else: modal_lease.retire()
 	revision+=1; held.clear(); stop_arrow()
 func settings_changed() -> void:
 	if closed or not layout_ready: return
 	artwork_announced=false # A new mode list can request a different thumb.
-	if visible:
-		# The original label refresh seeds New UI Scale again when the effective
-		# scale changes by 0.09 or more, such as when an automatic scale resizes.
-		if absf(Plan.f(displayed_scale-settings.applied_scale))>=0.09:
-			displayed_scale=settings.applied_scale
-			pending_scale=displayed_scale
-		else:
-			pending_scale=minf(pending_scale,draft_maximum(settings.current()))
+	if visible: choice.scale_changed(settings)
 	refresh()
 func refresh() -> void:
 	if not layout_ready or closed: return
-	var current: Dictionary=settings.current()
-	labels.currres.text="%s : %dx%d"%[text_owner.raw({"strRef":0x1b5a1 if current.windowed else 0x1b59c}),current.width,current.height]
-	labels.currscale.text="%s : %.1f"%[text_owner.raw({"strRef":0x1b59d}),displayed_scale if visible else current.scale]
-	labels.newres.text=text_owner.raw({"strRef":0x1b5a3 if current.windowed else 0x1b5a2})
-	var state_error: String=local_error if not local_error.is_empty() else settings.display_error
-	if not state_error.is_empty(): labels.newres.text=state_error
+	var state := choice.read(settings,text_owner,visible)
+	for tag in state.labels: labels[tag].text=state.labels[tag]
 	mode_screen=get_window().current_screen if is_inside_tree() else -1
-	var rows: Array=settings.modes(); var signature: Array=[rows,settings.error,settings.query_ready]
-	if signature!=mode_signature:
-		mode_signature=signature.duplicate(true)
-		rebuild_modes(rows)
-	var chosen:=Plan.mode_id(selected_mode)
-	if not chosen.is_empty() and not rows.any(func(row): return Plan.mode_id(row)==chosen): selected_mode={}
-	var maximum:=draft_maximum(current)
-	pending_scale=minf(pending_scale,maximum)
-	labels.intlabel.text="%s (%s:%.1f,%s:%.1f)"%[text_owner.raw({"strRef":0x1b59e}),text_owner.raw({"strRef":0x1b59f}),current.minimum,text_owner.raw({"strRef":0x1b5a0}),maximum]
-	labels.intedit.text="%.1f"%pending_scale
-	var pending: bool=settings.mode_change_pending()
+	if state.changed: rebuild_modes(state.rows)
+	var pending: bool=state.pending
 	for tag in ["applybutton","okbutton","intupbutton","intdownbutton"]: buttons[tag].disabled=pending
 	for index in row_buttons.size():
 		var button:=row_buttons[index]
 		button.disabled=pending
-		button.set_pressed_no_signal(not selected_mode.is_empty() and Plan.mode_id(rows[index])==Plan.mode_id(selected_mode))
+		button.set_pressed_no_signal(index == state.selected)
 func rebuild_modes(rows: Array) -> void:
 	for child in mode_list.get_children(): mode_list.remove_child(child); child.queue_free()
 	row_buttons.clear()
@@ -333,9 +280,7 @@ func rebuild_modes(rows: Array) -> void:
 		button.pressed.connect(select_mode.bind(row))
 		row_buttons.append(button)
 	if rows.is_empty():
-		var status: String=settings.error
-		if status.is_empty():
-			status="No display modes available for this monitor." if settings.query_ready else "Reading display modes…"
+		var status: String=choice.status()
 		var label:=Label.new(); mode_list.add_child(label); frame.font_style(label,definition.entries.videomodelist.caption); label.text=status; label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 func cohort_snapshot() -> Dictionary:
 	var result:={"scope":"video_options","ready":false,"models_expected":requested.size(),"models_ready":models.size(),"images_expected":0,"images_ready":0,"fonts_expected":0,"fonts_ready":0,"pending":[],"failures":[]}

@@ -107,7 +107,7 @@ public static unsafe partial class LiveClient
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, actionQueue = area?.ActionQueueStats,
-                effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, optionsPanel = area?.OptionsStats, keysPanel = area?.KeysStats, optionsTooltip = area?.OptionsTooltipStats,
+                effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, optionsPanel = area?.OptionsStats, keysPanel = area?.KeysStats, videoPanel = area?.VideoStats, optionsTooltip = area?.OptionsTooltipStats,
                 invitation = area?.InviteStats, store = area?.StoreStats, barter = area?.BarterStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats,
                 cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(), interact = InteractStats(), interactSession = _interact != null,
                 conversation = ConversationStats(),
@@ -455,6 +455,7 @@ public static unsafe partial class LiveClient
             area.ConversationPresented();
             area.OptionsPresented();
             area.KeysPresented();
+            area.VideoPresented();
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);

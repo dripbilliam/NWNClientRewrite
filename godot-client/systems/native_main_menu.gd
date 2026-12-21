@@ -235,6 +235,13 @@ func _create_native_parent() -> void:
 		native_frame=preload("res://systems/native_entry_menu_frame.gd").new()
 		panel.add_child(native_frame)
 
+func _create_cx_video(text) -> void:
+	video_owner=preload("res://tools/alloy/cx_video_options.gd").new()
+	add_child(video_owner)
+	video_owner.configure(self,text,window_settings,layout_path)
+	video_owner.set_modal_order(modal_order,modal_surfaces,self)
+	video_owner.finished.connect(child_closed)
+
 func _create_cx_controls(text) -> void:
 	key_owner=preload("res://tools/alloy/cx_key_settings.gd").new()
 	add_child(key_owner)
@@ -262,9 +269,11 @@ func configure_native(shared_frame,text,catalog,cache_path: String,value: Array)
 	if not _cx_options(): native_frame.start()
 	configure_client_style(shared_frame)
 	if is_instance_valid(window_settings):
-		video_owner=preload("res://systems/native_video_options.gd").new(); get_child(0).add_child(video_owner); video_owner.configure(shared_frame,text,catalog,cache_path,window_settings,layout_path)
-		video_owner.set_modal_order(modal_order,modal_surfaces,self)
-		video_owner.prepared.connect(update_native); video_owner.artwork_ready.connect(update_native); video_owner.finished.connect(child_closed)
+		if _cx_options(): _create_cx_video(text)
+		else:
+			video_owner=preload("res://systems/native_video_options.gd").new(); get_child(0).add_child(video_owner); video_owner.configure(shared_frame,text,catalog,cache_path,window_settings,layout_path)
+			video_owner.set_modal_order(modal_order,modal_surfaces,self)
+			video_owner.prepared.connect(update_native); video_owner.artwork_ready.connect(update_native); video_owner.finished.connect(child_closed)
 	if is_instance_valid(key_bindings):
 		observed_bindings=key_bindings
 		if not observed_bindings.changed.is_connected(update_native): observed_bindings.changed.connect(update_native)
@@ -352,7 +361,10 @@ func native_configuration_step(state: Dictionary) -> Dictionary:
 			if not style_result.get("accepted",false):
 				cancel_native_configuration(state);return {"done":true,"accepted":false}
 		13:
-			if not state.has("video_entry") and is_instance_valid(window_settings):
+			if _cx_options() and is_instance_valid(window_settings):
+				_create_cx_video(state.text)
+				if not native_configuration_current(state):return {"done":true,"accepted":false}
+			elif not state.has("video_entry") and is_instance_valid(window_settings):
 				video_owner=preload("res://systems/native_video_options.gd").new();get_child(0).add_child(video_owner)
 				if not native_configuration_current(state):return {"done":true,"accepted":false}
 				state.video_entry=video_owner.begin_entry_configuration(state.frame,state.text,state.catalog,str(state.cache),window_settings,layout_path)
@@ -503,13 +515,15 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(pregame) and pregame.visible: return true
 	if is_instance_valid(key_owner) and key_owner.visible:
 		return key_owner.pick(point)>=0 if _cx_options() else key_owner.get_global_rect().has_point(point)
-	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.get_global_rect().has_point(point)
+	if is_instance_valid(video_owner) and video_owner.visible:
+		return video_owner.pick(point)>=0 if _cx_options() else video_owner.get_global_rect().has_point(point)
 	if _cx_options():return native_frame.pick(point)>=0
 	if not panel.visible: return false
 	if is_instance_valid(native_frame) and is_instance_valid(native_frame.confirmation) and native_frame.confirmation.visible: return native_frame.confirmation.get_global_rect().has_point(point)
 	return panel.get_global_rect().has_point(point)
 func has_pointer_capture() -> bool:
 	if is_instance_valid(key_owner) and key_owner.visible: return key_owner.has_pointer_capture()
+	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.has_pointer_capture()
 	return dragging or (is_instance_valid(native_frame) and native_frame.has_pointer_capture())
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return

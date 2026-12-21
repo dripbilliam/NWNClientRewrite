@@ -1,6 +1,7 @@
 extends RefCounted
 ## Only the isolated functional visit invokes this check. All inputs go to
 ## the live client viewport, including the two halves of the gear click.
+const VideoOptionsCheck = preload("res://tools/alloy/video_options_check.gd")
 const KeyBindings = preload("res://systems/native_key_bindings.gd")
 const Keyboard = preload("res://tools/alloy/chat_check.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
@@ -11,12 +12,14 @@ static func _current(ctx: Dictionary) -> bool:
 		and session._alloy_renderer == ctx.renderer and session.root.has_focus() \
 		and is_instance_valid(ctx.ui) and session.gameplay_ui == ctx.ui and ctx.ui.presentation_admitted \
 		and is_instance_valid(ctx.menu) and session.render_menu == ctx.menu and ctx.menu.native_scope == ctx.scope \
+		and is_instance_valid(ctx.video) and ctx.menu.video_owner == ctx.video \
 		and is_instance_valid(ctx.editor) and ctx.menu.key_owner == ctx.editor \
 		and is_instance_valid(ctx.frame) and ctx.menu.native_frame == ctx.frame \
 		and is_instance_valid(ctx.cx) and ctx.cx == ctx.ui.desktop.alloy_spells and ctx.cx.installed \
 		and str(ctx.cx.view) == ctx.proof.view and ctx.cx._current()
 
 static func _legacy_idle(ctx: Dictionary) -> bool:
+	if not VideoOptionsCheck.detached(ctx.video): return false
 	var keys = ctx.editor
 	if not keys is Node or keys is CanvasItem \
 			or not keys.find_children("*", "CanvasItem", true, false).is_empty(): return false
@@ -71,7 +74,7 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 		if state.faults != 0 or state.generation != ctx.proof.generation or not spells is Dictionary \
 				or spells.view != ctx.proof.view or spells.player != ctx.proof.owner or spells.generation != state.generation \
 				or not spells.check is Dictionary or not spells.check.get("optionsGear") is Dictionary \
-				or not spells.check.get("settings") is Dictionary or not state.has("optionsPanel") or not state.has("keysPanel"):
+				or not spells.check.get("settings") is Dictionary or not state.has("optionsPanel") or not state.has("keysPanel") or not state.has("videoPanel"):
 			return "Missing CX gear or settings observations for this admission during " + stage
 		if state.presents < before + 2 or not ctx.renderer.world_presented(ctx.world, ctx.visit.epoch): continue
 		var menu = ctx.menu
@@ -100,6 +103,8 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 			return "Options modal ownership mismatch " + str(last)
 		if not last.legacyIdle or not last.disabledHost:
 			return "Legacy Options owner or enabled host-only control " + stage
+		if state.videoPanel != null or ctx.video.visible or ctx.video.presented or ctx.video.view >= 0 or ctx.video.modal_lease.active:
+			return "Inactive Resolution retained its native owner during " + stage
 		if not child and (state.keysPanel != null or ctx.editor.presented or ctx.editor.view >= 0):
 			return "Inactive Controls retained its native owner during " + stage
 		if parent or confirming:
@@ -532,6 +537,20 @@ static func _exercise(ctx: Dictionary) -> String:
 	issue = await _sample(ctx, "cancelled", true, false)
 	if not issue.is_empty(): return issue
 
+	# The display draft lives only inside the child transaction.
+	var video := VideoOptionsCheck.new()
+	issue = video.prepare(ctx, _current.bind(ctx))
+	if not issue.is_empty(): return issue
+	for reopen in [false, true]:
+		issue = _click(ctx, "videooptionsbutton", 2)
+		if not issue.is_empty(): return issue
+		issue = await video.exercise(reopen)
+		if not issue.is_empty(): return issue
+		issue = await _sample(ctx, "returned", true, false, false, false)
+		if not issue.is_empty(): return issue
+		issue = video.retired(reopen)
+		if not issue.is_empty(): return issue
+
 	issue = await _controls(ctx)
 	if not issue.is_empty(): return issue
 
@@ -592,6 +611,7 @@ static func run(check, world, visit: Dictionary) -> Dictionary:
 	var menu = session.render_menu
 	var cx = ui.desktop.alloy_spells
 	if not is_instance_valid(menu) or not is_instance_valid(menu.native_frame) or not is_instance_valid(menu.key_owner) \
+			or not is_instance_valid(menu.video_owner) \
 			or not ui.presentation_enabled or ui.modal_order.has_live_top() or ui.chat.keyboard \
 			or not is_instance_valid(cx) or not cx.installed or cx.view == 0 or not ui.desktop.target.is_empty() \
 			or ui.desktop.radial_active() or not session.playing_options_key_allowed():
@@ -599,7 +619,7 @@ static func run(check, world, visit: Dictionary) -> Dictionary:
 	var proof := {"owner":world.controlled_id, "generation":visit.epoch, "view":str(cx.view), "stages":[],
 		"childVerified":false, "released":false}
 	var ctx := {"check":check, "visit":visit, "world":world, "renderer":session._alloy_renderer,
-		"menu":menu, "editor":menu.key_owner, "frame":menu.native_frame, "views":[], "scope":menu.native_scope.duplicate(), "ui":ui, "cx":cx, "proof":proof}
+		"menu":menu, "video":menu.video_owner, "editor":menu.key_owner, "frame":menu.native_frame, "views":[], "scope":menu.native_scope.duplicate(), "ui":ui, "cx":cx, "proof":proof}
 	var issue := await _exercise(ctx)
 	if not issue.is_empty():
 		proof.failure = issue

@@ -1229,7 +1229,16 @@ async function finish(reason){
       samples?.length===5&&samples.every((s,i)=>s.page===[0,1,1,1,0][i]&&s.owner===p.owner&&s.scene>0&&s.camera>0&&s.issued>0&&
        s.presents>=2&&s.tabVertices?.length===4&&s.tabVertices.every(n=>n>0)&&s.count>0&&(!s.page||s.count===keys.row+1)&&
        (i===2||i===3?s.top>0:s.top===0)&&(i===4?s.view!==samples[0].view:s.view===samples[0].view));
-     return controls&&p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
+     const video=p?.video, modes=video?.samples;
+     const resolution=video?.legacyIdle&&video.cancelled&&video.escaped&&video.stale&&video.unchanged&&video.rolledBack&&
+      video.hits?.length===3&&video.row>=0&&video.hits[0]===32+video.row&&[4,5].includes(video.hits[1])&&video.hits[2]===2&&
+      modes?.length===5&&video.wheel===Number(modes[0].total>modes[0].viewport)&&modes.every((s,i)=>
+       s.owner===p.owner&&s.scene>0&&s.camera>0&&s.model==='pnl_con_vid_mode'&&s.issued>0&&s.vertices>0&&s.presents>=2&&
+       s.count===modes[0].count&&s.count===s.lines&&s.count>video.row&&s.step>0&&s.viewport>0&&!s.pending&&
+       (i===1&&video.wheel?s.top>0:s.top===0)&&(i===4?s.view!==modes[0].view:s.view===modes[0].view)&&
+       (i===2||i===3?s.selected===32+video.row:s.selected===modes[0].selected))&&
+      modes[0].scale===modes[4].scale&&modes[2].scale!==modes[3].scale;
+     return resolution&&controls&&p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
       p.stages?.length===expected.length&&p.stages.every((s,i)=>{
        const parent=['options','cancelled','returned','hover','pressed','reopened','held','newParent','staleRelease'].includes(s.stage);
        const open=['pressed','released','held','interrupted','newParent','staleRelease','resumed'].includes(s.stage);
@@ -1243,7 +1252,8 @@ async function finish(reason){
       });
     })&&new Set(admissions.map(v=>v.optionsGear.view)).size===3&&
      new Set(admissions.flatMap(v=>v.optionsGear.controls.samples.map(s=>s.view))).size===6&&
-     check?.final?.keysPanel===null);
+     new Set(admissions.flatMap(v=>v.optionsGear.video.samples.map(s=>s.view))).size===6&&
+     check?.final?.keysPanel===null&&check?.final?.videoPanel===null);
    }
    const complete=(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
