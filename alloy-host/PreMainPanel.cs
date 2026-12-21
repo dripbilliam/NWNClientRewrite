@@ -40,6 +40,9 @@ internal sealed partial class LiveArea
 
         internal int View { get; }
         internal bool Options { get; }
+        private KeysPanel? _keys;
+        private bool _keysRequested;
+        internal KeysPanel Keys => _keys ??= new(_catalog, CutHint);
         private string Resource => Options ? "options_pregame" : "pre_main";
 
         internal PreMainPanel(SessionCatalog catalog, int view, bool options = false)
@@ -59,7 +62,7 @@ internal sealed partial class LiveArea
             {
                 Create();
                 RequireActive();
-                if (!Options) _hintWindow = new Window(0, 0, 0, 0)
+                _hintWindow = new Window(0, 0, 0, 0)
                 {
                     Focusable = false, HitTestOverride = static (_, _) => false, DrawOver = DrawHint
                 };
@@ -243,7 +246,9 @@ internal sealed partial class LiveArea
 
         internal void PointHint(int slot, int x, int y, string description)
         {
-            if (!Options && (uint)slot < _buttons.Length && (_enabled & (1 << slot)) == 0 && description.Length > 0)
+            if (Options && _keys != null && slot >= 32 && description.Length > 0)
+                _hint.Hover($"binding{slot}", description, x, y, y);
+            else if (!Options && (uint)slot < _buttons.Length && (_enabled & (1 << slot)) == 0 && description.Length > 0)
                 _hint.Hover(_tags[slot], description, x, y, y);
             else _hint.Leave();
         }
@@ -251,7 +256,7 @@ internal sealed partial class LiveArea
         private void DrawHint()
         {
             _hintVertices = 0;
-            if (!_requested || !GameGate.AtMainMenu || KnobPanelService.IsOpen)
+            if ((!_requested && !_keysRequested) || !GameGate.AtMainMenu || KnobPanelService.IsOpen)
             {
                 _hint.Cut();
                 return;
@@ -266,6 +271,22 @@ internal sealed partial class LiveArea
             int before = layer.VertN;
             TextRig.DrawBatch(batch.AsSpan(), batch.VertexCount);
             _hintVertices = (layer.VertN - before) / VertexBatch.Floats;
+        }
+
+        internal void RequestKeys(int view)
+        {
+            RequireActive();
+            if (!Options || _keys == null) throw new InvalidOperationException("Missing pregame Controls panel.");
+            _keys.RequireKeys(view);
+            _keys.RequestKeysView();
+            _keysRequested = true;
+        }
+
+        internal void KeysPresented()
+        {
+            if (!_keysRequested) throw new InvalidOperationException("Unrequested pregame Controls panel.");
+            _keysRequested = false;
+            _keys!.KeysPresented(true);
         }
 
         internal void RequestView()
@@ -299,7 +320,7 @@ internal sealed partial class LiveArea
                     model = SceneDb.ObjModel[_panel.Index]?.Name, recipe = Recipe(_panel),
                     x = SceneDb.CamViewX[_camera.Index], y = SceneDb.CamViewY[_camera.Index],
                     presents = _presents, issued = _issued, enabledMask = _enabled,
-                    hint = _hint.Hovering, hintVertices = _hintVertices,
+                    hint = _hint.Hovering, hintVertices = _hintVertices, keys = _keys?.KeysStats,
                     controls = _buttons.Select((button, slot) =>
                     {
                         DbId text = _labels[slot];
@@ -331,7 +352,8 @@ internal sealed partial class LiveArea
         public void Dispose()
         {
             if (_disposed) return;
-            _placed = _requested = false;
+            _placed = _requested = _keysRequested = false;
+            _keys?.ReleaseKeys();
             _hint.Cut();
             if (_hintWindow != null) UiHost.Unregister(_hintWindow);
             _hintWindow = null;

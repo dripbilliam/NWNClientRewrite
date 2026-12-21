@@ -204,6 +204,100 @@ static func _options(session, ui, panel: Dictionary) -> String:
 	proof.options = {"view":panel.view, "issued":panel.issued, "hits":hits, "labels":labels, "legacyIdle":true}
 	return ""
 
+static func _keys_sample(session, keys, page: int, ticket: int) -> Variant:
+	for attempt in 180:
+		await RenderingServer.frame_post_draw
+		if session.closing or not is_instance_valid(keys) or not keys.visible or keys.ticket != ticket \
+				or keys.page != page or not keys.bindings.valid_transaction(ticket):
+			return "Pregame Controls lost its transaction"
+		if not keys.is_visible_in_tree(): continue
+		var state: Dictionary = session._alloy_renderer.stats()
+		var native: Variant = state.preMain.keys
+		if not state.mainGate or state.inModule or state.generation != -1 or state.faults != 0 \
+				or state.keysPanel != null or keys.generation != state.preMain.view or not native is Dictionary \
+				or native.owner != null or native.view != keys.view or native.page != page or native.scene <= 0 \
+				or native.model != "pnl_opt_key" or native.bodyModel != "pnl_opt_key_page" \
+				or native.rowScene <= 0 or native.rowCamera <= 0 or native.top != keys.top \
+				or native.count <= 0 or native.count != keys.rows.size() or native.rows.size() != native.count:
+			return "Missing standalone Controls model, view or rows"
+		if native.presents >= 2 and native.issued != null and native.issued > 0: return native
+	return "No pregame Controls draw for tab " + str(page)
+
+static func _key_click(keys, slot: int) -> bool:
+	var box: Rect2 = keys.bounds(slot)
+	if slot >= keys.FIRST: box = box.intersection(keys.bounds(keys.LIST))
+	var at := box.get_center()
+	if not box.has_area() or keys.pick(at) != slot: return false
+	Pointer.Tips._move(keys.get_window(), at)
+	Pointer._button(keys.get_window(), at, true)
+	Pointer._button(keys.get_window(), at, false)
+	return true
+
+static func _keys_rows(session, keys, proof: Dictionary, ticket: int) -> String:
+	if keys is CanvasItem or keys.get_script() != preload("res://tools/alloy/cx_key_settings.gd") \
+			or not keys.find_children("*", "CanvasItem", true, false).is_empty():
+		return "Legacy pregame Controls owner"
+	var sample: Variant
+	for page in [0, 2, 3, 1]:
+		if page != 0 and not _key_click(keys, page):
+			var details := []
+			for tab in 4:
+				var bounds: Rect2 = keys.bounds(tab)
+				details.append([tab, bounds, keys.pick(bounds.get_center())])
+			return "Missed pregame Controls tab %d, viewport %s, panel %s, hits %s" % [page,
+				session.root.get_visible_rect(), keys.bounds(keys.PANEL), details]
+		sample = await _keys_sample(session, keys, page, ticket)
+		if sample is String: return sample
+		proof.tabs.append({"page":page, "issued":sample.issued, "rows":sample.count})
+	# Move the actual panel so one side is still reachable when CX opens
+	# settings. MenuCheck uses a disposable menu layout.
+	var title: Vector2 = keys.bounds(keys.TITLE).get_center()
+	if keys.pick(title) != keys.TITLE: return "Missing Controls title hit"
+	Pointer.Tips._move(session.root, title)
+	Pointer._button(session.root, title, true)
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(-keys.bounds(keys.PANEL).position.x, 0)
+	motion.position = title + motion.relative
+	motion.global_position = motion.position
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	session.root.push_input(motion, true)
+	Pointer._button(session.root, motion.position, false)
+	sample = await _keys_sample(session, keys, 1, ticket)
+	if sample is String: return sample
+	if keys.bounds(keys.PANEL).position.x > 1 or keys.has_pointer_capture(): return "Controls drag did not settle"
+	var slot: int = keys.FIRST + keys.rows.size() - 1
+	var list: Rect2 = keys.bounds(keys.LIST)
+	var row: Rect2 = keys.bounds(slot)
+	for attempt in keys.rows.size():
+		if list.has_point(row.get_center()) and keys.pick(row.get_center()) == slot: break
+		var at := list.get_center()
+		Pointer.Tips._move(session.root, at)
+		var prev: int = keys.top
+		for down in [true,false]:
+			Pointer._button(session.root, at, down, MOUSE_BUTTON_WHEEL_DOWN)
+		for frame in 20:
+			await RenderingServer.frame_post_draw
+			if session.closing or not keys.is_visible_in_tree(): return "Controls retired while scrolling"
+			if keys.top > prev: break
+		if keys.top <= prev: return "Controls wheel did not scroll from " + str(prev)
+		row = keys.bounds(slot)
+	var at_row := row.intersection(list).get_center()
+	if keys.top <= 0 or keys.pick(at_row) != slot: return "Missing last pregame shortcut"
+	proof.top = keys.top
+	Pointer.Tips._move(session.root, at_row)
+	for frame in 300:
+		await RenderingServer.frame_post_draw
+		if session.closing or not keys.is_visible_in_tree(): return "Controls retired during tooltip"
+		var state: Dictionary = session._alloy_renderer.stats().preMain
+		if state.hintVertices > 0 and state.hint:
+			proof.hint = state.hintVertices
+			break
+	if not proof.has("hint"): return "Missing CX pregame Controls tooltip"
+	if not _key_click(keys, slot) or not keys.bindings.capturing or keys.bindings.capture_kind != "hotbar" \
+			or keys.bindings.capture_index != 35:
+		return "Last pregame shortcut did not take keyboard capture"
+	return ""
+
 # Start a binding edit underneath the independent CX gear. Only CX can
 # decide when its settings window takes keyboard ownership.
 static func check_capture(session) -> String:
@@ -224,8 +318,7 @@ static func check_capture(session) -> String:
 	Pointer._button(window, ui.options.bounds("gamebutton").get_center(), false)
 	if not held or ui.options.has_pointer_capture() or ui.page != "options": return "Options off-button release failed"
 	if not session.probe_pre_main_click(ui,"controlbutton"): return "CX missed Controls button"
-	for frame in 3: await RenderingServer.frame_post_draw
-	if session.closing or not ui.keys.is_visible_in_tree() or ui.page != "keys": return "Controls failed to open"
+	if not await session.await_pregame_page(ui, ui.keys, "keys"): return "Controls failed to open"
 	var pixel_control: Vector2i = renderer._pointer_pixel(at_control, window.get_final_transform(), window.size)
 	var hidden: Variant = ClassDB.class_call_static(Main.BACKEND, &"pre_main_pick", options_view, pixel_control.x, pixel_control.y)
 	if not hidden is int or hidden != -1: return "Hidden Options accepted input underneath Controls"
@@ -234,15 +327,10 @@ static func check_capture(session) -> String:
 	var ticket: int = ui.keys.ticket
 	if not bindings.valid_transaction(ticket): return "Missing Controls transaction"
 	var draft: Dictionary = bindings.pending.duplicate(true)
-	for row in ui.keys.row_buttons.values():
-		if not row.is_visible_in_tree() or row.disabled: continue
-		var at: Vector2 = row.get_global_rect().get_center()
-		if not window.get_visible_rect().has_point(at): continue
-		Pointer.Tips._move(window, at)
-		Pointer._button(window, at, true)
-		Pointer._button(window, at, false)
-		break
-	if not bindings.capturing: return "No pending Controls binding before settings"
+	var proof := {"tabs":[], "view":ui.keys.view}
+	session.report.pre_main_check.controls = proof
+	issue = await _keys_rows(session, ui.keys, proof, ticket)
+	if not issue.is_empty(): return issue
 	var gear: Dictionary = renderer.stats().preMainGear
 	if not gear.visible: return "Missing main menu gear under Controls"
 	var pixel := Vector2(gear.x + gear.w * 0.5, gear.y + gear.h * 0.5)
@@ -253,11 +341,39 @@ static func check_capture(session) -> String:
 	await RenderingServer.frame_post_draw
 	if not renderer.stats().preMainSettings.keyboard: return "CX settings did not take keyboard ownership"
 	if bindings.capturing: return "Controls still capturing while CX settings owns the keyboard"
+	var slot: int = ui.keys.FIRST + ui.keys.rows.size() - 1
+	var exposed: Rect2 = ui.keys.bounds(slot).intersection(ui.keys.bounds(ui.keys.LIST))
+	var edge := Vector2(exposed.position.x + 35, exposed.get_center().y)
+	if not exposed.has_area() or ui.keys.pick(edge) != slot: return "No Controls row outside settings"
+	Pointer.Tips._move(window, edge)
+	Pointer._button(window, edge, true)
+	Pointer._button(window, edge, false)
+	await RenderingServer.frame_post_draw
+	if not renderer.stats().preMainSettings.keyboard or bindings.capturing:
+		return "Exposed Controls row conflicted with settings keyboard ownership"
+	proof.overlap = true
 	Keyboard._key(window, KEY_ESCAPE)
 	await RenderingServer.frame_post_draw
 	if renderer.stats().preMainSettings.open or not bindings.valid_transaction(ticket) or ui.page != "keys" \
 			or not ui.keys.is_visible_in_tree() or bindings.pending != draft:
 		return "Settings Escape changed the Controls transaction"
+	Pointer.Tips._move(window, edge)
+	Pointer._button(window, edge, true)
+	Pointer._button(window, edge, false)
+	if not bindings.capturing or bindings.capture_kind != "hotbar" or bindings.capture_index != 35:
+		return "The same exposed row failed to reacquire the keyboard after settings closed"
+	var code := KEY_H if draft.hotbar[35].key == KEY_K else KEY_K
+	Keyboard._key(window, code, 0, true)
+	var sample: Variant = await _keys_sample(session, ui.keys, 1, ticket)
+	if sample is String: return sample
+	var last: Dictionary = sample.rows.back()
+	var chord := {"key":code, "modifiers":2}
+	if bindings.capturing or bindings.pending.hotbar[35] != chord or bindings.active != draft \
+			or last.binding != bindings.caption(chord, func(ref): return ui.text.raw({"strRef":ref})) \
+			or last.bindingVertices <= 0 or (int(last.flags) & 4):
+		return "Pending pregame hotbar edit was not isolated and rendered"
+	proof.caption = last.binding
+	proof.vertices = last.bindingVertices
 	Keyboard._key(window, KEY_ESCAPE)
 	await RenderingServer.frame_post_draw
 	if not await session.await_pregame_page(ui, ui.options, "options") or ui.keys.visible or bindings.valid_transaction(ticket):
@@ -268,6 +384,22 @@ static func check_capture(session) -> String:
 			or state.preMain.view != ui.options.view or state.preMain.issued <= 0 or not state.preMain.options \
 			or not stale is String or "Stale pregame menu owner" not in stale:
 		return "Invalid CX Options lifetime across Controls"
+	var retired: Variant = ClassDB.class_call_static(Main.BACKEND, &"keys_pick", options_view, proof.view, 0, 0)
+	if not retired is String or "Stale pregame menu owner" not in retired or state.preMain.keys != null \
+			or ui.keys.view >= 0 or bindings.active != draft or not bindings.pending.is_empty():
+		return "Pregame Controls survived Cancel or persisted the draft"
+	proof.retired = true
+	# CX's first periodic report can acquire a frame texture even without
+	# a world. Exercise the actual lease before retiring the menu catalog.
+	for attempt in 240:
+		if session.closing or ui.page != "options" or not ui.options.is_visible_in_tree():
+			return "Menu retired before the catalog lifetime check"
+		var noise: Dictionary = renderer.stats().waterNoise
+		if noise.asked and noise.resident and noise.name == "solid_noise":
+			proof.noise = noise.id
+			break
+		await RenderingServer.frame_post_draw
+	if not proof.has("noise"): return "No resident CX solid_noise before menu teardown"
 	session.report.pre_main_check.options.restored = ui.options.view
 	return ""
 

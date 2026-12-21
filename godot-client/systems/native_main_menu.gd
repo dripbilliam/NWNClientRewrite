@@ -526,7 +526,7 @@ func blocks_pointer(point: Vector2) -> bool:
 	return panel.get_global_rect().has_point(point)
 func has_pointer_capture() -> bool:
 	if is_instance_valid(alloy_renderer) and is_instance_valid(pregame):
-		for surface in [pregame.main,pregame.options]:
+		for surface in [pregame.main,pregame.options,pregame.keys]:
 			if is_instance_valid(surface) and surface.has_pointer_capture(): return true
 	if is_instance_valid(key_owner) and key_owner.visible: return key_owner.has_pointer_capture()
 	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.has_pointer_capture()
@@ -575,8 +575,9 @@ func _notification(what: int) -> void:
 		dragging=false
 		if is_instance_valid(alloy_renderer) and is_instance_valid(pregame):
 			alloy_renderer.pre_main_press_lost()
-			for surface in [pregame.main,pregame.options]:
+			for surface in [pregame.main,pregame.options,pregame.keys]:
 				if is_instance_valid(surface): surface.cancel_input()
+			if is_instance_valid(pregame.keys): pregame.keys.stop_capture()
 		if _cx_options():native_frame.cancel_input()
 func _exit_tree() -> void:
 	cancel_native_configuration()

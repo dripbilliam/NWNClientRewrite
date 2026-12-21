@@ -3045,6 +3045,7 @@ func probe_pregame_entry() -> bool:
 			var stale: Variant=ClassDB.class_call_static(&"NwnAlloy", &"pre_main_pick", departing, 0, 0)
 			checks.menu_retired=not retired.mainGate and not retired.inModule and retired.preMain==null \
 				and retired.preMainRetired==departing and retired.catalog==null and not retired.surfaceVisible \
+				and not retired.waterNoise.asked and not retired.waterNoise.resident and retired.waterNoise.id==0 \
 				and not root.transparent_bg and stale is String and "Stale pregame menu owner" in stale
 		else: ui.main.buttons.multibutton.pressed.emit()
 		while server_browser.view_id<=previous and Time.get_ticks_msec()<deadline: await process_frame

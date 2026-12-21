@@ -34,6 +34,7 @@ var _text
 var _order
 var _path := ""
 var _closed := false
+var _pregame := false
 var _model_ticket := -1
 var _new_page := false
 var _hover := -1
@@ -111,9 +112,18 @@ func _open(epoch: int, player: int, method: StringName) -> String:
 	_serial += 1
 	var issue: String = ClassDB.class_call_static(BACKEND, method, epoch, _serial, player)
 	if not issue.is_empty(): return issue
+	player_id = player
+	return _bind_view(epoch)
+
+func _open_pregame(parent_view: int, method: StringName) -> String:
+	_serial += 1
+	var issue: String = ClassDB.class_call_static(BACKEND, method, parent_view, _serial)
+	if not issue.is_empty(): return issue
+	return _bind_view(parent_view)
+
+func _bind_view(epoch: int) -> String:
 	view = _serial
 	generation = epoch
-	player_id = player
 	_model_ticket = ticket
 	for slot in [PANEL, HOOKS]:
 		var box: Variant = ClassDB.class_call_static(BACKEND, _bounds_method, epoch, view, slot)
@@ -139,7 +149,7 @@ func _save_position() -> void:
 
 func sync(epoch: int, player: int) -> String:
 	if not visible: return release()
-	if scope.size() != 4 or scope[1] != epoch or scope[3] != player or scope != menu.native_scope \
+	if _pregame or scope.size() != 4 or scope[1] != epoch or scope[3] != player or scope != menu.native_scope \
 			or not _current() or not menu.playing_options_active:
 		return "Stale Options child transaction"
 	var issue: String
@@ -182,11 +192,16 @@ func bounds(slot: int) -> Rect2:
 
 func _admitted() -> bool:
 	return visible and presented and _model_ticket == ticket and modal_lease.active and modal_lease.admits() \
-		and menu.native_scope == scope and menu.playing_options_active and _current()
+		and (_pregame or (menu.native_scope == scope and menu.playing_options_active)) and _current()
 
 func pick(point: Vector2) -> int:
 	if not _admitted(): return -1
-	var pixel: Vector2i = menu.alloy_renderer._hud_pixel(point)
+	var pixel: Vector2i
+	if _pregame:
+		var window := get_window()
+		pixel = menu.alloy_renderer._pointer_pixel(point, window.get_final_transform(), window.size)
+	else:
+		pixel = menu.alloy_renderer._hud_pixel(point)
 	if pixel.x < 0: return -1
 	var hit: Variant = ClassDB.class_call_static(BACKEND, _pick_method, generation, view, pixel.x, pixel.y)
 	if hit is int: return hit
@@ -234,10 +249,11 @@ func _press(_slot: int) -> void:
 func _secondary(_slot: int) -> void:
 	pass
 
-func pointer(event: InputEventMouse, button: int, down: bool, wheel: int) -> bool:
+func pointer(event: InputEventMouse, button: int, down: bool, wheel: int, hit := -2) -> bool:
 	if not _admitted(): return false
 	_point = event.position
-	var hit := pick(_point)
+	# Pregame already queried CX for the stock hit before dispatch to the gear.
+	if hit == -2: hit = pick(_point)
 	_hover = hit
 	if event is InputEventMouseMotion:
 		if _held == TITLE:

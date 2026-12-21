@@ -39,9 +39,11 @@ internal sealed partial class LiveArea
     private int JournalButtonCount => _journalPage is 0 or 1 ? 4 : 1;
     private static readonly string[] JournalRadios = ["DateRadio", "NameRadio", "PriorityRadio"];
 
-    private GffStruct JournalGui(string resource)
+    private GffStruct JournalGui(string resource) => JournalGui(_resources, resource);
+
+    private static GffStruct JournalGui(SessionCatalog catalog, string resource)
     {
-        byte[] data = _resources.Read(resource, 2047) ?? throw new InvalidDataException($"Missing {resource}.gui.");
+        byte[] data = catalog.Read(resource, 2047) ?? throw new InvalidDataException($"Missing {resource}.gui.");
         return Gff.TryParse(data, out string? why) is { FileType: "GUI " } gui ? gui.Top :
             throw new InvalidDataException($"Invalid {resource}.gui: {why}");
     }

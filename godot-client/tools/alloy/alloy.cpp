@@ -76,11 +76,12 @@ struct Client {
  int (*check_pose)(int64_t, const char*, double, double, double, double, double, double, double);
  int (*pre_main_open)(int, ReadFn, KindFn, LocateFn);
  int (*pre_main_select)(int, int, int);
+ int (*pre_keys_open)(int, int);
  int (*pre_main_close)(int);
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
  int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
- int (*pre_main_draw)(int, int, int, double, double, int);
+ int (*pre_main_draw)(int, int, int, double, double, int, int);
  int (*pre_main_ref)(int, int, int*);
  int (*pre_main_label)(int, int, const char*);
  int (*pre_main_place)(int, int, int, int, int, int);
@@ -530,6 +531,7 @@ void bind_client() {
  bind("CheckPose", api.check_pose);
  bind("PreMainOpen", api.pre_main_open);
  bind("PreMainSelect", api.pre_main_select);
+ bind("PreKeysOpen", api.pre_keys_open);
  bind("PreMainClose", api.pre_main_close);
  bind("PreMainKeys", api.pre_main_keys);
  bind("PreMainKey", api.pre_main_key);
@@ -1655,7 +1657,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
-                PreMainOpen, PreMainSelect, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
+                PreMainOpen, PreMainSelect, PreKeysOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1706,10 +1708,11 @@ Method methods[] = {
  {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
  {Op::PreMainOpen, "pre_main_open", "io", {"view", "catalog"}},
  {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
+ {Op::PreKeysOpen, "pre_keys_open", "ii", {"parent_view", "view"}},
  {Op::PreMainClose, "pre_main_close", "i", {"view"}},
  {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
  {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
- {Op::PreMainDraw, "pre_main_draw", "iiiffi", {"view", "width", "height", "delta", "gui_scale", "visible"}},
+ {Op::PreMainDraw, "pre_main_draw", "iiiffii", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view"}},
  {Op::PreMainRef, "pre_main_ref", "ii", {"view", "slot"}},
  {Op::PreMainLabel, "pre_main_label", "iis", {"view", "slot", "text"}},
  {Op::PreMainPlace, "pre_main_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "enabled_mask"}},
@@ -2251,6 +2254,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreMainSelect:
    rc = client.pre_main_select(integers[0], integers[1], integers[2]);
    break;
+  case Op::PreKeysOpen:
+   rc = client.pre_keys_open(integers[0], integers[1]);
+   break;
   case Op::PreMainClose:
    if (!catalog || !catalog->pre_main) return "No active pregame catalog";
    rc = client.pre_main_close(integers[0]);
@@ -2278,7 +2284,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::PreMainDraw:
-   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5]);
+   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6]);
    break;
   case Op::PreMainRef: {
    int ref{};
