@@ -1601,7 +1601,9 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	var owner := _owner_id
 	var epoch := _generation
 	var menu = get_tree().get("render_menu")
-	var options_active: bool = is_instance_valid(menu) and menu.playing_options_active
+	# A live ConfigWindow may allow gameplay outside its bounds. Use the
+	# same session decision as the HUD and camera for CX's in-world gate.
+	var options_active: bool = get_tree().playing_options_blocks_gameplay()
 	var frame = menu.native_frame if is_instance_valid(menu) and menu._cx_options() else null
 	var active
 	# Retire the departing scene and its tooltip before admitting the next owner.

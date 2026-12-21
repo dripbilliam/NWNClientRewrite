@@ -503,6 +503,66 @@ static func _controls(ctx: Dictionary) -> String:
 	ctx.proof.childVerified = true
 	return ""
 
+# Verify the installed Game button and its return to the CX parent. The
+# local ConfigWindow body shares the Nuklear dependency with server NUI.
+static func _game_options(ctx: Dictionary) -> String:
+	var session = ctx.check.session
+	var preferences = session.render_settings
+	var child = session.stock_options
+	if child.visible or not preferences.stock_edit_originals.is_empty() or not ctx.menu.child_return_scope.is_empty():
+		return "Game Options already has a transaction"
+	var saved := VideoOptionsCheck._file(preferences.preference_path)
+	var retired: int = ctx.frame.view
+	var before: int = ctx.renderer.stats().presents
+	var original: bool = preferences.block_gameplay_input_in_options
+	var checked := []
+	var issue := _click(ctx, "gamebutton", 1)
+	if not issue.is_empty(): return issue
+	for frame in 180:
+		await RenderingServer.frame_post_draw
+		if not _current(ctx) or session.stock_options != child or session.render_settings != preferences:
+			return "Lost the current Game Options session"
+		var state: Dictionary = ctx.renderer.stats()
+		if state.presents < before + 2 or not ctx.renderer.world_presented(ctx.world, ctx.visit.epoch): continue
+		if state.faults or state.generation != ctx.proof.generation or state.spells.view != ctx.proof.view \
+				or state.spells.player != ctx.proof.owner or not child.is_visible_in_tree() \
+				or preferences.stock_edit_originals.is_empty() or not ctx.menu.playing_options_active \
+				or ctx.menu.child_return_scope != ctx.scope:
+			return "Game button did not open its settings transaction in this world"
+		var blocked: bool = preferences.block_gameplay_input_in_options
+		if session.playing_options_blocks_gameplay() != blocked or ctx.ui.playing_options_active != blocked:
+			return "Game Options did not respect the active gameplay input policy"
+		var gear: Dictionary = state.spells.check.optionsGear
+		if gear.active != blocked or gear.shown or gear.visible or gear.hover or gear.vertices != 0 \
+				or ctx.frame.visible or ctx.frame.presented or ctx.frame.view >= 0 or ctx.frame.has_pointer_capture() \
+				or ctx.menu.modal_lease.active or ctx.frame.confirmation_lease.active or ctx.editor.modal_lease.active \
+				or ctx.video.modal_lease.active or state.optionsPanel != null or state.optionsTooltip != null \
+				or state.keysPanel != null or state.videoPanel != null or not _legacy_idle(ctx):
+			return "Options retained a scene, press, gear or modal lease behind Game Options"
+		var late: Variant = ClassDB.class_call_static(&"NwnAlloy", &"options_pick", ctx.world.generation, retired, 0, 0)
+		if not late is String or not "Stale in-game Options owner" in late:
+			return "Game Options accepted a retired parent hit"
+		if ctx.ui.presentation_enabled == blocked or (state.cxBar != null) == blocked:
+			return "CX quickbar did not follow Game Options gameplay admission"
+		checked.append(blocked)
+		if checked.size() == 1:
+			before = state.presents
+			preferences.set_block_gameplay_input_in_options(not original)
+			continue
+		if blocked == original: return "Game Options did not preview the alternate input policy"
+		Keyboard._key(session.root, KEY_ESCAPE)
+		issue = await _sample(ctx, "returned", true, false, false, false)
+		if not issue.is_empty(): return issue
+		if child.visible or not preferences.stock_edit_originals.is_empty() or not ctx.menu.child_return_scope.is_empty() \
+				or preferences.block_gameplay_input_in_options != original or ctx.views.has(ctx.frame.view) \
+				or saved != VideoOptionsCheck._file(preferences.preference_path):
+			return "Escape did not restore a fresh Options parent with unchanged preferences"
+		ctx.views.append(ctx.frame.view)
+		ctx.proof.gameMenuAdmission = {"retired":retired, "restored":ctx.frame.view, "staleRejected":true,
+			"inputPolicy":checked, "parentReleased":true, "escaped":true, "unchanged":true}
+		return ""
+	return "No live presentation while Game Options owned the transaction"
+
 static func _exercise(ctx: Dictionary) -> String:
 	var root: Window = ctx.check.session.root
 	var issue := await _sample(ctx, "idle", false, false)
@@ -513,11 +573,20 @@ static func _exercise(ctx: Dictionary) -> String:
 
 	issue = await _load_hover(ctx)
 	if not issue.is_empty(): return issue
-	var disabled := ctx.frame.bounds("loadbutton").get_center() as Vector2
-	Pointer._button(root, disabled, true)
-	Pointer._button(root, disabled, false)
-	if ctx.frame.pressed >= 0 or ctx.frame.has_pointer_capture() or ctx.frame.confirming or not ctx.frame.visible:
-		return "Disabled host action accepted a press"
+	ctx.proof.disabledHits = []
+	for slot in [5, 6]:
+		var tag := "loadbutton" if slot == 5 else "savebutton"
+		var disabled: Vector2 = ctx.frame.bounds(tag).get_center()
+		if not _current(ctx) or ctx.frame.button_admitted(tag) or not root.get_visible_rect().has_point(disabled) \
+				or ctx.frame.pick(disabled) != slot:
+			return "Missing disabled CX control " + tag
+		Pointer.Tips._move(root, disabled)
+		Pointer._button(root, disabled, true)
+		var captured: bool = ctx.frame.pressed >= 0 or ctx.frame.has_pointer_capture()
+		Pointer._button(root, disabled, false)
+		if captured or ctx.frame.pressed >= 0 or ctx.frame.has_pointer_capture() or ctx.frame.confirming or not ctx.frame.visible:
+			return "Disabled host action accepted a press on " + tag
+		ctx.proof.disabledHits.append(slot)
 	var retired: int = ctx.frame.view
 	issue = _click(ctx, "exitbutton", 4)
 	if not issue.is_empty(): return issue
@@ -535,6 +604,9 @@ static func _exercise(ctx: Dictionary) -> String:
 	issue = _click(ctx, "cancelbutton", 1)
 	if not issue.is_empty(): return issue
 	issue = await _sample(ctx, "cancelled", true, false)
+	if not issue.is_empty(): return issue
+
+	issue = await _game_options(ctx)
 	if not issue.is_empty(): return issue
 
 	# The display draft lives only inside the child transaction.
@@ -599,6 +671,18 @@ static func _exercise(ctx: Dictionary) -> String:
 	Keyboard._key(root, KEY_ESCAPE)
 	issue = await _sample(ctx, "dismissed", false, false)
 	if not issue.is_empty(): return issue
+	ctx.proof.closeHits = []
+	for slot in [0, 8]:
+		Keyboard._key(root, KEY_O)
+		issue = await _sample(ctx, "reopened", true, false, false, false)
+		if not issue.is_empty(): return issue
+		issue = _click(ctx, "resumegamebutton" if slot == 0 else "xbutton", slot)
+		if not issue.is_empty(): return issue
+		issue = await _sample(ctx, "dismissed", false, false, false, false)
+		if not issue.is_empty(): return issue
+		if not ctx.menu.modal_lease.ticket.is_empty() or not ctx.menu.child_return_scope.is_empty():
+			return "Direct Options dismissal retained a menu or child lease"
+		ctx.proof.closeHits.append(slot)
 	ctx.proof.released = true
 	return ""
 

@@ -1238,7 +1238,13 @@ async function finish(reason){
        (i===1&&video.wheel?s.top>0:s.top===0)&&(i===4?s.view!==modes[0].view:s.view===modes[0].view)&&
        (i===2||i===3?s.selected===32+video.row:s.selected===modes[0].selected))&&
       modes[0].scale===modes[4].scale&&modes[2].scale!==modes[3].scale;
-     return resolution&&controls&&p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
+     const game=p?.gameMenuAdmission, prior=p?.stages?.[3];
+     const handoff=game?.parentReleased&&game.inputPolicy?.length===2&&game.inputPolicy.includes(false)&&
+      game.inputPolicy.includes(true)&&game.staleRejected&&game.escaped&&game.unchanged&&
+      prior?.pick===1&&game.retired===prior.panel?.view&&game.restored>0&&game.restored!==game.retired;
+     const buttons=p?.disabledHits?.length===2&&p.disabledHits[0]===5&&p.disabledHits[1]===6&&
+      p.closeHits?.length===2&&p.closeHits[0]===0&&p.closeHits[1]===8;
+     return buttons&&handoff&&resolution&&controls&&p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
       p.stages?.length===expected.length&&p.stages.every((s,i)=>{
        const parent=['options','cancelled','returned','hover','pressed','reopened','held','newParent','staleRelease'].includes(s.stage);
        const open=['pressed','released','held','interrupted','newParent','staleRelease','resumed'].includes(s.stage);
