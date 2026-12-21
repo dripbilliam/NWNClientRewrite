@@ -78,6 +78,7 @@ func configure(source: Dictionary,cache: String,layout: String,settings,splash_s
 	var show_splash: bool=splash_setting if splash_setting is bool else Splash.enabled(str(sources.get("profileDirectory","")))
 	if show_splash:
 		startup_splash=Splash.new()
+		startup_splash.alloy=is_instance_valid(alloy_renderer)
 		add_child(startup_splash)
 		startup_splash.admission_changed.connect(refresh)
 	if DisplayServer.get_name() != "headless" and MoviePlayer.supports_sources(sources):
@@ -149,7 +150,9 @@ func catalog_ready(_serial: int,value: RefCounted,error: String,stats: Dictionar
 			video=preload("res://systems/native_video_options.gd").new(); add_child(video); video.configure(painter,text,catalog,cache_path,window_settings,layout_path)
 			video.prepared.connect(refresh); video.artwork_ready.connect(refresh)
 		video.finished.connect(return_options)
-	if is_instance_valid(startup_splash): startup_splash.prepare(painter)
+	if is_instance_valid(startup_splash):
+		if startup_splash.alloy: startup_splash.native_catalog_ready()
+		else: startup_splash.prepare(painter)
 	refresh()
 func menu_startup_status() -> Dictionary:
 	if bool(startup_status_cache.get("ready",false)): return startup_status_cache
@@ -328,7 +331,7 @@ func escape() -> bool:
 	if is_instance_valid(startup_movies) and startup_movies.active:
 		startup_movies.skip()
 		return true
-	if is_instance_valid(startup_splash) and (startup_splash.visible or startup_splash.covers_menu()):
+	if is_instance_valid(startup_splash) and (startup_splash.visible or startup_splash.covers_menu() or startup_splash.is_native_active()):
 		startup_splash.finish()
 		return true
 	if page=="keys": keys.finish_page(false)

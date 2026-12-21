@@ -87,7 +87,7 @@ struct Client {
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
  int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
- int (*pre_main_draw)(int, int, int, double, double, int, int, int, int, int, int);
+ int (*pre_main_draw)(int, int, int, double, double, int, int, int, int, int, int, int, double);
  int (*pre_main_ref)(int, int, int*);
  int (*pre_main_label)(int, int, const char*);
  int (*pre_main_place)(int, int, int, int, int, int);
@@ -1811,7 +1811,7 @@ Method methods[] = {
  {Op::PreMainClose, "pre_main_close", "i", {"view"}},
  {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
  {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
- {Op::PreMainDraw, "pre_main_draw", "iiiffiiiiii", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered", "browser_view", "notice_view"}},
+ {Op::PreMainDraw, "pre_main_draw", "iiiffiiiiiiif", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered", "browser_view", "notice_view", "splash_active", "splash_alpha"}},
  {Op::PreMainRef, "pre_main_ref", "ii", {"view", "slot"}},
  {Op::PreMainLabel, "pre_main_label", "iis", {"view", "slot", "text"}},
  {Op::PreMainPlace, "pre_main_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "enabled_mask"}},
@@ -2447,7 +2447,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::PreMainDraw:
-   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7], integers[8], integers[9], integers[10]);
+   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7], integers[8], integers[9], integers[10], integers[11], numbers[12]);
    break;
   case Op::PreBrowserOpen:
    rc = client.pre_browser_open(integers[0], integers[1], integers[2]);
@@ -4366,7 +4366,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (method.op == Op::NameplateHook && rc == 3) return "no_hook";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld || method.op == Op::CastSight) && rc == 2) return "miss";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
- if (method.op == Op::LoadingDraw && rc == 4) return "art_pending";
+ if ((method.op == Op::LoadingDraw || method.op == Op::PreMainDraw) && rc == 4) return "art_pending";
  if (method.op == Op::Draw || method.op == Op::PreMainDraw || method.op == Op::LoadingDraw) {
   if (rc == 2) return "textures_pending";
   if (rc == 3) return "window_pending";

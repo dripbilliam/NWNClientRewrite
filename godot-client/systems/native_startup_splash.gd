@@ -9,9 +9,12 @@ const FADE_OUT := 1.6
 enum Phase { IDLE, PREPARING, SHOWING, FINISHED }
 
 var phase := Phase.IDLE
+var alloy := false
+var _native_ready := false
 var artwork: TextureRect
 var painter
 var elapsed := 0.0
+var alpha := 0.0
 
 static func enabled(profile: String) -> bool:
 	if profile.is_empty(): return true
@@ -27,13 +30,28 @@ static func enabled(profile: String) -> bool:
 	return true
 
 func _ready() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mouse_filter = Control.MOUSE_FILTER_STOP
 	hide()
 	set_process(false)
+	if alloy:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	gui_input.connect(_artwork_input)
+
+func native_catalog_ready() -> void:
+	_native_ready = alloy and phase != Phase.FINISHED
+
+func is_native_active() -> bool:
+	return _native_ready and phase in [Phase.PREPARING,Phase.SHOWING]
+
+func native_presented() -> void:
+	if phase != Phase.PREPARING or not is_native_active(): return
+	phase = Phase.SHOWING
+	set_process(true)
 
 func prepare(shared_painter) -> void:
-	if phase == Phase.FINISHED: return
+	if alloy or phase == Phase.FINISHED: return
 	painter = shared_painter
 	artwork = painter.image("load_legal",Rect2(Vector2.ZERO,size),self)
 	artwork.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -44,20 +62,21 @@ func prepare(shared_painter) -> void:
 func open_once() -> void:
 	if phase != Phase.IDLE: return
 	phase = Phase.PREPARING
-	set_process(true)
+	# CX signals the first actual presentation. Only Godot polls its artwork.
+	set_process(not alloy)
 
 func covers_menu() -> bool:
 	return phase == Phase.PREPARING or (phase == Phase.SHOWING and elapsed < FADE_IN + HOLD)
 
 func _process(delta: float) -> void:
 	if phase == Phase.PREPARING:
-		if artwork == null: return
+		if alloy or artwork == null: return
 		if artwork.texture == null:
 			var key := str(artwork.get_meta("native_gui_art_key",""))
 			if key.is_empty() or painter.art.failed.has(key): finish()
 			return
 		phase = Phase.SHOWING
-		artwork.modulate.a = 0.0
+		artwork.modulate.a = alpha
 		show()
 		move_to_front()
 		return
@@ -67,19 +86,22 @@ func _process(delta: float) -> void:
 	if elapsed >= FADE_IN + HOLD + FADE_OUT:
 		finish()
 		return
-	artwork.modulate.a = minf(clampf(elapsed / FADE_IN,0.0,1.0),clampf((FADE_IN + HOLD + FADE_OUT - elapsed) / FADE_OUT,0.0,1.0))
+	alpha = minf(clampf(elapsed / FADE_IN,0.0,1.0),clampf((FADE_IN + HOLD + FADE_OUT - elapsed) / FADE_OUT,0.0,1.0))
+	if not alloy: artwork.modulate.a = alpha
 	if was_covering and not covers_menu():
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if not alloy: mouse_filter = Control.MOUSE_FILTER_IGNORE
 		admission_changed.emit()
 
 func finish() -> void:
 	if phase == Phase.FINISHED or phase == Phase.IDLE: return
 	phase = Phase.FINISHED
-	hide()
+	alpha = 0.0
+	_native_ready = false
+	if not alloy: hide()
 	set_process(false)
 	admission_changed.emit()
 
-func _gui_input(event: InputEvent) -> void:
+func _artwork_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		accept_event()
 		finish()

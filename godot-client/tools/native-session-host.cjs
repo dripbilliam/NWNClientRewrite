@@ -1733,6 +1733,14 @@ async function finish(reason){
     if(process.env.NWNANALOG_ALLOY_LOADING_CHECK==='1'){
      report.loadingVerified=verifiedLoading(check?.loadingPanels,[visits?.[0]?.epoch,visits?.[0]?.travel?.epoch,visits?.[1]?.epoch],last);
     }
+    const splashMode=process.env.NWNANALOG_ALLOY_SPLASH_CHECK;
+    if(splashMode){
+     const s=check?.startupSplash;
+     report.splashVerified=!!(s&&s.mode===splashMode&&s.model==='load_legal'&&s.legacyIdle&&s.guarded&&
+       s.drawn&&s.released&&[s.view,s.scene,s.camera,s.panel,s.issued,s.textures,s.menuIssued].every(positive)&&
+       (splashMode==='full'?s.opaque&&s.shared:splashMode==='click'&&s.skipped&&!s.shared)&&
+       last?.startupSplash===null);
+    }
     const picks=report.chooserAdmissions;
     report.chooserVerified=!!(report.connectVerified&&Array.isArray(check?.choosers)&&check.choosers.length===2&&
      Array.isArray(picks)&&picks.length===2&&check.choosers.every((p,i)=>{
@@ -1752,7 +1760,7 @@ async function finish(reason){
        c.covered&&c.stale&&c.unchanged&&a?.connection===p.connection&&a.requestId===p.requestId&&a.installed&&a.preview;
      }));
    }
-   const complete=(!connectTrial||report.chooserVerified&&report.loadingVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -3686,7 +3694,8 @@ async function finish(reason){
  if(connectTrial){
   // Use a fresh preference file so the checkbox never changes a player profile.
   const prefs=path.join(project,'reports',run+'.chooser.cfg');
-  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n[game.character-generation]\nshow-pregenerated=false\n',{flag:'wx'});
+  const splash=['click','full'].includes(process.env.NWNANALOG_ALLOY_SPLASH_CHECK);
+  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled='+splash+'\n[graphics.movies.intro]\nenabled=false\n[game.character-generation]\nshow-pregenerated=false\n',{flag:'wx'});
   nativeArgs.push('--render-preferences='+prefs);
  }
  if(journalModule||playersFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));

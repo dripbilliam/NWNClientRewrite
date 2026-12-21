@@ -18,6 +18,14 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     private static LiveArea.PreMainPanel? _preMain;
+    private static LiveArea.StartupSplash? _startupSplash;
+
+    private static void ReleaseStartupSplash()
+    {
+        var splash = _startupSplash;
+        _startupSplash = null;
+        splash?.Dispose();
+    }
     private static bool _preMainIcons, _preMainShown, _preKeysShown, _preVideoShown;
     private static int _preMainRetired;
     internal static bool IsPreMainSource(object source) =>
@@ -117,7 +125,8 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView, int covered, int browserView, int noticeView)
+    public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView, int covered, int browserView, int noticeView,
+                                  int splashActive, double splashAlpha)
     {
         try
         {
@@ -140,7 +149,18 @@ public static unsafe partial class LiveClient
                 ((keysView > 0 || videoView > 0) && (show || menu?.Options != true)))
                 throw new InvalidOperationException("Invalid pregame Options child presentation.");
             var vk = _vk!;
-            bool main = menu is { Multiplayer: false };
+            bool splash = InputBit(splashActive);
+            if (splash)
+            {
+                if (menu is not { Multiplayer: false } || dialog != null || notice != null || _loginPanel != null ||
+                    keysView != 0 || videoView != 0 || !double.IsFinite(splashAlpha) || splashAlpha is < 0 or > 1)
+                    throw new InvalidOperationException("Invalid startup splash admission.");
+                _startupSplash ??= new LiveArea.StartupSplash(_resources!);
+            }
+            else ReleaseStartupSplash();
+            // The startup splash owns no main menu or gear. During fade-out
+            // the admitted menu shares the same catalog underneath it.
+            bool main = menu is { Multiplayer: false } && (!splash || show || menu.Options);
             int status = BeginPanelFrame(vk, ref width, ref height, delta, guiScale, main);
             if (status == 2) return status;
             _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
@@ -151,15 +171,20 @@ public static unsafe partial class LiveClient
             dialog?.RequestView();
             notice?.RequestView();
             bool profiles = RequestLoginView(null);
+            _startupSplash?.RequestView((float)splashAlpha);
             int frames = PresentPanelFrame(vk, main, false);
             // DbGui.LastIssued belongs to the last submitted view.
-            if (show) menu!.Presented(dialog != null || profiles);
-            else if (keysView > 0) menu!.KeysPresented();
-            else if (videoView > 0) menu!.Video.VideoPresented(true);
-            dialog?.Presented(notice != null || profiles);
-            notice?.Presented(profiles);
-            _loginPanel?.Presented();
-            EndPanelFrame(vk, frames);
+            try
+            {
+                if (show) menu!.Presented(dialog != null || profiles || splash);
+                else if (keysView > 0) menu!.KeysPresented();
+                else if (videoView > 0) menu!.Video.VideoPresented(true);
+                dialog?.Presented(notice != null || profiles);
+                notice?.Presented(profiles);
+                _loginPanel?.Presented();
+                _startupSplash?.Presented();
+            }
+            finally { EndPanelFrame(vk, frames); }
             if (show) menu!.VerifyFirstPresent(_file!);
             TexRegistry.CheckCatalogAccess();
             if (!_window!.TryPlaceBelow(ref width, ref height, true)) return 3;
@@ -169,7 +194,7 @@ public static unsafe partial class LiveClient
             _preMainShown = show && !blocked && !profiles;
             _preKeysShown = keysView > 0;
             _preVideoShown = videoView > 0;
-            return 0;
+            return _startupSplash is { Ready: false } ? 4 : 0;
         }
         catch (Exception error) { return Fail(error); }
     }
@@ -317,7 +342,11 @@ public static unsafe partial class LiveClient
                                 finally { DropBrowser(); }
                             }
                         }
-                        finally { menu?.Dispose(); }
+                        finally
+                        {
+                            try { ReleaseStartupSplash(); }
+                            finally { menu?.Dispose(); }
+                        }
                     }
                     finally
                     {

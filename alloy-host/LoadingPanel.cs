@@ -183,9 +183,7 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (_requested || _art.Length == 0) throw new InvalidOperationException("Invalid loading view request.");
-            SeamFrame.Viewport(out _, out _, out float w, out float h);
-            float scale = SeamFrame.GuiScale;
-            int width = checked((int)MathF.Round(w / scale)), height = checked((int)MathF.Round(h / scale));
+            var (width, height) = WindowInputs.PanelViewport();
             if (width <= 0 || height <= 0) throw new InvalidOperationException("Missing loading viewport.");
             if (!_placed || width != _width || height != _height)
             {

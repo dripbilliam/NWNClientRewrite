@@ -16,6 +16,15 @@ internal static unsafe partial class WindowInputs
     [UnmanagedCallersOnly]
     private static float ReadGuiScale() => _guiScale;
 
+    // The first view triggers SeamFrame.Latch. Its camera must already
+    // have a viewport, so use the same window inputs we just published.
+    internal static (int Width, int Height) PanelViewport()
+    {
+        if (!GuiPass.Screen(out int w, out int h) || _guiScale <= 0)
+            throw new InvalidOperationException("Missing published CX screen.");
+        return (checked((int)MathF.Round(w / _guiScale)), checked((int)MathF.Round(h / _guiScale)));
+    }
+
     // NWNAnalog positions its panels in logical window pixels. The same
     // camera rectangle and local origin drive CX's model matrix and hit ray.
     internal static DbCamera.ViewUpscale PanelRect(DbId camera, float scale)

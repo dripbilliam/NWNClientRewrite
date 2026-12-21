@@ -28,6 +28,7 @@ var _record_probe
 var _pages_probe
 var _creation_probe
 var _loading_probe
+var _startup_probe
 var profile_submitted := false
 var _first_axis := Vector3.ZERO
 var _peak := 0.0
@@ -92,6 +93,11 @@ func _ready() -> void:
 				or get_script().resource_path != "res://tools/alloy/live_check.gd":
 			_fail("Connection status requires an isolated DensePerf functional visit")
 			return
+		var startup_mode := OS.get_environment("NWNANALOG_ALLOY_SPLASH_CHECK")
+		if startup_mode in ["click","full"]:
+			_startup_probe = preload("res://tools/alloy/startup_splash_check.gd").new()
+			_startup_probe.bind(session, startup_mode)
+			result.startupSplash = _startup_probe.data
 		result.connectStatus = []
 		result.connectPending = []
 	if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and (not result.functional_only \
@@ -1247,6 +1253,9 @@ func _check_chooser(lobby, renderer) -> String:
 
 func _process(_delta: float) -> void:
 	if session.closing: return
+	if _startup_probe != null and not _startup_probe.failure.is_empty():
+		_fail(_startup_probe.failure)
+		return
 	if _loading_probe != null and not _loading_probe.failure.is_empty():
 		_fail(_loading_probe.failure)
 		return
@@ -1266,6 +1275,7 @@ func _process(_delta: float) -> void:
 				return
 			if not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree():
 				return
+			if _startup_probe != null and not _startup_probe.menu_ready(menu.pregame): return
 			prior_view = browser.view_id
 			profile_submitted = false
 			_advance("multiplayer")

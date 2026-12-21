@@ -311,6 +311,9 @@ func _profiles_presented(success: bool) -> void:
 
 var _main_view := -1
 var _main_page: PreMain
+var _splash_only := false
+var _startup_splash
+signal startup_presented(splash, view: int, menu_shown: bool)
 var _dialog
 var _dialog_view := -1
 var _dialog_revision := -1
@@ -367,6 +370,8 @@ func _close_main() -> bool:
 	_forget_dialog()
 	var view := _main_view
 	_main_view = -1
+	_splash_only = false
+	_startup_splash = null
 	_main_size = Vector2i.ZERO
 	_root.transparent_bg = false
 	if is_instance_valid(_main_page):
@@ -457,7 +462,9 @@ func _main_frame(session, delta: float) -> void:
 	# The original main-menu panel still exists underneath pregame Options.
 	# Movie playback, loading and the browser have no such lifetime.
 	var child: bool = not browsing and ui.page in ["options", "client-settings", "keys", "video", "storage"]
-	if not shown and not child and dialog == null:
+	var splash = ui.startup_splash if not browsing and ui.page == "main" else null
+	var splash_active: bool = is_instance_valid(splash) and splash.is_native_active()
+	if not shown and not child and dialog == null and not splash_active:
 		_close_main()
 		return
 	# The server browser has its own catalog lifetime and never owns the
@@ -496,7 +503,7 @@ func _main_frame(session, delta: float) -> void:
 		if options or active != null:
 			_accept("Pregame Options requires the active main-menu catalog")
 			return
-		if (not shown and dialog == null) or not _ensure_started() or not _publish_text_inputs(): return
+		if (not shown and dialog == null and not splash_active) or not _ensure_started() or not _publish_text_inputs(): return
 		_main_serial += 1
 		var role: int = dialog.role if page == null else int(entry)
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, ui.catalog, role)): return
@@ -507,8 +514,13 @@ func _main_frame(session, delta: float) -> void:
 		else:
 			page.view = _main_view
 			if not entry and not _accept(MenuKeys.attach(_main_view)): return
-			if not _accept(page.admit()): return
+			_splash_only = splash_active and not shown
+			if not _splash_only and not _accept(page.admit()): return
+	elif _splash_only and shown and page == _main_page:
+		if not _accept(page.admit()): return
+		_splash_only = false
 	elif shown and (page != _main_page or not page.layout_ready):
+		_splash_only = false
 		_main_serial += 1
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_select", _main_view, _main_serial, int(options))): return
 		_main_page.cancel_input()
@@ -553,7 +565,8 @@ func _main_frame(session, delta: float) -> void:
 	if not _sync_profiles(_main_view, false): return
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
-		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view))
+		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view),
+		int(splash_active), splash.alpha if splash_active else 0.0)
 	_main_presenting = false
 	if _main_lost_view >= 0:
 		var lost := _main_lost_view
@@ -562,7 +575,7 @@ func _main_frame(session, delta: float) -> void:
 	if reply == "textures_pending" and size == _main_size and (_main_page == null or _main_page.presented == shown) \
 			and (active == null or active.presented) and (_login_view < 0 or _login.presented) \
 			and (dialog == null or dialog.presented or notice != null and notice.presented or _login_view >= 0): return
-	if reply == "textures_pending" or reply == "window_pending" or not _accept(reply):
+	if reply in ["textures_pending", "window_pending", "art_pending"] or not _accept(reply):
 		_profiles_presented(false)
 		_root.transparent_bg = false
 		_main_size = Vector2i.ZERO
@@ -572,12 +585,15 @@ func _main_frame(session, delta: float) -> void:
 		if active != null: active.presented = false
 		return
 	_main_size = size
+	_startup_splash = splash if splash_active else null
+	if splash_active: splash.native_presented()
 	_profiles_presented(true)
 	_root.transparent_bg = true
 	if _main_page != null: _main_page.presented = shown
 	if dialog != null: dialog.presented = notice == null and _login_view < 0
 	if notice != null: notice.presented = true
 	if active != null: active.on_presented()
+	if splash_active: startup_presented.emit(splash, _main_view, shown)
 
 # Win32 can report focus changes synchronously during surface placement.
 var _main_presenting := false
@@ -612,6 +628,11 @@ func pre_main_input(event: InputEvent) -> bool:
 					or not _notice.is_visible_in_tree(): return false
 			return _notice.input(event)
 		return _dialog.is_visible_in_tree() and _dialog.input(event)
+	if is_instance_valid(_startup_splash) and _startup_splash.is_native_active() and _startup_splash.covers_menu():
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			_startup_splash.finish()
+		# Escape follows the pregame owner's existing skip route.
+		return event is InputEventMouse
 	if not is_instance_valid(_main_page): return false
 	var menu = get_tree().get("render_menu")
 	if not is_instance_valid(menu) or not is_instance_valid(menu.pregame): return false
