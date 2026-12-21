@@ -648,6 +648,9 @@ func alloy_dialog():
 		"package-school":return school
 		"package-spells":return spells
 		"package-associate":return associate
+		"customizebutton","appearance":
+			var tail=alloy_creator.tail
+			if is_instance_valid(tail) and tail.stage in ["preparing","appearance"]:return tail.appearance
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:

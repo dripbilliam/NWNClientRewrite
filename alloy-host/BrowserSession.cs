@@ -111,6 +111,30 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreAppearancePlace(int view, int x, int y, int pressed, int hover, int enabled,
+        int board, int skin, int hair, int tattoo1, int tattoo2)
+    {
+        try
+        {
+            RequireBrowser(view).PlaceAppearance(x, y, pressed, hover, enabled, board, skin, hair, tattoo1, tattoo2);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreAppearanceColor(int view, int x, int y, float* output)
+    {
+        try
+        {
+            if (output == null) throw new ArgumentNullException(nameof(output));
+            RequireBrowser(view, true).AppearanceColor(x, y).CopyTo(new Span<float>(output, 2));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreDetailsPlace(int view, int x, int y, int pressed, int hover, int enabled, int checks,
                                       int scroll, float sizeTime, float* metrics)
     {

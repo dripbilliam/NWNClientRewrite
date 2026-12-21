@@ -360,7 +360,7 @@ internal sealed partial class LiveArea
         }
     }
 
-    private static unsafe void RequestGuiView(DbId scene, DbId camera)
+    private static unsafe void RequestGuiView(DbId scene, DbId camera, bool perspective = false)
     {
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.Cameras.Valid(camera) || SceneDb.CamScene[camera.Index] != scene)
             throw new InvalidOperationException("Missing native GUI scene or camera.");
@@ -370,7 +370,7 @@ internal sealed partial class LiveArea
         int view = frame.ViewCount;
         ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(shell);
         if (frame.ViewCount != view + 1 || DbFeed.ViewCount != frame.ViewCount ||
-            frame.Views[view].World || frame.Views[view].Perspective ||
+            frame.Views[view].World || frame.Views[view].Perspective != perspective ||
             frame.Views[view].Scene != scene || frame.Views[view].Camera != camera)
             throw new InvalidOperationException("CX rejected a native GUI view.");
     }

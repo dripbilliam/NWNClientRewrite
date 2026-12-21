@@ -370,6 +370,11 @@ struct Client {
  decltype(pre_creation_place) pre_radio_place;
  decltype(pre_browser_place) pre_skills_place;
  int (*pre_domains_place)(int, int, int, int, int, int, int, int, int, int);
+ int (*pre_appearance_begin)(int, int);
+ int (*pre_appearance_piece)(int, int, const char*, const char*, double, int, const char*, int, const char*, int, int, const int32_t*, int);
+ int (*pre_appearance_pose)(int, int, double, double, double, const char*);
+ int (*pre_appearance_color)(int, int, int, float*);
+ int (*pre_appearance_place)(int, int, int, int, int, int, int, int, int, int, int);
  int (*pre_feats_place)(int, int, int, int, int, int, int, int, int);
  int (*pre_spells_place)(int, int, int, int, int, int, int, int, int, int, int, int);
  decltype(pre_creation_place) pre_portrait_begin;
@@ -591,6 +596,11 @@ void bind_client() {
  bind("PreRadioPlace", api.pre_radio_place);
  bind("PreSkillsPlace", api.pre_skills_place);
  bind("PreDomainsPlace", api.pre_domains_place);
+ bind("PreAppearanceBegin", api.pre_appearance_begin);
+ bind("PreAppearancePiece", api.pre_appearance_piece);
+ bind("PreAppearancePose", api.pre_appearance_pose);
+ bind("PreAppearanceColor", api.pre_appearance_color);
+ bind("PreAppearancePlace", api.pre_appearance_place);
  bind("PreFeatsPlace", api.pre_feats_place);
  bind("PreSpellsPlace", api.pre_spells_place);
  bind("PrePortraitBegin", api.pre_portrait_begin);
@@ -1000,7 +1010,7 @@ GDExtensionInterfaceStringNewWithUtf8Chars make_string;
 GDExtensionInterfaceStringToUtf8Chars utf8;
 GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes, as_vector3;
 GDExtensionTypeFromVariantConstructorFunc as_vertices, as_indices, as_scalars;
-GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector3, from_rect2;
+GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector2, from_vector3, from_rect2;
 GDExtensionInterfaceVariantNewCopy copy_variant;
 GDExtensionInterfaceVariantConstruct construct_variant;
 GDExtensionInterfaceVariantDestroy destroy_variant;
@@ -1054,6 +1064,7 @@ struct Variant {
  explicit Variant(const char* value) { from_string(data, Text(value).data); }
  explicit Variant(int64_t value) { from_int(data, &value); }
  explicit Variant(double value) { from_double(data, &value); }
+ explicit Variant(std::array<float, 2>& xy) { from_vector2(data, xy.data()); }
  explicit Variant(float* xyz) { from_vector3(data, xyz); }
  explicit Variant(std::array<float, 4>& rect) { from_rect2(data, rect.data()); }
  explicit Variant(GDExtensionVariantType kind) {
@@ -1726,7 +1737,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1802,6 +1813,11 @@ Method methods[] = {
  {Op::PreCreationPlace, "pre_creation_place", "iiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "encouraged"}},
  {Op::PreSkillsPlace, "pre_skills_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "selected", "busy"}},
  {Op::PreDomainsPlace, "pre_domains_place", "iiiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "one_id", "two_id", "available_index", "chosen_index"}},
+ {Op::PreAppearanceBegin, "pre_appearance_begin", "ii", {"view", "revision"}},
+ {Op::PreAppearancePiece, "pre_appearance_piece", "iissfisisiiI", {"view", "revision", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap", "parent", "graft", "rows"}},
+ {Op::PreAppearancePose, "pre_appearance_pose", "iifffs", {"view", "revision", "yaw", "pitch", "zoom", "animation"}},
+ {Op::PreAppearanceColor, "pre_appearance_color", "iii", {"view", "x", "y"}},
+ {Op::PreAppearancePlace, "pre_appearance_place", "iiiiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "board", "skin", "hair", "tattoo1", "tattoo2"}},
  {Op::PreFeatsPlace, "pre_feats_place", "iiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "available_selected", "known_selected", "busy"}},
  {Op::PreSpellsPlace, "pre_spells_place", "iiiiiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "available_selected", "known_selected", "busy", "level", "empty", "cannot_learn"}},
  {Op::PrePortraitBegin, "pre_portrait_begin", "iiiiiii", {"view", "count", "selected", "choices", "range", "step", "columns"}},
@@ -2474,6 +2490,28 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreDomainsPlace:
    rc = client.pre_domains_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
      integers[6], integers[7], integers[8], integers[9]);
+   break;
+  case Op::PreAppearanceBegin:
+   rc = client.pre_appearance_begin(integers[0], integers[1]);
+   break;
+  case Op::PreAppearancePiece: {
+   PackedInput rows(args[11], as_indices);
+   rc = client.pre_appearance_piece(integers[0], integers[1], text[0].c_str(), text[1].c_str(), numbers[4], integers[5],
+                                    text[2].c_str(), integers[7], text[3].c_str(), integers[9], integers[10], rows.indices(), rows.count);
+   break;
+  }
+  case Op::PreAppearancePose:
+   rc = client.pre_appearance_pose(integers[0], integers[1], numbers[2], numbers[3], numbers[4], text[0].c_str());
+   break;
+  case Op::PreAppearanceColor: {
+   std::array<float, 2> point{};
+   rc = client.pre_appearance_color(integers[0], integers[1], integers[2], point.data());
+   if (!rc) result.emplace(point);
+   break;
+  }
+  case Op::PreAppearancePlace:
+   rc = client.pre_appearance_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+     integers[6], integers[7], integers[8], integers[9], integers[10]);
    break;
   case Op::PreFeatsPlace:
    rc = client.pre_feats_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
@@ -4367,7 +4405,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxChatKey ||
        method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
        method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
-       method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||
+       method.op == Op::PreAppearanceColor || method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||
        method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace || method.op == Op::PreListWindow || method.op == Op::PreLoginDrop ||
        method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
        method.op == Op::CxChatHit ||
@@ -4477,9 +4515,10 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  from_string = from_type(GDEXTENSION_VARIANT_TYPE_STRING);
  from_int = from_type(GDEXTENSION_VARIANT_TYPE_INT);
  from_double = from_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
+ from_vector2 = from_type(GDEXTENSION_VARIANT_TYPE_VECTOR2);
  from_vector3 = from_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
  from_rect2 = from_type(GDEXTENSION_VARIANT_TYPE_RECT2);
- if (!as_int || !as_double || !as_string || !as_bytes || !as_vector3 || !from_string || !from_int || !from_double || !from_vector3 || !from_rect2) return false;
+ if (!as_int || !as_double || !as_string || !as_bytes || !as_vector3 || !from_string || !from_int || !from_double || !from_vector2 || !from_vector3 || !from_rect2) return false;
  init->minimum_initialization_level = GDEXTENSION_INITIALIZATION_SCENE;
  init->userdata = nullptr;
  init->initialize = initialize;

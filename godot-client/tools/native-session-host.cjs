@@ -1635,12 +1635,26 @@ async function finish(reason){
       [h.view,h.scene,h.camera,h.panel,h.issued,h.presents,h.text,h.inputBytes,h.vertices,
        s.scene,s.camera,s.list,s.count].every(positive);
     };
+    const verifiedAppearance=(a,first,last)=>{
+     const batch=values=>Array.isArray(values)&&values.length===4&&values.every(positive);
+     return !!a&&a.previous===first&&positive(a.view)&&a.view>first&&a.returnedView===last&&last>a.view&&
+      [a.panel,a.scene,a.camera,a.viewer,a.lens,a.outfits,a.board].every(positive)&&a.viewer!==a.scene&&a.lens!==a.camera&&
+      typeof a.model==='string'&&a.model.startsWith('sceneGUI_guiModelView')&&Number.isFinite(a.angle)&&a.angle>0&&
+      [a.head,a.initial,a.prior,a.clothing,a.skin,a.selected,a.skinned,a.palettes].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+      a.initial!==a.head&&a.clothing<a.outfits&&a.prior<a.outfits&&(a.outfits===1||a.prior!==a.clothing)&&
+      a.selected===(a.skin===1?2:1)&&a.palettes===a.skinned&&
+      JSON.stringify(a.picks)==='[8,19,23,24,28,1]'&&batch(a.revisions)&&batch(a.pieces)&&batch(a.issued)&&
+      a.revisions.every((v,i,r)=>!i||v>r[i-1])&&a.legacyIdle===true&&a.stale===true&&a.cancelled===true&&a.unchanged===true;
+    };
     const verifiedPackageChoices=(p,join)=>{
      const {associate,associateOK,domains,domainsOK,school,schoolOK,feats,spells,spellsOK,packages,skills,finalView}=p;
+     const preview=join===0&&process.env.NWNANALOG_ALLOY_CREATION_CLASS==='3'&&process.env.NWNANALOG_ALLOY_APPEARANCE_CHECK==='1';
+     if(!preview&&p.appearance!==undefined)return false;
      if(join===0&&process.env.NWNANALOG_ALLOY_CREATION_CLASS==='3')return domains===undefined&&domainsOK===undefined&&
       school===undefined&&schoolOK===undefined&&feats===undefined&&spells===undefined&&spellsOK===undefined&&
       verifiedAssociate(associate,skills.returnedView,associate?.returnedView,packages,false)&&
-      verifiedAssociate(associateOK,associate.returnedView,finalView,packages,true);
+      verifiedAssociate(associateOK,associate.returnedView,preview?p.appearance?.previous:finalView,packages,true)&&
+      (!preview||verifiedAppearance(p.appearance,associateOK.returnedView,finalView));
      if(associate!==undefined||associateOK!==undefined)return false;
      if(join===1)return packages.classId===1&&domains===undefined&&domainsOK===undefined&&
       school===undefined&&schoolOK===undefined&&verifiedFeats(feats,spells?.view)&&

@@ -9,6 +9,7 @@ const CHANNELS=[6,7,4,5,2,3]
 # Each bank reserves 256 rows, even when its TGA fills fewer rows.
 const WORLD_BANKS = [0,1,2,3,4,4,5,5,6,6]
 const WORN_BANKS = [0,1,2,2,4,4,5,5,6,6]
+const Items = preload("res://systems/native_data/item_appearance.gd")
 var failure:=""
 var warnings: Array=[]
 func row(tables: Dictionary, name: String, index: int) -> Dictionary:
@@ -60,7 +61,8 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, mast
 			return {}
 		colors.append(WORLD_BANKS[layer] * 256 + value if master_rows else value)
 		worn.append(WORN_BANKS[layer] * 256 + value if master_rows else value)
-	var result:={"model":race,"parts":[],palette_field:colors,"sourceIndex":int(object.id),"attachments":[]}
+	var result:={"model":race,"parts":[],palette_field:colors,"attachments":[]}
+	if object.has("id"): result.sourceIndex = int(object.id)
 	var a: Dictionary=object.appearance
 	if str(original.get("MODELTYPE",""))!="P":
 		append_tail_wings(result,a,original,tables,colors,palette_field)
@@ -141,3 +143,36 @@ func candidates(primary: String, fallback: String, gender: String, pheno: String
 		var bounded: String=name.left(16)
 		if not output.has(bounded): output.append(bounded)
 	return output
+
+# Physical names and anchor rules are shared by world bodies and the private
+# character creation draft. The draft has no world ID or gameplay rig.
+static func body_pieces(body: Dictionary, native_materials: bool) -> Array:
+	var root := {"model":body.model,"fallbackModel":body.get("fallbackModel",""),"anchor":"","follow":true}
+	if native_materials: root.plt_rows = body.plt_rows
+	var pieces := [root]
+	for part in body.parts:
+		var piece: Dictionary = part.duplicate()
+		piece.anchor = part.get("node","") if part.get("node") != null else ""
+		piece.follow = int(part.get("partIndex",-1)) == 18
+		if native_materials and not str(piece.anchor).is_empty(): piece.graft = true
+		pieces.append(piece)
+	return pieces
+
+static func available_model(piece: Dictionary, catalog, native_materials: bool) -> String:
+	var name := str(piece.model)
+	if not Items.model_available(catalog, name, native_materials):
+		name = str(piece.get("fallbackModel", ""))
+		if name.is_empty() or not Items.model_available(catalog, name, native_materials): return ""
+	return name
+
+static func select_bitmap(piece: Dictionary, catalog) -> void:
+	piece.bitmap = ""
+	piece.is_plt = false
+	for candidate: String in piece.get("pltCandidates", []):
+		if not catalog.has_resource(candidate, 6): continue
+		# Worn body and cloak replacement may use an ordinary image with
+		# the same name. The catalog chooses its actual format.
+		var worn: bool = piece.has("partIndex") or int(piece.get("nativeVisualScope",-1)) == 243
+		piece.bitmap = candidate
+		piece.is_plt = not worn or catalog.raster_type(candidate) == 0
+		break

@@ -53,6 +53,35 @@ func editable(kind:String)->bool:
 	# original177c flag is true for a non-P model and disables these controls.
 	if source.get("appearanceValid")!=true or not source.get("modelType") is String or str(source.modelType).to_upper()!="P":return false
 	return kind!="clothes" or source.get("customizeMode")==0
+func can_choose(tag: String) -> bool:
+	var kind: String = tag.get_slice("_", 0)
+	if not editable(kind): return false
+	match kind:
+		"body":
+			return whole(value.get("phenotype"), 255) and (source.get("enabledPhenotypes") is int or source.get("enabledPhenotypes") is float)
+		"head":
+			return whole(value.get("head"), 65535) and source.get("headIndexComplete") == true and source.get("heads") is Dictionary
+		"tattoo":
+			return whole(value.get("tattooPattern"), 15) and value.get("bodyParts") is Array
+		"clothes":
+			return source.get("clothing") is Array and not source.clothing.is_empty() and whole(value.get("clothingIndex"), source.clothing.size() - 1)
+		"skin", "hair", "tattoo1", "tattoo2":
+			return whole(source.get("paletteSizes", {}).get(tag), 65535) and int(source.paletteSizes[tag]) > 0
+	return false
+
+# Both preview clients use the garment from the validated private UTI. The
+# character's skin parts are independent of the nineteen worn part values.
+static func preview_facts(race_id: int, appearance_id: int, data: Dictionary, document: Dictionary) -> Dictionary:
+	var body: Array = []
+	for index in 19: body.append({"index":index, "value":int(data.skinParts[index])})
+	var garment := {"modelType":3, "parts":data.bodyParts.duplicate(), "colors":data.materialColors.duplicate()}
+	if document.get("field_types", {}).get(0, {}).get("BaseItem") == 5 and document.get("root", {}).get("BaseItem") is int:
+		garment.baseItem = document.root.BaseItem
+	return {"appearance":{"appearance":appearance_id, "gender":int(data.gender), "phenotype":int(data.phenotype),
+			"head":int(data.head), "skin":int(data.skin), "hair":int(data.hair), "tattoo1":int(data.tattoo1),
+			"tattoo2":int(data.tattoo2), "bodyParts":body, "equipment":[{"slot":2, "item":garment}]},
+			"replicated":{"animation":0, "stats":{"racialType":race_id}}}
+
 func step(kind:String,direction:int)->bool:
 	failure=""
 	if direction not in [-1,1] or not editable(kind):return false

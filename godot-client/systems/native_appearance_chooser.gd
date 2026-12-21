@@ -100,13 +100,7 @@ func attach_preview()->void:
 func refresh()->void:
 	if not layout_ready:return
 	for tag in plan.controls:
-		var kind:String=tag.split("_")[0];var can:bool=state.editable(kind)
-		if kind=="body":can=can and State.whole(state.value.get("phenotype"),255) and (state.source.get("enabledPhenotypes") is int or state.source.get("enabledPhenotypes") is float)
-		elif kind=="head":can=can and State.whole(state.value.get("head"),65535) and state.source.get("headIndexComplete")==true and state.source.get("heads") is Dictionary
-		elif kind=="tattoo" and tag.contains("_"):can=can and State.whole(state.value.get("tattooPattern"),15) and state.value.get("bodyParts") is Array
-		elif kind=="clothes":can=can and state.source.get("clothing") is Array and not state.source.clothing.is_empty() and State.whole(state.value.get("clothingIndex"),state.source.clothing.size()-1)
-		elif tag in ["skin","hair","tattoo1","tattoo2"]:can=can and State.whole(state.source.get("paletteSizes",{}).get(tag),65535) and int(state.source.paletteSizes[tag])>0
-		buttons[tag].disabled=not can
+		buttons[tag].disabled=not state.can_choose(tag)
 	refresh_swatches()
 func refresh_swatches()->void:
 	#8eb480/94: ReplaceTexturePLT on gui_replace01 only. The high BYTE

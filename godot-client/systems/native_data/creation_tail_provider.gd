@@ -130,7 +130,7 @@ static func palette_sizes(metadata:Dictionary)->Dictionary:
 		if not value is Dictionary or value.get("format")!="rgba8" or value.get("width")!=256 or not whole(value.get("height"),65535,1):return pending("The active palette dimensions/pixels are unavailable: "+PALETTES[field])
 		result[field]=int(value.height)
 	return {"ready":true,"value":result}
-static func appearance(tables:Dictionary,selection:Dictionary,model_names:Array,loads:Dictionary,palettes:Dictionary)->Dictionary:
+static func appearance(tables:Dictionary,selection:Dictionary,model_names:Array,loads:Dictionary,palettes:Dictionary,active_sizes:Variant=null)->Dictionary:
 	if not present_table(tables,"racialtypes") or not present_table(tables,"appearance") or not present_table(tables,"chargenclothes"):return pending("Active native appearance tables are unavailable.")
 	if selection.get("mode") not in [0,1] or not whole(selection.get("raceId"),65535) or not whole(selection.get("gender"),255):return pending("The native appearance selection is unavailable.")
 	var appearance_id:=Tables.integer(tables.racialtypes,int(selection.raceId),"Appearance")
@@ -146,7 +146,15 @@ static func appearance(tables:Dictionary,selection:Dictionary,model_names:Array,
 		# Non-P controls are all disabled. Only the original single current-head
 		# presence check is needed; do not scan/publish a fake choice index.
 		head_set={"ready":true,"prefix":prefix.value,"heads":{}}
-	var sizes:=palette_sizes(palettes) if editable else {"ready":true,"value":{}}
+	var sizes:={"ready":true,"value":{}}
+	if editable:
+		if active_sizes==null:sizes=palette_sizes(palettes)
+		else:
+			# The native catalog owner already read the TGA dimensions.
+			# Only CX needs the pixels for its PLT rows.
+			for field in PALETTES:
+				if not whole(active_sizes.get(field),65535,1):return pending("Missing palette dimensions: "+PALETTES[field])
+				sizes.value[field]=int(active_sizes[field])
 	if not head_set.ready:return head_set
 	if not sizes.ready:return sizes
 	var value:Dictionary={}

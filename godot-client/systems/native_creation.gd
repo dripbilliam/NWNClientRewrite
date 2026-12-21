@@ -150,12 +150,9 @@ func source_child_requested(tag: String,value_ticket: Array) -> void:
 		# The appearance and voice children own these resources only while
 		# the creation workflow needs them. CG_MAIN never opens a generic wizard.
 		var menu=get_tree().render_menu.pregame
-		var surface=preload("res://systems/creation_preview.gd").new()
-		add_child(surface)
-		surface.set_active(false)
 		var player=preload("res://systems/creation_audio.gd").new()
 		add_child(player)
-		_attach_creation_media(surface,player)
+		_attach_creation_voice(player)
 		tail=preload("res://systems/native_creation_tail.gd").new()
 		add_child(tail)
 		tail.configure(self,menu.painter,menu.text,menu.catalog,menu.cache_path)
@@ -577,6 +574,8 @@ func commit_source_alignment(selected: int,identity: Array) -> Dictionary:
 	render();result.accepted=true;return result
 func _attach_creation_media(surface,player) -> void:
 	preview=preload("res://systems/native_creation_preview.gd").new(); add_child(preview); preview.configure(ui,surface,assets)
+	_attach_creation_voice(player)
+func _attach_creation_voice(player) -> void:
 	voice=preload("res://systems/native_creation_voice.gd").new(); add_child(voice); voice.configure(ui.catalog,player)
 func configure(owner,use_alloy:=false) -> void:
 	alloy=use_alloy
@@ -643,7 +642,10 @@ func open(scope: int) -> void:
 	if alloy: source_frontend.main.show_loading()
 	request.emit({"kind":"native-creation-begin","connection":connection,"draft":draft_scope})
 	for name in ["packages","appearance","gender","phenotype","soundset","chargenclothes","masterfeats"]: table(name)
-	for pair in [["skin","pal_skin01"],["hair","pal_hair01"],["tattoo1","pal_tattoo01"],["tattoo2","pal_tattoo01"]]: enqueue(str(pair[1]),3,"palette",str(pair[0]))
+	if alloy:
+		for name in ["capart","parts_robe","racialtypes"]:table(name)
+	for palette in preload("res://systems/native_data/creation_tail_provider.gd").PALETTES.values():
+		enqueue(palette,3,"palette",palette)
 	render()
 func table(name: String) -> void:
 	if rules.present(name) and not rules.tables.has(name.to_lower()): enqueue(name.to_lower(),2017,"table",name.to_lower())
@@ -664,7 +666,12 @@ func prepared(id: int,result: Dictionary) -> void:
 		associate_table_revision+=1
 		if job.key=="ruleset":ui.text.publish_table(job.key,result.value);synchronize_source_tables()
 		else:publish_source_table(job.key,result.value)
-	elif job.kind=="palette": rules.palette_sizes[job.key]=result.bytes.decode_u16(14) if result.bytes.size()>=18 else 0
+	elif job.kind=="palette":
+		var palettes:=preload("res://systems/native_data/creation_tail_provider.gd").PALETTES
+		var bytes: PackedByteArray=result.bytes
+		var height:=bytes.decode_u16(14) if bytes.size()>=18 and bytes.decode_u16(12)==256 else 0
+		for field in palettes:
+			if palettes[field]==job.key:rules.palette_sizes[field]=height
 	elif job.kind=="associate":associate_templates[job.key]=result.value
 	if not associate_preview.is_empty():project_associate()
 	if phase=="editing" and job.kind=="table" and is_instance_valid(source_frontend) and source_frontend.child=="package-associate":refresh_source()

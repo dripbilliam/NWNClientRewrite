@@ -38,10 +38,9 @@ func prepared(id: int,result: Dictionary) -> void:
 	if result.value.get("field_types",{}).get(0,{}).get("BaseItem")==5 and armor.get("BaseItem") is int:object.appearance.equipment[0].item.baseItem=armor.BaseItem
 	queue_model(object,diagnostics)
 static func source_object(race_id: int,appearance_id: int,value: Dictionary,document: Dictionary) -> Dictionary:
-	var body: Array=[]
-	for index in 19:body.append({"index":index,"value":int(value.skinParts[index])})
-	var object:={"id":1,"areaId":0,"objectType":5,"appearance":{"appearance":appearance_id,"gender":int(value.gender),"phenotype":int(value.phenotype),"head":int(value.head),"skin":int(value.skin),"hair":int(value.hair),"tattoo1":int(value.tattoo1),"tattoo2":int(value.tattoo2),"bodyParts":body,"equipment":[{"slot":2,"item":{"modelType":3,"parts":value.bodyParts.duplicate(),"colors":value.materialColors.duplicate()}}]},"replicated":{"position":[0,0,0],"orientation":[0,1,0],"animation":0,"stats":{"racialType":race_id}}}
-	if document.get("field_types",{}).get(0,{}).get("BaseItem")==5 and document.get("root",{}).get("BaseItem") is int:object.appearance.equipment[0].item.baseItem=document.root.BaseItem
+	var object := preload("res://systems/native_data/creation_appearance_state.gd").preview_facts(race_id,appearance_id,value,document)
+	object.merge({"id":1,"areaId":0,"objectType":5})
+	object.replicated.merge({"position":[0,0,0],"orientation":[0,1,0]})
 	return object
 func refresh_source(race_id: int,appearance_id: int,value: Dictionary,document: Dictionary,scope: Array) -> void:
 	if dead or not view.active:return

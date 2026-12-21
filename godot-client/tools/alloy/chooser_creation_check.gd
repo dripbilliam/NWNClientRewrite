@@ -25,6 +25,7 @@ var _skills_probe
 var _feats_probe
 var _spells_probe
 var _package_retry
+var _appearance_probe
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -249,6 +250,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not is_instance_valid(front) or not front.wanted: return ""
 	if receipt.has("view") and front.generation != _generation: return "Creation draft generation changed"
 	if not front.child.is_empty():
+		if _appearance_probe != null: return _appearance_probe.poll(session, creator)
 		if _package_retry != null: return _package_retry.poll(session, creator)
 		if front.child == "package-feats" and _feats_probe == null:
 			if _skills_probe == null or not _skills_probe.accepted(creator): return "Unexpected transfer to Feats"
@@ -269,7 +271,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not front.main.is_visible_in_tree(): return ""
 	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
 		return "A child covered CG_MAIN before the next draft action"
-	if _package_retry != null: _child_view = _package_retry.retired_view
+	if _appearance_probe != null: _child_view = _appearance_probe.retired_view
+	elif _package_retry != null: _child_view = _package_retry.retired_view
 	elif _spells_probe != null: _child_view = _spells_probe.retired_view
 	elif _feats_probe != null: _child_view = _feats_probe.retired_view
 	elif _skills_probe != null: _child_view = _skills_probe.retired_view
@@ -390,7 +393,10 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		_skills_probe = preload("res://tools/alloy/chooser_skills_check.gd").new()
 		return _skills_probe.begin(session, creator, receipt)
 	if not receipt.has("finalView"):
-		if _package_retry != null:
+		if _appearance_probe != null:
+			var result: String = _appearance_probe.finish(creator, receipt, panel)
+			if not result.is_empty(): return result
+		elif _package_retry != null:
 			var result: String = _package_retry.finish(creator, receipt, panel)
 			if not result.is_empty(): return result
 			if (receipt.has("domains") and not receipt.has("domainsOK")) \
@@ -420,6 +426,9 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 			else:
 				_package_retry = preload("res://tools/alloy/chooser_domains_check.gd").new()
 			return _package_retry.begin(session, creator, receipt)
+		if _appearance_probe == null and receipt.has("associateOK") and OS.get_environment("NWNANALOG_ALLOY_APPEARANCE_CHECK") == "1":
+			_appearance_probe = preload("res://tools/alloy/chooser_appearance_check.gd").new()
+			return _appearance_probe.begin(session, creator, receipt)
 		_final_panel = int(panel.panel)
 		Pointer._button(session.root, box.get_center(), true)
 		receipt.picks.append(2)

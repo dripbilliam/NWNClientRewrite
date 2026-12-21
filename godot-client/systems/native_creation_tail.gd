@@ -9,6 +9,7 @@ class Preparation extends RefCounted:
 	var catalog
 	var tables: Dictionary={}
 	var selection: Dictionary={}
+	var active_sizes: Variant=null
 	var result: Dictionary={}
 	func run() -> void:
 		var index_began:=Time.get_ticks_usec();var names: Array=catalog.resource_names(2002);var index_ms: float=(Time.get_ticks_usec()-index_began)/1000.0;var loads: Dictionary={};var palettes: Dictionary={};var palette_hashes: Dictionary={}
@@ -20,6 +21,10 @@ class Preparation extends RefCounted:
 			if not catalog.has_resource(name,2025):loads[name]={"status":"absent"};continue
 			var bytes: PackedByteArray=catalog.get_resource(name,2025);var parser=preload("res://systems/native_data/gff_document.gd").new();var document:=parser.parse(bytes,"UTI ")
 			loads[name]={"status":"ready" if catalog.failure.is_empty() and parser.failure.is_empty() else "decode-failed","document":document,"sha256":preload("res://systems/native_data/prepared_cache.gd").digest(bytes)}
+		if active_sizes!=null:
+			result=Provider.appearance(tables,selection,names,loads,{},active_sizes)
+			if result.ready:result.loads=loads
+			return
 		for name in Provider.PALETTES.values():
 			if palettes.has(name):continue
 			var bytes: PackedByteArray=catalog.get_resource(name,3);var parser=preload("res://systems/native_data/texture_data.gd").new();palettes[name]=parser.parse(bytes,3) if catalog.failure.is_empty() else {};palette_hashes[name]=preload("res://systems/native_data/prepared_cache.gd").digest(bytes)
@@ -59,11 +64,42 @@ func measured(event: String,began: int) -> void:
 	if callback_timings.size()>64:callback_timings.pop_front()
 func configure(owner,painter,text,base_catalog,cache_path: String) -> void:
 	creator=owner;front=owner.source_frontend
-	appearance=preload("res://systems/native_appearance_chooser.gd").new();front.surface.add_child(appearance);appearance.configure(painter,text,base_catalog,cache_path);appearance.prepared.connect(place);appearance.finished.connect(appearance_result);appearance.preview_attached.connect(attach_preview);appearance.preview_changed.connect(preview_changed);appearance.start()
-	information=preload("res://systems/native_character_info_chooser.gd").new();front.surface.add_child(information);information.configure(painter,text,base_catalog,cache_path);information.prepared.connect(place);information.finished.connect(information_result);information.voice_requested.connect(voice_requested);information.random_requested.connect(random_requested);information.start()
+	if creator.alloy:
+		appearance=load("res://tools/alloy/cx_creation_appearance.gd").new()
+		front.add_child(appearance)
+		appearance.setup(creator,front,text,base_catalog)
+		appearance.set_modal_owner(creator.ui.modal_order,"other")
+	else:
+		appearance=preload("res://systems/native_appearance_chooser.gd").new()
+		front.surface.add_child(appearance)
+		appearance.configure(painter,text,base_catalog,cache_path)
+		appearance.prepared.connect(place)
+		appearance.preview_attached.connect(attach_preview)
+		appearance.start()
+		configure_information(painter,text,base_catalog,cache_path)
+	appearance.finished.connect(appearance_result)
+	appearance.preview_changed.connect(preview_changed)
 	names=preload("res://systems/native_character_names.gd").new();add_child(names);names.prepared.connect(names_prepared);names.names_ready.connect(names_ready)
-	creator.preview.retirement_drained.connect(preview_drained)
+	if not creator.alloy:creator.preview.retirement_drained.connect(preview_drained)
 	front.get_viewport().size_changed.connect(place)
+
+func configure_information(painter,text,base_catalog,cache_path: String) -> void:
+	information=preload("res://systems/native_character_info_chooser.gd").new()
+	front.surface.add_child(information)
+	information.configure(painter,text,base_catalog,cache_path)
+	information.prepared.connect(place)
+	information.finished.connect(information_result)
+	information.voice_requested.connect(voice_requested)
+	information.random_requested.connect(random_requested)
+	information.start()
+
+func open_appearance() -> void:
+	if creator.alloy:
+		front.surface.visible=false
+		appearance.open_choice()
+		show_status()
+	else:appearance.open()
+
 func signature() -> Array:
 	var d: Dictionary=creator.rules.draft
 	return [d.get("raceId"),d.get("gender"),d.get("classId"),d.get("lawChaos"),d.get("goodEvil"),d.get("packageId")]
@@ -78,16 +114,17 @@ func open_transaction(value_ticket: Array) -> void:
 	if int(front.context.get("customizeMode",0))!=0:
 		failure="Existing-character customization is unavailable.";front.accept_child(value_ticket,2);return
 	identity=creator.summary_identity();ticket=value_ticket.duplicate();source_signature=signature();text_revision=int(creator.ui.text.revision);stage="preparing";failure=""
-	appearance.set_context({},ticket);appearance.open();place()
+	appearance.set_context({},ticket);open_appearance();place()
 	if task>=0:preparation_queued=true;return
 	start_preparation()
 func start_preparation() -> void:
 	var d: Dictionary=creator.rules.draft;work=Preparation.new();work.catalog=creator.ui.catalog.fork()
 	work.tables=Snapshot.capture(creator.rules.tables,int(d.raceId))
+	if creator.alloy:work.active_sizes=creator.rules.palette_sizes.duplicate()
 	work.selection={"mode":0,"classes":[int(d.classId)],"raceId":int(d.raceId),"gender":int(d.gender),"lawChaos":int(d.lawChaos),"goodEvil":int(d.goodEvil),"phenotype":255,"head":int(d.head),"skin":int(d.skin),"hair":int(d.hair),"tattoo1":int(d.tattoo1),"tattoo2":int(d.tattoo2)}
 	work_generation=generation;task=WorkerThreadPool.add_task(work.run,false,"Native creation tail resources")
 func _process(_delta: float) -> void:
-	if restore_pending and creator.preview.retiring.is_empty():restore_surface()
+	if not creator.alloy and restore_pending and creator.preview.retiring.is_empty():restore_surface()
 	if not ticket.is_empty() and not current():
 		var old:=ticket.duplicate();var accepted:=parent_current();retire()
 		if accepted:front.accept_child(old,2)
@@ -102,15 +139,19 @@ func _process(_delta: float) -> void:
 		return
 	if not current() or work_generation!=generation:return
 	if not result.get("ready",false):failure=str(result.get("reason","Native appearance is unavailable."));show_status();return
-	prepared=result;stage="appearance";appearance.set_context(prepared.context,ticket);appearance.open();place()
+	prepared=result;stage="appearance";appearance.set_context(prepared.context,ticket);open_appearance();place()
 func place() -> void:
 	if closed or not is_instance_valid(front):return
 	var extent: Vector2=front.get_viewport().get_visible_rect().size
 	for pane in [appearance,information]:
-		if pane.size.x<=0 or pane.size.y<=0:continue
+		if not pane is Control or pane.size.x<=0 or pane.size.y<=0:continue
 		var factor:=minf(1,minf(extent.x/pane.size.x,extent.y/pane.size.y));pane.scale=Vector2.ONE*factor;pane.position=(extent-pane.size*factor)*.5
 	show_status()
 func show_status() -> void:
+	if creator.alloy:
+		if stage in ["preparing","appearance"]:
+			appearance.set_status(failure if not failure.is_empty() else "Preparing appearance…" if stage=="preparing" else "")
+		return
 	if not is_instance_valid(appearance.preview_slot):return
 	if appearance.buttons.has("okbutton"):appearance.buttons.okbutton.disabled=stage!="appearance"
 	if not is_instance_valid(status_label):
@@ -143,9 +184,13 @@ func apply_preview(value: Dictionary,value_ticket: Array) -> void:
 	if choice.is_empty():return
 	var document: Dictionary=prepared.loads.get(str(choice.resRef),{}).get("document",{})
 	var verified:=TailBic.private_outfit(document,value,choice)
-	if not verified.ready:failure=verified.reason;return
+	if not verified.ready:failure=verified.reason;show_status();return
 	var data:=value.duplicate(true);data.gender=int(creator.rules.draft.gender)
-	creator.preview.refresh_source(int(creator.rules.draft.raceId),int(prepared.provenance.appearanceId),data,document,ticket)
+	if creator.alloy:
+		failure=appearance.present_preview(int(creator.rules.draft.raceId),int(prepared.provenance.appearanceId),data,document,ticket)
+		show_status()
+	else:
+		creator.preview.refresh_source(int(creator.rules.draft.raceId),int(prepared.provenance.appearanceId),data,document,ticket)
 func outfit(value: Dictionary) -> Dictionary:
 	for choice in prepared.get("context",{}).get("clothing",[]):
 		if int(choice.id)==int(value.get("clothes",-1)) and choice.resRef==value.get("clothingResRef"):return choice
@@ -165,16 +210,21 @@ func appearance_result(accepted: bool,value: Dictionary,value_ticket: Array) -> 
 func apply_appearance(accepted: bool,value: Dictionary,value_ticket: Array) -> void:
 	if not current() or ticket!=value_ticket:return
 	if not accepted:finish(2);return
-	if stage!="appearance":appearance.open();return
-	if value!=appearance.state.snapshot():failure="The current appearance selection has changed.";appearance.open();show_status();return
+	if stage!="appearance":open_appearance();return
+	if value!=appearance.state.snapshot():failure="The current appearance selection has changed.";open_appearance();show_status();return
 	var choice:=outfit(value);var patch:=TailBic.first_level(int(prepared.provenance.appearanceId),value,choice)
-	if not patch.ready:failure=patch.reason;appearance.open();show_status();return
+	if not patch.ready:failure=patch.reason;open_appearance();show_status();return
 	var d: Dictionary=creator.rules.draft
 	for field in ["head","phenotype","clothes","skin","hair","tattoo1","tattoo2"]:d[field]=value[field]
 	d.sourceTailAppearance={"mode":0,"appearanceId":int(prepared.provenance.appearanceId),"value":value.duplicate(true),"choice":choice.duplicate(true),"signature":source_signature.duplicate()}
 	release_preview();stage="information"
 	var model:=Provider.character_info(creator.rules.tables,d,creator.ui.text)
-	if not model.ready:failure=model.reason;stage="appearance";appearance.open();show_status();return
+	if not model.ready:failure=model.reason;stage="appearance";open_appearance();show_status();return
+	if creator.alloy:
+		if not is_instance_valid(information):
+			var menu=get_tree().render_menu.pregame
+			configure_information(menu.painter,menu.text,menu.catalog,menu.cache_path)
+		front.surface.visible=true
 	information.set_context(model.context,ticket);information.open();place()
 	names.configure(creator.ui.catalog,ticket,model.context.namePlan)
 func voice_requested(id: int,resref: String,sample: int,value_ticket: Array) -> void:
@@ -214,7 +264,7 @@ func retire() -> void:
 func close() -> void:
 	if closed:return
 	retire();closed=true
-	creator.preview.drain_retired(true);restore_surface()
+	if not creator.alloy:creator.preview.drain_retired(true);restore_surface()
 	if task>=0:WorkerThreadPool.wait_for_task_completion(task);task=-1
 	if is_instance_valid(names):names.close()
 	if is_instance_valid(appearance):appearance.close()

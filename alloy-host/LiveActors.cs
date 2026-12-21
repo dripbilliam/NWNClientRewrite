@@ -63,6 +63,11 @@ internal sealed partial class LiveArea
     internal ushort[][]? ControlledPaletteRows()
     {
         if (!_actors.TryGetValue(ControlledId, out var body) || body.IsItem || !body.Posed) return null;
+        return BodyPaletteRows(body);
+    }
+
+    private static ushort[][] BodyPaletteRows(Body body)
+    {
         var result = new ushort[body.Pieces.Count][];
         for (int piece = 0; piece < result.Length; ++piece)
         {
@@ -108,10 +113,16 @@ internal sealed partial class LiveArea
     private Body BodyOf(uint id) => _actors.TryGetValue(id, out var body)
         ? body : throw new InvalidDataException($"Missing Alloy actor {id}.");
 
-    internal unsafe void Piece(uint id, string model, string anchor, float scale, bool follow,
+    internal void Piece(uint id, string model, string anchor, float scale, bool follow,
+                        string bitmap, bool isPlt, string envmap, int parentIndex, bool graft)
+        => AppendPiece(BodyOf(id), id, Scene, RequireSceneFacade(), model, anchor, scale, follow,
+                       bitmap, isPlt, envmap, parentIndex, graft);
+
+    // The in-panel creation model has its own scene and body, with no world object.
+    private static unsafe void AppendPiece(Body body, long id, DbId scene, nint sceneShell,
+                        string model, string anchor, float scale, bool follow,
                         string bitmap, bool isPlt, string envmap, int parentIndex, bool graft)
     {
-        Body body = BodyOf(id);
         DbId root = body.Root;
         if (body.Posed || (root.IsNull && anchor.Length != 0) || !float.IsFinite(scale) || scale <= 0 ||
             (isPlt && string.IsNullOrWhiteSpace(bitmap)) || (body.IsItem && (follow || graft)))
@@ -161,7 +172,7 @@ internal sealed partial class LiveArea
             if (!body.IsItem) ObjectSlots.Flag(obj, SeamFlag.Character, true);
             if (ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
                 throw new InvalidDataException($"CX refused scale for {model}.mdl.");
-            if (root.IsNull) ObjectSlots.JoinScene(obj, shell, Scene, RequireSceneFacade());
+            if (root.IsNull) ObjectSlots.JoinScene(obj, shell, scene, sceneShell);
             else
             {
                 ObjectSlots.AttachAt(obj, shell, parent, at, ObjectSlots.Mode(0));
@@ -383,18 +394,25 @@ internal sealed partial class LiveArea
             }
         }
         if (body.Posed && !resized && SceneDb.ObjPos[i] == position && SceneDb.ObjRot[i] == rotation) return;
+        if (body.Posed && !body.IsItem) ++ActorMoves;
+        bool wasPosed = body.Posed;
+        PoseBody(body, position, rotation);
+        if (!wasPosed && !body.AdmissionOpen) _incompleteActors.Remove(id);
+    }
+
+    private static void PoseBody(Body body, Vector3 position, Quaternion rotation)
+    {
+        DbId root = body.Root;
         if (!body.Posed)
         {
             PartGate.Reflow(root);
             DbAnim.TreeChanged(root);
         }
-        else if (!body.IsItem) ++ActorMoves;
         Facade.SetXform(root, Facade.ObjectShell(root), position, rotation);
         DbAnim.ComposeFor(root);
         if (!body.Posed)
             foreach (var obj in body.Pieces)
                 if (obj != root) DbAnim.ComposeFor(obj);
-        if (!body.Posed && !body.AdmissionOpen) _incompleteActors.Remove(id);
         body.Posed = true;
     }
 
@@ -549,6 +567,11 @@ internal sealed partial class LiveArea
         StopActorEvents(body);
         if (!body.Root.IsNull) ClearViewLights(body.Root);
         if (!body.IsItem) RetirePoseOwner(body);
+        FreePieces(body);
+    }
+
+    private static void FreePieces(Body body)
+    {
         // ObjectRetired clears the source slot. Drop its CX reference while
         // every Gob is still live, including grafts destroyed with their parent.
         foreach (DbId piece in body.Pieces) DbAnim.RemoveAddInAnimations(piece);

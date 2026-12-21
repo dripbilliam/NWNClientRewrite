@@ -339,13 +339,7 @@ func _plan_object(object: Dictionary) -> void:
 		var planner:=Appearance.new(); var plan:=planner.plan(object,tables,render_cloaks,native_materials)
 		if plan.is_empty(): object_failed(int(object.id),planner.failure); return
 		for warning in planner.warnings: stats.warnings.append({"id":object.id,"reason":warning})
-		var root_piece := {"model":plan.model,"fallbackModel":plan.get("fallbackModel",""),"anchor":"","follow":true}
-		if native_materials: root_piece.plt_rows = plan.plt_rows
-		pieces.append(root_piece)
-		for part in plan.parts:
-			var piece: Dictionary=part.duplicate(); piece.anchor=part.get("node","") if part.get("node")!=null else ""; piece.follow=int(part.get("partIndex",-1))==18
-			if native_materials and not str(piece.anchor).is_empty(): piece.graft = true
-			pieces.append(piece)
+		pieces = Appearance.body_pieces(plan, native_materials)
 		for part in plan.attachments:
 			var piece: Dictionary=part.duplicate(); piece.anchor=part.node; piece.follow=true
 			if int(piece.get("nativeVisualScope",-1))==243:
@@ -378,12 +372,8 @@ func _plan_object(object: Dictionary) -> void:
 	var resolved_pieces: Array=[]
 	for piece in pieces:
 		var covered_by_cloak:=int(piece.get("partIndex",piece.get("nativeVisualScope",-1))) in cloak_hidden_scopes
-		var name:=str(piece.model)
-		var available: bool=Items.model_available(catalog,name,native_materials)
-		if not available:
-			name=str(piece.get("fallbackModel",""))
-			available=not name.is_empty() and Items.model_available(catalog,name,native_materials)
-		if name.is_empty() or not available:
+		var name := Appearance.available_model(piece, catalog, native_materials)
+		if name.is_empty():
 			if covered_by_cloak: continue
 			var part_index:=int(piece.get("partIndex",-1))
 			if kind==5 and part_index>=0 and part_index<18:
@@ -403,16 +393,7 @@ func _plan_object(object: Dictionary) -> void:
 			if name.is_empty():
 				object_failed(int(object.id), assets.failure, str(piece.model))
 				return
-			piece.bitmap = ""
-			piece.is_plt = false
-			for candidate: String in piece.get("pltCandidates", []):
-				if not catalog.has_resource(candidate, 6): continue
-				# Worn body and cloak replacement may use an ordinary image
-				# with the same name. The catalog chooses its actual format.
-				var worn: bool = piece.has("partIndex") or int(piece.get("nativeVisualScope",-1)) == 243
-				piece.bitmap = candidate
-				piece.is_plt = not worn or catalog.raster_type(candidate) == 0
-				break
+			Appearance.select_bitmap(piece, catalog)
 			# No dye, texture or material state contributes to the gameplay
 			# model cache. Different wearers can share one decoded skeleton.
 			options = {"relevant_tracks":true, "alloy_actor_materials":true}
