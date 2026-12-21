@@ -41,6 +41,8 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 	var after: Variant = session._alloy_renderer.stats().get("interact")
 	if not first is Dictionary or not after is Dictionary: return "Lost CX Interact while pressing F9"
 	proof.input = after
+	if hovered != INVALID and (not first.mouseActive or after.mouseEvents < before.mouseEvents + 3 or after.mouseHeld):
+		return "CX missed the physical key sequence or captured during ordinary input " + str([before, after])
 	if hovered != INVALID and (first.hovered != hovered or first.actionHeld or first.crosshair != INVALID):
 		return "Ordinary hover was lost or treated as an active CX crosshair " + str(first)
 	if first.view != before.view or after.view != before.view or not first.bound or first.lastCode != KEY_F9 \

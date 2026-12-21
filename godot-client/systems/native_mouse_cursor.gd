@@ -182,7 +182,8 @@ func cursor_step() -> void:
 		if hover!=null: value=hovered_selection(hover,get_viewport().gui_is_dragging())
 	# Physical camera capture owns its cursor visibility; never force it visible.
 	if Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE:
-		clear_target_preview_hover()
+		if not is_instance_valid(ui) or ui.get("alloy_interact") == null or not ui.alloy_interact.mouse.action:
+			clear_target_preview_hover()
 		if is_instance_valid(software_pointer): software_pointer.hide()
 		return
 	publish_for_pointer(value,get_viewport().gui_get_drag_data(),float(window.content_scale_factor))

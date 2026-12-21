@@ -3193,6 +3193,9 @@ func configure_world_input() -> void:
 	if not is_instance_valid(world_input): return
 	if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_interact != null and is_instance_valid(keyboard):
 		keyboard.interact_press = gameplay_ui.alloy_interact.press
+		keyboard.mouse_input = gameplay_ui.alloy_interact.mouse_input
+		controller.alloy_mouse = gameplay_ui.alloy_interact.mouse
+		world_input.alloy_mouse = gameplay_ui.alloy_interact.mouse
 	if is_instance_valid(development_assets) and development_assets.catalog == catalog:
 		development_assets.set_world(world)
 	world_input.extra_pointer_block = native_pointer_blocked

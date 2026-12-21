@@ -1797,6 +1797,11 @@ func project_missed_ground_click(screen: Vector2, segment := PackedVector3Array(
 	return hit
 
 func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> bool:
+	# Only pointer walks pass through MouseLook. CX Interact owns the
+	# explicit walk-past path for exits and calls dispatch_ground_waypoint.
+	if is_instance_valid(_alloy_renderer) and (not is_instance_valid(gameplay_ui) \
+			or gameplay_ui.alloy_interact == null or not gameplay_ui.alloy_interact.pointer_walk_allowed()):
+		return false
 	# 0x1406f058f clears R15D on a miss. It is the gui_walkto argument for
 	# both the group and ordinary paths (0x1406f0ccd, 0x1406f0cee).
 	var show_marker := not bool(hit.get("projected_miss",false))

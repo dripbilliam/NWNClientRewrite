@@ -31,6 +31,7 @@ var minimum_serial:=0
 var require_focus:=true
 var key_bindings
 var interact_press: Callable
+var mouse_input: Callable
 var physical_held: Dictionary={}
 # Private, explicit event-admission mode. Public key()/update_input() calls stay
 # synchronous; only OS _input uses the frame boundary supplied by its owner.
@@ -208,6 +209,9 @@ func key(code: int,pressed: bool,modifiers: bool=false,admit_only: bool=false) -
 	input_pending=true; _update_from_event(admit_only)
 	return true
 func _input(event: InputEvent) -> void:
+	if mouse_input.is_valid() and mouse_input.call(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not event is InputEventKey: return
 	if is_instance_valid(key_bindings):
 		# CX's native chord dispatcher gets first refusal before the same

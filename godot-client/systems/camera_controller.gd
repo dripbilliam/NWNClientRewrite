@@ -26,6 +26,7 @@ var home_target: Vector3
 var old_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var gameplay_input_blocked := false
 var pointer_input_block: Callable
+var alloy_mouse
 var keyboard_pan := true
 var edge_turning := false
 var turn_speed := DEFAULT_TURN_SPEED:
@@ -445,6 +446,7 @@ func _input(event: InputEvent) -> void:
 				camera_keys[event.keycode] = true
 				get_viewport().set_input_as_handled()
 		return
+	if alloy_mouse != null and alloy_mouse.owns_look: return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		if event.pressed and pointer_input_block.is_valid() and pointer_input_block.call(event.position): return
 		if not event.pressed and not dragging: return

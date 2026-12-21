@@ -24,6 +24,21 @@ var _lifetime: Array = []
 var _failure := ""
 var _last_view := 0
 var _active := false
+var mouse = preload("res://tools/alloy/cx_mouse_look.gd").new()
+
+func mouse_input(event: InputEvent) -> bool:
+	if not _active or not _current() or not _failure.is_empty(): return false
+	return mouse.event_input(self, event)
+
+func release_mouse() -> void:
+	if _active: mouse.release(self)
+
+func pointer_walk_allowed() -> bool:
+	if not _active or not _current() or not _failure.is_empty(): return false
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_mouse_walk", generation, view)
+	if result is int: return result != 0
+	_failure = str(result)
+	return false
 
 func _current() -> bool:
 	return _source != null and is_instance_valid(ui) and not ui.closed and is_instance_valid(ui.desktop) \
@@ -31,6 +46,7 @@ func _current() -> bool:
 		and generation == ui.desktop.generation and Lifetime.matches(ui.desktop.actor(), _lifetime)
 
 func retire() -> String:
+	release_mouse()
 	_active = false
 	if _source != null:
 		var error: String = ClassDB.class_call_static(BACKEND, &"cx_interact_end", generation, view)
@@ -51,6 +67,7 @@ func close() -> String:
 	return error
 
 func suspend(epoch: int, world) -> String:
+	release_mouse()
 	_active = false
 	if not _current() or epoch != generation or not is_instance_valid(world) \
 			or _player != world.controlled_id or not world.desired.has(_player):
@@ -79,7 +96,8 @@ func sync(epoch: int) -> String:
 		_lifetime = Lifetime.token(actor)
 		_last_view = id
 	_active = true
-	return ""
+	mouse.sync(self)
+	return _failure
 
 func conversation_opened(owner: int) -> void:
 	if not _current() or not _failure.is_empty(): return

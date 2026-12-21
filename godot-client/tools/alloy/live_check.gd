@@ -415,6 +415,12 @@ func _interact_admission(current: Dictionary) -> String:
 	if not result.visits.is_empty() and not is_same(result.visits[0], current):
 		var old: Dictionary = result.visits[0].interact
 		if int(old.view) == cx.view: return "CX retained the old player input source"
+		if OS.get_environment("NWNANALOG_ALLOY_MOUSE_INPUT_CHECK") == "1":
+			var refusal: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_walk", int(old.generation), int(old.view))
+			if not refusal is String or refusal.is_empty(): return "CX accepted a retired mouse owner"
+			refusal = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_window", int(current.generation), cx.view, PackedInt32Array([5]))
+			if not refusal is String or refusal.is_empty(): return "CX accepted a truncated mouse input"
+			if not cx.pointer_walk_allowed(): return "CX incorrectly blocked a normal ground walk"
 		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_interact_key",
 				int(old.generation), int(old.view), KEY_F7, 1, 0, 1)
 		if not denied is String or denied.is_empty(): return "Retired CX interaction owner accepted input"

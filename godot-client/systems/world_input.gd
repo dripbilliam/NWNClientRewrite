@@ -69,6 +69,7 @@ var action: Callable
 var extra_pointer_block: Callable
 var context_action: Callable
 var cursor_action: Callable
+var alloy_mouse
 var hover_presentation: Callable
 var left_click_exclusion: Callable
 var ground_miss: Callable
@@ -695,11 +696,14 @@ func _pointer_step(delta: float) -> void:
 		_run_smoke()
 	if smoke_locked:
 		return
-	_pointer_at(delta, pending_point if pending_button else get_viewport().get_mouse_position())
+	var point := get_viewport().get_mouse_position()
+	if alloy_mouse != null and alloy_mouse.action: point = alloy_mouse.point
+	_pointer_at(delta, pending_point if pending_button else point)
 
 func _pointer_at(delta: float, point: Vector2) -> void:
 	since_pick += delta
-	var blocked := is_detached_camera_active() or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _pointer_surface_blocked(point)
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var blocked: bool = is_detached_camera_active() or (captured and (alloy_mouse == null or not alloy_mouse.action)) or _pointer_surface_blocked(point)
 	if blocked:
 		hovered = -1
 		pending_button = 0

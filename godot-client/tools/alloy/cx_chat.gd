@@ -58,7 +58,9 @@ func _state(focused: bool) -> String:
 	return ClassDB.class_call_static(BACKEND, &"cx_chat_state", generation, view, int(focused), _hour, _minutes, int(get_window().has_focus()))
 
 func _notification(what: int) -> void:
-	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]: suspend_input()
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release_mouse()
+		suspend_input()
 
 func suspend_input() -> void:
 	if _attached() and _focused and _failure.is_empty():

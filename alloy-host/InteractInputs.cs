@@ -57,6 +57,7 @@ public static unsafe partial class LiveClient
             world.Active = input;
             try
             {
+                StartMouseLook(input, keys[2]);
                 FeedbackLine.RegisterStandalone();
                 if (first) InteractInput.Use(world);
                 else InteractInput.KeysChanged();
@@ -155,8 +156,13 @@ public static unsafe partial class LiveClient
     private static void ReleaseInteractArea()
     {
         if (_interact == null) return;
+        var input = _interact.Active;
         _interact.Active = null;
-        FeedbackLine.ReleaseStandalone();
+        try
+        {
+            if (input?.MouseActive == true) MouseLookService.StopStandalone();
+        }
+        finally { FeedbackLine.ReleaseStandalone(); }
     }
 
     private static void ReleaseInteract()
@@ -218,7 +224,8 @@ public static unsafe partial class LiveClient
         internal int Rejected, Conversations, LastCode, LastAction = -1, LastGroup = -1;
         internal uint LastTarget = TypingSignal.ObjectInvalid, Crosshair = TypingSignal.ObjectInvalid, Lock = TypingSignal.ObjectInvalid;
         internal uint Hovered = TypingSignal.ObjectInvalid;
-        internal bool ActionHeld;
+        internal bool ActionHeld, MouseActive;
+        internal int MouseEvents, MouseFlags;
         internal string LastFeedback = "";
         internal double[]? LastWalkPoint;
         internal object Stats => new
@@ -231,7 +238,9 @@ public static unsafe partial class LiveClient
             conversations = Conversations, lastCode = LastCode, bound = InteractInput.Chord.WantsKey(LastCode),
             lastTarget = LastTarget, lastAction = LastAction, lastGroup = LastGroup, lastFeedback = LastFeedback,
             lastWalkPoint = LastWalkPoint,
-            hovered = Hovered, actionHeld = ActionHeld, crosshair = Crosshair, locked = Lock
+            hovered = Hovered, actionHeld = ActionHeld, crosshair = Crosshair, locked = Lock,
+            mouseActive = MouseActive, mouseEvents = MouseEvents, mouseFlags = MouseFlags,
+            cameraMode = CameraService.Mode, mouseHeld = MouseLookService.ActionHeld, cursor = AimAssist.CursorId()
         };
 
         internal bool Sent(int result)

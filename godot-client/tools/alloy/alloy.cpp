@@ -182,6 +182,8 @@ struct Client {
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                           SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound);
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int*);
+ int (*cx_mouse_window)(int, int64_t, const int*, int, int*, float*);
+ int (*cx_mouse_walk)(int, int64_t, int*);
  int (*cx_interact_up)(int);
  int (*cx_interact_conversation)(int, int64_t, uint32_t);
  int (*cx_interact_end)(int, int64_t);
@@ -552,6 +554,8 @@ void bind_client() {
  bind("CxSpellEnd", api.cx_spell_end);
  bind("CxInteractBegin", api.cx_interact_begin);
  bind("CxInteractKey", api.cx_interact_key);
+ bind("CxMouseWindow", api.cx_mouse_window);
+ bind("CxMouseWalk", api.cx_mouse_walk);
  bind("CxInteractUp", api.cx_interact_up);
  bind("CxInteractConversation", api.cx_interact_conversation);
  bind("CxInteractEnd", api.cx_interact_end);
@@ -1395,7 +1399,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
-                CxInteractBegin, CxInteractKey, CxInteractUp, CxInteractConversation, CxInteractEnd, CxInteractClose,
+                CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxInteractUp, CxInteractConversation, CxInteractEnd, CxInteractClose,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -1576,6 +1580,8 @@ Method methods[] = {
  {Op::CxSpellEnd, "cx_spell_end", "il", {"generation", "view"}},
  {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
  {Op::CxInteractKey, "cx_interact_key", "iliiii", {"generation", "view", "code", "down", "repeat", "free"}},
+ {Op::CxMouseWindow, "cx_mouse_window", "ilI", {"generation", "view", "input"}},
+ {Op::CxMouseWalk, "cx_mouse_walk", "il", {"generation", "view"}},
  {Op::CxInteractUp, "cx_interact_up", "i", {"code"}},
  {Op::CxInteractConversation, "cx_interact_conversation", "ilu", {"generation", "view", "speaker"}},
  {Op::CxInteractEnd, "cx_interact_end", "il", {"generation", "view"}},
@@ -2405,6 +2411,26 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int used{};
    rc = client.cx_interact_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5], &used);
    if (!rc) result.emplace(static_cast<int64_t>(used));
+   break;
+  }
+  case Op::CxMouseWindow: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale mouse input owner";
+   PackedInput fields(args[2], as_indices);
+   int reply[11]{};
+   float turns[2]{};
+   rc = client.cx_mouse_window(integers[0], signed64, fields.indices(), fields.count, reply, turns);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (int x : reply) result->append(Variant(static_cast<int64_t>(x)));
+    for (float x : turns) result->append(Variant(static_cast<double>(x)));
+   }
+   break;
+  }
+  case Op::CxMouseWalk: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale mouse walk owner";
+   int allowed{};
+   rc = client.cx_mouse_walk(integers[0], signed64, &allowed);
+   if (!rc) result.emplace(static_cast<int64_t>(allowed));
    break;
   }
   case Op::CxInteractUp:
@@ -3346,7 +3372,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::JournalNoteInput || method.op == Op::JournalNoteText || method.op == Op::JournalNoteMetrics ||
        method.op == Op::NoteScrollSpan ||
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
-       method.op == Op::CxInteractKey ||
+       method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk ||
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
