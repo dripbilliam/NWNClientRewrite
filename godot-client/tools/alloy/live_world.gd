@@ -76,7 +76,7 @@ func configure(viewport: Window) -> String:
 			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
-			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
+			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",

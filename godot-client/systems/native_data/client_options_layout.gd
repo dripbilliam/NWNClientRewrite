@@ -148,11 +148,11 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					help_check("chat_enhancements_enabled_toggle", "Enable chat tabs and tools",
 						"Adds channel and pinned tell tabs, separate drafts, name completion, snippets, and history search. Configure tell routing and optional notifications from the chat tools."),
 				]),
+			] + ([] if alloy_nameplates else [
 				control("column", "enhancements_overhead", {"name": "Overhead text"}, [
 					label("Overhead text"),
 					help_check("overhead_enhancements_enabled_toggle", "Customize overhead text",
-						"Applies this preference to floating combat text." if alloy_nameplates else "Applies these preferences to character nameplates, speech bubbles, and floating combat text."),
-				] + ([] if alloy_nameplates else [
+						"Applies these preferences to character nameplates, speech bubbles, and floating combat text."),
 					help_check("overhead_portraits", "Show overhead portraits", "Shows a portrait next to the name or speech when one is available."),
 					help_check("overhead_titles", "Show additional titles", "Shows separate titles sent by the server alongside the character name."),
 					help_check("overhead_fade", "Fade captions in and out", "Fades speech and nameplates around their existing appearance and expiry points."),
@@ -164,11 +164,11 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 							"Keeps up to this many recent speech bubbles visible for each speaker until they expire."})]),
 					help_check("overhead_click_to_tell", "Click a caption to compose a tell",
 						"Opens the tell composer when the caption belongs to a currently verified player. You decide whether to send the message."),
-				]) + [
 					control("row", "", {}, [label("Floating combat text"),
 						choice("overhead_floating_style", ["Standard", "High contrast", "Compact"], {"tooltip_text":
 							"Changes the size and outline of floating combat text."})]),
 				]),
+			]) + [
 				control("column", "enhancements_nui", {"name": "Server windows"}, [
 					label("Server windows"),
 					help_check("nui_smooth_scroll_toggle", "Smooth wheel scrolling",

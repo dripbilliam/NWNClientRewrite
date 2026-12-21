@@ -2237,7 +2237,8 @@ func present_whirlwind_cue(row: Dictionary) -> void:
 		if point is Array and point.size() == 3:
 			effects.world_audio.one_shot("cb_whirlwind",point,0,13,750,0)
 	whirlwind_feedback.emit({"kind":"whirlwind-feedback","sourceId":id,
-		"sourceLifetime":int(row.lifetime),"improved":row.improved},generation)
+		"sourceLifetime":int(row.lifetime),"sourceKnownLifetime":source.get("clientKnownLifetime"),
+		"improved":row.improved},generation)
 
 func _process(delta: float) -> void:
 	if not _same_packet_shell_leases.is_empty():_discard_pending_same_packet_actor_shells()

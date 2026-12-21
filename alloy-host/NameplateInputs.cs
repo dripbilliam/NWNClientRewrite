@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Services.Nameplate;
+using CX.Services.CombatText;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -10,7 +11,7 @@ public static unsafe partial class LiveClient
     // This is the live game input for the current area. The active ID
     // list, speech queue, drawing and hit state all belong to CX.
     private static PlateInput? _plates;
-    private static bool _observePlates;
+    private static bool _observePlates, _observeCombat;
 
     private static PlateInput Plates(int generation)
     {
@@ -24,7 +25,11 @@ public static unsafe partial class LiveClient
     {
         if (_plates == null) return;
         try { NameplateService.ReleaseStandalone(); }
-        finally { _plates = null; _observePlates = false; }
+        finally
+        {
+            try { CombatTextService.ReleaseStandalone(); }
+            finally { _plates = null; _observePlates = _observeCombat = false; }
+        }
     }
 
     [UnmanagedCallersOnly]
@@ -41,7 +46,12 @@ public static unsafe partial class LiveClient
             {
                 _plates = new PlateInput { Camera = area.Camera, Area = areaId };
                 _observePlates = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1";
-                try { NameplateService.InstallStandalone(_log!, _plates); }
+                _observeCombat = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COMBAT_TEXT_CHECK") == "1";
+                try
+                {
+                    CombatTextService.InstallStandalone(_log!);
+                    NameplateService.InstallStandalone(_log!, _plates);
+                }
                 catch { ReleasePlates(); throw; }
             }
             var input = Plates(generation);
@@ -60,6 +70,7 @@ public static unsafe partial class LiveClient
             input.Objects.Clear();
             *eye = DbCamera.PosOf(area.Camera);
             foreach (uint id in NameplateService.StandaloneIds()) append(output, id);
+            foreach (uint id in CombatTextService.StandaloneIds()) append(output, id);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -144,12 +155,32 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int CxCombatText(int generation, uint id, long nativeLifetime, long knownLifetime,
+        byte* line, int length, byte* font, Vector3* colour)
+    {
+        try
+        {
+            var input = Plates(generation);
+            if (!input.Objects.TryGetValue(id, out var source) ||
+                source.NativeLifetime != nativeLifetime || source.KnownLifetime != knownLifetime)
+                throw new InvalidOperationException("Combat text for an undisclosed or retired target.");
+            if (line == null || length <= 0 || font == null || colour == null || !float.IsFinite(colour->LengthSquared()))
+                throw new InvalidDataException("Invalid CX combat text input.");
+            string body = System.Text.Encoding.Latin1.GetString(new ReadOnlySpan<byte>(line, length));
+            CombatTextService.ShowStandalone(source, body, Text(font), colour->X, colour->Y, colour->Z);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int CxPlateWithdraw(int generation, uint id, long nativeLifetime, long knownLifetime)
     {
         try
         {
             var input = Plates(generation);
             if (nativeLifetime <= 0 || knownLifetime <= 0) throw new InvalidDataException("Invalid speech withdrawal.");
+            CombatTextService.WithdrawStandalone(id, nativeLifetime, knownLifetime);
             NameplateService.WithdrawStandalone(id, nativeLifetime, knownLifetime);
             if (input.Objects.TryGetValue(id, out var obj) &&
                 obj.NativeLifetime == nativeLifetime && obj.KnownLifetime == knownLifetime)

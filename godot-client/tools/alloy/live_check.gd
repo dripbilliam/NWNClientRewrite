@@ -947,6 +947,31 @@ func _process(_delta: float) -> void:
 			_entry_state(world, renderer, current)
 			if not renderer.has_actor(int(world.controlled_id)) or int(current.actors) != renderer.actor_count(): return
 			if not current.controlled is Dictionary or int(current.controlled.id) != int(world.controlled_id): return
+			if OS.get_environment("NWNANALOG_ALLOY_COMBAT_TEXT_CHECK") == "1":
+				# The independent GodotFeedback1 module has no DensePerf grid or exit.
+				if not result.functional_only or result.endpoint != "127.0.0.1:5135" or not result.visits.is_empty():
+					_fail("Expected one isolated combat text visit")
+					return
+				if current.generation != session.epoch or current.tiles != world.terrain.definition.tiles.size() \
+						or current.tiles == 0 or current.faults or not current.surfaceVisible or not current.surfaceAligned \
+						or not session.root.transparent_bg or not current.nameplatesActive or not current.combatTextActive:
+					_fail("Missing live combat text dependencies")
+					return
+				if not session.gameplay_ui.tables_ready or not session.gameplay_ui.presentation_enabled: return
+				if not session.gameplay_ui.chat.active() or not current.chat is Dictionary or current.chat.roster == 0 \
+						or session.gameplay_ui.desktop.party.rows.is_empty(): return
+				result.kind = "combat-text"
+				var feedback_visit := {"connection":session.session_connection, "area_id":world.area_id,
+					"epoch":session.epoch, "generation":world.generation, "controlled":{"id":world.controlled_id}}
+				result.visits.append(feedback_visit)
+				_advance("CX combat text", 35)
+				var issue: String = await preload("res://tools/alloy/combat_text_check.gd").run(self, world, feedback_visit)
+				if session.closing or not is_processing(): return
+				if not issue.is_empty():
+					_fail(issue)
+					return
+				_advance("disconnect")
+				return
 			if int(current.playingActors) == 0 or int(current.actorParts) == 0: return
 			if int(current.generation) != session.epoch or int(current.tiles) != world.terrain.definition.tiles.size() or int(current.tiles) != 100:
 				_fail("Alloy did not consume the complete live DensePerf grid")
@@ -1729,13 +1754,18 @@ func _process(_delta: float) -> void:
 					or int(current.shadows.framesAtBudget) != 0 or int(current.shadows.framesWithDepartures) != 0:
 				_fail("Alloy retained lights from the previous visit")
 				return
+			if current.get("combatTextActive", true) or current.get("combatText") != null:
+				_fail("Combat text service outlived its CX area")
+				return
 			if current.get("nameplatesActive", true) or current.get("nameplates") != null:
 				_fail("Nameplate service outlived its CX area")
 				return
 			if int(current.props) != 0 or int(current.propParts) != 0 or renderer.prop_count() != 0:
 				_fail("Alloy retained objects from the previous visit")
 				return
-			if session.root.transparent_bg or current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != result.visits.size() + 1 + int(result.has("item_visit")):
+			var combat_trial: bool = result.get("kind") == "combat-text"
+			var expected_retired: int = 1 if combat_trial else result.visits.size() + 1 + int(result.has("item_visit"))
+			if session.root.transparent_bg or current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != expected_retired:
 				_fail("Previous area was not retired")
 				return
 			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DEVICE_CHECK") == "1":
@@ -1749,7 +1779,7 @@ func _process(_delta: float) -> void:
 						if not FileAccess.file_exists(path): return
 						var ready: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 						if not ready is Dictionary or ready.get("admission") != 2: return
-			if result.visits.size() < 2:
+			if not combat_trial and result.visits.size() < 2:
 				_advance("main menu")
 				return
 			if _check_item_spells and _character != CLERIC:

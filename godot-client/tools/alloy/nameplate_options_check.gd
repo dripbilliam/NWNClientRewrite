@@ -51,42 +51,51 @@ func _run() -> void:
 		options.open()
 		var nodes := settings.client_option_nodes
 		for key in ORIGINAL:
-			if key == "floating_style": continue
 			_check(nodes.has("overhead_" + key) != alloy and settings.overhead_enhancements.has(key) != alloy,
 				"Wrong nameplate option owner for " + key)
 		_check(options.controls.has("text_bubble_mode") != alloy and options.controls.has("text_bubble_mode_reset") != alloy
 			and settings.stock_values().has("text_bubble_mode") != alloy and settings.stock_edit_originals.has("text_bubble_mode") != alloy
 			and chat.fields.has(BUBBLES) != alloy, "Wrong speech popup editor or staged setting")
-		_check(nodes.has("overhead_floating_style") and nodes.overhead_enhancements_enabled_toggle.button_pressed
-			and options.controls.has("floating_feedback") and options.controls.has("mouseover_feedback")
+		_check(nodes.has("enhancements_overhead") != alloy and nodes.has("overhead_enhancements_enabled_toggle") != alloy
+			and settings.overhead_enhancements_enabled != alloy, "Wrong overhead text preference owner")
+		_check(options.controls.has("floating_feedback") and options.controls.has("mouseover_feedback")
+			and options.controls.has("damage_totals_only") and options.controls.has("damage_totals_color")
 			and chat.fields.has("ui.large-font"), "Shared mouseover, font or floating combat controls missing")
 		var expected := ORIGINAL.merged({"floating_style":2}, true)
 		if alloy and not _failed:
 			var events := []
 			settings.text_bubble_mode_changed.connect(func(mode): events.append(mode))
+			settings.overhead_enhancements_changed.connect(func(): events.append("overhead"))
 			settings.set_text_bubble_mode(0)
 			chat.change(BUBBLES, 0)
 			settings.set_overhead_preference(true, "portraits")
-			_check(events.is_empty() and settings.overhead_enhancements == {"floating_style":1},
-				"Obsolete caption settings accepted a write in Alloy")
-			var style: OptionButton = nodes.overhead_floating_style
-			_check(style.get_selected_id() == 1, "Saved floating style not loaded")
-			style.select(style.get_item_index(2))
-			style.item_selected.emit(style.selected)
+			settings.set_overhead_preference(2, "floating_style")
+			settings._set_client_feature_toggle(true, "overhead_enhancements_enabled")
+			_check(events.is_empty() and settings.overhead_enhancements.is_empty() and not settings.overhead_enhancements_enabled,
+				"Obsolete caption or combat style settings accepted a write in Alloy")
+			settings._set_client_feature_toggle(false, "overhead_enhancements_enabled")
 			options.controls.mouseover_feedback.button_pressed = false
 			options.controls.save.pressed.emit()
 			_check(not options.visible and saved.load(path) == OK and saved.get_value("interface", "ui.mouseover-feedback") == false
-				and saved.get_value("chat-hud", BUBBLES) == 1 and saved.get_value("enhancements", "overhead_preferences") == expected,
+				and saved.get_value("chat-hud", BUBBLES) == 1 and saved.get_value("enhancements", "overhead_preferences") == ORIGINAL
+				and saved.get_value("enhancements", "overhead_enhancements_enabled") == true and events.is_empty(),
 				"Alloy did not persist shared controls or changed the Godot caption profile")
 		elif not _failed:
-			_check(settings.overhead_enhancements == expected and not options.controls.mouseover_feedback.button_pressed
+			_check(settings.overhead_enhancements == ORIGINAL and nodes.overhead_enhancements_enabled_toggle.button_pressed
+				and not options.controls.mouseover_feedback.button_pressed
 				and options.controls.text_bubble_mode.get_selected_id() == 1 and chat.fields[BUBBLES].get_selected_id() == 1
 				and nodes.overhead_speech_stack.get_selected_id() == 3 and nodes.overhead_click_to_tell.button_pressed,
 				"Godot did not recover its caption controls after the Alloy save")
+			var style: OptionButton = nodes.overhead_floating_style
+			_check(style.get_selected_id() == 1, "Saved Godot floating style not loaded")
+			style.select(style.get_item_index(2))
+			style.item_selected.emit(style.selected)
+			nodes.overhead_enhancements_enabled_toggle.button_pressed = false
 			nodes.overhead_portraits.button_pressed = true
 			chat.fields[BUBBLES].item_selected.emit(0)
 			options.controls.save.pressed.emit()
 			_check(saved.load(path) == OK and saved.get_value("chat-hud", BUBBLES) == 0
+				and saved.get_value("enhancements", "overhead_enhancements_enabled") == false
 				and saved.get_value("enhancements", "overhead_preferences") == expected.merged({"portraits":true}, true),
 				"Godot caption and speech controls did not save")
 		options.free()

@@ -141,7 +141,11 @@ if(playersFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK
    !['NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key)))
  throw Error('Use the Players fixture separately from other HUD visits');
 const journalModule=journalFixture||conversationFixture||identifyFixture||storeFixture;
-const hudFixture=associateTrial||effectFixture||journalModule||playersFixture;
+const combatTextFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_COMBAT_TEXT_CHECK==='1';
+if(combatTextFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
+   !['NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_COMBAT_TEXT_CHECK'].includes(key)))
+ throw Error('Use the combat text fixture by itself');
+const hudFixture=associateTrial||effectFixture||journalModule||playersFixture||combatTextFixture;
 if(storeFixture&&(process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'||Object.keys(process.env).some(key=>
    /^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
    !['NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key))))
@@ -212,7 +216,7 @@ const macroTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_MACRO_CHECK==='1';
 if(macroTrial&&(!sheetTrial||!/^alloy-join-functional-gui39[a-z0-9-]+$/.test(run)||
    path.resolve(process.env.NWNANALOG_ALLOY_SELF_PROFILE??'')!==path.join(root,'.cache','alloy-host','trial-profiles',run)))
  throw Error('The macro check requires an isolated 5135 Wizard HUD trial and its own CX profile');
-const fixtureHome=path.join(root,'runtime-logs',playersFixture?'players-trials':journalModule?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
+const fixtureHome=path.join(root,'runtime-logs',combatTextFixture?'combat-text-trials':playersFixture?'players-trials':journalModule?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
 if(hudFixture&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated HUD trial name');
 const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
 const output=path.join(reportsDirectory,run+'.json'),nativeReport=path.join(reportsDirectory,run+'.native.json');
@@ -514,6 +518,31 @@ async function finish(reason){
      report.success=false;
      report.failure??='Incomplete isolated CX Identify, paid examination or release';
     }
+   }else if(combatTextFixture){
+    const trial=report.alloyCombatText=value.alloy_live_check??null,last=trial?.final,visit=trial?.visits?.[0];
+    const proof=visit?.combatText,before=proof?.before,after=proof?.after,witness=proof?.witness;
+    const positive=n=>Number.isSafeInteger(n)&&n>0;
+    const matches=rows=>Array.isArray(rows)&&rows.length===1&&rows[0]?.actor===visit.controlled.id&&
+     rows[0].connection===visit.connection&&rows[0].generation===visit.epoch;
+    const drawn=(sample,kind)=>sample?.row?.kind===kind&&sample.row.id===witness[0]&&sample.row.nativeLifetime===witness[1]&&
+     sample.row.knownLifetime===witness[2]&&sample.row.stack===0&&positive(sample.row.vertices)&&sample.row.vertices===sample.vertices&&
+     positive(sample.present)&&sample.present<proof.expired&&positive(sample.draws)&&sample.draws>before.draws&&sample.draws<=after.draws;
+    report.combatTextVerified=!!(trial?.success===true&&trial.kind==='combat-text'&&trial.functional_only===true&&trial.step==='disconnected'&&
+     Array.isArray(trial.visits)&&trial.visits.length===1&&proof?.success===true&&proof.legacyIdle===true&&proof.staleRejected===true&&
+     proof.requests===1&&proof.sent===1&&proof.damageBytes===11&&proof.promptBytes==='GODOT_FEEDBACK_PROMPT'.length&&proof.promptFont==='fnt_galahad14'&&
+     Array.isArray(proof.scope)&&proof.scope.length===3&&proof.scope.every(Number.isSafeInteger)&&proof.scope[0]===visit.connection&&
+     proof.scope[1]===visit.epoch&&visit.epoch===visit.generation&&proof.scope[2]===visit.area_id&&
+     Array.isArray(witness)&&witness.length===3&&Number.isSafeInteger(witness[0])&&witness[0]===visit.controlled?.id&&positive(witness[1])&&positive(witness[2])&&
+     matches(report.combatDamage)&&matches(report.combatPrompts)&&report.fixtureRequests===1&&
+     [before,after].every(s=>s?.window===true&&s.enabled===true&&s.live===0&&s.pending===0&&s.overflow===0&&
+      Array.isArray(s.rows)&&s.rows.length===0&&[s.draws,s.withdrawn,s.expired,s.submittedDamage,s.submittedBanners].every(n=>Number.isSafeInteger(n)&&n>=0))&&
+     before.damage===0&&before.banners===0&&after.damage===1&&after.banners===1&&after.withdrawn===before.withdrawn&&after.expired===before.expired+2&&
+     after.submittedDamage>before.submittedDamage&&after.submittedBanners>before.submittedBanners&&positive(proof.expired)&&
+     drawn(proof.damage,'Damage')&&drawn(proof.banner,'Banner')&&
+     report.endpoint==='127.0.0.1:5135'&&report.publicConnections===0&&last?.retired===1&&last.combatTextActive===false&&last.combatText===null&&last.nameplatesActive===false&&
+     last.actors===0&&last.faults===0&&last.textures===0&&last.textureReferences===0&&!report.failure&&!value.failure&&
+     value.success&&value.clean_exit&&value.protocol_finish_ack&&value.workers_remaining===0&&report.nativeExit===0&&!report.forcedNativeStop);
+    if(!report.combatTextVerified){report.success=false;report.failure??='Incomplete live combat text, server receipts or teardown';}
    }else if(conversationFixture){
     report.conversationVerified=require('./alloy/conversation_receipts.cjs').verifyConversation(report,value);
     if(!report.conversationVerified){
@@ -1396,8 +1425,8 @@ async function finish(reason){
  if(recordLoading){const parent=localCheck?os.tmpdir():path.join(startup.settingsDirectory,'native-loading-recordings');await fs.mkdir(parent,{recursive:true});recordingDirectory=await fs.mkdtemp(path.join(parent,localCheck?'nwn-native-loading-recording-':'capture-'));const {NativeLoadingRecording}=await import('./native-loading-recording.mjs');loadingRecording=new NativeLoadingRecording(recordingDirectory);report.recordingDirectory=recordingDirectory;console.log('NATIVE LOADING RECORDING: '+recordingDirectory);}
  let associateReader;
  if(hudFixture){
-  const fixture=playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
+  const fixture=combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
+  const hash=combatTextFixture?'0923e003ef612d80e5b1423661b05ab6492cbc4ff95edf7e9857751b3fe2a237':playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
    conversationFixture&&process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT==='overflow'?'9b5c86df0a8feca67449bfbcafa9a6d53e83e36e2a7b7a3aa95a1bc9b3334215':
    conversationFixture&&process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT==='end'?'765e05c9957aefe60a9a0a4048284e6a6dca7c234dcbd1505912412f9c045aab':
    journalFixture&&process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'?'a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd':
@@ -1900,6 +1929,14 @@ async function finish(reason){
    const creatureReentry=creatureReentryFrame(current.world,areaGeneration,connection,message,rawCombat);
    if(creatureReentry)send(creatureReentry);
    let nativeTextEvent=null;try{nativeTextEvent=nativeTextEvents.capture(current.world,message,areaGeneration,connection);}catch{report.nativeTextEventCaptureFailures=Math.min(65535,(report.nativeTextEventCaptureFailures??0)+1);}
+   if(combatTextFixture&&report.fixtureRequests===1){
+    const actor=current.world.localObjectId;
+    if(message.kind==='damage-feedback'&&message.targetId===actor&&message.damage[8]===3)
+     (report.combatDamage??=[]).push({actor,connection,generation:areaGeneration});
+    if(message.kind==='combat-feedback'&&message.type===94&&nativeTextEvent?.source?.id===actor&&
+       message.data.objects?.[0]===actor&&message.data.strings?.[0]?.text==='GODOT_FEEDBACK_PROMPT')
+     (report.combatPrompts??=[]).push({actor,connection,generation:areaGeneration,serial:nativeTextEvent.serial});
+   }
    for(const frame of rawTileVisibility.frames(current.world,message,areaGeneration,connection))send(frame);
    for(const frame of rawCreatureVisibilityPermission.frames(current.world,message,areaGeneration,connection))send(frame);
    if(message.kind==='voice-play'||message.kind==='quick-chat'){const frame=rawVoice.frame(current.world,message,areaGeneration,connection,nativeTextEvent);if(frame)send(frame);}
@@ -1949,7 +1986,10 @@ async function finish(reason){
    if(message.kind.startsWith('barter-'))send({kind:'ui-protocol',generation:areaGeneration,message:{...message,nativeBarterSerial:current.world.barter?.serial??0,nativeBarterRevision:current.world.barter?.revision??0}});
     else if(message.kind==='dialog-close'&&message.major===20&&message.minor===5)
      send({kind:'ui-protocol',generation:areaGeneration,message,wireDialogClose:true});
-    else if(['combat-feedback','spell-feedback','skill-feedback','counterspell-feedback','damage-feedback','attack-feedback','initiative-feedback','server-speech','dialog-entry','dialog-replies','dialog-selected','dialog-close','examine','custom-token','tlk-overrides','inventory-result','inventory-ack','level-up-classes','level-up-available','level-up-result','store-open','store-close','store-transaction'].includes(message.kind))send({kind:'ui-protocol',generation:areaGeneration,message:nativeTextEvent?{...message,nativeTextEvent}:message});
+    else if(['combat-feedback','spell-feedback','skill-feedback','counterspell-feedback','damage-feedback','attack-feedback','initiative-feedback','server-speech','dialog-entry','dialog-replies','dialog-selected','dialog-close','examine','custom-token','tlk-overrides','inventory-result','inventory-ack','level-up-classes','level-up-available','level-up-result','store-open','store-close','store-transaction'].includes(message.kind)){
+     const nativeFloatyTargets=alloyRenderer&&nativeTextEvents.floatyTargets(current.world,message,areaGeneration,connection);
+     send({kind:'ui-protocol',generation:areaGeneration,message:nativeFloatyTargets?{...message,nativeFloatyTargets}:nativeTextEvent?{...message,nativeTextEvent}:message});
+    }
    if(message.kind==='object-updates'){const frame=rawCombat.frame(current.world,areaGeneration,connection);if(frame){send(frame);report.rawCombatEvents=(report.rawCombatEvents??0)+frame.events.length;}}
    if(message.kind==='whirlwind-attack'){const frame=rawCombat.whirlwind(current.world,areaGeneration,connection,message);if(frame){send(frame);report.rawCombatEvents=(report.rawCombatEvents??0)+frame.events.length;}}
    if(snapshotGeneration!==areaGeneration||message.kind!=='object-updates')return;
@@ -2733,7 +2773,7 @@ async function finish(reason){
     if(playersFixture||conversationFixture)throw Error('This isolated HUD test does not send chat');
     const count=report.fixtureRequests??0;
     const commands=storeFixture?merchant.commands:identifyFixture?identify.commands:journalFixture?[1,2,3,0].map(n=>'-native-journal-'+n):
-     effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
+     combatTextFixture?['-native-feedback']:effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
     if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
        message.recipient!==undefined||message.craftingRequestId!==undefined||count>=commands.length||
        message.text!==commands[count]){

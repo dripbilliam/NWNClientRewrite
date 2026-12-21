@@ -719,9 +719,11 @@ func receive(message: Dictionary) -> void:
 			gameplay_ui.apply_combat_feedback_preferences(native_combat_feedback_preferences())
 			configure_gameplay_pointer(gameplay_ui.mouse_cursor)
 			gameplay_ui.native_connection_query=native_text_connection
-			if not gameplay_ui.alloy_party: gameplay_ui.overhead_anchor_query=native_text_anchor
+			if not gameplay_ui.alloy_party:
+				gameplay_ui.overhead_anchor_query=native_text_anchor
+				gameplay_ui.script_floating_anchor_query=native_script_floating_anchor
 			gameplay_ui.desktop.party.group_selection = toggle_stock_group_member
-			gameplay_ui.script_floating_anchor_query=native_script_floating_anchor;gameplay_ui.script_floating_object_delta_query=native_script_floating_object_delta
+			gameplay_ui.script_floating_object_delta_query=native_script_floating_object_delta
 			print("NATIVE_GAMEPLAY_UI_CONFIGURED elapsed_ms=",Time.get_ticks_msec()-ui_configure_began," ticks_ms=",Time.get_ticks_msec())
 			gameplay_ui.set_gameplay_visible(false)
 			gameplay_ui.gui_sound_requested.connect(func(resource):

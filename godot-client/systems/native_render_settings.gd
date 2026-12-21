@@ -1004,12 +1004,11 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		nearby_options = NearbyOptions.new()
 		nearby_interaction = NearbyOptions.clean(config.get_value("enhancements", "nearby_interaction", {}))
 	target_selection = target_options.clean(config.get_value("enhancements", "target_selection", {}))
-	var saved_overhead: Variant = config.get_value("enhancements", "overhead_preferences", {})
-	var overhead_values: Dictionary = saved_overhead if saved_overhead is Dictionary else {}
 	if alloy_nameplates:
-		var style: Variant = overhead_values.get("floating_style", 0)
-		overhead_enhancements = {"floating_style":clampi(style, 0, 2) if style is int else 0}
+		overhead_enhancements.clear()
 	else:
+		var saved_overhead: Variant = config.get_value("enhancements", "overhead_preferences", {})
+		var overhead_values: Dictionary = saved_overhead if saved_overhead is Dictionary else {}
 		overhead_enhancements = OverheadEnhancements.clean(overhead_values.merged({"enabled": true}, true))
 	if not alloy_interact: camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
 	value = config.get_value("enhancements", "development_assets_enabled", false)
@@ -1528,21 +1527,7 @@ func set_window_appearance(value: Dictionary) -> void:
 	window_appearance_changed.emit()
 
 func set_overhead_preference(value: Variant, field: String) -> void:
-	if alloy_nameplates:
-		if field != "floating_style" or not value is int or value < 0 or value > 2 or value == overhead_enhancements.floating_style: return
-		overhead_enhancements.floating_style = value
-		# A shared profile can also contain the independent Godot caption settings.
-		if not preference_path.is_empty():
-			var config := ConfigFile.new()
-			var error := config.load(preference_path)
-			if error == OK or error == ERR_FILE_NOT_FOUND:
-				var saved: Variant = config.get_value("enhancements", "overhead_preferences", {})
-				if not saved is Dictionary: saved = {}
-				saved.floating_style = value
-				config.set_value("enhancements", "overhead_preferences", saved)
-				config.save(preference_path)
-		overhead_enhancements_changed.emit()
-		return
+	if alloy_nameplates: return
 	var next := overhead_enhancements.merged({field: value, "enabled": true}, true)
 	next = OverheadEnhancements.clean(next)
 	if overhead_enhancements == next: return
@@ -3012,6 +2997,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
+	if alloy_nameplates and key == "overhead_enhancements_enabled": return true
 	return (alloy_interact and key in ["nearby_interaction_enabled", "camera_profiles_enabled", "detached_camera_enabled"]) or (alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES)
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:

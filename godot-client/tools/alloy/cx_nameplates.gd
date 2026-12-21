@@ -4,6 +4,7 @@ extends RefCounted
 # expiry, projection and interaction. Keep only the current feedback events
 # and their disclosure witnesses between the input and frame boundaries.
 const BACKEND := &"NwnAlloy"
+const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Objects = preload("res://tools/alloy/cx_plate_objects.gd")
 const Speech = preload("res://tools/alloy/cx_plate_speech.gd")
 const Anchor = preload("res://systems/native_data/overhead_speech_anchor.gd")
@@ -14,6 +15,10 @@ var mouseover_feedback_enabled := true
 var _ui
 var _world
 var _speech := Speech.new()
+# Events received since the last publication of the camera and object facts.
+# The CX table is the only owner after submission.
+var _combat: Array[Dictionary] = []
+signal combat_received(scope: Array, witness: Array, line: PackedByteArray, font: String, colour: Vector3)
 var _scope: Array = []
 var _revision := -1
 var _live := false
@@ -51,6 +56,7 @@ func _enter(scope: Array) -> void:
 	_revision = -1
 	_withdrawals.clear()
 	_speakers.clear()
+	_combat.clear()
 	_tab.clear()
 	_pointer = []
 	_pending_sweep.clear()
@@ -71,6 +77,8 @@ func _withdraw(current: Dictionary, witness: Array) -> void:
 	_speech.withdraw(current, witness)
 	if _scope.is_empty() or _identity(current) != _scope or witness.size() != 3: return
 	var id: int = witness[0]
+	for index in range(_combat.size() - 1, -1, -1):
+		if _combat[index].witness == witness: _combat.remove_at(index)
 	if _tab.get(id) == witness:
 		_tab.erase(id)
 		_pending_sweep.erase(id)
@@ -159,6 +167,52 @@ func _deliver_feedback(submitted: Dictionary) -> String:
 		_pending_pointer = false
 	return ""
 
+func combat_feedback(message: Dictionary, id: int, content: String, font: String, colour: Vector3) -> void:
+	if not is_instance_valid(_ui) or _ui.closed or not _failure.is_empty(): return
+	var scope: Array
+	var witness: Array
+	if message.kind == "whirlwind-feedback":
+		# The cue is emitted by the currently disclosed gameplay actor.
+		var known: Variant = message.get("sourceKnownLifetime")
+		if id != message.sourceId or not Scope.integer(known, 1, Scope.MAX_SAFE): return
+		scope = _identity(_ui.overhead_context())
+		witness = [id, int(message.sourceLifetime), int(known)]
+	else:
+		var targets: Variant = message.get("nativeFloatyTargets")
+		if not targets is Dictionary or not targets.get("sources") is Array:
+			_failure = "Missing combat text target provenance for " + str(message.kind)
+			return
+		scope = _identity(targets)
+		for source in targets.sources:
+			if source is Dictionary and source.id == id:
+				witness = [id, int(source.nativeLifetime), int(source.knownLifetime)]
+				break
+		if witness.is_empty(): return # No disclosure when the server event arrived.
+	var encoded := Encoding.encode(content, 0, true, true)
+	if not encoded.ready:
+		_failure = encoded.reason
+		return
+	combat_text(scope, witness, encoded.bytes, font, colour)
+
+func combat_text(scope: Array, witness: Array, line: PackedByteArray, font: String, colour: Vector3) -> void:
+	if not is_instance_valid(_ui) or _ui.closed or scope.is_empty() or line.is_empty(): return
+	if scope != _identity(_ui.overhead_context()) or witness.size() != 3: return
+	_enter(scope)
+	_combat.append({"witness":witness, "line":line, "font":font, "colour":colour})
+	combat_received.emit(scope, witness, line, font, colour)
+
+func _deliver_combat(eye: Vector3, submitted: Dictionary) -> String:
+	for event in _combat:
+		var who: Array = event.witness
+		var error := _publish(who[0], eye, submitted)
+		if not error.is_empty(): return error
+		if submitted[who[0]].get("witness") != who: continue
+		error = ClassDB.class_call_static(BACKEND, &"cx_combat_text", _scope[1], who[0], who[1], who[2],
+				event.line, event.font, event.colour)
+		if not error.is_empty(): return error
+	_combat.clear()
+	return ""
+
 func _speaker_ready(event: Dictionary, eye: Vector3, submitted: Dictionary) -> bool:
 	if not _failure.is_empty() or event.scope != _scope: return false
 	var id: int = event.source.id
@@ -213,6 +267,8 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool) -> S
 		error = _publish(id, eye[0], submitted)
 		if not error.is_empty(): return error
 	error = _deliver_feedback(submitted)
+	if not error.is_empty(): return error
+	error = _deliver_combat(eye[0], submitted)
 	if not error.is_empty(): return error
 	error = _speech.deliver(current, _ui.text, _line, _speaker_ready.bind(eye[0], submitted))
 	if not error.is_empty(): return error

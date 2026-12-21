@@ -66,6 +66,21 @@ class NativeTextEventScope {
   const knownLifetime=token.call(disclosures,object);
   return positive(nativeLifetime)&&positive(knownLifetime)?{id,objectType,areaId:objectArea,nativeLifetime,knownLifetime}:null;
  }
+ // Record the object disclosures when the packet arrives. Queued combat
+ // feedback may be formatted after the same numeric ID has been reused.
+ floatyTargets(world,message,generation,connection){
+  let ids;
+  switch(own(message,'kind')){
+   case 'damage-feedback':ids=[own(message,'targetId')];break;
+   case 'attack-feedback':
+   case 'skill-feedback':ids=[own(message,'sourceId')];break;
+   case 'counterspell-feedback':ids=[own(message,'counterspellerId'),own(message,'casterId')];break;
+   default:return null;
+  }
+  const areaId=own(world,'areaId')??null;
+  if(!safe(connection)||!safe(generation)||areaId!==null&&!uint32(areaId))invalid();
+  return {connection,generation,areaId,sources:ids.map(id=>this.reference(world,id,areaId))};
+ }
  actorName(world,source){
   if(!source||source.objectType!==5)return null;
   const registry=own(world,'registry'),get=method(registry,'get');

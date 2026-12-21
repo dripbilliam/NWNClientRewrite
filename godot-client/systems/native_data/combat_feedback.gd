@@ -16,6 +16,7 @@ var damage_totals_only := false
 var damage_totals_prefix := DamageTotalsColor.prefix(DamageTotalsColor.DEFAULT)
 var tokens: Dictionary={}
 var floating: Array=[]
+var combat_text := Callable()
 var sounds: Array=[]
 var diagnostics: Array=[]
 func color(rgb: Array) -> String: return "<c"+String.chr(maxi(1,int(rgb[0])&255))+String.chr(maxi(1,int(rgb[1])&255))+String.chr(maxi(1,int(rgb[2])&255))+">"
@@ -37,13 +38,23 @@ func string(value: Variant) -> String:
 func slot(data: Dictionary,family: String,index: int,fallback: Variant=null) -> Variant:
 	var entries: Variant=data.get(family,{})
 	return entries[index] if entries is Array and index>=0 and index<entries.size() else entries.get(str(index),entries.get(index,fallback)) if entries is Dictionary else fallback
-func float_text(id: int,content: String,font: String="") -> void:
-	if not text.objects.has(id) or content.is_empty(): return
+func float_text(message: Dictionary,id: int,content: String,font: String="") -> void:
+	if content.is_empty(): return
+	if not combat_text.is_null():
+		# ShowFloatyText receives the composed engine line, not the
+		# combat log tint. Damage groups carry their own colour tags.
+		combat_text.call(message, id, content, font, Vector3.ONE)
+		return
+	if not text.objects.has(id): return
 	var row:={"objectId":id,"rich":Rich.parse(content)}
 	if not font.is_empty(): row["font"]=font
 	floating.append(row)
 func format(message: Dictionary,alloy_chat: bool=false) -> Array:
-	tokens.clear(); floating.clear(); sounds.clear(); var output: Array=[]; var content:=""; var tint:=color([255,255,1]); var kind:=str(message.kind)
+	if not alloy_chat: floating.clear()
+	elif not combat_text.is_valid():
+		push_error("CX combat text receiver is unavailable.")
+		return []
+	tokens.clear(); sounds.clear(); var output: Array=[]; var content:=""; var tint:=color([255,255,1]); var kind:=str(message.kind)
 	match kind:
 		"spell-feedback":
 			var id:=int(message.spellId); var spell:=row("spells",id)
@@ -70,7 +81,7 @@ func format(message: Dictionary,alloy_chat: bool=false) -> Array:
 				var ref := num("feat",868 if Rules.flag(message.improved) else 867,"FEAT",-1)
 				var caption := raw(ref)
 				if not caption.is_empty():
-					float_text(source,color([255,255,255])+caption+"</c>")
+					float_text(message,source,color([255,255,255])+caption+"</c>")
 		"initiative-feedback":
 			var roll:=int(message.roll); var modifier:=int(message.modifier); var total:=roll+modifier
 			for pair in [[0,name(int(message.sourceId),true)],[1,str(total)],[2,str(roll)],[3,"-" if modifier<0 else "+"],[4,str(absi(modifier))],[5,str(total)]]: tokens[pair[0]]=pair[1]
@@ -85,7 +96,9 @@ func format(message: Dictionary,alloy_chat: bool=false) -> Array:
 				var plan:=Scroll.plan(type,int(slot(data,"integers",0,0)),text)
 				tokens.merge(plan.tokens,true); content=parse(int(plan.ref)) if plan.parse else raw(int(plan.ref)); sounds.append(plan.sound)
 			elif type in [93,94]:
-				content=parse(int(slot(data,"integers",0,0))) if type==93 else string(slot(data,"strings",0,{})); float_text(int(slot(data,"objects",0,-1)),content)
+				content=parse(int(slot(data,"integers",0,0))) if type==93 else string(slot(data,"strings",0,{}))
+				# The script receipt owns the 93/94 widget and optional log.
+				if not alloy_chat: float_text(message,int(slot(data,"objects",0,-1)),content)
 				if int(slot(data,"integers",1 if type==93 else 0,0))!=1: return []
 			else:
 				var descriptor: Dictionary=descriptors.get(str(type),{})
@@ -126,7 +139,7 @@ func counterspell(message: Dictionary) -> String:
 		var white := color([255,255,255])
 		for pair in [[counterspeller,53239],[caster,53238]]:
 			if is_creature(pair[0]):
-				float_text(pair[0], white+"*"+raw(pair[1])+"*</c>")
+				float_text(message,pair[0], white+"*"+raw(pair[1])+"*</c>")
 	return content
 
 func is_creature(id: int) -> bool:
@@ -151,7 +164,7 @@ func skill_check(message: Dictionary) -> String:
 		if Rules.flag(message.take20):
 			content = raw(10485)+" : "+content
 	if floating_feedback_enabled and is_creature(source):
-		float_text(source, color([255,255,255])+("%s: *%s*" % [skill,result])+"</c>")
+		float_text(message,source, color([255,255,255])+("%s: *%s*" % [skill,result])+"</c>")
 	# The original cue tail runs independently of the float flag and actor lookup.
 	if outcome in [1,4]:
 		var cue: String = {278:"gui_picklockopen",285:"gui_traparm",271:"gui_trapdisarm",1473:"gui_trapdisarm"}.get(ref,"")
@@ -183,11 +196,11 @@ func attack(m: Dictionary) -> String:
 	if not special and Rules.flag(m.specialMinus534): content=raw(6626)+" : "+content
 	if Rules.flag(m.offhand): content=raw(1559)+" : "+content
 	if not floating_feedback_enabled: return content
-	if special and int(m.attackType) not in [867,868]: float_text(int(m.sourceId),attack_name+": *"+result+"*")
+	if special and int(m.attackType) not in [867,868]: float_text(m,int(m.sourceId),attack_name+": *"+result+"*")
 	elif not special:
 		for pair in [["sneakAttack",53237],["deathAttack",3952],["coupDeGrace",61630],["specialMinus534",67595]]:
-			if Rules.flag(m.get(pair[0],false)): float_text(int(m.sourceId),"*"+raw(pair[1])+"*")
-		if int(m.result) in [3,10]: float_text(int(m.sourceId),"*"+raw(67510 if int(m.result)==3 else 1770)+"*")
+			if Rules.flag(m.get(pair[0],false)): float_text(m,int(m.sourceId),"*"+raw(pair[1])+"*")
+		if int(m.result) in [3,10]: float_text(m,int(m.sourceId),"*"+raw(67510 if int(m.result)==3 else 1770)+"*")
 	return content
 func damage(m: Dictionary) -> String:
 	var total:=0; var groups: Dictionary={}; var parts: Array=[]
@@ -204,7 +217,7 @@ func damage(m: Dictionary) -> String:
 		tokens[0]=str(groups[group]); var group_color:=color([num("damagetypegroups",group,"ColorR",255),num("damagetypegroups",group,"ColorG",255),num("damagetypegroups",group,"ColorB",255)])
 		parts.append(group_color+parse(num("damagetypegroups",group,"FeedbackStrref",-1))+"</c>")
 		if floating_feedback_enabled and not damage_totals_only:
-			float_text(int(m.targetId),group_color+str(groups[group])+"</c>",DialogFont.FLOATY_ALIAS)
+			float_text(m,int(m.targetId),group_color+str(groups[group])+"</c>",DialogFont.FLOATY_ALIAS)
 	if floating_feedback_enabled and damage_totals_only:
-		float_text(int(m.targetId),damage_totals_prefix+str(total)+"</c>",DialogFont.FLOATY_ALIAS)
+		float_text(m,int(m.targetId),damage_totals_prefix+str(total)+"</c>",DialogFont.FLOATY_ALIAS)
 	return header+" ("+" ".join(parts)+")"

@@ -110,6 +110,8 @@ public static unsafe partial class LiveClient
                 effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, invitation = area?.InviteStats, store = area?.StoreStats, barter = area?.BarterStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats,
                 cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(), interact = InteractStats(), interactSession = _interact != null,
                 conversation = ConversationStats(),
+                combatTextActive = CX.Services.CombatText.CombatTextService.StandaloneActive,
+                combatText = _observeCombat ? CX.Services.CombatText.CombatTextService.StandaloneStats() : null,
                 nameplates = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneStats() : null,
                 nameplateIds = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneIds() : null,
                 nameplatesActive = _plates != null || CX.Services.Nameplate.NameplateService.StandaloneActive,

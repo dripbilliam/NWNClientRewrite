@@ -75,8 +75,12 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  if($effectTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK'
  })){throw 'The effect icon fixture cannot be combined with other Alloy checks.'}
- $trialModule = if($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
- if(($associateTrial -or $effectTrial -or $journalModule -or $playersTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
+ $combatTextTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_COMBAT_TEXT_CHECK -ceq '1'
+ if($combatTextTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_COMBAT_TEXT_CHECK'
+ })){throw 'The combat text fixture requires its own solo visit.'}
+ $trialModule = if($combatTextTrial){'GodotFeedback1'}elseif($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
+ if(($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$' -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off')){
   throw "This HUD check requires the dedicated isolated $trialModule launcher."
@@ -93,6 +97,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  if($isolatedTrial){
   $densePort=5135
   $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
+  if($combatTextTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/combat-text-trials/$Run"}
   if($associateTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/associate-inventory-trials/$Run"}
   if($effectTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/effect-icon-trials/$Run"}
   if($playersTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/players-trials/$Run"}
@@ -118,7 +123,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
    throw "The isolated $trialModule renderer trial process does not match its launch receipt."
   }
  }
- if($associateTrial -or $effectTrial -or $journalModule -or $playersTrial){
+ if($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial){
   if($storeTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){
    throw 'Expected the isolated solo merchant trial.'
   }
@@ -129,7 +134,9 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
      $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+2(?:\s|$)'){
    throw 'Expected the owned two-player trial.'
   }
-  $moduleHash=if($playersTrial){'FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'}
+  if($combatTextTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo feedback trial.'}
+  $moduleHash=if($combatTextTrial){'0923E003EF612D80E5B1423661B05AB6492CBC4FF95EDF7E9857751B3FE2A237'}
+              elseif($playersTrial){'FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'}
               elseif($journalTrial -and $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW -ceq '1'){'A0FFA191009EAFE2636F4EA48A869A024A459CF1828143EACFF7695E42A5B1FD'}
               elseif($storeTrial -and $env:NWNANALOG_ALLOY_STORE_STACK -ceq '1'){'78C3DF1DDAA021129891A02D0C05C1A9517A5DC63A1D35473B17E6553EEB8048'}
               elseif($storeTrial -and $env:NWNANALOG_ALLOY_STORE_RESTRICTED -ceq '1'){'D8A7448FEF03B49CD6AA6DAE02A8EB74DF2CB5DE59F5666584AC9A6DCCBB2EC4'}

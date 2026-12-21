@@ -2075,7 +2075,7 @@ func run() -> void:
 	render_settings.chat_enhancements_changed.connect(apply_chat_enhancements)
 	if not render_settings.alloy_spellbook: render_settings.spellbook_enhancements_changed.connect(apply_spellbook_enhancements)
 	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
-	render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
+	if not render_settings.alloy_nameplates: render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
 	render_settings.nui_scrolling_changed.connect(apply_nui_scrolling)
 	render_settings.radial_preferences_changed.connect(func(value):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_radial_preferences(value))
@@ -3249,14 +3249,10 @@ func configure_world_input() -> void:
 		if not gameplay_ui.alloy_party:
 			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 			apply_detached_camera_preference(render_settings.detached_camera_enabled)
-		apply_overhead_enhancements()
+			apply_overhead_enhancements()
 
 func apply_overhead_enhancements() -> void:
-	if render_settings.alloy_nameplates:
-		if is_instance_valid(gameplay_ui):
-			gameplay_ui.set_floating_style(render_settings.overhead_enhancements.floating_style if render_settings.overhead_enhancements_enabled else 0)
-		return
-	if not is_instance_valid(hud): return
+	if render_settings.alloy_nameplates or not is_instance_valid(hud): return
 	hud.set_overhead_enhancements(render_settings.overhead_enhancements.merged(
 		{"enabled": render_settings.overhead_enhancements_enabled}, true))
 

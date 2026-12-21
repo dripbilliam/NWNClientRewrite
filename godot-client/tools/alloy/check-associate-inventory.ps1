@@ -9,6 +9,7 @@ param(
  [ValidateSet('replies','withdraw','escape','preference','hidden')]
  [string]$InvitationCase='replies',
  [switch]$EffectIcons,
+ [switch]$CombatText,
  [switch]$Store,
  [switch]$StoreDrag,
  [switch]$StoreMenu,
@@ -36,6 +37,7 @@ if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
+if($CombatText -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','CombatText'})){throw 'Run the solo combat text fixture separately.'}
 if($Conversation -and ($Journal -or $EffectIcons -or $Players -or $PlayerPeer -or $Invitations -or $Barter -or $Identify -or $Store)){
  throw 'Use the isolated Conversation fixture by itself with one player.'
 }
@@ -65,6 +67,13 @@ if($Players){
  $folder='journal-trials'
  $label=if($Store){'Store'}elseif($Identify){'Identify'}elseif($Conversation){'Conversation'}else{'Journal'}
  $prefix=if($Store){'store-'}elseif($Identify){'identify-'}elseif($Conversation){'conversation-'}else{'journal-'}
+}elseif($CombatText){
+ $module='GodotFeedback1'
+ $fixture=Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotFeedback1.mod'
+ $hash='0923E003EF612D80E5B1423661B05AB6492CBC4FF95EDF7E9857751B3FE2A237'
+ $folder='combat-text-trials'
+ $label='Combat Text'
+ $prefix='combattext-'
 }elseif($EffectIcons){
  $module='GodotBuffs1'
  $fixture=Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotBuffs1.mod'
@@ -169,6 +178,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
+$previous.NWNANALOG_ALLOY_COMBAT_TEXT_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_COMBAT_TEXT_CHECK','Process')
 $previous.NWNANALOG_ALLOY_CONVERSATION_VARIANT=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_VARIANT','Process')
 $previous.NWNANALOG_ALLOY_CONVERSATION_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK','Process')
 $previous.NWNANALOG_ALLOY_PLAYERS_BARTER=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_BARTER','Process')
@@ -185,7 +195,8 @@ try{
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_VARIANT',$null,'Process')
- if($EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_COMBAT_TEXT_CHECK',$null,'Process')
+ if($CombatText -or $EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
    [Environment]::SetEnvironmentVariable($flag.Name,$null,'Process')
@@ -242,6 +253,7 @@ try{
   $env:NWNANALOG_ALLOY_JOURNAL_CHECK='1'
   $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW=if($JournalOverflow){'1'}else{'0'}
  }
+ elseif($CombatText){$env:NWNANALOG_ALLOY_COMBAT_TEXT_CHECK='1'}
  elseif($EffectIcons){$env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK='1'}
  else{$env:NWNANALOG_ALLOY_ASSOCIATE_CHECK='1'}
  Write-Output "Isolated $label check $Run"
@@ -271,6 +283,8 @@ try{
      $report.journalWireVerified -ne $true -or $report.journalQuestVerified -ne $true -or $report.journalBodyVerified -ne $true){
    throw 'Incomplete journal panel, quest or subscription proof.'
   }
+ }elseif($CombatText){
+  if($report.success -ne $true -or $report.combatTextVerified -ne $true){throw 'Incomplete CX combat text verification.'}
  }elseif($EffectIcons){
   if($report.success -ne $true -or $report.alloyEffectFixture.success -ne $true -or $report.effectWireVerified -ne $true){
    throw 'Incomplete effect icon receipt or wire proof.'

@@ -93,7 +93,6 @@ const UiSkin=preload("res://systems/native_ui_skin.gd")
 const InventoryOwner=preload("res://systems/native_inventory.gd")
 var feedback=preload("res://systems/native_data/combat_feedback.gd").new()
 var floating_rows: Array=[]
-var floating_style := 0
 var overhead
 var popup_fonts
 var script_floating
@@ -258,11 +257,19 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		overhead=preload("res://systems/native_overhead_speech.gd").new();add_child(overhead)
 		overhead.configure(speech_overlay,text,popup_fonts,desktop.art,overhead_popup_source,overhead_context,overhead_source,overhead_anchor,popup_settings)
 		overhead_popup_registry=preload("res://systems/native_overhead_popup_registry.gd").new();add_child(overhead_popup_registry);overhead_popup_registry.configure(overhead_context,overhead_source,popup_settings,popup_name_caption,popup_restoration);overhead.bind_popup_registry(overhead_popup_registry)
-	# Script floaties are distinct native GUI widgets behind ordinary popups
-	# (-5.1 versus -5.0). Neither passive overlay captures movement or clicks.
-	var script_overlay:=Control.new();controls.add_child(script_overlay);controls.move_child(script_overlay,0);script_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);script_overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	script_floating=preload("res://systems/native_script_floating.gd").new();add_child(script_floating)
-	script_floating.configure(script_overlay,text,inventory.frame_skin.fonts,desktop.art,catalog,overhead_context,overhead_source,script_floating_anchor,cache_path)
+	if alloy_party:
+		alloy_plates=preload("res://tools/alloy/cx_nameplates.gd").new()
+		alloy_plates.setup(self)
+		feedback.combat_text=alloy_plates.combat_feedback
+		script_floating.combat_text=alloy_plates.combat_text
+		speech_source_retired.connect(script_floating.withdraw)
+		# Retain only native receipt, object timing and the independent chat echo.
+		script_floating.configure(null,text,null,null,null,overhead_context,overhead_source,Callable())
+	else:
+		# Script floaties sit behind ordinary Godot popups and never capture input.
+		var script_overlay:=Control.new();controls.add_child(script_overlay);controls.move_child(script_overlay,0);script_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);script_overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		script_floating.configure(script_overlay,text,inventory.frame_skin.fonts,desktop.art,catalog,overhead_context,overhead_source,script_floating_anchor,cache_path)
 	script_floating.alloy_chat=alloy_party
 	script_floating.object_delta_ms_reader=script_floating_object_delta
 	script_floating.log_message.connect(func(row):chat.append_message(row))
@@ -291,8 +298,6 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		chat=preload("res://tools/alloy/cx_chat.gd").new()
 		add_child(chat)
 		chat.setup(self)
-		alloy_plates=preload("res://tools/alloy/cx_nameplates.gd").new()
-		alloy_plates.setup(self)
 
 func configure_stock_window_slots() -> void:
 	stock_window_slots = StockWindowSlots.new()
@@ -682,7 +687,8 @@ func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory
 		restore_inventory_parent()
 		project_inventory_visibility()
 	if generation!=epoch:
-		conversation.reset(); examine.reset(); examine_message.clear(); clear_examine_requests(); clear_floating();pending_speech_logs.clear();pending_quick_chat.clear()
+		conversation.reset(); examine.reset(); examine_message.clear(); clear_examine_requests();pending_speech_logs.clear();pending_quick_chat.clear()
+		if not alloy_party: clear_floating()
 	elif alloy_party and (area_id!=area or controlled_id!=controlled):
 		conversation.reset()
 		examine.reset(); examine_message.clear(); clear_examine_requests()
@@ -991,7 +997,7 @@ func _process(_delta: float) -> void:
 	Timing.finish("callback_ui",began)
 func _profile_process(_delta: float) -> void:
 	if closed: return
-	update_floating()
+	if not alloy_party: update_floating()
 	if not bindings_installed and not table_jobs.values().has("keymap"):
 		key_bindings.install(text.tables.get("keymap",{}),text.base.language); bindings_installed=true; startup_marks.bindings_ready_ms=Time.get_ticks_msec()-startup_at
 	if not hud_ready and not HUD_TABLES.any(func(name):return table_jobs.values().has(name)):
@@ -1218,12 +1224,6 @@ func apply_combat_feedback_preferences(values: Dictionary) -> void:
 	feedback.floating_feedback_enabled = values.floatingFeedback
 	feedback.damage_totals_only = values.damageTotalsOnly
 	feedback.damage_totals_prefix = feedback.DamageTotalsColor.prefix(values.get("damageTotalsColor", feedback.DamageTotalsColor.DEFAULT))
-func set_floating_style(style: int) -> void:
-	if style == floating_style: return
-	floating_style = style
-	for row in floating_rows:
-		if is_instance_valid(row.label):
-			preload("res://systems/native_data/overhead_enhancements.gd").floating_style(row.label, style)
 
 func add_floating(row: Dictionary) -> void:
 	if floating_rows.size()>=64:
@@ -1231,7 +1231,7 @@ func add_floating(row: Dictionary) -> void:
 	var label:=preload("res://systems/server_text.gd").label({})
 	label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER); preload("res://systems/server_text.gd").append(label,row.rich); label.pop()
 	label.mouse_filter=Control.MOUSE_FILTER_IGNORE; label.scroll_active=false; label.custom_minimum_size.x=500
-	var style: int = overhead.enhancement.get("floating_style", 0) if is_instance_valid(overhead) else floating_style
+	var style: int = overhead.enhancement.get("floating_style", 0) if is_instance_valid(overhead) else 0
 	preload("res://systems/native_data/overhead_enhancements.gd").floating_style(label, style)
 	controls.add_child(label)
 	if row.has("font") and is_instance_valid(popup_fonts):
@@ -1279,9 +1279,10 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				if literal_feedback:
 					door_checks.observe_server_message(row)
 				chat.append_message(row)
-			if message.kind=="combat-feedback" and int(message.get("type",-1)) in [93,94]:feedback.floating.clear()
-			else:
-				for row in feedback.floating: add_floating(row)
+			if not alloy_party:
+				if message.kind=="combat-feedback" and int(message.get("type",-1)) in [93,94]:feedback.floating.clear()
+				else:
+					for row in feedback.floating: add_floating(row)
 			for resource in feedback.sounds: gui_sound_requested.emit(str(resource))
 		"server-speech":
 			var row:=collect_speech_row(message,speech_receipt)
@@ -1483,10 +1484,13 @@ func close() -> void:
 		if not issue.is_empty(): push_error(issue)
 		alloy_interact = null
 	if alloy_plates != null:
+		speech_source_retired.disconnect(script_floating.withdraw)
+		feedback.combat_text = Callable()
 		alloy_plates.close()
 		alloy_plates = null
 	if alloy_party and is_instance_valid(chat): chat.close()
-	closed=true; world_camera_yaw=Callable(); clear_floating()
+	closed=true; world_camera_yaw=Callable()
+	if not alloy_party: clear_floating()
 	dm_debug_waiting.clear()
 	speech_text_logging_enabled=Callable()
 	if is_instance_valid(popup_options) and popup_options.settings_changed.is_connected(popup_preferences_changed):popup_options.settings_changed.disconnect(popup_preferences_changed)
