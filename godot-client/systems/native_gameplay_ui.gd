@@ -1421,7 +1421,10 @@ func refresh_examine_properties() -> void:
 	if examine.refresh_properties(details.properties,details.warnings,int(examine_message.targetId),revision): request_examine_tables()
 func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(desktop) and is_instance_valid(desktop.quick_chat) and desktop.quick_chat.blocks_pointer(point): return true
-	if not presentation_enabled: return inventory_revealed() and inventory.blocks_pointer(point)
+	if not presentation_enabled:
+		if alloy_party and presentation_admitted and not playing_options_active and is_instance_valid(chat) \
+				and is_instance_valid(conversation) and conversation.opened and chat.blocks_pointer(point): return true
+		return inventory_revealed() and inventory.blocks_pointer(point)
 	if is_instance_valid(barter) and barter.blocks_pointer(point): return true
 	if not for_cx_bar and is_instance_valid(nui) and nui.blocks_pointer(point): return true
 	if is_instance_valid(desktop) and desktop.blocks_pointer(point, for_cx_bar): return true

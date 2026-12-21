@@ -56,7 +56,8 @@ func append_message(row: Dictionary) -> void:
 
 func _state(focused: bool) -> String:
 	_focused = focused
-	return ClassDB.class_call_static(BACKEND, &"cx_chat_state", generation, view, int(focused), _hour, _minutes, int(get_window().has_focus()))
+	return ClassDB.class_call_static(BACKEND, &"cx_chat_state", generation, view, int(focused), _hour, _minutes,
+			int(get_window().has_focus()), int(ui.playing_options_active or ui.modal_order.has_live_top()))
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
@@ -64,7 +65,7 @@ func _notification(what: int) -> void:
 		suspend_input()
 
 func suspend_input() -> void:
-	if _attached() and _focused and _failure.is_empty():
+	if _attached() and (_focused or ui.conversation.opened) and _failure.is_empty():
 		_failure = _state(false)
 		if _failure.is_empty(): _failure = _receive()
 		keyboard = false
@@ -162,7 +163,7 @@ func nui_covers(x: float, y: float) -> bool:
 			get_viewport().get_final_transform().affine_inverse() * Vector2(x, y))
 
 func blocks_pointer(point: Vector2) -> bool:
-	if not active(): return false
+	if not _attached() or (not ui.presentation_enabled and not ui.conversation.opened): return false
 	var at := Vector2i((get_viewport().get_final_transform() * point).floor())
 	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_hit", generation, view, at.x, at.y)
 	if hit is int: return hit != 0
@@ -267,14 +268,21 @@ func _input(event: InputEvent) -> void:
 	if not is_instance_valid(ui) or ui.closed or not _failure.is_empty() or not ui.presentation_admitted \
 			or ui.playing_options_active or ui.modal_order.has_live_top(): return
 	var inventory = ui.inventory.alloy_inventory
+	# The installed PNL_DIALOG can be admitted during HUD suspension.
+	# Keep all unrelated shortcuts and hidden HUD widgets inactive.
 	var inventory_only: bool = is_instance_valid(inventory) and inventory.revealed()
-	if inventory_only:
+	var dialog_only: bool = not ui.presentation_enabled and ui.conversation.opened and _attached() \
+			and (not inventory_only or (event is InputEventMouse and blocks_pointer(event.position)))
+	if dialog_only:
+		if not get_window().has_focus(): return
+		inventory = null
+	elif inventory_only:
 		if not inventory._current() or not get_window().has_focus(): return
 	elif not active() or not _focused:
 		return
 	var dispatched: Variant
-	var bar = null if inventory_only else ui.desktop.quickbar_frame.cx_bar
-	var spells = null if inventory_only else ui.desktop.alloy_spells
+	var bar = null if inventory_only or dialog_only else ui.desktop.quickbar_frame.cx_bar
+	var spells = null if inventory_only or dialog_only else ui.desktop.alloy_spells
 	if event is InputEventKey:
 		if not event.pressed: return
 		var focus := get_viewport().gui_get_focus_owner()
@@ -302,7 +310,7 @@ func _input(event: InputEvent) -> void:
 			int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), entered, paste)
 	elif event is InputEventMouseMotion or event is InputEventMouseButton:
 		if event is InputEventMouseButton and event.pressed:
-			if ui.conversation.visible and ui.conversation.custom_panel_active() \
+			if ui.presentation_enabled and ui.conversation.is_visible_in_tree() and ui.conversation.custom_panel_active() \
 					and ui.conversation.get_global_rect().has_point(event.position): return
 			if not inventory_only and ui.conversation.opened and dialog.waiting(ui) and blocks_pointer(event.position):
 				get_viewport().set_input_as_handled()
@@ -336,7 +344,7 @@ func _input(event: InputEvent) -> void:
 			_failure = inventory.receive()
 			if dispatched & 1: get_viewport().set_input_as_handled()
 			return
-		var stock := down and _stock_gui_hit(event.position, wheel != 0)
+		var stock := down and not dialog_only and _stock_gui_hit(event.position, wheel != 0)
 		if is_instance_valid(spells):
 			_failure = spells.pointer_state(event, stock)
 			if not _failure.is_empty(): return
@@ -344,7 +352,7 @@ func _input(event: InputEvent) -> void:
 			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
 		# UiHost gets first refusal. For a drag from our trade, CX picks
 		# the destination from the window position on the actual release.
-		if dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \
+		if not dialog_only and dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \
 				and is_instance_valid(ui.barter) and ui.barter.active():
 			if ui.barter.view.release_offer(event.position, bool(dispatched & 1) or blocks_pointer(event.position)):
 				dispatched |= 1

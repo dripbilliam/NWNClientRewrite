@@ -143,7 +143,7 @@ internal sealed partial class LiveArea
             scene = tip.Scene.Value, vertices = doc.QuadVerts, bytes = tip.Label.Length,
             comparison = second.Scene.IsNull ? null : new { scene = second.Scene.Value,
                 vertices = TextObjects.Of(second.Text)!.QuadVerts, bytes = second.Label.Length },
-            atlas = atlas != 0 && !TextAtlas.VkImage((int)atlas).IsNull, issued = DbGui.LastIssued };
+            atlas = atlas != 0 && !TextAtlas.VkImage((int)atlas).IsNull, issued = _lastPartyIssued };
     }
 
     private void RequestPartyTipView()

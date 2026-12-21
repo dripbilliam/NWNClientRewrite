@@ -76,7 +76,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxChatState(int generation, long view, int focused, int hour, int minutesPerHour, int foreground)
+    public static int CxChatState(int generation, long view, int focused, int hour, int minutesPerHour, int foreground, int modal)
     {
         try
         {
@@ -87,6 +87,7 @@ public static unsafe partial class LiveClient
                 ChatService.SetStandaloneForeground(front);
                 chat.Foreground = front;
             }
+            if ((InputBit(modal) || !front) && DialogService.StandaloneStock) _area!.CancelConversationPointer();
             bool prior = chat.Focused;
             chat.Focused = InputBit(focused);
             if (prior && !chat.Focused) ChatService.StandaloneFocusLost();
@@ -136,7 +137,11 @@ public static unsafe partial class LiveClient
             chat.Paste = Text(paste);
             try
             {
-                bool handled = key > 0 && chat.Focused && !ChatService.WantsKey && DialogService.StandaloneVisible &&
+                // A conversation opened with the HUD hidden has the real
+                // foreground window, while the chat keyboard stays suspended.
+                bool dialog = DialogService.StandaloneStock ? chat.Foreground == true :
+                    chat.Focused && DialogService.StandaloneVisible;
+                bool handled = key > 0 && dialog && !ChatService.WantsKey &&
                     DialogService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
                 if (!handled && key > 0)
                     handled = ChatService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
@@ -155,12 +160,35 @@ public static unsafe partial class LiveClient
         try
         {
             var chat = Chat(generation, view);
-            bool handled = ChatService.StandalonePointer(button, InputBit(down), x, y, wheel, InputBit(shift), InputBit(stockGui));
-            if (stockGui != 0)
+            bool press = InputBit(down);
+            bool hasPanel = DialogService.StandaloneStock && chat.Foreground == true;
+            if (hasPanel && _area!.ConversationCaptured && (button == 0 || button == 1 && !press))
+            {
+                // Keep the drag until its actual release, even over a different window.
+                _area.ConversationPointer(x, y, button, press);
+                *result = 1 | (ChatService.WantsKey ? 2 : 0);
+                return 0;
+            }
+            int row = hasPanel ? _area!.ConversationHit(x, y) : -2;
+            bool stock = InputBit(stockGui) || row != -2 && press;
+            bool handled = ChatService.StandalonePointer(button, press, x, y, wheel, InputBit(shift), stock);
+            if (stock)
             {
                 if (wheel != 0) ++chat.StockWheels;
                 else ++chat.StockPresses;
                 if (handled) ++chat.StockConsumed;
+            }
+            // The normal UiHost route gets first refusal, including grabs
+            // and chat windows in front of a stock control.
+            if (!handled && hasPanel && (!chat.Focused || !chat.NuiCovers(x, y)))
+            {
+                handled = _area!.ConversationPointer(x, y, button, press);
+                if (!handled && row != -2)
+                {
+                    if (wheel != 0) _area.ScrollConversation(x, y, wheel);
+                    else if (button == 1 && press && row >= 0) DialogService.StockPick(row);
+                    handled = true;
+                }
             }
             *result = (handled ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
             return 0;
@@ -174,8 +202,9 @@ public static unsafe partial class LiveClient
         try
         {
             Chat(generation, view);
-            var hit = UiHost.HitTest(x, y);
-            *result = ChatService.OwnsStandaloneWindow(hit) || hit != null && hit == DialogService.StandaloneWindow ? 1 : 0;
+            var hit = CX.Framework.GameGate.InGame ? UiHost.HitTest(x, y) : null;
+            *result = ChatService.OwnsStandaloneWindow(hit) || hit != null && hit == DialogService.StandaloneWindow ||
+                DialogService.StandaloneStock && (_area!.ConversationCaptured || _area.ConversationHit(x, y) != -2) ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

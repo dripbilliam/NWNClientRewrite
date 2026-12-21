@@ -11,7 +11,9 @@ const array = (a, n) => Array.isArray(a) && a.length === n;
 
 function attach(report, session, connection, Reader) {
  if (report.conversationProof) throw Error('Unexpected second connection in conversation trial');
- const proof = report.conversationProof = {events:[]};
+ const variant = process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT || 'custom';
+ if (!['custom','stock','hidden','overflow','end'].includes(variant)) throw Error('Invalid conversation trial variant');
+ const proof = report.conversationProof = {variant, events:[]};
  const record = event => {
   if (proof.events.length >= 24) throw Error('Unexpected extra dialogue traffic in conversation trial');
   const world = session.world, actorId = world.localObjectId;
@@ -51,7 +53,7 @@ function attach(report, session, connection, Reader) {
     entry:entries.find(marker => typeof text === 'string' && text.includes(marker))});
   } else if (kind === 'dialog-replies') {
    record({kind,major,minor,entryId:message.entryId,firstCount:message.firstCount,
-    secondCount:message.secondCount,replies:message.replies.map(row => row.id)});
+    secondCount:message.secondCount,end:message.end,flag1:message.flag1,replies:message.replies.map(row => row.id)});
   } else if (kind === 'dialog-close') {
    record({kind,major,minor});
   } else {
@@ -63,9 +65,15 @@ function attach(report, session, connection, Reader) {
  });
 }
 
+function hud(state, hidden) {
+ return state?.admitted === true && state.suspended === hidden && state.enabled === !hidden &&
+  state.party === !hidden && positive(state.presents);
+}
+
 function verifyConversation(report, value) {
  const trial = value?.alloy_live_check, check = trial?.conversation, last = trial?.final;
  const area = report?.areas?.[0], proof = report?.conversationProof, sent = report?.conversationSubmissions;
+ const offeredEnd = proof?.variant === 'end', overflow = proof?.variant === 'overflow';
  if (report?.endpoint !== '127.0.0.1:5135' || report.publicConnections !== 0 || report.failure ||
      report.dialogResynchronizations || report.alloyRenderer !== true || report.nativeExit !== 0 ||
      report.forcedNativeStop || value?.failure || value?.success !== true || value.clean_exit !== true ||
@@ -75,6 +83,7 @@ function verifyConversation(report, value) {
      !positive(area.generation) || !uint(area.id) || trial.generation !== area.generation || !positive(trial.actor) ||
      check?.verified !== true || check.legacyIdle !== true || check.closed !== true || check.stale !== true ||
      !positive(check.speaker) || check.speaker === trial.actor || proof?.speaker !== check.speaker ||
+     !['custom','stock','hidden','overflow','end'].includes(proof.variant) || check.variant !== proof.variant ||
      !array(check.pages,3) || !array(sent,3) || last?.generation !== -1 || last.retired !== 1 ||
      last.conversation !== null || last.catalog !== null || last.textureReferences !== 0 ||
      last.textures !== 0 || last.actors !== 0 || last.tiles !== 0 || last.faults !== 0) return false;
@@ -100,6 +109,7 @@ function verifyConversation(report, value) {
   }
  }
  if (acknowledged !== 3 || choices !== 3) return false;
+ if (overflow ? check.continued !== true : check.pointerAccepted !== true) return false;
  let serial = 0, at = 0;
  for (let i = 0; i < 3; i++) {
   if (i !== 1) {
@@ -109,21 +119,39 @@ function verifyConversation(report, value) {
   }
   const page = check.pages[i], n = page?.native, count = i === 1 ? 1 : 2;
   const entry = events[at++], offer = events[at++];
+  const hidden = proof.variant === 'hidden' && i === 2;
+  const stock = proof.variant === 'stock' || hidden || offeredEnd || overflow;
+  const ending = offeredEnd && i === 1;
+  const viaKey = overflow && i === 1;
+  if (!hud(page?.hud, hidden) || !n || (n.stock === undefined ? false : n.stock) !== stock ||
+      !positive(stock ? n.draws : n.vertices)) return false;
   if (typeof n?.bodyHex !== 'string' || !/^(?:[a-f0-9]{2})+$/.test(n.bodyHex)) return false;
   const text = Buffer.from(n.bodyHex,'hex').toString('utf8');
   if (entry?.kind !== 'dialog-entry' || entry.major !== 20 || entry.minor !== 1 ||
       entry.speakerId !== check.speaker || entry.ownerId !== check.speaker || entry.entry !== entries[i] ||
       offer?.kind !== 'dialog-replies' || offer.major !== 20 || offer.minor !== 2 ||
-      !uint(offer.entryId) || offer.entryId !== page?.entryId || page.input !== inputs[i] ||
+      !uint(offer.entryId) || offer.entryId !== page?.entryId || page.input !== (viaKey ? 'continue' : inputs[i]) ||
+      offer.end !== (i === 1 ? 1 : 0) || offer.flag1 !== 0 ||
       !array(offer.replies,count) || !array(page.replies,count) || !array(n?.rows,count) ||
-      !positive(offer.firstCount) || !uint(offer.secondCount) || offer.firstCount + offer.secondCount !== count ||
+      offer.firstCount !== count || offer.secondCount !== 0 ||
+      (i === 1 && offer.replies[0] !== (ending ? 0xffffffff : 0)) ||
       new Set(offer.replies).size !== count || !offer.replies.every((id,j) => uint(id) &&
        page.replies[j] === id && n.rows[j]?.id === id && n.rows[j].selectable === (j < offer.firstCount)) ||
       n.visible !== true || n.open !== true || n.owner !== check.speaker || n.page !== offer.entryId ||
-      !positive(n.vertices) || n.speakerName !== 'Native Speaker' || check.pointerAccepted !== true ||
+      n.speakerName !== 'Native Speaker' ||
       !text.includes(entries[i]) || (i !== 1 && !text.includes('token-ready')) ||
-      (i === 1 && n.rows[0].hit !== true) || !positive(n.serial) || n.serial <= serial) return false;
+      (i === 1 && !viaKey && n.rows[0].hit !== true) || !positive(n.serial) || n.serial <= serial) return false;
   serial = n.serial;
+  if (overflow && i === 0) {
+   if (!text.includes('Entry scroll line 14') || !positive(check.scrolled?.presents) ||
+       check.scrolled.presents >= page.hud.presents || n.entryView?.scene === n.replyView?.scene) return false;
+   for (const name of ['entryView','replyView']) {
+    const before = check.scrolled[name], after = n[name];
+    if (!positive(before?.scene) || !positive(before.text) || !positive(before.vertices) || before.top !== 0 ||
+        after?.scene !== before.scene || after.text !== before.text || !positive(after.vertices) ||
+        !positive(after.top) || after.lines < (name === 'entryView' ? 16 : 80)) return false;
+   }
+  }
   const row = events[at++], result = sent[i], abort = i === 2, reply = abort ? 0xffffffff : offer.replies[0];
   if (row?.kind !== 'reply' || row.major !== 20 || row.minor !== 3 || row.sent !== true ||
       row.ownerId !== entry.ownerId || row.entryId !== offer.entryId || row.replyId !== reply ||
@@ -134,6 +162,12 @@ function verifyConversation(report, value) {
    if (close?.kind !== 'dialog-close' || close.major !== 20 || close.minor !== 5) return false;
   }
  }
+ if (proof.variant === 'hidden') {
+  const {beforeTalk, afterClose, restored, pages} = check;
+  if (!hud(beforeTalk,true) || !hud(afterClose,true) || !hud(restored,false) ||
+      !(pages[1].hud.presents < beforeTalk.presents && beforeTalk.presents < pages[2].hud.presents &&
+        pages[2].hud.presents < afterClose.presents && afterClose.presents < restored.presents)) return false;
+ } else if (check.beforeTalk !== undefined || check.afterClose !== undefined || check.restored !== undefined) return false;
  return at === events.length;
 }
 

@@ -6,9 +6,12 @@ var _visit := {}
 var _proof := {"pages":[], "closed":false, "verified":false, "legacyIdle":false, "stale":false}
 
 func _ready() -> void:
+	_proof.variant = OS.get_environment("NWNANALOG_ALLOY_CONVERSATION_VARIANT")
+	if _proof.variant == "": _proof.variant = "custom"
 	result.merge({"kind":"conversation", "endpoint":"127.0.0.1:5135", "conversation":_proof}, true)
 	super._ready()
-	if is_processing() and (not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_CONVERSATION_CHECK") != "1" \
+	if is_processing() and (_proof.variant not in ["custom", "stock", "hidden", "overflow", "end"] or not result.functional_only \
+			or OS.get_environment("NWNANALOG_ALLOY_CONVERSATION_CHECK") != "1" \
 			or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1" or OS.get_environment("NWNANALOG_ALLOY_PLAYERS_PEER") == "1"):
 		_fail("Expected an isolated single-player conversation visit")
 
@@ -71,24 +74,38 @@ func _receipt(native: Variant) -> Variant:
 	saved.erase("text")
 	return saved
 
+func _hud_state(ui, frame: Dictionary) -> Dictionary:
+	return {"admitted":ui.presentation_admitted, "suspended":ui.gui_suspended,
+		"enabled":ui.presentation_enabled, "party":frame.partyPanel != null, "presents":frame.presents}
+
 func _page(ui, frame: Dictionary) -> void:
 	var native: Variant = frame.get("conversation")
-	if native == null or not native.visible or not native.open or native.vertices <= 0 or native.rows.is_empty() \
+	if native == null or not native.visible or not native.open or native.rows.is_empty() \
 			or not ui.conversation.opened or ui.conversation.pending or ui.conversation.entry_id != native.page: return
 	var second := step == "second entry"
 	if not native.text.contains("SECOND_ENTRY" if second else "FIRST_ENTRY"): return
 	if not _proof.pages.is_empty() and native.serial <= _proof.pages.back().native.serial: return
+	var hidden: bool = _proof.variant == "hidden" and step == "reopened"
+	var stock: bool = native.get("stock", false)
+	if stock != (_proof.variant in ["stock", "overflow", "end"] or hidden) or not ui.presentation_admitted \
+			or ui.gui_suspended != hidden or ui.presentation_enabled == hidden or (frame.partyPanel == null) != hidden:
+		_fail("Unexpected conversation owner or HUD state on " + step)
+		return
+	if int(native.get("draws" if stock else "vertices", 0)) <= 0: return
 	if native.owner != _proof.speaker or native.speakerName != "Native Speaker" or not native.rows[0].selectable \
 			or (not second and (native.rows.size() != 2 or not native.text.contains("token-ready"))):
 		_fail("Conversation lost the speaker, server tokens or available replies")
 		return
-	if not session.root.has_focus() or not ui.chat._focused: return
+	if not session.root.has_focus() or (not hidden and not ui.chat._focused): return
+	if _proof.variant == "overflow" and step == "first entry":
+		if not _scroll_page(frame, native): return
 	var input := "pointer" if second else ("escape" if step == "reopened" else "keyboard")
-	if second:
+	if second and _proof.variant == "overflow": input = "continue"
+	if input == "pointer":
 		if not native.rows[0].hit: return
 		# HitTestContent also reports the part of a reply under the live
 		# resize edge. Wait for the window to cover the entire click.
-		for dy in [0, 12]:
+		for dy in ([0] if stock else [0, 12]):
 			var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_dialog_hit", result.generation, ui.chat.view,
 					int(native.serial), int(native.rows[0].x), int(native.rows[0].y) + dy)
 			if not hit is int:
@@ -98,7 +115,8 @@ func _page(ui, frame: Dictionary) -> void:
 				_proof.waitingFor = dy
 				return
 		_proof.erase("waitingFor")
-	_proof.pages.append({"input":input, "entryId":native.page, "replies":native.rows.map(func(row): return row.id), "native":_receipt(native)})
+	_proof.pages.append({"input":input, "entryId":native.page, "replies":native.rows.map(func(row): return row.id),
+		"hud":_hud_state(ui, frame), "native":_receipt(native)})
 	match input:
 		"keyboard":
 			_advance("second entry", 20)
@@ -109,9 +127,26 @@ func _page(ui, frame: Dictionary) -> void:
 			preload("res://tools/alloy/party_tooltip_check.gd")._move(session.root, session.root.get_final_transform().affine_inverse() * pixel)
 			Keys._click(session.root, pixel)
 			_proof.pointerAccepted = ui.conversation.pending
+		"continue":
+			_advance("server close", 20)
+			Keys._key(session.root, KEY_ESCAPE)
+			_proof.continued = ui.conversation.pending
 		"escape":
 			_advance("server abort", 20)
 			Keys._key(session.root, KEY_ESCAPE)
+
+func _scroll_page(frame: Dictionary, native: Dictionary) -> bool:
+	if not _proof.has("scrolled"):
+		var points: Array = []
+		for name in ["entryView", "replyView"]:
+			var view = native.get(name)
+			if view == null or view.vertices <= 0: return false
+			points.append(session.root.get_final_transform().affine_inverse() * Vector2(view.x, view.y))
+		_proof.scrolled = {"presents":frame.presents, "entryView":native.entryView, "replyView":native.replyView}
+		for point in points:
+			preload("res://tools/alloy/sheet_check.gd")._wheel(session.root, point, MOUSE_BUTTON_WHEEL_DOWN)
+		return false
+	return frame.presents > _proof.scrolled.presents and native.entryView.top > 0 and native.replyView.top > 0
 
 func _process(delta: float) -> void:
 	if session.closing: return
@@ -147,6 +182,21 @@ func _process(delta: float) -> void:
 	if not _same_visit(session.world, _visit) or not is_instance_valid(ui) or not _legacy_idle(ui) or state.chat.roster != 1:
 		_fail("Conversation changed owners or activated legacy UI")
 		return
+	if _proof.variant == "hidden" and step in ["hide HUD", "reopened", "server abort"]:
+		if not ui.gui_suspended or not ui.presentation_admitted or ui.presentation_enabled:
+			_fail("The HUD did not stay suspended through the second conversation")
+			return
+		if step == "hide HUD":
+			if state.partyPanel != null: return
+			if ui.conversation.opened or state.get("conversation") != null:
+				_fail("Conversation already open before the hidden Talk")
+				return
+			_proof.beforeTalk = _hud_state(ui, state)
+			_talk(ui, "reopened")
+			return
+		if state.partyPanel != null:
+			_fail("The HUD returned before the stock conversation closed")
+			return
 	if step in ["first entry", "second entry", "reopened"]:
 		_page(ui, state)
 		return
@@ -159,9 +209,26 @@ func _process(delta: float) -> void:
 			_fail("Retired dialogue still accepts pointer input")
 			return
 		_proof.stale = true
-		_talk(ui, "reopened")
+		if _proof.variant == "hidden":
+			_advance("hide HUD", 20)
+			ui.set_gui_suspended(true)
+		else:
+			_talk(ui, "reopened")
 	elif step == "server abort":
 		_proof.closed = true
-		_proof.legacyIdle = true
-		_proof.verified = _proof.stale and _proof.pages.size() == 3
-		_advance("disconnect")
+		if _proof.variant == "hidden":
+			_proof.afterClose = _hud_state(ui, state)
+			_advance("restore HUD", 20)
+			ui.set_gui_suspended(false)
+		else:
+			_complete_conversation()
+	elif step == "restore HUD":
+		if ui.gui_suspended or not ui.presentation_enabled or state.partyPanel == null \
+				or state.partyPanel.presents < 1 or state.presents <= _proof.afterClose.presents: return
+		_proof.restored = _hud_state(ui, state)
+		_complete_conversation()
+
+func _complete_conversation() -> void:
+	_proof.legacyIdle = true
+	_proof.verified = _proof.closed and _proof.stale and _proof.pages.size() == 3
+	_advance("disconnect")

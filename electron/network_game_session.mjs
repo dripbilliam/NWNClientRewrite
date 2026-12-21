@@ -425,9 +425,11 @@ export class NetworkGameSession extends EventEmitter {
   if(alloyRenderer){
    // CX already chose the wire operation. Only the first server list contains
    // available replies. The second is history, and an empty page closes locally.
+   // The server can offer 0xffffffff itself on an End Dialog row. CX's
+   // explicit abort byte distinguishes selecting it from cancellation.
    if(actorId!==actor.id||ownerId!==dialog.ownerId||ownerId===OBJECT_INVALID||
       typeof abort!=='boolean'||!choices.replies.length||
-      (abort?replyId!==0xffffffff:replyId===0xffffffff||
+      (abort?replyId!==0xffffffff:
        !choices.replies.some((row,i)=>i<choices.firstCount&&row.id===replyId)))
     throw Error('Native dialog reply is stale or unavailable');
   }else{

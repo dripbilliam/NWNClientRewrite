@@ -92,6 +92,19 @@ test('CX resyncs stale owners, actors, pages, history and invalid sentinel pairs
  assert.deepEqual(sent,[]);
 });
 
+test('CX may submit the explicitly offered end row as a normal reply',async t=>{
+ const replyId=0xffffffff;
+ const {sent,submit}=await dialogSession(t,{end:true,available:[replyId],history:[]});
+ assert.deepEqual(await submit({replyId,abort:false}),{sent:true});
+ assert.deepEqual(sent,[dialogReplyRequest({ownerId,entryId,replyId,abort:false})]);
+});
+
+test('A historical end row is not a current offer',async t=>{
+ const {sent,submit}=await dialogSession(t,{end:true,available:[fresh],history:[0xffffffff]});
+ assert.deepEqual(await submit({replyId:0xffffffff,abort:false}),{sent:false,resynchronized:true});
+ assert.deepEqual(sent,[]);
+});
+
 test('CX cannot submit the local End Dialog control as a wire reply',async t=>{
  const {sent,submit}=await dialogSession(t,{end:true,available:[],history:[]});
  for(const abort of [false,true])

@@ -19,7 +19,10 @@ public static unsafe partial class LiveClient
         _observeConversation = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1";
         DialogService.InstallStandalone(_log!, escape, copy,
             (owner, reply, abort, page) => Publish(owner, page, reply, abort, false),
-            text => chat.Clipboard = text,
+            // In stock mode Copy has the original message bytes instead
+            // of the UiHost text selection. CX parses its own color grammar.
+            text => chat.Clipboard = DialogService.StandaloneStock
+                ? string.Concat(CX.Services.Chat.Core.ColorRunParser.Parse(text).Select(run => run.Text)) : text,
             (owner, page) => Publish(owner, page, 0, 0, true));
 
         static void Publish(uint owner, uint page, uint reply, byte abort, bool local)
@@ -32,8 +35,35 @@ public static unsafe partial class LiveClient
 
     private static void ReleaseDialog()
     {
-        try { if (DialogService.StandaloneActive) DialogService.ReleaseStandalone(); }
+        try
+        {
+            try { _area?.CloseConversation(); }
+            finally { if (DialogService.StandaloneActive) DialogService.ReleaseStandalone(); }
+        }
         finally { _dialogAction = null; _dialogSerial = 0; _observeConversation = false; }
+    }
+
+    private static object? ConversationStats()
+    {
+        if (!_observeConversation || !DialogService.StandaloneActive) return null;
+        if (!DialogService.StandaloneStock) return DialogService.StandaloneStats(_dialogSerial);
+        var area = _area!;
+        var entry = DialogService.StockEntry;
+        var replies = DialogService.StockReplies;
+        var rows = new object[replies.Length];
+        for (int i = 0; i < rows.Length; ++i)
+        {
+            var (x, y) = area.ConversationDraws > 0 ? area.ConversationPoint(i) : (-1, -1);
+            rows[i] = new { id = replies[i].ServerIndex, selectable = replies[i].Selectable, x, y,
+                hit = x >= 0 && y >= 0 && area.ConversationHit(x, y) == i };
+        }
+        return new
+        {
+            serial = _dialogSerial, visible = area.ConversationDraws > 0, open = DialogService.StandaloneOpen, stock = true,
+            owner = entry.Owner, page = entry.Page, speakerName = entry.Name, text = entry.Body,
+            portrait = entry.Portrait, draws = area.ConversationDraws, rows,
+            entryView = area.ConversationViewport(true), replyView = area.ConversationViewport(false)
+        };
     }
 
     private static void RequireDialog(int generation, long view, int serial)
@@ -53,8 +83,15 @@ public static unsafe partial class LiveClient
             if (!DialogService.StandaloneActive || serial <= _dialogSerial)
                 throw new InvalidOperationException("Stale conversation entry.");
             _dialogAction = null;
-            if (!DialogService.EntryStandalone(owner, speaker, ChatConnection.ByteText(Text(text)), Text(name), Text(portrait)))
-                throw new InvalidOperationException("CX could not admit the conversation window.");
+            // TakeEntry owns this choice, including cutscenes. The game's
+            // installed controls are a DbGui scene in the very same pass.
+            if (DialogService.EntryStandalone(owner, speaker, ChatConnection.ByteText(Text(text)), Text(name), Text(portrait)))
+                _area!.CloseConversation();
+            else
+            {
+                var entry = DialogService.StockEntry;
+                _area!.OpenConversation(entry.Body, entry.Name, entry.Portrait);
+            }
             _dialogSerial = serial;
             if (_interact?.Active is { } input) ++input.Conversations;
             return 0;
@@ -76,6 +113,7 @@ public static unsafe partial class LiveClient
             for (int i = 0; i < count; ++i) texts[i] = ChatConnection.ByteText(Text(lines[i]));
             _dialogAction = null;
             DialogService.RepliesStandalone(texts, new ReadOnlySpan<uint>(indices, count).ToArray(), old, page, more);
+            if (DialogService.StandaloneStock) _area!.SetConversationReplies(DialogService.StockReplies);
             _dialogSerial = serial;
             return 0;
         }
@@ -88,7 +126,7 @@ public static unsafe partial class LiveClient
         try
         {
             RequireDialog(generation, view, serial);
-            if (DialogService.StandaloneVisible && !DialogService.StandaloneOpen)
+            if ((DialogService.StandaloneVisible || DialogService.StandaloneStock) && !DialogService.StandaloneOpen)
                 DialogService.RejectedStandalone(page);
             return 0;
         }
@@ -101,6 +139,7 @@ public static unsafe partial class LiveClient
         try
         {
             Chat(generation, view);
+            _area!.CloseConversation();
             DialogService.CloseStandalone();
             _dialogAction = null;
             _dialogSerial = 0;
@@ -116,7 +155,8 @@ public static unsafe partial class LiveClient
         {
             RequireDialog(generation, view, serial);
             if (hit == null) throw new ArgumentNullException(nameof(hit));
-            *hit = DialogService.StandaloneVisible && UiHost.HitTest(x, y) == DialogService.StandaloneWindow ? 1 : 0;
+            *hit = DialogService.StandaloneStock ? (_area!.ConversationHit(x, y) >= -1 ? 1 : 0) :
+                DialogService.StandaloneVisible && UiHost.HitTest(x, y) == DialogService.StandaloneWindow ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -139,7 +179,15 @@ public static unsafe partial class LiveClient
             fields[3] = next.Reply;
             fields[4] = next.Abort;
             fields[5] = next.Local ? 1 : 0;
-            if (next.Local) _dialogSerial = 0;
+            if (next.Local)
+            {
+                if (DialogService.StandaloneStock)
+                {
+                    _area!.CloseConversation();
+                    DialogService.CloseStandalone();
+                }
+                _dialogSerial = 0;
+            }
             return 0;
         }
         catch (Exception error) { return Fail(error); }

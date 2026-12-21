@@ -126,7 +126,7 @@ internal sealed partial class LiveArea
         view = _mapView, owner = _mapOwner, pixels = _mapPixels, frame = SceneDb.ObjModel[_mapFrame.Index]!.Name,
         scene = _mapScene.Value, camera = _mapCamera.Value, board = _mapBoard.Value, eye = _mapEye.Value,
         tiles = _mapTiles.Count, indices = _mapTiles.Keys.ToArray(), pins = _mapPins.Count, player = _mapPlayer.Value,
-        presents = _mapPresents, issued = !_storePlaced && !_barterPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _tipScene.IsNull && !_notePlaced && _mapPresents > 0 ? (int?)DbGui.LastIssued : null,
+        presents = _mapPresents, issued = !_storePlaced && !_barterPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _tipScene.IsNull && !_notePlaced && _mapPresents > 0 ? _lastPartyIssued : null,
         bars = _mapBars.Count(b => !b.IsNull), buttons = _mapButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
     };
 

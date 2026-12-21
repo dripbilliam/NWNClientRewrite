@@ -17,9 +17,17 @@ param(
  [switch]$StoreRestricted,
  [switch]$Identify,
  [switch]$Conversation,
+ [switch]$ConversationStock,
+ [switch]$ConversationHidden,
+ [switch]$ConversationOverflow,
+ [switch]$ConversationEnd,
  [switch]$Journal,
  [switch]$JournalOverflow
 )
+$dialogVariants=@($ConversationStock,$ConversationHidden,$ConversationOverflow,$ConversationEnd) | Where-Object {$_}
+if(@($dialogVariants).Count -gt 1){throw 'Choose just one conversation variant.'}
+if($dialogVariants){$Conversation=$true}
+$conversationVariant=if($ConversationStock){'stock'}elseif($ConversationHidden){'hidden'}elseif($ConversationOverflow){'overflow'}elseif($ConversationEnd){'end'}else{'custom'}
 if($JournalOverflow){$Journal=$true}
 if($StoreSplit){$StoreStack=$true}
 $storeVariants=@($StoreMenu,$StoreDrag,$StoreStack,$StoreRestricted) | Where-Object {$_}
@@ -81,11 +89,17 @@ if((Get-FileHash -LiteralPath $server).Hash -ne '98951511AE7D06A251355F12D4F3E4B
    (Get-FileHash -LiteralPath $fixture).Hash -ne $hash){
  throw "Expected the installed original server and the existing authored $module fixture."
 }
-if((Test-Path -LiteralPath $trial) -or (Test-Path -LiteralPath (Join-Path $root ".cache/alloy-host/trial-profiles/$Run")) -or
+$trialProfile=Join-Path $root ".cache/alloy-host/trial-profiles/$Run"
+if((Test-Path -LiteralPath $trial) -or (Test-Path -LiteralPath $trialProfile) -or
    (Get-ChildItem -LiteralPath (Join-Path $client 'reports') -Filter "$Run.*")){
  throw 'The requested trial name is in use. Use a fresh name.'
 }
 $null=New-Item -ItemType Directory -Path $trial
+if($ConversationStock -or $ConversationOverflow -or $ConversationEnd){
+ # The same private directory native-session-host gives this run to CX.
+ $null=New-Item -ItemType Directory -Path $trialProfile
+ $null=New-Item -ItemType File -Path (Join-Path $trialProfile 'cx.cfg') -Value "dialog.enabled=0`n"
+}
 $null=New-Item -ItemType Directory -Path (Join-Path $trial 'modules'),(Join-Path $trial 'client/nwm')
 if($StoreStack -or $StoreRestricted){
  $variant=if($StoreRestricted){'restricted'}else{'stack'}
@@ -108,6 +122,22 @@ for(const name of ['modules/GodotJournal2.mod','client/nwm/GodotJournal2.nwm']){
 }
 "@ | node --input-type=module - (Join-Path $client 'tools/create-store-server.mjs') $trial $variant
  if($LASTEXITCODE){throw 'Could not prepare the isolated scroll merchant fixture.'}
+}elseif($ConversationOverflow -or $ConversationEnd){
+ @"
+import {readFile, writeFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const [tool,original,trial,kind]=process.argv.slice(2);
+const {conversationOverflow,conversationEnd}=await import(pathToFileURL(tool));
+const variant=(kind==='overflow'?conversationOverflow:conversationEnd)(await readFile(original));
+const expected=kind==='overflow'?'9b5c86df0a8feca67449bfbcafa9a6d53e83e36e2a7b7a3aa95a1bc9b3334215':'765e05c9957aefe60a9a0a4048284e6a6dca7c234dcbd1505912412f9c045aab';
+if(createHash('sha256').update(variant).digest('hex')!==expected)
+ throw Error('Unexpected conversation module');
+for(const name of ['modules/GodotJournal2.mod','client/nwm/GodotJournal2.nwm'])
+ await writeFile(join(trial,name),variant,{flag:'wx'});
+"@ | node --input-type=module - (Join-Path $client 'tools/alloy/conversation_fixture.mjs') $fixture $trial $conversationVariant
+ if($LASTEXITCODE){throw 'Could not prepare the isolated conversation module.'}
 }elseif($JournalOverflow){
  @"
 import {readFile, writeFile} from 'node:fs/promises';
@@ -139,6 +169,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
+$previous.NWNANALOG_ALLOY_CONVERSATION_VARIANT=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_VARIANT','Process')
 $previous.NWNANALOG_ALLOY_CONVERSATION_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK','Process')
 $previous.NWNANALOG_ALLOY_PLAYERS_BARTER=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_BARTER','Process')
 foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG','NWNANALOG_ALLOY_STORE_MENU','NWNANALOG_ALLOY_STORE_STACK','NWNANALOG_ALLOY_STORE_SPLIT','NWNANALOG_ALLOY_STORE_RESTRICTED'){
@@ -153,6 +184,7 @@ try{
  $env:NWNANALOG_ALLOY_STORE_DRAG=if($StoreDrag){'1'}else{'0'}
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK',$null,'Process')
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_VARIANT',$null,'Process')
  if($EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
@@ -203,6 +235,7 @@ try{
  }
  elseif($Conversation){
   $env:NWNANALOG_ALLOY_CONVERSATION_CHECK='1'
+  $env:NWNANALOG_ALLOY_CONVERSATION_VARIANT=$conversationVariant
   $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW='0'
  }
  elseif($Journal){
@@ -228,7 +261,9 @@ try{
   if($report.success -ne $true -or $report.identifyVerified -ne $true){throw 'Incomplete CX Identify verification.'}
  }elseif($Conversation){
   $native=Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.json") -Raw | ConvertFrom-Json -Depth 100
-  if($report.success -ne $true -or $native.alloy_live_check.success -ne $true -or $native.alloy_live_check.conversation.verified -ne $true){
+  if($report.success -ne $true -or $report.conversationVerified -ne $true -or $report.conversationProof.variant -cne $conversationVariant -or
+     $native.alloy_live_check.success -ne $true -or $native.alloy_live_check.conversation.verified -ne $true -or
+     $native.alloy_live_check.conversation.variant -cne $conversationVariant){
    throw 'Incomplete CX Conversation verification.'
   }
  }elseif($Journal){

@@ -206,7 +206,7 @@ struct Client {
  int (*cx_interact_end)(int, int64_t);
  int (*cx_interact_close)(int64_t);
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
- int (*cx_chat_state)(int, int64_t, int, int, int, int);
+ int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
  int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
  int (*cx_chat_key)(int, int64_t, int, int, int, int, const char*, const char*, int*);
@@ -1355,6 +1355,7 @@ struct Invocation;
 Invocation* active = nullptr;
 struct Invocation {
  Invocation* outer = active;
+ const char* name;
  bool drop_catalog = false;
  bool reading = false;
  bool calling_rig = false;
@@ -1363,7 +1364,7 @@ struct Invocation {
  // A read lends a packed array until the next read or end of this call.
  // The managed owner copies the original payload immediately.
  std::optional<PackedBytes> bytes;
- Invocation() { active = this; }
+ explicit Invocation(const char* method_name) : name(method_name) { active = this; }
  ~Invocation() {
   bytes.reset();
   if (drop_catalog) {
@@ -1697,7 +1698,7 @@ Method methods[] = {
  {Op::CxInteractEnd, "cx_interact_end", "il", {"generation", "view"}},
  {Op::CxInteractClose, "cx_interact_close", "l", {"last_view"}},
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
- {Op::CxChatState, "cx_chat_state", "iliiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground" }},
+ {Op::CxChatState, "cx_chat_state", "iliiiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground", "modal" }},
  {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
  {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
  {Op::CxChatKey, "cx_chat_key", "iliiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "entered", "paste" }},
@@ -1909,8 +1910,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (active && (!active->calling_rig || (method.op != Op::RequestAnimation &&
      method.op != Op::PlayAnimation && method.op != Op::GetAnimation &&
      method.op != Op::ActorFootstep && method.op != Op::ActorPartPose)))
-  return "Alloy calls cannot reenter the managed host";
- Invocation invocation;
+  return std::string("Alloy calls cannot reenter the managed host: ") + method.name + " during " + active->name;
+ Invocation invocation(method.name);
  if (!invocation.outer && !reap_reads(method.op == Op::Retire || method.op == Op::Shutdown))
   return "Godot could not finish the Alloy resource tasks";
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
@@ -2702,7 +2703,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::CxChatState: {
-   rc = client.cx_chat_state(integers[0], signed64, integers[2], integers[3], integers[4], integers[5]);
+   rc = client.cx_chat_state(integers[0], signed64, integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
   }
   case Op::CxChatRoster: {
