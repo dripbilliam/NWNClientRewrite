@@ -130,6 +130,52 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreListPlace(int view, int x, int y, int pressed, int hover, int enabled, int checks, int sort, int pages)
+    {
+        try { RequireBrowser(view).PlaceList(x, y, pressed, hover, enabled, checks, sort, pages); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreListBegin(int view, int list, int count, int selected)
+    {
+        try { RequireBrowser(view).BeginListRows(list, count, selected); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreListRow(int view, int list, int index, int flags, byte* first, byte* second, byte* third,
+                                  byte* fourth, byte* fifth, byte* sixth)
+    {
+        try
+        {
+            RequireBrowser(view).ListRow(list, index, flags, Text(first), Text(second), Text(third),
+                                         Text(fourth), Text(fifth), Text(sixth));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreListWindow(int view, int list, int top, float sizeTime, float* metrics)
+    {
+        try
+        {
+            if (metrics == null) throw new ArgumentNullException(nameof(metrics));
+            RequireBrowser(view).ListWindow(list, top, sizeTime).CopyTo(new Span<float>(metrics, 4));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreListRail(int view, int list, float time, float offset, byte* up, byte* down)
+    {
+        try { RequireBrowser(view).SetListRail(list, time, offset, Text(up), Text(down)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreBrowserBounds(int view, int slot, float* rect)
     {
         try

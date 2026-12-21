@@ -2095,7 +2095,7 @@ func run() -> void:
 	render_menu=MainMenu.new(); host.add_child(render_menu); render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	render_menu.alloy_renderer=_alloy_renderer
 	render_menu.client_theme_changed.connect(func(value):
-		if is_instance_valid(server_browser): server_browser.panel.theme=value
+		if is_instance_valid(server_browser) and is_instance_valid(server_browser.panel): server_browser.panel.theme=value
 		if is_instance_valid(render_menu.pregame) and is_instance_valid(render_menu.pregame.client_tools_button):
 			render_menu.pregame.client_tools_button.theme = value
 		stock_options.stage_native_theme(value, render_menu.get_instance_id())
@@ -2338,7 +2338,7 @@ func open_chat_settings() -> void:
 	var window=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),str(args.get("menu-layout","user://native-menu-layout.cfg")),render_settings.alloy_nameplates)
 	window.open_settings()
 func open_login_profiles() -> void:
-	var player: String=server_browser.name_edit.text if is_instance_valid(server_browser) else ""
+	var player: String=server_browser.player_name() if is_instance_valid(server_browser) else ""
 	login_profiles.open(player,session_connection)
 func server_browser_closed() -> void:
 	# A retired connection has no character-selection surface to return to.
@@ -3121,7 +3121,7 @@ func probe_pregame_entry() -> bool:
 		if server_browser.state.get("hasSessionProfile",false):
 			checks.saved_profile_route=not server_browser.profile_first and not server_browser.profile_dialog.visible
 			server_browser.open_profile()
-		checks.profile=is_instance_valid(server_browser.profile_dialog) and server_browser.profile_dialog.visible and (server_browser.profile_first or server_browser.state.get("hasSessionProfile",false)) and not server_browser.panel.visible
+		checks.profile=is_instance_valid(server_browser.profile_dialog) and server_browser.profile_dialog.visible and (server_browser.profile_first or server_browser.state.get("hasSessionProfile",false)) and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible)
 		if checks.profile:
 			if cx:
 				var dialog=server_browser.profile_dialog
@@ -3136,7 +3136,7 @@ func probe_pregame_entry() -> bool:
 			else:
 				server_browser.profile_dialog.edits.pnameeditbox.text="GodotMenuProbe"; server_browser.profile_dialog.invoke("okbutton")
 			while Time.get_ticks_msec()<deadline and (server_browser.profile_dialog.pending or server_browser.state.get("busy",false) or not is_instance_valid(server_browser.entry_menu) or not server_browser.entry_menu.layout_ready): await process_frame
-			checks.profile_commit=server_browser.name_edit.text=="GodotMenuProbe" and not server_browser.profile_first and not server_browser.profile_dialog.visible
+			checks.profile_commit=server_browser.player_name()=="GodotMenuProbe" and not server_browser.profile_first and not server_browser.profile_dialog.visible
 		var entry=server_browser.entry_menu
 		if cx:
 			while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(entry) and not entry.button_admitted("dirconnectbutton"): await process_frame
@@ -3152,7 +3152,7 @@ func probe_pregame_entry() -> bool:
 						return false
 				if not probe_pre_main_click(server_browser,"dirconnectbutton") or not await await_direct_dialog(): return false
 			else: entry.buttons.dirconnectbutton.pressed.emit()
-			checks.direct_modal=server_browser.direct_dialog.visible and entry.visible and not server_browser.panel.visible
+			checks.direct_modal=server_browser.direct_dialog.visible and entry.visible and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible)
 			if cx:
 				await RenderingServer.frame_post_draw
 				await RenderingServer.frame_post_draw
@@ -3168,19 +3168,21 @@ func probe_pregame_entry() -> bool:
 						return false
 				if not probe_direct_click("cancelbutton"): return false
 			else: server_browser.direct_dialog.buttons.cancelbutton.pressed.emit()
-			checks.direct_return=entry.visible and not server_browser.direct_dialog.visible and not server_browser.panel.visible
+			checks.direct_return=entry.visible and not server_browser.direct_dialog.visible and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible)
 			if cx:
 				await RenderingServer.frame_post_draw
 				await RenderingServer.frame_post_draw
 				var restored: Dictionary=_alloy_renderer.stats()
 				checks.direct_released=restored.preBrowser==null and restored.preNotice==null and restored.preMain is Dictionary and restored.preMain.view==old_view
 				if not probe_pre_main_click(server_browser,"intjoinbutton"): return false
-				await RenderingServer.frame_post_draw
-				await RenderingServer.frame_post_draw
+				var page=server_browser.native_browser
+				deadline=Time.get_ticks_msec()+10000
+				while not closing and Time.get_ticks_msec()<deadline and page.failure.is_empty() and not page.is_visible_in_tree(): await process_frame
 				var after: Dictionary=_alloy_renderer.stats()
 				var late: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_main_pick",old_view,0,0)
-				checks.entry_retired=after.preMain==null and after.preMainRetired==old_view and after.catalog==null \
-					and not after.mainGate and not after.surfaceVisible and not root.transparent_bg and late is String and "Stale pregame" in late
+				checks.entry_retired=after.preMain==null and after.preMainRetired==old_view and after.catalog!=null \
+					and not after.mainGate and after.surfaceVisible and root.transparent_bg and late is String and "Stale pregame" in late \
+					and page.is_visible_in_tree() and after.preBrowser is Dictionary and after.preBrowser.role==8 and after.preBrowser.view==page.view
 				deadline=Time.get_ticks_msec()+10000
 			else: entry.buttons.intjoinbutton.pressed.emit()
 			while Time.get_ticks_msec()<deadline and (server_browser.state.get("busy",false) or server_browser.state.get("tab","")!="Internet"): await process_frame
@@ -3198,7 +3200,10 @@ func probe_pregame_entry() -> bool:
 				checks.list_direct=true
 				deadline=Time.get_ticks_msec()+10000
 			while Time.get_ticks_msec()<deadline and server_browser.filter_dialog.failure.is_empty() and (not server_browser.filter_dialog.layout_ready or require_art and not server_browser.filter_dialog.art_ready()): await process_frame
-			server_browser.open_filters(); checks.filters=server_browser.filter_dialog.visible and not server_browser.panel.visible and server_browser.modal_shield.visible
+			if cx:
+				if not probe_browser_click(server_browser.native_browser,"filtersbutton",14): return false
+			else: server_browser.open_filters()
+			checks.filters=server_browser.filter_dialog.visible and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible) and server_browser.modal_shield.visible
 			if checks.filters:
 				if cx:
 					if report.has("pre_main_check"):
@@ -3209,8 +3214,16 @@ func probe_pregame_entry() -> bool:
 							return false
 					else:
 						if not await await_browser_dialog(server_browser.filter_dialog) or not probe_browser_click(server_browser.filter_dialog,"cancelbutton",1): return false
+						if not await await_browser_dialog(server_browser.native_browser): return false
 				else: server_browser.filter_dialog.buttons.cancelbutton.pressed.emit()
 				checks.filters_return=server_browser.browser_visible() and not server_browser.filter_dialog.visible and not server_browser.modal_shield.visible
+	if cx and report.has("pre_main_check"):
+		var problem: String=await load("res://tools/alloy/pre_main_check.gd").check_open_failure(self,ui)
+		if not problem.is_empty():
+			report.pre_main_check.failure=problem
+			report.pre_main_check.success=false
+			return false
+		checks.open_failure=true
 	report.pregame_entry={"success":checks.values().all(func(value):return value),"checks":checks,"state":ui.snapshot(),"browser":server_browser.native_browser.snapshot(),"connected":initialized,"public_connections":0,"art_ready_required":require_art,"headless_routes_only":not require_art,"visual_accepted":false}
 	return report.pregame_entry.success
 func probe_native_admission() -> void:
@@ -3220,7 +3233,7 @@ func probe_native_admission() -> void:
 	var checks: Dictionary={"prepared":is_instance_valid(ui.profile_dialog) and ui.profile_dialog.layout_ready and ui.profile_dialog.failure.is_empty() and ui.direct_dialog.layout_ready and ui.direct_dialog.failure.is_empty() and (cx or ui.entry_menu.layout_ready and ui.entry_menu.failure.is_empty())}
 	if checks.prepared:
 		ui.entry_context=true; ui.entry_stage="entry"
-		ui.open_profile(); checks.profile_open=ui.profile_dialog.visible and not ui.panel.visible
+		ui.open_profile(); checks.profile_open=ui.profile_dialog.visible and not (is_instance_valid(ui.panel) and ui.panel.visible)
 		if cx:
 			if not await await_browser_dialog(ui.profile_dialog) or not probe_profile_name("GodotNativeLocalTest") or not probe_browser_click(ui.profile_dialog,"okbutton",0): return
 		else:
@@ -3228,19 +3241,19 @@ func probe_native_admission() -> void:
 		checks.profile_pending=ui.profile_dialog.pending
 		# A committed name can precede the entry menu's asynchronous artwork.
 		# The next click requires the actual visible controls, not just the RPC.
-		while Time.get_ticks_msec()<deadline and (ui.profile_dialog.pending or ui.state.get("busy",false) or ui.profile_dialog.visible or not ui.entry_menu.visible or cx and not ui.entry_menu.button_admitted("dirconnectbutton") or ui.name_edit.text!="GodotNativeLocalTest"): await process_frame
-		checks.profile_committed=ui.name_edit.text=="GodotNativeLocalTest" and not ui.profile_dialog.visible and ui.entry_menu.visible and not ui.state.get("busy",false)
+		while Time.get_ticks_msec()<deadline and (ui.profile_dialog.pending or ui.state.get("busy",false) or ui.profile_dialog.visible or not ui.entry_menu.visible or cx and not ui.entry_menu.button_admitted("dirconnectbutton") or ui.player_name()!="GodotNativeLocalTest"): await process_frame
+		checks.profile_committed=ui.player_name()=="GodotNativeLocalTest" and not ui.profile_dialog.visible and ui.entry_menu.visible and not ui.state.get("busy",false)
 		if checks.profile_committed:
-			ui.host_edit.text="127.0.0.1"; ui.port_edit.value=5125
+			ui.set_direct_endpoint("127.0.0.1",5125)
 			if cx:
 				if not probe_pre_main_click(ui,"dirconnectbutton") or not await await_direct_dialog(): return
 			else: ui.entry_menu.buttons.dirconnectbutton.pressed.emit()
-			checks.direct_open=ui.direct_dialog.visible and ui.entry_menu.visible and not ui.panel.visible
+			checks.direct_open=ui.direct_dialog.visible and ui.entry_menu.visible and not (is_instance_valid(ui.panel) and ui.panel.visible)
 			checks.endpoint=(ui.direct_dialog.address() if cx else ui.direct_dialog.edits.ipeditbox.text)=="127.0.0.1:5125"
-			checks.saved_key=ui.key_edit.text.is_empty() and ui.state.get("hasSavedCdKey",false)
+			checks.saved_key=(not is_instance_valid(ui.key_edit) if cx else ui.key_edit.text.is_empty()) and ui.state.get("hasSavedCdKey",false)
 	var success: bool=checks.values().all(func(value):return value) and checks.size()==7
 	report.native_admission={"success":success,"checks":checks,"server":"127.0.0.1:5125","public_connections":0,"via":"native profile, Multiplayer and Direct Connect controls"}
-	send({"kind":"native-admission-proof","success":success,"checks":checks,"diagnostic":{"elapsed_deadline_ms":Time.get_ticks_msec()-deadline,"view_id":ui.view_id,"capture":ui.profile_capture.duplicate(),"dialog_scope":ui.profile_dialog.scope.duplicate(),"pending":ui.profile_dialog.pending,"wanted":ui.wanted,"status":ui.status.text,"notice":ui.profile_dialog.notice_ref}})
+	send({"kind":"native-admission-proof","success":success,"checks":checks,"diagnostic":{"elapsed_deadline_ms":Time.get_ticks_msec()-deadline,"view_id":ui.view_id,"capture":ui.profile_capture.duplicate(),"dialog_scope":ui.profile_dialog.scope.duplicate(),"pending":ui.profile_dialog.pending,"wanted":ui.wanted,"status":ui.status_text(),"notice":ui.profile_dialog.notice_ref}})
 	if success:
 		if cx: probe_direct_click("okbutton")
 		else: ui.direct_dialog.invoke("okbutton")

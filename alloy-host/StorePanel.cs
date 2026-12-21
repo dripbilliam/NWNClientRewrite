@@ -162,13 +162,15 @@ internal sealed partial class LiveArea
     }
 
     private static void SetStoreText(DbId text, string label, bool wrap)
+        => SetStoreText(text, PanelTextBytes(label), wrap);
+
+    private static void SetStoreText(DbId text, ReadOnlySpan<byte> bytes, bool wrap)
     {
-        TextDoc doc = TextObjects.Of(text) ?? throw new InvalidOperationException("Missing CX merchant text.");
-        byte[] bytes = PanelTextBytes(label);
+        TextDoc doc = TextObjects.Of(text) ?? throw new InvalidOperationException("Missing CX panel text.");
         if (EditSelect.Joined(doc).SequenceEqual(bytes)) return;
         TextSlots.SetText(text, bytes);
         if (!EditSelect.Joined(doc).SequenceEqual(bytes))
-            throw new InvalidDataException("Incomplete merchant label.");
+            throw new InvalidDataException("Incomplete panel label.");
         TextSlots.RefreshDisplay(text);
         if (wrap) TextObjects.ShowAsManyLines(doc);
         DbAnim.ComposeFor(text);

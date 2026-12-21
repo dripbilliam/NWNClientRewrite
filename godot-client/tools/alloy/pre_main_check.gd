@@ -530,7 +530,7 @@ static func _notice(session, browser, ref: int, parent_view: int, blocked: Vecto
 		if state.preNoticeRetired != panel.view or owner.view != parent_view or not owner.is_visible_in_tree() \
 				or owner.notice_ref != 0 or owner.pending or not state.preBrowser is Dictionary \
 				or state.preBrowser.view != parent_view or state.preBrowser.focus != 3 or state.preBrowser.issued <= 0: return {}
-	elif owner.visible or state.preBrowser != null or state.preBrowserRetired != panel.view: return {}
+	elif owner.visible or state.preBrowserRetired != panel.view: return {}
 	return {"view":panel.view, "role":panel.role, "scene":panel.scene, "issued":panel.issued,
 		"model":panel.model.to_lower(), "ref":ref, "labels":[0,1], "covered":nested, "stale":true,
 		"via":"escape" if ref == 66104 else "ok"}
@@ -541,7 +541,7 @@ static func _profile_input(session, browser, proof: Dictionary) -> String:
 	var panel := await _browser_panel(session, dialog, false, labels)
 	if panel.is_empty() or panel.role != 3 or panel.model.to_lower() != "pnl_vidopts" or panel.focus != 3 \
 			or panel.controls.size() != 10 or panel.checkedState or dialog.save_default or dialog.external_notice \
-			or dialog.notice.visible or browser.join_handoff_pending or browser.panel.visible:
+			or dialog.notice.visible or browser.join_handoff_pending or is_instance_valid(browser.panel):
 		return "Missing CX player profile, labels or initial focus"
 	var view: int = dialog.view
 	var scope: Array = dialog.scope.duplicate()
@@ -669,15 +669,15 @@ static func check_list_direct(session) -> String:
 	var view: int = session.report.pre_main_check.direct.view
 	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy",&"pre_browser_pick",view,0,0)
 	if not stale is String or not "Stale" in stale: return "Retired Multiplayer Direct Connect still accepted input"
+	session.report.pre_main_check.serverLists = []
+	if not await _list_presented(session,"Internet"): return "CX Internet page not presented"
+	var inputs := await _internet_inputs(session)
+	if not inputs.is_empty(): return inputs
 	for attempt in 3:
-		await RenderingServer.frame_post_draw
-		var button: Button = page.pages[page.active_tab].buttons.dirconnectbutton
-		if not button.is_visible_in_tree() or button.disabled: return "Browser tab Direct Connect unavailable"
-		var at := button.get_global_rect().get_center()
-		Pointer._button(window,at,true)
-		Pointer._button(window,at,false)
+		var old: int = page.view
+		if not _list_click(session,10): return "Browser tab Direct Connect unavailable"
 		if not await session.await_direct_dialog(): return "Browser tab did not present CX Direct Connect"
-		if browser.direct_dialog.view <= view: return "Direct Connect reused a retired view"
+		if browser.direct_dialog.view<=old or not _retired_browser(old): return "Direct Connect left the list active"
 		view = browser.direct_dialog.view
 		if attempt == 0:
 			var issue := await check_direct(session,true)
@@ -701,18 +701,56 @@ static func check_list_direct(session) -> String:
 			session.report.pre_main_check.listDirect.invalidPort = true
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
-		var state: Dictionary = session._alloy_renderer.stats()
-		if not page.is_visible_in_tree() or browser.direct_dialog.visible or browser.modal_shield.visible \
-				or state.preBrowser != null or state.preBrowserRetired != view or state.catalog != null \
-				or state.surfaceVisible or session.root.transparent_bg or state.mainGate or state.inModule:
+		if browser.direct_dialog.visible or not await _list_presented(session,"Internet",view):
 			return "Direct Connect did not release to the browser tab on attempt " + str(attempt)
 	var problem := await _protected_history(session)
 	if not problem.is_empty(): return problem
 	return await _server_details(session)
 
-static func _list_click(window: Window, button: Button, twice := false) -> bool:
-	if not button.is_visible_in_tree() or button.disabled or not button.get_global_rect().has_area(): return false
-	var at := button.get_global_rect().get_center()
+static func _list_presented(session, tab: String, retired := -1) -> bool:
+	var browser = session.server_browser
+	var page = browser.native_browser
+	var role := 8 + ["Internet","History","Favorites"].find(tab)
+	var labels := [0,1,2,3,4,5,6,7,8,9,10,11,12,13,21]
+	if role == 8: labels.append_array([14,20,23,24,25,26,27])
+	var panel := await _browser_panel(session,page,false,labels)
+	if panel.is_empty() or panel.role!=role or panel.model.to_lower()!="pnl_srv_lst" or panel.page<=0 \
+			or page.active_tab!=tab or page.scope!=[browser.connection,browser.view_id] \
+			or browser.modal_shield.visible or is_instance_valid(browser.panel) or is_instance_valid(browser.tree) \
+			or browser.fallback_list_builds!=0: return false
+	var state: Dictionary = session._alloy_renderer.stats()
+	if state.preMain!=null or state.catalog==null or not session.root.transparent_bg or state.mainGate or state.inModule: return false
+	if retired>0 and (panel.view<=retired or state.preBrowserRetired!=retired or not _retired_browser(retired)): return false
+	if not panel.rows is Array or panel.rows.size()!=(3 if role==8 else 1): return false
+	var servers: Dictionary = panel.rows[0]
+	if servers.count!=browser.state.rows.size() or servers.columns.size()!=6 or servers.rail==null: return false
+	var selected := -1
+	for i in browser.state.rows.size():
+		if browser.state.rows[i].get("selected",false): selected=i
+	if servers.selected!=selected or selected>=0 and servers.highlight<=0: return false
+	var name_column: Dictionary=servers.columns[0]
+	var on_screen: bool=selected>=name_column.first and selected<name_column.first+name_column.visible
+	if servers.attached!=int(on_screen) or (servers.count>0 and not servers.clipped): return false
+	var drawn := 0
+	for column in servers.columns:
+		if column.text<=0: return false
+		if column.vertices>0: drawn+=1
+	if servers.count>0 and drawn<3: return false
+	if role==8 and (panel.rows[1].count!=page.game_types.size()+1 or panel.rows[1].columns[0].vertices<=0): return false
+	var sample := {"role":role,"view":panel.view,"scene":panel.scene,"issued":panel.issued,"model":panel.model.to_lower(),
+		"labels":labels.size(),"count":servers.count,"columns":drawn,"selected":selected,"highlight":servers.highlight,"attached":servers.attached,
+		"retired":retired,"types":panel.rows[1].count if role==8 else 0,"legacyIdle":true}
+	session.report.pre_main_check.serverLists.append(sample)
+	return true
+
+static func _list_click(session, slot: int, twice := false) -> bool:
+	var page = session.server_browser.native_browser
+	if not page.is_visible_in_tree(): return false
+	var window: Window = session.root
+	var rect: Rect2 = page.slot_bounds(slot)
+	if not rect.is_finite() or not rect.has_area(): return false
+	var at := rect.get_center()
+	if page.pick(at)!=slot: return false
 	var press := InputEventMouseButton.new()
 	press.position = at
 	press.global_position = at
@@ -728,44 +766,176 @@ static func _list_tab(session, tag: String, tab: String) -> bool:
 	var browser = session.server_browser
 	var page = browser.native_browser
 	var old: int = browser.view_id
-	if not _list_click(session.root, page.tabs[tag]): return false
+	var previous: int = page.view
+	if not _list_click(session,["tab0","tab2","tab3"].find(tag)): return false
 	var deadline := Time.get_ticks_msec() + 10000
 	while not session.closing and Time.get_ticks_msec() < deadline:
 		await session.process_frame
 		if browser.view_id > old and browser.state.get("tab") == tab and not browser.state.get("busy",true) \
 				and page.active_tab == tab and page.is_visible_in_tree():
-			await RenderingServer.frame_post_draw
-			return true
+			return await _list_presented(session,tab,previous)
 	return false
 
+static func _after_browser_command(session, tab: String, old: int) -> bool:
+	var browser = session.server_browser
+	var deadline := Time.get_ticks_msec() + 10000
+	while not session.closing and Time.get_ticks_msec() < deadline:
+		await session.process_frame
+		if browser.view_id>old and not browser.state.get("busy",true) and browser.selection_pending.is_empty() \
+				and browser.native_browser.is_visible_in_tree():
+			return await _list_presented(session,tab)
+	return false
+
+static func check_open_failure(session,ui) -> String:
+	var browser=session.server_browser
+	if not _list_click(session,12): return "List Back unavailable"
+	var deadline := Time.get_ticks_msec()+10000
+	while not session.closing and Time.get_ticks_msec()<deadline and not browser.entry_menu.button_admitted("cancelbutton"):
+		await session.process_frame
+	if not session.probe_pre_main_click(browser,"cancelbutton"): return "Multiplayer Cancel unavailable"
+	if not await session.await_pregame_page(ui,ui.main,"main"): return "List did not retire to Main"
+	if not session.probe_pre_main_click(ui,"multibutton"): return "Could not reopen Multiplayer"
+	var dialog=browser.profile_dialog.notice
+	while not session.closing and Time.get_ticks_msec()<deadline and not dialog.visible:
+		await session.process_frame
+	if not browser.opening_failed or browser.view_id>=0 or not browser.profile_dialog.external_notice \
+			or not browser.modal_shield.visible or browser.native_browser.visible or browser.entry_menu.visible:
+		return "Rejected store left the opening without an exclusive CX notice"
+	var panel:=await _browser_panel(session,dialog,false,[0,1])
+	if panel.is_empty() or panel.role!=4 or panel.model.to_lower()!="pnl_util_ok" or not session.probe_browser_click(dialog,"okbutton",0):
+		return "Failed opening did not draw or accept OK"
+	if not await session.await_pregame_page(ui,ui.main,"main") or browser.wanted or browser.opening_failed \
+			or dialog.visible or browser.modal_shield.visible or not _retired_browser(panel.view):
+		return "Failed opening retained its notice or did not restore Main"
+	if not session.probe_pre_main_click(ui,"multibutton"): return "Could not retry Multiplayer"
+	while not session.closing and Time.get_ticks_msec()<deadline and not browser.opening_failed:
+		if browser.view_id>=0 and (browser.entry_menu.is_visible_in_tree() or browser.profile_dialog.is_visible_in_tree()): break
+		await session.process_frame
+	if browser.view_id<0 or browser.opening_failed or not browser.wanted or dialog.visible or not _retired_browser(panel.view) \
+			or not (browser.entry_menu.is_visible_in_tree() or browser.profile_dialog.is_visible_in_tree()):
+		return "Opening a repaired store did not present a fresh CX page"
+	session.report.pre_main_check.openingFailure={"view":panel.view,"issued":panel.issued,"returned":true,"retired":true,"reopened":true}
+	return ""
+
+static func _internet_inputs(session) -> String:
+	var browser = session.server_browser
+	var page = browser.native_browser
+	var proof := {"sort":false,"types":false,"visibility":false,"disabled":false,"keyboard":false,"scroll":false}
+	session.report.pre_main_check.listInput=proof
+	var old: int=browser.view_id
+	if not _list_click(session,3): return "Name header could not be picked"
+	# The service hasn't yet acknowledged sorting. Back remains live during
+	# this request, but its press belongs to the previous browser receipt.
+	var back: Vector2=page.slot_bounds(12).get_center()
+	Pointer._button(session.root,back,true)
+	if page._held!=12: return "Back press not captured during sort"
+	if not await _after_browser_command(session,"Internet",old) \
+			or int(browser.state.sourceSort.header)!=0: return "Name header did not reach the browser service"
+	Pointer._button(session.root,back,false)
+	if not page.is_current() or page._held!=-1: return "Back accepted an old press after sorting"
+	proof.retiredPress=true
+	proof.sort=true
+	for slot in [301,300]:
+		old=browser.view_id
+		if not _list_click(session,slot) or not await _after_browser_command(session,"Internet",old):
+			return "Could not select an installed game type in CX"
+		if (slot==301 and browser.state.gameType!=0) or (slot==300 and browser.state.gameType!=null): return "Unexpected game type"
+	proof.types=true
+	for admitted in [false,true]:
+		old=browser.view_id
+		if not _list_click(session,17) or not await _after_browser_command(session,"Internet",old) \
+				or browser.state.filters.password!=admitted: return "Password visibility toggle failed"
+		var panel: Dictionary=session._alloy_renderer.stats().preBrowser
+		if bool(int(panel.checks) & 4)==admitted: return "Visibility check did not reach CX"
+	proof.visibility=true
+	if not page.is_current(): return "Internet page lost input"
+	return ""
+
+static func _history_inputs(session) -> String:
+	var browser=session.server_browser
+	var page=browser.native_browser
+	var window: Window=session.root
+	var proof: Dictionary=session.report.pre_main_check.listInput
+	var old: int=browser.view_id
+	# Only row zero is permitted. Selection alone never grants Connect.
+	if not _list_click(session,101) or not await _after_browser_command(session,"History",old): return "Second History row not selectable"
+	var panel: Dictionary=session._alloy_renderer.stats().preBrowser
+	var selection: int=panel.rows[0].highlight
+	if not browser.state.rows.any(func(row): return str(row.serverName).length()==256):
+		return "Missing long History row"
+	if selection<=0 or not str(browser.state.rows[1].serverName).ends_with("🧪") or browser.state.rows[1].moduleName!="Archive 🧪":
+		return "History did not preserve the supplied metadata"
+	if browser.selected!=1 or browser.state.rows[1].allowed or int(panel.enabled)&((1<<9)|(1<<11)):
+		return "Unavailable History entry enabled Connect or Details"
+	Keyboard._key(window,KEY_ENTER)
+	await RenderingServer.frame_post_draw
+	if not page.is_current() or browser.join_handoff_pending or browser.details_wanted or browser.password_dialog.visible:
+		return "Ineligible History entry activated"
+	proof.disabled=true
+	for dir in [KEY_DOWN,KEY_UP]:
+		old=browser.view_id
+		Keyboard._key(window,dir)
+		if not await _after_browser_command(session,"History",old) or browser.selected!=(2 if dir==KEY_DOWN else 1):
+			return "History arrow did not follow the selected CX row"
+		panel=session._alloy_renderer.stats().preBrowser
+		if panel.rows[0].highlight!=selection or panel.rows[0].attached!=1:
+			return "History replaced the page selection or lost its CX line"
+	proof.keyboard=true
+	proof.pageSelection=true
+	var target: Rect2=page.slot_bounds(102)
+	if not target.has_area(): return "No History wheel target"
+	for wheel in [MOUSE_BUTTON_WHEEL_DOWN,MOUSE_BUTTON_WHEEL_UP]:
+		Pointer._button(window,target.get_center(),true,wheel)
+		Pointer._button(window,target.get_center(),false,wheel)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		panel=session._alloy_renderer.stats().preBrowser
+		var rows: Dictionary=panel.rows[0]
+		if rows.count!=40 or rows.selected!=1 or rows.total<=rows.viewport or rows.rail==null:
+			return "History rows or scroll bounds lost"
+		if (wheel==MOUSE_BUTTON_WHEEL_DOWN and rows.top<=0) or (wheel==MOUSE_BUTTON_WHEEL_UP and rows.top!=0):
+			return "History wheel did not move the native documents"
+	proof.scroll=true
+	for slot in [42,41]:
+		if not _list_click(session,slot): return "Unpickable History arrow " + str(slot)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var rows: Dictionary=session._alloy_renderer.stats().preBrowser.rows[0]
+		if rows.top!=(rows.step if slot==42 else 0) or rows.selected!=1 or rows.attached!=1:
+			return "History arrow lost scroll position or row attachment"
+	proof.arrows=true
+	return ""
+
 static func _protected_history(session) -> String:
-	# This trial imports one private loopback row. No network operation is allowed.
+	# Only the first of the trial History rows is eligible. No join is allowed.
 	var browser = session.server_browser
 	var window: Window = session.root
 	var page = browser.native_browser
 	var dialog = browser.password_dialog
 	if is_instance_valid(browser.password_edit): return "Legacy password editor installed in Alloy"
 	if not await _list_tab(session, "tab2", "History"): return "History page not reached"
-	var history: Dictionary = page.pages.History
-	if history.rows.size() != 1 or browser.state.rows.size() != 1: return "Missing isolated History row"
+	if browser.state.rows.size()!=40: return "Missing private History rows"
+	var inputs := await _history_inputs(session)
+	if not inputs.is_empty(): return inputs
 	var row: Dictionary = browser.state.rows[0]
 	if row.host != "127.0.0.1" or row.port != 5121 or not row.get("passwordRequired",false) or not row.allowed:
 		return "Expected a permitted protected loopback entry"
 	var request: int = browser.view_id
-	if not _list_click(window, history.rows[0]): return "History row not selectable"
+	if not _list_click(session,100): return "History row not selectable"
 	var deadline := Time.get_ticks_msec() + 10000
 	while not session.closing and Time.get_ticks_msec() < deadline and (browser.view_id == request or not browser.selection_pending.is_empty()):
 		await session.process_frame
 	var ack: Variant = browser.state.get("selectionAck")
 	if not ack is Dictionary or ack.requestViewId != request or ack.host != row.host or ack.port != row.port \
 			or browser.selected != row.entryId or dialog.visible: return "History selection not acknowledged"
+	if not await _list_presented(session,"History"): return "CX History selection lost"
 	var samples := []
 	var view: int = session.report.pre_main_check.listDirect.notice.view
 	for attempt in 2:
 		await RenderingServer.frame_post_draw
 		if attempt == 0:
-			if not _list_click(window,history.buttons.connectbutton): return "Protected Connect not enabled"
-		elif not _list_click(window,history.rows[0],true): return "History activation not enabled"
+			if not _list_click(session,11): return "Protected Connect not enabled"
+		elif not _list_click(session,100,true): return "History activation not enabled"
 		var panel := await _browser_panel(session,dialog,false,[0,1,5])
 		if panel.is_empty() or panel.view <= view or panel.role != 5 or panel.focus != 4 or not panel.masked \
 				or not panel.blankOnOpen or panel.model.to_lower() != "pnl_util_ok_save" or panel.controls.size() != 4 \
@@ -797,11 +967,8 @@ static func _protected_history(session) -> String:
 			if not session.probe_browser_click(dialog,"cancelbutton",1): return "Protected Cancel did not receive input"
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
-		var state: Dictionary = session._alloy_renderer.stats()
-		if dialog.visible or browser.password_entry != -1 or browser.modal_shield.visible or browser.join_handoff_pending \
-				or not page.is_visible_in_tree() or page.active_tab != "History" or state.preBrowser != null \
-				or state.preBrowserRetired != view or state.catalog != null or state.surfaceVisible \
-				or window.transparent_bg or state.mainGate or state.inModule or not _retired_browser(view):
+		if dialog.visible or browser.password_entry!=-1 or browser.join_handoff_pending \
+				or not await _list_presented(session,"History",view):
 			return "Protected prompt did not release to History"
 		samples.append({"view":view,"role":panel.role,"scene":panel.scene,"issued":panel.issued,"model":panel.model.to_lower(),
 			"blank":panel.blankOnOpen,"masked":panel.masked,"legacyIdle":true,"stale":true,"via":"cancel" if attempt else "escape"})
@@ -816,12 +983,11 @@ static func _server_details(session) -> String:
 	var dialog = browser.details_dialog
 	var window: Window = session.root
 	if not await _list_tab(session, "tab3", "Favorites"): return "Favorites page not reached"
-	var list: Dictionary = page.pages.Favorites
-	if list.rows.size() != 1 or browser.state.rows.size() != 1: return "Missing private Details row"
+	if browser.state.rows.size() != 1: return "Missing private Details row"
 	var row: Dictionary = browser.state.rows[0]
 	if row.host != "127.0.0.1" or row.port != 5135 or not row.allowed: return "Wrong Details endpoint"
 	var origin: int = browser.view_id
-	if not _list_click(window,list.rows[0]): return "Favorites row not selectable"
+	if not _list_click(session,100): return "Favorites row not selectable"
 	var deadline := Time.get_ticks_msec()+10000
 	while not session.closing and Time.get_ticks_msec()<deadline and (browser.view_id==origin or not browser.selection_pending.is_empty()):
 		await session.process_frame
@@ -830,7 +996,8 @@ static func _server_details(session) -> String:
 		return "Favorites selection not acknowledged"
 	await RenderingServer.frame_post_draw
 	origin = browser.view_id
-	if not _list_click(window,list.buttons.srvdetailsbutton): return "Server Details is not enabled"
+	if not await _list_presented(session,"Favorites"): return "CX Favorite selection lost"
+	if not _list_click(session,9): return "Server Details is not enabled"
 	deadline = Time.get_ticks_msec()+15000
 	while not session.closing and Time.get_ticks_msec()<deadline and (browser.view_id==origin or browser.state.get("busy",true)):
 		await session.process_frame
@@ -852,7 +1019,7 @@ static func _server_details(session) -> String:
 		return "Details submission failed. Visible %s, presented %s, missing slots %s" % [dialog.visible, dialog.presented, missing]
 	if is_instance_valid(browser.details_shield): return "Godot Details shield still installed"
 	if panel.role != 6 or panel.model.to_lower() != "pnl_chr_genm" or not dialog.is_current() \
-			or page.visible or not browser.modal_shield.visible or browser.panel.visible or not browser.details_wanted:
+			or page.visible or not browser.modal_shield.visible or is_instance_valid(browser.panel) or not browser.details_wanted:
 		return "Unexpected Details input owner"
 	var proof := {"role":panel.role,"model":panel.model.to_lower(),"scene":panel.scene,"issued":panel.issued,
 		"labels":0,"fields":0,"legacyIdle":true,"enabled":panel.enabled,"checks":panel.checks}
@@ -917,9 +1084,7 @@ static func _server_details(session) -> String:
 	if not session.probe_browser_click(dialog,"closebutton",0): return "Details close pick failed"
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
-	var state: Dictionary = session._alloy_renderer.stats()
-	if not _retired_browser(restored.view) or state.preBrowser!=null or state.catalog!=null or state.surfaceVisible \
-			or browser.details_wanted or browser.modal_shield.visible or not page.is_visible_in_tree() or page.active_tab!="Favorites":
+	if browser.details_wanted or not await _list_presented(session,"Favorites",restored.view):
 		return "Details failed to retire to its Favorites row"
 	proof.retired = true
 	if not await _list_tab(session,"tab0","Internet"): return "Could not return from Favorites"
@@ -940,7 +1105,7 @@ static func check_filters(session) -> String:
 	for attempt in 4:
 		if attempt > 0:
 			await RenderingServer.frame_post_draw
-			if not _list_click(window,page.pages.Internet.buttons.filtersbutton): return "Internet filters button unavailable"
+			if not _list_click(session,14): return "Internet filters button unavailable"
 		var panel := await _browser_panel(session,dialog,false,labels)
 		if panel.is_empty() or panel.role!=7 or panel.focus!=3 or panel.view<=previous or panel.model.to_lower()!="pnl_opt_gen" \
 				or not dialog.is_current() or page.visible or not browser.modal_shield.visible:
@@ -998,9 +1163,7 @@ static func check_filters(session) -> String:
 				proof.applied = true
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
-		var state: Dictionary = session._alloy_renderer.stats()
-		if dialog.visible or browser.modal_shield.visible or not page.is_visible_in_tree() or state.preBrowser!=null \
-				or state.catalog!=null or state.surfaceVisible or not _retired_browser(previous): return "Filter ownership survived dismissal"
+		if dialog.visible or not await _list_presented(session,"Internet",previous): return "Filter ownership survived dismissal"
 		if attempt<2 and (browser.view_id!=before or browser.state.get("advancedFilters")!=initial): return "Cancel committed filter changes"
 		if attempt>=2 and browser.state.get("advancedFilters")!=draft: return "Filter draft outlived the last commit"
 	proof.stale = true

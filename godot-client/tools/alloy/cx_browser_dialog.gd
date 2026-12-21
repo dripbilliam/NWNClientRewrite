@@ -193,7 +193,12 @@ func escape_profile() -> bool:
 func _scope_current() -> bool:
 	if not visible or not art_ready() or not _browser.visible or not _browser.wanted or _browser.join_handoff_pending: return false
 	var state: Dictionary = _browser.state
-	if _browser.view_id < 0 or scope != [_browser.connection, _browser.view_id] or not _browser.modal_shield.visible \
+	# An opening failure precedes the first service receipt. Only its OK
+	# notice may own input here. No list or player editor is admitted.
+	if _browser.view_id < 0:
+		return role == NOTICE and _browser.opening_failed and _browser.profile_dialog.external_notice \
+				and _browser.modal_shield.visible and scope == [_browser.connection, _browser.view_id]
+	if scope != [_browser.connection, _browser.view_id] or not _browser.modal_shield.visible \
 			or state.get("kind") != "browser-view" or int(state.get("connection", -1)) != _browser.connection \
 			or int(state.get("viewId", -1)) != _browser.view_id: return false
 	return true

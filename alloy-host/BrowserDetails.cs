@@ -141,7 +141,7 @@ internal sealed partial class LiveArea
             // colour tags in the document for CX to measure, wrap and draw.
             TextDoc doc = TextObjects.Of(id)!;
             if (value.Length == 0 && doc.LineCount == 0) TextSlots.SetText(id, ReadOnlySpan<byte>.Empty);
-            SetStoreText(id, value, slot is Description or Status);
+            SetStoreText(id, WindowInputs.EncodeChat(value), slot is Description or Status);
         }
 
         internal Vector4 PlaceDetails(int x, int y, int pressed, int hover, int enabled, int checks, int scroll, float sizeTime)

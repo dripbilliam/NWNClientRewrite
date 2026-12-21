@@ -49,13 +49,13 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
-            int count = role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -72,7 +72,8 @@ internal sealed partial class LiveArea
         private bool IsCheck(int slot) =>
             Role == Profile && slot == Check || Role == Filters && slot is (Check or NotFull);
 
-        private bool IsButton(int slot) => Role == Details ? slot is >= 0 and < 4 :
+        private bool IsButton(int slot) => IsList ? slot is >= 0 and < Status && !_controls[slot].IsNull :
+            Role == Details ? slot is >= 0 and < 4 :
             slot == 0 || slot == 1 && Role != Notice ||
             slot == 2 && Role is (Direct or Profile or Filters) || IsCheck(slot) || Role == Profile && slot == Profiles;
 
@@ -82,6 +83,7 @@ internal sealed partial class LiveArea
         private void Create()
         {
             if (Role == Details) { CreateDetails(); return; }
+            if (IsList) { CreateList(); return; }
             (string resource, string?[] tags) = Role switch
             {
                 Filters => ("serverlist_filt", FilterTags),
@@ -218,6 +220,7 @@ internal sealed partial class LiveArea
                 !SceneDb.Objects.Valid(_panel) || SceneDb.ObjScene[_panel.Index] != _scene || HasPassword && !Masked)
                 throw new InvalidOperationException("Stale or unmasked CX browser panel.");
             if (Role == Details) { RequireDetailsAttachments(); return; }
+            if (IsList) { RequireList(); return; }
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
                 DbId control = _controls[slot], text = _labels[slot];
@@ -254,6 +257,7 @@ internal sealed partial class LiveArea
             if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (Role == Details) { DetailLabel(slot, text); return; }
+            if (IsList) { SetListLabel(slot, text); return; }
             DbId id = _labels[slot];
             if (!IsEdit(slot))
             {
@@ -299,11 +303,15 @@ internal sealed partial class LiveArea
             finally { Array.Clear(bytes); }
         }
 
+        private static string CheckClip(bool selected, bool pressed, bool hover) => selected
+            ? pressed ? "checkeddown" : hover ? "checkedhilite" : "checkedup"
+            : pressed ? "uncheckeddown" : hover ? "hilite" : "uncheckedup";
+
         internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending)
         {
             RequireActive();
             int allowed = Role switch { Filters => 3, Profile => 1, _ => 0 };
-            if (Role == Details || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
+            if (IsList || Role == Details || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
                 focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role != Profile && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
@@ -323,9 +331,7 @@ internal sealed partial class LiveArea
                 if (!IsButton(slot)) continue;
                 string clip;
                 if (IsCheck(slot))
-                    clip = (checks & (1 << (slot - Check))) != 0
-                        ? pressed == slot ? "checkeddown" : hover == slot ? "checkedhilite" : "checkedup"
-                        : pressed == slot ? "uncheckeddown" : hover == slot ? "hilite" : "uncheckedup";
+                    clip = CheckClip((checks & (1 << (slot - Check))) != 0, pressed == slot, hover == slot);
                 else
                     clip = pending && slot != 2 ? "disabled" : pressed == slot ? "down" :
                         slot != 2 && hover == slot ? "hilite" : "up";
@@ -357,12 +363,19 @@ internal sealed partial class LiveArea
         internal Vector4 Bounds(int slot)
         {
             RequireActive();
-            if (slot == (Role == Details ? DetailsPanel : Panel)) return new(0, 0, _extent.Z, _extent.W);
+            if (slot == (IsList ? ListPanelSlot : Role == Details ? DetailsPanel : Panel))
+                return new(0, 0, _extent.Z, _extent.W);
             bool document = Role == Details && (slot == Description || slot is >= 41 and <= 46);
-            if (!document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
+            bool list = IsList && slot >= 28;
+            if (!list && !document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
             HitFeed.Fold();
             Vector4 box;
-            if (document) box = DescriptionBounds(slot);
+            if (list)
+            {
+                box = ListBounds(slot);
+                if (box == default) return box;
+            }
+            else if (document) box = DescriptionBounds(slot);
             else if (_controls[slot].IsNull || Role == Details && slot is >= 4 and < FirstCheck)
             {
                 DbId text = _labels[slot];
@@ -386,6 +399,7 @@ internal sealed partial class LiveArea
             if (!_placed || _presents == 0 || _pending || Role == Details && !_railReady) return -1;
             DbId hit = CastPanel(_scene, _camera, x, y, out int part);
             if (Role == Details) return PickDetails(x, y, hit, part);
+            if (IsList) return PickList(x, y, hit, part);
             if (hit.IsNull) return -1;
             if (hit == _panel) return Panel;
             if (hit == _labels[CheckLabel]) return Check;
@@ -457,6 +471,7 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("Invalid browser view request.");
             RequestGuiView(_scene, _camera);
             if (Role == Details) RequestDescription();
+            if (IsList) RequestListRows();
             _requested = true;
         }
 
@@ -482,6 +497,9 @@ internal sealed partial class LiveArea
                     model = SceneDb.ObjModel[_panel.Index]?.Name, presents = _presents, issued = _issued,
                     focus = _focus, masked = Masked, checkedState = _checked, pending = _pending,
                     blankOnOpen = _blankOnOpen, enabled = _enabled, checks = _checks, description = DescriptionStats(),
+                    page = _listPage.Value, pageModel = IsList ? SceneDb.ObjModel[_listPage.Index]?.Name : null,
+                    pageParent = IsList ? SceneDb.ObjAttachTo[_listPage.Index].Value : 0u,
+                    sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
                     {
                         DbId control = _controls[slot], text = _labels[slot];
@@ -493,7 +511,8 @@ internal sealed partial class LiveArea
                             clip = IsButton(slot) || Role == Details && slot is >= FirstCheck and < Description
                                 ? DbAnim.CurrentAnimation(control) : null,
                             // Presence is enough. A masked vertex count would reveal input length.
-                            drawn = TextObjects.Of(_labels[slot]) is { QuadVerts: > 0 }
+                            visible = SceneDb.ObjVisible[subject.Index],
+                            drawn = TextObjects.Of(text) is { QuadVerts: > 0 } && SceneDb.ObjVisible[text.Index]
                         };
                     }).ToArray()
                 };
@@ -506,6 +525,7 @@ internal sealed partial class LiveArea
             _placed = _requested = false;
             foreach (var editor in _editors) editor?.Close();
             if (Role == Details) _descriptionRail.Release();
+            if (IsList) ReleaseListRows();
             _focus = -1;
             for (int slot = 0; slot < _labels.Length; ++slot)
             {
@@ -526,6 +546,7 @@ internal sealed partial class LiveArea
             // A field can be attached to an earlier field (MaxLevelEdit).
             for (int i = _controls.Length - 1; i >= 0; --i)
                 if (SceneDb.Objects.Valid(_controls[i])) DestroyModelObject(_controls[i]);
+            if (SceneDb.Objects.Valid(_listPage)) DestroyModelObject(_listPage);
             if (SceneDb.Objects.Valid(_panel)) DestroyModelObject(_panel);
             if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera);
             if (SceneDb.Scenes.Valid(_scene)) DestroyScene(_scene);

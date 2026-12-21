@@ -363,6 +363,11 @@ struct Client {
  decltype(keys_label) video_modes;
  int (*video_window)(int, int, int, int, int, int, int, int, int, float, float*);
  decltype(keys_rail) video_rail;
+ int (*pre_list_place)(int, int, int, int, int, int, int, int, int);
+ int (*pre_list_begin)(int, int, int, int);
+ int (*pre_list_row)(int, int, int, int, const char*, const char*, const char*, const char*, const char*, const char*);
+ int (*pre_list_window)(int, int, int, float, float*);
+ decltype(keys_rail) pre_list_rail;
  decltype(keys_window) pre_details_place;
  int (*pre_details_rail)(int, float, float, const char*, const char*);
  decltype(note_input) edit_popup_input;
@@ -563,6 +568,11 @@ void bind_client() {
  bind("PreBrowserPlace", api.pre_browser_place);
  bind("PreDetailsPlace", api.pre_details_place);
  bind("PreDetailsRail", api.pre_details_rail);
+ bind("PreListPlace", api.pre_list_place);
+ bind("PreListBegin", api.pre_list_begin);
+ bind("PreListRow", api.pre_list_row);
+ bind("PreListWindow", api.pre_list_window);
+ bind("PreListRail", api.pre_list_rail);
  bind("PreBrowserBounds", api.pre_browser_bounds);
  bind("PreBrowserPick", api.pre_browser_pick);
  bind("PreBrowserInput", api.pre_browser_input);
@@ -1684,7 +1694,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1754,6 +1764,11 @@ Method methods[] = {
  {Op::PreBrowserPlace, "pre_browser_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "checked_state", "pending"}},
  {Op::PreDetailsPlace, "pre_details_place", "iiiiiiiif", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "scroll", "size_time"}},
  {Op::PreDetailsRail, "pre_details_rail", "iffss", {"view", "time", "offset", "up", "down"}},
+ {Op::PreListPlace, "pre_list_place", "iiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "sort", "pages"}},
+ {Op::PreListBegin, "pre_list_begin", "iiii", {"view", "list", "count", "selected"}},
+ {Op::PreListRow, "pre_list_row", "iiiissssss", {"view", "list", "index", "flags", "first", "second", "third", "fourth", "fifth", "sixth"}},
+ {Op::PreListWindow, "pre_list_window", "iiif", {"view", "list", "top", "size_time"}},
+ {Op::PreListRail, "pre_list_rail", "iiffss", {"view", "list", "time", "offset", "up", "down"}},
  {Op::PreBrowserBounds, "pre_browser_bounds", "ii", {"view", "slot"}},
  {Op::PreBrowserPick, "pre_browser_pick", "iii", {"view", "x", "y"}},
  {Op::PreBrowserInput, "pre_browser_input", "issii", {"view", "action", "text", "value", "mods"}},
@@ -2352,6 +2367,17 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = label(integers[0], integers[1], text[0].c_str());
    break;
   }
+  case Op::PreListBegin:
+   rc = client.pre_list_begin(integers[0], integers[1], integers[2], integers[3]);
+   break;
+  case Op::PreListRow:
+   rc = client.pre_list_row(integers[0], integers[1], integers[2], integers[3], text[0].c_str(), text[1].c_str(),
+                            text[2].c_str(), text[3].c_str(), text[4].c_str(), text[5].c_str());
+   break;
+  case Op::PreListPlace:
+   rc = client.pre_list_place(integers[0], integers[1], integers[2], integers[3], integers[4],
+                              integers[5], integers[6], integers[7], integers[8]);
+   break;
   case Op::PreBrowserPlace:
    rc = client.pre_browser_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], integers[7]);
    break;
@@ -3562,13 +3588,16 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::KeysRow:
    rc = client.keys_row(integers[0], integers[1], integers[2], integers[3], text[0].c_str(), text[1].c_str());
    break;
+  case Op::PreListWindow:
   case Op::PreDetailsPlace:
   case Op::VideoWindow:
   case Op::KeysWindow: {
-   const double time = numbers[method.op == Op::VideoWindow ? 9 : 8];
+   const double time = numbers[method.op == Op::PreListWindow ? 3 : method.op == Op::VideoWindow ? 9 : 8];
    if (std::abs(time) > FLT_MAX) return "Alloy size time exceeds Float32";
    std::array<float, 4> metrics{};
-   if (method.op == Op::VideoWindow)
+   if (method.op == Op::PreListWindow)
+    rc = client.pre_list_window(integers[0], integers[1], integers[2], static_cast<float>(time), metrics.data());
+   else if (method.op == Op::VideoWindow)
     rc = client.video_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
                              integers[6], integers[7], integers[8], static_cast<float>(time), metrics.data());
    else {
@@ -3587,10 +3616,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.pre_details_rail(integers[0], static_cast<float>(numbers[1]), static_cast<float>(numbers[2]),
                                 text[0].c_str(), text[1].c_str());
    break;
+  case Op::PreListRail:
   case Op::VideoRail:
   case Op::KeysRail: {
    if (std::abs(numbers[2]) > FLT_MAX || std::abs(numbers[3]) > FLT_MAX) return "Alloy rail argument exceeds Float32";
-   auto rail = method.op == Op::VideoRail ? client.video_rail : client.keys_rail;
+   auto rail = method.op == Op::PreListRail ? client.pre_list_rail :
+               method.op == Op::VideoRail ? client.video_rail : client.keys_rail;
    rc = rail(integers[0], integers[1], static_cast<float>(numbers[2]), static_cast<float>(numbers[3]),
              text[0].c_str(), text[1].c_str());
    break;
@@ -4221,7 +4252,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
        method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
        method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||
-       method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace ||
+       method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace || method.op == Op::PreListWindow ||
        method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||

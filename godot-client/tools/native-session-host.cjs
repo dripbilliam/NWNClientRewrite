@@ -520,6 +520,12 @@ async function finish(reason){
    const verifiedHistory=protectedHistory?.ack&&protectedHistory.rejected&&protectedHistory.limit&&protectedHistory.visits?.length===2&&
     protectedHistory.visits.every((p,i)=>p?.view>(i?protectedHistory.visits[0].view:main.listDirect.notice.view)&&
      p.role===5&&p.model==='pnl_util_ok_save'&&p.scene>0&&p.issued>0&&p.blank&&p.masked&&p.legacyIdle&&p.stale&&p.via===(i?'cancel':'escape'));
+   const views=main?.serverLists,input=main?.listInput;
+   const verifiedLists=Array.isArray(views)&&views.length>10&&views.every(v=>v.model==='pnl_srv_lst'&&v.legacyIdle&&
+    v.issued>0&&v.scene>0&&v.view>v.retired&&v.labels>=15)&&views.some(v=>v.role===8&&v.types>1)&&
+    views.some(v=>v.role===9&&v.count===40&&v.columns===6&&v.selected===0&&v.highlight>0&&v.attached===1)&&
+    (!detailsTrial||views.some(v=>v.role===10&&v.count===1&&v.selected===0&&v.highlight>0&&v.attached===1))&&
+    input?.sort&&input.types&&input.visibility&&input.disabled&&input.keyboard&&input.scroll&&input.arrows&&input.retiredPress&&input.pageSelection;
    const filters=main?.filters;
    const verifiedFilters=preMainBrowser.filterWrites===1&&preMainBrowser.filterPersisted&&filters?.legacyIdle&&
     filters.role===7&&filters.model==='pnl_opt_gen'&&filters.labels===6&&filters.issued>0&&filters.editor&&
@@ -548,7 +554,8 @@ async function finish(reason){
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
-    verifiedProfile&&verifiedHistory&&verifiedDetails&&verifiedFilters&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
+    verifiedProfile&&verifiedHistory&&verifiedDetails&&verifiedFilters&&verifiedLists&&preMainBrowser.invalidStore&&
+    preMainBrowser.repaired&&main?.openingFailure?.reopened&&main.openingFailure.retired&&main.openingFailure.issued>0&&main.openingFailure.returned&&[main.direct,main.listDirect].every(d=>d?.role===2&&d.legacyIdle&&d.hits===5&&d.issued>0&&d.fields&&d.masked&&d.glyphs===true&&d.cancelled)&&
     main.direct.view>profile.notices[1].view&&main.listDirect.view>main.direct.view&&notice(main.listDirect.notice,0,main.listDirect.view)&&
     main.listDirect.invalidPort&&entry?.success&&entry.checks.entry_covered&&entry.checks.entry_retired&&entry.checks.direct_released&&entry.checks.list_direct&&
     entry.checks.new_view&&entry.checks.menu_retired&&entry.checks.menu_under_options&&
@@ -2209,7 +2216,10 @@ async function finish(reason){
   catch(e){if(e.code!=='ENOENT')throw e;}
  }
  const store=new ServerBrowserStore(browserPath,preMainTrial?{
-  importLegacy:async()=>({history:[{host:'127.0.0.1',port:5121,serverName:'Offline menu check',passwordRequired:true}],
+  importLegacy:async()=>({history:[
+   {host:'127.0.0.1',port:5121,serverName:'00 Offline menu check',moduleName:'Menu check',passwordRequired:true,playerCount:2,maximumPlayers:4,minimumLevel:1,maximumLevel:40,pvpSetting:1},
+   ...Array.from({length:39},(_,i)=>({host:'127.0.0.1',port:5300+i,serverName:i===1?'Archive 1'.padEnd(256,'X'):'Archive '+i+(i===0?' 🧪':''),moduleName:i===0?'Archive 🧪':'Archive',
+    playerCount:1,maximumPlayers:8,minimumLevel:1,maximumLevel:40,pvpSetting:1}))],
    favorites:detailsTrial?[{host:'127.0.0.1',port:5135}]:[]})
  }:undefined);
  const browserQuery=preMainTrial?async options=>{
@@ -2397,6 +2407,21 @@ async function finish(reason){
    if(preMainTrial){
     // Only the ordinary final, unsaved profile commit may leave the chooser.
     // The invalid profile and endpoint cases must be rejected locally.
+    if(message.operation==='open'&&preMainBrowser.filterPersisted){
+     // Reject an invalid file on the second visit, then repair only
+     // this test file and reopen through the very same store.
+     const invalid=browserPath+'.invalid';
+     if(!preMainBrowser.invalidStore){
+      await fs.writeFile(invalid,'{}',{flag:'wx'});
+      browser.store=new ServerBrowserStore(invalid);
+      preMainBrowser.invalidStore=true;
+     }else{
+      if(preMainBrowser.repaired||browser.store.file!==invalid||await fs.readFile(invalid,'utf8')!=='{}')
+       throw Error('Unexpected browser store during isolated reopen');
+      await fs.copyFile(browserPath,invalid);
+      preMainBrowser.repaired=true;
+     }
+    }
     if(message.operation==='join')preMainBrowser.joins++;
     if(message.operation==='profile'){
      preMainBrowser.profiles++;
