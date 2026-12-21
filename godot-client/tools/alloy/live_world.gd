@@ -81,6 +81,7 @@ func configure(viewport: Window) -> String:
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
+			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
 			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
@@ -360,6 +361,7 @@ func _admit_dialog(dialog, view: int) -> bool:
 
 func _close_main() -> bool:
 	if _main_view < 0: return true
+	if _loading_owner > 0: return release_loading()
 	var released := _release_profiles(true)
 	released = _release_main_child() and released
 	_forget_dialog()
@@ -582,6 +584,10 @@ var _main_presenting := false
 var _main_lost_view := -1
 
 func pre_main_press_lost() -> void:
+	if _loading_owner:
+		_loading_hover = false
+		_loading_pressed = false
+		return
 	if _main_view < 0 or not _fault.is_empty(): return
 	if is_instance_valid(_main_page): _main_page.cancel_input()
 	if is_instance_valid(_dialog): _dialog.cancel_input()
@@ -592,6 +598,9 @@ func pre_main_press_lost() -> void:
 	_accept(ClassDB.class_call_static(BACKEND, &"pre_main_press_lost", _main_view))
 
 func pre_main_input(event: InputEvent) -> bool:
+	if _loading_owner:
+		if event is InputEventMouse: return _loading_input(event)
+		return false
 	if _main_view < 0 or not _fault.is_empty() or _main_size != _root.size \
 			or not _root.transparent_bg or not is_inside_tree(): return false
 	var profiles = get_tree().get("login_profiles")
@@ -1686,6 +1695,7 @@ func _sync_highlights(world, registry, camera: Camera3D) -> bool:
 
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
+	if _loading_owner < 0: release_loading()
 	_release_profiles(true)
 	if is_inside_tree():
 		if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
@@ -1778,6 +1788,116 @@ func _request_weather(row: int, percent: float) -> int:
 		return -1
 	return feedback[0]
 
+# A positive ticket owns a pre-area catalog. Once terrain has acquired its
+# own catalog, the panel lives with that area until reveal or retirement.
+signal loading_presented(panel, owner: int, epoch: int, world: bool, ready: bool)
+signal loading_released(owner: int, epoch: int)
+var _loading_owner := 0
+var _loading_epoch := -1
+var _loading_panel
+var _loading_size := Vector2i.ZERO
+var _loading_compact := false
+var _loading_hover := false
+var _loading_pressed := false
+var _world_requested := false
+
+func _loading_lost() -> void:
+	_loading_size = Vector2i.ZERO
+	_loading_pressed = false
+	_loading_hover = false
+	if is_instance_valid(_loading_panel): _loading_panel.native_lost()
+
+func release_loading() -> bool:
+	if not _loading_owner: return true
+	var view := _loading_owner
+	var epoch := _loading_epoch
+	_loading_lost()
+	_loading_panel = null
+	_loading_owner = 0
+	_loading_epoch = -1
+	var ok := _accept(ClassDB.class_call_static(BACKEND, &"loading_close", view, epoch))
+	if ok: loading_released.emit(view, epoch)
+	if view > 0: return _close_main() and ok
+	return ok
+
+func _sync_loading(panel) -> bool:
+	if _loading_owner and (_loading_panel != panel or _loading_epoch != panel.epoch \
+			or (_loading_owner > 0 and _owner_id) or (_loading_owner < 0 and _loading_owner != -(_generation + 1))):
+		if not release_loading(): return false
+	if not _loading_owner:
+		if _owner_id:
+			_loading_owner = -(_generation + 1)
+		else:
+			if not _close_main() or not _ensure_started() or not _publish_text_inputs(): return false
+			_main_serial += 1
+			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, panel.ui.catalog, 35)): return false
+			_main_view = _main_serial
+			_loading_owner = _main_view
+		_loading_panel = panel
+		_loading_epoch = panel.epoch
+	if _loading_compact != panel.compact or _loading_size != _root.size or not panel.modal_lease.admits():
+		_loading_lost()
+	_loading_compact = panel.compact
+	return _accept(ClassDB.class_call_static(BACKEND, &"loading_update", _loading_owner, _loading_epoch,
+		panel.art_resource, panel.native_title, panel.native_description, panel.native_tip, panel.native_percent,
+		int(_loading_compact), int(_loading_hover), int(_loading_hover and _loading_pressed)))
+
+func _loading_presented(size: Vector2i, art_ready: bool) -> void:
+	if not is_instance_valid(_loading_panel) or _loading_panel.epoch != _loading_epoch: return
+	_loading_size = size
+	_loading_panel.native_presented(art_ready)
+	loading_presented.emit(_loading_panel, _loading_owner, _loading_epoch, _presented_size == size, art_ready)
+
+func _loading_frame(delta: float) -> void:
+	# No world was requested on this tick. Keep the existing world visible
+	# behind compact mode until its next actual presentation.
+	if not _loading_owner or _loading_compact or not _fault.is_empty(): return
+	var size := _root.size
+	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or size.x <= 0 or size.y <= 0:
+		_loading_lost()
+		return
+	if not _root.transparent:
+		_root.transparent = true
+		_root.transparent_bg = false
+		if not _root.transparent:
+			_accept("The game UI window refused transparency")
+			return
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"loading_draw", _loading_owner, _loading_epoch,
+			size.x, size.y, delta, _root.content_scale_factor)
+	if reply == "textures_pending" and _loading_size == size: return
+	if reply in ["textures_pending", "window_pending"] or (reply != "art_pending" and not _accept(reply)):
+		_root.transparent_bg = false
+		_loading_lost()
+		return
+	_presented_size = Vector2i.ZERO
+	_root.transparent_bg = true
+	_loading_presented(size, reply != "art_pending")
+
+func _loading_input(event: InputEventMouse) -> bool:
+	var panel = _loading_panel
+	if not is_instance_valid(panel) or panel.epoch != _loading_epoch or not panel.blocks_input() \
+			or panel.compact != _loading_compact or _root.size != _loading_size or not _root.transparent_bg \
+			or not panel.modal_lease.admits() or not _fault.is_empty():
+		_loading_pressed = false
+		_loading_hover = false
+		return true
+	var at := _pointer_pixel(event.position, _root.get_final_transform(), _loading_size)
+	var hit: Variant = 0
+	if at.x >= 0: hit = ClassDB.class_call_static(BACKEND, &"loading_pick", _loading_owner, _loading_epoch, at.x, at.y)
+	if not hit is int or hit not in [0, 1]:
+		_accept(hit)
+		return true
+	_loading_hover = hit == 1
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed: _loading_pressed = _loading_hover
+		else:
+			var cancel := _loading_pressed and _loading_hover
+			_loading_pressed = false
+			if cancel: panel.back_requested.emit()
+	elif event is InputEventMouseMotion and not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_loading_pressed = false
+	return true
+
 func _process(delta: float) -> void:
 	var session := get_tree()
 	if session.get("closing") or not _fault.is_empty(): return
@@ -1791,20 +1911,31 @@ func _process(delta: float) -> void:
 	if _owner_id and _root.mode == Window.MODE_MINIMIZED and _presented_size != Vector2i.ZERO:
 		_hide_world()
 	var world = session.get("world")
-	if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.get("epoch"):
-		retire()
-		if not is_instance_valid(world) and _fault.is_empty(): _main_frame(session, delta)
-		return
-	if not _close_main(): return
-	if _owner_id and (_owner_id != world.get_instance_id() or _generation != world.generation):
+	var panel = session.get("loading_screen")
+	var loading: bool = is_instance_valid(panel) and panel.blocks_input() and is_instance_valid(panel.ui)
+	if not loading and not release_loading(): return
+	var valid: bool = is_instance_valid(world) and not world.retiring and not world.closed and world.generation == session.get("epoch")
+	if _owner_id and (not valid or _owner_id != world.get_instance_id() or _generation != world.generation):
 		retire()
 		if not _fault.is_empty(): return
-	if not is_instance_valid(world.terrain) or world.terrain.definition.is_empty(): return
+	if not valid or not is_instance_valid(world.terrain) or world.terrain.definition.is_empty():
+		if loading:
+			if _sync_loading(panel): _loading_frame(delta)
+		elif not is_instance_valid(world): _main_frame(session, delta)
+		else: _close_main()
+		return
+	if not _close_main(): return
 	var settings = session.get("render_settings")
 	if not is_instance_valid(settings):
 		_accept("Missing session render settings")
 		return
 	if not _owner_id and not _begin(world, settings.stock_shiny_water): return
+	if loading and not _sync_loading(panel): return
+	_world_requested = false
+	_area_frame(session, world, settings, delta)
+	if not _world_requested and _loading_owner: _loading_frame(delta)
+
+func _area_frame(session, world, settings, delta: float) -> void:
 	if not _sync_weather_placement(session.acknowledged): return
 	# The registry and the terrain definition can arrive in either order.
 	if not is_instance_valid(_transition_targets):
@@ -1920,7 +2051,17 @@ func _process(delta: float) -> void:
 	if not _sync_target(session, world): return
 	var wind: Array = wind_source.parameters.wind
 	var draw_start := Time.get_ticks_usec() if _profile else 0
-	if not present_world(delta, int(world.controlled_id), timing.now_ms, wind): return
+	_world_requested = true
+	if not present_world(delta, int(world.controlled_id), timing.now_ms, wind):
+		if _loading_owner and (_root.size != _loading_size or not _root.transparent_bg): _loading_lost()
+		return
+	if _loading_owner:
+		var ready: Variant = ClassDB.class_call_static(BACKEND, &"loading_art_ready", _loading_owner, _loading_epoch)
+		if not ready is int:
+			_accept(ready)
+			return
+		_loading_presented(_presented_size, ready == 1)
+		return
 	# The original conversation admission reads the active HUD gate. The
 	# current frame publishes that gate when CX accepts its world view.
 	var chat = session.gameplay_ui.chat

@@ -74,6 +74,11 @@ struct Client {
  int (*check_outfit)(int64_t, const char*, const char*, double, double);
  int (*check_playback)(int64_t, const char*, double, double, double, double);
  int (*check_pose)(int64_t, const char*, double, double, double, double, double, double, double);
+ int (*loading_update)(int, int, const char*, const char*, const char*, const char*, double, int, int, int);
+ int (*loading_draw)(int, int, int, int, double, double);
+ int (*loading_art_ready)(int, int, int*);
+ int (*loading_pick)(int, int, int, int, int*);
+ int (*loading_close)(int, int);
  int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, int);
  int (*pre_main_select)(int, int, int);
  int (*pre_keys_open)(int, int);
@@ -569,6 +574,11 @@ void bind_client() {
  bind("CheckOutfitStep", api.check_outfit);
  bind("CheckPlaybackAt", api.check_playback);
  bind("CheckPose", api.check_pose);
+ bind("LoadingUpdate", api.loading_update);
+ bind("LoadingDraw", api.loading_draw);
+ bind("LoadingArtReady", api.loading_art_ready);
+ bind("LoadingPick", api.loading_pick);
+ bind("LoadingClose", api.loading_close);
  bind("PreMainOpen", api.pre_main_open);
  bind("PreMainSelect", api.pre_main_select);
  bind("PreKeysOpen", api.pre_keys_open);
@@ -1738,6 +1748,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
+                LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
@@ -1788,6 +1799,11 @@ Method methods[] = {
  {Op::CheckOutfit, "check_outfit", "ussff", {"actor", "stage", "clip", "time", "delta"}},
  {Op::CheckPlayback, "check_playback", "usffff", {"actor", "stage", "delta", "x", "y", "z"}},
  {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
+ {Op::LoadingUpdate, "loading_update", "iissssfiii", {"owner", "epoch", "art", "title", "description", "tip", "percent", "compact", "hover", "pressed"}},
+ {Op::LoadingDraw, "loading_draw", "iiiiff", {"owner", "epoch", "width", "height", "delta", "gui_scale"}},
+ {Op::LoadingArtReady, "loading_art_ready", "ii", {"owner", "epoch"}},
+ {Op::LoadingPick, "loading_pick", "iiii", {"owner", "epoch", "x", "y"}},
+ {Op::LoadingClose, "loading_close", "ii", {"owner", "epoch"}},
  {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "role"}},
  {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
  {Op::PreKeysOpen, "pre_keys_open", "ii", {"parent_view", "view"}},
@@ -2358,6 +2374,28 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::CheckTilePixels:
    rc = client.check_tile_pixels();
+   break;
+  case Op::LoadingUpdate:
+   rc = client.loading_update(integers[0], integers[1], text[0].c_str(), text[1].c_str(), text[2].c_str(),
+                              text[3].c_str(), numbers[6], integers[7], integers[8], integers[9]);
+   break;
+  case Op::LoadingDraw:
+   rc = client.loading_draw(integers[0], integers[1], integers[2], integers[3], numbers[4], numbers[5]);
+   break;
+  case Op::LoadingArtReady: {
+   int ready{};
+   rc = client.loading_art_ready(integers[0], integers[1], &ready);
+   if (!rc) result.emplace(static_cast<int64_t>(ready));
+   break;
+  }
+  case Op::LoadingPick: {
+   int hit{};
+   rc = client.loading_pick(integers[0], integers[1], integers[2], integers[3], &hit);
+   if (!rc) result.emplace(static_cast<int64_t>(hit));
+   break;
+  }
+  case Op::LoadingClose:
+   rc = client.loading_close(integers[0], integers[1]);
    break;
   case Op::PreMainOpen:
    invocation.bind(args[1]);
@@ -4328,7 +4366,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (method.op == Op::NameplateHook && rc == 3) return "no_hook";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld || method.op == Op::CastSight) && rc == 2) return "miss";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
- if (method.op == Op::Draw || method.op == Op::PreMainDraw) {
+ if (method.op == Op::LoadingDraw && rc == 4) return "art_pending";
+ if (method.op == Op::Draw || method.op == Op::PreMainDraw || method.op == Op::LoadingDraw) {
   if (rc == 2) return "textures_pending";
   if (rc == 3) return "window_pending";
  }
@@ -4409,7 +4448,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||
-       method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
+       method.op == Op::LoadingArtReady || method.op == Op::LoadingPick || method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
        method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
        method.op == Op::PreAppearanceColor || method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||
        method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace || method.op == Op::PreListWindow || method.op == Op::PreLoginDrop ||

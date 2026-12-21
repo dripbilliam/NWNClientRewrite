@@ -581,7 +581,10 @@ func run() -> void:
 	if args.has("native-gamma") and str(args["native-gamma"]).is_valid_float(): gamma_controller.set_gamma(float(args["native-gamma"]))
 	world_retirement=WorldRetirement.new(); host.add_child(world_retirement)
 	data_retirement=preload("res://systems/native_data/data_retirement.gd").new(); host.add_child(data_retirement)
-	loading_screen=preload("res://systems/native_loading_screen.gd").new(); host.add_child(loading_screen); loading_screen.back_requested.connect(cancel_loading)
+	loading_screen=preload("res://systems/native_loading_screen.gd").new()
+	loading_screen.alloy=is_instance_valid(_alloy_renderer)
+	host.add_child(loading_screen)
+	loading_screen.back_requested.connect(cancel_loading)
 	if is_instance_valid(_alloy_renderer):
 		loading_screen.require_world_present(true)
 		loading_screen.area_loading_started.connect(func(_generation: int):

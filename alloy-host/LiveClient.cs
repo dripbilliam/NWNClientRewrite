@@ -103,7 +103,10 @@ public static unsafe partial class LiveClient
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
                 placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(), device = DeviceReceipt(),
                 catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
-                presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
+                presents = (_vk?.Presents ?? 0) - _areaStart - (_loadingOnly - _loadingAtAreaStart), retired = _retired,
+                loading = _loading?.Stats, loadingOwner = _loadingOwner, loadingEpoch = _loadingEpoch,
+                loadingRetired = _loadingRetired, loadingOnly = _loadingOnly, loadingShown = _loadingShown,
+                loadingLastOwner = _loadingLastOwner, loadingLastEpoch = _loadingLastEpoch,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 loginProfiles = _loginPanel?.Stats, loginRetired = _loginRetired,
@@ -251,7 +254,12 @@ public static unsafe partial class LiveClient
             // SeamDraw owns the first Fold subscriber. Supply the current area's
             // value inputs on the game thread before CX publishes the snapshot.
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
-            RenderSnapshot.Fold += static frame => _area?.FoldLighting(frame);
+            RenderSnapshot.Fold += static frame =>
+            {
+                // A GUI-only loading presentation can precede any area light
+                // inputs. The world camera is always first when requested.
+                if (frame.ViewCount > 0 && frame.Views[0].World) _area?.FoldLighting(frame);
+            };
             // Keep FSR as temporal AA while matching the game viewport pixel for pixel.
             Post.Scale.V = 1f;
             return 0;
@@ -321,6 +329,7 @@ public static unsafe partial class LiveClient
             _file!.WriteLine(PltPalettes.Note());
             CasterPass.ShadowObservation.BeginArea();
             _areaStart = _vk!.Presents;
+            _loadingAtAreaStart = _loadingOnly;
             _frames = 0;
             _pendingDelta = _textureWorkMs = 0;
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
@@ -399,6 +408,7 @@ public static unsafe partial class LiveClient
             if (_ui == 0 || _area?.Generation != generation)
                 throw new InvalidOperationException("No game window for the current area.");
             _area.CameraPresented = false;
+            _loadingShown = false;
             _window?.Hide();
             return 0;
         }
@@ -459,12 +469,16 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
             if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)
                 throw new InvalidOperationException($"CX could not load highlight texture '{glow}'.");
-            area.PartyPresented();
-            area.ConversationPresented();
-            area.OptionsPresented();
-            area.KeysPresented();
-            area.VideoPresented();
-            _loginPanel?.Presented();
+            if (_loading != null) _loading.Presented();
+            else
+            {
+                area.PartyPresented();
+                area.ConversationPresented();
+                area.OptionsPresented();
+                area.KeysPresented();
+                area.VideoPresented();
+                _loginPanel?.Presented();
+            }
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);
@@ -472,7 +486,8 @@ public static unsafe partial class LiveClient
             timing?.Window();
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
             area.CameraPresented = aligned;
-            _loginShown = aligned && _loginPanel != null;
+            _loadingShown = aligned && _loading != null;
+            _loginShown = aligned && _loading == null && _loginPanel != null;
             timing?.Complete();
             if (++_frames == 1)
                 _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
@@ -532,7 +547,8 @@ public static unsafe partial class LiveClient
             {
                 try
                 {
-                    DropLogin();
+                    try { ReleaseLoading(); }
+                    finally { DropLogin(); }
                     // Window registration and font faces belong to the UI host.
                     // Only its active input and native artwork belong to this area.
                     CX.Ui.KnobPanelService.Close();
@@ -646,7 +662,7 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_preMain != null || _preBrowser != null) throw new InvalidOperationException("Area retirement during a menu presentation.");
+            if (_preMain != null || _preBrowser != null || _preLoadingView > 0) throw new InvalidOperationException("Area retirement during a menu presentation.");
             ReleaseArea();
             return 0;
         }
@@ -692,7 +708,7 @@ public static unsafe partial class LiveClient
             if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Shutdown on wrong thread.");
             try
             {
-                if (_preMain != null || _preBrowser != null) ReleasePreMain();
+                if (_preMain != null || _preBrowser != null || _preLoadingView > 0) ReleasePreMain();
                 else ReleaseArea();
             }
             finally { CloseRenderer(); }

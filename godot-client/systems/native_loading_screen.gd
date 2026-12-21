@@ -6,6 +6,17 @@ signal area_loading_started(generation: int)
 const Game=preload("res://systems/native_data/game_ui_rules.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const MINIMUM_VISIBLE_MS:=3000
+var alloy := false
+var compact: bool:
+	get: return _show_world_while_loading and error.is_empty() and (not _require_world_present or milestones.get("presented",false) == true)
+var native_title := ""
+var native_description: String:
+	get: return _description if art_error.is_empty() else _description + "\n" + art_error
+var native_tip := ""
+var native_percent := 0.0
+var _description := ""
+var _native_covered := false
+var _art_counted := false
 var veil: Control
 var _show_world_while_loading := false
 var _require_world_present := false
@@ -49,6 +60,11 @@ var history: Array=[]
 var stats:={"shown":0,"completed":0,"early_dismissals":0,"errors":0,"art_loaded":0}
 var modal_lease=preload("res://systems/native_data/modal_lease.gd").new()
 func _ready() -> void:
+	if alloy:
+		# A live CX presentation supplies the first-frame receipt. Only a
+		# pending custom TLK hint needs a process callback on this owner.
+		set_process(false)
+		return
 	layer=25; veil=Control.new(); veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); veil.mouse_filter=Control.MOUSE_FILTER_STOP; add_child(veil)
 	_backdrop=ColorRect.new(); _backdrop.color=Color("060a0b"); _backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); veil.add_child(_backdrop)
 	image=TextureRect.new(); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED; image.mouse_filter=Control.MOUSE_FILTER_IGNORE; veil.add_child(image)
@@ -91,16 +107,15 @@ func _ready() -> void:
 func set_show_world_while_loading(enabled: bool) -> void:
 	if _show_world_while_loading == enabled: return
 	_show_world_while_loading = enabled
-	_refresh_loading_presentation()
+	if not alloy: _refresh_loading_presentation()
 
 func require_world_present(enabled: bool) -> void:
 	_require_world_present = enabled
-	_refresh_loading_presentation()
+	if not alloy: _refresh_loading_presentation()
 
 func _refresh_loading_presentation() -> void:
 	if not is_instance_valid(_badge): return
 	# The full-window veil remains the modal and the first-frame timer owner.
-	var compact: bool = _show_world_while_loading and error.is_empty() and (not _require_world_present or milestones.get("presented",false) == true)
 	_backdrop.visible = not compact
 	image.visible = not compact
 	_center.visible = not compact
@@ -112,6 +127,11 @@ func configure(owner) -> void:
 	hint_rows=[]
 	hint_job=ui.assets.request("loadhints",2017,"2da",{"immutable_source":true})
 	ui.assets.prioritize([table_job,hint_job])
+	if alloy:
+		modal_lease.configure(self,modal_lease.property(owner,"modal_order"))
+		if active: art_error=table_error
+		if blocks_input(): modal_lease.activate([epoch])
+		return
 	modal_lease.configure(self,modal_lease.property(owner,"modal_order"),modal_lease.property(owner,"modal_surfaces"),self);modal_lease.bind_input(veil)
 	if active and not dismissed:modal_lease.activate([epoch])
 	ui.desktop.art.loaded.connect(art_ready)
@@ -131,7 +151,8 @@ func prepared(id: int,result: Dictionary) -> void:
 	if str(result.error).is_empty(): table=result.value
 	else: table_error="Original loadscreens table could not be prepared: "+str(result.error)
 	if active:
-		art_error=table_error; update_art_notice(); select_art()
+		art_error=table_error
+		select_art()
 func art_ready(name: String,texture: Texture2D,_bounds: Dictionary) -> void:
 	if name==art_key and active: image.texture=texture; stats.art_loaded+=1
 func update_art_notice() -> void:
@@ -139,6 +160,7 @@ func update_art_notice() -> void:
 	art_notice.text=art_error; art_notice.visible=active and not art_error.is_empty()
 func _process(_delta: float) -> void:
 	if hint_ref>=0: publish_loading_hint()
+	if alloy: return
 	if not active or not art_error.is_empty() or art_key.is_empty() or image.texture!=null or not is_instance_valid(ui): return
 	if ui.desktop.art.failed.has(art_key):
 		var shared=ui.desktop.art.ui_assets
@@ -160,17 +182,23 @@ func publish_loading_hint() -> void:
 			if campaign.is_valid_int() and int(campaign) in [0,hint_campaign] and hint_id.is_valid_int():
 				hint_ref=int(hint_id)
 				break
-	if hint_ref<0 or (hint_ref&0x01000000)!=0 and not ui.tlk_jobs.is_empty(): return
+	if hint_ref<0: return
+	if (hint_ref&0x01000000)!=0 and not ui.tlk_jobs.is_empty():
+		if alloy: set_process(true)
+		return
 	var body: String=ui.text.raw({"strRef":hint_ref})
 	hint_ref=-1
+	var prefix: String=ui.text.raw({"strRef":7166}) if not body.is_empty() and log_loading_hint else ""
+	if alloy:
+		set_process(false)
+		native_tip=body
+		if not body.is_empty() and log_loading_hint:
+			ui.chat.append_message({"system":true,"chat_mask":0x80,"category":"loadscreen-hint","color":"#ffff01","cx_raw":body if prefix in [""," "] else prefix+": "+body})
+		return
 	var rich: Dictionary=Rich.parse(body)
 	loading_hint.text=rich.text
 	loading_hint.visible=not loading_hint.text.is_empty()
 	if body.is_empty() or not log_loading_hint: return
-	var prefix: String=ui.text.raw({"strRef":7166})
-	if ui.alloy_party:
-		ui.chat.append_message({"system":true,"chat_mask":0x80,"category":"loadscreen-hint","color":"#ffff01","cx_raw":body if prefix in [""," "] else prefix+": "+body})
-		return
 	if not prefix in [""," "]:
 		rich=Rich.parse(prefix+": "+body)
 	ui.chat.append_message({"system":true,"chat_mask":0x80,"category":"loadscreen-hint","color":"#ffff01","text":rich.text,"rich":rich})
@@ -181,11 +209,16 @@ func select_art() -> void:
 		# Native receiver treats 0 as random rows 2+, and 1 as custom text.
 		# Randomness here is presentation-only, never canonical gameplay state.
 		chosen_row=randi_range(2,rows.size()-1) if screen_id==0 and rows.size()>2 else screen_id
-	if chosen_row>=2 and chosen_row<rows.size(): name=str(Game.cell(rows[chosen_row],"BMPResRef","ls_load"))
+	if chosen_row>=2 and chosen_row<rows.size(): name=str(Game.cell(rows[chosen_row],"BMPResRef","" if alloy else "ls_load"))
 	elif screen_id>=2 and table_error.is_empty(): art_error="Original loading screen row unavailable: "+str(screen_id)
 	if name in ["","****"]:
 		if chosen_row>=2 and table_error.is_empty(): art_error="Original loading screen bitmap name is missing at row "+str(chosen_row)
 		name="ls_load"
+	if alloy:
+		# CX resolves the bitmap in the session catalog and owns the actual
+		# gui_replace01 binding, model, residency and release.
+		art_resource=name
+		return
 	if art_error.is_empty() and ui.desktop.art.catalog.raster_location(name).is_empty(): art_error="Original loading screen bitmap is missing: "+name
 	update_art_notice()
 	if name==art_resource: return
@@ -203,7 +236,17 @@ func replace_image() -> void:
 	_refresh_loading_presentation()
 func note_first_visible_frame() -> void:
 	if blocks_input() and veil.is_visible_in_tree():visible_started=Time.get_ticks_msec()
+func native_presented(art_ready: bool) -> void:
+	if not alloy or not blocks_input(): return
+	if visible_started<0: visible_started=Time.get_ticks_msec()
+	_native_covered=not compact
+	if art_ready and not _art_counted and epoch>=0 and table_job<0 and not table.is_empty() and art_error.is_empty():
+		_art_counted=true
+		stats.art_loaded+=1
+func native_lost() -> void:
+	_native_covered=false
 func stop_visible_frame_wait() -> void:
+	if alloy: return
 	if RenderingServer.frame_post_draw.is_connected(note_first_visible_frame):
 		RenderingServer.frame_post_draw.disconnect(note_first_visible_frame)
 func visible_elapsed_ms() -> int:
@@ -215,9 +258,9 @@ func world_ready() -> bool:
 	return milestones.get("terrain",false) and milestones.get("player",false) and milestones.get("camera",false)
 func begin(generation: int,area: String,entry: Dictionary={},official_campaign: int=0) -> void:
 	# The lobby announces entry before the actual area snapshot arrives.
-	var continue_visible:=blocks_input() and epoch==-2 and generation>=0 and veil.visible
+	var continue_visible:=blocks_input() and epoch==-2 and generation>=0 and (visible_started>=0 if alloy else veil.visible)
 	# Clear a held press from the old area even when the loading veil stays visible.
-	if active and epoch>=0 and generation>=0 and generation!=epoch and not back.disabled:
+	if not alloy and active and epoch>=0 and generation>=0 and generation!=epoch and not back.disabled:
 		back.disabled=true
 		_badge_cancel.disabled=true
 		back.disabled=false
@@ -226,19 +269,39 @@ func begin(generation: int,area: String,entry: Dictionary={},official_campaign: 
 	_dismiss_pending=false
 	epoch=generation; active=true; dismissed=false; error=""; milestones={}; started=Time.get_ticks_msec(); stats.shown+=1
 	# A new target makes delayed archive-image callbacks harmless on transition.
-	replace_image(); art_resource=""; art_key=""; art_error=table_error; chosen_row=-1; update_art_notice()
+	art_key=""; art_error=table_error; chosen_row=-1
+	if alloy:
+		native_lost()
+		_art_counted=false
+		art_resource="ls_load"
+		native_title="Loading "+area
+		native_percent=0.0
+	else:
+		replace_image(); art_resource=""; update_art_notice()
+		heading.text="Loading "+area
+		progress.value=0
+		veil.show()
 	clear_loading_hint()
 	hint_campaign=official_campaign
 	log_loading_hint=not hint_for_chat.is_valid() or hint_for_chat.call()
-	screen_id=int(entry.get("loadingScreen",-1)); heading.text="Loading "+area; status.text="Preparing terrain…"; details.text=""; progress.value=0; veil.show(); select_art()
+	screen_id=int(entry.get("loadingScreen",-1))
+	_set_status("Preparing terrain…","")
+	select_art()
 	publish_loading_hint()
 	modal_lease.activate([epoch])
 	if not continue_visible:
 		stop_visible_frame_wait()
 		visible_started=-1
-		if DisplayServer.get_name()=="headless":visible_started=Time.get_ticks_msec()
-		else:RenderingServer.frame_post_draw.connect(note_first_visible_frame,CONNECT_ONE_SHOT)
+		if not alloy:
+			if DisplayServer.get_name()=="headless":visible_started=Time.get_ticks_msec()
+			else:RenderingServer.frame_post_draw.connect(note_first_visible_frame,CONNECT_ONE_SHOT)
 	if generation >= 0: area_loading_started.emit(generation)
+func _set_status(phase: String, detail: String) -> void:
+	if alloy:
+		_description=phase if detail.is_empty() else phase+"\n"+detail
+	else:
+		status.text=phase
+		details.text=detail
 func advance(generation: int,values: Dictionary) -> void:
 	if generation!=epoch or not active:return
 	var errors: Array=values.get("errors",[])
@@ -249,15 +312,19 @@ func advance(generation: int,values: Dictionary) -> void:
 		milestones=values.duplicate(true)
 		if not errors.is_empty():
 			if error.is_empty():stats.errors+=1
-			error="\n".join(errors); status.text="Unable to finish loading this area"; details.text=error; veil.visible=not dismissed
+			error="\n".join(errors)
+			_set_status("Unable to finish loading this area",error)
+			if not alloy: veil.visible=not dismissed
 		else:
 			error=""
 			var tiles:=int(values.get("tiles",0)); var total:=int(values.get("total_tiles",0))
-			progress.value=0.6*(float(tiles)/maxi(1,total))+0.25*int(player)+0.15*int(camera)
-			status.text="Preparing terrain…" if not terrain else "Loading your character…" if not player else "Positioning camera…" if not camera else "Loading area objects…"
-			if terrain and player and camera and not presented:status.text="Preparing the first view…"
-			details.text="Terrain %d / %d · Character %s · Camera %s"%[tiles,total,"ready" if player else "loading","ready" if camera else "waiting"]
-		_refresh_loading_presentation()
+			var fraction:=0.6*(float(tiles)/maxi(1,total))+0.25*int(player)+0.15*int(camera)
+			if alloy: native_percent=100.0*fraction
+			else: progress.value=fraction
+			var phase:="Preparing terrain…" if not terrain else "Loading your character…" if not player else "Positioning camera…" if not camera else "Loading area objects…"
+			if terrain and player and camera and not presented: phase="Preparing the first view…"
+			_set_status(phase,"Terrain %d / %d · Character %s · Camera %s"%[tiles,total,"ready" if player else "loading","ready" if camera else "waiting"])
+		if not alloy: _refresh_loading_presentation()
 	if not can_reveal:return
 	if _dismiss_pending:
 		_dismiss_pending=false
@@ -269,7 +336,11 @@ func advance(generation: int,values: Dictionary) -> void:
 		if not dismissed:receipt.visible_ms=visible_elapsed_ms()
 		history.append(receipt)
 	stop_visible_frame_wait()
-	modal_lease.retire();active=false; hint_ref=-1; veil.hide()
+	modal_lease.retire();active=false; hint_ref=-1
+	if alloy:
+		set_process(false)
+		native_lost()
+	else: veil.hide()
 func dismiss_early() -> void:
 	if active and not dismissed:
 		# A request can arrive before the first advance, or between a window
@@ -278,16 +349,22 @@ func dismiss_early() -> void:
 			_dismiss_pending=true
 			return
 		stop_visible_frame_wait()
-		modal_lease.retire();dismissed=true; stats.early_dismissals+=1; veil.hide()
+		modal_lease.retire();dismissed=true; stats.early_dismissals+=1
+		if alloy: native_lost()
+		else: veil.hide()
 func blocks_input() -> bool: return active and not dismissed
 
 func has_opaque_loading_cover(generation: int) -> bool:
-	return epoch==generation and blocks_input() and error.is_empty() and visible_started>=0 \
-		and veil.is_visible_in_tree() \
-		and _backdrop.is_visible_in_tree() and _backdrop.color.a==1.0
+	if epoch!=generation or not blocks_input() or not error.is_empty() or visible_started<0: return false
+	if alloy: return _native_covered and not compact
+	return veil.is_visible_in_tree() and _backdrop.is_visible_in_tree() and _backdrop.color.a==1.0
 func clear_loading_hint() -> void:
 	hint_ref=-1
 	hint_chosen=false
+	if alloy:
+		set_process(false)
+		native_tip=""
+		return
 	loading_hint.text=""
 	loading_hint.hide()
 func reset() -> void:
@@ -299,8 +376,18 @@ func reset() -> void:
 	clear_loading_hint()
 	hint_job=-1
 	hint_rows=[]
-	epoch=-1; active=false; dismissed=false; error=""; art_error=""; table_error=""; art_key=""; art_resource=""; veil.hide(); image.texture=null; art_notice.hide(); table_job=-1; ui=null; table={}
-	_refresh_loading_presentation()
+	if alloy:
+		if is_instance_valid(ui) and is_instance_valid(ui.assets) and ui.assets.completed.is_connected(prepared):
+			ui.assets.completed.disconnect(prepared)
+		native_lost()
+		native_title=""
+		_description=""
+		native_percent=0.0
+		_art_counted=false
+	else:
+		veil.hide(); image.texture=null; art_notice.hide()
+	epoch=-1; active=false; dismissed=false; error=""; art_error=""; table_error=""; art_key=""; art_resource=""; table_job=-1; ui=null; table={}
+	if not alloy: _refresh_loading_presentation()
 func snapshot() -> Dictionary:
 	var result:=stats.duplicate(true); result.merge({"active":active,"generation":epoch,"dismissed":dismissed,"error":error,"art_error":art_error,"art_resource":art_resource,"art_key":art_key,"milestones":milestones.duplicate(true),"history":history.duplicate(true),"shortcut":"Ctrl+Shift+L"}); return result
 func _input(event: InputEvent) -> void:

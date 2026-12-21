@@ -74,7 +74,9 @@ internal static unsafe partial class WindowInputs
         _seconds![0] = delta;
         if (CX.Ui.UiHostService.StandaloneActive)
         {
-            var area = LiveClient.FrameArea;
+            // Loading owns input while the world finishes admission. The
+            // module lifetime remains independent of HUD visibility.
+            var area = LiveClient.LoadingActive ? null : LiveClient.FrameArea;
             CX.Ui.UiHostService.SetStandaloneState(CX.Framework.GameGate.InModule,
                 area is { Ready: true, OptionsActive: false }, area?.HudVisible == true, guiScale,
                 area?.OptionsShown == true, atMainMenu);

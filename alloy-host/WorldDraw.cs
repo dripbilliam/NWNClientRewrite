@@ -223,12 +223,16 @@ public sealed unsafe partial class AlloyRenderer
         if (building.ViewCount != 1 || DbFeed.ViewCount != 1 || !building.Views[0].World ||
             !building.Views[0].Perspective || building.Views[0].Scene != scene || building.Views[0].Camera != camera)
             throw new InvalidOperationException("CX refused the world camera.");
-        LiveClient.FrameArea?.RequestPartyView();
-        LiveClient.FrameArea?.RequestConversationView();
-        LiveClient.FrameArea?.RequestOptionsView();
-        LiveClient.FrameArea?.RequestKeysView();
-        LiveClient.FrameArea?.RequestVideoView();
-        LiveClient.FrameArea?.RequestOptionsTooltipView();
+        if (LiveClient.LoadingActive) LiveClient.RequestLoadingView();
+        else if (LiveClient.FrameArea is { } area)
+        {
+            area.RequestPartyView();
+            area.RequestConversationView();
+            area.RequestOptionsView();
+            area.RequestKeysView();
+            area.RequestVideoView();
+            area.RequestOptionsTooltipView();
+        }
         int resolves = PostChain.ResolveSeq, frames = FrameSeq;
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX frame.");
         if (LiveClient.FrameArea != null) CasterPass.ShadowObservation.BeforeView();

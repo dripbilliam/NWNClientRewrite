@@ -27,6 +27,7 @@ var _chooser_prompt := {}
 var _record_probe
 var _pages_probe
 var _creation_probe
+var _loading_probe
 var profile_submitted := false
 var _first_axis := Vector3.ZERO
 var _peak := 0.0
@@ -79,6 +80,13 @@ func _ready() -> void:
 		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
 	result.functional_only = session._alloy_renderer.functional_check
+	if OS.get_environment("NWNANALOG_ALLOY_LOADING_CHECK") == "1":
+		if not result.functional_only or not OS.get_environment("NWNANALOG_ALLOY_CONNECT_CHECK") == "1":
+			_fail("Loading panel check requires an isolated functional connection")
+			return
+		_loading_probe = preload("res://tools/alloy/loading_check.gd").new()
+		_loading_probe.bind(session)
+		result.loadingPanels = _loading_probe.samples
 	if OS.get_environment("NWNANALOG_ALLOY_CONNECT_CHECK") == "1":
 		if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_COMBAT_TEXT_CHECK") == "1" \
 				or get_script().resource_path != "res://tools/alloy/live_check.gd":
@@ -1239,6 +1247,9 @@ func _check_chooser(lobby, renderer) -> String:
 
 func _process(_delta: float) -> void:
 	if session.closing: return
+	if _loading_probe != null and not _loading_probe.failure.is_empty():
+		_fail(_loading_probe.failure)
+		return
 	if Time.get_ticks_msec() >= deadline:
 		_fail("Timed out")
 		return

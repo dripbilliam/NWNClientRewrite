@@ -21,7 +21,7 @@ public static unsafe partial class LiveClient
     private static bool _preMainIcons, _preMainShown, _preKeysShown, _preVideoShown;
     private static int _preMainRetired;
     internal static bool IsPreMainSource(object source) =>
-        (_preMain != null || _preBrowser != null) && _area == null && ReferenceEquals(source, _resources);
+        (_preMain != null || _preBrowser != null || _preLoadingView > 0) && _area == null && ReferenceEquals(source, _resources);
 
     private static LiveArea.PreMainPanel RequirePreMain(int view)
     {
@@ -40,7 +40,7 @@ public static unsafe partial class LiveClient
             if (_ui == 0 || _preMain != null || _preBrowser != null || _resources != null || _area != null || _settingsIcons != null ||
                 GameGate.InModule || view <= Math.Max(_preMainRetired, Math.Max(_preBrowserRetired, _preNoticeRetired)) || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
-            if (role is not (>= 0 and <= 10 or 12 or 13 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 28 or 29 or 30 or 31 or 33 or 34)) throw new InvalidOperationException("Invalid pregame role.");
+            if (role is not (>= 0 and <= 10 or 12 or 13 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 28 or 29 or 30 or 31 or 33 or 34 or LoadingRole)) throw new InvalidOperationException("Invalid pregame role.");
             _resources = new SessionCatalog(read, kind, locate);
             try
             {
@@ -51,7 +51,8 @@ public static unsafe partial class LiveClient
                     _preMainIcons = true;
                     AttachPreMainKeys();
                 }
-                if (role >= 2) _preBrowser = new LiveArea.BrowserPanel(_resources, view, role);
+                if (role == LoadingRole) _preLoadingView = view;
+                else if (role >= 2) _preBrowser = new LiveArea.BrowserPanel(_resources, view, role);
                 else _preMain = new LiveArea.PreMainPanel(_resources, view, multiplayer: role == 1);
                 return 0;
             }
@@ -80,6 +81,41 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+    // Menu and area loading both submit real GuiPass views on the active
+    // presentation surface. Neither requires a world camera or actor.
+    private static int BeginPanelFrame(VkBackend vk, ref int width, ref int height, double delta, double guiScale, bool main)
+    {
+        AttachSurface(vk, width, height);
+        if (!_window!.TryPlaceBelow(ref width, ref height, false)) return 3;
+        if (!TexRegistry.TexturesReady()) return 2;
+        EnsureTarget(width, height);
+        if (!GuiPass.Capturing || AlloyGate.Failed || vk.HostFrameHeld || !vk.HostWindowAttached ||
+            RenderSnapshot.Building.ViewCount != 0 || DbFeed.ViewCount != 0)
+            throw new InvalidOperationException($"No CX panel frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
+                $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
+        WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: main);
+        return 0;
+    }
+
+    private static int PresentPanelFrame(VkBackend vk, bool main, bool inModule)
+    {
+        int frames = AlloyRenderer.FrameSeq;
+        long presents = vk.Presents;
+        if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX panel frame.");
+        FrameRegistry.Global.Run(FramePhase.PrePresent);
+        if (!vk.HostFrameHeld || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
+            !ScreenOwner.Present(_window!.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
+            throw new InvalidOperationException($"Alloy panel present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
+        return frames;
+    }
+
+    private static void EndPanelFrame(VkBackend vk, int frames)
+    {
+        FrameRegistry.Global.Run(FramePhase.PostPresent);
+        if (vk.HostFrameHeld || FramePump.Presents != unchecked(frames + 1) || AlloyRenderer.FrameSeq != FramePump.Presents)
+            throw new InvalidOperationException("CX panel present did not release its frame.");
+    }
+
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView, int covered, int browserView, int noticeView)
     {
@@ -104,36 +140,18 @@ public static unsafe partial class LiveClient
                 ((keysView > 0 || videoView > 0) && (show || menu?.Options != true)))
                 throw new InvalidOperationException("Invalid pregame Options child presentation.");
             var vk = _vk!;
-            AttachSurface(vk, width, height);
-            if (!_window!.TryPlaceBelow(ref width, ref height, false))
-            {
-                _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
-                return 3;
-            }
-            if (!TexRegistry.TexturesReady()) return 2;
-            EnsureTarget(width, height);
-            // AlloyGate's world verdict stays Idle on the main menu.
-            // GuiPass owns the actual menu admission independently.
-            if (!GuiPass.Capturing || AlloyGate.Failed || vk.HostFrameHeld || !vk.HostWindowAttached ||
-                RenderSnapshot.Building.ViewCount != 0 || DbFeed.ViewCount != 0)
-                throw new InvalidOperationException($"No CX menu frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
-                    $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
-            _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
             bool main = menu is { Multiplayer: false };
-            WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: main);
+            int status = BeginPanelFrame(vk, ref width, ref height, delta, guiScale, main);
+            if (status == 2) return status;
+            _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
+            if (status != 0) return status;
             if (show) menu!.RequestView();
             else if (keysView > 0) menu!.RequestKeys(keysView);
             else if (videoView > 0) menu!.RequestVideo(videoView);
             dialog?.RequestView();
             notice?.RequestView();
             bool profiles = RequestLoginView(null);
-            int frames = AlloyRenderer.FrameSeq;
-            long presents = vk.Presents;
-            if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX menu frame.");
-            FrameRegistry.Global.Run(FramePhase.PrePresent);
-            if (!vk.HostFrameHeld || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule ||
-                !ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
-                throw new InvalidOperationException($"Alloy menu present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
+            int frames = PresentPanelFrame(vk, main, false);
             // DbGui.LastIssued belongs to the last submitted view.
             if (show) menu!.Presented(dialog != null || profiles);
             else if (keysView > 0) menu!.KeysPresented();
@@ -141,12 +159,10 @@ public static unsafe partial class LiveClient
             dialog?.Presented(notice != null || profiles);
             notice?.Presented(profiles);
             _loginPanel?.Presented();
-            FrameRegistry.Global.Run(FramePhase.PostPresent);
-            if (vk.HostFrameHeld || FramePump.Presents != unchecked(frames + 1) || AlloyRenderer.FrameSeq != FramePump.Presents)
-                throw new InvalidOperationException("CX menu present did not release its frame.");
+            EndPanelFrame(vk, frames);
             if (show) menu!.VerifyFirstPresent(_file!);
             TexRegistry.CheckCatalogAccess();
-            if (!_window.TryPlaceBelow(ref width, ref height, true)) return 3;
+            if (!_window!.TryPlaceBelow(ref width, ref height, true)) return 3;
             _loginShown = profiles;
             _preBrowserShown = dialog != null && notice == null && !profiles;
             _preNoticeShown = notice != null;
@@ -254,7 +270,13 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreMainClose(int view)
     {
-        try { RequirePregame(view); ReleasePreMain(); return 0; }
+        try
+        {
+            if (view > 0 && view == _preLoadingView) RequireLoadingSource(view);
+            else RequirePregame(view);
+            ReleasePreMain();
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -264,7 +286,12 @@ public static unsafe partial class LiveClient
         _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
         var menu = _preMain;
         _preMain = null;
-        if (menu != null || _preBrowser != null) _preMainRetired = menu?.View ?? _preBrowser!.View;
+        if (_preLoadingView > 0)
+        {
+            _preMainRetired = _preLoadingView;
+            _preLoadingView = 0;
+        }
+        else if (menu != null || _preBrowser != null) _preMainRetired = menu?.View ?? _preBrowser!.View;
         try
         {
             try
@@ -283,8 +310,12 @@ public static unsafe partial class LiveClient
                     {
                         try
                         {
-                            try { DropLogin(); }
-                            finally { DropBrowser(); }
+                            try { ReleaseLoading(); }
+                            finally
+                            {
+                                try { DropLogin(); }
+                                finally { DropBrowser(); }
+                            }
                         }
                         finally { menu?.Dispose(); }
                     }
