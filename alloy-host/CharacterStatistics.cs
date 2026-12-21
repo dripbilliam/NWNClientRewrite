@@ -99,19 +99,13 @@ internal sealed partial class LiveArea
             if (portrait.Length != 0 && ObjectTex.Replace(_sheetCharacter, "gui_replace01", portrait, kind: TexKind.Plain) != 1)
                 throw new InvalidDataException($"CX refused the character portrait {portrait}.");
             _sheetPortrait = portrait;
-            for (int i = 0; i < _sheetIcons.Length; ++i)
-            {
-                string key = SheetAbilities[i];
-                DbId id = _sheetIcons[i] = PartyControl("gui_icon_1x1m", _sheetScene, _sheetCharacter, key + "icon");
-                if (ObjectTex.Replace(id, "gui_replace01", "gui_chrsht_" + key, kind: TexKind.Plain) != 1)
-                    throw new InvalidDataException($"CX refused the character ability icon {key}.");
-            }
+            AddSheetIcons(_sheetScene, _sheetCharacter, _sheetIcons);
             if (levelCaption.Length != 0)
             {
                 _sheetLevel = PartyControl("ctl_chrsht_lvlup", _sheetScene, _sheetCharacter, "levelupbutton");
                 SetScrollClip(_sheetLevel, "up");
                 HitFeed.Fold();
-                _sheetLevelCaption = SheetLabel(levelCaption, null, 1, 1, 1);
+                _sheetLevelCaption = SheetLabel(_sheetScene, _sheetLevel, PanelTextBytes(levelCaption), null, 1, 1, 1);
             }
         }
         catch { ReleaseStatistics(); throw; }
@@ -122,12 +116,23 @@ internal sealed partial class LiveArea
         if (_sheetPlaced || _sheetCharacter.IsNull || !SheetFieldNames.Contains(hook) || _sheetFields.ContainsKey(hook) ||
             !float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b))
             throw new InvalidDataException($"Invalid or duplicate character field {hook}.");
-        _sheetFields.Add(hook, SheetLabel(text, hook, r, g, b));
+        _sheetFields.Add(hook, SheetLabel(_sheetScene, _sheetCharacter, PanelTextBytes(text), hook, r, g, b));
     }
 
-    private DbId SheetLabel(string value, string? hook, float r, float g, float b)
+    private static void AddSheetIcons(DbId scene, DbId parent, DbId[] icons)
     {
-        DbId label = TextObjects.Create(_sheetScene, hook == "racealignclass" ? -1 : 1);
+        for (int i = 0; i < icons.Length; ++i)
+        {
+            string key = SheetAbilities[i];
+            DbId id = icons[i] = PartyControl("gui_icon_1x1m", scene, parent, key + "icon");
+            if (ObjectTex.Replace(id, "gui_replace01", "gui_chrsht_" + key, kind: TexKind.Plain) != 1)
+                throw new InvalidDataException($"CX refused the character ability icon {key}.");
+        }
+    }
+
+    private static DbId SheetLabel(DbId scene, DbId parent, ReadOnlySpan<byte> value, string? hook, float r, float g, float b)
+    {
+        DbId label = TextObjects.Create(scene, hook == "racealignclass" ? -1 : 1);
         if (label.IsNull) throw new InvalidOperationException("Missing CX character sheet label.");
         try
         {
@@ -136,9 +141,9 @@ internal sealed partial class LiveArea
             if (hook == null)
             {
                 // The level-up button has one central text hook instead of two corners.
-                int part = SheetPart(_sheetLevel, "text");
-                Vector3 extent = SceneDb.HitObjBMax[_sheetLevel.Index] - SceneDb.HitObjBMin[_sheetLevel.Index];
-                TextSlots.AttachToPart(label, _sheetLevel, part, 1);
+                int part = SheetPart(parent, "text");
+                Vector3 extent = SceneDb.HitObjBMax[parent.Index] - SceneDb.HitObjBMin[parent.Index];
+                TextSlots.AttachToPart(label, parent, part, 1);
                 if (TextSlots.SetPositionOffset(label, new(-extent.X * .5f, extent.Y * .5f, 0)) == 0)
                     throw new InvalidOperationException("CX refused the level-up caption attachment.");
                 TextSlots.SetMaxWidth(label, extent.X);
@@ -147,18 +152,18 @@ internal sealed partial class LiveArea
             else
             {
                 string a = hook + "0", c = hook + "1";
-                SheetPart(_sheetCharacter, a);
-                SheetPart(_sheetCharacter, c);
-                if (TextSlots.AttachCornersToObjects(label, _sheetCharacter, a, c) == 0)
+                SheetPart(parent, a);
+                SheetPart(parent, c);
+                if (TextSlots.AttachCornersToObjects(label, parent, a, c) == 0)
                     throw new InvalidOperationException($"CX refused the character label {hook}.");
             }
             if (TextObjects.Of(label) is not { MaxWidth: > 0, MaxHeight: > 0 })
                 throw new InvalidDataException($"Empty character label extent {hook ?? "levelup"}.");
-            bool left = hook is "racealignclass" or "experience" or "nextlevel" || hook?.StartsWith('l') == true;
+            bool left = hook is "title" or "racealignclass" or "experience" or "nextlevel" || hook?.StartsWith('l') == true;
             TextSlots.SetAlignment(label, left ? 0 : .5f);
             TextSlots.SetAlignmentVertical(label, .5f);
             TextSlots.SetColorDefault(label, r, g, b, 1);
-            TextSlots.SetText(label, PanelTextBytes(value));
+            TextSlots.SetText(label, value);
             TextSlots.RefreshDisplay(label);
             DbAnim.ComposeFor(label);
             return label;

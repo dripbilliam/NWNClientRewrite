@@ -367,6 +367,9 @@ struct Client {
  int (*pre_login_place)(int, int, int, int, int, int, int, int);
  int (*pre_login_drop)(int, int, int, int, int, int*);
  int (*pre_list_place)(int, int, int, int, int, int, int, int, int);
+ int (*pre_record_begin)(int, int, int, const char*, const char*);
+ int (*pre_record_field)(int, const char*, const char*);
+ int (*pre_record_details)(int, const char*, const uint8_t*, int);
  int (*pre_list_begin)(int, int, int, int);
  int (*pre_list_row)(int, int, int, int, const char*, const char*, const char*, const char*, const char*, const char*);
  int (*pre_list_window)(int, int, int, float, float*);
@@ -575,6 +578,9 @@ void bind_client() {
  bind("PreLoginPlace", api.pre_login_place);
  bind("PreLoginDrop", api.pre_login_drop);
  bind("PreListPlace", api.pre_list_place);
+ bind("PreRecordBegin", api.pre_record_begin);
+ bind("PreRecordField", api.pre_record_field);
+ bind("PreRecordDetails", api.pre_record_details);
  bind("PreListBegin", api.pre_list_begin);
  bind("PreListRow", api.pre_list_row);
  bind("PreListWindow", api.pre_list_window);
@@ -1700,7 +1706,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -1774,6 +1780,9 @@ Method methods[] = {
  {Op::PreLoginPlace, "pre_login_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "enabled", "selected"}},
  {Op::PreLoginDrop, "pre_login_drop", "iiiii", {"view", "action", "x", "y", "value"}},
  {Op::PreListPlace, "pre_list_place", "iiiiiiiii", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "sort", "pages"}},
+ {Op::PreRecordBegin, "pre_record_begin", "iiiss", {"view", "page", "enabled", "title", "portrait"}},
+ {Op::PreRecordField, "pre_record_field", "iss", {"view", "hook", "text"}},
+ {Op::PreRecordDetails, "pre_record_details", "isB", {"view", "font", "payload"}},
  {Op::PreListBegin, "pre_list_begin", "iiii", {"view", "list", "count", "selected"}},
  {Op::PreListRow, "pre_list_row", "iiiissssss", {"view", "list", "index", "flags", "first", "second", "third", "fourth", "fifth", "sixth"}},
  {Op::PreListWindow, "pre_list_window", "iiif", {"view", "list", "top", "size_time"}},
@@ -2374,6 +2383,21 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreMainLabel: {
    auto label = method.op == Op::PreBrowserLabel ? client.pre_browser_label : client.pre_main_label;
    rc = label(integers[0], integers[1], text[0].c_str());
+   break;
+  }
+  case Op::PreRecordBegin:
+   rc = client.pre_record_begin(integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::PreRecordField:
+   rc = client.pre_record_field(integers[0], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::PreRecordDetails: {
+   Variant payload(args[2]);
+   const auto length = Variant(payload, "size", nullptr, 0).integer();
+   if (length < 0 || length > INT32_MAX) return "Invalid character preview byte count";
+   PackedBytes storage(payload);
+   rc = client.pre_record_details(integers[0], text[0].c_str(),
+                                  length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
    break;
   }
   case Op::PreListBegin:

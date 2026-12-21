@@ -1355,8 +1355,26 @@ async function finish(reason){
        cancellations[i]?.connection===p.connection&&cancellations[i].returned===p.returned&&
        cancellations[i].cleared===true&&cancellations[i].peerReleased===true:
        p.connection===visits?.[i-2]?.connection&&p.cancel===undefined)));
+    const picks=report.chooserAdmissions;
+    report.chooserVerified=!!(report.connectVerified&&Array.isArray(check?.choosers)&&check.choosers.length===2&&
+     Array.isArray(picks)&&picks.length===2&&check.choosers.every((p,i)=>{
+      const c=p?.confirm,r=p?.row,a=picks[i],join=rows[i+2],sheet=p?.record;
+      return p?.role===13&&p.model==='pnl_pre_playmod'&&p.view===join.chooserView&&p.view>(join.waitingView??join.view)&&
+       p.connection===join.connection&&p.legacyIdle&&p.ack&&p.preview&&p.play&&p.stale&&p.retired&&
+       [p.scene,p.camera,p.panel,p.view,p.issued,p.presents,p.count,p.requestId].every(positive)&&
+       p.index>=0&&Number.isSafeInteger(p.index)&&p.index<p.count&&p.slot===1000+p.index&&p.pregenerated&&
+       Number.isSafeInteger(p.wheel)&&p.wheel>=0&&Array.isArray(p.picks)&&
+       p.picks.join(',')===(p.filterClick?'5,':'')+p.slot+',3'&&
+       r?.index===p.index&&r.model==='ctl_pre_btn_char'&&r.clip==='checkedup'&&r.portrait&&
+       [r.nameText,r.nameVertices,r.captionText,r.captionVertices,r.button].every(positive)&&r.recipe>=0&&
+       sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
+       [sheet.scene,sheet.panel,sheet.body,sheet.title,sheet.portrait,sheet.vertices,sheet.lines,sheet.viewport].every(positive)&&
+       (sheet.total<=sheet.viewport||sheet.top>0&&p.detailWheel>0)&&
+       c?.role===14&&positive(c.presents)&&positive(c.issued)&&c.view>p.view&&c.dismiss===['escape','cancel'][i]&&
+       c.covered&&c.stale&&c.unchanged&&a?.connection===p.connection&&a.requestId===p.requestId&&a.installed&&a.preview;
+     }));
    }
-   const complete=(!connectTrial||report.connectVerified)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=(!connectTrial||report.chooserVerified)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -2553,6 +2571,7 @@ async function finish(reason){
   if(message.kind==='lobby-page'){await lobby.setPage(message);return;}
   if(message.kind==='lobby-choose'){await lobby.choose(message);return;}
   if(message.kind==='lobby-local-refresh'){
+   if(connectTrial)throw Error('Unexpected character mutation during isolated cancellation checks');
    const row=actionLocalDeleteCheck?lobby.locals.get(message.key):null;await lobby.refreshLocal(message);
    if(actionLocalDeleteCheck){
     const expected=['local:nwn_delete_a.bic','local:nwn_delete_b.bic'];
@@ -2563,7 +2582,16 @@ async function finish(reason){
     (report.localDeleteRefresh??=[]).push({key:message.key,requestId:message.requestId,accepted:lobby.localRefreshAck?.requestId===message.requestId&&lobby.localRefreshAck?.accepted!==false,absent,listed:lobby.locals.has(message.key)});
    }return;
   }
-  if(message.kind==='lobby-play'){await lobby.play(message);return;}
+  if(message.kind==='lobby-play'){
+   if(connectTrial){
+    const selection=lobby.selectionAck,source=lobby.locals.get(message.key)?.nativeFile;
+    (report.chooserAdmissions??=[]).push({connection:message.connection,
+     requestId:selection?.connection===message.connection&&selection.key===message.key?selection.requestId:null,
+     installed:message.key==='installed:wizard.bic'&&source?.storageSource==='installed',
+     preview:lobby.preview?.format==='native-bic-file-v1'&&lobby.preview.sha256===source?.sha256&&lobby.preview.bytes===source?.bytes});
+   }
+   await lobby.play(message);return;
+  }
   if(message.kind==='lobby-disconnect'){lobby.requireOwner(message);if(lobby.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');rememberVaultId(lobby.session);const cleanup=directPortal.cancel(lobby.session,message.connection),leaving=lobby.leave(message);await Promise.all([cleanup,leaving]);return;}
   if(message.kind==='lobby-export'){report.nativeExportRequests=(report.nativeExportRequests??0)+1;if(actionQuickbarCheck&&session?.world.quickbar[35]?.type===18)report.quickbarMacroExportRequested={at:Date.now(),index:35};await lobby.export(message);return;}
   if(message.kind==='lobby-cancel-join'){
@@ -3239,6 +3267,12 @@ async function finish(reason){
    if(index<0)throw Error('Menu trial requires isolated layout and preferences');
    nativeArgs[index]='--'+name+'='+file;
   }
+ }
+ if(connectTrial){
+  // Use a fresh preference file so the checkbox never changes a player profile.
+  const prefs=path.join(project,'reports',run+'.chooser.cfg');
+  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n[game.character-generation]\nshow-pregenerated=false\n',{flag:'wx'});
+  nativeArgs.push('--render-preferences='+prefs);
  }
  if(journalModule||playersFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
  if(invitationFixture){

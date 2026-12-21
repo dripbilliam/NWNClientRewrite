@@ -85,6 +85,7 @@ func configure(viewport: Window) -> String:
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"pre_login_open", &"pre_login_place", &"pre_login_drop",
+			&"pre_record_begin", &"pre_record_field", &"pre_record_details",
 			&"pre_list_place", &"pre_list_begin", &"pre_list_row", &"pre_list_window", &"pre_list_rail",
 			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_details_place", &"pre_details_rail", &"pre_browser_bounds",
 			&"pre_browser_pick", &"pre_browser_input", &"pre_browser_pointer", &"pre_browser_text", &"pre_browser_close",
@@ -379,21 +380,35 @@ func _entry_covered(session, page: PreMain) -> bool:
 	var profiles = session.get("login_profiles")
 	return not page.input_allowed() or (is_instance_valid(profiles) and profiles.visible)
 
+func release_chooser(chooser) -> void:
+	# The session catalog is retired synchronously, before the next UI tick.
+	if is_instance_valid(chooser) and _dialog == chooser: _close_main()
+
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
 	var browser = session.get("server_browser")
 	var lobby = session.get("character_lobby")
 	var status = lobby.connect_status if is_instance_valid(lobby) else null
 	var joining: bool = is_instance_valid(status) and status.visible
-	if joining and not status.is_current():
+	var chooser = lobby.native_chooser if is_instance_valid(lobby) and lobby.alloy else null
+	var selecting: bool = is_instance_valid(chooser) and chooser.visible
+	if joining and selecting:
+		_accept("Overlapping CX join and character selection")
+		return
+	if (joining and not status.is_current()) or (selecting and not chooser.is_current()):
 		# A direct join can precede the base catalog. Retire the last
 		# interactive browser view while the status screen is waiting.
 		_close_main()
 		return
-	var current: bool = not joining and is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
+	var current: bool = not joining and not selecting and is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
 	var entry: bool = current and browser.entry_menu.visible
-	var dialog = status if joining else null
+	var dialog = status if joining else chooser if selecting else null
 	var notice = null
+	if selecting and is_instance_valid(lobby.confirmation) and lobby.confirmation.visible:
+		if not lobby.confirmation.is_current():
+			_accept("Expired CX character confirmation")
+			return
+		notice = lobby.confirmation
 	if current:
 		var profile = browser.profile_dialog
 		if is_instance_valid(profile) and profile.visible:
@@ -417,7 +432,7 @@ func _main_frame(session, delta: float) -> void:
 			dialog = null
 			notice = null
 	var browsing: bool = entry or dialog != null
-	var ui = browser if browsing and not joining else (menu.pregame if is_instance_valid(menu) else null)
+	var ui = chooser if selecting else browser if browsing and not joining else (menu.pregame if is_instance_valid(menu) else null)
 	if not browsing and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
 		_close_main()
 		return

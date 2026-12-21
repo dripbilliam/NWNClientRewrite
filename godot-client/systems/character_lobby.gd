@@ -33,6 +33,7 @@ var native_chooser
 var native_catalog
 var native_base_only:=false
 var native_frontend:=false
+var alloy := false
 var connect_status
 var native_wait: VBoxContainer
 var native_wait_style: StyleBoxFlat
@@ -61,10 +62,13 @@ var local_notice:=""
 
 func _ready() -> void:
 	local_catalog=preload("res://systems/native_local_character_catalog.gd").new(); add_child(local_catalog); local_catalog.completed.connect(func():
-		if is_instance_valid(native_chooser): native_chooser.sync()
+		_refresh_chooser()
 		if is_instance_valid(picker): picker.sync()
 		settle_local_delete())
 	native_preview=preload("res://systems/native_character_preview.gd").new(); add_child(native_preview); native_preview.completed.connect(func():
+		if alloy:
+			_refresh_chooser()
+			return
 		preview.text=_preview(record_preview())
 		if is_instance_valid(native_chooser): native_chooser.preview_signature=""; native_chooser.sync()
 		if is_instance_valid(picker): picker.sync())
@@ -82,6 +86,14 @@ func _ready() -> void:
 	style.set_content_margin_all(18)
 	panel.add_theme_stylebox_override("panel", style)
 	root.add_child(panel)
+	if alloy:
+		# Only the separate NWSync downloader uses this container.
+		panel.hide()
+		native_frontend = true
+		native_base_only = true
+		get_viewport().size_changed.connect(_place)
+		state = {"phase":"menu", "canJoin":false}
+		return
 	var column := VBoxContainer.new(); window_column=column
 	panel.add_child(column)
 	var heading := Label.new()
@@ -118,7 +130,7 @@ func _ready() -> void:
 	buttons.add_child(join_button)
 	play_button = _button("Play selected", _play)
 	buttons.add_child(play_button)
-	create_button = _button("Create character", func(): if state.get("canCreate", false): panel.hide(); creation_requested.emit())
+	create_button = _button("Create character", request_create)
 	buttons.add_child(create_button)
 	export_button = _button("Export character", func(): _send({"kind": "lobby-export"}))
 	buttons.add_child(export_button)
@@ -166,6 +178,83 @@ func _play() -> void:
 			picker.stage.arm_preview_handoff(connection,str(selected))
 		_send({"kind": "lobby-play", "key": str(selected)})
 
+func resume_lobby() -> void:
+	if alloy: _apply_alloy_state({}, str(state.get("phase", "")))
+	else: panel.show()
+
+func selecting_character() -> bool:
+	return state.get("phase") in ["character-selection", "character-rejected"] and not state.get("creating", false)
+
+func _chooser_active() -> bool:
+	if not alloy: return panel.visible
+	return selecting_character() and is_instance_valid(native_chooser) and native_chooser.visible and native_chooser.is_current()
+
+func _refresh_chooser() -> void:
+	if not is_instance_valid(native_chooser): return
+	if alloy: native_chooser.refresh()
+	else: native_chooser.sync()
+
+func request_create() -> void:
+	if not state.get("canCreate", false): return
+	if alloy:
+		if not _chooser_active(): return
+		native_selection.clear()
+		native_chooser.dismiss()
+	else: panel.hide()
+	creation_requested.emit()
+
+func _apply_alloy_state(value: Dictionary, phase: String) -> void:
+	var selecting := selecting_character()
+	# Only disclosed keys are eligible. No ItemList, selected index or
+	# display label mirrors either the server selection or its preview.
+	keys.clear()
+	if selecting:
+		for row in state.get("choices", []): keys.append(str(row.key))
+	else:
+		native_selection.clear()
+		if native_chooser.visible: native_chooser.dismiss()
+	if is_instance_valid(confirmation) and confirmation.visible and (not selecting or not confirmation.is_current()):
+		confirmation.dismiss()
+		delete_lease.clear()
+	native_preview.observe(connection, state.get("selected"), state.get("preview"), selecting and native_catalog != null)
+	if phase == "resources":
+		show_sync_wait()
+		var progress: Variant = state.get("resourceProgress")
+		if progress is Dictionary:
+			resource_progress.emit({"connection":connection, "phase":progress.get("phase"),
+				"completed":int(progress.get("completed", 0)), "total":int(progress.get("total", 0)),
+				"downloadedBytes":int(progress.get("downloadedBytes", 0)),
+				"canCancel":state.get("canCancelJoin", false), "canPlay":state.get("canSelect", false)})
+		return
+	if is_instance_valid(native_wait): native_wait.hide()
+	panel.hide()
+	if phase in ["connecting", "resources-unavailable"] or (selecting and native_catalog == null):
+		connect_status.show_status()
+		return
+	if connect_status.visible: connect_status.dismiss()
+	if selecting:
+		if not native_chooser.visible: native_chooser.show_chooser()
+		else: native_chooser.refresh()
+		finish_native_selection()
+		settle_local_delete()
+	if value.get("auto", false): _auto()
+
+func bind_chooser(text, catalog, cache_path: String) -> void:
+	if not alloy or native_catalog == catalog or not selecting_character(): return
+	native_catalog = catalog
+	native_base_only = false
+	native_preview.language = int(text.base.language)
+	if is_instance_valid(confirmation):
+		confirmation.close()
+		confirmation.queue_free()
+		delete_lease.clear()
+	confirmation = load("res://tools/alloy/cx_character_confirmation.gd").new()
+	add_child(confirmation)
+	confirmation.setup(get_tree(), get_tree()._alloy_renderer)
+	confirmation.answered.connect(confirm_delete)
+	native_chooser.bind_data(text, catalog, cache_path)
+	_apply_alloy_state({}, str(state.phase))
+
 func apply_state(value: Dictionary) -> void:
 	var previous_phase := str(state.get("phase", ""))
 	var connection_changed:=connection!=int(value.connection)
@@ -183,13 +272,9 @@ func apply_state(value: Dictionary) -> void:
 	if phase=="playing":
 		var scope:=appearance_cache.identity(state)
 		if not scope.is_empty(): appearance_identity=scope; appearance_connection=connection
-	# SERVER_CONNECT owns the entire connecting modal. NWSync's downloader
-	# and the character chooser are different screens with separate lifetimes.
-	if is_instance_valid(connect_status):
-		if phase in ["connecting", "resources-unavailable"]:
-			show_sync_wait()
-			return
-		if connect_status.visible: connect_status.dismiss()
+	if alloy:
+		_apply_alloy_state(value, phase)
+		return
 	var endpoint = state.get("endpoint")
 	var address := "%s:%s" % [endpoint.host, int(endpoint.port)] if endpoint is Dictionary else "127.0.0.1:5121"
 	message.text = "%s · %s%s\n%s" % [address, phase, " · Working…" if state.get("busy", false) else "", state.get("error", "")]
@@ -286,7 +371,7 @@ func _build_native_wait() -> void:
 	native_sync_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	native_wait.add_child(native_sync_bar)
 	native_wait_cancel = _button("Cancel", func():
-		if state.get("canCancelJoin",false): cancel_button.pressed.emit()
+		if state.get("canCancelJoin",false): _send({"kind":"lobby-cancel-join"})
 		elif state.get("connected",false) and not state.get("busy",false): _send({"kind":"lobby-disconnect","saveCharacter":false}))
 	native_wait_cancel.custom_minimum_size = Vector2(116, 32)
 	native_wait_cancel.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -295,10 +380,12 @@ func _build_native_wait() -> void:
 		if native_wait.visible: _place())
 
 func _open_native_wait(heading: String) -> void:
-	if is_instance_valid(native_chooser): native_chooser.hide()
+	if is_instance_valid(native_chooser) and native_chooser.visible:
+		if alloy: native_chooser.dismiss()
+		else: native_chooser.hide()
 	if is_instance_valid(picker): picker.hide()
 	if not is_instance_valid(native_wait): _build_native_wait()
-	window_column.hide()
+	if is_instance_valid(window_column): window_column.hide()
 	native_wait.theme = MenuStyle.for_tree(get_tree())
 	panel.add_theme_stylebox_override("panel", native_wait_style)
 	native_wait_heading.text = heading
@@ -318,11 +405,12 @@ func show_sync_wait() -> void:
 		# This includes the interval between browser submit and the first
 		# authoritative lobby receipt. Only that receipt can enable Cancel.
 		if is_instance_valid(native_wait): native_wait.hide()
-		if is_instance_valid(native_chooser): native_chooser.hide()
+		if is_instance_valid(native_chooser) and native_chooser.visible: native_chooser.dismiss()
 		if is_instance_valid(picker): picker.hide()
 		panel.hide()
 		connect_status.show_status()
 		return
+	if alloy and connect_status.visible: connect_status.dismiss()
 	panel.show()
 	_open_native_wait("Joining server")
 	var phase := str(state.get("phase",""))
@@ -360,7 +448,9 @@ func enable_picker() -> void:
 	picker=preload("res://systems/native_character_picker.gd").new(); add_child(picker); picker.configure(self)
 	panel.visibility_changed.connect(sync_native); sync_native()
 func sync_native() -> void:
-	if is_instance_valid(connect_status) and connect_status.visible: return
+	if alloy:
+		if selecting_character() and native_catalog != null: _refresh_chooser()
+		return
 	if native_frontend and panel.visible and str(state.get("phase","")) in ["connecting","resources","resources-unavailable"]:
 		show_sync_wait(); return
 	var selecting: bool=str(state.get("phase","")) in ["character-selection","character-rejected"] and not state.get("creating",false)
@@ -407,6 +497,7 @@ func delete_reason() -> String:
 	var reason:=preload("res://systems/native_data/local_character_mutation.gd").reason(selected_local_row(),local_catalog.roots)
 	if not reason.is_empty(): return reason
 	if is_instance_valid(confirmation) and not confirmation.failure.is_empty(): return "The original confirmation dialog is unavailable: "+confirmation.failure
+	if alloy: return "" if is_instance_valid(confirmation) and native_catalog != null else "Preparing character selection."
 	if not is_instance_valid(confirmation) or not confirmation.layout_ready: return "Preparing the original confirmation dialog."
 	var cohort: Dictionary=confirmation.cohort_snapshot()
 	if not cohort.failures.is_empty(): return "The original confirmation artwork is unavailable: "+str(cohort.failures[0])
@@ -421,7 +512,7 @@ func begin_delete() -> void:
 func confirm_delete(result: int,capture: Array) -> void:
 	if delete_lease.is_empty(): return
 	var lease: Dictionary=delete_lease
-	if capture!=[lease.connection,lease.requestId,lease.key,str(lease.row.nativeFile.sha256)] or connection!=int(lease.connection) or state.get("selected")!=lease.key or not state.get("canSelect",false) or not panel.visible: delete_lease={}; sync_native(); return
+	if capture!=[lease.connection,lease.requestId,lease.key,str(lease.row.nativeFile.sha256)] or connection!=int(lease.connection) or state.get("selected")!=lease.key or not state.get("canSelect",false) or not _chooser_active(): delete_lease={}; sync_native(); return
 	if not preload("res://systems/native_data/local_character_mutation.gd").accepted(result): delete_lease={}; sync_native(); return
 	var removed:=preload("res://systems/native_data/local_character_mutation.gd").remove(lease.row,local_catalog.roots)
 	if not removed.success: local_notice=str(removed.error); delete_lease={}; sync_native(); return
@@ -436,7 +527,7 @@ func settle_local_delete() -> void:
 		delete_lease={}
 		if post_delete_index<0:
 			if is_instance_valid(picker): picker.sync()
-			if is_instance_valid(native_chooser): native_chooser.sync()
+			_refresh_chooser()
 			return
 	if post_delete_index<0 or not can_select() or not local_catalog.ready(): return
 	var visible_keys: Array=picker.available_rows().map(func(row):return str(row.key)) if is_instance_valid(picker) else native_chooser.row_keys
@@ -449,7 +540,8 @@ func settle_local_delete() -> void:
 func fallback_style() -> StyleBoxFlat:
 	var style:=StyleBoxFlat.new(); style.bg_color=Color(0.025,0.035,0.04,0.98); style.border_color=Color(0.65,0.56,0.32); style.set_border_width_all(1); style.set_content_margin_all(18); return style
 func choose_native(key: String,activate: bool=false) -> void:
-	if not can_select() or not keys.has(key) or not panel.visible: return
+	if not can_select() or not keys.has(key) or not _chooser_active(): return
+	if alloy and not native_chooser.row_keys.has(key): return
 	local_notice=""
 	if not native_selection.is_empty() and native_selection.key==key:
 		if activate: native_selection.activate=true
@@ -457,16 +549,16 @@ func choose_native(key: String,activate: bool=false) -> void:
 	if activate and state.get("selected")==key and native_selection.is_empty(): _play(); return
 	native_serial+=1; native_selection={"connection":connection,"key":key,"requestId":native_serial,"activate":activate}
 	_send({"kind":"lobby-choose","key":key,"requestId":native_serial})
-	if is_instance_valid(native_chooser): native_chooser.sync()
+	_refresh_chooser()
 	if is_instance_valid(picker): picker.sync()
 func finish_native_selection() -> void:
 	if native_selection.is_empty(): return
-	if native_selection.connection!=connection or not panel.visible or not state.get("canSelect",false) or not keys.has(native_selection.key): native_selection.clear(); return
+	if native_selection.connection!=connection or not _chooser_active() or not state.get("canSelect",false) or not keys.has(native_selection.key): native_selection.clear(); return
 	var ack: Variant=state.get("selectionAck")
 	if not ack is Dictionary or ack.get("requestId")!=native_selection.requestId: return
 	var activate: bool=native_selection.activate and ack.get("key")==native_selection.key and state.get("selected")==native_selection.key
 	native_selection.clear()
-	if is_instance_valid(native_chooser): native_chooser.sync()
+	_refresh_chooser()
 	if is_instance_valid(picker): picker.sync()
 	if activate: _play()
 func close_native() -> void:
@@ -475,8 +567,18 @@ func close_native() -> void:
 	if is_instance_valid(confirmation): confirmation.close(); confirmation.queue_free()
 	confirmation=null; confirmation_catalog=null
 	native_selection.clear()
-	if is_instance_valid(picker): picker.clear_source(not is_instance_valid(native_chooser))
 	if is_instance_valid(native_preview): native_preview.observe(connection,null,null,false)
+	if alloy:
+		if is_instance_valid(native_chooser):
+			native_chooser.dismiss()
+			if native_catalog != null: native_chooser.bind_data(null, null, "")
+		native_catalog = null
+		native_base_only = true
+		keys.clear()
+		if is_instance_valid(native_wait): native_wait.hide()
+		panel.hide()
+		return
+	if is_instance_valid(picker): picker.clear_source(not is_instance_valid(native_chooser))
 	if is_instance_valid(native_chooser):
 		native_chooser.close(); panel.remove_child(native_chooser); native_chooser.queue_free()
 	native_chooser=null; native_catalog=null; native_base_only=false; window_column.show(); panel.add_theme_stylebox_override("panel",fallback_style()); panel.custom_minimum_size=Vector2(760,550)
@@ -515,7 +617,7 @@ func failure_text(text_owner=null) -> String:
 		var resolved: String=text_owner.raw(rejection)
 		if not resolved.is_empty(): return resolved
 	var result: String=str(state.get("error",""))
-	if result.is_empty() and is_instance_valid(confirmation):
+	if result.is_empty() and not alloy and is_instance_valid(confirmation):
 		var cohort: Dictionary=confirmation.cohort_snapshot()
 		if not cohort.failures.is_empty(): result="Original confirmation artwork unavailable: "+str(cohort.failures[0])
 	return result
@@ -565,4 +667,5 @@ func _preview(value: Variant) -> String:
 
 func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(connect_status) and connect_status.visible: return true
+	if alloy and is_instance_valid(native_chooser) and native_chooser.visible: return true
 	return (is_instance_valid(picker) and picker.visible) or (panel.visible and panel.get_global_rect().has_point(point))

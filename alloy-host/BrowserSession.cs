@@ -62,20 +62,20 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is < 2 or > 4)
+            if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is not (>= 2 and <= 4 or 14))
                 throw new InvalidOperationException("Stale browser dialog admission.");
             if (_preBrowser != null)
             {
-                // An internal OKPANEL covers the current name document. The
-                // server's pending request can outlive a browser-view refresh.
-                if (RequireBrowser(parentView).Role != 3 || role != 4 || _preNotice != null)
+                // Only name notices and the character chooser's own delete
+                // confirmation can be attached to an existing browser panel.
+                if ((RequireBrowser(parentView).Role, role) is not ((3, 4) or (13, 14)) || _preNotice != null)
                     throw new InvalidOperationException("Invalid browser notice owner.");
                 _preBrowserShown = false;
                 _preNotice = new LiveArea.BrowserPanel(_resources!, view, role);
                 return 0;
             }
             var menu = RequirePreMain(parentView);
-            if (!menu.Multiplayer) throw new InvalidOperationException("Invalid browser dialog owner.");
+            if (!menu.Multiplayer || role == 14) throw new InvalidOperationException("Invalid browser dialog owner.");
             _preMainShown = false;
             menu.CutHint();
             _preBrowser = new LiveArea.BrowserPanel(_resources!, view, role);
@@ -134,7 +134,39 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreListPlace(int view, int x, int y, int pressed, int hover, int enabled, int checks, int sort, int pages)
     {
-        try { RequireBrowser(view).PlaceList(x, y, pressed, hover, enabled, checks, sort, pages); return 0; }
+        try
+        {
+            var panel = RequireBrowser(view);
+            if (panel.IsChooser) panel.PlaceChooser(x, y, pressed, hover, enabled, checks, sort, pages);
+            else panel.PlaceList(x, y, pressed, hover, enabled, checks, sort, pages);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreRecordBegin(int view, int page, int enabled, byte* title, byte* portrait)
+    {
+        try { RequireBrowser(view).BeginRecord(page, enabled, Text(title), Text(portrait)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreRecordField(int view, byte* hook, byte* text)
+    {
+        try { RequireBrowser(view).AddRecordField(Text(hook), Text(text)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreRecordDetails(int view, byte* font, byte* data, int length)
+    {
+        try
+        {
+            if (length < 0 || data == null && length != 0) throw new ArgumentOutOfRangeException(nameof(length));
+            RequireBrowser(view).AddRecordDetails(Text(font), new ReadOnlySpan<byte>(data, length));
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -164,7 +196,9 @@ public static unsafe partial class LiveClient
         try
         {
             if (metrics == null) throw new ArgumentNullException(nameof(metrics));
-            RequireBrowser(view).ListWindow(list, top, sizeTime).CopyTo(new Span<float>(metrics, 4));
+            var panel = RequireBrowser(view);
+            (panel.IsChooser && list == 1 ? panel.RecordWindow(top, sizeTime) : panel.ListWindow(list, top, sizeTime))
+                .CopyTo(new Span<float>(metrics, 4));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -173,7 +207,13 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreListRail(int view, int list, float time, float offset, byte* up, byte* down)
     {
-        try { RequireBrowser(view).SetListRail(list, time, offset, Text(up), Text(down)); return 0; }
+        try
+        {
+            var panel = RequireBrowser(view);
+            if (panel.IsChooser && list == 1) panel.SetRecordRail(time, offset, Text(up), Text(down));
+            else panel.SetListRail(list, time, offset, Text(up), Text(down));
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 

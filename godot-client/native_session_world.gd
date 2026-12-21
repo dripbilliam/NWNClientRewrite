@@ -2142,6 +2142,7 @@ func run() -> void:
 		if is_instance_valid(entity_inspector) and entity_inspector.visible: entity_inspector.hide(); return true
 		if stock_options.visible: return stock_options.escape()
 		if is_instance_valid(character_lobby) and is_instance_valid(character_lobby.connect_status) and character_lobby.connect_status.escape(): return true
+		if is_instance_valid(character_lobby) and character_lobby.alloy and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.escape(): return true
 		if is_instance_valid(server_browser) and server_browser.wanted: return server_browser.escape()
 		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and loading_screen.world_ready()
 		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced or holding_loading_screen): cancel_loading(); return true
@@ -2165,7 +2166,10 @@ func run() -> void:
 	render_settings.window_appearance_requested.connect(open_window_appearance)
 	render_settings.window_appearance_changed.connect(apply_window_appearance)
 	if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(server_browser.configure_native.bind(render_menu.play_menu_click, _alloy_renderer))
-	character_lobby=Lobby.new(); character_lobby.render_cloaks_query=native_render_cloaks_enabled; host.add_child(character_lobby)
+	character_lobby=Lobby.new()
+	character_lobby.alloy=is_instance_valid(_alloy_renderer)
+	character_lobby.render_cloaks_query=native_render_cloaks_enabled
+	host.add_child(character_lobby)
 	if is_instance_valid(_alloy_renderer):
 		if not is_instance_valid(render_menu.pregame):
 			fail("Alloy connection status requires the pregame catalog")
@@ -2181,7 +2185,11 @@ func run() -> void:
 	render_settings.character_preferences=character_lobby.preferences
 	# Normal launches use the original source-defined character chooser.
 	# The former redesign is retained only for explicit diagnostic comparisons.
-	if args.get("modern-picker","")=="true":
+	if character_lobby.alloy:
+		character_lobby.native_chooser = load("res://tools/alloy/cx_character_chooser.gd").new()
+		character_lobby.add_child(character_lobby.native_chooser)
+		character_lobby.native_chooser.setup(self, render_menu.pregame, _alloy_renderer)
+	elif args.get("modern-picker","")=="true":
 		character_lobby.enable_picker()
 		if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(character_lobby.picker.configure_base)
 	elif is_instance_valid(render_menu.pregame) and args.get("local-ui-check","")!="true":
@@ -2191,7 +2199,7 @@ func run() -> void:
 	server_browser.request.connect(browser_request)
 	character_lobby.request.connect(lobby_request)
 	render_menu.multiplayer_requested.connect(func():
-		if character_lobby.state.get("connected",false) or character_lobby.state.get("busy",false): character_lobby.panel.show()
+		if character_lobby.state.get("connected",false) or character_lobby.state.get("busy",false): character_lobby.resume_lobby()
 		else: server_browser.open(true,true))
 	character_lobby.creation_requested.connect(request_creation)
 	server_browser.closed.connect(server_browser_closed)
@@ -2235,7 +2243,7 @@ func request_creation() -> void:
 	if is_instance_valid(gameplay_ui) and gameplay_ui.creator.phase!="closed":return
 	if creation_request_serial>=9007199254740991:return
 	creation_request_serial+=1;pending_creator={"connection":session_connection,"request":creation_request_serial}
-	character_lobby.message.text="Preparing character resources…"
+	if not character_lobby.alloy: character_lobby.message.text="Preparing character resources…"
 	open_pending_creation()
 func open_pending_creation() -> void:
 	if pending_creator.is_empty():return
@@ -2383,7 +2391,7 @@ func server_browser_closed() -> void:
 	# A retired connection has no character-selection surface to return to.
 	if server_browser.return_to_main or not character_lobby.state.get("connected",false) and not character_lobby.state.get("canCancelJoin",false):
 		character_lobby.panel.hide(); label.text=""; render_menu.open(false)
-	else: character_lobby.panel.show()
+	else: character_lobby.resume_lobby()
 func browser_request(message: Dictionary) -> void:
 	if message.get("kind")=="browser-input" and message.get("operation")=="join": character_lobby.show_sync_wait()
 	send(message)
@@ -2476,7 +2484,10 @@ func _profile_tick() -> void:
 	# Connection/chooser/loading owners already present their own statuses.
 	# Keep the diagnostic overlay opt-in and out of pregame screens.
 	if is_instance_valid(label): label.visible=is_instance_valid(world) and FrameProfile.enabled
-	if initialized and is_instance_valid(gameplay_ui) and not closing and is_instance_valid(character_lobby):
+	if is_instance_valid(character_lobby) and character_lobby.alloy:
+		if initialized and not closing and is_instance_valid(gameplay_ui) and catalog != null and character_lobby.selecting_character() and character_lobby.native_catalog != catalog:
+			character_lobby.bind_chooser(gameplay_ui.text, catalog, ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
+	elif initialized and is_instance_valid(gameplay_ui) and not closing and is_instance_valid(character_lobby):
 		if not character_lobby.native_frontend: character_lobby.configure_confirmation(gameplay_ui.inventory.frame_skin,gameplay_ui.text,catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
 		if is_instance_valid(character_lobby.picker): character_lobby.picker.configure_source(gameplay_ui.text,catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
 		if not is_instance_valid(character_lobby.picker) or character_lobby.picker.details_page>=0:
@@ -2485,13 +2496,13 @@ func _profile_tick() -> void:
 		character_lobby.prepare_native_frontend(render_menu.pregame.painter,render_menu.pregame.text,render_menu.pregame.catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
 	if not closing and args.get("local-ui-check","")=="true" and is_instance_valid(character_lobby) and is_instance_valid(character_lobby.native_chooser):
 		var chooser=character_lobby.native_chooser
-		if chooser.layout_ready and chooser.is_visible_in_tree() and character_lobby.can_select() and character_lobby.needs_local_metadata() and chooser.row_keys.is_empty() and not chooser.pregen.disabled and not chooser.show_pregenerated and fixture_filter_connection!=character_lobby.connection:
+		if chooser.layout_ready and chooser.is_visible_in_tree() and character_lobby.can_select() and character_lobby.needs_local_metadata() and chooser.row_keys.is_empty() and not (chooser.pregen_disabled if character_lobby.alloy else chooser.pregen.disabled) and not chooser.show_pregenerated and fixture_filter_connection!=character_lobby.connection:
 			fixture_filter_connection=character_lobby.connection; expose_local_fixture(chooser,fixture_filter_connection)
 		if chooser.layout_ready and chooser.is_visible_in_tree() and character_lobby.connection!=chooser_ready_connection and character_lobby.can_select() and chooser.automatic_selection.is_empty() and character_lobby.native_selection.is_empty() and not chooser.row_keys.is_empty() and character_lobby.state.get("selected")==chooser.row_keys[0]:
 			chooser_ready_connection=character_lobby.connection
 			report.native_chooser_ready={"connection":chooser_ready_connection,"key":character_lobby.state.selected,"firstKey":chooser.row_keys[0],"unadmitted":not is_instance_valid(world)}
 			send({"kind":"native-chooser-ready"}.merged(report.native_chooser_ready))
-	if not closing and args.get("actions-check","")=="true" and (args.get("lobby-pages-check","")!="true" or report.get("lobby_pages",{}).get("success",false)) and is_instance_valid(character_lobby) and is_instance_valid(gameplay_ui) and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.layout_ready and character_lobby.native_chooser.record.is_visible_in_tree() and character_lobby.state.get("canSelect",false) and character_lobby.state.get("selected")==args.get("preview-check-key",""):
+	if not closing and not is_instance_valid(_alloy_renderer) and args.get("actions-check","")=="true" and (args.get("lobby-pages-check","")!="true" or report.get("lobby_pages",{}).get("success",false)) and is_instance_valid(character_lobby) and is_instance_valid(gameplay_ui) and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.layout_ready and character_lobby.native_chooser.record.is_visible_in_tree() and character_lobby.state.get("canSelect",false) and character_lobby.state.get("selected")==args.get("preview-check-key",""):
 		var preview: Dictionary=character_lobby.record_preview() if character_lobby.record_preview() is Dictionary else {}
 		var source: Dictionary=character_lobby.state.get("preview",{}) if character_lobby.state.get("preview") is Dictionary else {}
 		var receipt:=str([session_connection,character_lobby.state.get("selected"),source.get("sha256",""),character_lobby.native_chooser.get_instance_id()])
@@ -2509,9 +2520,9 @@ func _profile_tick() -> void:
 			var title: String=gameplay_ui.text.name({"firstName":preview.get("firstName",{}),"lastName":preview.get("lastName",{})},-1)
 			var record_caption: String=gameplay_ui.text.raw({"strRef":0xf182})+", "+title
 			send({"kind":"native-character-preview-proof","key":character_lobby.state.get("selected"),"sha256":source.sha256,"native_only":true,"title_matches":not title.is_empty() and character_lobby.native_chooser.record_labels.title.text==record_caption,"abilities":preview.get("abilities",{}),"classes":preview.get("classes",[]),"skill_count":preview.get("skills",[]).size(),"feat_count":preview.get("feats",[]).size(),"spell_count":preview.get("spells",[]).size(),"record_input":character_preview_probe.result})
-	if not closing and args.get("lobby-pages-check","")=="true" and args.get("actions-check","")=="true" and not lobby_pages_probe_started and is_instance_valid(character_lobby) and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.layout_ready and character_lobby.state.get("canSelect",false):
+	if not closing and not is_instance_valid(_alloy_renderer) and args.get("lobby-pages-check","")=="true" and args.get("actions-check","")=="true" and not lobby_pages_probe_started and is_instance_valid(character_lobby) and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.layout_ready and character_lobby.state.get("canSelect",false):
 		lobby_pages_probe_started=true; lobby_pages_probe=preload("res://systems/lobby_pages_probe.gd").new(); lobby_pages_probe.run(self)
-	if not closing and args.get("local-delete-check","")=="true" and not local_delete_probe_started and chooser_ready_connection==session_connection and is_instance_valid(character_lobby.native_chooser):
+	if not closing and not is_instance_valid(_alloy_renderer) and args.get("local-delete-check","")=="true" and not local_delete_probe_started and chooser_ready_connection==session_connection and is_instance_valid(character_lobby.native_chooser):
 		local_delete_probe_started=true; local_delete_probe=preload("res://systems/local_character_delete_probe.gd").new(); local_delete_probe.run(self)
 	if args.get("offline-replay","")=="true":
 		for input_owner in [keyboard,world_input]:
@@ -2541,11 +2552,12 @@ func expose_local_fixture(chooser,connection: int) -> void:
 		await process_frame
 		if DisplayServer.get_name()!="headless": await RenderingServer.frame_post_draw
 		var before: int=chooser.interaction_epoch
-		var point: Vector2=chooser.pregen.get_global_rect().get_center(); var motion:=InputEventMouseMotion.new(); motion.position=point; motion.global_position=point; root.push_input(motion,true); await process_frame
+		var point: Vector2=chooser.bounds("savegamebox").get_center() if character_lobby.alloy else chooser.pregen.get_global_rect().get_center()
+		var motion:=InputEventMouseMotion.new(); motion.position=point; motion.global_position=point; root.push_input(motion,true); await process_frame
 		for pressed in [true,false]:
 			if closing or not is_instance_valid(character_lobby) or character_lobby.connection!=connection or character_lobby.native_chooser!=chooser or not is_instance_valid(chooser) or not chooser.is_visible_in_tree(): return
 			var event:=InputEventMouseButton.new(); event.position=point; event.global_position=point; event.button_index=MOUSE_BUTTON_LEFT; event.pressed=pressed; event.button_mask=MOUSE_BUTTON_MASK_LEFT if pressed else 0; root.push_input(event,true); await process_frame
-		attempts.append({"epoch_before":before,"epoch_after":chooser.interaction_epoch,"checked":chooser.show_pregenerated,"disabled":chooser.pregen.disabled})
+		attempts.append({"epoch_before":before,"epoch_after":chooser.interaction_epoch,"checked":chooser.show_pregenerated,"disabled":chooser.pregen_disabled if character_lobby.alloy else chooser.pregen.disabled})
 	report.local_fixture_filter={"connection":connection,"checked":chooser.show_pregenerated,"native_input":true,"attempts":attempts,"unadmitted":not is_instance_valid(world),"catalog":character_lobby.local_catalog.snapshot(),"keys":chooser.row_keys.duplicate()}
 	if not chooser.show_pregenerated: fail("Owned local checkbox did not accept its input after three presentation attempts")
 func gameplay_presentation_allowed() -> bool:
@@ -2933,7 +2945,7 @@ func receive_profiled(message: Dictionary) -> void:
 				return_to_browser=false; character_lobby.panel.hide(); label.text=""
 				server_browser.open_list()
 			elif server_browser.wanted and not server_browser.join_handoff_pending: character_lobby.panel.hide()
-			elif phase=="resources" or phase in ["connecting","resources-unavailable"] and not is_instance_valid(character_lobby.connect_status):
+			elif not character_lobby.alloy and phase in ["connecting","resources","resources-unavailable"]:
 				character_lobby.show_sync_wait()
 			if str(message.state.get("phase",""))=="area-loading" and not loading_announced:
 				loading_announced=true; loading_screen.begin(-2,"area")
@@ -2949,14 +2961,17 @@ func receive_profiled(message: Dictionary) -> void:
 			reset_session()
 			publish_ui_scale()
 		"probe-session-disconnect":
-			if not is_instance_valid(world) or not world.ready_for_control() or character_lobby.disconnect_button.disabled: fail("Native local disconnect probe is unavailable"); return
+			if not is_instance_valid(world) or not world.ready_for_control() or not character_lobby.state.get("connected",false) or (not character_lobby.alloy and character_lobby.disconnect_button.disabled): fail("Native local disconnect probe is unavailable"); return
 			if not report.has("session_disconnect_probes"): report.session_disconnect_probes=[]
 			var unfinished:=0
 			for task in world.worker_tasks():
 				if not WorkerThreadPool.is_task_completed(int(task)): unfinished+=1
 			report.session_disconnect_probes.append({"connection":session_connection,"generation":epoch,"area_id":world.area_id,"entities":world.instances.size(),"desired":world.desired.size(),"pending_batches":world.batches.size(),"unfinished_workers":unfinished,"cache":render_pool.snapshot()})
-			character_lobby.save_on_disconnect.button_pressed=false
-			character_lobby.disconnect_button.pressed.emit()
+			if character_lobby.alloy:
+				render_menu.choose("disconnect", false)
+			else:
+				character_lobby.save_on_disconnect.button_pressed=false
+				character_lobby.disconnect_button.pressed.emit()
 		"probe-session-cancel":
 			if args.get("settings-check","")!="true" or not character_lobby.state.get("canCancelJoin",false): fail("Pending connection cancellation probe unavailable"); return
 			report.session_cancel_probes=int(report.get("session_cancel_probes",0))+1
@@ -3429,7 +3444,9 @@ func reset_session() -> void:
 	retain_world_diagnostics("return-main-menu" if return_to_main_menu else "session-reset",session_connection)
 	if is_instance_valid(login_profiles): login_profiles.reset()
 	save_last_seen_appearance()
-	if is_instance_valid(character_lobby): character_lobby.close_native()
+	if is_instance_valid(character_lobby):
+		if character_lobby.alloy: _alloy_renderer.release_chooser(character_lobby.native_chooser)
+		character_lobby.close_native()
 	preload("res://systems/native_data/prework_store.gd").forget(catalog)
 	pending_combat.clear(); pending_visual.clear(); pending_voice.clear(); pending_script_sounds.clear()
 	pending_area_audio.clear(); pending_area_weather.clear(); area_audio_pause_flags=0; area_audio_paused=false
@@ -3498,6 +3515,7 @@ func shutdown() -> void:
 	if is_instance_valid(local_delete_probe): local_delete_probe.stop()
 	if is_instance_valid(character_preview_probe): character_preview_probe.stop()
 	if is_instance_valid(character_lobby):
+		if character_lobby.alloy and is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser)
 		character_lobby.close_native(); report.lobby_preferences=character_lobby.preferences.snapshot(); character_lobby.local_catalog.close(); report.local_character_catalog=character_lobby.local_catalog.snapshot()
 	if is_instance_valid(server_browser): server_browser.close_native()
 	if is_instance_valid(render_menu): render_menu.dismiss()

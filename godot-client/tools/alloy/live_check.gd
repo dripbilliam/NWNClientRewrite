@@ -16,13 +16,14 @@ const CLERIC := "installed:cleric.bic"
 var _character := CHARACTER
 var _check_item_spells := false
 var session
-var result := {"success": false, "visits": []}
+var result := {"success": false, "visits": [], "choosers": []}
 var step := ""
 var deadline := 0
 var prior_view := -1
 var previous_connection := -1
 var _connect_sample := {}
-var filter_connection := -1
+var _chooser_sample := {}
+var _chooser_prompt := {}
 var profile_submitted := false
 var _first_axis := Vector3.ZERO
 var _peak := 0.0
@@ -825,6 +826,20 @@ func _observe_connect_status() -> void:
 		return
 	# The provisional handoff before the lobby publishes the new connection
 	# is not evidence for this admission. Resource downloads are separate.
+	# A second SERVER_CONNECT can cover the wait for the chooser catalog.
+	# Record even a short, unpresented admission for teardown, never cancel it.
+	if lobby.selecting_character() and lobby.native_catalog == null:
+		if status.view <= 0 or status.admitted_revision != status.revision: return
+		var wait_state: Dictionary = session._alloy_renderer.stats()
+		var wait_panel: Variant = wait_state.get("preBrowser")
+		if _connect_sample.get("connection") != lobby.connection or lobby.connection != session.session_connection \
+				or not status.is_current() or not wait_panel is Dictionary or wait_panel.role != 12 \
+				or wait_panel.view != status.view or wait_panel.view <= _connect_sample.view \
+				or wait_state.preBrowserRetired != _connect_sample.view:
+			_fail("Chooser catalog wait did not replace the admitted connection status")
+			return
+		_connect_sample.waitingView = status.view
+		return
 	if lobby.state.get("phase") != "connecting" or not status.is_visible_in_tree(): return
 	if status.scope[0] != lobby.connection or status.scope[1] != "connecting" \
 			or lobby.connection != session.session_connection or lobby.connection == previous_connection:
@@ -901,11 +916,17 @@ func _finish_connect_status(lobby, renderer) -> bool:
 			or status.presented or not status.scope.is_empty(): return false
 	var view := int(_connect_sample.view)
 	var state: Dictionary = renderer.stats()
-	if state.preBrowserRetired != view: return false
+	if state.preBrowserRetired != _connect_sample.get("waitingView", view): return false
+	if _connect_sample.has("waitingView"):
+		var wait_hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", _connect_sample.waitingView, 0, 0)
+		if not wait_hit is String or not "Stale" in wait_hit: return false
 	if _connect_sample.has("cancel"):
 		if lobby.connection != _connect_sample.connection + 1 or state.preBrowser == null or state.preBrowser.view <= view: return false
 		_connect_sample.returned = lobby.connection
-	elif state.preBrowser != null: return false
+	else:
+		if not state.preBrowser is Dictionary or state.preBrowser.role != 13 or state.preBrowser.view <= state.preBrowserRetired \
+				or state.preBrowser.view != lobby.native_chooser.view: return false
+		_connect_sample.chooserView = state.preBrowser.view
 	if not result.connectStatus.is_empty() and view <= result.connectStatus.back().view: return false
 	var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
 	if not hit is String or not "Stale" in hit: return false
@@ -914,6 +935,272 @@ func _finish_connect_status(lobby, renderer) -> bool:
 	result.connectStatus.append(_connect_sample)
 	_connect_sample = {}
 	return true
+
+# Wait for the record projection for this exact BIC. A server acknowledgement
+# alone can arrive while the previous preview's table work is still running.
+func _check_chooser_record(chooser, proof: Dictionary, native: Dictionary, preview) -> String:
+	var work = chooser.projection_work
+	var record: Dictionary = chooser.record_projection
+	var owner: Array = [proof.connection, chooser.data_epoch, _character, chooser.interaction_epoch, preview.accepted]
+	if work.wanted.is_empty() or work.wanted[0] != owner or work.task >= 0 or not work.pending.is_empty(): return ""
+	if not record.get("ready", false) or not record.get("dependencies", []).is_empty():
+		if not record.get("errors", []).is_empty(): return "Selected character record projection failed"
+		return ""
+	if record.abilities.size() != 6 or not record.native_only or record.details.is_empty():
+		return "Incomplete installed character record source"
+	var sheet: Variant = native.get("record")
+	if not sheet is Dictionary or sheet.page != 0 or sheet.model.to_lower() != "pnl_chrsht2" \
+			or sheet.bodyModel.to_lower() != "pnl_chrsht_char2" or sheet.panel <= 0 or sheet.body <= 0 \
+			or sheet.scene <= 0 or sheet.camera <= 0 or sheet.parent <= 0 or sheet.footer <= 0 \
+			or sheet.tabs.size() != 4 or sheet.icons.size() != 6:
+		return "Invalid fixed character record hierarchy"
+	for index in 4:
+		var tab: Dictionary = sheet.tabs[index]
+		if tab.slot != 16 + index or tab.button <= 0 or tab.parent <= 0 or tab.model.to_lower() != "ctl_chr_btn_tab" + str(5 + index):
+			return "Missing installed record tab"
+	var fields := {}
+	for label in sheet.fields:
+		if label.text <= 0 or fields.has(label.hook): return "Invalid or repeated character record field"
+		fields[label.hook] = label.vertices
+	var details: Dictionary = sheet.details
+	proof.recordState = [fields.size(), sheet.titleVertices, sheet.portrait.size(), details.vertices, details.lines,
+			details.total, details.top, details.viewport, details.clipped]
+	if sheet.titleVertices <= 0 or sheet.portrait.is_empty() or details.vertices <= 0 or not details.clipped: return ""
+	for icon in sheet.icons:
+		if icon.id <= 0 or icon.model.to_lower() != "gui_icon_1x1m" or icon.recipe < 0: return "Unbound character ability icon"
+	for plane in sheet.portrait:
+		if plane.recipe < 0: return "Unbound record portrait"
+	for prefix in ["str", "dex", "con", "int", "wis", "cha"]:
+		if fields.get(prefix + "stat", 0) <= 0 or fields.get(prefix + "mod", 0) <= 0: return ""
+	for field in ["racealignclass", "lhp", "lac", "hitpoints", "armorclass", "experience"]:
+		if fields.get(field, 0) <= 0: return ""
+	if details.text <= 0 or details.scene <= 0 or details.camera <= 0 or details.list <= 0 or details.viewport <= 0:
+		return "Missing CX record text owner"
+	if details.total > details.viewport and details.top <= 0:
+		var box: Rect2 = chooser.slot_bounds(29)
+		if not box.has_area(): return "Missing CX character detail scroll target"
+		var attempts := int(proof.get("detailWheel", 0))
+		if attempts >= 3: return "Record wheel did not reach the bound detail document"
+		proof.detailWheel = attempts + 1
+		for down in [true, false]:
+			preload("res://tools/alloy/hud_tooltip_check.gd")._button(session.root, box.get_center(), down, MOUSE_BUTTON_WHEEL_DOWN)
+		return ""
+	proof.record = {"panel":sheet.panel, "body":sheet.body, "scene":sheet.scene, "title":sheet.title,
+		"icons":sheet.icons.size(), "tabs":sheet.tabs.size(), "fields":fields.size(), "portrait":sheet.portrait.size(),
+		"vertices":details.vertices, "lines":details.lines, "top":details.top, "total":details.total,
+		"viewport":details.viewport, "clipped":details.clipped, "accepted":true}
+	proof.erase("recordState")
+	return ""
+
+# Never exercise a loose file, including one overriding an installed name.
+# This opt-in check opens only the first prompt and only ever dismisses it.
+func _open_chooser_prompt(lobby, chooser, panel: Dictionary, choice: Dictionary) -> String:
+	var source: Dictionary = choice.nativeFile
+	if _character != CHARACTER or choice.key != CHARACTER or choice.get("source") != "installed" \
+			or source.get("storageSource") != "installed" or source.get("format") != "native-local-bic-v1" \
+			or lobby.state.get("selected") != CHARACTER or lobby.selected_local_row().get("nativeFile") != source:
+		return "Confirmation check requires the selected, unmodified installed Wizard"
+	var prompt = lobby.confirmation
+	if not is_instance_valid(prompt) or prompt is Control or prompt.visible or not lobby.delete_lease.is_empty() \
+			or lobby.post_delete_index != -1 or lobby.state.get("localRefreshAck") != null \
+			or (int(panel.enabled) & (1 << 2)) == 0 or not lobby.delete_reason().is_empty():
+		return "Installed character confirmation unavailable"
+	var box: Rect2 = chooser.bounds("deletecharbutton")
+	if not box.has_area() or chooser.pick(box.get_center()) != 2: return "Missing CX Delete hit"
+	var pixel: Vector2i = session._alloy_renderer._pointer_pixel(box.get_center(), session.root.get_final_transform(), session.root.size)
+	_chooser_prompt = {"pixel":pixel, "serial":lobby.delete_serial + 1, "source":source.duplicate(),
+		"accepted":lobby.native_preview.accepted.duplicate(), "preview":lobby.native_preview.value,
+		"dismiss":"escape" if result.choosers.size() == 1 else "cancel"}
+	if not session.probe_browser_click(chooser, "deletecharbutton", 2) or not prompt.is_current():
+		return "Delete did not open a current confirmation"
+	return ""
+
+func _check_chooser_prompt(lobby, chooser, renderer) -> String:
+	var prompt = lobby.confirmation
+	var saved := _chooser_prompt
+	var proof := _chooser_sample
+	var lease: Dictionary = lobby.delete_lease
+	if not is_instance_valid(prompt) or not is_instance_valid(chooser) or not chooser.is_current() \
+			or chooser.view != proof.view or lobby.state.get("selected") != CHARACTER \
+			or lobby.selected_local_row().get("nativeFile") != saved.source or lobby.delete_serial != saved.serial \
+			or lease.get("refreshing", false) or lobby.post_delete_index != -1 or lobby.state.get("localRefreshAck") != null \
+			or not lobby.native_selection.is_empty() or lobby.native_serial != proof.requestId \
+			or lobby.native_preview.accepted != saved.accepted or not is_same(lobby.native_preview.value, saved.preview):
+		return "Confirmation changed the selection, preview or local file lease"
+	if saved.has("view"):
+		if not lease.is_empty() or prompt.visible or prompt.presented: return "Confirmation retained a delete request after dismissal"
+		if not chooser.is_visible_in_tree(): return ""
+		var restored: Dictionary = renderer.stats()
+		if prompt.view > 0 or restored.preNotice != null or restored.preNoticeRetired != saved.view \
+				or restored.preBrowser == null or restored.preBrowser.view != proof.view \
+				or restored.preBrowser.chooser.selected != proof.index or not lobby.can_select():
+			return "Character selection was not restored after dismissing confirmation"
+		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", saved.view, 0, 0)
+		if not stale is String or not "Stale" in stale: return "Retired confirmation still admitted picks"
+		proof.confirm = {"view":saved.view, "role":saved.role, "issued":saved.issued, "presents":saved.presents,
+			"dismiss":saved.dismiss, "stale":true, "covered":true, "unchanged":true}
+		_chooser_prompt = {}
+		return ""
+	if not prompt.is_current() or prompt.scope != [lobby.connection, saved.serial, CHARACTER, saved.source.sha256] \
+			or lease.get("key") != CHARACTER or lease.index != proof.index or lease.row.nativeFile != saved.source:
+		return "Confirmation lost the admitted installed entry"
+	if not prompt.is_visible_in_tree(): return ""
+	var state: Dictionary = renderer.stats()
+	var modal: Variant = state.get("preNotice")
+	if not modal is Dictionary or modal.role != 14 or modal.view != prompt.view or modal.view <= proof.view \
+			or modal.model.to_lower() != "pnl_util_ok" or modal.pending or modal.controls.size() != 3 \
+			or modal.scene <= 0 or modal.camera <= 0 or modal.panel <= 0 or modal.presents <= 0 \
+			or chooser.presented or state.preBrowser == null or state.preBrowser.view != proof.view or state.preBrowser.issued != 0:
+		return "CX confirmation did not own the covered character chooser"
+	if modal.issued <= 0: return ""
+	for i in 3:
+		var control: Dictionary = modal.controls[i]
+		if control.slot != i or control.parent != modal.panel or control.text <= 0 \
+				or (i < 2 and (control.button <= 0 or control.model.is_empty())):
+			return "Incomplete CX confirmation controls"
+		if not control.drawn or not control.visible: return ""
+	var blocked: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", proof.view, saved.pixel.x, saved.pixel.y)
+	var cancel: Rect2 = prompt.bounds("cancelbutton")
+	if not blocked is int or blocked != -1 or not cancel.has_area() or prompt.pick(cancel.get_center()) != 1:
+		return "Confirmation did not exclusively own the Cancel hit"
+	saved.merge({"view":prompt.view, "role":modal.role, "presents":modal.presents, "issued":modal.issued})
+	if saved.dismiss == "escape":
+		preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ESCAPE)
+	elif not session.probe_browser_click(prompt, "cancelbutton", 1):
+		return "CX confirmation Cancel did not own the click"
+	if prompt.visible or not lobby.delete_lease.is_empty(): return "Confirmation did not dismiss safely"
+	return ""
+
+# All fixtures enter through the same browser and installed character rows.
+# A select acknowledgement precedes asynchronous delivery of the BIC bytes.
+func _check_chooser(lobby, renderer) -> String:
+	const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+	var chooser = lobby.native_chooser
+	if not _chooser_sample.is_empty() and (_chooser_sample.connection != lobby.connection \
+			or session.session_connection != lobby.connection):
+		return "Character chooser lost its connection"
+	if not _chooser_prompt.is_empty(): return _check_chooser_prompt(lobby, chooser, renderer)
+	if _chooser_sample.get("play", false):
+		if lobby.state.get("phase") == "character-rejected": return "Server rejected the installed character"
+		if is_instance_valid(chooser) and (chooser.visible or chooser.presented or chooser.view > 0): return ""
+		var retired: Dictionary = renderer.stats()
+		var view := int(_chooser_sample.view)
+		if retired.preBrowser != null or retired.preBrowserRetired != view: return "CX retained character chooser ownership after Play"
+		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
+		if not stale is String or not "Stale" in stale: return "Retired character chooser accepted a pick"
+		_chooser_sample.retired = true
+		_chooser_sample.stale = true
+		_chooser_sample = {}
+		previous_connection = lobby.connection
+		_advance("enter world", 100)
+		return ""
+	if lobby.connection != session.session_connection or not lobby.can_select() \
+			or not is_instance_valid(chooser) or not chooser.is_visible_in_tree(): return ""
+	if chooser is Control or lobby.panel.visible or is_instance_valid(lobby.window_column) \
+			or is_instance_valid(lobby.choices) or is_instance_valid(lobby.preview) \
+			or is_instance_valid(lobby.play_button) or is_instance_valid(lobby.create_button) \
+			or (is_instance_valid(lobby.native_wait) and lobby.native_wait.visible):
+		return "Legacy Godot character chooser still active"
+	if lobby.connection == previous_connection: return "Reused the previous connection"
+	if _chooser_sample.is_empty():
+		if result.has("connectStatus") and not _finish_connect_status(lobby, renderer):
+			return "Missing CX connection status presentation or retirement before character selection"
+		if not result.choosers.is_empty() and result.choosers.back().view >= chooser.view:
+			return "CX character chooser reused a retired view"
+		_chooser_sample = {"connection":lobby.connection, "view":chooser.view, "filterClick":false,
+			"wheel":0, "picks":[], "legacyIdle":true}
+		result.choosers.append(_chooser_sample)
+	if _chooser_sample.view != chooser.view: return "CX character chooser changed owner before Play"
+	if not chooser.automatic_selection.is_empty() or not lobby.native_selection.is_empty(): return ""
+	var choices: Array = lobby.state.get("choices", []).filter(func(row): return row.get("key") == _character)
+	if choices.size() != 1: return "Expected exactly one installed character " + _character
+	var proof := _chooser_sample
+	if not chooser.row_keys.has(_character):
+		if proof.filterClick or chooser.show_pregenerated or chooser.pregen_disabled: return ""
+		if not session.probe_browser_click(chooser, "savegamebox", 5) or not chooser.show_pregenerated:
+			return "CX pregenerated character checkbox did not reveal the installed roster"
+		proof.filterClick = true
+		proof.picks.append(5)
+		return ""
+	var state: Dictionary = renderer.stats()
+	var panel: Variant = state.get("preBrowser")
+	if not panel is Dictionary or panel.role != 13 or panel.view != chooser.view or state.mainGate \
+			or state.inModule or not state.surfaceVisible or not state.surfaceAligned or state.faults != 0 \
+			or panel.model.to_lower() != "pnl_pre_playmod" or panel.scene <= 0 or panel.camera <= 0 \
+			or panel.panel <= 0 or panel.presents <= 0 or not panel.chooser is Dictionary:
+		var active: Dictionary = panel if panel is Dictionary else {}
+		return "Missing active PRE_PLAYMOD native owner " + str([active.get("role"), active.get("view"), chooser.view,
+			state.mainGate, state.inModule, state.surfaceVisible, state.surfaceAligned, state.faults, active.get("model"),
+			active.get("scene"), active.get("camera"), active.get("panel"), active.get("presents"), active.get("chooser") is Dictionary])
+	var roster: Dictionary = panel.chooser
+	if panel.pending or panel.issued <= 0 or roster.count != chooser.row_keys.size(): return ""
+	if roster.page != 0 or roster.model.to_lower() != "ctl_pre_plmodlst" or roster.list <= 0 \
+			or roster.count != roster.rows.size() or roster.scene <= 0 or roster.camera <= 0:
+		return "CX character list was not attached to the chooser"
+	var index: int = chooser.row_keys.find(_character)
+	var slot := 1000 + index
+	proof.last = [roster.top, roster.count, roster.selected, index, panel.enabled, roster.rows[index].clip,
+			roster.rows[index].nameVertices, roster.rows[index].captionVertices, roster.rows[index].portrait, roster.rows[index].recipe]
+	if not proof.has("requestId"):
+		var viewport: Rect2 = chooser.slot_bounds(28)
+		var box: Rect2 = chooser.slot_bounds(slot)
+		if not viewport.has_area(): return "No CX roster viewport"
+		if not box.has_area() or box.size.y < minf(10.0, roster.step):
+			if proof.wheel > roster.count: return "CX character list did not scroll to the installed row"
+			var wheel := MOUSE_BUTTON_WHEEL_UP if index * roster.step < roster.top else MOUSE_BUTTON_WHEEL_DOWN
+			for down in [true, false]: Pointer._button(session.root, viewport.get_center(), down, wheel)
+			proof.wheel += 1
+			return ""
+		var point := box.get_center()
+		if not viewport.has_point(point) or chooser.pick(point) != slot: return "CX missed the installed character row"
+		var before: int = lobby.native_serial
+		for down in [true, false]: Pointer._button(session.root, point, down)
+		var request: Dictionary = lobby.native_selection
+		if request.get("key") != _character or request.connection != lobby.connection \
+				or request.requestId != before + 1 or request.activate: return "CX row click failed to request the selected character"
+		proof.requestId = request.requestId
+		proof.index = index
+		proof.slot = slot
+		proof.picks.append(slot)
+		return ""
+	var ack: Variant = lobby.state.get("selectionAck")
+	if not ack is Dictionary or ack.connection != lobby.connection or ack.key != _character \
+			or ack.requestId != proof.requestId or lobby.state.get("selected") != _character or proof.index != index:
+		return "Character selection acknowledgement did not match the clicked row"
+	var ticket: Variant = lobby.state.get("preview")
+	if ticket == null: return ""
+	var source: Dictionary = choices[0].nativeFile
+	var preview = lobby.native_preview
+	if ticket.format != "native-bic-file-v1" or ticket.sha256 != source.sha256 or ticket.bytes != source.bytes \
+			or not preview.error.is_empty(): return "Installed character preview did not match its source"
+	if preview.accepted.is_empty(): return ""
+	if preview.accepted != [lobby.connection, _character, ticket.sha256, preview.language, ticket.path, int(ticket.bytes)] \
+			or preview.value.is_empty(): return "Character preview belongs to a different selection"
+	var row: Dictionary = roster.rows[index]
+	if roster.selected != index or (int(panel.enabled) & (1 << 3)) == 0 or row.clip != "checkedup": return ""
+	if row.index != index or row.button <= 0 or row.parent <= 0 or row.model.to_lower() != "ctl_pre_btn_char" \
+			or row.nameText <= 0 or row.captionText <= 0: return "Invalid native character row"
+	if row.nameVertices <= 0 or row.captionVertices <= 0 or not row.portrait or row.recipe < 0: return ""
+	proof.merge({"role":panel.role, "model":panel.model.to_lower(), "scene":panel.scene,
+		"camera":panel.camera, "panel":panel.panel, "presents":panel.presents, "issued":panel.issued,
+		"count":roster.count, "pregenerated":chooser.show_pregenerated, "ack":true, "preview":true,
+		"row":{"index":row.index, "button":row.button, "parent":row.parent, "model":row.model.to_lower(),
+			"clip":row.clip, "nameText":row.nameText, "nameVertices":row.nameVertices,
+			"captionText":row.captionText, "captionVertices":row.captionVertices,
+			"portrait":row.portrait, "recipe":row.recipe}})
+	if result.has("connectStatus") and not proof.has("record"):
+		var record_error := _check_chooser_record(chooser, proof, roster, preview)
+		if not record_error.is_empty() or not proof.has("record"): return record_error
+	if result.has("connectStatus") and not proof.has("confirm"):
+		return _open_chooser_prompt(lobby, chooser, panel, choices[0])
+	if not session.probe_browser_click(chooser, "playbutton", 3):
+		var at: Rect2 = chooser.bounds("playbutton")
+		proof.playHit = [str(at),chooser.pick(at.get_center()),str(chooser.slot_bounds(29)),str(chooser.slot_bounds(16)),str(chooser.slot_bounds(65)),chooser.presented,chooser.view]
+		return "CX Play button did not own the click"
+	proof.erase("last")
+	proof.picks.append(3)
+	proof.play = true
+	return ""
 
 func _process(_delta: float) -> void:
 	if session.closing: return
@@ -1007,30 +1294,8 @@ func _process(_delta: float) -> void:
 			if not lobby.state.get("connected", false) and not lobby.state.get("busy", false) and not str(lobby.state.get("error", "")).is_empty():
 				_fail("The local server connection was rejected")
 				return
-			if lobby.connection != session.session_connection or not lobby.can_select():
-				return
-			var chooser = lobby.native_chooser
-			if not is_instance_valid(chooser) or not chooser.layout_ready or not chooser.is_visible_in_tree():
-				return
-			if not lobby.state.get("choices", []).any(func(row): return row.get("key") == _character):
-				_fail("Missing installed character " + _character)
-				return
-			if not chooser.row_keys.has(_character):
-				if not chooser.show_pregenerated and not chooser.pregen.disabled and filter_connection != lobby.connection:
-					filter_connection = lobby.connection
-					session.expose_local_fixture(chooser, lobby.connection)
-				return
-			if not chooser.automatic_selection.is_empty() or not lobby.native_selection.is_empty():
-				return
-			if lobby.connection == previous_connection:
-				_fail("Reused the previous connection")
-				return
-			if result.has("connectStatus") and not _finish_connect_status(lobby, renderer):
-				_fail("Missing CX connection status presentation or retirement before character selection")
-				return
-			previous_connection = lobby.connection
-			_advance("enter world", 100)
-			lobby.choose_native(_character, true)
+			var issue := _check_chooser(lobby, renderer)
+			if not issue.is_empty(): _fail(issue)
 
 		"enter world", "travel":
 			if _traveling and session.session_connection != previous_connection:

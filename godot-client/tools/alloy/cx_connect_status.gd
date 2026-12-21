@@ -32,7 +32,7 @@ func _attempt() -> Array:
 			or not is_instance_valid(_pregame) or _pregame.closed or is_instance_valid(_session.world) \
 			or _lobby.connection != _session.session_connection: return []
 	var phase := str(_lobby.state.get("phase", "menu"))
-	if phase in ["connecting", "resources-unavailable"]:
+	if phase in ["connecting", "resources-unavailable"] or (_lobby.selecting_character() and _lobby.native_catalog == null):
 		if _session.session_connection == _session.cancelled_connection: return []
 		return [_lobby.connection, phase, -1]
 	# The browser sends Join before the first new connection snapshot.
@@ -66,6 +66,7 @@ func show_status() -> void:
 		set_pending(waiting)
 		_cancel_join = cancel_join
 	var line := "Connecting to server…"
+	if scope[1] in ["character-selection", "character-rejected"]: line = "Preparing character selection…"
 	if scope[1] == "resources-unavailable":
 		line = str(_lobby.state.get("error", ""))
 		if line.is_empty(): line = "Required server content could not be loaded."

@@ -12,7 +12,7 @@ internal sealed partial class LiveArea
     // notice covers an existing player-name dialog. The browser owns the lease.
     internal sealed partial class BrowserPanel : IDisposable
     {
-        private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5, Filters = 7, Connect = 12;
+        private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5, Filters = 7, Connect = 12, Confirm = 14;
         private const int MessageBox = 3;
         private const int PasswordLimit = 255, ModuleLimit = 1024;
         private const int NotFull = 5, NotFullLabel = 7, ModuleLabel = 10;
@@ -51,14 +51,14 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
             _editors = new PanelEditor?[role == Login ? 3 : 2];
-            int count = role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -79,6 +79,7 @@ internal sealed partial class LiveArea
             Role == Profile && slot == Check || Role == Filters && slot is (Check or NotFull);
 
         private bool IsButton(int slot) => IsList ? slot is >= 0 and < Status && !_controls[slot].IsNull :
+            IsChooser ? slot is >= 0 and <= 5 or >= 9 and <= 11 :
             Role == Connect ? slot == 1 :
             Role == Details ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
@@ -90,6 +91,7 @@ internal sealed partial class LiveArea
 
         private void Create()
         {
+            if (IsChooser) { CreateChooser(); return; }
             if (Role == Login) { CreateLogin(); return; }
             if (Role == Details) { CreateDetails(); return; }
             if (IsList) { CreateList(); return; }
@@ -99,6 +101,7 @@ internal sealed partial class LiveArea
                 Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
                 Notice => ("okpanel", NoticeTags),
+                Confirm => ("okcancelpanel", ExitTags),
                 PlayerPassword => ("playerpassword", PasswordTags),
                 _ => ("directconnect", DirectTags)
             };
@@ -121,7 +124,7 @@ internal sealed partial class LiveArea
             {
                 if (tags[slot] is not { } tag) continue;
                 int type = IsEdit(slot) || IsStatusMessage(slot) ? 8 : IsCheck(slot) ? 2 :
-                    slot == 2 ? 1 : IsButton(slot) ? 9 : 5;
+                    slot == 2 && Role != Confirm ? 1 : IsButton(slot) ? 9 : 5;
                 if (!children.TryGetValue(tag, out var source) ||
                     source.Get("Obj_Type")?.Integer != type ||
                     !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
@@ -180,12 +183,12 @@ internal sealed partial class LiveArea
 
         private void CreateText(int slot, GffStruct source, DbId owner)
         {
-            bool edit = IsEdit(slot), message = Role == Notice && slot == 1 || IsStatusMessage(slot);
+            bool edit = IsEdit(slot), message = Role == Notice && slot == 1 || Role == Confirm && slot == 2 || IsStatusMessage(slot);
             bool description = Role == Details && slot == Description;
             bool field = Role == Details && slot is >= 4 and <= Description;
             if (source.Get("Obj_Caption")?.Struct is not { } caption)
                 throw new InvalidDataException($"Missing browser caption {slot}.");
-            if (Role != Login && !field && !edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
+            if (Role is not (Login or Confirm) && !field && !edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
             {
                 if (caption.Get("Obj_StrRef")?.Integer is not long strref || strref is < 0 or > int.MaxValue)
                     throw new InvalidDataException($"Invalid browser string reference {slot}.");
@@ -233,6 +236,7 @@ internal sealed partial class LiveArea
                 !SceneDb.Objects.Valid(_panel) || SceneDb.ObjScene[_panel.Index] != _scene || HasPassword && !Masked)
                 throw new InvalidOperationException("Stale or unmasked CX browser panel.");
             if (Role == Details) { RequireDetailsAttachments(); return; }
+            if (IsChooser) { RequireChooser(); return; }
             if (IsList) { RequireList(); return; }
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
@@ -277,6 +281,7 @@ internal sealed partial class LiveArea
             if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (Role == Details) { DetailLabel(slot, text); return; }
+            if (IsChooser) { SetChooserLabel(slot, text); return; }
             if (IsList) { SetListLabel(slot, text); return; }
             DbId id = _labels[slot];
             if (!IsEdit(slot))
@@ -303,7 +308,7 @@ internal sealed partial class LiveArea
                 }
                 else if (slot is 5 or 6 or 7 or CheckLabel || Role == Filters && slot == ModuleLabel)
                     SetFreeOptionsCaption(id, text, null);
-                else SetStoreText(id, text, Role == Notice && slot == 1);
+                else SetStoreText(id, text, Role == Notice && slot == 1 || Role == Confirm && slot == 2);
                 return;
             }
 
@@ -353,7 +358,7 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             int allowed = Role switch { Filters => 3, Profile => 1, _ => 0 };
-            if (IsList || Role is Details or Login || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
+            if (IsList || IsChooser || Role is Details or Login || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
                 focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
@@ -405,17 +410,17 @@ internal sealed partial class LiveArea
         internal Vector4 Bounds(int slot)
         {
             RequireActive();
-            if (slot == (IsList ? ListPanelSlot : Role == Details ? DetailsPanel : Panel))
+            if (slot == (IsList || IsChooser ? ListPanelSlot : Role == Details ? DetailsPanel : Panel))
                 return new(0, 0, _extent.Z, _extent.W);
             if (Role == Login && slot >= LoginChoice) return LoginDropBounds(slot);
             bool document = Role == Details && (slot == Description || slot is >= 41 and <= 46);
-            bool list = IsList && slot >= 28;
+            bool list = (IsList || IsChooser) && slot >= 28 || IsChooser && slot is >= 16 and <= 19;
             if (!list && !document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
             HitFeed.Fold();
             Vector4 box;
             if (list)
             {
-                box = ListBounds(slot);
+                box = IsChooser ? ChooserBounds(slot) : ListBounds(slot);
                 if (box == default) return box;
             }
             else if (document) box = DescriptionBounds(slot);
@@ -442,6 +447,7 @@ internal sealed partial class LiveArea
             if (!_placed || _presents == 0 || _pending || Role == Details && !_railReady) return -1;
             if (Role == Login && _loginDrop?.Open == true) return PickLoginDrop(x, y);
             DbId hit = CastPanel(_scene, _camera, x, y, out int part);
+            if (IsChooser) return PickChooser(x, y, hit, part);
             if (Role == Details) return PickDetails(x, y, hit, part);
             if (IsList) return PickList(x, y, hit, part);
             if (hit.IsNull) return -1;
@@ -516,6 +522,11 @@ internal sealed partial class LiveArea
             if (!_placed || _requested || Role == Details && !_railReady)
                 throw new InvalidOperationException("Invalid browser view request.");
             RequestGuiView(_scene, _camera);
+            if (IsChooser)
+            {
+                RequestChooserRows();
+                RequestRecordView();
+            }
             if (Role == Details) RequestDescription();
             if (IsList) RequestListRows();
             _requested = true;
@@ -546,6 +557,7 @@ internal sealed partial class LiveArea
                     page = _listPage.Value, pageModel = IsList ? SceneDb.ObjModel[_listPage.Index]?.Name : null,
                     pageParent = IsList ? SceneDb.ObjAttachTo[_listPage.Index].Value : 0u,
                     drop = Role == Login ? LoginDropStats : null,
+                    chooser = IsChooser ? ChooserStats : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
                     {
@@ -586,6 +598,7 @@ internal sealed partial class LiveArea
                 ReleaseLoginDrop();
             }
             if (Role == Details) _descriptionRail.Release();
+            if (IsChooser) ReleaseChooser();
             if (IsList) ReleaseListRows();
             _focus = -1;
             for (int slot = 0; slot < _labels.Length; ++slot)
