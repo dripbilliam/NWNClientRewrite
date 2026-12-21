@@ -54,6 +54,10 @@ using StepSoundFn = int (*)(void*, int64_t, int, int, const char*, int);
 using RunFn = int (*)(void*, const char*, int, float, float, float, float);
 struct Client {
  int (*start_window)(int64_t, int);
+ int (*device_open)(int64_t);
+ int (*device_receive)(int64_t, const uint8_t*, int);
+ int (*device_event)(int64_t, void*, void (*)(void*, int, const char*));
+ int (*device_close)(int64_t);
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
  int (*check_tile_pixels)();
@@ -434,6 +438,10 @@ void bind_client() {
  };
  Client api{};
  bind("StartWindow", api.start_window);
+ bind("OpenDevice", api.device_open);
+ bind("ReceiveDevice", api.device_receive);
+ bind("ReadDeviceEvent", api.device_event);
+ bind("CloseDevice", api.device_close);
  bind("StartOffscreenCheck", api.start_offscreen_check);
  bind("PrimaryModel", api.primary_model);
  bind("CheckTilePixels", api.check_tile_pixels);
@@ -1446,7 +1454,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractConversation, CxInteractEnd, CxInteractClose,
@@ -1494,6 +1502,10 @@ struct Method {
 };
 Method methods[] = {
  {Op::Start, "start", "li", {"window_handle", "shadow_lights"}},
+ {Op::DeviceOpen, "device_open", "l", {"connection"}},
+ {Op::DeviceReceive, "device_receive", "lB", {"connection", "message"}},
+ {Op::DeviceEvent, "device_event", "l", {"connection"}},
+ {Op::DeviceClose, "device_close", "l", {"connection"}},
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
@@ -1893,6 +1905,25 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.start_window(signed64, integers[1]);
    if (!rc) started = true;
    break;
+  case Op::DeviceOpen: rc = client.device_open(signed64); break;
+  case Op::DeviceReceive: {
+   Variant data(args[1]);
+   const auto length = Variant(data, "size", nullptr, 0).integer();
+   if (length < 3 || length > INT32_MAX) return "Invalid CX device frame size";
+   PackedBytes storage(data);
+   rc = client.device_receive(signed64, byte_at(storage.data, 0), static_cast<int>(length));
+   break;
+  }
+  case Op::DeviceEvent: {
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   rc = client.device_event(signed64, &*result, [](void* out, int minor, const char* body) noexcept {
+    auto& values = *static_cast<Variant*>(out);
+    values.append(Variant(static_cast<int64_t>(minor)));
+    values.append(Variant(body));
+   });
+   break;
+  }
+  case Op::DeviceClose: rc = client.device_close(signed64); break;
   case Op::StartOffscreenCheck:
    rc = client.start_offscreen_check(integers[0]);
    if (!rc) started = true;
@@ -3494,7 +3525,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
-       method.op == Op::CxChatEvent ||
+       method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||
        method.op == Op::CxMenuHit || method.op == Op::CxMenuEvent ||
        method.op == Op::CxInvKey ||
        method.op == Op::CxInvHit ||

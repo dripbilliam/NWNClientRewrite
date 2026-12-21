@@ -296,7 +296,50 @@ const send=value=>{if(scriptFloatingCheck&&scriptFloatingHarness&&value.kind==='
  report.lobbyStates??=[];
  if(report.lobbyStates.length<256)report.lobbyStates.push({connection:value.connection,phase:state.phase,busy:state.busy,error:state.error,canSelect:state.canSelect,connected:state.connected,at:Date.now()});
  }if(socket&&!socket.destroyed){const scoped={connection:lobby?.connection??0,...value};if(recordLoading&&scoped.kind==='setup')scoped.recordingDirectory=path.join(recordingDirectory,'catalog-'+(++recordingCatalog));const text=scoped.kind==='ui-protocol'&&scoped.message?.stockNuiNumbers!==undefined?nuiInboundNumbers.frameText(scoped):JSON.stringify(scoped,(_key,v)=>typeof v==='bigint'?{native64:String(v)}:v)+'\n';if(worldRadialCapture&&scoped.kind==='setup')worldRadialCapture.observeSetup(text);if(creationApplyDiagnostic&&scoped.kind==='setup')creationApplyDiagnostic.setupFrame(text);if(creationCheck){creationBridge('write',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,phase:scoped.state?.phase??null,queued:socket.writableLength});socket.write(text,error=>{creationBridge('flushed',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,error:error?.code??null,queued:socket?.writableLength??null});if(creationApplyDiagnostic&&['finish','finish-ack'].includes(scoped.kind))creationApplyDiagnostic.boundary('host',scoped.kind+':write-callback',{connection:scoped.connection,queued:socket?.writableLength,code:error?.code,ending});});}else socket.write(text);if(scoped.kind!=='arelith-door-skills')loadingRecording?.frame(scoped,text);}};
-const sendForConnection=(connection,value)=>send({...value,connection});
+const sendForConnection=(connection,value)=>{
+ // These frames can include a prior-consent token. Keep them on the private
+ // authenticated socket, out of the loading recorder and diagnostic traces.
+ if(value.kind==='cx-device'||value.kind==='cx-device-open'||value.kind==='cx-device-close'){
+  if(!socket||socket.destroyed||socket.writableEnded)throw Error('Native CX device socket unavailable');
+  socket.write(JSON.stringify({...value,connection})+'\n');
+  return;
+ }
+ return send({...value,connection});
+};
+const cxDeviceOwner=(owner,connection)=>alloyRenderer&&authenticated&&!ending&&owner!=null&&
+ owner===session&&owner===lobby.session&&!owner.closed&&owner.phase!=='transferring'&&
+ Number.isSafeInteger(connection)&&connection===lobby.connection;
+function attachCxDevice(owner,connection){
+ owner.on('message',({message})=>{
+  if(!cxDeviceOwner(owner,connection))return;
+  if(message.kind==='character-confirmed'&&owner.characterConfirmed&&!owner.nativeCxDevice){
+   sendForConnection(connection,{kind:'cx-device-open'});
+   owner.nativeCxDevice=bytes=>{
+    if(!cxDeviceOwner(owner,connection)||!owner.characterConfirmed)return false;
+    sendForConnection(connection,{kind:'cx-device',data:Buffer.from(bytes).toString('base64')});
+    return true;
+   };
+  }else if(message.kind==='character-rejected'&&!owner.characterConfirmed&&owner.nativeCxDevice){
+   owner.nativeCxDevice=null;
+   sendForConnection(connection,{kind:'cx-device-close'});
+  }
+ });
+}
+// A queued event belongs to the admission that received it, including across
+// a character withdrawal and re-admission on the same peer.
+const cxUiAdmissions=new WeakMap();
+async function sendCxUiEvent(owner,message){
+ if(!cxDeviceOwner(owner,message.connection)||!owner.characterConfirmed||!owner.nativeCxDevice||
+    cxUiAdmissions.get(message)!==owner.nativeCxDevice)return;
+ const {minor,ascii}=message;
+ if(Object.keys(message).length!==4||minor!==72||typeof ascii!=='string'||!ascii.length||
+    ascii.length>65535||/[^\x20-\x7e]/.test(ascii))throw Error('Invalid CX UI event');
+ // ClientApi.SendAscii reserves exactly three bytes for p, major and minor.
+ const packet=Buffer.alloc(3+ascii.length);
+ packet.set([112,54,72]);
+ packet.write(ascii,3,'ascii');
+ await owner.peer.sendGameMessage(packet);
+}
 const generalWork=require('./native-general-work-host.cjs').createGeneralWorkHost({send,currentConnection:()=>lobby?.connection??0});
 const rejectRetired=message=>{if(report.retiredCommands===undefined)report.retiredCommands=[];if(report.retiredCommands.length<64)report.retiredCommands.push({kind:message.kind,connection:message.connection,current:lobby.connection});};
 const ownsConnection=message=>session&&!session.closed&&Number.isSafeInteger(message.connection)&&message.connection===lobby.connection;
@@ -1917,6 +1960,7 @@ async function finish(reason){
  const attachLiveSession=(current,connection)=>{
   attach(current,connection);
   lobby.attach(current,connection);
+  if(alloyRenderer)attachCxDevice(current,connection);
   networkApplicationJournal.attach(current,connection);
   debugAssertJournal.attach(current,connection);
  };
@@ -2013,6 +2057,7 @@ async function finish(reason){
  }
  let lastTellNotice = -Infinity;
  async function command(message,sessionAtDispatch=session,sendAtDispatch=send,scanSignal){
+  if(message.kind==='cx-ui-event')return sendCxUiEvent(sessionAtDispatch,message);
   if(message.kind==='native-player-dm-login'||message.kind==='native-player-dm-logout'){
    await submitNativePlayerDmInput(message,sessionAtDispatch,lobby,authenticated&&!ending&&ownsConnection(message));
    return;
@@ -2745,7 +2790,13 @@ async function finish(reason){
   else throw Error('Unsupported native protocol command');
   if(['inventory-open','inventory-close','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
  }
- const commandPump=new NativeCommandPump((message,scanSignal)=>command(message,session,send,scanSignal),(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;
+ const commandPump=new NativeCommandPump((message,scanSignal)=>command(message,session,send,scanSignal),(error,message)=>{
+  if(message.kind==='cx-ui-event'){
+   if(cxDeviceOwner(session,message.connection)&&cxUiAdmissions.get(message)===session.nativeCxDevice)
+    void finish('Native CX UI event delivery failed');
+   return;
+  }
+  if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;
   if(storeFixture){
    report.storeRejected={kind:message.kind,operation:message.operation};
    void finish('Rejected Store fixture command '+message.kind);
@@ -2776,6 +2827,14 @@ async function finish(reason){
     const line=buffered.slice(0,at);buffered=buffered.slice(at+1);
     try{
      const message=JSON.parse(line);
+     if(message.kind==='cx-ui-event'){
+      if(!authenticated)throw Error('Native session handshake required');
+      if(cxDeviceOwner(session,message.connection)&&session.characterConfirmed&&session.nativeCxDevice){
+       cxUiAdmissions.set(message,session.nativeCxDevice);
+       commandPump.push(message);
+      }
+      continue;
+     }
      creationBridge('received',message.kind,Buffer.byteLength(line)+1,{connection:message.connection??null});
      if(authenticated&&message.kind==='raw-world-motion-accepted'){
       // Receipts refer only to rows already applied by the local client.

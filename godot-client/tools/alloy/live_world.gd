@@ -23,6 +23,7 @@ const PartyScroll := preload("res://tools/alloy/party_scroll.gd")
 const PartyHealth := preload("res://systems/native_data/party_health.gd")
 
 var _started := false
+var _device_connection := -1
 var _fault := ""
 var _owner_id := 0
 var _generation := -1
@@ -71,7 +72,8 @@ func configure(viewport: Window) -> String:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
+	for method in [&"start", &"device_open", &"device_receive", &"device_event", &"device_close",
+			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
@@ -202,12 +204,48 @@ func sync_shiny_water(enabled: bool) -> bool:
 	if not _owner_id: return true
 	return _accept(ClassDB.class_call_static(BACKEND, &"shiny_water", _generation, int(enabled)))
 
+func _ensure_started() -> bool:
+	if _started: return true
+	var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, _root.get_window_id())
+	_started = _accept(ClassDB.class_call_static(BACKEND, &"start", handle, int(get_tree().native_point_shadow_limit())))
+	return _started
+
+# Login can precede the first area by several network deliveries. Register the
+# real camera settings before CX receives its first server hold.
+func device_message(connection: int, message: Dictionary) -> void:
+	if not _fault.is_empty(): return
+	match message.kind:
+		"cx-device-open":
+			if _device_connection >= 0 or connection < 0:
+				_accept("Invalid CX login lifetime")
+				return
+			if not _ensure_started(): return
+			if _accept(ClassDB.class_call_static(BACKEND, &"device_open", connection)):
+				_device_connection = connection
+		"cx-device-close":
+			close_device(connection)
+		"cx-device":
+			if connection != _device_connection or not message.get("data") is String:
+				_accept("Invalid CX device delivery")
+				return
+			var bytes := Marshalls.base64_to_raw(message.data)
+			_accept(ClassDB.class_call_static(BACKEND, &"device_receive", connection, bytes))
+
+func close_device(connection: int) -> void:
+	if _device_connection < 0 or connection != _device_connection: return
+	_device_connection = -1
+	_accept(ClassDB.class_call_static(BACKEND, &"device_close", connection))
+
+func _device_events(session) -> bool:
+	while _device_connection >= 0:
+		var event: Variant = ClassDB.class_call_static(BACKEND, &"device_event", _device_connection)
+		if not event is Array: return _accept(event)
+		if event.is_empty(): break
+		session.send({"kind":"cx-ui-event", "connection":_device_connection, "minor":event[0], "ascii":event[1]})
+	return true
+
 func _begin(world, shiny_water: bool) -> bool:
-	if not _started:
-		var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, _root.get_window_id())
-		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle, int(get_tree().native_point_shadow_limit()))):
-			return false
-		_started = true
+	if not _ensure_started(): return false
 	var code: int = TextEncoding.legacy_codepage if TextEncoding.legacy_codepage != 0 else TextEncoding.LANGUAGE_CODES[0]
 	var table := TextEncoding.codepage_table(code)
 	if table.is_empty(): return _accept("Missing active HUD code page %d" % code)
@@ -1256,6 +1294,7 @@ func retire(owner: Node = null) -> void:
 
 func _exit_tree() -> void:
 	if not _started: return
+	close_device(_device_connection)
 	retire()
 	_root.transparent_bg = false
 	_root.transparent = false
@@ -1279,6 +1318,7 @@ func _request_weather(row: int, percent: float) -> int:
 func _process(delta: float) -> void:
 	var session := get_tree()
 	if session.get("closing") or not _fault.is_empty(): return
+	if not _device_events(session): return
 	if not _root.disable_3d:
 		_root.disable_3d = true
 		_accept("The session re-enabled the Godot 3D viewport")

@@ -2583,6 +2583,12 @@ func receive_profiled(message: Dictionary) -> void:
 		if authenticated: stock_general_work_bridge.receive(message,session_connection)
 		return
 	if not accept_connection(message): return
+	if message.get("kind") in ["cx-device-open", "cx-device", "cx-device-close"]:
+		if not is_instance_valid(_alloy_renderer):
+			fail("CX device input outside an Alloy session")
+			return
+		_alloy_renderer.device_message(session_connection, message)
+		return
 	if message.get("kind") == "arelith-door-skills":
 		if is_instance_valid(gameplay_ui) and message.get("skills") is Array:
 			gameplay_ui.door_checks.observe_skills([session_connection, int(message.generation),
@@ -3081,6 +3087,7 @@ func clear_server_audio() -> void:
 		server_audio_streams.queue_free()
 		server_audio_streams=null
 func reset_session() -> void:
+	if is_instance_valid(_alloy_renderer): _alloy_renderer.close_device(session_connection)
 	if is_instance_valid(arelith_door_skill_idle): arelith_door_skill_idle.stop()
 	arelith_door_skill_idle = null
 	arelith_door_skill_observer = []

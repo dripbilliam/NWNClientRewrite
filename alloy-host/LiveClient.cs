@@ -581,8 +581,12 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            try { ReleaseInteract(); }
-            finally { _window?.Dispose(); }
+            try { ReleaseDevice(); }
+            finally
+            {
+                try { ReleaseInteract(); }
+                finally { _window?.Dispose(); }
+            }
         }
         finally
         {
