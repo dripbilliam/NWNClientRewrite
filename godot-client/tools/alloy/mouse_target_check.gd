@@ -177,7 +177,31 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 		proof.manual = state
 		break
 	if not proof.has("manual"): return "CX did not admit ordinary Examine"
+	# A real prompt survives a loss of window focus. An accepted press
+	# must still belong to it if Escape lands before the next physics step.
+	var old := int(owner.mouse.target_serial)
+	var targeting: Dictionary = desktop.target
+	var prior_commands := int(session.report.get("pointer_commands", 0))
+	owner.release_mouse()
+	if not is_same(targeting, desktop.target) or old <= 0: return "Lost Examine on window release"
+	var selected := preload("res://tools/alloy/tab_click_check.gd")._brazier(session, owner)
+	if selected.is_empty(): return "Missing real hover for the surviving Examine"
+	Pointer._button(window, selected.point, true)
+	Pointer._button(window, selected.point, false)
+	var queued := int(pointer._pending_target_serial)
+	var pending: bool = pointer.pending_button == MOUSE_BUTTON_LEFT and pointer.pending_point == selected.point
 	Keys._key(window, KEY_ESCAPE)
+	proof.resumedPrompt = {"old":old, "queued":queued, "pending":pending, "after":owner.mouse.target_serial}
+	if not pending or queued <= 0 or queued == old or queued == owner.mouse.target_serial:
+		owner.release_mouse()
+		return "Released Examine press lost its identity before physics"
+	await session.physics_frame
+	await RenderingServer.frame_post_draw
+	if not _current(check, world, visit, owner) or pointer.pending_button or owner.mouse.target_serial != 0 \
+			or _state(session, owner).get("targetAdmissions") != proof.manual.targetAdmissions \
+			or int(session.report.get("pointer_commands", 0)) != prior_commands:
+		return "Released Examine press escaped to the world"
+	proof.resumedPrompt.noCommand = true
 	if not desktop.target.is_empty() or desktop.target_prompt.visible or proof.changes != [true, false] \
 			or not proof.requests.is_empty(): return "Escape did not cancel the ordinary target"
 	proof.cancelled = true

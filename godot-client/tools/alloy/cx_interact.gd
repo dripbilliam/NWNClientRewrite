@@ -36,14 +36,21 @@ func mouse_input(event: InputEvent) -> bool:
 	if session._alloy_renderer.free_active(): return false
 	return mouse.event_input(self, event)
 
+# A gameplay prompt can outlive focus or precede this input owner. Give
+# subsequent clicks their own identity without opening the prompt in CX
+# again. A pending preview or deferred activation belongs to the old press.
+func _resume_prompt() -> void:
+	_admission = 0
+	var live: bool = _current() and _target_desktop == ui.desktop and not _target_desktop.target.is_empty()
+	if live or mouse.target_serial != 0: _target_serial += 1
+	mouse.target_serial = _target_serial if live else 0
+
 func release_mouse() -> void:
 	# The window input node can survive a controlled-actor change. Discard
 	# presses, double-click history and hover belonging to this mouse only.
 	if _mouse_active and is_instance_valid(session.world_input) and session.world_input.alloy_mouse == mouse:
 		session.world_input._clear_pointer_state()
-	if mouse.target_serial != 0:
-		_target_serial += 1
-		mouse.target_serial = 0
+	_resume_prompt()
 	if _mouse_active and not session._alloy_renderer.free_active():
 		_tab_clear(view, _target_serial, false)
 		mouse.release(self)
@@ -71,12 +78,13 @@ func _target_changed(active: bool) -> void:
 	if not active and mouse.target_serial == 0: return
 	_target_serial += 1
 	mouse.target_serial = _target_serial if active else 0
-	_admission = mouse.target_serial
+	_admission = 0
 	if not active:
 		_tab_clear.call_deferred(view, _target_serial, ui.get_window().has_focus())
 	if active and _active and _current() and _target_desktop == ui.desktop:
 		# Prompt creation can run in another CX callback. Do not enter the
 		# native dispatcher until it has returned. Never reuse a new prompt.
+		_admission = _target_serial
 		_activate_target.call_deferred(view, _target_serial, ui.desktop.target)
 
 func _owns_target(owner: int, serial: int, binding: Dictionary) -> bool:
@@ -90,8 +98,9 @@ func _owns_target(owner: int, serial: int, binding: Dictionary) -> bool:
 	return is_instance_valid(order) and order.has_pointer_owner(lease)
 
 func _activate_target(owner: int, serial: int, binding: Dictionary) -> void:
-	if serial == 0 or _admission != serial or not _owns_target(owner, serial, binding): return
+	if serial == 0 or _admission != serial: return
 	_admission = 0
+	if not _owns_target(owner, serial, binding): return
 	var pointer = session.world_input
 	if not is_instance_valid(pointer) or pointer.registry != ui.world_registry: return
 	var hovered := int(pointer.presented_hover)
@@ -192,6 +201,7 @@ func retire() -> String:
 	if is_instance_valid(ui) and ui.speech_source_retired.is_connected(_source_retired):
 		ui.speech_source_retired.disconnect(_source_retired)
 	_target_desktop = null
+	mouse.target_serial = 0
 	_admission = 0
 	_disclosures_changed = false
 	if _source != null:
@@ -250,6 +260,7 @@ func sync(epoch: int, visible := true) -> String:
 		_last_view = id
 		_target_desktop = ui.desktop
 		_target_desktop.target_changed.connect(_target_changed)
+		_resume_prompt()
 		ui.speech_source_retired.connect(_source_retired)
 	_active = visible
 	_mouse_active = true
