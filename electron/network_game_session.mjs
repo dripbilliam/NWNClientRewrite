@@ -185,6 +185,13 @@ export class NetworkGameSession extends EventEmitter {
  }
  async receive(bytes,receivedAt=Date.now(),entryIngress=null){
   if(this.closed)return;
+  // Keep the CX consent token, armed keys and policy on the ordered native
+  // path. Only a synchronous claim consumes the original server frame.
+  if(this.characterConfirmed&&this.phase!=='transferring'&&bytes?.[0]===80&&bytes[1]===54&&
+     (bytes[2]===66||bytes[2]===68||bytes[2]===71)&&isNetworkBytes(bytes)){
+   try{if(this.nativeCxDevice?.(bytes)===true)return;}
+   catch{throw new Error('Native CX device delivery failed');}
+  }
   if(bytes?.[0]===80&&bytes[1]===31&&[6,7].includes(bytes[2])&&!this.#hasAdmittedDmRole())return;
   if (bytes?.[0] === 80 && bytes[1] === 33 && isNetworkObjectDebugMinor(bytes[2]) && !this.#dmObjectDebug) return;
   let message;
@@ -1474,6 +1481,7 @@ export class NetworkGameSession extends EventEmitter {
  }
  finish(){
   if(this.closed)return;
+  this.nativeCxDevice=null;
   this.#peerAdmitted=false;
   this.#ordinaryConnection=false;
   this.#dmCreatorPalettes=null;
