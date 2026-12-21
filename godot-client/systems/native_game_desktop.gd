@@ -242,12 +242,17 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	if not quickbar.alloy_quickbar:
 		if owner_ui.inventory.retained_item_icons:owner_ui.inventory.icons.prepared.connect(item_icon_prepared)
 		else:owner_ui.inventory.icons.completed.connect(item_icon_ready)
-	var quick_chat_layer := CanvasLayer.new()
-	quick_chat_layer.layer = ui.layer.layer + 1
-	add_child(quick_chat_layer)
-	quick_chat = preload("res://systems/native_quick_chat.gd").new()
-	quick_chat_layer.add_child(quick_chat)
-	quick_chat.configure(ui,quick_chat_layer)
+	if ui.alloy_party:
+		quick_chat = preload("res://systems/native_data/quick_chat_menu.gd").new()
+		add_child(quick_chat)
+		quick_chat.configure(ui)
+	else:
+		var quick_chat_layer := CanvasLayer.new()
+		quick_chat_layer.layer = ui.layer.layer + 1
+		add_child(quick_chat_layer)
+		quick_chat = preload("res://systems/native_quick_chat.gd").new()
+		quick_chat_layer.add_child(quick_chat)
+		quick_chat.configure(ui,quick_chat_layer)
 	quick_chat.request.connect(command)
 	owner_ui.inventory.item_context.ability_selected.connect(item_menu_ability)
 	owner_ui.inventory.item_context.spell_entries=func():return spell_branches(8)
@@ -335,7 +340,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	Timing.finish("snapshot_ui_desktop_transient_ms",began); began=Timing.begin()
 	objects=raw_objects; generation=epoch; area_id=area; actor_id=controlled
 	if is_instance_valid(book_frame): prime_entry_spellbook_icons()
-	if is_instance_valid(quick_chat) and not objects.has(actor_id): quick_chat.dismiss()
+	if is_instance_valid(quick_chat) and quick_chat.visible and quick_chat.lease.ticket.get("scope") != quick_chat_scope(): quick_chat.dismiss()
 	if is_instance_valid(book) and preparation.observe(actor(),[generation,area_id,actor_id],Time.get_ticks_msec()) and not book.loadouts.active():
 		signatures.erase("book")
 	Timing.finish("snapshot_ui_desktop_objects_ms",began); began=Timing.begin()
@@ -370,6 +375,12 @@ func retain_replaced_raw_state(replacement: Dictionary) -> void:
 			raw_data_retirements+=1; return
 		ancestor=ancestor.get_parent()
 func actor() -> Dictionary: return objects.get(actor_id,{})
+func quick_chat_scope() -> Array:
+	if closed or not owner_ui.presentation_admitted or owner_ui.playing_options_active: return []
+	var member := world_action_target(actor_id)
+	if member.get("type") != 5: return []
+	if owner_ui.alloy_party and (world_member_lifetime(actor_id) == null or not CreatureRadial.integer(member.native,9007199254740991) or member.native <= 0): return []
+	return [generation,area_id,actor_id,member.native,member.lifetime]
 func dm_creator_scope() -> Array:
 	if closed or not owner_ui.presentation_admitted or generation<0 or area_id<0:return []
 	var permission:=PlayerIdentity.permission(state.get("gameMasterPermission"))
@@ -2365,8 +2376,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif bindings.action_matches(62,event): open_keyboard_self_radial(); get_viewport().set_input_as_handled()
 		elif bindings.action_matches(64,event):
-			if owner_ui.presentation_admitted and is_instance_valid(quick_chat) and actor().get("objectType")==5:
-				quick_chat.open([generation,area_id,actor_id])
+			if is_instance_valid(quick_chat): quick_chat.open(quick_chat_scope())
 			get_viewport().set_input_as_handled()
 	else:
 		var panels:={KEY_C:"character",KEY_M:"map",KEY_J:"journal",KEY_O:"options",KEY_R:"rest"}

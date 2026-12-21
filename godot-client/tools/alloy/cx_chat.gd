@@ -178,6 +178,23 @@ func blocks_pointer(point: Vector2) -> bool:
 	_failure = str(hit)
 	return false
 
+# The game publishes an installed category on each key or selection edge.
+# Keep every child, including empty translations. CX chooses visible rows.
+func voice_page(revision: int, rows: Array) -> void:
+	if not _attached():
+		if not rows.is_empty(): _failure = "Quick Chat opened without a live CX owner"
+		return
+	var hotkeys := PackedInt32Array()
+	var labels := []
+	for row in rows:
+		if not row is Dictionary:
+			_failure = "Invalid QUICKCHAT.gff category child"
+			return
+		hotkeys.append(int(row.get("Hotkey", 0)))
+		labels.append(ui.text.raw({"strRef":row.get("Text", -1)}))
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_voice_page", generation, view, revision, hotkeys, labels)
+	if not error.is_empty(): _failure = error
+
 func prime_tell(name: String) -> void:
 	_tell(name, false)
 
@@ -195,6 +212,10 @@ func _receive() -> String:
 		if not event is Array: return str(event)
 		if event.is_empty(): return dialog.receive(self)
 		match event[0]:
+			"voice":
+				var menu = ui.desktop.quick_chat
+				if is_instance_valid(menu): menu.select_row(event[1], event[2])
+				if not _failure.is_empty(): return _failure
 			"notice":
 				append_message({"text":event[4], "system":true})
 			"copy":
@@ -274,8 +295,19 @@ func _input(event: InputEvent) -> void:
 		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release(Bindings.physical(event))
 		return
 	if not is_instance_valid(ui) or ui.closed or not _failure.is_empty() or not ui.presentation_admitted \
-			or ui.playing_options_active or ui.modal_order.has_live_top(): return
-	var inventory = ui.inventory.alloy_inventory
+			or ui.playing_options_active: return
+	var voice_only: bool = ui.modal_order.has_live_top()
+	if voice_only:
+		var menu = ui.desktop.quick_chat
+		if not event is InputEventMouse or not is_instance_valid(menu) or not menu.visible or not menu.lease.admits(): return
+		# Only the current CX chooser can accept presses through this lease.
+		# Let CX receive motion and release for a drag outside its rectangle.
+		if event is InputEventMouseButton and event.pressed:
+			var pixel := Vector2i((get_viewport().get_final_transform() * event.position).floor())
+			var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_hit", generation, view, pixel.x, pixel.y)
+			if not hit is int: _failure = str(hit)
+			if hit != 2: return
+	var inventory = null if voice_only else ui.inventory.alloy_inventory
 	# The installed PNL_DIALOG can be admitted during HUD suspension.
 	# Keep all unrelated shortcuts and hidden HUD widgets inactive.
 	var inventory_only: bool = is_instance_valid(inventory) and inventory.revealed()
@@ -290,8 +322,8 @@ func _input(event: InputEvent) -> void:
 	elif not active() or not _focused:
 		return
 	var dispatched: Variant
-	var bar = null if inventory_only or dialog_only else ui.desktop.quickbar_frame.cx_bar
-	var spells = null if inventory_only or dialog_only else ui.desktop.alloy_spells
+	var bar = null if voice_only or inventory_only or dialog_only else ui.desktop.quickbar_frame.cx_bar
+	var spells = null if voice_only or inventory_only or dialog_only else ui.desktop.alloy_spells
 	if event is InputEventKey:
 		if not event.pressed: return
 		var focus := get_viewport().gui_get_focus_owner()
@@ -361,7 +393,7 @@ func _input(event: InputEvent) -> void:
 			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
 		# UiHost gets first refusal. For a drag from our trade, CX picks
 		# the destination from the window position on the actual release.
-		if not dialog_only and dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \
+		if not voice_only and not dialog_only and dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \
 				and is_instance_valid(ui.barter) and ui.barter.active():
 			if ui.barter.view.release_offer(event.position, bool(dispatched & 1) or blocks_pointer(event.position)):
 				dispatched |= 1

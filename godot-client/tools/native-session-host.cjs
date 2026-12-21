@@ -167,6 +167,11 @@ if(hudFixture&&(chatTrial||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||p
    !process.argv.includes('--server=127.0.0.1:5135')||!process.argv.includes('--native-shadow-lights=4')||
    !process.argv.includes('--detailed-profiling=off')))
  throw Error('CX HUD fixture checks require the isolated untimed client on 5135');
+const voiceMenuTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_VOICE_MENU_CHECK==='1';
+if(voiceMenuTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135')||
+   process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_PLATE_INPUT_CHECK!=='1'||
+   process.env.NWNANALOG_ALLOY_PLATE_QUICK_CHAT_CHECK==='1'||process.env.NWNANALOG_ALLOY_MEMBER_CHECK==='1'))
+ throw Error('The voice chooser check requires the isolated solo DensePerf nameplate run on 5135');
 const selfTellCheck=chatTrial&&process.env.NWNANALOG_ALLOY_SELF_TELL_CHECK==='1';
 if(chatTrial&&(!process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'))
  throw Error('CX chat checks require the isolated renderer trial');
@@ -1194,7 +1199,21 @@ async function finish(reason){
     report.macroVerified=require('./alloy/macro_receipts.cjs').verified(first,report);
     if(!report.macroVerified)report.failure??='Incomplete native macro edit, server character export or restoration';
    }
-   const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   if(voiceMenuTrial){
+    const proof=rejoined?.voiceMenu,events=report.alloyVoiceSends;
+    const expected=[['open',0],['dismiss',0],['open',0],['select',87],['select',68,4]];
+    report.voiceMenuVerified=!!(functionalOnly&&proof?.success&&proof.legacyIdle&&proof.staleRejected&&proof.staleClickRejected&&proof.released&&proof.requests===1&&proof.received===1&&
+     proof.bubble?.vertices>0&&proof.expired>proof.presented&&proof.events?.length===expected.length&&
+     proof.first?.rows?.length===5&&proof.first.vertices>0&&proof.dismissed?.open===false&&proof.reopened?.vertices>0&&
+     proof.branch?.rows?.length===9&&proof.branch.vertices>0&&proof.hovered?.hover===proof.row&&
+     proof.hovered?.rows?.[proof.row]?.key===68&&proof.closed?.open===false&&proof.closed?.vertices===0&&events?.length===expected.length&&
+     expected.every(([operation,selection,sound],i)=>{
+      const row=events[i];
+      return row.operation===operation&&row.selection===selection&&row.quickChat===sound&&row.open===(operation!=='dismiss')&&
+       row.actorId===rejoined.controlled?.id&&row.generation===rejoined.epoch&&row.connection===rejoined.connection&&row.areaId===rejoined.area_id;
+     }));
+   }
+   const complete=(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -2712,6 +2731,9 @@ async function finish(reason){
        actorId:input.actorId,widgetSerial:input.widgetSerial,clientKnownLifetime:input.clientKnownLifetime,
        actionId:input.actionId,groupId:input.groupId,requestId:input.requestId,sent:true});
     }
+    if(voiceMenuTrial&&message.kind==='native-panel'&&message.panel==='quick-chat-menu'&&result?.sent===true)
+     (report.alloyVoiceSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,actorId:input.actorId,
+      operation:input.operation,selection:input.selection,open:input.open,quickChat:input.quickChat});
     if(message.kind==='native-panel'&&message.panel==='journal'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1'&&result?.sent===true)
      (report.alloyJournalSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:input.actorId,open:input.open,lifetime:input.journalLifetime,sent:true});

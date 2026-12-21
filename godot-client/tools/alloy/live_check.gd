@@ -1310,6 +1310,13 @@ func _process(_delta: float) -> void:
 					if not issue.is_empty():
 						_fail(issue)
 						return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_VOICE_MENU_CHECK") == "1":
+					_advance("CX voice menu", 35)
+					var issue: String = await preload("res://tools/alloy/voice_menu_check.gd").run(self, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_PLATE_QUICK_CHAT_CHECK") == "1":
 					_advance("CX Quick Chat speech", 30)
 					var issue: String = await preload("res://tools/alloy/plate_quick_chat_check.gd").run(self, session.world, current)

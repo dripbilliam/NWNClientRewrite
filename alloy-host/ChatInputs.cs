@@ -21,6 +21,12 @@ public static unsafe partial class LiveClient
         return chat;
     }
 
+    private static void ReleaseChatArea()
+    {
+        try { _chat?.ReleaseVoice(); }
+        finally { ChatService.ReleaseStandaloneArea(); }
+    }
+
     internal static void ReleaseChat()
     {
         try
@@ -30,8 +36,12 @@ public static unsafe partial class LiveClient
         }
         finally
         {
-            try { ChatService.ReleaseStandalone(); }
-            finally { _chat = null; }
+            try { _chat?.ReleaseVoice(); }
+            finally
+            {
+                try { ChatService.ReleaseStandalone(); }
+                finally { _chat = null; }
+            }
         }
     }
 
@@ -59,6 +69,7 @@ public static unsafe partial class LiveClient
                 catch { ReleaseChat(); throw; }
             }
             if (!ChatService.StandaloneAreaActive) ChatService.BeginStandaloneArea();
+            if (_chat.VoiceWindow == null) _chat.InstallVoice();
             StartDialog(_chat, (uint)keys[2], (uint)keys[6]);
             return 0;
         }
@@ -94,8 +105,29 @@ public static unsafe partial class LiveClient
             if ((InputBit(modal) || !front) && DialogService.StandaloneStock) _area!.CancelConversationPointer();
             bool prior = chat.Focused;
             chat.Focused = InputBit(focused);
-            if (prior && !chat.Focused) ChatService.StandaloneFocusLost();
+            if (prior && !chat.Focused)
+            {
+                ChatService.StandaloneFocusLost();
+                VoiceMenu.Panel.CancelGrab();
+            }
             ChatService.SetStandaloneClock(hour, minutesPerHour);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxVoicePage(int generation, long view, long revision, int count, int* keys, byte** labels)
+    {
+        try
+        {
+            var chat = Chat(generation, view);
+            if (count < 0 || count > ushort.MaxValue || count != 0 && (keys == null || labels == null))
+                throw new InvalidDataException("Invalid Quick Chat category.");
+            var rows = new (byte Hotkey, string Text)[count];
+            for (int i = 0; i < count; ++i)
+                rows[i] = (checked((byte)keys[i]), Text(labels[i]));
+            chat.SetVoicePage(revision, count == 0 ? null : rows);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -205,9 +237,11 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            Chat(generation, view);
+            var chat = Chat(generation, view);
             var hit = CX.Framework.GameGate.InGame ? UiHost.HitTest(x, y) : null;
-            *result = ChatService.OwnsStandaloneWindow(hit) || hit != null && hit == DialogService.StandaloneWindow ||
+            // Identify CX's own voice hit for the active game menu lease.
+            *result = hit != null && hit == chat.VoiceWindow ? 2 :
+                ChatService.OwnsStandaloneWindow(hit) || hit != null && hit == DialogService.StandaloneWindow ||
                 DialogService.StandaloneStock && (_area!.ConversationCaptured || _area.ConversationHit(x, y) != -2) ? 1 : 0;
             return 0;
         }
@@ -388,6 +422,82 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
         Events.Enqueue(("typing", eventType, mode, "", ""));
     }
 
+    internal Window? VoiceWindow { get; private set; }
+    private long _voiceRevision;
+    private readonly bool _checkVoice = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_VOICE_MENU_CHECK") == "1";
+
+    internal void InstallVoice()
+    {
+        if (VoiceWindow != null) throw new InvalidOperationException("Quick Chat is already registered.");
+        VoiceWindow = VoiceMenu.NewWindow();
+        VoiceMenu.Panel.Select = index => Events.Enqueue(("voice", index, _voiceRevision, "", ""));
+    }
+
+    // Category changes invalidate uncollected clicks, but not the other chat events.
+    private void DropVoiceEvents()
+    {
+        for (int n = Events.Count; n > 0; --n)
+        {
+            var action = Events.Dequeue();
+            if (action.Kind != "voice") Events.Enqueue(action);
+        }
+    }
+
+    internal void SetVoicePage(long revision, (byte Hotkey, string Text)[]? rows)
+    {
+        if (VoiceWindow == null || revision <= _voiceRevision)
+            throw new InvalidOperationException("Stale Quick Chat category.");
+        VoiceMenu.StandaloneCategory = rows;
+        _voiceRevision = revision;
+        DropVoiceEvents();
+    }
+
+    internal void ReleaseVoice()
+    {
+        if (VoiceWindow is not { } window) return;
+        try
+        {
+            VoiceMenu.ReleaseStandaloneCategory();
+            _voiceRevision = 0;
+            DropVoiceEvents();
+        }
+        finally
+        {
+            VoiceMenu.Panel.Select = null;
+            UiHost.Unregister(window);
+            VoiceWindow = null;
+        }
+    }
+
+    private object? VoiceStats()
+    {
+        if (!_checkVoice) return null;
+        var panel = VoiceMenu.Panel;
+        // Probe CX's actual clipped hit bands in physical window pixels.
+        var first = new int[panel.Entries.Length];
+        var last = new int[panel.Entries.Length];
+        Array.Fill(first, -1);
+        for (int y = (int)MathF.Ceiling(panel.Y); y < panel.Y + panel.H; ++y)
+        {
+            int row = panel.RowAt(y);
+            if (row < 0) continue;
+            if (first[row] < 0) first[row] = y;
+            last[row] = y;
+        }
+        return new
+        {
+            window = VoiceWindow is { } registered && UiHost.Windows.Contains(registered),
+            open = panel.Open, floating = panel.Floating, hidden = panel.Hidden, alpha = panel.Alpha,
+            x = panel.X, y = panel.Y, w = panel.W, h = panel.H, revision = _voiceRevision,
+            vertices = VoiceMenu.StandaloneVertices, hover = panel.Hover,
+            rows = panel.Entries.Select((entry, i) => new
+            {
+                index = entry.Index, key = (int)entry.Key, text = entry.Text,
+                y = first[i] < 0 ? -1 : (first[i] + last[i]) / 2
+            }).ToArray()
+        };
+    }
+
     internal object Stats()
     {
         var main = ChatService.MainWindow;
@@ -427,6 +537,7 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
             active = ChatService.StandaloneAreaActive, keyboard = ChatService.WantsKey,
             editing = ChatService.IsTyping, length = ChatService.Edit.Length,
             panel, gear = ChatWindow.GearW, foreground = !CX.Framework.DesktopNotify.Background,
+            voice = VoiceStats(),
             pending = Events.Count, x = main?.X, y = main?.Y, w = main?.W, h = main?.H
         };
     }

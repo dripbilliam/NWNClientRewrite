@@ -25,7 +25,7 @@ static func _current(check, world, visit: Dictionary, ui, proof: Dictionary) -> 
 
 static func _legacy_idle(ui, drained := true) -> bool:
 	var script = ui.script_floating
-	if not ui.floating_rows.is_empty() or not ui.feedback.floating.is_empty() or not is_instance_valid(script): return false
+	if ui.popup_fonts != null or not ui.floating_rows.is_empty() or not ui.feedback.floating.is_empty() or not is_instance_valid(script): return false
 	if ui.feedback.combat_text != ui.alloy_plates.combat_feedback or script.combat_text != ui.alloy_plates.combat_text: return false
 	if script.overlay != null or script.resources != null or script.fonts != null or script.art != null \
 			or not script.anchor_reader.is_null() or not ui.script_floating_anchor_query.is_null(): return false

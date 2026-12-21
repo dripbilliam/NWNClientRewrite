@@ -246,7 +246,8 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
 	inventory_windows=preload("res://systems/native_inventory_windows.gd").new(); add_child(inventory_windows); inventory_windows.configure(self,catalog,cache_path,layout)
 	skin_owner=UiSkin.new(); add_child(skin_owner); skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme()); skin_owner.configure(catalog,cache_path)
-	popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
+	if not alloy_party:
+		popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
 	popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout,alloy_party)
 	popup_preferences=_popup_preferences(popup_options.values)
 	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,catalog,cache_path,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
@@ -1436,7 +1437,7 @@ func refresh_examine_properties() -> void:
 	var details:=ItemPropertyText.project(examine_message.get("properties",[]),text,int(examine_message.get("actorId",controlled_id)),alloy_party)
 	if examine.refresh_properties(details.properties,details.warnings,int(examine_message.targetId),revision): request_examine_tables()
 func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
-	if is_instance_valid(desktop) and is_instance_valid(desktop.quick_chat) and desktop.quick_chat.blocks_pointer(point): return true
+	if not alloy_party and is_instance_valid(desktop) and is_instance_valid(desktop.quick_chat) and desktop.quick_chat.blocks_pointer(point): return true
 	if not presentation_enabled:
 		if alloy_party and presentation_admitted and not playing_options_active and is_instance_valid(chat) \
 				and is_instance_valid(conversation) and conversation.opened and chat.blocks_pointer(point): return true

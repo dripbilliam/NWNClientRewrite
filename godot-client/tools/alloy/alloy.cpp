@@ -216,6 +216,7 @@ struct Client {
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
+ int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
  int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
  int (*cx_chat_key)(int, int64_t, int, int, int, int, const char*, const char*, int*);
@@ -623,6 +624,7 @@ void bind_client() {
  bind("CxPlateSpeakers", api.cx_plate_speakers);
  bind("CxChatBegin", api.cx_chat_begin);
  bind("CxChatState", api.cx_chat_state);
+ bind("CxVoicePage", api.cx_voice_page);
  bind("CxChatRoster", api.cx_chat_roster);
  bind("CxChatLine", api.cx_chat_line);
  bind("CxChatKey", api.cx_chat_key);
@@ -1514,7 +1516,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
-                CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
+                CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarOpen,
@@ -1725,6 +1727,7 @@ Method methods[] = {
  {Op::CxPlateSpeakers, "cx_plate_speakers", "ia", {"generation", "speakers"}},
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
  {Op::CxChatState, "cx_chat_state", "iliiiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground", "modal" }},
+ {Op::CxVoicePage, "cx_voice_page", "illIa", {"generation", "view", "revision", "hotkeys", "labels" }},
  {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
  {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
  {Op::CxChatKey, "cx_chat_key", "iliiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "entered", "paste" }},
@@ -1969,7 +1972,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int64_t number;
    as_int(&number, value);
    if (code == 'l' && ((method.op == Op::ActionQueueButton && i == 4) ||
-                      (method.op == Op::EffectButton && i == 5))) button_serial = number;
+                      (method.op == Op::EffectButton && i == 5) ||
+                      (method.op == Op::CxVoicePage && i == 2))) button_serial = number;
    else if (code == 'l' && (i == 2 || i == 3) &&
             (method.op == Op::CxPlateObject || method.op == Op::CxPlateLine ||
              method.op == Op::CxPlateNote || method.op == Op::CxCombatText || method.op == Op::CxPlateWithdraw))
@@ -2805,6 +2809,21 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CxChatState: {
    rc = client.cx_chat_state(integers[0], signed64, integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  }
+  case Op::CxVoicePage: {
+   PackedInput keys(args[3], as_indices);
+   Variant labels(args[4]);
+   if (Variant(labels, "size", nullptr, 0).integer() != keys.count) return "Inconsistent Quick Chat category";
+   std::vector<std::string> names(keys.count);
+   std::vector<const char*> rows(keys.count);
+   for (int i = 0; i < keys.count; i++) {
+    Variant label(labels, i);
+    if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Invalid Quick Chat label";
+    names[i] = Text(label.data).bytes();
+    rows[i] = names[i].c_str();
+   }
+   rc = client.cx_voice_page(integers[0], signed64, button_serial, keys.count, keys.indices(), rows.data());
    break;
   }
   case Op::CxChatRoster: {

@@ -501,7 +501,7 @@ public static unsafe partial class LiveClient
                                 try { ReleasePlates(); }
                                 finally { ReleaseDialog(); }
                             }
-                            finally { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
+                            finally { ReleaseChatArea(); }
                         }
                         finally
                         {
