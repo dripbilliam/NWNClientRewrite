@@ -24,6 +24,7 @@ var previous_connection := -1
 var _connect_sample := {}
 var _chooser_sample := {}
 var _chooser_prompt := {}
+var _record_probe
 var profile_submitted := false
 var _first_axis := Vector3.ZERO
 var _peak := 0.0
@@ -1193,6 +1194,12 @@ func _check_chooser(lobby, renderer) -> String:
 		if not record_error.is_empty() or not proof.has("record"): return record_error
 	if result.has("connectStatus") and not proof.has("confirm"):
 		return _open_chooser_prompt(lobby, chooser, panel, choices[0])
+	if result.has("connectStatus") and not proof.get("recordTabs", {}).get("restored", false):
+		if not roster.get("record") is Dictionary: return "Character record disappeared before Play"
+		if _record_probe == null: _record_probe = preload("res://tools/alloy/chooser_record_check.gd").new()
+		var issue: String = _record_probe.poll(session.root, lobby, chooser, proof, roster.record)
+		if not issue.is_empty() or not proof.get("recordTabs", {}).get("restored", false): return issue
+		_record_probe = null
 	if not session.probe_browser_click(chooser, "playbutton", 3):
 		var at: Rect2 = chooser.bounds("playbutton")
 		proof.playHit = [str(at),chooser.pick(at.get_center()),str(chooser.slot_bounds(29)),str(chooser.slot_bounds(16)),str(chooser.slot_bounds(65)),chooser.presented,chooser.view]

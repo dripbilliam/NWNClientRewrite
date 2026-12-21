@@ -16,7 +16,16 @@ class Work extends RefCounted:
 	func run() -> void:
 		var began:=Time.get_ticks_usec(); var resolved: Dictionary=tables.duplicate()
 		resolved._native_resolved_ruleset=Values.resolved_ruleset(tables)
-		result={"record":Record.compute(source.recordSource,resolved) if source.has("recordSource") else {},"skills":Skills.compute(source.skillSource,resolved) if source.has("skillSource") else {},"spells":Spells.compute(source.spellSource,resolved) if source.has("spellSource") else {}}
+		# Native BIC records use the same stats for all three pages. Keep this
+		# result local to this job's character, table snapshot and revision.
+		var skills := Skills.compute(source.skillSource,resolved) if source.has("skillSource") else {}
+		result={"record":{},"skills":skills,"spells":{}}
+		if source.has("recordSource"):
+			var shared: bool=skills.get("ready",false) and source.recordSource.get("stats")==source.skillSource
+			result.record=Record.compute(source.recordSource,resolved,skills if shared else {})
+		if source.has("spellSource"):
+			var shared: bool=not skills.is_empty() and source.spellSource.get("stats")==source.skillSource
+			result.spells=Spells.compute(source.spellSource,resolved,skills if shared else {})
 		var dependencies: Array=[]
 		for projection in result.values():
 			for name in projection.get("dependencies",[]): if not dependencies.has(name): dependencies.append(name)

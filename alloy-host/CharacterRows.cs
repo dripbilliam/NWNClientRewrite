@@ -86,7 +86,7 @@ internal sealed partial class LiveArea
     // is invariant across all eight clips on both installed row controls.
     private const int SheetRowChain = 256 - 4;
 
-    private static DbId SheetRowLabel(DbId scene, DbId button, string hook, string value, int width)
+    private static DbId SheetRowLabel(DbId scene, DbId button, string hook, ReadOnlySpan<byte> value, int width, bool lost = false)
     {
         DbId text = TextObjects.Create(scene, 1);
         if (text.IsNull) throw new InvalidOperationException("CX refused the character row label.");
@@ -104,8 +104,8 @@ internal sealed partial class LiveArea
             TextSlots.SetAlignment(text, number ? .5f : 0);
             TextSlots.SetAlignmentVertical(text, .5f);
             TextSlots.SetTextWrapping(text, false);
-            TextSlots.SetColorDefault(text, 1, 1, 1, 1);
-            TextSlots.SetText(text, PanelTextBytes(value));
+            TextSlots.SetColorDefault(text, 1, lost ? .1f : 1, lost ? .1f : 1, 1);
+            TextSlots.SetText(text, value);
             TextSlots.RefreshDisplay(text);
             DbAnim.ComposeFor(text);
             return text;
@@ -121,6 +121,14 @@ internal sealed partial class LiveArea
             icon.Length > 16 || !System.Text.Ascii.IsValid(icon) || icon.Length > 0 && string.IsNullOrWhiteSpace(icon))
             throw new InvalidDataException($"Invalid or out-of-order character row {page}/{entry}.");
 
+        AddSheetRowControl(_sheetScene, _rowList, _rowScene, _sheetRows, SheetRowChain, page, definition,
+            PanelTextBytes(label), icon, PanelTextBytes(value), false);
+    }
+
+    private static void AddSheetRowControl(DbId scene, DbId list, DbId rowScene, List<SheetRowOwner> rows, int chain,
+        int page, int definition, ReadOnlySpan<byte> label, string icon, ReadOnlySpan<byte> value, bool lost)
+    {
+        int entry = rows.Count;
         var row = new SheetRowOwner(definition, icon);
         try
         {
@@ -129,26 +137,26 @@ internal sealed partial class LiveArea
             {
                 // Attachment inherits the list's scene. Move only the row tree
                 // into its own viewport, keeping the rail on the fixed page.
-                row.Button = PartyControl(model, _sheetScene, _rowList, "listitem");
-                ObjectSlots.JoinScene(row.Button, Facade.ObjectShell(row.Button), _rowScene, SceneDb.SceneFacade[_rowScene.Index]);
+                row.Button = PartyControl(model, scene, list, "listitem");
+                ObjectSlots.JoinScene(row.Button, Facade.ObjectShell(row.Button), rowScene, SceneDb.SceneFacade[rowScene.Index]);
             }
-            else if (entry % SheetRowChain == 0)
+            else if (entry % chain == 0)
             {
-                DbAnim.PartGetWorld(SheetPart(_sheetRows[^1].Button, "next"), out var position, out var rotation);
-                row.Button = PartyControl(model, _rowScene);
+                DbAnim.PartGetWorld(SheetPart(rows[^1].Button, "next"), out var position, out var rotation);
+                row.Button = PartyControl(model, rowScene);
                 MapPose(row.Button, position, rotation);
             }
-            else row.Button = PartyControl(model, _rowScene, _sheetRows[^1].Button, "next");
+            else row.Button = PartyControl(model, rowScene, rows[^1].Button, "next");
             SetScrollClip(row.Button, "uncheckedup");
             if (icon.Length != 0)
             {
-                row.Image = PartyControl("gui_icon_1x1s", _rowScene, row.Button, "icon");
+                row.Image = PartyControl("gui_icon_1x1s", rowScene, row.Button, "icon");
                 if (ObjectTex.Replace(row.Image, "gui_replace01", icon, kind: TexKind.Plain) != 1)
                     throw new InvalidDataException($"Missing CX character row image {icon}.");
             }
-            row.Name = SheetRowLabel(_rowScene, row.Button, "text", label, page == 1 ? 250 : 280);
-            if (page == 1) row.Value = SheetRowLabel(_rowScene, row.Button, "value", value, 33);
-            _sheetRows.Add(row);
+            row.Name = SheetRowLabel(rowScene, row.Button, "text", label, page == 1 ? 250 : 280);
+            if (page == 1) row.Value = SheetRowLabel(rowScene, row.Button, "value", value, 33, lost);
+            rows.Add(row);
         }
         catch { row.Release(); throw; }
     }
@@ -193,16 +201,16 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("Missing or detached CX character list.");
     }
 
-    private (int Total, int Step) SheetRowExtent()
+    private static (int Total, int Step) SheetRowExtent(DbId list, List<SheetRowOwner> rows)
     {
-        if (_sheetRows.Count == 0) return (0, 0);
+        if (rows.Count == 0) return (0, 0);
         HitFeed.Sync();
         const float unit = TextObjects.UnitPerPixel;
-        DbId first = _sheetRows[0].Button, last = _sheetRows[^1].Button;
+        DbId first = rows[0].Button, last = rows[^1].Button;
         float firstY = SceneDb.ObjWorld[first.Index].Translation.Y;
         float lastTop = SceneDb.HitObjBMax[last.Index].Y;
         int step = (int)MathF.Round((firstY - PanelHook(first, "next").Y) / unit);
-        int total = (int)MathF.Round((PanelHook(_rowList, "top").Y - lastTop) / unit) + step;
+        int total = (int)MathF.Round((PanelHook(list, "top").Y - lastTop) / unit) + step;
         if (step <= 0 || total < step || lastTop <= SceneDb.HitObjBMin[last.Index].Y)
             throw new InvalidDataException("Empty or inverted CX character row extent.");
         return (total, step);
@@ -214,15 +222,8 @@ internal sealed partial class LiveArea
         if (count != _sheetRows.Count || requestedTop < 0 || pressed < -1 || pressed >= count ||
             hover < -1 || hover >= count)
             throw new InvalidDataException("Invalid character list extent, press or hover.");
-        for (int i = 0; i < count; ++i)
-        {
-            // Checkbox rows use their up pose for both normal and hover.
-            string clip = i == _sheetEntryId ? (i == pressed ? "checkeddown" : "checkedup")
-                                             : (i == pressed ? "uncheckeddown" : "uncheckedup");
-            DbId button = _sheetRows[i].Button;
-            if (DbAnim.CurrentAnimation(button) != clip) SetScrollClip(button, clip);
-        }
-        var (total, step) = SheetRowExtent();
+        SetSheetRowClips(_sheetRows, _sheetEntryId, pressed);
+        var (total, step) = SheetRowExtent(_rowList, _sheetRows);
         int top = _rowHeight == 0 ? 0 : Math.Clamp(requestedTop, 0, Math.Max(0, total - _rowHeight));
         if (_rowHeight > 0 && (!_rowsReady || top != _rowTop))
         {
@@ -233,6 +234,18 @@ internal sealed partial class LiveArea
         _rowTop = top;
         _rowsReady = true;
         return new(total, top, step, _rowHeight);
+    }
+
+    private static void SetSheetRowClips(List<SheetRowOwner> rows, int selected, int pressed)
+    {
+        for (int i = 0; i < rows.Count; ++i)
+        {
+            // Checkbox rows use their up pose for both normal and hover.
+            string clip = i == selected ? (i == pressed ? "checkeddown" : "checkedup")
+                                        : (i == pressed ? "uncheckeddown" : "uncheckedup");
+            DbId button = rows[i].Button;
+            if (DbAnim.CurrentAnimation(button) != clip) SetScrollClip(button, clip);
+        }
     }
 
     internal float BeginRowScroll(int page, float time)
@@ -310,7 +323,7 @@ internal sealed partial class LiveArea
 
     private object SheetRosterStats()
     {
-        var (total, step) = SheetRowExtent();
+        var (total, step) = SheetRowExtent(_rowList, _sheetRows);
         return new
         {
             list = _rowList.Value, parent = SceneDb.ObjAttachTo[_rowList.Index].Value,

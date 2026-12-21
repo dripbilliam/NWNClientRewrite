@@ -13,8 +13,11 @@ const TAGS := ["newcharbutton", "customcharbutton", "deletecharbutton", "playbut
 		"characters", "players", "server", "status", "localnotice"]
 const VIEWPORT := 28
 const DETAIL_VIEWPORT := 29
+const ENTRY_VIEWPORT := 30
 const THUMB := 40
 const DETAIL_THUMB := 50
+const ENTRY_THUMB := 70
+const THUMBS := [THUMB, DETAIL_THUMB, ENTRY_THUMB]
 const UP := 1
 const DOWN := 2
 const TRACK := 3
@@ -22,6 +25,7 @@ const BAR := 4
 const HOOKS := 5
 const EXTENT := 65
 const ROW := 1000
+const RECORD_ROW := 1000000
 
 var owner_ui
 var text_owner
@@ -33,6 +37,10 @@ var projection_work:
 	get: return record.work
 var record_projection: Dictionary:
 	get: return projection_work.result.get("record", {})
+var skill_projection: Dictionary:
+	get: return projection_work.result.get("skills", {})
+var spell_projection: Dictionary:
+	get: return projection_work.result.get("spells", {})
 var row_keys: Array = []
 var automatic_selection: Dictionary = {}
 var show_pregenerated: bool:
@@ -68,7 +76,7 @@ class ListScroll:
 	func scroll(amount: float) -> void:
 		top = clampi(top + roundi(amount), 0, limit)
 
-var _lists: Array[ListScroll] = [ListScroll.new(), ListScroll.new()]
+var _lists: Array[ListScroll] = [ListScroll.new(), ListScroll.new(), ListScroll.new()]
 var _drag_start := 0
 var _drag_offset := 0.0
 var _point := Vector2.ZERO
@@ -134,6 +142,7 @@ func _interactive() -> bool:
 func dismiss() -> void:
 	var leave_page: bool = page_index != 0 and is_current()
 	page_index = 0
+	record_index = 0
 	if visible: interaction_epoch += 1
 	super.dismiss()
 	set_process(false)
@@ -222,6 +231,7 @@ func _enabled() -> int:
 	return bits
 
 func _is_button(slot: int) -> bool:
+	if slot >= RECORD_ROW: return record.admits(slot - RECORD_ROW)
 	if slot >= ROW: return slot - ROW < row_keys.size() and owner_ui.can_select()
 	return slot >= 0 and slot <= 19 and (_enabled() & (1 << slot)) != 0
 
@@ -267,7 +277,7 @@ func _initialize() -> String:
 	return ""
 
 func prepare_scroll(index: int) -> String:
-	var slot := (THUMB if index == 0 else DETAIL_THUMB) + HOOKS
+	var slot: int = THUMBS[index] + HOOKS
 	var hooks: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_bounds", view, slot)
 	if not hooks is Rect2 or not hooks.is_finite() or hooks.size.y <= 0: return "Missing CX character scrollbar hooks"
 	_lists[index].size_time = Rail.size_time(Rail.size_pixels(hooks.size.y))
@@ -341,7 +351,9 @@ func sync() -> String:
 	if not issue.is_empty(): return issue
 	issue = _window(0, VIEWPORT, THUMB)
 	if not issue.is_empty() or page_index != 0: return issue
-	return _window(1, DETAIL_VIEWPORT, DETAIL_THUMB)
+	issue = _window(1, DETAIL_VIEWPORT, DETAIL_THUMB)
+	if not issue.is_empty() or record_index == 0: return issue
+	return _window(2, ENTRY_VIEWPORT, ENTRY_THUMB)
 
 func _window(index: int, body: int, thumb_slot: int) -> String:
 	var list := _lists[index]
@@ -384,10 +396,13 @@ func _change_page(index: int) -> void:
 
 func _lease() -> Array:
 	return [owner_ui.connection, interaction_epoch, owner_ui.state.get("selected"), owner_ui.native_serial,
-			owner_ui.delete_serial, page_index]
+			owner_ui.delete_serial, page_index, record_index, record.revision]
 
 func _activate(slot: int) -> void:
-	if slot >= ROW or not _interactive() or not _is_button(slot): return
+	if not _interactive() or not _is_button(slot): return
+	if slot >= RECORD_ROW:
+		record.select(slot - RECORD_ROW)
+		return
 	match slot:
 		0:
 			if page_index != 0: select_page(0)
@@ -399,7 +414,7 @@ func _activate(slot: int) -> void:
 			owner_ui.preferences.chooser_preview = not show_pregenerated
 			refresh()
 		9, 10, 11: select_page(slot - 9)
-		16: record_index = 0
+		16, 17, 18, 19: record.choose_page(slot - 16)
 
 func _choose(index: int, activate := false) -> void:
 	if not _interactive() or index < 0 or index >= row_keys.size() or not owner_ui.can_select(): return
@@ -443,8 +458,8 @@ func _key(event: InputEventKey) -> void:
 	_choose(int(next.index))
 
 func cancel_input() -> void:
-	if _held == THUMB: _lists[0].top = _drag_start
-	elif _held == DETAIL_THUMB: _lists[1].top = _drag_start
+	var thumb := THUMBS.find(_held)
+	if thumb >= 0: _lists[thumb].top = _drag_start
 	_repeat.stop()
 	_direction = 0
 	_hint = -1
@@ -452,6 +467,8 @@ func cancel_input() -> void:
 	super.cancel_input()
 
 func _list_index(slot: int) -> int:
+	if slot >= RECORD_ROW or slot == ENTRY_VIEWPORT or (slot >= ENTRY_THUMB and slot <= ENTRY_THUMB + HOOKS):
+		return 2 if page_index == 0 and record_index > 0 else -1
 	if slot >= ROW or slot in [8, VIEWPORT] or (slot >= THUMB and slot <= THUMB + HOOKS): return 0
 	if page_index == 0 and (slot == DETAIL_VIEWPORT or (slot >= DETAIL_THUMB and slot <= DETAIL_THUMB + HOOKS)): return 1
 	return -1
@@ -468,7 +485,7 @@ func _process(delta: float) -> void:
 	var index := _list_index(_held)
 	if index < 0: return
 	var list := _lists[index]
-	var thumb := THUMB if index == 0 else DETAIL_THUMB
+	var thumb: int = THUMBS[index]
 	var part := _held - thumb
 	if part == BAR:
 		var direction := -1 if _point.y < slot_bounds(thumb).position.y else 1
@@ -489,7 +506,7 @@ func _pointer_hit(event: InputEventMouse, hit: int) -> void:
 			if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				list.scroll(list.step * event.factor * (-3 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3))
 				return
-			var part := hit - (THUMB if index == 0 else DETAIL_THUMB)
+			var part: int = hit - THUMBS[index]
 			if event.button_index == MOUSE_BUTTON_LEFT and part in [0, UP, DOWN, BAR]:
 				if list.limit <= 0: return
 				_hover = -1
@@ -505,8 +522,8 @@ func _pointer_hit(event: InputEventMouse, hit: int) -> void:
 					list.scroll(-list.step if part == UP else list.step)
 				return
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			if _is_button(hit) and hit < ROW: _press_scope = _lease()
-			if hit >= ROW and _is_button(hit):
+			if (hit < ROW or hit >= RECORD_ROW) and _is_button(hit): _press_scope = _lease()
+			if hit >= ROW and hit < RECORD_ROW and _is_button(hit):
 				_held = hit
 				_pressed = hit
 				_hover = hit
@@ -519,7 +536,7 @@ func _pointer_hit(event: InputEventMouse, hit: int) -> void:
 			cancel_input()
 			return
 		var list := _lists[index]
-		var thumb := THUMB if index == 0 else DETAIL_THUMB
+		var thumb: int = THUMBS[index]
 		if event is InputEventMouseMotion:
 			if not event.button_mask & MOUSE_BUTTON_MASK_LEFT: cancel_input()
 			elif _held == thumb and list.travel > 0:

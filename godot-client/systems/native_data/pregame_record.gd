@@ -23,13 +23,13 @@ static func source(document: Dictionary,stats: Dictionary) -> Dictionary:
 	if types.get("Subrace")==10: result.subrace=str(root.Subrace)
 	result.merge(Details.source(document))
 	return result
-static func compute(source_data: Dictionary,tables: Dictionary) -> Dictionary:
+static func compute(source_data: Dictionary,tables: Dictionary,skills: Dictionary={}) -> Dictionary:
 	var stats: Dictionary=source_data.get("stats",{})
 	var pending:=Skills.dependencies(stats,tables,false)
 	if not pending.is_empty(): return {"ready":false,"dependencies":pending,"errors":[]}
-	var gains:=Skills.class_gains(stats,tables)
+	var gains: Array=Skills.class_gains(stats,tables) if skills.is_empty() else skills.classGains
 	if gains.is_empty(): return {"ready":false,"dependencies":[],"errors":["Pregame class stat-gain level exceeds original table storage."]}
-	var scores:=Skills.ability_scores(stats,tables,gains)
+	var scores: Array=Skills.ability_scores(stats,tables,gains) if skills.is_empty() else skills.scores
 	var classes: Array=stats.get("classes",[]).slice(0,8)
 	var details:=Details.compute(source_data,tables,classes)
 	pending.append_array(details.dependencies)

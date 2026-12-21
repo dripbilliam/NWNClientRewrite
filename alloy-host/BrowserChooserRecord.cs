@@ -40,7 +40,8 @@ internal sealed partial class LiveArea
         internal void BeginRecord(int page, int enabled, string title, string portrait)
         {
             RequireActive();
-            if (!IsChooser || _requested || page is < -1 or > 0 || (enabled & ~1) != 0 ||
+            if (!IsChooser || _requested || page is < -1 or > 3 || (enabled & ~15) != 0 ||
+                page != 0 && portrait.Length != 0 ||
                 page < 0 && (enabled != 0 || title.Length != 0 || portrait.Length != 0) ||
                 portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
                 portrait.Length != 0 && string.IsNullOrWhiteSpace(portrait))
@@ -68,6 +69,13 @@ internal sealed partial class LiveArea
                     _recordTabs[i] = PartyControl("ctl_chr_btn_tab" + (5 + i), _recordScene,
                         i == 0 ? _recordPanel : _recordTabs[i - 1], i == 0 ? "tabs" : "next");
                     SetRecordTab(i, enabled, -1);
+                }
+                if (page != 0)
+                {
+                    _recordBody = PartyControl("pnl_chrsht_skil2", _recordScene, _recordPanel, "pages");
+                    InitializeRecordRows();
+                    CreateRecordDocument("ctl_chrsht_desc", "description", "fnt_galahad14", ReadOnlySpan<byte>.Empty);
+                    return;
                 }
                 _recordBody = PartyControl("pnl_chrsht_char2", _recordScene, _recordPanel, "pages");
                 if (portrait.Length != 0)
@@ -100,7 +108,7 @@ internal sealed partial class LiveArea
         private void RequireRecord(bool document)
         {
             RequireActive();
-            if (!IsChooser || _requested || _recordPage != 0 || !View(_recordScene, _recordCamera) ||
+            if (!IsChooser || _requested || _recordPage < 0 || !View(_recordScene, _recordCamera) ||
                 !Child(_recordPanel, _recordScene, _listPage) || !Child(_recordBody, _recordScene, _recordPanel) ||
                 !Child(_recordTitle, _recordScene, _recordPanel) || !Child(_recordFooter, _recordScene, _recordPanel) ||
                 document && (!View(_recordTextScene, _recordTextCamera) ||
@@ -119,7 +127,7 @@ internal sealed partial class LiveArea
         internal void AddRecordField(string hook, string value)
         {
             RequireRecord(false);
-            if (!_recordList.IsNull || !SheetFieldNames.Contains(hook) || _recordFields.ContainsKey(hook))
+            if (_recordPage != 0 || !_recordList.IsNull || !SheetFieldNames.Contains(hook) || _recordFields.ContainsKey(hook))
                 throw new InvalidDataException("Invalid or duplicate character record field.");
             _recordFields.Add(hook, SheetLabel(_recordScene, _recordBody, WindowInputs.EncodeChat(value), hook, 1, 1, 1));
         }
@@ -127,46 +135,62 @@ internal sealed partial class LiveArea
         internal void AddRecordDetails(string font, ReadOnlySpan<byte> payload)
         {
             RequireRecord(false);
-            if (!_recordList.IsNull || font is not (TextFonts.Default or TextFonts.DialogLarge) || payload.Contains((byte)0))
+            if (_recordPage != 0 || !_recordList.IsNull || font is not (TextFonts.Default or TextFonts.DialogLarge) || payload.Contains((byte)0))
                 throw new InvalidDataException("Invalid or duplicate chooser details.");
-            try
+            try { CreateRecordDocument("ctl_chrsht_lstbx", "list", font, payload); }
+            catch { ReleaseRecord(); throw; }
+        }
+
+        private int RecordStep => _recordPage == 0 ? DetailLinePixels : 14;
+
+        private void CreateRecordDocument(string model, string hook, string font, ReadOnlySpan<byte> payload)
+        {
+            const float unit = TextObjects.UnitPerPixel;
+            _recordList = PartyControl(model, _recordScene, _recordBody, hook);
+            if (_recordPage == 0)
             {
-                _recordList = PartyControl("ctl_chrsht_lstbx", _recordScene, _recordBody, "list");
-                const float unit = TextObjects.UnitPerPixel;
-                // Unlike the in-game resizable sheet the fixed footer consumes no list height.
+                // The fixed statistics list reaches the page bottom. The separate
+                // description on Skills/Feats/Spells keeps its authored corners.
                 float bottom = -(_recordBox.Y + _recordBox.W) * unit;
                 SetSheetHookY(_recordList, "text1", bottom);
                 SetSheetHookY(_recordList, "scrollmax", bottom + DetailScrollInset * unit);
-                (_recordTextScene, _recordTextCamera) = MapScene("ctl_chrsht_lstbx");
-                _recordText = TextObjects.Create(_recordTextScene, -1);
-                if (_recordText.IsNull || TextSlots.SetFont(_recordText, font) < 0 ||
-                    TextSlots.AttachCornersToObjects(_recordText, _recordList, "text0", "text1") == 0 ||
-                    TextObjects.Of(_recordText) is not { MaxWidth: > 0, MaxHeight: > 0 } doc)
-                    throw new InvalidDataException("Missing character record details attachment or font.");
-                Vector3 top = PanelHook(_recordList, "text0");
-                _recordTextBox = new(top.X / unit, -top.Y / unit, MathF.Round(doc.MaxWidth / unit), MathF.Round(doc.MaxHeight / unit));
-                TextSlots.SetAlignment(_recordText, 0);
-                TextSlots.SetAlignmentVertical(_recordText, 0);
-                TextSlots.SetColorDefault(_recordText, 1, 1, 1, 1);
-                TextSlots.SetTextWrapping(_recordText, true);
-                TextSlots.SetText(_recordText, payload);
-                if (!EditSelect.Joined(doc).SequenceEqual(payload))
-                    throw new InvalidDataException("Incomplete character record details.");
-                for (int i = 0; i < doc.LineCount; ++i) TextSlots.SetLinePixelHeight(_recordText, i, DetailLinePixels);
-                TextSlots.RefreshDisplay(_recordText);
-                TextSlots.ScrollToPixel(_recordText, 0);
-                TextObjects.ShowAsManyLines(doc);
-                DbAnim.ComposeFor(_recordText);
-                HitFeed.Fold();
             }
-            catch { ReleaseRecord(); throw; }
+            (_recordTextScene, _recordTextCamera) = MapScene(model);
+            _recordText = TextObjects.Create(_recordTextScene, -1);
+            if (_recordText.IsNull || TextSlots.SetFont(_recordText, font) < 0 ||
+                TextSlots.AttachCornersToObjects(_recordText, _recordList, "text0", "text1") == 0 ||
+                TextObjects.Of(_recordText) is not { MaxWidth: > 0, MaxHeight: > 0 } doc)
+                throw new InvalidDataException("Missing character record details attachment or font.");
+            Vector3 top = PanelHook(_recordList, "text0");
+            _recordTextBox = new(top.X / unit, -top.Y / unit, MathF.Round(doc.MaxWidth / unit), MathF.Round(doc.MaxHeight / unit));
+            TextSlots.SetAlignment(_recordText, 0);
+            TextSlots.SetAlignmentVertical(_recordText, 0);
+            TextSlots.SetColorDefault(_recordText, 1, 1, 1, 1);
+            TextSlots.SetTextWrapping(_recordText, true);
+            SetRecordDocument(payload);
+            HitFeed.Fold();
+        }
+
+        private void SetRecordDocument(ReadOnlySpan<byte> payload)
+        {
+            _recordReady = _recordMeasured = false;
+            TextDoc doc = TextObjects.Of(_recordText)!;
+            TextSlots.SetText(_recordText, payload);
+            if (!EditSelect.Joined(doc).SequenceEqual(payload))
+                throw new InvalidDataException("Incomplete character record details.");
+            if (_recordPage == 0)
+                for (int i = 0; i < doc.LineCount; ++i) TextSlots.SetLinePixelHeight(_recordText, i, DetailLinePixels);
+            TextSlots.RefreshDisplay(_recordText);
+            TextSlots.ScrollToPixel(_recordText, 0);
+            TextObjects.ShowAsManyLines(doc);
+            DbAnim.ComposeFor(_recordText);
         }
 
         internal Vector4 RecordWindow(int top, float sizeTime)
         {
             RequireRecord(true);
             _recordReady = _recordMeasured = false;
-            Vector4 result = ScrollDocument(_recordText, TextObjects.Of(_recordText)!, top, DetailLinePixels, (int)_recordTextBox.W);
+            Vector4 result = ScrollDocument(_recordText, TextObjects.Of(_recordText)!, top, RecordStep, (int)_recordTextBox.W);
             result.W = _recordRail.Begin(_recordScene, _recordList, sizeTime);
             _recordMeasured = true;
             return result;
@@ -189,6 +213,12 @@ internal sealed partial class LiveArea
             for (int i = 0; i < _recordTabs.Length; ++i) SetRecordTab(i, enabled, pressed);
             Position(_recordCamera, _recordBox);
             Position(_recordTextCamera, _recordTextBox);
+            if (_recordPage != 0)
+            {
+                RequireRecordRows();
+                Position(_recordRowCamera, _recordRowBox);
+                SetSheetRowClips(_recordRows, _recordSelected, pressed >= RecordRowBase ? pressed - RecordRowBase : -1);
+            }
 
             void Position(DbId camera, Vector4 box)
             {
@@ -196,6 +226,7 @@ internal sealed partial class LiveArea
                 DbCamera.SetViewPort(camera, checked(x + (int)MathF.Round(box.X - _extent.X)),
                     checked(y + (int)MathF.Round(_extent.Y + _extent.W - box.Y - box.W)),
                     checked((int)box.Z), checked((int)box.W));
+                if (camera == _recordRowCamera) return; // RecordRowWindow supplies the scrolled origin.
                 DbCamera.SetPosition(camera, new(box.X * unit, -(box.Y + box.W) * unit, 10));
                 DbAnim.ComposeFor(SceneDb.CamObj[camera.Index]);
             }
@@ -208,6 +239,12 @@ internal sealed partial class LiveArea
             if (!_recordReady) throw new InvalidOperationException("Missing character record scroll state.");
             _recordClip = Submit(_recordScene, _recordCamera);
             _recordTextClip = TextQuads.Build(TextObjects.Of(_recordText)!) ? Submit(_recordTextScene, _recordTextCamera) : default;
+            if (_recordPage != 0)
+            {
+                RequireRecordRows();
+                if (!_recordRowsReady) throw new InvalidOperationException("Missing character record list scroll state.");
+                _recordRowClip = _recordRows.Count != 0 ? Submit(_recordRowScene, _recordRowCamera) : default;
+            }
 
             static System.Drawing.Rectangle Submit(DbId scene, DbId camera)
             {
@@ -234,6 +271,11 @@ internal sealed partial class LiveArea
         {
             if (_recordPage < 0 || !_recordClip.Contains(x, y)) return -1;
             DbId hit = CastPanel(_recordScene, _recordCamera, x, y, out int part);
+            if (_recordPage > 0)
+            {
+                int row = PickRecordRow(x, y, hit, part);
+                if (row >= 0) return row;
+            }
             int rail = _recordRail.Pick(hit, part);
             if (rail >= 0) return rail == 0 ? 54 : 49 + rail;
             if (_recordTextClip.Contains(x, y) && CastPanel(_recordTextScene, _recordTextCamera, x, y, out _) == _recordText)
@@ -256,7 +298,7 @@ internal sealed partial class LiveArea
                 slot = 16 + index, button = id.Value, parent = SceneDb.ObjAttachTo[id.Index].Value,
                 model = SceneDb.ObjModel[id.Index]?.Name, clip = DbAnim.CurrentAnimation(id)
             }).ToArray(),
-            icons = _recordIcons.Select(id => new
+            icons = _recordIcons.Where(id => !id.IsNull).Select(id => new
             {
                 id = id.Value, model = SceneDb.ObjModel[id.Index]?.Name,
                 recipe = SceneDb.PartRecipe[SheetPart(id, "icon")]
@@ -265,18 +307,19 @@ internal sealed partial class LiveArea
             {
                 hook = row.Key, text = row.Value.Value, vertices = TextObjects.Of(row.Value)!.QuadVerts
             }).ToArray(),
-            details = RecordDocumentStats()
+            details = RecordDocumentStats(), roster = RecordRosterStats(), rows = _recordRows.Select(RecordRowStats).ToArray()
         };
 
         private object? RecordDocumentStats()
         {
             if (_recordText.IsNull) return null;
             TextDoc doc = TextObjects.Of(_recordText)!;
-            Vector4 metrics = DocumentMetrics(doc, DetailLinePixels, (int)_recordTextBox.W);
+            Vector4 metrics = DocumentMetrics(doc, RecordStep, (int)_recordTextBox.W);
             return new
             {
                 scene = _recordTextScene.Value, camera = _recordTextCamera.Value, list = _recordList.Value,
                 text = _recordText.Value, font = doc.Font?.Name, lines = doc.LineCount, vertices = doc.QuadVerts,
+                inputBytes = EditSelect.Joined(doc).Length, model = SceneDb.ObjModel[_recordList.Index]?.Name,
                 total = metrics.X, top = metrics.Y, step = metrics.Z, viewport = metrics.W,
                 rail = _recordRail.Stats, clipped = !_recordTextClip.IsEmpty
             };
@@ -284,6 +327,7 @@ internal sealed partial class LiveArea
 
         private void ReleaseRecord()
         {
+            ReleaseRecordRows();
             _recordRail.Release();
             if (SceneDb.Objects.Valid(_recordText)) TextObjects.Destroy(_recordText);
             if (SceneDb.Cameras.Valid(_recordTextCamera)) DestroySceneCamera(_recordTextCamera);

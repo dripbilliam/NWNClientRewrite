@@ -49,14 +49,20 @@ internal sealed partial class LiveArea
             _ = ChooserViewport();
             // Even an empty vault has the installed list increment. Read the
             // original row hook without instantiating an undisclosed character.
-            var model = ModelCache.Acquire(ChooserRowModel) ??
+            _chooserStep = ChooserRowStep(ChooserRowModel);
+        }
+
+        private static int ChooserRowStep(string resource)
+        {
+            var model = ModelCache.Acquire(resource) ??
                 throw new InvalidDataException("Missing CX character chooser row.");
             try
             {
                 int next = model.Find("next");
                 if (next < 0) throw new InvalidDataException("Missing character chooser row spacing.");
-                _chooserStep = checked((int)MathF.Round(-DbAnim.RestWorld(model, next).Translation.Y / TextObjects.UnitPerPixel));
-                if (_chooserStep <= 0) throw new InvalidDataException("Invalid character chooser row spacing.");
+                int step = checked((int)MathF.Round(-DbAnim.RestWorld(model, next).Translation.Y / TextObjects.UnitPerPixel));
+                if (step <= 0) throw new InvalidDataException("Invalid character chooser row spacing.");
+                return step;
             }
             finally { ModelCache.Release(model); }
         }
@@ -190,6 +196,7 @@ internal sealed partial class LiveArea
 
         private Vector4 ChooserBounds(int slot)
         {
+            if (slot is 30 or >= 70 and <= 75 or >= RecordRowBase) return RecordRowBounds(slot);
             if (slot is >= 16 and <= 19 or 29 or >= 50 and <= 55) return RecordBounds(slot);
             if (slot == 28) return ChooserViewport();
             if (slot is >= 40 and <= 45)
@@ -199,7 +206,11 @@ internal sealed partial class LiveArea
             int obj = _chooserRows[slot - ChooserRowBase].Button.Index;
             Vector4 rect = SheetBox(SceneDb.HitObjBMin[obj], SceneDb.HitObjBMax[obj]);
             rect.Y -= _chooserTop;
-            Vector4 view = ChooserViewport();
+            return ClippedChooserRow(rect, ChooserViewport());
+        }
+
+        private static Vector4 ClippedChooserRow(Vector4 rect, Vector4 view)
+        {
             float left = Math.Max(rect.X, view.X), top = Math.Max(rect.Y, view.Y);
             float right = Math.Min(rect.X + rect.Z, view.X + view.Z), bottom = Math.Min(rect.Y + rect.W, view.Y + view.W);
             return right > left && bottom > top ? new(left, top, right - left, bottom - top) : default;

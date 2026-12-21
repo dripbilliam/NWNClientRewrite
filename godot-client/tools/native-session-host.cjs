@@ -1355,6 +1355,13 @@ async function finish(reason){
        cancellations[i]?.connection===p.connection&&cancellations[i].returned===p.returned&&
        cancellations[i].cleared===true&&cancellations[i].peerReleased===true:
        p.connection===visits?.[i-2]?.connection&&p.cancel===undefined)));
+    const verifiedRecordTabs=proof=>proof?.restored===true&&proof.unchanged===true&&
+     Array.isArray(proof.tabs)&&proof.tabs.join(',')==='17,18,19,16'&&
+     (proof.summaryRetained===undefined||proof.summaryRetained===true)&&
+     Array.isArray(proof.pages)&&proof.pages.length===3&&proof.pages.every((p,i)=>
+      p?.page===i+1&&Number.isSafeInteger(p.index)&&p.index>=0&&p.index<p.count&&p.slot===1000000+p.index&&
+      Number.isSafeInteger(p.definition)&&p.definition>=0&&
+      [p.count,p.body,p.list,p.button,p.text,p.bytes,p.vertices].every(positive));
     const picks=report.chooserAdmissions;
     report.chooserVerified=!!(report.connectVerified&&Array.isArray(check?.choosers)&&check.choosers.length===2&&
      Array.isArray(picks)&&picks.length===2&&check.choosers.every((p,i)=>{
@@ -1367,7 +1374,7 @@ async function finish(reason){
        p.picks.join(',')===(p.filterClick?'5,':'')+p.slot+',3'&&
        r?.index===p.index&&r.model==='ctl_pre_btn_char'&&r.clip==='checkedup'&&r.portrait&&
        [r.nameText,r.nameVertices,r.captionText,r.captionVertices,r.button].every(positive)&&r.recipe>=0&&
-       sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
+       verifiedRecordTabs(p.recordTabs)&&sheet?.accepted&&sheet.clipped&&sheet.icons===6&&sheet.tabs===4&&sheet.fields>=24&&sheet.fields<=25&&
        [sheet.scene,sheet.panel,sheet.body,sheet.title,sheet.portrait,sheet.vertices,sheet.lines,sheet.viewport].every(positive)&&
        (sheet.total<=sheet.viewport||sheet.top>0&&p.detailWheel>0)&&
        c?.role===14&&positive(c.presents)&&positive(c.issued)&&c.view>p.view&&c.dismiss===['escape','cancel'][i]&&

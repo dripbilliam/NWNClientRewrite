@@ -77,13 +77,18 @@ static func spell_level(data: Dictionary,spell: Dictionary, table: Dictionary={}
 	var field: Variant=SpellColumns.table_cell(table,id,column)
 	if field!=null:return Game.number(field.get("text",""),255)&255 if field.get("found",false) else 255
 	return Skills.number(spell,column,255)&255 if column not in ["","****"] else 255
-static func compute(source_data: Dictionary,tables: Dictionary) -> Dictionary:
+static func compute(source_data: Dictionary,tables: Dictionary,skills: Dictionary={}) -> Dictionary:
 	if source_data.has("error"): return {"ready":false,"dependencies":[],"errors":[str(source_data.error)]}
 	var pending:=dependencies(source_data,tables)
 	if not pending.is_empty(): return {"ready":false,"dependencies":pending,"errors":[]}
-	var stats: Dictionary=source_data.stats; var skill_data:=Skills.compute(stats,tables)
+	var stats: Dictionary=source_data.stats; var skill_data:=Skills.compute(stats,tables) if skills.is_empty() else skills
 	if not skill_data.ready: return {"ready":false,"dependencies":skill_data.dependencies,"errors":skill_data.errors}
-	var classes: Array=skill_data.classes; var normalized: Dictionary=stats.duplicate(true); normalized.classes=classes; var gains:=Skills.class_gains(normalized,tables)
+	var classes: Array=skill_data.classes
+	var gains: Array=skill_data.classGains
+	# An invalid class can be corrected during skill admission. Spell slots
+	# use the admitted classes, while the original scores still use raw stats.
+	if classes!=stats.get("classes",[]).slice(0,8):
+		gains=Skills.class_gains({"classes":classes},tables)
 	if gains.is_empty(): return {"ready":false,"dependencies":[],"errors":["Original class stat-gain storage is unavailable."]}
 	var entries: Array=[]; var minimums: Array=[]; var counts: Array=[]; var highest: Array=[]; var errors: Array=[]; var books: Array=source_data.get("books",[])
 	for index in classes.size():

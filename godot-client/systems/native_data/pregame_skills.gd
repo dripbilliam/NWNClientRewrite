@@ -35,8 +35,9 @@ static func table_name(data: Dictionary,key: String) -> String:
 	var value:=str(Game.cell(data,key,"")); return "" if value in ["","****"] else value.to_lower()
 static func dependencies(source_data: Dictionary,tables: Dictionary,include_skills: bool=true) -> Array:
 	var names: Array=[]
-	var required:=["classes","racialtypes","ruleset"]
+	var required:=["classes","racialtypes"]
 	if include_skills: required.append("skills")
+	required.append("ruleset")
 	for name in required:
 		if not tables.has(name): names.append(name)
 	for item in source_data.get("classes",[]).slice(0,8):

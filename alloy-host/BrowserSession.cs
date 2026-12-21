@@ -171,9 +171,38 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreRecordRow(int view, int page, int index, int definition, byte* label, byte* icon, byte* value, int lostAbilities)
+    {
+        try
+        {
+            RequireBrowser(view).AddRecordRow(page, index, definition, Text(label), Text(icon), Text(value), lostAbilities);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreRecordDescription(int view, int page, int index, int definition, byte* payload, int length)
+    {
+        try
+        {
+            if (length < 0 || payload == null && length != 0) throw new ArgumentOutOfRangeException(nameof(length));
+            RequireBrowser(view).SetRecordDescription(page, index, definition, new ReadOnlySpan<byte>(payload, length));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreListBegin(int view, int list, int count, int selected)
     {
-        try { RequireBrowser(view).BeginListRows(list, count, selected); return 0; }
+        try
+        {
+            var panel = RequireBrowser(view);
+            if (panel.IsChooser && list == 2) panel.BeginRecordRows(count, selected);
+            else panel.BeginListRows(list, count, selected);
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -197,8 +226,13 @@ public static unsafe partial class LiveClient
         {
             if (metrics == null) throw new ArgumentNullException(nameof(metrics));
             var panel = RequireBrowser(view);
-            (panel.IsChooser && list == 1 ? panel.RecordWindow(top, sizeTime) : panel.ListWindow(list, top, sizeTime))
-                .CopyTo(new Span<float>(metrics, 4));
+            var range = list switch
+            {
+                1 when panel.IsChooser => panel.RecordWindow(top, sizeTime),
+                2 when panel.IsChooser => panel.RecordRowWindow(top, sizeTime),
+                _ => panel.ListWindow(list, top, sizeTime)
+            };
+            range.CopyTo(new Span<float>(metrics, 4));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -211,6 +245,7 @@ public static unsafe partial class LiveClient
         {
             var panel = RequireBrowser(view);
             if (panel.IsChooser && list == 1) panel.SetRecordRail(time, offset, Text(up), Text(down));
+            else if (panel.IsChooser && list == 2) panel.SetRecordRowRail(time, offset, Text(up), Text(down));
             else panel.SetListRail(list, time, offset, Text(up), Text(down));
             return 0;
         }

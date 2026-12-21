@@ -177,6 +177,7 @@ internal sealed partial class LiveArea
             _placed = true;
 
             bool Valid(int slot) => slot == -1 || IsButton(slot) || page == 0 && slot is >= 16 and <= 19 ||
+                page == 0 && slot >= RecordRowBase && slot - RecordRowBase < _recordRows.Count ||
                 slot >= ChooserRowBase && slot - ChooserRowBase < _chooserCount;
         }
 
