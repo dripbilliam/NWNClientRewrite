@@ -14,6 +14,24 @@ static func _key(window: Window, key: Dictionary, down: bool) -> void:
 	event.ctrl_pressed = bool(key.modifiers & Bindings.CTRL)
 	window.push_input(event, true)
 
+static func _camera_inputs(session, world, visit: Dictionary, initial: Dictionary, proof: Dictionary) -> String:
+	var connection := int(visit.connection)
+	var epoch := int(visit.epoch)
+	var actor := int(initial.id)
+	var lifetime := int(initial.state.lifetime)
+	var camera: Dictionary = session.alloy_free_camera_inputs(connection, epoch, actor, lifetime)
+	if camera.get("position") != world.motion.objects[actor].position \
+			or camera.combat != session.gameplay_ui.desktop.actor().replicated.field700 \
+			or camera.serverMax != session.controller.follow_state.state.rawLimits.maxDist \
+			or camera.hudOff != session.gameplay_ui.gui_suspended or Array(camera.keys) != proof.keys:
+		return "Missing free camera source data " + str(camera)
+	for owner in [[connection-1,epoch,actor,lifetime], [connection,epoch-1,actor,lifetime],
+			[connection,epoch,actor-1,lifetime], [connection,epoch,actor,lifetime-1]]:
+		if not session.alloy_free_camera_inputs(owner[0], owner[1], owner[2], owner[3]).is_empty():
+			return "Free camera accepted stale scope " + str(owner)
+	proof.freeCamera = camera
+	return ""
+
 static func run(check, world, visit: Dictionary) -> String:
 	var session = check.session
 	if not Scope._scope(check, session, world, visit) or check.result.visits.size() != 2 \
@@ -40,7 +58,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	_key(session.root, key, true)
 	proof.keys = Array(keyboard.drive_keys())
 	proof.walk = keyboard.drive_walk()
-	var issue := ""
+	var issue := _camera_inputs(session, world, visit, initial, proof)
 	if proof.keys != [1,0,0,0,0,0] or proof.walk != 0: issue = "Incorrect run slot " + str(proof)
 	var until := Time.get_ticks_msec() + 3500
 	while issue.is_empty() and Time.get_ticks_msec() < until and check.is_processing() and not session.closing:

@@ -3240,6 +3240,31 @@ func set_detached_hud_hidden(hidden: bool) -> void:
 			if is_instance_valid(canvas): canvas.visible = screenshot_canvas_visibility[canvas]
 		screenshot_canvas_visibility.clear()
 
+# FreeCameraService reads the module's signed limit, independent of zoom
+# preferences. A hidden HUD must not hide the controlled creature or keys.
+func alloy_free_camera_inputs(connection: int, generation: int, actor_id: int, lifetime: int) -> Dictionary:
+	if closing or connection != session_connection or generation != epoch or snapshot_transition_waiting() \
+			or not is_instance_valid(world) or world.closed or world.retiring or world.generation != generation \
+			or world.controlled_id != actor_id or not is_instance_valid(keyboard) or not entry_camera.anchored \
+			or not is_instance_valid(controller) or controller.follow_state == null \
+			or not is_instance_valid(gameplay_ui) or gameplay_ui.closed or not is_instance_valid(gameplay_ui.desktop):
+		return {}
+	var desktop = gameplay_ui.desktop
+	if desktop.closed or desktop.generation != generation or desktop.area_id != world.area_id or desktop.actor_id != actor_id:
+		return {}
+	var actor: Dictionary = desktop.actor()
+	var motion: Dictionary = world.motion.objects.get(actor_id, {})
+	if actor.get("id") != actor_id or actor.get("objectType") != 5 or actor.get("areaId") != world.area_id \
+			or actor.get("replicationRemoved", false) or actor.get("destroyed", false) or motion.get("lifetime") != lifetime \
+			or not ReentryLifetime.matches(world.desired.get(actor_id, {}).get("object", {}), ReentryLifetime.token(actor)) \
+			or not motion.get("position") is Vector3 or not motion.position.is_finite():
+		return {}
+	var combat: Variant = actor.get("replicated", {}).get("field700")
+	var maximum: float = controller.follow_state.state.rawLimits.maxDist
+	if not ReentryWire.uint(combat, 1) or not is_finite(maximum): return {}
+	return {"position":motion.position, "combat":int(combat), "serverMax":maximum,
+			"keys":keyboard.drive_keys(), "hudOff":gameplay_ui.gui_suspended}
+
 func detached_camera_context() -> Dictionary:
 	if not enhancement_world_input_allowed() or args.get("offline-replay", "") == "true": return {}
 	if not is_instance_valid(character_lobby) or character_lobby.connection != session_connection: return {}

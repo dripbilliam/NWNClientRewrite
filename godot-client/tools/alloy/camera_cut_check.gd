@@ -90,6 +90,21 @@ func _exercise(start: Vector3) -> bool:
 func _camera_command(command: Dictionary, old := false) -> void:
 	receive({"connection":session_connection - int(old), "kind":"raw-camera-constraints", "command":command})
 
+func _free_limit() -> bool:
+	var follow = controller.follow_state
+	var limits := {"minPitch":-1.0, "maxPitch":-1.0, "minDist":-1.0, "maxDist":-1.0}
+	var original: float = follow.preferred_limits.maxDist
+	follow.set_preferred_limit("maxDist", 17.0)
+	for maximum in [41.5, 0.0, -1.0]:
+		limits.maxDist = maximum
+		_camera_command({"kind":"camera-limits","limits":limits})
+		receive({"connection":session_connection, "generation":epoch-1, "kind":"raw-camera-constraints",
+				"command":{"kind":"camera-limits", "limits":{"minPitch":-1.0,"maxPitch":-1.0,"minDist":-1.0,"maxDist":9.0}}})
+		if not _require(follow.state.rawLimits.maxDist == maximum and follow.preferred_limits.maxDist == 17.0,
+				"server distance changed by preference or retired area"): return false
+	follow.set_preferred_limit("maxDist", original)
+	return true
+
 func _server_camera() -> bool:
 	var state: Dictionary = controller.follow_state.state
 	var mode: int = state.mode
@@ -157,7 +172,7 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 	var admitted := _require(pending_camera_constraints.is_empty() and active_camera_mode == 1 \
 			and controller.follow_state.state.savedCamera == null and controller.follow_state.state.mode == 1,
 			"restore across queued mode change")
-	var passed := _require(anchored, "entry anchor") and queued and admitted and _exercise(start) and _server_camera()
+	var passed := _require(anchored, "entry anchor") and queued and admitted and _exercise(start) and _server_camera() and _free_limit()
 	if epoch == 41 and passed:
 		_camera_command({"kind":"camera-store"})
 		receive({"connection":session_connection,"generation":epoch+1,"kind":"raw-camera-constraints",
