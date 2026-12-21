@@ -6,6 +6,7 @@ signal options_requested
 signal target_changed(active: bool)
 signal dm_scene_capture_changed(active: bool)
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
+const Cursor=preload("res://systems/native_data/mouse_cursor.gd")
 const FeatRadial=preload("res://systems/native_data/feat_radial.gd")
 const AbilityRadial=preload("res://systems/native_data/ability_radial.gd")
 const SpellRadial=preload("res://systems/native_data/spell_radial.gd")
@@ -480,11 +481,15 @@ func arm_dm_named_placement(request_id: int,object_type: int,value: String) -> v
 	if not dm_placement_current(request_id):return
 	target={"type":DM_CREATOR_TARGET,"requestId":request_id,"objectType":object_type,"resref":"","name":value,"initial":true}
 	show_target_prompt("Choose where to place the waypoint" if object_type==12 else "Choose where to place the portal")
+static func _dm_recipient_types(template_type: int) -> PackedInt32Array:
+	match template_type:
+		6: return PackedInt32Array([5,9])
+		7: return PackedInt32Array([9,10])
+	return PackedInt32Array()
 func dm_recipient_lifetime(id: int, template_type: int) -> int:
 	var object: Dictionary=objects.get(id,{})
 	var token: Variant=object.get("clientKnownLifetime")
-	var kinds: Array=[5,9] if template_type==6 else [9,10] if template_type==7 else []
-	if int(object.get("objectType",0)) not in kinds or int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or object.get("destroyed",false):return -1
+	if not _dm_recipient_types(template_type).has(int(object.get("objectType",0))) or int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or object.get("destroyed",false):return -1
 	return int(token) if PlayerIdentity.integer(token,9007199254740991) and token>0 else -1
 func dm_placement_world_click(hit: Dictionary) -> bool:
 	var order=action_pointer_order()
@@ -1304,32 +1309,41 @@ func cancel_target(notify_script: bool=false) -> void:
 	if is_instance_valid(target_prompt): target_prompt.hide()
 	target_changed.emit(false)
 	if version>=0:report_script_target_cancel(version)
+func _dm_hit_types(family: int) -> PackedInt32Array:
+	# Placement accepts ground and trigger hits as points. Only item/trap
+	# recipients carry object IDs. The first named placement also accepts
+	# a creature's point until Shift placement clears target.initial.
+	var kinds:=PackedInt32Array([2,7])
+	kinds.append_array(_dm_recipient_types(family))
+	if family in [12,15] and target.get("initial",false): kinds.append(5)
+	return kinds
 func dm_creator_hit_allowed(id: int,family: int) -> bool:
-	if id<0:return true
 	var object: Dictionary=objects.get(id,{})
-	var object_type:=int(object.get("objectType",0))
-	if object_type==7:return true
+	var object_type:=2 if id<0 else int(object.get("objectType",0))
+	if not _dm_hit_types(family).has(object_type):return false
+	if id<0 or object_type==7:return true
 	if family in [6,7]:return dm_recipient_lifetime(id,family)>0
-	return family in [12,15] and target.get("initial",false) and object_type==5 and int(object.get("areaId",-1))==area_id and not object.get("replicationRemoved",false) and not object.get("destroyed",false)
+	return object_type==5 and int(object.get("areaId",-1))==area_id and not object.get("replicationRemoved",false) and not object.get("destroyed",false)
+func _target_spell_mask() -> int:
+	if int(target.get("type",0)) not in [1,2,4,44]:return 0
+	return Rules.number(Rules.cell(cast_target_spell(target),"TargetType"),0)&65535
+func _target_property_type() -> int:
+	return int(item_target_property(target).get("type",-1)) if int(target.get("type",0))==1 else -1
+func target_allowed_types() -> PackedInt32Array:
+	# This is the active binding's kind list. The pointer lease, script
+	# version and individual object checks still govern each actual action.
+	if target.is_empty():return PackedInt32Array()
+	if int(target.get("type",0))==DM_CREATOR_TARGET:return _dm_hit_types(int(target.objectType))
+	return Cursor.target_types(target,_target_spell_mask(),_target_property_type())
 func target_cursor(id: int,has_ground: bool=false) -> Dictionary:
 	if int(target.get("type",0))==DM_CREATOR_TARGET:
 		var family:=int(target.objectType)
 		var valid: bool=has_ground and dm_placement_current(int(target.requestId)) and dm_creator_hit_allowed(id,family)
 		return {"valid":valid,"id":47 if valid else 27,"centered":false,"allow_pressed":true}
-	if int(target.get("type",0)) in [6,7,40,41]:
-		var kind:=int(objects.get(id,{}).get("objectType",0));var type:=int(target.type)
-		var valid: bool=kind in [5,6,7,9,10] if type==40 else kind in [5,9,10] and id!=actor_id if type==7 else kind==5 and id!=actor_id
-		var good: int={6:11,7:7,40:17,41:37}[type]
-		return {"valid":valid,"id":good if valid else good+2,"centered":false,"allow_pressed":true}
-	if int(target.get("type",0))==10:
-		var valid: bool=id!=actor_id and int(objects.get(id,{}).get("objectType",0))==5
-		return {"valid":valid,"id":29 if valid else 31,"centered":false,"allow_pressed":true}
 	if target.is_empty(): return {}
-	var type:=int(target.get("type",0)); var object: Dictionary=objects.get(id,{})
+	var object: Dictionary=objects.get(id,{})
 	var kind:=int(object.get("objectType",2 if has_ground else 0))
-	var property_type:=int(item_target_property(target).get("type",-1)) if type==1 else -1
-	var mask:=Rules.number(Rules.cell(cast_target_spell(target),"TargetType"),0)&65535
-	return preload("res://systems/native_data/mouse_cursor.gd").target(target,kind,id==actor_id,mask,property_type)
+	return Cursor.target(target,kind,id==actor_id,_target_spell_mask(),_target_property_type())
 func cast_target(id: int,point: Vector3) -> void:
 	if target.is_empty(): return
 	var binding:=target.duplicate(); var type:=int(binding.get("type",0))
@@ -1344,10 +1358,10 @@ func cast_target(id: int,point: Vector3) -> void:
 		if not target_cursor(id).get("valid",false): return
 		cancel_target(); command({"kind":"native-activity","activityId":int(binding.intParam),"targetId":id}); return
 	if type==45:
-		var kind:=int(objects.get(id,{}).get("objectType",2)); var bit: int=[5,6,7,10,11,12,9,14,13,2].find(kind)
-		if bit<0 or (int(binding.objectMask)&(1<<bit))==0: target_prompt.text="Choose a valid target for the server action."; return
+		var kind:=int(objects.get(id,{}).get("objectType",2))
+		if not target_allowed_types().has(kind): target_prompt.text="Choose a valid target for the server action."; return
 		cancel_target(false); command({"kind":"native-script-target","version":int(binding.version),"targetId":INVALID if id<0 else id,"position":[point.x,-point.z,point.y]}); return
-	if type==3 and (not objects.has(id) or int(objects[id].get("objectType",0)) not in ([9,10] if int(binding.intParam)==9 else [5])): target_prompt.text="Choose a valid target for this skill."; return
+	if type==3 and (not objects.has(id) or not target_allowed_types().has(int(objects[id].get("objectType",0)))): target_prompt.text="Choose a valid target for this skill."; return
 	var quickcast_request := quickcast.cast_receipt(binding) if type==2 and binding.has("quickcastId") and is_instance_valid(quickcast) else -1
 	cancel_target()
 	if quickcast_request == -2: return

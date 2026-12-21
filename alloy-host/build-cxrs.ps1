@@ -62,6 +62,8 @@ $symbols += 'cxrs_anim_pose_standalone_init', 'cxrs_anim_pose_standalone_retire'
 $symbols += 'cxrs_hotkey_server_link_standalone_start', 'cxrs_hotkey_server_link_standalone_receive', 'cxrs_hotkey_server_link_standalone_stop'
 $symbols += 'cxrs_hotkey_handshake_standalone_accept'
 $symbols += 'cxrs_load_bar_standalone'
+$symbols += 'cxrs_mouse_look_window_target_start'
+$symbols += 'cxrs_mouse_look_window_activate'
 $lib = [System.Runtime.InteropServices.NativeLibrary]::Load($built)
 try {
     foreach ($symbol in $symbols) { [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($lib, $symbol) }

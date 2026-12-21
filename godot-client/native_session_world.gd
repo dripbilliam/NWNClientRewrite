@@ -3540,8 +3540,8 @@ func shutdown() -> void:
 	# this server catalog; the independent pregame catalog closed above.
 	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
 
-# A hidden HUD suspends Interact and MouseLook. The free camera still owns
-# its window events, including Escape, while the world keyboard is live.
+# Free camera gets first refusal, including Escape. A hidden HUD suspends
+# Interact shortcuts while the live world keeps its CX mouse input.
 func _alloy_window_input(event: InputEvent, source: Node) -> bool:
 	if source != keyboard or closing or not is_instance_valid(_alloy_renderer): return false
 	if _alloy_renderer.free_input(event): return true

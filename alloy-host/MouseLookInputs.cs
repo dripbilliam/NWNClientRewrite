@@ -10,8 +10,65 @@ public static unsafe partial class LiveClient
     // admission as Interact. Never carry a capture across a player change.
     private static void StartMouseLook(InteractArea input, int alt)
     {
-        MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim);
+        MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim, &FireMouseTarget);
         input.MouseActive = true;
+    }
+
+    // Return only the click requested by CX. The client must finish the
+    // native call before using the CX scene again for a cursor pick.
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte FireMouseTarget(int serial, uint forced)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            if (input is not { MouseActive: true, ActivatingTarget: true } ||
+                serial != input.TargetSerial || input.TargetFire != -1) return 0;
+            CurrentInteract(input.Generation, input.View);
+            input.TargetFire = forced;
+            ++input.TargetFires;
+            return 1;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.AimError ??= error;
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxMouseActivate(int generation, long view, int serial, uint hovered,
+        int* types, int count, long* result)
+    {
+        try
+        {
+            var input = CurrentInteract(generation, view).Active!;
+            if (!input.MouseActive || result == null || serial <= input.TargetSerial || input.ActivatingTarget ||
+                count < 0 || (types == null && count != 0))
+                throw new InvalidOperationException("Invalid or stale CX mouse target admission.");
+            input.ActivatingTarget = true;
+            int previous = input.TargetSerial;
+            input.TargetSerial = serial;
+            try
+            {
+                if (!MouseLookService.ActivateStandalone(serial, hovered, types, count))
+                {
+                    input.TargetSerial = previous;
+                    throw new InvalidOperationException("CX refused mouse target admission.", input.AimError);
+                }
+                ++input.TargetAdmissions;
+                input.TargetKinds = count;
+                input.TargetHover = hovered;
+                *result = input.TargetFire;
+            }
+            finally
+            {
+                input.TargetFire = -1;
+                input.ActivatingTarget = false;
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
     }
 
     // The buffer is borrowed synchronously by CX's PostPresent callback.

@@ -70,6 +70,9 @@ var extra_pointer_block: Callable
 var context_action: Callable
 var cursor_action: Callable
 var alloy_mouse
+var _pending_mouse_id := 0
+var _pending_target_serial := 0
+var _pending_action_camera := false
 var alloy_free_lost: Callable
 var mouse_hide: Callable
 var hover_presentation: Callable
@@ -649,6 +652,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func _queue_pointer_press(event: InputEventMouseButton, point: Vector2) -> void:
 	pending_button = event.button_index
 	pending_point = point
+	if alloy_mouse != null:
+		_pending_mouse_id = alloy_mouse.get_instance_id()
+		_pending_target_serial = alloy_mouse.target_serial
+		_pending_action_camera = alloy_mouse.action
 	if pending_button == MOUSE_BUTTON_LEFT:
 		pending_shift = event.shift_pressed
 		pending_ctrl = event.ctrl_pressed if last_ctrl_state < 0 else last_ctrl_state != 0
@@ -701,17 +708,54 @@ func _pointer_step(delta: float) -> void:
 		_run_smoke()
 	if smoke_locked:
 		return
-	var point := get_viewport().get_mouse_position()
-	if alloy_mouse != null and alloy_mouse.action: point = alloy_mouse.point
-	_pointer_at(delta, pending_point if pending_button else point)
+	_pointer_at(delta, pending_point if pending_button else _pointer_point())
+
+func _pointer_point() -> Vector2:
+	if alloy_mouse != null and alloy_mouse.action: return alloy_mouse.point
+	return get_viewport().get_mouse_position()
+
+func _pointer_blocked(point: Vector2) -> bool:
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	return is_detached_camera_active() or (captured and (alloy_mouse == null or not alloy_mouse.action)) or _pointer_surface_blocked(point)
+
+func _alloy_pick(point: Vector2, excluded: int) -> Dictionary:
+	var segment: PackedVector3Array = registry.alloy_segment(camera, point)
+	# An unpresented camera cannot resolve a click or deselect a target.
+	if segment.is_empty(): return {}
+	var hit: Dictionary = registry.pick_from_segment(segment, excluded, false)
+	if mouse_hide.is_valid() and int(hit.get("id", -1)) >= 0 and mouse_hide.call(int(hit.id)):
+		hit = {}
+	if registry.alloy_ground_pending: return {}
+	return {"hit":hit, "segment":segment}
+
+# A target activation samples the current pointer without taking a queued
+# physical press. Only a completed pick can report a miss to the target owner.
+func alloy_target_click() -> Dictionary:
+	if not is_inside_tree() or not can_process() or smoke_locked or not is_instance_valid(registry) \
+			or registry.get("alloy_pointer_bound") != true: return {}
+	var point := _pointer_point()
+	if _pointer_blocked(point): return {}
+	var ctrl := Input.is_key_pressed(KEY_CTRL) if last_ctrl_state < 0 else last_ctrl_state != 0
+	var excluded: int = left_click_exclusion.call(ctrl) if left_click_exclusion.is_valid() else -1
+	var picked := _alloy_pick(point, excluded)
+	return {} if picked.is_empty() else {"hit":picked.hit}
 
 func retire_plate_hover(id: int) -> void:
-	if id == hovered: _plate_hover_retired = true
+	if id == hovered:
+		_plate_hover_retired = true
+		presented_hover = -1
 
 func _pointer_at(delta: float, point: Vector2) -> void:
+	# CX can resolve a prompt between the window press and this physics tick.
+	# Never dispatch that press to another prompt or as an ordinary world click.
+	if pending_button != 0 and _pending_mouse_id != 0 and (alloy_mouse == null \
+			or alloy_mouse.get_instance_id() != _pending_mouse_id or alloy_mouse.action != _pending_action_camera \
+			or (pending_button == MOUSE_BUTTON_LEFT and alloy_mouse.target_serial != _pending_target_serial)):
+		if pending_button == MOUSE_BUTTON_LEFT: previous_left_ms = -1
+		pending_button = 0
+		point = _pointer_point()
 	since_pick += delta
-	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	var blocked: bool = is_detached_camera_active() or (captured and (alloy_mouse == null or not alloy_mouse.action)) or _pointer_surface_blocked(point)
+	var blocked := _pointer_blocked(point)
 	if blocked:
 		hovered = -1
 		pending_button = 0
@@ -722,17 +766,12 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 		var segment := PackedVector3Array()
 		var hit: Dictionary
 		if registry.get("alloy_pointer_bound") == true:
-			segment = registry.alloy_segment(camera, point)
-			if segment.is_empty():
-				# An unpresented camera cannot resolve a click or deselect a target.
+			var picked := _alloy_pick(point, excluded)
+			if picked.is_empty():
 				pending_button = 0
 				return
-			hit = registry.pick_from_segment(segment, excluded, false)
-			if mouse_hide.is_valid() and int(hit.get("id", -1)) >= 0 and mouse_hide.call(int(hit.id)):
-				hit = {}
-			if registry.alloy_ground_pending:
-				pending_button = 0
-				return
+			segment = picked.segment
+			hit = picked.hit
 		else:
 			hit = registry.pick(camera, point, excluded) if excluded >= 0 else registry.pick(camera, point)
 		last_hit = hit
@@ -767,7 +806,7 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 	if hover_presentation.is_valid():
 		var presentation: Variant=hover_presentation.call(last_hit,blocked)
 		if presentation is Dictionary and presentation.get("suppress_hover",false):selection_hover=-1
-	presented_hover = selection_hover
+	presented_hover = -1 if _plate_hover_retired else selection_hover
 	var target_began:=FrameProfile.begin()
 	var stock_cadence:=_stock_tab_cadence and is_instance_valid(key_bindings)
 	var tab_sweep:=false
@@ -794,7 +833,7 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 	if not _alloy_feedback.is_null():
 		# A reused number cannot inherit the previous occupant's cached pick.
 		# The other observers retain the original gameplay hover and cadence.
-		_alloy_feedback.call(ids, -1 if _plate_hover_retired else selection_hover, tab, tab_sweep)
+		_alloy_feedback.call(ids, presented_hover, tab, tab_sweep)
 	if not _alloy_feedback.is_null() or (stock_cadence and _stock_tab_labels):
 		feedback_targets.emit(ids,selection_hover,tab,tab_sweep)
 	else:

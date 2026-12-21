@@ -163,6 +163,8 @@ public static unsafe partial class LiveClient
             {
                 try { ReleaseFlight(); }
                 finally { MouseLookService.StopStandalone(); }
+                if (RustHost.TargetFireReady || RustHost.AimAssistReady)
+                    throw new InvalidOperationException("CX retained a retired mouse target owner.");
             }
         }
         finally { FeedbackLine.ReleaseStandalone(); }
@@ -229,10 +231,34 @@ public static unsafe partial class LiveClient
         internal uint Hovered = TypingSignal.ObjectInvalid;
         internal bool ActionHeld, MouseActive;
         internal int MouseEvents, MouseFlags, AimReads, AimCount;
-        internal bool ReadingAim;
+        internal int TargetSerial, TargetAdmissions, TargetKinds, TargetFires;
+        internal uint TargetHover;
+        internal long TargetFire = -1;
+        internal bool ReadingAim, ActivatingTarget;
         internal Exception? AimError;
         internal MouseLookService.WindowObject[] AimObjects = [];
         internal delegate* unmanaged<long, nint, int> AimArea;
+        internal object MouseStats
+        {
+            get
+            {
+                var r = RustHost.MouseLookReport();
+                int toggle = MouseLookService.ToggleCodeIn(CameraService.Mode);
+                return new {
+                    toggle, toggleWins = toggle != 0 && UiHost.ResolveChord(toggle) == MouseLookService.StandaloneToggle,
+                    inGame = GameGate.InGame, inWorld = GameGate.InWorld,
+                    keyboard = UiHost.AnyKeyboardOwner, suppressed = UiHost.AnySuppressChords,
+                    allowed = r.ActionAllowed != 0, crosshair = r.CrosshairVisible != 0,
+                    autoTarget = r.AutoTarget != 0, assist = r.AssistOn != 0, radius = r.AssistPx,
+                    scanned = r.Scanned, hits = r.Hits, fires = r.Fires,
+                    drag = r.DragState, looks = r.Looks, clicks = r.Clicks, actions = r.Actions,
+                    refused = r.WalksRefused, hidden = r.SelfHidden,
+                    feedbackReady = r.FeedbackReady != 0, feedbackOn = r.FeedbackOn != 0,
+                    sent = r.FbSent, kind = r.FbKind, target = r.FbTarget, pending = r.FbQueued,
+                    attacking = r.FbAttacking != 0, aiTarget = r.FbAiTarget
+                };
+            }
+        }
         internal string LastFeedback = "";
         internal double[]? LastWalkPoint;
         internal object Stats => new
@@ -250,6 +276,8 @@ public static unsafe partial class LiveClient
             cameraMode = CameraService.Mode, mouseHeld = MouseLookService.ActionHeld, cursor = AimAssist.CursorId(),
             aimReads = AimReads, aimCount = AimCount, aimTarget = AimAssist.AssistTarget,
             aimReady = RustHost.AimAssistReady, targetFireReady = RustHost.TargetFireReady,
+            mouse = MouseStats, targetSerial = TargetSerial, targetAdmissions = TargetAdmissions, targetKinds = TargetKinds,
+            targetHover = TargetHover, targetFires = TargetFires,
             tabReady = RustHost.TabTargetStats().Ready != 0, tabActive = TabTargetService.Active,
             tabLock = TabTargetService.Lock
         };

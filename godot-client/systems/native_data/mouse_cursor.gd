@@ -3,6 +3,10 @@ extends RefCounted
 # executed in scripts/inspect-native-mouse-cursor.py. No JS image/layout path.
 const ObjectAnimation=preload("res://systems/native_data/object_animation.gd")
 const Interaction=preload("res://systems/native_interaction_policy.gd")
+# CActionTarget registers one entry per bit, including both creature entries
+# when a spell allows self and other. The recipient veto runs after lookup.
+const SPELL_KINDS := [5,5,2,6,10,9,7]
+const SCRIPT_KINDS := [5,6,7,10,11,12,9,14,13,2]
 const SCALE_MIN:=0.5
 const SCALE_MAX:=8.0
 # The native binding uses the float32 literal 0.1 promoted to double.
@@ -45,27 +49,43 @@ static func override_id(object: Dictionary) -> int:
 	var state: Dictionary=object.get("replicated",{})
 	var value: Variant=state.get("light",{}).get("field260",state.get("mouseCursor",-1))
 	return int(value) if value is int or value is float else -1
-static func target(binding: Dictionary,kind: int,is_self: bool,mask: int=0,property_type: int=-1) -> Dictionary:
+static func _masked_types(kinds: Array,mask: int) -> PackedInt32Array:
+	var result:=PackedInt32Array()
+	for bit in kinds.size():
+		if mask & (1<<bit): result.append(kinds[bit])
+	return result
+static func target_types(binding: Dictionary,mask: int=0,property_type: int=-1) -> PackedInt32Array:
 	# Original CActionTarget: 704720/703ea0 spell mask, 703310 feats,
 	# 702c30 skills, 7039f0 tool properties, 98d5f0 server-script cursors.
-	var type:=int(binding.get("type",0)); var valid:=false; var good:=29; var bad:=31
+	match int(binding.get("type",0)):
+		45: return _masked_types(SCRIPT_KINDS,int(binding.get("objectMask",0)))
+		40: return PackedInt32Array([5,6,7,9,10])
+		7: return PackedInt32Array([5,9,10])
+		6,10,41: return PackedInt32Array([5])
+		3: return PackedInt32Array([10,9] if int(binding.get("intParam",-1))==9 else [5])
+		1:
+			if property_type==55: return PackedInt32Array([10,9])
+			if property_type in [70,80]: return PackedInt32Array([2,5,10,9])
+		4:
+			if int(binding.get("spellId",-1))<0: return PackedInt32Array([5])
+	return _masked_types(SPELL_KINDS,mask)
+static func target(binding: Dictionary,kind: int,is_self: bool,mask: int=0,property_type: int=-1) -> Dictionary:
+	var type:=int(binding.get("type",0)); var good:=29; var bad:=31
+	var valid:=target_types(binding,mask,property_type).has(kind)
 	if type==45:
-		var bit: int=[5,6,7,10,11,12,9,14,13,2].find(kind)
-		valid=bit>=0 and (int(binding.get("objectMask",0))&(1<<bit))!=0
 		good=int(binding.get("cursor",29)); bad=int(binding.get("badCursor",31))
+	elif type in [6,7,10,40,41]:
+		good={6:11,7:7,10:29,40:17,41:37}[type]; bad=good+2
+		if type!=40 and is_self: valid=false
 	elif type==3:
-		good=37; bad=39; valid=kind in ([9,10] if int(binding.get("intParam",-1))==9 else [5])
+		good=37; bad=39
 	elif type==1 and property_type in [55,70,80]:
 		good={55:41,70:33,80:55}[property_type]; bad=good+2
-		valid=kind in ([9,10] if property_type==55 else [2,5,9,10])
-	elif type==4 and int(binding.get("spellId",-1))<0:
-		good=37; bad=39; valid=kind==5
-	else:
-		if type==4: bad=39
-		# Feats register the creature class for either bit and install no
-		# separate self/other veto. Spell and item targeters install that veto.
-		var bit:= (3 if type==4 else 1 if is_self else 2) if kind==5 else int({2:4,6:8,10:16,9:32,7:64}.get(kind,0))
-		valid=(mask&bit)!=0
+	elif type==4:
+		if int(binding.get("spellId",-1))<0: good=37
+		bad=39
+	elif kind==5:
+		valid=valid and (mask & (1 if is_self else 2))!=0
 	var result:=selection(good if valid else bad); result.valid=valid; return result
 static func world(hit: Dictionary,objects: Dictionary,actor_id: int,cursors: Dictionary,players: Array=[]) -> Dictionary:
 	if hit.is_empty(): return selection(5,true)

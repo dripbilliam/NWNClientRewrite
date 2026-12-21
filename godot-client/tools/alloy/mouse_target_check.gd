@@ -1,0 +1,187 @@
+extends RefCounted
+
+# Disposable DensePerf rejoin only. Exercise the ordinary Examine binding
+# without assigning a shortcut or clicking the world on behalf of CX.
+const Scope = preload("res://tools/alloy/party_member_check.gd")
+const Keys = preload("res://tools/alloy/chat_check.gd")
+const Examine = preload("res://tools/alloy/examine_check.gd")
+const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+
+static func _current(check, world, visit: Dictionary, owner) -> bool:
+	var session = check.session
+	return Scope._scope(check, session, world, visit) and session.root.has_focus() \
+			and is_instance_valid(session.gameplay_ui) and session.gameplay_ui.alloy_interact == owner \
+			and owner.generation == visit.epoch and owner.view != 0 and owner._current() \
+			and session.gameplay_ui.presentation_enabled and session.world_input.alloy_mouse == owner.mouse
+
+static func _state(session, owner) -> Dictionary:
+	var stats: Dictionary = session._alloy_renderer.stats()
+	var live: Variant = stats.get("interact")
+	if not live is Dictionary or live.view != str(owner.view) or live.generation != owner.generation \
+			or live.player != session.world.controlled_id or not live.mouseActive or not live.aimReady \
+			or not live.targetFireReady or live.tabActive or live.tabLock != 0 or stats.faults != 0: return {}
+	return live
+
+static func _motion(window: Window, dx: float) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = window.get_visible_rect().get_center()
+	event.global_position = event.position
+	event.relative = Vector2(dx, 0)
+	event.screen_relative = event.relative
+	window.push_input(event, true)
+
+static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	var ui = session.gameplay_ui
+	var desktop = ui.desktop
+	var window: Window = session.root
+	var pointer = session.world_input
+	var before: Dictionary = proof.before
+
+	# Under ordinary mouse control the same target prompt must stay up until
+	# Escape, even if there's already a hovered object.
+	desktop.activate(binding)
+	if desktop.target.get("type") != 40 or not desktop.target_prompt.is_visible_in_tree():
+		return "No real Examine prompt before crosshair activation"
+	var kinds: PackedInt32Array = desktop.target_allowed_types()
+	if kinds != PackedInt32Array([5, 6, 7, 9, 10]): return "Wrong Examine target classes"
+	for frame in 12:
+		await session.process_frame
+		if not _current(check, world, visit, owner): return "Lost mouse owner during ordinary targeting"
+		var state := _state(session, owner)
+		if state.is_empty(): return "Lost CX mouse service during ordinary targeting"
+		if state.targetAdmissions == before.targetAdmissions: continue
+		if state.mouseHeld or state.targetFires != before.targetFires or state.targetKinds != kinds.size() \
+				or state.targetAdmissions != before.targetAdmissions + 1 or state.targetSerial <= before.targetSerial \
+				or desktop.target.get("type") != 40 or not proof.requests.is_empty():
+			return "CX fired or lost the ordinary Examine prompt"
+		proof.manual = state
+		break
+	if not proof.has("manual"): return "CX did not admit ordinary Examine"
+	Keys._key(window, KEY_ESCAPE)
+	if not desktop.target.is_empty() or desktop.target_prompt.visible or proof.changes != [true, false] \
+			or not proof.requests.is_empty(): return "Escape did not cancel the ordinary target"
+	proof.cancelled = true
+	# Cancel in the same dispatch turn, before another CX call is safe.
+	desktop.activate(binding)
+	Keys._key(window, KEY_ESCAPE)
+	await session.process_frame
+	if not _current(check, world, visit, owner): return "Lost target cancellation owner"
+	if not desktop.target.is_empty() or owner.mouse.target_serial != 0 or proof.changes != [true, false, true, false] \
+			or not proof.requests.is_empty() or _state(session, owner).get("targetAdmissions") != proof.manual.targetAdmissions:
+		return "Cancelled activation outlived its pointer owner"
+	proof.earlyCancel = true
+
+	# Toggle through the real CX chord consumer. A window event acquires
+	# capture, and subsequent presents supply the live aim candidates.
+	if int(before.mouse.toggle) != KEY_F13 or not before.mouse.toggleWins:
+		return "The isolated action binding did not win CX's chord lookup"
+	Keys._key(window, KEY_F13)
+	_motion(window, 0.0)
+	var target := -1
+	for frame in 180:
+		await session.process_frame
+		if not _current(check, world, visit, owner): return "Lost focused player while acquiring CX crosshair"
+		if frame == 6 or frame == 179: proof.capture = _state(session, owner)
+		if not owner.mouse.action or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			if frame >= 6: return "F13 did not capture the live CX action camera"
+			continue
+		var hit: Dictionary = pointer.alloy_target_click().get("hit", {})
+		var id := int(hit.get("id", -1))
+		var source: Dictionary = desktop.objects.get(id, {})
+		if id > 0 and id != world.controlled_id and id == pointer.presented_hover and pointer.last_hit.get("id") == id \
+				and int(source.get("objectType", 0)) in [5, 9] and world.alloy_placement_current(id, world.instances.get(id)):
+			var state := _state(session, owner)
+			if state.is_empty() or not state.mouseHeld: return "Lost live CX action camera"
+			if state.aimReads <= before.aimReads or state.aimCount <= 0: continue
+			proof.held = state
+			proof.target = id
+			proof.kind = "creature" if source.objectType == 5 else "placeable"
+			target = id
+			break
+		# Sweep using normal relative motion when the crosshair is on the
+		# ground. A projected candidate alone cannot prove a pick.
+		if frame % 10 == 9: _motion(window, 48.0)
+	if target < 0: return "No matching presented hover and current CX crosshair hit"
+	var witness := Lifetime.token(desktop.objects[target])
+	var instance = world.instances[target]
+	var examined: int = ui.stats.examines
+	desktop.activate(binding)
+	for frame in 300:
+		await session.process_frame
+		if not _current(check, world, visit, owner) or world.instances.get(target) != instance \
+				or not Lifetime.matches(desktop.objects.get(target, {}), witness):
+			return "Lost target lifetime during crosshair Examine"
+		if not proof.has("fired"):
+			var state := _state(session, owner)
+			if state.is_empty(): return "Lost CX target service during activation"
+			if state.targetAdmissions == proof.manual.targetAdmissions:
+				if frame >= 10: return "CX did not admit the crosshair Examine"
+				continue
+			proof.received = state
+			if state.targetAdmissions != proof.manual.targetAdmissions + 1 or state.targetSerial <= proof.manual.targetSerial \
+					or state.targetKinds != kinds.size() or state.targetHover != target or state.targetFires != before.targetFires + 1 \
+					or proof.changes != [true, false, true, false, true, false] or not desktop.target.is_empty() \
+					or desktop.target_prompt.visible or proof.requests.size() != 1:
+				return "Crosshair Examine did not fire once at the admitted hover"
+			var sent: Dictionary = proof.requests[0]
+			if sent.get("targetId") != target or sent.get("actorId") != world.controlled_id \
+					or sent.get("areaId") != world.area_id or sent.get("generation") != visit.epoch:
+				return "Crosshair Examine sent to a different target or generation"
+			proof.erase("received")
+			proof.fired = state
+			Keys._key(window, KEY_F13)
+			_motion(window, 0.0)
+		if ui.stats.examines <= examined or not ui.examine.allows_pointer_capture(): continue
+		var response: Dictionary = ui.examine_message
+		if response.get("targetId") != target or response.get("type") != proof.kind or ui.stats.examines != examined + 1:
+			return "Examine response did not match the crosshair request"
+		proof.response = {"target":target, "kind":response.type, "revision":ui.examine.view_id}
+		break
+	if not proof.has("response"): return "No server response to crosshair Examine"
+	var released := _state(session, owner)
+	if released.is_empty() or released.mouseHeld or owner.mouse.action or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
+			or released.targetFires != proof.fired.targetFires or released.targetSerial != proof.fired.targetSerial:
+		return "CX retained capture or repeated the target fire"
+	proof.released = released
+	return await Examine.close(check, world, visit, proof.kind, target, proof.examineView, Pointer._button)
+
+static func run(check, world, visit: Dictionary) -> String:
+	var session = check.session
+	if OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") != "1" or not Scope._scope(check, session, world, visit):
+		return "Mouse targeting requires the isolated DensePerf Wizard rejoin"
+	var ui = session.gameplay_ui
+	var owner = ui.alloy_interact
+	var desktop = ui.desktop
+	if owner == null or not _current(check, world, visit, owner) or ui.chat.keyboard or ui.examine.visible \
+			or not desktop.target.is_empty() or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		return "No idle focused mouse owner"
+	var before := _state(session, owner)
+	if before.is_empty() or before.mouseHeld or int(before.cameraMode) not in [0, 1, 2]: return "No idle CX mouse target service"
+	var binding := {}
+	for row: Dictionary in desktop.shortcut_rules.actions(desktop.actor()):
+		if row.icon == "IR_EXAMINE" and not row.disabled and row.binding.get("type") == 40:
+			binding = row.binding
+			break
+	if binding.is_empty(): return "No Examine action in the live quickbar menu"
+	var proof := {"before":before, "changes":[], "requests":[], "examineView":{}}
+	visit.mouseTarget = proof
+	var changed := func(active: bool): proof.changes.append(active)
+	var sent := func(message: Dictionary):
+		if message.get("kind") == "examine": proof.requests.append(message.duplicate(true))
+	desktop.target_changed.connect(changed)
+	desktop.request.connect(sent)
+	var issue := await _exercise(check, world, visit, owner, binding, proof)
+	if is_instance_valid(desktop):
+		desktop.request.disconnect(sent)
+		desktop.target_changed.disconnect(changed)
+	if not issue.is_empty():
+		if _current(check, world, visit, owner):
+			if desktop.target.get("type") == 40: Keys._key(session.root, KEY_ESCAPE)
+			if owner.mouse.action: Keys._key(session.root, KEY_F13)
+		return issue
+	if proof.requests.size() != 1 or not proof.examineView.get("stale", false):
+		return "Extra Examine request or stale CX Examine view"
+	proof.success = true
+	return ""

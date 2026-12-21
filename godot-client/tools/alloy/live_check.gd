@@ -443,6 +443,29 @@ static func _point_shadows_at_budget(state: Dictionary, requested: int) -> bool:
 		and int(point.departing) >= 0 and int(point.departing) <= int(point.fadeReserve) \
 		and int(point.boundMaps) == requested + int(point.departing) and int(state.shadowLights) == int(point.boundMaps)
 
+func _mouse_target_owners(current: Dictionary) -> String:
+	var cx = session.gameplay_ui.alloy_interact
+	var first: Dictionary = result.visits[0].interact
+	var travel: Dictionary = result.visits[0].travel.interact
+	var live: Dictionary = current.interact
+	if cx == null or int(live.view) != cx.view or int(live.generation) != cx.generation:
+		return "No live CX mouse target owner"
+	for snapshot in [first, travel, live]:
+		if not snapshot.aimReady or not snapshot.targetFireReady:
+			return "CX target service was absent on a world admission"
+	for snapshot in [first, travel]:
+		if int(snapshot.view) == cx.view: return "Retired target owner reused across worlds"
+		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_activate",
+				int(snapshot.generation), int(snapshot.view), 1, 0x7f000000, PackedInt32Array([5]))
+		if not denied is String or denied.is_empty(): return "Retired mouse target owner accepted an action"
+	for bad in [[cx.generation, int(live.targetSerial), 5], [cx.generation, int(live.targetSerial) + 1, -1],
+			[cx.generation - 1, int(live.targetSerial) + 1, 5]]:
+		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_activate",
+				bad[0], cx.view, bad[1], 0x7f000000, PackedInt32Array([bad[2]]))
+		if not denied is String or denied.is_empty(): return "Invalid mouse target admission accepted"
+	current.mouseTargetRefusals = 5
+	return ""
+
 func _interact_admission(current: Dictionary) -> String:
 	if result.endpoint != "127.0.0.1:5135": return "Interact trial requires isolated DensePerf"
 	var ui = session.gameplay_ui
@@ -1793,6 +1816,15 @@ func _process(_delta: float) -> void:
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_PLATE_QUICK_CHAT_CHECK") == "1":
 					_advance("CX Quick Chat speech", 30)
 					var issue: String = await preload("res://tools/alloy/plate_quick_chat_check.gd").run(self, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") == "1":
+					_advance("CX mouse target", 45)
+					var issue := _mouse_target_owners(current)
+					if issue.is_empty():
+						issue = await preload("res://tools/alloy/mouse_target_check.gd").run(self, session.world, current)
 					if session.closing or not is_processing(): return
 					if not issue.is_empty():
 						_fail(issue)

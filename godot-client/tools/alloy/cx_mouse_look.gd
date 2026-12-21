@@ -10,6 +10,7 @@ enum { SYNC, KEY_DOWN, KEY_UP, PRESS, RELEASE, MOTION, LOST }
 
 var owns_look := false
 var action := false
+var target_serial := 0
 var point := Vector2.ZERO
 var _previous_mode := -1
 var _pending: InputEventMouseButton
@@ -74,7 +75,8 @@ func _send(owner, kind: int, event: InputEvent = null, code := 0) -> bool:
 		if is_instance_valid(ui.mouse_cursor):
 			var cursor = ui.mouse_cursor
 			cursor_id = Cursor.variant(cursor.desired.id, cursor.desired.allow_pressed, cursor.pressed)
-		blocked = not focused or not ui.presentation_enabled or ui.playing_options_active \
+		blocked = not focused or not ui.presentation_admitted or ui.playing_options_active \
+			or (not ui.presentation_enabled and not ui.gui_suspended) \
 			or ui.modal_order.has_live_top() or session.camera_cutscene or session.snapshot_transition_waiting() \
 			or not is_instance_valid(controller) or controller.gameplay_input_blocked or controller.follow_state == null \
 			or not is_instance_valid(pointer) or not pointer.can_process() or pointer.smoke_locked \
@@ -93,6 +95,10 @@ func _send(owner, kind: int, event: InputEvent = null, code := 0) -> bool:
 		return true
 	owns_look = bool(result[0] & 2)
 	action = bool(result[10])
+	# The mode can change while the stock middle drag has the OS capture.
+	# Release that drag before taking a new lease, keeping held keys intact.
+	if owns_look and is_instance_valid(controller) and controller.alloy_mouse == self and controller.dragging:
+		controller.cancel_pointer_drag()
 	if result[3]:
 		if _previous_mode < 0:
 			_previous_mode = Input.mouse_mode

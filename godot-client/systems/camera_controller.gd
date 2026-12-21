@@ -655,6 +655,9 @@ func set_gameplay_input_blocked(value: bool) -> void:
 
 func cancel_manual_input() -> void:
 	clear_binding_keys()
+	cancel_pointer_drag()
+
+func cancel_pointer_drag() -> void:
 	if dragging:
 		dragging = false
 		Input.mouse_mode = old_mouse_mode

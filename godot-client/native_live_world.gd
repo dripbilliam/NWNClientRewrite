@@ -744,7 +744,8 @@ func receive(message: Dictionary) -> void:
 					var command: Dictionary=value.duplicate(); command.generation=epoch; command.areaId=world.area_id
 					if kind == "walk" and command.get("position",[]) is Array and command.position.size() == 3:
 						command.run = MovementMotion.length32(MovementMotion.vector(command.position) - world.motion.objects.get(world.controlled_id,{}).get("render",MovementMotion.vector(command.position))) > 5.0
-						dispatch_ground_waypoint(command)
+						# The ground radial's Move To is an ordinary pointer walk.
+						dispatch_pointer_waypoint(command, {})
 						return
 					send(command)
 					if kind=="native-emote" and native_log_emotes() and peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
