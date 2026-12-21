@@ -105,8 +105,11 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 		ui.modal_surfaces.bind_layer(source_frontend.feats,source_frontend)
 		source_frontend.feats.info_popup.set_modal_order(ui.modal_order);source_frontend.feats.group_popup.set_modal_order(ui.modal_order)
 		ui.modal_surfaces.bind_layer(source_frontend.feats.info_popup,source_frontend);ui.modal_surfaces.bind_layer(source_frontend.feats.group_popup,source_frontend)
-	source_frontend.spells.info_popup.set_modal_order(ui.modal_order)
-	ui.modal_surfaces.bind_layer(source_frontend.spells.info_popup,source_frontend)
+	if alloy:
+		source_frontend.spells.set_modal_owner(ui.modal_order,"other")
+	else:
+		source_frontend.spells.info_popup.set_modal_order(ui.modal_order)
+		ui.modal_surfaces.bind_layer(source_frontend.spells.info_popup,source_frontend)
 	source_frontend.associate.info_popup.set_modal_order(ui.modal_order)
 	ui.modal_surfaces.bind_layer(source_frontend.associate.info_popup,source_frontend)
 	if phase!="closed": stage_source(); refresh_source()
@@ -224,7 +227,7 @@ func refresh_source() -> void:
 		if (not alloy or active=="package-feats") and source_binding_needed("package-feats",active):source_frontend.bind_feats(summary_identity(),feat_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_feats,commit_source_feats)
 		if source_binding_needed("package-school",active):source_frontend.bind_school(summary_identity(),preload("res://systems/native_data/creation_school_state.gd").choices(rules),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_school)
 		if source_binding_needed("package-domains",active):source_frontend.bind_domains(summary_identity(),preload("res://systems/native_data/creation_domains_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_domains)
-		if source_binding_needed("package-spells",active):source_frontend.bind_spells(summary_identity(),spell_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,enter_source_spells,edit_source_spells,commit_source_spells)
+		if source_binding_needed("package-spells",active):source_frontend.bind_spells(summary_identity(),spell_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,enter_source_spells,edit_source_spells,commit_source_spells)
 		source_frontend.bind_post(summary_identity(),continue_source_creation)
 		if source_binding_needed("package-associate",active):source_frontend.bind_associate(summary_identity(),associate_source_model(summary_identity()),ui.text,ui.desktop.art,associate_source_action,commit_source_associate)
 		source_text_revision=int(ui.text.revision); source_frontend.classes=rules.rows("classes"); source_frontend.context.classBase=int(rules.draft.classId)
@@ -476,6 +479,7 @@ func commit_source_spells(accepted: bool,identity: Array) -> Dictionary:
 	if not accepted:
 		spells_request+=1;phase="editing";source_spells.close();source_post.reset();spells_status={"ready":false}
 		if not rules.reset_source_choices():return {}
+		source_feats.reset_selection()
 		status="";render();return {"accepted":true,"code":3}
 	if phase!="editing":return {}
 	var result:=source_spells.commit(rules,ui.text,identity)

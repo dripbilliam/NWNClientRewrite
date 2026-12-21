@@ -113,8 +113,9 @@ internal sealed partial class LiveArea
             var doc = DescriptionDoc;
             var metrics = DocumentMetrics(doc, DescriptionStep, DescriptionHeight);
             DbId image = _controls[FeatPopupImage];
-            TexId texture = default;
-            int recipe = _presents > 0 && !image.IsNull ? ResidentPanelRecipe(image, out texture) : -1;
+            var state = ChoiceIconState(image);
+            int recipe = _presents > 0 && state.Resident && SceneDb.PartEnabled[state.Part] && !SceneDb.PartMerged[state.Part]
+                ? SceneDb.PartRecipe[state.Part] : -1;
             return new
             {
                 list = DescriptionBox.Value, model = SceneDb.ObjModel[DescriptionBox.Index]?.Name,
@@ -127,7 +128,8 @@ internal sealed partial class LiveArea
                 span = _descriptionSpan, rail = _descriptionRail.Stats,
                 image = image.Value, imageModel = image.IsNull ? null : SceneDb.ObjModel[image.Index]?.Name,
                 imageParent = image.IsNull ? 0u : SceneDb.ObjAttachTo[image.Index].Value,
-                icon = texture.IsNull ? "" : TexRegistry.ResrefOf(texture), recipe
+                texture = state.Id.Value, resident = state.Resident, final = state.Final,
+                icon = state.Id.IsNull ? "" : TexRegistry.ResrefOf(state.Id), recipe
             };
         }
     }

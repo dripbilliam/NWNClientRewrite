@@ -292,7 +292,8 @@ func finish(creator, receipt: Dictionary, panel: Dictionary) -> String:
 			or front.flow.enabled.customize or (int(panel.enabled) & (1 << 8)) != 0 or (int(panel.enabled) & (1 << 5)) == 0:
 		return "Configure Cancel did not clear derived choices or restore the current draft and package gate"
 	if _continue_to_feats:
-		if not receipt.has("feats") or not receipt.feats.get("cancelled", false): return "Skills OK skipped the Feats trial"
+		if not receipt.has("feats") or not receipt.feats.get("accepted", false) or not receipt.has("spells") \
+				or not receipt.spells.get("cancelled", false): return "Skills OK skipped the Feats or Spells trial"
 		_data.merge({"returnedView":receipt.feats.view, "accepted":true})
 	else:
 		_data.merge({"returnedView":front.main.view, "cancelled":true})

@@ -67,7 +67,7 @@ public static unsafe partial class LiveClient
             if (_preBrowser != null)
             {
                 // Each nested dialog belongs to its own admitted parent.
-                if ((RequireBrowser(parentView).Role, role) is not ((3, 4) or (13, 14) or (25, 26 or 27)) || _preNotice != null)
+                if ((RequireBrowser(parentView).Role, role) is not ((3, 4) or (13, 14) or (25, 26 or 27) or (28, 26)) || _preNotice != null)
                     throw new InvalidOperationException("Invalid browser notice owner.");
                 _preBrowserShown = false;
                 _preNotice = new LiveArea.BrowserPanel(_resources!, view, role);
@@ -127,6 +127,19 @@ public static unsafe partial class LiveClient
     public static int PreDetailsRail(int view, float time, float offset, byte* up, byte* down)
     {
         try { RequireBrowser(view).SetDetailsRail(time, offset, Text(up), Text(down)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreSpellsPlace(int view, int x, int y, int pressed, int hover, int enabled, int availableSelected,
+        int knownSelected, int busy, int level, int empty, int cannotLearn)
+    {
+        try
+        {
+            RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, InputBit(busy),
+                feats: (availableSelected, knownSelected), spells: (level, InputBit(empty), InputBit(cannotLearn)));
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 

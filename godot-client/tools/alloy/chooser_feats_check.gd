@@ -1,13 +1,13 @@
 extends RefCounted
 ## Second private visit only. Inspect and edit ordinary and grouped feats.
-## Cancel after Recommend without accepting the Feats continuation.
+## Continue through Feats OK into the scoped Spells trial.
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Packages = preload("res://systems/native_data/creation_package_rules.gd")
 const Tables = preload("res://systems/native_data/creation_feat_tables.gd")
 const AVAILABLE := 100000
 const KNOWN := 400000
 const ARROW := 100000
-enum Step { OPEN, AVAILABLE_SELECTED, ADDED, DENIED, KNOWN_SELECTED, REMOVED, POPUPS, RECOMMENDED, CANCELLED }
+enum Step { OPEN, AVAILABLE_SELECTED, ADDED, DENIED, KNOWN_SELECTED, REMOVED, POPUPS, RECOMMENDED, ACCEPTED }
 var _step := Step.OPEN
 var _ticket := []
 var _data := {}
@@ -23,6 +23,8 @@ var _scrolls := [0, 0]
 var _preferences := ""
 var _popups
 var retired_view := -1
+var spell_request := -1
+var _committed := []
 
 func _stale(view: int) -> bool:
 	var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
@@ -71,23 +73,30 @@ func preparing(creator) -> bool:
 			and front.feats.view == _data.view and creator.feats_request == _requests + 1 \
 			and creator.package_request == _package_request and creator.skills_request == _skill_request
 
-func _check_list(dialog, native: Dictionary, kind: String, box: Dictionary) -> String:
+static func check_list(dialog, native: Dictionary, kind: String, box: Dictionary, spells := false) -> String:
 	var entries: Array = dialog.model[kind]
 	var known := kind == "known"
-	if native.model.to_lower() != ("ctl_cg_lstbxft" if known else "ctl_cg_voice_bx") or native.list != box.button \
+	var selected: int = dialog.selected[kind]
+	var expected := "ctl_cg_lstbxft" if known else "ctl_cg_voice_bx"
+	if spells:
+		expected = "ctl_cg_spellhlp" if known else "ctl_cg_spells"
+		var spell_id := selected
+		selected = entries.find_custom(func(entry): return entry.id == spell_id)
+	if native.model.to_lower() != expected or native.list != box.button \
 			or native.list <= 0 or native.scene <= 0 or native.camera <= 0 or native.count != entries.size() \
-			or native.rows.size() != entries.size() or native.selected != dialog.selected[kind] or native.step <= 0 \
+			or native.rows.size() != entries.size() or native.selected != selected or native.step <= 0 \
 			or native.viewport <= 0 or not native.rail is Dictionary or native.rail.bar <= 0:
 		return "Missing native Feats list or incorrect selection for " + kind
 	for i in entries.size():
 		var entry: Dictionary = entries[i]
 		var row: Dictionary = native.rows[i]
+		var icon: String = entry.icon if entry.icon is String else ""
 		if row.index != i or row.button <= 0 or row.model.to_lower() != "ctl_cg_btn_feat" or row.nameText <= 0 \
 				or row.enabled != entry.enabled or row.arrow <= 0 or row.arrowParent != row.button \
 				or row.arrowModel.to_lower() != ("ctl_cg_btn_left" if known else "ctl_cg_btn_right") \
-				or row.info <= 0 or row.infoParent != row.button or row.icon.to_lower() != entry.icon.to_lower():
+				or row.info <= 0 or row.infoParent != row.button or row.icon.to_lower() != icon.to_lower():
 			return "Feats list enrollment disagrees with the current " + kind + " row"
-		if entry.icon.is_empty():
+		if icon.is_empty():
 			if row.image != 0 or row.imageParent != 0 or row.recipe != -1: return "Unexpected Feats image"
 		elif row.image <= 0 or row.imageParent != row.button or str(row.imageModel).to_lower() != "gui_icon_1x1s":
 			return "The Feats icon is detached from its row"
@@ -193,9 +202,26 @@ func _advance(session, creator, dialog, native: Dictionary) -> String:
 		Step.RECOMMENDED:
 			var issue := _verify_recommendation(creator, model)
 			if not issue.is_empty(): return issue
+			if not model.canAccept or not receipt_ready(creator): return "The recommended Feats draft cannot continue to Spells"
+			for row in model.known:
+				if row.enabled: _committed.append({"id":int(row.id), "kind":"source"})
+			spell_request = creator.spells_request
 			retired_view = dialog.view
-			return _click(session, dialog, "cancelbutton", 1, Step.CANCELLED)
-	return "Feats unexpectedly remained open after Cancel"
+			return _click(session, dialog, "okbutton", 0, Step.ACCEPTED)
+	return "Feats unexpectedly remained open after OK"
+
+func receipt_ready(creator) -> bool:
+	var source := preload("res://systems/native_data/creation_post_feats.gd").creation_source(creator.rules)
+	return _draft.classId == 1 and source.get("SpellbookRestricted") == 1 and source.get("SkipSpellSelection") == 0 \
+			and source.get("PickDomains") == 0 and source.get("PickSchool") == 0
+
+func accepted(creator) -> bool:
+	var front = creator.source_frontend
+	return _step == Step.ACCEPTED and front.child == "package-spells" and not front.owns(_ticket) \
+			and not front.feats.visible and not front.feats.modal_lease.active and not _committed.is_empty() \
+			and creator.rules.draft.feats == _committed and creator.rules.draft.get("sourceFeatChoices", false) \
+			and creator.rules.draft.skills == _draft.skills and creator.feats_request == _requests + 1 \
+			and creator.package_request == _package_request and creator.skills_request == _skill_request
 
 func poll(session, creator) -> String:
 	var front = creator.source_frontend
@@ -236,19 +262,19 @@ func poll(session, creator) -> String:
 			or native.available.scene == native.known.scene or native.available.camera == native.known.camera:
 		return "Feats list views, remaining points or acceptance differ from the current choice"
 	for kind in ["available", "known"]:
-		var issue := _check_list(dialog, native[kind], kind, controls[7 if kind == "available" else 9])
+		var issue := check_list(dialog, native[kind], kind, controls[7 if kind == "available" else 9])
 		if not issue.is_empty(): return issue
 	return _advance(session, creator, dialog, native)
 
-func finish(creator, panel: Dictionary) -> String:
+func finish(creator, panel: Dictionary, next_view: int) -> String:
 	var front = creator.source_frontend
 	var dialog = front.feats
-	if _step != Step.CANCELLED or not _data.has("view") or retired_view != _data.view or front.main.view <= retired_view \
+	if _step != Step.ACCEPTED or not _data.has("view") or retired_view != _data.view or next_view <= retired_view or front.main.view <= next_view \
 			or not _stale(retired_view) or front.owns(_ticket) or dialog.visible or dialog.presented or dialog.view > 0 \
 			or dialog.modal_lease.active or front.feats_applying or creator.phase != "editing" or panel.feats != null \
 			or creator.package_request != _package_request or creator.skills_request != _skill_request \
 			or creator.feats_request != _requests + 1 or not creator.source_feats.selected.is_empty() \
 			or not creator.rules.draft.feats.is_empty() or not creator.rules.draft.skills.is_empty():
-		return "Feats Cancel retained the chooser, actions or provisional allocation"
-	_data.merge({"returnedView":front.main.view, "cancelled":true, "restored":true, "stale":true, "legacyIdle":true})
+		return "Feats retained its chooser, actions or draft choices after Spells Cancel"
+	_data.merge({"returnedView":next_view, "accepted":true, "restored":true, "stale":true, "legacyIdle":true})
 	return ""

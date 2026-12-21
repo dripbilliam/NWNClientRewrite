@@ -1,6 +1,6 @@
 extends "res://tools/alloy/cx_creation_choice.gd"
-## The Feats panel owns the active row and any draft changes. This modal
-## returns only the chosen child of that row, or closes without a choice.
+## Read-only spell or feat information, or a group of selectable feats.
+## Only the current chooser can receive the result of its own modal.
 signal finished(accepted: bool, id: int, ticket: Array)
 
 const INFO := 26
@@ -12,28 +12,29 @@ var information: bool:
 var selected := -1
 var _rows_dirty := false
 var _content_revision := -1
+var _chooser
 
-func setup(creator, frontend, text, base_catalog) -> void:
-	setup_choice(creator, frontend, text, base_catalog, INFO, "feats", false, "package-feats")
+func setup(creator, frontend, text, base_catalog, chooser) -> void:
+	_chooser = chooser
+	setup_choice(creator, frontend, text, base_catalog, INFO, chooser._owner_name, false, chooser._child_tag)
 
 func open_entry(value: Dictionary, read_only: bool, ticket: Array) -> void:
 	if _closed or visible: return
 	role = INFO if read_only else GROUP
 	entry = value
 	scope = ticket.duplicate()
-	catalog = _front.feats.catalog
-	data_text = _front.feats.data_text
+	catalog = _chooser.catalog
+	data_text = _chooser.data_text
 	selected = 0 if not information and entry.children.size() == 1 else -1
 	open_choice()
 
 func _catalog_current() -> bool:
-	return is_instance_valid(_front.feats) and is_instance_valid(catalog) and catalog == _front.feats.catalog
+	return is_instance_valid(_chooser) and is_instance_valid(catalog) and catalog == _chooser.catalog
 
 func _owns_ticket() -> bool:
 	if not art_ready() or scope.is_empty(): return false
-	var feats = _front.feats
-	return feats.popup == self and feats.is_current() and not feats.busy \
-			and feats.popup_identity == scope and data_text == feats.data_text
+	return _chooser.popup == self and _chooser.is_current() and not _chooser.busy \
+			and _chooser.popup_identity == scope and data_text == _chooser.data_text
 
 func dismiss() -> void:
 	super.dismiss()
@@ -43,12 +44,19 @@ func dismiss() -> void:
 	catalog = null
 	data_text = null
 
+func close() -> void:
+	super.close()
+	_chooser = null
+
 func _initialize() -> String:
 	_rows_dirty = not information
 	return super._initialize()
 
 func _caption_slots() -> Array:
 	return [0] if information else [0, 1, 4]
+
+static func entry_icon(value: Dictionary) -> String:
+	return value.icon if value.get("icon") is String else ""
 
 func description() -> String:
 	if not information or entry.is_empty(): return ""
@@ -59,7 +67,7 @@ func description() -> String:
 func _labels(first := false) -> String:
 	var issue := super._labels(first)
 	if not issue.is_empty() or not information or (not first and data_text.revision == _content_revision): return issue
-	issue = _label(3, str(entry.get("icon", "")))
+	issue = _label(3, entry_icon(entry))
 	if not issue.is_empty(): return issue
 	issue = _label(4, str(entry.get("infoName", entry.name)))
 	if not issue.is_empty(): return issue
@@ -80,7 +88,7 @@ func _publish_group() -> String:
 	return ""
 
 func sync() -> String:
-	if view <= 0 or admitted_revision != revision or not is_current(): return "Stale CX feat popup"
+	if view <= 0 or admitted_revision != revision or not is_current(): return "Stale CX creation popup"
 	if _rows_dirty:
 		var rows_issue := _publish_group()
 		if not rows_issue.is_empty(): return rows_issue

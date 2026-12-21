@@ -17,7 +17,7 @@ internal sealed partial class LiveArea
             "OkButton", "CancelButton", "RecommendButton", "ResetButton", "Title", "RemainLabel",
             "TGuiLabel", "AvailBox", null, "KnownBox", null, null
         ];
-        private bool IsFeats => Role == Feats;
+        private bool UsesFeatRows => Role is Feats or Spells;
 
         private sealed class FeatList(int side)
         {
@@ -64,14 +64,19 @@ internal sealed partial class LiveArea
         {
             int side = slot == FeatAvailable ? 0 : 1;
             var list = _feats[side];
-            if (source.Get("Obj_Caption")?.Struct is not { } caption ||
-                !JournalChildren(source).TryGetValue(side == 0 ? "AvailTitle" : "KnownTitle", out var title) ||
-                title.Get("Obj_Type")?.Integer != 5 ||
-                !JournalName(source, "Obj_Tag").Equals(JournalName(title, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Invalid CG_FEATS list caption.");
+            if (source.Get("Obj_Caption")?.Struct is not { } caption)
+                throw new InvalidDataException("Missing character creation list caption.");
             list.Box = _controls[slot];
             list.Font = JournalName(caption, "AurString_Font");
-            CreateText(FeatHeader + side, title, list.Box);
+            if (IsSpells) CreateSpellListControls(side, source, list.Box);
+            else
+            {
+                if (!JournalChildren(source).TryGetValue(side == 0 ? "AvailTitle" : "KnownTitle", out var title) ||
+                    title.Get("Obj_Type")?.Integer != 5 ||
+                    !JournalName(source, "Obj_Tag").Equals(JournalName(title, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Invalid CG_FEATS list caption.");
+                CreateText(FeatHeader + side, title, list.Box);
+            }
             (list.Scene, list.Camera) = MapScene(FeatRowModel);
             _ = JournalAnchor(list.Box, "listitem");
             _ = ChooserViewport(list.Box);
@@ -80,7 +85,7 @@ internal sealed partial class LiveArea
 
         private FeatList RequireFeatList(int side, bool complete = true)
         {
-            if (!IsFeats || (uint)side >= _feats.Length) throw new ArgumentOutOfRangeException(nameof(side));
+            if (!UsesFeatRows || (uint)side >= _feats.Length) throw new ArgumentOutOfRangeException(nameof(side));
             FeatList list = _feats[side];
             if (!SceneDb.Scenes.Valid(list.Scene) || !SceneDb.Cameras.Valid(list.Camera) ||
                 SceneDb.CamScene[list.Camera.Index] != list.Scene || !SceneDb.Objects.Valid(list.Box) ||

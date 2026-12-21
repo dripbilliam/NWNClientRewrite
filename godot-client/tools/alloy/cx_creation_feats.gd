@@ -1,9 +1,10 @@
 extends "res://tools/alloy/cx_creation_choice.gd"
-## CG_FEATS receives the two lists in their authoritative order. Selection is
-## local to each list. Only the draft owner can add, remove or grant a feat.
+## CG_FEATS and CG_SPELLS use the same two lists and CG_SPELLINFO.
+## The active draft owner supplies all rows and validates all edits.
 signal action_requested(operation: String, id: int, ticket: Array)
 signal finished(accepted: bool, ticket: Array)
 
+const InfoPane = preload("res://tools/alloy/cx_creation_feat_popup.gd")
 const FEATS := 25
 const TAGS := ["okbutton", "cancelbutton", "recommendbutton", "resetbutton", "title",
 		"remainlabel", "tguilabel", "availbox", "cg_feats", "knownbox", "availtitle", "knowntitle"]
@@ -18,16 +19,20 @@ var selected := {"available":-1, "known":-1}
 var can_recommend := true
 var busy := false
 var popup
+var _information_kind := "information"
 var popup_identity: Array = []
 var _popup_serial := 0
 var _lists_dirty := 0
 var _remaining_dirty := true
 
 func setup(creator, frontend, text, base_catalog) -> void:
-	setup_choice(creator, frontend, text, base_catalog, FEATS, "feats", false, "package-feats")
-	popup = preload("res://tools/alloy/cx_creation_feat_popup.gd").new()
+	setup_lists(creator, frontend, text, base_catalog, FEATS, "feats")
+
+func setup_lists(creator, frontend, text, base_catalog, panel_role: int, owner_name: String) -> void:
+	setup_choice(creator, frontend, text, base_catalog, panel_role, owner_name, false, "package-" + owner_name)
+	popup = InfoPane.new()
 	frontend.add_child(popup)
-	popup.setup(creator, frontend, text, base_catalog)
+	popup.setup(creator, frontend, text, base_catalog, self)
 	popup.finished.connect(popup_result)
 
 func set_modal_owner(order, kind: String = "") -> void:
@@ -77,23 +82,34 @@ func set_busy(value: bool) -> void:
 	busy = value
 
 func _blocked() -> bool:
-	return busy or super._blocked()
+	return (busy and not _is_button(1)) or super._blocked()
 
 func update_model(value: Dictionary) -> void:
 	if not is_current(): return
 	retire_input()
 	for list in KINDS.size():
 		var kind: String = KINDS[list]
-		if not value.get("ready", false) or not model.get("ready", false) or value[kind] != model[kind]:
+		if not value.get("ready", false) or not model.get("ready", false) \
+				or value.get("level") != model.get("level") or value[kind] != model[kind]:
 			presented = false
 			_lists_dirty |= 1 << list
-			_lists[list].top = 0
-			if not value.get("ready", false) or selected[kind] >= value[kind].size(): selected[kind] = -1
+			_replace_rows(list, value)
 	_remaining_dirty = true
 	model = value
 
+func _replace_rows(list: int, value: Dictionary) -> void:
+	var kind: String = KINDS[list]
+	_lists[list].top = 0
+	if not value.get("ready", false) or selected[kind] >= value[kind].size(): selected[kind] = -1
+
+func _select_row(kind: String, index: int) -> void:
+	selected[kind] = index
+
+func _selected_index(kind: String) -> int:
+	return selected[kind]
+
 func _initialize() -> String:
-	if data_text == null: return "Missing CG_FEATS text"
+	if data_text == null: return "Missing creation text for " + _owner_name
 	var issue := super._initialize()
 	if not issue.is_empty(): return issue
 	_lists_dirty = 3
@@ -112,30 +128,33 @@ func _labels(first := false) -> String:
 func _publish(list: int) -> String:
 	var kind: String = KINDS[list]
 	var count: int = model[kind].size() if model.get("ready", false) else 0
-	var issue: String = ClassDB.class_call_static(BACKEND, &"pre_list_begin", view, list, count, selected[kind])
+	var issue: String = ClassDB.class_call_static(BACKEND, &"pre_list_begin", view, list, count, _selected_index(kind))
 	if not issue.is_empty(): return issue
 	for index in count:
 		var entry: Dictionary = model[kind][index]
 		issue = ClassDB.class_call_static(BACKEND, &"pre_list_row", view, list, index,
-				int(entry.get("enabled", true)), entry.name, entry.get("icon", ""), "", "", "", "")
+				int(entry.get("enabled", true)), entry.name, InfoPane.entry_icon(entry), "", "", "", "")
 		if not issue.is_empty(): return issue
 	_lists_dirty &= ~(1 << list)
 	return ""
 
 func sync() -> String:
-	if view <= 0 or admitted_revision != revision or not is_current(): return "Stale CG_FEATS placement"
+	if view <= 0 or admitted_revision != revision or not is_current(): return "Stale creation list placement for " + _owner_name
 	for list in KINDS.size():
 		if _lists_dirty & (1 << list):
 			var rows_issue := _publish(list)
 			if not rows_issue.is_empty(): return rows_issue
-	var enabled := 0
-	for slot in 4:
-		if _is_button(slot): enabled |= 1 << slot
-	var issue := place_choice(enabled)
+	var issue := place_choice(_enabled_mask())
 	if not issue.is_empty(): return issue
 	issue = _window(0, AVAILABLE_VIEWPORT, THUMB)
 	if not issue.is_empty(): return issue
 	return _window(1, DETAIL_VIEWPORT, DETAIL_THUMB)
+
+func _enabled_mask() -> int:
+	var enabled := 0
+	for slot in 4:
+		if _is_button(slot): enabled |= 1 << slot
+	return enabled
 
 func _place(x: int, y: int, pressed: int, hover: int, mask: int) -> String:
 	# Disabled granted rows still expose the information button on hover.
@@ -143,10 +162,13 @@ func _place(x: int, y: int, pressed: int, hover: int, mask: int) -> String:
 	return ClassDB.class_call_static(BACKEND, &"pre_feats_place", view, x, y, pressed, hover, mask,
 			selected.available, selected.known, int(busy or popup.wanted))
 
+func _control_slot(key: String) -> int:
+	return TAGS.find(key)
+
 func bounds(tag: String) -> Rect2:
 	var key := tag.to_lower()
 	var pair := key.split(":")
-	if pair.size() == 1: return slot_bounds(TAGS.find(key))
+	if pair.size() == 1: return slot_bounds(_control_slot(key))
 	if pair.size() > 3 or pair[0] not in KINDS or not pair[1].is_valid_int(): return Rect2()
 	var index := int(pair[1])
 	if not model.get("ready", false) or index < 0 or index >= model[pair[0]].size(): return Rect2()
@@ -186,7 +208,7 @@ func _pointer_hit(event: InputEventMouse, hit: int) -> void:
 	var list := _list_index(hit)
 	var first := AVAILABLE_ROW if list == 0 else KNOWN_ROW
 	# Child buttons select their row on press. The action needs matching release.
-	if hit >= first + ROW_STRIDE: selected[KINDS[list]] = hit % ROW_STRIDE
+	if hit >= first + ROW_STRIDE: _select_row(KINDS[list], hit % ROW_STRIDE)
 
 func _activate(slot: int) -> void:
 	if not available() or not _is_button(slot): return
@@ -198,18 +220,18 @@ func _activate(slot: int) -> void:
 	var list := _list_index(slot)
 	var kind: String = KINDS[list]
 	var index := slot % ROW_STRIDE
-	selected[kind] = index
+	_select_row(kind, index)
 	var first := AVAILABLE_ROW if list == 0 else KNOWN_ROW
 	if slot < first + ROW_STRIDE: return
 	var entry: Dictionary = model[kind][index]
 	var information := slot >= first + 2 * ROW_STRIDE
-	if information or (list == 0 and entry.has("children")):
+	if information or (role == FEATS and list == 0 and entry.has("children")):
 		retire_input()
 		presented = false
 		_popup_serial += 1
-		popup_identity = scope + ["information" if information else "group", _popup_serial]
+		popup_identity = scope + [_information_kind if information else "group", _popup_serial]
 		popup.open_entry(entry, information, popup_identity)
-		if not popup.wanted: _fail("CG_FEATS popup admission")
+		if not popup.wanted: _fail(_owner_name + " popup admission")
 		return
 	action_requested.emit("add" if list == 0 else "remove", int(entry.id), scope.duplicate())
 

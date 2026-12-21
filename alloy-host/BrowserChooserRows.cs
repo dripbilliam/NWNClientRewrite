@@ -197,17 +197,17 @@ internal sealed partial class LiveArea
                 if (!Attached(row.Button, parent) || !Attached(row.Name, row.Button) ||
                     (!row.Caption.IsNull && !Attached(row.Caption, row.Button)) ||
                     (!row.Image.IsNull && !Attached(row.Image, row.Button)) ||
-                    IsFeats && (!Attached(row.Arrow, row.Button) || !Attached(row.Info, row.Button)) ||
+                    UsesFeatRows && (!Attached(row.Arrow, row.Button) || !Attached(row.Info, row.Button)) ||
                     IsSkillChoice && (!Attached(row.Down, row.Button) || !Attached(row.Up, row.Button) ||
                         !Attached(row.RankBox, row.Button) || !Attached(row.RankText, row.RankBox)))
                     throw new InvalidOperationException("Detached CX character chooser row.");
                 // The existing CG_PACKAGE rows stay mounted during an operation.
                 if (IsPackageChoice) row.Enabled = !busy;
                 if (IsSkillChoice) PoseSkillArrows(row, i, pressed, busy);
-                if (IsFeats) PoseFeatControls(row, first + i, pressed, hover, busy);
+                if (UsesFeatRows) PoseFeatControls(row, first + i, pressed, hover, busy);
                 bool down = pressed == first + i;
                 // CG_CLASS permits selecting an unavailable class to read its requirements.
-                string clip = !row.Enabled && !IsClassChoice || (IsSkillChoice || IsFeats) && busy ? "disabled"
+                string clip = !row.Enabled && !IsClassChoice || (IsSkillChoice || UsesFeatRows) && busy ? "disabled"
                     : i == selected ? (down ? "checkeddown" : "checkedup")
                     : down ? "uncheckeddown" : hover == first + i ? "hilite" : "uncheckedup";
                 if (DbAnim.CurrentAnimation(row.Button) != clip) SetScrollClip(row.Button, clip);

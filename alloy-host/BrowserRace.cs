@@ -50,8 +50,26 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("Missing character choice icon binding.");
         }
 
+        // Only an actual object override is evidence of a supplied icon.
+        // PartTex by itself can also resolve the model's default texture.
+        private static (int Part, TexId Id, bool Resident, bool Final) ChoiceIconState(DbId image)
+        {
+            if (SceneDb.Objects.Valid(image))
+            {
+                int first = SceneDb.ObjPartFirst[image.Index];
+                for (int part = first; part < first + SceneDb.ObjPartCount[image.Index]; ++part)
+                {
+                    if (SceneDb.PartTexId[part * 4] == 0) continue;
+                    var id = SceneDb.PartTex(part, 0);
+                    return (part, id, TexRegistry.Resident(id), TexRegistry.Final(id));
+                }
+            }
+            return (-1, default, false, false);
+        }
+
         private static object ChoiceRowStats(ChooserRow row, int index)
         {
+            var state = ChoiceIconState(row.Image);
             int part = row.Image.IsNull ? -1 : SheetPart(row.Image, "icon");
             return new
             {
@@ -77,6 +95,7 @@ internal sealed partial class LiveArea
                 downClip = row.Down.IsNull ? null : DbAnim.CurrentAnimation(row.Down),
                 image = row.Image.Value, imageModel = part < 0 ? null : SceneDb.ObjModel[row.Image.Index]?.Name,
                 imageParent = part < 0 ? 0u : SceneDb.ObjAttachTo[row.Image.Index].Value,
+                texture = state.Id.Value, resident = state.Resident, final = state.Final,
                 icon = part < 0 ? "" : SheetImage(part), recipe = part < 0 ? -1 : SceneDb.PartRecipe[part]
             };
         }

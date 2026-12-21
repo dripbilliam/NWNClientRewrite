@@ -1522,14 +1522,41 @@ async function finish(reason){
        r.nameText,r.nameVertices,r.image,r.arrow,r.info].every(positive);
     const verifiedFeats=(f,last)=>{
      if(f?.role!==25||f.model!=='pnl_chr_genm'||f.returnedView!==last||last<=f.view||f.enabled!==14||
-        !f.added||!f.removed||!f.cancelled||!f.restored||!f.stale||!f.legacyIdle||f.requests!==1||
+        !f.added||!f.removed||!f.accepted||!f.restored||!f.stale||!f.legacyIdle||f.requests!==1||
         f.afterAdd!==f.remaining-1||f.afterRecommend!==f.remaining-f.recommended||f.afterRecommend<0||
         !verifiedFeatRow(f.available)||!verifiedFeatRow(f.known)||!Array.isArray(f.picks))return false;
      const a=f.available,k=f.known,d=f.denied;
      return d?.slot===500000&&positive(d.arrow)&&Number.isSafeInteger(d.id)&&d.id>=0&&d.unchanged&&
       verifiedFeatPopups(f.popups,f)&&a.id===k.id&&a.list!==k.list&&k.index+1===k.count&&
-      f.picks.join(',')===[100000+a.index,200000+a.index,400000+k.index,500000+k.index,2,1].join(',')&&
+      f.picks.join(',')===[100000+a.index,200000+a.index,400000+k.index,500000+k.index,2,0].join(',')&&
       [f.view,last,f.scene,f.camera,f.panel,f.issued,f.presents,f.remainingText,f.remaining,f.recommended].every(positive);
+    };
+    const verifiedSpells=(s,last,p)=>{
+     if(s?.role!==28||s.model!=='pnl_chr_genm'||s.classId!==p.classId||s.packageId!==p.id||
+        s.returnedView!==last||last<=s.view||!s.cancelled||!s.restored||!s.stale||!s.legacyIdle||
+        !s.added||!s.removed||!s.disabled||!s.unchanged||s.requests!==2||s.tabCount!==10||
+        ![s.level,s.disabledLevel].every(n=>Number.isSafeInteger(n)&&n>=0&&n<10)||
+        !positive(s.tabMask)||s.tabMask>=1024||!(s.tabMask&(1<<s.level))||(s.tabMask&(1<<s.disabledLevel))||
+        s.enabled!==(14|(s.tabMask<<12))||s.afterAdd!==s.remaining-1||
+        s.afterRecommend!==0||!positive(s.recommended)||s.recommended<s.remaining||
+        !verifiedFeatRow(s.available)||!verifiedFeatRow(s.known)||!Array.isArray(s.picks)||
+        s.residentTabs!==10||![s.available,s.known,s.info].every(r=>positive(r?.texture)&&r.resident===true)||
+        !verifiedFeatPopup(s.info,26,s.view,last)||!positive(s.info.image)||
+        ![s.info.recipe,s.levelRecipe].every(n=>Number.isSafeInteger(n)&&n>=0))return false;
+     const a=s.available,k=s.known;
+     return a.id===k.id&&a.list!==k.list&&k.index+1===k.count&&
+      s.picks.join(',')===[12+s.disabledLevel,12+s.level,100000+a.index,300000+a.index,0,
+       200000+a.index,400000+k.index,500000+k.index,2,1].join(',')&&
+      [s.view,last,s.scene,s.camera,s.panel,s.issued,s.presents,s.levelButton,s.levelTexture,s.remainingText,s.remaining].every(positive);
+    };
+    const verifiedSpellCommit=(c,s,last,p)=>{
+     if(c?.role!==28||c.classId!==s.classId||c.packageId!==p.id||c.returnedView!==last||last<=c.view||
+        c.requests!==2||c.known!==s.recommended||c.memorized!==0||c.books!==10||!c.accepted||
+        !c.customize||!c.stale||!c.retired||!c.unchanged||!Array.isArray(c.picks)||
+        ![c.views,c.issued,c.presents].every(seq=>Array.isArray(seq)&&seq.length===4&&seq.every(positive)))return false;
+     return c.view===c.views[3]&&c.views.every((v,i)=>v>(i?c.views[i-1]:s.returnedView))&&
+      c.picks.join(',')===[5,1000+p.index,3,2,0,2,0,2,0].join(',')&&
+      [c.scene,c.camera,c.panel,c.view,last].every(positive);
     };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
@@ -1541,7 +1568,9 @@ async function finish(reason){
       verifiedAttributes(p.attributes,p.alignmentView,p.attributesView,p.classChoice.id)&&
       verifiedPackages(p.packages,p.attributesView,p.packagesView,p.classChoice.id,join)&&
       verifiedSkills(p.skills,p.packagesView,join?p.feats?.view:p.finalView,p.packages,join===1)&&
-      (join===0?p.feats===undefined:verifiedFeats(p.feats,p.finalView))&&
+      (join===0?p.feats===undefined&&p.spells===undefined&&p.spellsOK===undefined:
+       verifiedFeats(p.feats,p.spells?.view)&&verifiedSpells(p.spells,p.spells?.returnedView,p.packages)&&
+       verifiedSpellCommit(p.spellsOK,p.spells,p.finalView,p.packages))&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&

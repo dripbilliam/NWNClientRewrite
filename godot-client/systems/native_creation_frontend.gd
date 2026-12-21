@@ -324,7 +324,17 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 	# Original9c69a0 constructs this class-dependent child on demand. Keep
 	# its preparation off the ordinary pregame/character-picker startup path.
 	domains=preload("res://systems/native_domains_chooser.gd").new();surface.add_child(domains);domains.configure(painter,text,base_catalog,cache_path);domains.prepared.connect(place);domains.finished.connect(domains_result)
-	spells=preload("res://systems/native_spells_chooser.gd").new();surface.add_child(spells);spells.configure(painter,text,base_catalog,cache_path);spells.prepared.connect(place);spells.action_requested.connect(spells_action);spells.finished.connect(spells_result)
+	if alloy_creator!=null:
+		spells=load("res://tools/alloy/cx_creation_spells.gd").new()
+		add_child(spells)
+		spells.setup(alloy_creator,self,text,base_catalog)
+	else:
+		spells=preload("res://systems/native_spells_chooser.gd").new()
+		surface.add_child(spells)
+		spells.configure(painter,text,base_catalog,cache_path)
+		spells.prepared.connect(place)
+	spells.action_requested.connect(spells_action)
+	spells.finished.connect(spells_result)
 	associate=preload("res://systems/native_associate_chooser.gd").new();surface.add_child(associate);associate.configure(painter,text,base_catalog,cache_path);associate.prepared.connect(place);associate.action_requested.connect(associate_action_requested);associate.finished.connect(associate_result)
 	if alloy_creator!=null:
 		portrait=load("res://tools/alloy/cx_creation_portrait.gd").new(); add_child(portrait); portrait.setup(alloy_creator,self,text,base_catalog)
@@ -510,12 +520,19 @@ func bind_spells(value_scope: Array,values: Dictionary,recommended: bool,active_
 	if changed and not spells_applying and child=="package-spells" and scope==spells_scope:
 		serial+=1;ticket=scope+[serial,child];show_spells()
 	return true
-func show_spells() -> void:
-	spells.set_context(spells_context,spells_recommended,spells_text,spells_art,ticket);spells.open();spells.start()
+func show_spells(bind:=true) -> void:
+	if alloy_creator!=null:
+		if bind: spells.set_context(spells_context,spells_recommended,spells_text,ticket)
+		spells.open_choice()
+	else:
+		if bind: spells.set_context(spells_context,spells_recommended,spells_text,spells_art,ticket)
+		spells.open()
+		if bind: spells.start()
 func open_spells() -> void:
 	var identity:=ticket.duplicate();spells_context={"ready":false};show_spells()
-	spells_applying=true;var result: Variant=await spells_enter.call(scope.duplicate(),identity);spells_applying=false
+	spells_applying=true;var result: Variant=await spells_enter.call(scope.duplicate(),identity)
 	if not owns(identity):return
+	spells_applying=false
 	if result is Dictionary:spells_context=result.duplicate(true)
 	show_spells()
 func bind_post(value_scope: Array,callback: Callable) -> bool:
@@ -579,6 +596,7 @@ func alloy_dialog():
 		"packagesbutton":return packages
 		"package-configuration":return skills
 		"package-feats":return feats
+		"package-spells":return spells
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
@@ -783,8 +801,9 @@ func spells_action(operation: String,id: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-spells" or not spells_edit.is_valid():return
 	var text_revision:=spells_text_revision
 	if operation=="recommend":spells.set_busy(true)
-	spells_applying=true;var result: Variant=await spells_edit.call(operation,id,scope.duplicate(),value_ticket.duplicate());spells_applying=false
+	spells_applying=true;var result: Variant=await spells_edit.call(operation,id,scope.duplicate(),value_ticket.duplicate())
 	if not owns(value_ticket):return
+	spells_applying=false
 	if result is Dictionary:spells_context=result.duplicate(true)
 	if text_revision!=spells_text_revision:
 		serial+=1;ticket=scope+[serial,child];show_spells();return
@@ -794,7 +813,7 @@ func spells_result(accepted: bool,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-spells" or not spells_commit.is_valid():return
 	spells_applying=true;var result: Variant=spells_commit.call(accepted,scope.duplicate());spells_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false):spells.open();return
+	if not result is Dictionary or not result.get("accepted",false):show_spells(false);return
 	if not accepted:accept_child(value_ticket,3)
 	else:retire_child();open_child(str(result.next),int(result.code))
 func place() -> void:
@@ -817,6 +836,7 @@ func _input(event: InputEvent) -> void:
 func retire_child() -> void:
 	serial+=1; child=""; ticket=[]
 	packages_applying=false
+	spells_applying=false
 	if is_instance_valid(portrait): portrait.dismiss()
 	if is_instance_valid(gender):gender.dismiss()
 	if is_instance_valid(race):race.dismiss()

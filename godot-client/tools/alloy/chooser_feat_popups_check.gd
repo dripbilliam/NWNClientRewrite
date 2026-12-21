@@ -1,5 +1,5 @@
 extends RefCounted
-## Exercise only disclosed CG_FEATS rows on the active disposable draft.
+## Check the shared CG_SPELLINFO popup and the Feats-only group chooser.
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const AVAILABLE := 100000
@@ -11,6 +11,7 @@ var _step := Step.HOVER
 var _initial := {}
 var _data := {}
 var _parent := -1
+var _role := 25
 var _revision := -1
 var _index := -1
 var _scope := []
@@ -19,7 +20,7 @@ var _scrolls := 0
 var _blocked_before_present := false
 var finished := false
 
-func begin(dialog, receipt: Dictionary, initial: Dictionary) -> String:
+func begin(dialog, receipt: Dictionary, initial: Dictionary, spells := false) -> String:
 	var popup = dialog.popup
 	if not is_instance_valid(popup) or popup is Control or "frame" in popup or "assets" in popup \
 			or "description_label" in popup or "row_buttons" in popup or "scroll" in popup or "data_art" in popup \
@@ -29,6 +30,10 @@ func begin(dialog, receipt: Dictionary, initial: Dictionary) -> String:
 	_revision = dialog.revision
 	_index = receipt.available.index
 	_initial = initial
+	if spells:
+		_role = 28
+		_data = receipt
+		return ""
 	_data = {"picks":[]}
 	receipt.popups = _data
 	for index in initial.available.size():
@@ -80,7 +85,7 @@ func modal(session, dialog) -> String:
 			or modal_state.model.to_lower() != "pnl_cg_spinfo" or modal_state.scene <= 0 or modal_state.camera <= 0 \
 			or modal_state.panel <= 0 or not modal_state.featPopup is Dictionary or modal_state.pending \
 			or popup.view <= (_parent if info else _data.info.view) or not popup.available() or dialog.presented \
-			or not parent is Dictionary or parent.view != _parent or parent.role != 25 or parent.enabled != 0 \
+			or not parent is Dictionary or parent.view != _parent or parent.role != _role or parent.enabled != 0 \
 			or state.inModule or state.mainGate:
 		return "Feat information or group did not exclusively own the CX notice"
 	if modal_state.presents <= 0 or modal_state.issued <= 0: return ""
@@ -99,7 +104,8 @@ func modal(session, dialog) -> String:
 	var raw: String
 	if info:
 		raw = dialog.data_text.raw({"strRef":int(entry.description) & 0xffffffff})
-		if body.recipe < 0: return ""
+		if body.final: return "CX could not load the selected information icon"
+		if body.recipe < 0 or not body.resident or body.texture <= 0: return ""
 		if popup.description() != raw or body.image <= 0 or body.imageParent != modal_state.panel \
 				or str(body.imageModel).to_lower() != "gui_icon_0x0l" or body.icon.to_lower() != entry.icon.to_lower():
 			return "Feat information lost its selected text or image"
@@ -127,7 +133,7 @@ func modal(session, dialog) -> String:
 			"presents":modal_state.presents, "issued":modal_state.issued, "list":body.list, "text":body.text,
 			"inputBytes":body.inputBytes, "vertices":body.vertices, "lines":body.lines, "covered":true}
 	if info:
-		proof.merge({"image":body.image, "recipe":body.recipe})
+		proof.merge({"image":body.image, "recipe":body.recipe, "texture":body.texture, "resident":body.resident})
 		_data.info = proof
 		return _click(session, popup, "closebutton", 0, Step.CLOSED)
 	proof.merge({"count":body.count, "selected":body.selected, "blockedBeforePresent":_blocked_before_present})
@@ -190,6 +196,9 @@ func advance(session, dialog, native: Dictionary) -> String:
 			var issue := _returned(session, dialog, _data.info)
 			if not issue.is_empty(): return issue
 			_data.unchanged = true
+			if _role == 28:
+				finished = true
+				return ""
 			_step = Step.FAMILY
 		Step.FAMILY:
 			return _reveal(session, dialog, native.available, false, _data.family)

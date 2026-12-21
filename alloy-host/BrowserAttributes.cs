@@ -77,24 +77,27 @@ internal sealed partial class LiveArea
                 AnchorCaption(at, box, AttachBrowserControl(at, box, parent));
             }
 
-            void AnchorCaption(int at, GffStruct control, DbId owner)
-            {
-                if (control.Get("Obj_Caption")?.Struct is not { } caption ||
-                    caption.Get("Obj_StrRef")?.Integer is not long reference ||
-                    (AttributeNumber(at) ? reference != uint.MaxValue : reference is < 0 or > int.MaxValue))
-                    throw new InvalidDataException("Invalid CG_ATTRIBUTES caption.");
-                if (!AttributeNumber(at)) _refs[at] = (int)reference;
-                DbId text = _labels[at] = TextObjects.Create(_scene, 1);
-                if (text.IsNull || TextSlots.SetFont(text, JournalName(caption, "AurString_Font")) < 0)
-                    throw new InvalidDataException("Missing CX ability caption font.");
-                TextSlots.AttachToPart(text, owner, JournalAnchor(owner, "text"), 1);
-                TextSlots.SetTextWrapping(text, false);
-                TextSlots.SetAlignment(text, JournalNumber(caption, "AurString_AlignH"));
-                TextSlots.SetAlignmentVertical(text, JournalNumber(caption, "AurString_AlignV"));
-                TextSlots.SetColorDefault(text, JournalNumber(caption, "AurString_ColorR"), JournalNumber(caption, "AurString_ColorG"),
-                    JournalNumber(caption, "AurString_ColorB"), JournalNumber(caption, "AurString_ColorA"));
-                DbAnim.ComposeFor(text);
-            }
+        }
+
+        // Both CG_ATTRIBUTES and CG_SPELLS have captions on a single text hook.
+        private void AnchorCaption(int at, GffStruct control, DbId owner)
+        {
+            bool dynamicValue = IsAttributes && AttributeNumber(at);
+            if (control.Get("Obj_Caption")?.Struct is not { } caption ||
+                caption.Get("Obj_StrRef")?.Integer is not long reference ||
+                (dynamicValue ? reference != uint.MaxValue : reference is < 0 or > int.MaxValue))
+                throw new InvalidDataException("Invalid character creation caption.");
+            if (!dynamicValue) _refs[at] = (int)reference;
+            DbId text = _labels[at] = TextObjects.Create(_scene, 1);
+            if (text.IsNull || TextSlots.SetFont(text, JournalName(caption, "AurString_Font")) < 0)
+                throw new InvalidDataException("Missing CX character creation caption font.");
+            TextSlots.AttachToPart(text, owner, JournalAnchor(owner, "text"), 1);
+            TextSlots.SetTextWrapping(text, false);
+            TextSlots.SetAlignment(text, JournalNumber(caption, "AurString_AlignH"));
+            TextSlots.SetAlignmentVertical(text, JournalNumber(caption, "AurString_AlignV"));
+            TextSlots.SetColorDefault(text, JournalNumber(caption, "AurString_ColorR"), JournalNumber(caption, "AurString_ColorG"),
+                JournalNumber(caption, "AurString_ColorB"), JournalNumber(caption, "AurString_ColorA"));
+            DbAnim.ComposeFor(text);
         }
 
         private static string ReadNumber(DbId label) =>

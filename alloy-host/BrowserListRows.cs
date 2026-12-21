@@ -96,7 +96,7 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (Role == FeatGroup) { BeginFeatGroup(list, count, selected); return; }
-            if (IsFeats) { BeginFeatList(list, count, selected); return; }
+            if (UsesFeatRows) { BeginFeatList(list, count, selected); return; }
             if (IsChooser || HasChoiceList) { BeginChooserRows(list, count, selected); return; }
             var rows = RowsFor(list);
             // Row slots 100..299 belong to servers, starting at 300 to game types.
@@ -131,7 +131,7 @@ internal sealed partial class LiveArea
                 AddFeatGroupRow(index, first);
                 return;
             }
-            if (IsFeats)
+            if (UsesFeatRows)
             {
                 if (third.Length != 0 || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
                     throw new InvalidDataException("Unknown CG_FEATS row fields.");
@@ -188,7 +188,7 @@ internal sealed partial class LiveArea
             RequireActive();
             if (IsFeatPopup && list == 0) return FeatPopupWindow(top, sizeTime);
             if (IsPortrait) return PortraitWindow(list, top, sizeTime);
-            if (IsFeats) return FeatWindow(list, top, sizeTime);
+            if (UsesFeatRows) return FeatWindow(list, top, sizeTime);
             if (IsChooser || HasChoiceList) return ChooserWindow(list, top, sizeTime);
             var rows = RowsFor(list);
             if (_requested || rows.Count != rows.Next || top < 0)
@@ -238,7 +238,7 @@ internal sealed partial class LiveArea
                 SetDescriptionRail(time, offset, up, down);
                 return;
             }
-            if (IsFeats) { SetFeatRail(list, time, offset, up, down); return; }
+            if (UsesFeatRows) { SetFeatRail(list, time, offset, up, down); return; }
             if (IsChooser || HasChoiceList || IsPortrait) { SetChooserRail(list, time, offset, up, down); return; }
             var rows = RowsFor(list);
             if (_requested || !rows.Measured) throw new InvalidOperationException("Missing browser list layout.");
