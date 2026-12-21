@@ -33,6 +33,7 @@ var native_chooser
 var native_catalog
 var native_base_only:=false
 var native_frontend:=false
+var connect_status
 var native_wait: VBoxContainer
 var native_wait_style: StyleBoxFlat
 var native_wait_heading: Label
@@ -182,6 +183,13 @@ func apply_state(value: Dictionary) -> void:
 	if phase=="playing":
 		var scope:=appearance_cache.identity(state)
 		if not scope.is_empty(): appearance_identity=scope; appearance_connection=connection
+	# SERVER_CONNECT owns the entire connecting modal. NWSync's downloader
+	# and the character chooser are different screens with separate lifetimes.
+	if is_instance_valid(connect_status):
+		if phase in ["connecting", "resources-unavailable"]:
+			show_sync_wait()
+			return
+		if connect_status.visible: connect_status.dismiss()
 	var endpoint = state.get("endpoint")
 	var address := "%s:%s" % [endpoint.host, int(endpoint.port)] if endpoint is Dictionary else "127.0.0.1:5121"
 	message.text = "%s · %s%s\n%s" % [address, phase, " · Working…" if state.get("busy", false) else "", state.get("error", "")]
@@ -306,6 +314,15 @@ func show_native_wait() -> void:
 	_place()
 
 func show_sync_wait() -> void:
+	if is_instance_valid(connect_status) and state.get("phase") != "resources":
+		# This includes the interval between browser submit and the first
+		# authoritative lobby receipt. Only that receipt can enable Cancel.
+		if is_instance_valid(native_wait): native_wait.hide()
+		if is_instance_valid(native_chooser): native_chooser.hide()
+		if is_instance_valid(picker): picker.hide()
+		panel.hide()
+		connect_status.show_status()
+		return
 	panel.show()
 	_open_native_wait("Joining server")
 	var phase := str(state.get("phase",""))
@@ -343,6 +360,7 @@ func enable_picker() -> void:
 	picker=preload("res://systems/native_character_picker.gd").new(); add_child(picker); picker.configure(self)
 	panel.visibility_changed.connect(sync_native); sync_native()
 func sync_native() -> void:
+	if is_instance_valid(connect_status) and connect_status.visible: return
 	if native_frontend and panel.visible and str(state.get("phase","")) in ["connecting","resources","resources-unavailable"]:
 		show_sync_wait(); return
 	var selecting: bool=str(state.get("phase","")) in ["character-selection","character-rejected"] and not state.get("creating",false)
@@ -452,6 +470,7 @@ func finish_native_selection() -> void:
 	if is_instance_valid(picker): picker.sync()
 	if activate: _play()
 func close_native() -> void:
+	if is_instance_valid(connect_status): connect_status.dismiss()
 	delete_lease={}; post_delete_index=-1; local_notice=""
 	if is_instance_valid(confirmation): confirmation.close(); confirmation.queue_free()
 	confirmation=null; confirmation_catalog=null
@@ -545,4 +564,5 @@ func _preview(value: Variant) -> String:
 	return "\n".join(lines)
 
 func blocks_pointer(point: Vector2) -> bool:
+	if is_instance_valid(connect_status) and connect_status.visible: return true
 	return (is_instance_valid(picker) and picker.visible) or (panel.visible and panel.get_global_rect().has_point(point))

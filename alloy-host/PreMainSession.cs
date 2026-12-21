@@ -40,7 +40,7 @@ public static unsafe partial class LiveClient
             if (_ui == 0 || _preMain != null || _preBrowser != null || _resources != null || _area != null || _settingsIcons != null ||
                 GameGate.InModule || view <= Math.Max(_preMainRetired, Math.Max(_preBrowserRetired, _preNoticeRetired)) || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
-            if (role is < 0 or > 10) throw new InvalidOperationException("Invalid pregame role.");
+            if (role is not (>= 0 and <= 10 or 12)) throw new InvalidOperationException("Invalid pregame role.");
             _resources = new SessionCatalog(read, kind, locate);
             try
             {

@@ -2141,6 +2141,7 @@ func run() -> void:
 		if is_instance_valid(login_profiles) and login_profiles.visible: login_profiles.close_panel(); return true
 		if is_instance_valid(entity_inspector) and entity_inspector.visible: entity_inspector.hide(); return true
 		if stock_options.visible: return stock_options.escape()
+		if is_instance_valid(character_lobby) and is_instance_valid(character_lobby.connect_status) and character_lobby.connect_status.escape(): return true
 		if is_instance_valid(server_browser) and server_browser.wanted: return server_browser.escape()
 		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and loading_screen.world_ready()
 		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced or holding_loading_screen): cancel_loading(); return true
@@ -2165,6 +2166,13 @@ func run() -> void:
 	render_settings.window_appearance_changed.connect(apply_window_appearance)
 	if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(server_browser.configure_native.bind(render_menu.play_menu_click, _alloy_renderer))
 	character_lobby=Lobby.new(); character_lobby.render_cloaks_query=native_render_cloaks_enabled; host.add_child(character_lobby)
+	if is_instance_valid(_alloy_renderer):
+		if not is_instance_valid(render_menu.pregame):
+			fail("Alloy connection status requires the pregame catalog")
+			return
+		character_lobby.connect_status=load("res://tools/alloy/cx_connect_status.gd").new()
+		character_lobby.add_child(character_lobby.connect_status)
+		character_lobby.connect_status.setup(self, render_menu.pregame, _alloy_renderer)
 	character_lobby.dialog_font_options=chat_options
 	character_lobby.local_catalog.configure(ticket.get("localCharacterRoots",[]))
 	# Keep isolated profiles independent unless they supply an isolated previous chooser file.
@@ -2890,7 +2898,10 @@ func receive_profiled(message: Dictionary) -> void:
 			var phase:=str(character_lobby.state.get("phase",""))
 			if session_connection!=cancelled_connection and phase in ["connecting","resources","resources-unavailable"] and character_lobby.state.get("canCancelJoin",false):
 				server_browser.begin_join_handoff(); character_lobby.show_sync_wait()
-			elif message.kind=="browser-view" and not server_browser.join_handoff_pending: character_lobby.panel.hide()
+			elif not server_browser.join_handoff_pending:
+				if is_instance_valid(character_lobby.connect_status) and phase not in ["connecting","resources-unavailable"]:
+					character_lobby.connect_status.dismiss()
+				if message.kind=="browser-view": character_lobby.panel.hide()
 			if message.kind=="browser-view":
 				send({"kind":"browser-observed","viewId":int(message.viewId),"native_rendering":true})
 		"lobby":
@@ -2922,7 +2933,8 @@ func receive_profiled(message: Dictionary) -> void:
 				return_to_browser=false; character_lobby.panel.hide(); label.text=""
 				server_browser.open_list()
 			elif server_browser.wanted and not server_browser.join_handoff_pending: character_lobby.panel.hide()
-			elif phase in ["connecting","resources","resources-unavailable"]: character_lobby.show_sync_wait()
+			elif phase=="resources" or phase in ["connecting","resources-unavailable"] and not is_instance_valid(character_lobby.connect_status):
+				character_lobby.show_sync_wait()
 			if str(message.state.get("phase",""))=="area-loading" and not loading_announced:
 				loading_announced=true; loading_screen.begin(-2,"area")
 			elif str(message.state.get("phase",""))=="playing": loading_announced=false
@@ -2948,7 +2960,13 @@ func receive_profiled(message: Dictionary) -> void:
 		"probe-session-cancel":
 			if args.get("settings-check","")!="true" or not character_lobby.state.get("canCancelJoin",false): fail("Pending connection cancellation probe unavailable"); return
 			report.session_cancel_probes=int(report.get("session_cancel_probes",0))+1
-			character_lobby.cancel_button.pressed.emit()
+			if is_instance_valid(_alloy_renderer):
+				var status = character_lobby.connect_status
+				if not is_instance_valid(status) or not await await_browser_dialog(status) \
+						or not load("res://tools/alloy/live_check.gd").cancel_connect(self, false):
+					fail("CX connection cancellation probe unavailable")
+			else:
+				character_lobby.cancel_button.pressed.emit()
 		"probe-stale-world-input":
 			var retired_connection:=int(message.oldConnection)
 			if retired_connection>=session_connection or not is_instance_valid(world) or not world.ready_for_control(): fail("Stale input probe has no retired connection"); return

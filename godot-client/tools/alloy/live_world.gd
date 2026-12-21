@@ -382,9 +382,17 @@ func _entry_covered(session, page: PreMain) -> bool:
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
 	var browser = session.get("server_browser")
-	var current: bool = is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
+	var lobby = session.get("character_lobby")
+	var status = lobby.connect_status if is_instance_valid(lobby) else null
+	var joining: bool = is_instance_valid(status) and status.visible
+	if joining and not status.is_current():
+		# A direct join can precede the base catalog. Retire the last
+		# interactive browser view while the status screen is waiting.
+		_close_main()
+		return
+	var current: bool = not joining and is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
 	var entry: bool = current and browser.entry_menu.visible
-	var dialog = null
+	var dialog = status if joining else null
 	var notice = null
 	if current:
 		var profile = browser.profile_dialog
@@ -409,7 +417,7 @@ func _main_frame(session, delta: float) -> void:
 			dialog = null
 			notice = null
 	var browsing: bool = entry or dialog != null
-	var ui = browser if browsing else (menu.pregame if is_instance_valid(menu) else null)
+	var ui = browser if browsing and not joining else (menu.pregame if is_instance_valid(menu) else null)
 	if not browsing and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
 		_close_main()
 		return

@@ -12,7 +12,8 @@ internal sealed partial class LiveArea
     // notice covers an existing player-name dialog. The browser owns the lease.
     internal sealed partial class BrowserPanel : IDisposable
     {
-        private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5, Filters = 7;
+        private const int Direct = 2, Profile = 3, Notice = 4, PlayerPassword = 5, Filters = 7, Connect = 12;
+        private const int MessageBox = 3;
         private const int PasswordLimit = 255, ModuleLimit = 1024;
         private const int NotFull = 5, NotFullLabel = 7, ModuleLabel = 10;
         private const int FirstEdit = 3, Password = 4, Check = 4, Reason = 7, Panel = 8, CheckLabel = 9, Profiles = 10;
@@ -32,6 +33,7 @@ internal sealed partial class LiveArea
         ];
         private static readonly string[] NoticeTags = ["OkButton", "MessageLabel"];
         private static readonly string?[] PasswordTags = ["OkButton", "CancelButton", null, null, "PasswordEditBox", "TGuiLabel"];
+        private static readonly string?[] ConnectTags = [null, "CancelButton", null, "MessageBox"];
 
         private readonly SessionCatalog _catalog;
         private readonly DbId[] _controls, _labels;
@@ -49,7 +51,7 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
@@ -67,6 +69,8 @@ internal sealed partial class LiveArea
 
         private bool HasPassword => Role is Direct or PlayerPassword or Login;
 
+        private bool IsStatusMessage(int slot) => Role == Connect && slot == MessageBox;
+
         private bool IsEdit(int slot) =>
             slot == FirstEdit && Role is (Direct or Profile or Filters or Login) || slot == Password && HasPassword ||
             Role == Login && slot == LoginPlayer;
@@ -75,6 +79,7 @@ internal sealed partial class LiveArea
             Role == Profile && slot == Check || Role == Filters && slot is (Check or NotFull);
 
         private bool IsButton(int slot) => IsList ? slot is >= 0 and < Status && !_controls[slot].IsNull :
+            Role == Connect ? slot == 1 :
             Role == Details ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
             slot == 0 || slot == 1 && Role != Notice ||
@@ -90,6 +95,7 @@ internal sealed partial class LiveArea
             if (IsList) { CreateList(); return; }
             (string resource, string?[] tags) = Role switch
             {
+                Connect => ("server_connect", ConnectTags),
                 Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
                 Notice => ("okpanel", NoticeTags),
@@ -100,6 +106,7 @@ internal sealed partial class LiveArea
             string model = JournalName(root, "Obj_ResRef"), parent = JournalName(root, "Obj_Tag");
             string expected = Role switch
             {
+                Connect => "pnl_connectstat",
                 Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
                 PlayerPassword => "pnl_util_ok_save",
@@ -113,7 +120,7 @@ internal sealed partial class LiveArea
             for (int slot = 0; slot < tags.Length; ++slot)
             {
                 if (tags[slot] is not { } tag) continue;
-                int type = IsEdit(slot) ? 8 : IsCheck(slot) ? 2 :
+                int type = IsEdit(slot) || IsStatusMessage(slot) ? 8 : IsCheck(slot) ? 2 :
                     slot == 2 ? 1 : IsButton(slot) ? 9 : 5;
                 if (!children.TryGetValue(tag, out var source) ||
                     source.Get("Obj_Type")?.Integer != type ||
@@ -123,7 +130,7 @@ internal sealed partial class LiveArea
                 if (type != 5)
                 {
                     owner = AttachBrowserControl(slot, source, _panel);
-                    if (type != 8) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
+                    if (type != 8 || IsStatusMessage(slot)) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
                     if (type == 1) continue;
                     if (type == 2 || Role == Filters && type == 8)
                     {
@@ -148,9 +155,11 @@ internal sealed partial class LiveArea
 
             HitFeed.Fold();
             Vector3 lo = SceneDb.HitObjBMin[_panel.Index], hi = SceneDb.HitObjBMax[_panel.Index];
-            foreach (var control in _controls)
+            for (int slot = 0; slot < _controls.Length; ++slot)
             {
-                if (control.IsNull) continue;
+                // editsvrstat has text anchors only, with no mesh of its own.
+                DbId control = _controls[slot];
+                if (control.IsNull || IsStatusMessage(slot)) continue;
                 lo = Vector3.Min(lo, SceneDb.HitObjBMin[control.Index]);
                 hi = Vector3.Max(hi, SceneDb.HitObjBMax[control.Index]);
             }
@@ -171,7 +180,7 @@ internal sealed partial class LiveArea
 
         private void CreateText(int slot, GffStruct source, DbId owner)
         {
-            bool edit = IsEdit(slot), message = Role == Notice && slot == 1;
+            bool edit = IsEdit(slot), message = Role == Notice && slot == 1 || IsStatusMessage(slot);
             bool description = Role == Details && slot == Description;
             bool field = Role == Details && slot is >= 4 and <= Description;
             if (source.Get("Obj_Caption")?.Struct is not { } caption)
@@ -279,7 +288,20 @@ internal sealed partial class LiveArea
                     return;
                 }
                 if (string.IsNullOrWhiteSpace(text)) throw new InvalidDataException("Empty browser caption.");
-                if (slot is 5 or 6 or 7 or CheckLabel || Role == Filters && slot == ModuleLabel)
+                if (IsStatusMessage(slot))
+                {
+                    // The installed CGuiEditScroll is read-only. Keep the most
+                    // recent status in view using CX's measured display block.
+                    SetStoreText(id, text, true);
+                    TextDoc status = TextObjects.Of(id)!;
+                    if (status.VisibleLines <= 0) throw new InvalidOperationException("No visible CX connection status lines.");
+                    if (status.TopLine + status.VisibleLines < status.LineCount)
+                    {
+                        TextSlots.ScrollToLine(id, status.LineCount - status.VisibleLines);
+                        TextObjects.ShowAsManyLines(status);
+                    }
+                }
+                else if (slot is 5 or 6 or 7 or CheckLabel || Role == Filters && slot == ModuleLabel)
                     SetFreeOptionsCaption(id, text, null);
                 else SetStoreText(id, text, Role == Notice && slot == 1);
                 return;
@@ -332,7 +354,7 @@ internal sealed partial class LiveArea
             RequireActive();
             int allowed = Role switch { Filters => 3, Profile => 1, _ => 0 };
             if (IsList || Role is Details or Login || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
-                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role != Profile && pending)
+                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
             {
@@ -397,7 +419,7 @@ internal sealed partial class LiveArea
                 if (box == default) return box;
             }
             else if (document) box = DescriptionBounds(slot);
-            else if (_controls[slot].IsNull || Role == Details && slot is >= 4 and < FirstCheck)
+            else if (_controls[slot].IsNull || IsStatusMessage(slot) || Role == Details && slot is >= 4 and < FirstCheck)
             {
                 DbId text = _labels[slot];
                 var doc = TextObjects.Of(text)!;
@@ -533,7 +555,7 @@ internal sealed partial class LiveArea
                         {
                             slot, model = control.IsNull ? null : SceneDb.ObjModel[control.Index]?.Name,
                             button = control.Value, text = text.Value, parent = SceneDb.ObjAttachTo[subject.Index].Value,
-                            clip = IsButton(slot) || Role == Details && slot is >= FirstCheck and < Description
+                            clip = IsButton(slot) || IsStatusMessage(slot) || Role == Details && slot is >= FirstCheck and < Description
                                 ? DbAnim.CurrentAnimation(control) : null,
                             // Presence is enough. A masked vertex count would reveal input length.
                             visible = SceneDb.ObjVisible[subject.Index],

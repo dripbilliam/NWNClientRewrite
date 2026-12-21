@@ -21,6 +21,7 @@ var step := ""
 var deadline := 0
 var prior_view := -1
 var previous_connection := -1
+var _connect_sample := {}
 var filter_connection := -1
 var profile_submitted := false
 var _first_axis := Vector3.ZERO
@@ -74,6 +75,13 @@ func _ready() -> void:
 		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
 	result.functional_only = session._alloy_renderer.functional_check
+	if OS.get_environment("NWNANALOG_ALLOY_CONNECT_CHECK") == "1":
+		if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_COMBAT_TEXT_CHECK") == "1" \
+				or get_script().resource_path != "res://tools/alloy/live_check.gd":
+			_fail("Connection status requires an isolated DensePerf functional visit")
+			return
+		result.connectStatus = []
+		result.connectPending = []
 	if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and (not result.functional_only \
 			or OS.get_environment("NWNANALOG_ALLOY_SPELLBOOK_CHECK") != "1"):
 		_fail("Spell actions require the isolated untimed spellbook check")
@@ -805,6 +813,108 @@ func _entry_state(world, renderer, current: Dictionary) -> void:
 		result.entry_wait = state
 		_record()
 
+# Observe the ordinary join after CX presents. Never hold the network or
+# chooser for an extra frame. Two explicit cancellations precede both joins.
+func _observe_connect_status() -> void:
+	if session.closing or not is_processing() or step != "character chooser": return
+	var lobby = session.character_lobby
+	var status = lobby.connect_status
+	if not status.visible: return
+	if status is Control or lobby.panel.visible or (is_instance_valid(lobby.native_wait) and lobby.native_wait.visible):
+		_fail("Godot wait controls active during SERVER_CONNECT")
+		return
+	# The provisional handoff before the lobby publishes the new connection
+	# is not evidence for this admission. Resource downloads are separate.
+	if lobby.state.get("phase") != "connecting" or not status.is_visible_in_tree(): return
+	if status.scope[0] != lobby.connection or status.scope[1] != "connecting" \
+			or lobby.connection != session.session_connection or lobby.connection == previous_connection:
+		_fail("Stale connection status scope")
+		return
+	if _connect_sample.get("view") == status.view and _connect_sample.get("pending") == status.pending: return
+	var state: Dictionary = session._alloy_renderer.stats()
+	var panel: Variant = state.get("preBrowser")
+	if state.mainGate or state.inModule or state.faults != 0 or not state.surfaceVisible or not state.surfaceAligned \
+			or state.preMain != null or state.preNotice != null or not panel is Dictionary \
+			or panel.view != status.view or panel.role != 12 or panel.model.to_lower() != "pnl_connectstat" \
+			or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.presents <= 0 \
+			or panel.pending != status.pending or panel.controls.size() != 2:
+		_fail("CX connection status was not the active browser panel")
+		return
+	if panel.issued <= 0: return
+	var controls := []
+	for i in 2:
+		var row: Dictionary = panel.controls[i]
+		if row.slot != [1, 3][i] or row.model.to_lower() != ["ctl_btn_pre_176", "editsvrstat"][i] \
+				or row.button <= 0 or row.text <= 0 or row.parent != panel.panel:
+			_fail("Unexpected CX connection status control")
+			return
+		if not row.visible or not row.drawn: return
+		controls.append({"slot":row.slot, "button":row.button, "text":row.text, "model":row.model.to_lower(),
+			"parent":row.parent, "visible":row.visible, "drawn":row.drawn})
+	var box: Rect2 = status.bounds("cancelbutton")
+	if not box.is_finite() or not box.has_area():
+		_fail("No CX connection Cancel bounds")
+		return
+	var hit: int = status.pick(box.get_center())
+	if hit != (-1 if panel.pending else 1):
+		_fail("CX connection Cancel pick disagreed with the current admission")
+		return
+	_connect_sample = {"connection":lobby.connection, "view":panel.view, "role":panel.role,
+		"model":panel.model.to_lower(), "scene":panel.scene, "camera":panel.camera, "panel":panel.panel,
+		"presents":panel.presents, "issued":panel.issued, "controls":controls, "pending":panel.pending,
+		"pick":hit, "legacyIdle":true}
+	if not panel.pending and result.connectStatus.size() < 2:
+		var escape: bool = result.connectStatus.size() == 1
+		_connect_sample.cancel = "escape" if escape else "button"
+		if not cancel_connect(session, escape):
+			_fail("CX failed connection cancellation by " + _connect_sample.cancel)
+			return
+		_connect_sample.outsideIgnored = true
+		_advance("cancelled join")
+
+static func cancel_connect(session, escape: bool) -> bool:
+	const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+	const Keyboard = preload("res://tools/alloy/chat_check.gd")
+	var lobby = session.character_lobby
+	var status = lobby.connect_status
+	if not is_instance_valid(status) or not status.is_visible_in_tree() or status.pending \
+			or not lobby.state.get("canCancelJoin", false) or session.session_connection != lobby.connection: return false
+	var connection: int = lobby.connection
+	var point: Vector2 = status.bounds("cancelbutton").get_center()
+	var outside: Vector2 = status.bounds("messagebox").get_center()
+	if status.pick(point) != 1 or status.pick(outside) == 1: return false
+	Pointer._button(session.root, point, true)
+	if status._held != 1 or status._pressed != 1: return false
+	Pointer._button(session.root, outside, false)
+	if status._held >= 0 or status._pressed >= 0 or not status.is_visible_in_tree() or session.cancelled_connection == connection: return false
+	if escape:
+		Keyboard._key(session.root, KEY_ESCAPE)
+	elif not session.probe_browser_click(status, "cancelbutton", 1):
+		return false
+	return session.cancelled_connection == connection and not status.visible and not status.presented
+
+func _finish_connect_status(lobby, renderer) -> bool:
+	RenderingServer.frame_post_draw.disconnect(_observe_connect_status)
+	var status = lobby.connect_status
+	if _connect_sample.is_empty() or (not _connect_sample.has("cancel") and _connect_sample.connection != lobby.connection) \
+			or status.visible or status.view > 0 \
+			or status.presented or not status.scope.is_empty(): return false
+	var view := int(_connect_sample.view)
+	var state: Dictionary = renderer.stats()
+	if state.preBrowserRetired != view: return false
+	if _connect_sample.has("cancel"):
+		if lobby.connection != _connect_sample.connection + 1 or state.preBrowser == null or state.preBrowser.view <= view: return false
+		_connect_sample.returned = lobby.connection
+	elif state.preBrowser != null: return false
+	if not result.connectStatus.is_empty() and view <= result.connectStatus.back().view: return false
+	var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
+	if not hit is String or not "Stale" in hit: return false
+	_connect_sample.retired = true
+	_connect_sample.stale = true
+	result.connectStatus.append(_connect_sample)
+	_connect_sample = {}
+	return true
+
 func _process(_delta: float) -> void:
 	if session.closing: return
 	if Time.get_ticks_msec() >= deadline:
@@ -860,11 +970,39 @@ func _process(_delta: float) -> void:
 			if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" and address != "127.0.0.1:5135":
 				_fail("Spell actions require the isolated server")
 				return
+			if result.has("connectStatus"):
+				if address != "127.0.0.1:5135" or not is_instance_valid(lobby.connect_status):
+					_fail("Connection status requires the isolated server and native owner")
+					return
+				RenderingServer.frame_post_draw.connect(_observe_connect_status)
 			result.endpoint = address
 			_advance("character chooser", 75)
 			if not session.probe_direct_click("okbutton"):
 				_fail("The CX Direct Connect dialog did not own the join click")
 				return
+			if result.has("connectStatus"):
+				# The previous connection may still be fenced after Cancel.
+				# Escape must not close the browser or cancel the outgoing request.
+				var status = lobby.connect_status
+				var source: int = browser.view_id
+				preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ESCAPE)
+				if not status.is_current() or not status.pending or not browser.join_handoff_pending \
+						or status.scope[2] != source or lobby.panel.visible:
+					_fail("New join lost its provisional CX dialog before the lobby receipt")
+					return
+				result.connectPending.append(lobby.connection)
+		"cancelled join":
+			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", true) or not browser.wanted \
+					or browser.state.get("busy", true) or not is_instance_valid(browser.native_browser) \
+					or not browser.native_browser.is_visible_in_tree(): return
+			if lobby.connection != session.session_connection or lobby.state.get("connected", true) or is_instance_valid(session.world) \
+					or not browser.state.get("localOnly", false) or browser.state.get("canDiscover", true) \
+					or not _finish_connect_status(lobby, renderer):
+				_fail("Cancel did not retire the CX connection and restore the local server list")
+				return
+			_advance("direct connect")
+			if not load("res://tools/alloy/pre_main_check.gd")._list_click(session, 10):
+				_fail("Direct Connect unavailable after Cancel")
 		"character chooser":
 			if not lobby.state.get("connected", false) and not lobby.state.get("busy", false) and not str(lobby.state.get("error", "")).is_empty():
 				_fail("The local server connection was rejected")
@@ -886,6 +1024,9 @@ func _process(_delta: float) -> void:
 				return
 			if lobby.connection == previous_connection:
 				_fail("Reused the previous connection")
+				return
+			if result.has("connectStatus") and not _finish_connect_status(lobby, renderer):
+				_fail("Missing CX connection status presentation or retirement before character selection")
 				return
 			previous_connection = lobby.connection
 			_advance("enter world", 100)

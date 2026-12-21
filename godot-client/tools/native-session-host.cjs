@@ -177,6 +177,10 @@ if(hudFixture&&(chatTrial||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||p
    !process.argv.includes('--server=127.0.0.1:5135')||!process.argv.includes('--native-shadow-lights=4')||
    !process.argv.includes('--detailed-profiling=off')))
  throw Error('CX HUD fixture checks require the isolated untimed client on 5135');
+const connectTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CONNECT_CHECK==='1';
+if(connectTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135')||
+   process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
+ throw Error('Connection check requires an isolated untimed DensePerf run on 5135');
 const optionsGearTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_OPTIONS_GEAR_CHECK==='1';
 if(optionsGearTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135')||
    process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
@@ -1335,7 +1339,24 @@ async function finish(reason){
      new Set(admissions.flatMap(v=>v.optionsGear.video.samples.map(s=>s.view))).size===6&&
      check?.final?.keysPanel===null&&check?.final?.videoPanel===null);
    }
-   const complete=(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   if(connectTrial){
+    const rows=check?.connectStatus, cancellations=report.connectCancellations;
+    const positive=id=>Number.isSafeInteger(id)&&id>0;
+    report.connectVerified=!!(functionalOnly&&report.endpoint==='127.0.0.1:5135'&&report.publicConnections===0&&
+     Array.isArray(cancellations)&&cancellations.length===2&&Array.isArray(rows)&&rows.length===4&&
+     Array.isArray(check.connectPending)&&check.connectPending.length===4&&
+     rows.every((p,i)=>p&&check.connectPending[i]===p.connection-1&&p.role===12&&p.model==='pnl_connectstat'&&p.legacyIdle&&p.retired&&p.stale&&
+      [p.scene,p.camera,p.panel,p.view,p.presents,p.connection,p.issued].every(positive)&&
+      (!i||p.view>rows[i-1].view&&p.connection>rows[i-1].connection)&&p.pending===false&&p.pick===1&&
+      Array.isArray(p.controls)&&p.controls.length===2&&p.controls.every((c,j)=>c?.slot===[1,3][j]&&
+       positive(c.button)&&positive(c.text)&&c.model===['ctl_btn_pre_176','editsvrstat'][j]&&
+       c.parent===p.panel&&c.drawn===true&&c.visible===true)&&
+      (i<2?p.cancel===['button','escape'][i]&&p.outsideIgnored===true&&p.returned===p.connection+1&&
+       cancellations[i]?.connection===p.connection&&cancellations[i].returned===p.returned&&
+       cancellations[i].cleared===true&&cancellations[i].peerReleased===true:
+       p.connection===visits?.[i-2]?.connection&&p.cancel===undefined)));
+   }
+   const complete=(!connectTrial||report.connectVerified)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -2547,6 +2568,9 @@ async function finish(reason){
   if(message.kind==='lobby-export'){report.nativeExportRequests=(report.nativeExportRequests??0)+1;if(actionQuickbarCheck&&session?.world.quickbar[35]?.type===18)report.quickbarMacroExportRequested={at:Date.now(),index:35};await lobby.export(message);return;}
   if(message.kind==='lobby-cancel-join'){
    lobby.requireOwner(message);if(!lobby.snapshot().canCancelJoin)throw Error('No connection attempt to cancel');const retiring=session,connection=lobby.connection,cleanup=directPortal.cancel(lobby.session,connection),leaving=lobby.cancelJoin(message);await Promise.all([cleanup,leaving]);
+   if(connectTrial)(report.connectCancellations??=[]).push({connection,returned:lobby.connection,
+    cleared:!lobby.session&&!session&&!lobby.joinWork&&lobby.phase==='menu'&&!lobby.busy,
+    peerReleased:!retiring||retiring.peer.closed===true});
    if(localCancelCheck&&lobby.connection===connection+1&&cancellationStage===1){report.cancelCheck={elapsedMs:performance.now()-cancellationSentAt,peerClosed:retiring?.peer.closed===true};cancellationStage=2;cancellationSink.close();cancellationSink=null;}
    return;
   }
