@@ -1476,6 +1476,23 @@ async function finish(reason){
         v.pointsText,v.costText,v.valueText,v.helpTitle,v.helpDescription,v.helpScene,v.helpCamera,v.helpList,
         v.text,v.inputBytes,v.vertices].every(positive));
     };
+    const verifiedPackages=(p,first,last,classId,join)=>{
+     const count=n=>Number.isSafeInteger(n)&&n>=0;
+     if(!p?.prepared||!p.cancelled||!p.reopened||!p.accepted||!p.customize||!p.stale||!p.legacyIdle||
+        p.classId!==classId||p.requests!==2+join||!positive(p.count)||!count(p.index)||p.index>=p.count||
+        !count(p.id)||!count(p.recommended)||((p.index===0)!==(p.id===p.recommended))||
+        !positive(p.generalBytes)||!positive(p.generalVertices)||!positive(p.tables)||
+        ![p.skills,p.feats,p.equipment,p.known].every(count)||typeof p.preparing!=='boolean'||
+        typeof p.synchronous!=='boolean'||p.synchronous===p.preparing||
+        typeof p.busyPresented!=='boolean'||(p.busyPresented&&!p.preparing)||
+        !Array.isArray(p.visits)||p.visits.length!==2||p.visits[1]?.returnedView!==last||!Array.isArray(p.picks))return false;
+     const row=1000+p.index;
+     if(join===1?(!positive(p.interrupt?.waiting)||!p.interrupt.duplicateDenied||!p.interrupt.retired):p.interrupt!==undefined)return false;
+     return p.picks.join(',')===[5,row,2,4,...(join?[0,0]:[]),1,5,row,0].join(',')&&
+      p.visits.every((v,i)=>verifiedChoiceRow(v,23,p.count)&&v.id===p.id&&v.index===p.index&&
+       v.view>(i?p.visits[0].returnedView:first)&&positive(v.returnedView)&&v.returnedView>v.view&&
+       (v.enabled&15)===15&&!v.hasIcon);
+    };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
@@ -1483,7 +1500,8 @@ async function finish(reason){
       verifiedGender(p.gender,p.view,p.genderView)&&verifiedRace(p.race,p.genderView,p.raceView)&&verifiedSubrace(p,join)&&
       verifiedPortrait(p.portrait,p.choiceView,p.portraitView)&&verifiedClass(p.classChoice,p.portraitView,p.classView)&&
       verifiedAlignment(p.alignment,p.classView,p.alignmentView,p.classChoice.id)&&
-      verifiedAttributes(p.attributes,p.alignmentView,p.finalView,p.classChoice.id)&&
+      verifiedAttributes(p.attributes,p.alignmentView,p.attributesView,p.classChoice.id)&&
+      verifiedPackages(p.packages,p.attributesView,p.finalView,p.classChoice.id,join)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&

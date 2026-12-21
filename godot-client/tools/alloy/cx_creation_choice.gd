@@ -62,9 +62,12 @@ func art_ready() -> bool:
 			and not _front.closed and is_instance_valid(_front.main) and _front.main.art_ready() \
 			and _front.main.text_owner == text_owner and _catalog_current()
 
+func _phase_current() -> bool:
+	return _creator.phase == "editing"
+
 func _owns_ticket() -> bool:
 	if not art_ready() or get_tree() != _session or _session.closing or is_instance_valid(_session.world) \
-			or not is_instance_valid(_creator) or _creator.dead or _creator.phase != "editing" \
+			or not is_instance_valid(_creator) or _creator.dead or not _phase_current() \
 			or _creator.source_frontend != _front or _front.get(_owner_name) != self or _front.child != _child_tag \
 			or not _front.owns(scope) or _front.scope != _creator.summary_identity() or _creator.source_entered != _front.scope \
 			or _creator.connection != _session.session_connection or _creator.connection == _session.cancelled_connection \

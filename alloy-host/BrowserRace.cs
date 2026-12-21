@@ -9,15 +9,18 @@ internal sealed partial class LiveArea
 {
     internal sealed partial class BrowserPanel
     {
-        private const int Race = 17, ClassChoice = 20, ChoiceList = 7;
+        private const int Race = 17, ClassChoice = 20, PackageChoice = 23, ChoiceList = 7;
         private const string ChoiceRowModel = "ctl_cg_btn_class";
         private static readonly string?[] RaceTags =
             ["OkButton", "CancelButton", "RecommendButton", "SubRaceButton", "Title", null, "HelpBox", "RaceListBox"];
         private static readonly string?[] ClassTags =
             ["OkButton", "CancelButton", "RecommendButton", null, "Title", null, "HelpBox", "ClassListBox"];
+        private static readonly string?[] PackageTags =
+            ["OkButton", "CancelButton", "RecommendButton", "ConfigurePckg", "Title", null, "HelpBox", "ClassListBox"];
         private bool IsRace => Role == Race;
         private bool IsClassChoice => Role == ClassChoice;
-        private bool HasChoiceList => IsRace || IsClassChoice;
+        private bool IsPackageChoice => Role == PackageChoice;
+        private bool HasChoiceList => IsRace || IsClassChoice || IsPackageChoice;
         private string _choiceFont = "";
 
         private void CreateChoiceList(GffStruct list)

@@ -51,7 +51,7 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
@@ -85,7 +85,7 @@ internal sealed partial class LiveArea
             IsAttributes ? slot is >= 0 and < 3 or >= AttributeDown and < AttributeCost :
             IsAlignment ? slot is >= 0 and < 3 or >= FirstAlignment and <= LastAlignment :
             IsClassChoice ? slot is >= 0 and < 3 :
-            Role is Details or Gender or Race ? slot is >= 0 and < 4 :
+            Role is Details or Gender or Race or PackageChoice ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
             slot == 0 || slot == 1 && Role != Notice ||
             slot == 2 && Role is (Direct or Profile or Filters) || IsCheck(slot) || Role == Profile && slot == Profiles;
@@ -106,6 +106,7 @@ internal sealed partial class LiveArea
                 Gender => ("cg_sex", GenderTags),
                 Race => ("cg_race", RaceTags),
                 ClassChoice => ("cg_class", ClassTags),
+                PackageChoice => ("cg_package", PackageTags),
                 Alignment => ("cg_alignment", AlignmentTags),
                 Attributes => ("cg_attributes", AttributeTags),
                 Portrait => ("cg_portrait", PortraitTags),
@@ -122,7 +123,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
-                Gender or Race or ClassChoice or Alignment or Attributes => "pnl_chr_genm",
+                Gender or Race or ClassChoice or PackageChoice or Alignment or Attributes => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
@@ -401,7 +402,7 @@ internal sealed partial class LiveArea
         internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? alignment = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race => 15, ClassChoice => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
+            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race or PackageChoice => 15, ClassChoice => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
             bool Valid(int slot) => slot == -1 || IsButton(slot) || IsAlignment && slot == 4 ||
                 IsAttributes && AttributeHelpHit(slot) || HasChoiceList && (slot == 4 ||
                 slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count) ||
@@ -409,7 +410,7 @@ internal sealed partial class LiveArea
             if (IsAlignment != alignment.HasValue || alignment is < -1 or > 8 ||
                 (HasCreationHelp || IsPortrait) && _requested || IsGender && checks == 3 ||
                 IsList || HasRecord || Role is Details or Login || !Valid(pressed) || !Valid(hover) ||
-                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect) && pending)
+                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect or PackageChoice) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
             {
@@ -422,9 +423,9 @@ internal sealed partial class LiveArea
                 }
             }
             if (PositionPanel(x, y, 0) && HasCreationHelp) PositionDescription(x, y);
-            if (HasChoiceList) PlaceChooserRows(x, y, pressed, hover);
+            if (HasChoiceList) PlaceChooserRows(x, y, pressed, hover, pending);
             if (IsPortrait) PlacePortraits(x, y, pressed);
-            if (pending) focus = pressed = hover = -1;
+            if (pending && !IsPackageChoice) focus = pressed = hover = -1;
             int marked = alignment is >= 0 ? 1 << (FirstAlignment + alignment.Value) : 0;
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
@@ -529,7 +530,7 @@ internal sealed partial class LiveArea
         internal int Pick(int x, int y)
         {
             RequireActive();
-            if (!_placed || _presents == 0 || _pending || (Role == Details || HasCreationHelp) && !_railReady ||
+            if (!_placed || _presents == 0 || _pending && !IsPackageChoice || (Role == Details || HasCreationHelp) && !_railReady ||
                 (HasChoiceList || IsPortrait) && !_chooserReady) return -1;
             if (Role == Login && _loginDrop?.Open == true) return PickLoginDrop(x, y);
             DbId hit = CastPanel(_scene, _camera, x, y, out int part);
@@ -665,6 +666,7 @@ internal sealed partial class LiveArea
                     attributes = IsAttributes ? AttributeStats() : null,
                     race = IsRace ? ChooserStats : null,
                     classChoice = IsClassChoice ? ChooserStats : null,
+                    packageChoice = IsPackageChoice ? ChooserStats : null,
                     portrait = IsPortrait ? PortraitStats : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>

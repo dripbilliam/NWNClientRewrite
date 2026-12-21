@@ -285,7 +285,17 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		attributes.start()
 	attributes.action_requested.connect(attributes_action)
 	attributes.finished.connect(attributes_result)
-	packages=preload("res://systems/native_package_chooser.gd").new();surface.add_child(packages);packages.configure(painter,text,base_catalog,cache_path);packages.prepared.connect(place);packages.finished.connect(packages_result);packages.start()
+	if alloy_creator!=null:
+		packages=load("res://tools/alloy/cx_creation_packages.gd").new()
+		add_child(packages)
+		packages.setup(alloy_creator,self,text,base_catalog)
+	else:
+		packages=preload("res://systems/native_package_chooser.gd").new()
+		surface.add_child(packages)
+		packages.configure(painter,text,base_catalog,cache_path)
+		packages.prepared.connect(place)
+		packages.start()
+	packages.finished.connect(packages_result)
 	skills=preload("res://systems/native_skills_chooser.gd").new();surface.add_child(skills);skills.configure(painter,text,base_catalog,cache_path);skills.prepared.connect(place);skills.action_requested.connect(skills_action);skills.finished.connect(skills_result);skills.start()
 	feats=preload("res://systems/native_feats_chooser.gd").new();surface.add_child(feats);feats.configure(painter,text,base_catalog,cache_path);feats.prepared.connect(place);feats.action_requested.connect(feats_action);feats.finished.connect(feats_result);feats.start()
 	school=preload("res://systems/native_school_chooser.gd").new();surface.add_child(school);school.configure(painter,text,base_catalog,cache_path);school.prepared.connect(place);school.finished.connect(school_result);school.start()
@@ -411,7 +421,13 @@ func bind_packages(value_scope: Array,values: Dictionary,recommended: bool,activ
 	if changed and not packages_applying and child=="packagesbutton" and scope==packages_scope:
 		serial+=1;ticket=scope+[serial,child];open_packages()
 	return true
-func open_packages() -> void:packages.set_context(packages_context,packages_recommended,packages_text,packages_art,ticket);packages.open()
+func open_packages() -> void:
+	if alloy_creator!=null:
+		packages.set_context(packages_context,packages_recommended,packages_text,ticket)
+		packages.open_choice()
+	else:
+		packages.set_context(packages_context,packages_recommended,packages_text,packages_art,ticket)
+		packages.open()
 func bind_skills(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,edit: Callable,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var text_revision: int=int(active_text.revision) if active_text!=null else -1
@@ -526,6 +542,7 @@ func alloy_dialog():
 		"classbutton":return class_chooser
 		"alignbutton":return alignment
 		"abilitiesbutton":return attributes
+		"packagesbutton":return packages
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:

@@ -83,7 +83,8 @@ internal sealed partial class LiveArea
 
         private void AddChooserRow(int index, int flags, string name, string caption, string portrait)
         {
-            if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1))
+            if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1) ||
+                IsPackageChoice && flags != 1)
                 throw new InvalidDataException("Invalid character chooser row.");
             if (HasChoiceList)
                 AddChooserControl(ChoiceRowModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
@@ -165,15 +166,15 @@ internal sealed partial class LiveArea
             }
         }
 
-        private void PlaceChooserRows(int x, int y, int pressed, int hover)
+        private void PlaceChooserRows(int x, int y, int pressed, int hover, bool busy = false)
         {
             if (_chooserCount != _chooserRows.Count)
                 throw new InvalidOperationException("Incomplete character list.");
             PositionChooserCamera(_chooserCamera, ChooserViewport(), x, y, true);
-            PoseChooserRows(_chooserRows, ChooserListBox, _chooserScene, SheetRowChain, _chooserSelected, pressed, hover);
+            PoseChooserRows(_chooserRows, ChooserListBox, _chooserScene, SheetRowChain, _chooserSelected, pressed, hover, busy);
         }
 
-        private void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover)
+        private void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover, bool busy = false)
         {
             for (int i = 0; i < rows.Count; ++i)
             {
@@ -183,6 +184,8 @@ internal sealed partial class LiveArea
                     (!row.Caption.IsNull && !Attached(row.Caption, row.Button)) ||
                     (!row.Image.IsNull && !Attached(row.Image, row.Button)))
                     throw new InvalidOperationException("Detached CX character chooser row.");
+                // The existing CG_PACKAGE rows stay mounted during an operation.
+                if (IsPackageChoice) row.Enabled = !busy;
                 bool down = pressed == ChooserRowBase + i;
                 // CG_CLASS permits selecting an unavailable class to read its requirements.
                 string clip = !row.Enabled && !IsClassChoice ? "disabled" : i == selected ? (down ? "checkeddown" : "checkedup")
