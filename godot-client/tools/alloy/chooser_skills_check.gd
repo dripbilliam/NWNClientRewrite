@@ -4,7 +4,7 @@ extends RefCounted
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 const SkillRules = preload("res://systems/native_data/creation_skill_rules.gd")
-enum Step { PACKAGE, CHOSEN, CONFIGURE, SELECTED, SPENT, REFUNDED, RECOMMENDED, CANCELLED }
+enum Step { PACKAGE, CHOSEN, CONFIGURE, SELECTED, SPENT, REFUNDED, RECOMMENDED, CANCELLED, ACCEPTED }
 var _step := Step.PACKAGE
 var _data := {}
 var _ticket := []
@@ -15,6 +15,7 @@ var _index := -1
 var _last_view := -1
 var _package_request := -1
 var _skills_request := -1
+var _continue_to_feats := false
 var retired_view := -1
 
 func _stale(view: int) -> bool:
@@ -43,6 +44,7 @@ func begin(session, creator, receipt: Dictionary) -> String:
 	_index = before.index
 	_package_request = creator.package_request
 	_skills_request = creator.skills_request
+	_continue_to_feats = receipt.has("subraceOK")
 	_data = {"picks":[], "classId":before.classId, "packageId":before.id}
 	receipt.skills = _data
 	var issue := _click(session, front.main, "packagesbutton", 5, Step.PACKAGE)
@@ -194,6 +196,10 @@ func _advance(session, creator, dialog, panel: Dictionary, controls: Dictionary)
 			return "Recommend did not reproduce this package's actual automatic ranks and budget"
 		_data.merge({"recommended":_automatic.size(), "spent":_data.points - _balance, "requests":1})
 		retired_view = dialog.view
+		if _continue_to_feats:
+			var slots: Dictionary = creator.rules.feat_slots()
+			if int(slots.normal) + int(slots.bonus) <= 0: return "The admitted draft has no Feats step"
+			return _click(session, dialog, "okbutton", 0, Step.ACCEPTED)
 		return _click(session, dialog, "cancelbutton", 1, Step.CANCELLED)
 	issue = _help(dialog, native, controls)
 	if not issue.is_empty(): return issue
@@ -266,17 +272,30 @@ func poll(session, creator) -> String:
 		if controls[slot].text <= 0 or not controls[slot].drawn or not controls[slot].visible: return ""
 	return _advance(session, creator, dialog, panel, controls)
 
+func accepted(creator) -> bool:
+	var front = creator.source_frontend
+	return _continue_to_feats and _step == Step.ACCEPTED and front.child == "package-feats" \
+			and not front.owns(_ticket) and not front.skills.visible and not front.skills.modal_lease.active \
+			and creator.rules.draft.skills == _automatic and creator.rules.skill_balance() == _balance \
+			and creator.package_request == _package_request + 1 and creator.skills_request == _skills_request + 1
+
 func finish(creator, receipt: Dictionary, panel: Dictionary) -> String:
 	var front = creator.source_frontend
 	var dialog = front.skills
-	if _step != Step.CANCELLED or not _data.has("view") or retired_view != _data.view or front.main.view <= retired_view \
+	var expected := Step.ACCEPTED if _continue_to_feats else Step.CANCELLED
+	if _step != expected or not _data.has("view") or retired_view != _data.view or front.main.view <= retired_view \
 			or not _stale(retired_view) or front.owns(_ticket) or dialog.visible or dialog.presented or dialog.view > 0 \
 			or dialog.modal_lease.active or dialog.repeat_clock.active or front.skills_applying or creator.phase != "editing" \
 			or creator.package_request != _package_request + 1 or creator.skills_request != _skills_request + 1:
-		return "Skills Cancel left a stale choice, input or unfinished operation"
+		return "Skills handoff left a stale choice, input or unfinished operation"
 	if creator.rules.draft != _reset or creator.rules.skill_balance() != _data.points or front.flow.completed.packages \
 			or front.flow.enabled.customize or (int(panel.enabled) & (1 << 8)) != 0 or (int(panel.enabled) & (1 << 5)) == 0:
-		return "Skills Cancel did not clear derived choices or restore the current draft and package gate"
-	_data.merge({"returnedView":front.main.view, "cancelled":true, "restored":true, "stale":true, "legacyIdle":true})
+		return "Configure Cancel did not clear derived choices or restore the current draft and package gate"
+	if _continue_to_feats:
+		if not receipt.has("feats") or not receipt.feats.get("cancelled", false): return "Skills OK skipped the Feats trial"
+		_data.merge({"returnedView":receipt.feats.view, "accepted":true})
+	else:
+		_data.merge({"returnedView":front.main.view, "cancelled":true})
+	_data.merge({"restored":true, "stale":true, "legacyIdle":true})
 	receipt.finalView = front.main.view
 	return ""

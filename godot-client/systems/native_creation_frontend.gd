@@ -308,7 +308,18 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		skills.start()
 	skills.action_requested.connect(skills_action)
 	skills.finished.connect(skills_result)
-	feats=preload("res://systems/native_feats_chooser.gd").new();surface.add_child(feats);feats.configure(painter,text,base_catalog,cache_path);feats.prepared.connect(place);feats.action_requested.connect(feats_action);feats.finished.connect(feats_result);feats.start()
+	if alloy_creator!=null:
+		feats=load("res://tools/alloy/cx_creation_feats.gd").new()
+		add_child(feats)
+		feats.setup(alloy_creator,self,text,base_catalog)
+	else:
+		feats=preload("res://systems/native_feats_chooser.gd").new()
+		surface.add_child(feats)
+		feats.configure(painter,text,base_catalog,cache_path)
+		feats.prepared.connect(place)
+		feats.start()
+	feats.action_requested.connect(feats_action)
+	feats.finished.connect(feats_result)
 	school=preload("res://systems/native_school_chooser.gd").new();surface.add_child(school);school.configure(painter,text,base_catalog,cache_path);school.prepared.connect(place);school.finished.connect(school_result);school.start()
 	# Original9c69a0 constructs this class-dependent child on demand. Keep
 	# its preparation off the ordinary pregame/character-picker startup path.
@@ -462,7 +473,13 @@ func bind_feats(value_scope: Array,values: Dictionary,recommended: bool,active_t
 	if changed and not feats_applying and child=="package-feats" and scope==feats_scope:
 		serial+=1;ticket=scope+[serial,child];open_feats()
 	return true
-func open_feats() -> void:feats.set_context(feats_context,feats_recommended,feats_text,feats_art,ticket);feats.open()
+func open_feats(bind:=true) -> void:
+	if alloy_creator!=null:
+		if bind: feats.set_context(feats_context,feats_recommended,feats_text,ticket)
+		feats.open_choice()
+	else:
+		if bind: feats.set_context(feats_context,feats_recommended,feats_text,feats_art,ticket)
+		feats.open()
 func bind_school(value_scope: Array,values: Dictionary,recommended: bool,active_text,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var text_revision: int=int(active_text.revision) if active_text!=null else -1
@@ -561,6 +578,7 @@ func alloy_dialog():
 		"abilitiesbutton":return attributes
 		"packagesbutton":return packages
 		"package-configuration":return skills
+		"package-feats":return feats
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
@@ -727,8 +745,7 @@ func skills_result(accepted: bool,value_ticket: Array) -> void:
 	if not result is Dictionary or not result.get("accepted",false):open_skills(false);return
 	if not accepted:accept_child(value_ticket,3)
 	else:
-		# Transfer the existing Package chain callback. Unported Feats/next
-		# screens remain explicit child requests, not false Package completion.
+		# Skills transfers the Package callback to Feats or the post-Skills step.
 		retire_child();open_child(str(result.next),int(result.get("code",0x8010)))
 func feats_action(operation: String,id: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-feats" or not feats_edit.is_valid():return
@@ -744,7 +761,7 @@ func feats_result(accepted: bool,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-feats" or not feats_commit.is_valid():return
 	feats_applying=true;var result: Variant=feats_commit.call(accepted,scope.duplicate());feats_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false):feats.open();return
+	if not result is Dictionary or not result.get("accepted",false):open_feats(false);return
 	if not accepted:accept_child(value_ticket,3)
 	else:
 		retire_child();open_child(str(result.next),int(result.code))

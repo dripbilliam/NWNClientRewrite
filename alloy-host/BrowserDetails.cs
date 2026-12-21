@@ -27,9 +27,10 @@ internal sealed partial class LiveArea
         private float _descriptionSpan;
         private bool _railReady;
         private int _enabled, _checks;
-        private int DescriptionSlot => HasCreationHelp ? CreationHelp : Description;
-        private int DescriptionViewport => HasCreationHelp ? 29 : Description;
-        private int DescriptionThumb => HasCreationHelp ? 50 : 41;
+        private bool HasDescription => Role == Details || HasCreationHelp || IsFeatPopup;
+        private int DescriptionSlot => Role == Details ? Description : CreationHelp;
+        private int DescriptionViewport => IsFeatPopup ? 28 : HasCreationHelp ? 29 : Description;
+        private int DescriptionThumb => IsFeatPopup ? 40 : HasCreationHelp ? 50 : 41;
         private DbId DescriptionBox => _controls[DescriptionSlot];
         private TextDoc DescriptionDoc => TextObjects.Of(_labels[DescriptionSlot]) ??
             throw new InvalidOperationException("Missing browser description document.");
@@ -215,6 +216,12 @@ internal sealed partial class LiveArea
 
         private Vector4 DescriptionBounds(int slot)
         {
+            if (Role == FeatGroup && slot >= ChooserRowBase)
+            {
+                int line = slot - ChooserRowBase;
+                if (!_creationHelpMeasured || line >= _featGroupCount) throw new InvalidDataException("Missing feat group row.");
+                return TextRowBounds(_labels[DescriptionSlot], line, DescriptionBounds(DescriptionViewport));
+            }
             if (slot != DescriptionViewport)
                 return _descriptionRail.Bounds(DescriptionBox, (slot - DescriptionThumb) switch { 4 => 1, 5 => 0, var i => i + 2 });
             var doc = DescriptionDoc;
@@ -227,10 +234,17 @@ internal sealed partial class LiveArea
             int rail = _descriptionRail.Pick(hit, part);
             if (rail >= 0) return DescriptionThumb + (rail == 0 ? 3 : rail - 1);
             if (_descriptionClip.Contains(x, y) &&
-                CastPanel(_descriptionScene, _descriptionCamera, x, y, out _) == _labels[DescriptionSlot])
+                CastPanel(_descriptionScene, _descriptionCamera, x, y, out _, out var point) == _labels[DescriptionSlot])
+            {
+                if (Role == FeatGroup && TextSlots.MoveCaretTo(_labels[DescriptionSlot], point) != 0)
+                {
+                    int line = TextSlots.GetCaretLinePos(_labels[DescriptionSlot]);
+                    if ((uint)line < (uint)_featGroupCount) return ChooserRowBase + line;
+                }
                 return DescriptionViewport;
+            }
             if (hit.IsNull) return -1;
-            if (hit == _panel) return HasCreationHelp ? Panel : DetailsPanel;
+            if (hit == _panel) return Role == Details ? DetailsPanel : Panel;
             if (hit == DescriptionBox) return DescriptionViewport;
             int slot = Array.IndexOf(_controls, hit);
             if (slot >= 0) return slot;

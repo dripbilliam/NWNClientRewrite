@@ -1493,16 +1493,43 @@ async function finish(reason){
        v.view>(i?p.visits[0].returnedView:first)&&positive(v.returnedView)&&v.returnedView>v.view&&
        (v.enabled&15)===15&&!v.hasIcon);
     };
-    const verifiedSkills=(s,first,last,p)=>{
-     if(!verifiedChoiceRow(s,24,s?.count)||!s.cancelled||!s.restored||!s.stale||!s.legacyIdle||
+    const verifiedSkills=(s,first,last,p,accepted)=>{
+     if(!verifiedChoiceRow(s,24,s?.count)||(accepted?!s.accepted:!s.cancelled)||!s.restored||!s.stale||!s.legacyIdle||
         s.classId!==p.classId||s.packageId!==p.id||s.packageView<=first||s.view<=s.packageView||
         s.returnedView!==last||last<=s.view||s.requests!==1||s.enabled!==7||s.rank!==1||
         s.remaining!==s.points-s.cost||s.remaining<0||s.refunded!==s.points||s.recommended!==p.skills||
         s.spent>s.points||!Array.isArray(s.picks))return false;
      const row=s.index;
-     return s.picks.join(',')===[5,1000+p.index,3,1000+row,3000+row,2000+row,2,1].join(',')&&
+     return s.picks.join(',')===[5,1000+p.index,3,1000+row,3000+row,2000+row,2,accepted?0:1].join(',')&&
       [s.packageView,last,s.rankBox,s.rankText,s.rankVertices,s.up,s.down,s.pointsText,s.costText,
        s.helpTitle,s.helpDescription,s.generalBytes,s.generalVertices,s.points,s.cost,s.spent,s.recommended].every(positive);
+    };
+    const verifiedFeatPopup=(v,role,parent,last)=>v?.role===role&&v.model==='pnl_cg_spinfo'&&v.covered&&v.stale&&
+      v.returnedView===parent&&v.view>parent&&v.view<last&&[v.view,v.scene,v.camera,v.panel,v.presents,
+       v.issued,v.list,v.text,v.inputBytes,v.vertices,v.lines].every(positive);
+    const verifiedFeatPopups=(p,f)=>{
+     if(!verifiedFeatPopup(p?.info,26,f.view,f.returnedView)||!verifiedFeatPopup(p.group,27,f.view,f.returnedView)||
+        p.group.view<=p.info.view||!positive(p.info.image)||!Number.isSafeInteger(p.info.recipe)||p.info.recipe<0||
+        !p.group.blockedBeforePresent||!positive(p.group.count)||p.group.count<2||p.group.selected!==p.choice||p.choice>=p.group.count||
+        p.family>=f.available.count||p.removedIndex!==f.known.index||p.afterAdd!==f.remaining-1||
+        !p.removed||!p.unchanged||!Array.isArray(p.picks))return false;
+     return [p.family,p.groupId,p.choice,p.id,p.removedIndex].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+      p.picks.join(',')===[300000+f.available.index,0,200000+p.family,1000+p.choice,0,500000+p.removedIndex].join(',');
+    };
+    const verifiedFeatRow=r=>Number.isSafeInteger(r?.id)&&r.id>=0&&Number.isSafeInteger(r.index)&&
+      r.index>=0&&r.index<r.count&&r.hasIcon===true&&Number.isSafeInteger(r.recipe)&&r.recipe>=0&&
+      Number.isSafeInteger(r.scrolls)&&r.scrolls>=0&&[r.count,r.list,r.scene,r.camera,r.step,r.button,
+       r.nameText,r.nameVertices,r.image,r.arrow,r.info].every(positive);
+    const verifiedFeats=(f,last)=>{
+     if(f?.role!==25||f.model!=='pnl_chr_genm'||f.returnedView!==last||last<=f.view||f.enabled!==14||
+        !f.added||!f.removed||!f.cancelled||!f.restored||!f.stale||!f.legacyIdle||f.requests!==1||
+        f.afterAdd!==f.remaining-1||f.afterRecommend!==f.remaining-f.recommended||f.afterRecommend<0||
+        !verifiedFeatRow(f.available)||!verifiedFeatRow(f.known)||!Array.isArray(f.picks))return false;
+     const a=f.available,k=f.known,d=f.denied;
+     return d?.slot===500000&&positive(d.arrow)&&Number.isSafeInteger(d.id)&&d.id>=0&&d.unchanged&&
+      verifiedFeatPopups(f.popups,f)&&a.id===k.id&&a.list!==k.list&&k.index+1===k.count&&
+      f.picks.join(',')===[100000+a.index,200000+a.index,400000+k.index,500000+k.index,2,1].join(',')&&
+      [f.view,last,f.scene,f.camera,f.panel,f.issued,f.presents,f.remainingText,f.remaining,f.recommended].every(positive);
     };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
@@ -1513,7 +1540,8 @@ async function finish(reason){
       verifiedAlignment(p.alignment,p.classView,p.alignmentView,p.classChoice.id)&&
       verifiedAttributes(p.attributes,p.alignmentView,p.attributesView,p.classChoice.id)&&
       verifiedPackages(p.packages,p.attributesView,p.packagesView,p.classChoice.id,join)&&
-      verifiedSkills(p.skills,p.packagesView,p.finalView,p.packages)&&
+      verifiedSkills(p.skills,p.packagesView,join?p.feats?.view:p.finalView,p.packages,join===1)&&
+      (join===0?p.feats===undefined:verifiedFeats(p.feats,p.finalView))&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&

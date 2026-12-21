@@ -17,11 +17,13 @@ internal sealed partial class LiveArea
         {
             internal bool Enabled = enabled;
             internal DbId Button, Name, Caption, Image;
-            internal DbId Up, Down, RankBox, RankText;
+            internal DbId Up, Down, RankBox, RankText, Arrow, Info;
             internal int PortraitPart = -1;
 
             internal void Release()
             {
+                if (SceneDb.Objects.Valid(Info)) DestroyModelObject(Info);
+                if (SceneDb.Objects.Valid(Arrow)) DestroyModelObject(Arrow);
                 if (SceneDb.Objects.Valid(RankText)) TextObjects.Destroy(RankText);
                 if (SceneDb.Objects.Valid(RankBox)) DestroyModelObject(RankBox);
                 if (SceneDb.Objects.Valid(Up)) DestroyModelObject(Up);
@@ -100,7 +102,7 @@ internal sealed partial class LiveArea
         }
 
         private void AddChooserControl(string model, DbId list, DbId scene, List<ChooserRow> rows, int chain,
-            bool enabled, string name, string caption, string portrait, string icon = "")
+            bool enabled, string name, string caption, string portrait, string icon = "", FeatList? feats = null)
         {
             if (
                 portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
@@ -144,7 +146,8 @@ internal sealed partial class LiveArea
                 row.Name = Caption("text0", "text1", name);
                 if (model == ChoiceModel)
                 {
-                    AttachChoiceIcon(row, icon);
+                    AttachChoiceIcon(row, scene, icon);
+                    if (feats != null) AttachFeatControls(row, feats);
                     if (IsSkillChoice) AttachSkillControls(row, caption);
                 }
                 else row.Caption = Caption("label0", "label1", caption);
@@ -160,7 +163,7 @@ internal sealed partial class LiveArea
                 {
                     _ = SheetPart(row.Button, first);
                     _ = SheetPart(row.Button, last);
-                    if (TextSlots.SetFont(id, model == ChoiceModel ? _choiceFont : "fnt_galahad14") < 0 ||
+                    if (TextSlots.SetFont(id, feats?.Font ?? (model == ChoiceModel ? _choiceFont : "fnt_galahad14")) < 0 ||
                         TextSlots.AttachCornersToObjects(id, row.Button, first, last) == 0 ||
                         TextObjects.Of(id) is not { MaxWidth: > 0, MaxHeight: > 0 })
                         throw new InvalidDataException("Missing character row label font or anchors.");
@@ -184,7 +187,8 @@ internal sealed partial class LiveArea
             PoseChooserRows(_chooserRows, ChooserListBox, _chooserScene, SheetRowChain, _chooserSelected, pressed, hover, busy);
         }
 
-        private void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover, bool busy = false)
+        private void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover,
+            bool busy = false, int first = ChooserRowBase)
         {
             for (int i = 0; i < rows.Count; ++i)
             {
@@ -193,16 +197,19 @@ internal sealed partial class LiveArea
                 if (!Attached(row.Button, parent) || !Attached(row.Name, row.Button) ||
                     (!row.Caption.IsNull && !Attached(row.Caption, row.Button)) ||
                     (!row.Image.IsNull && !Attached(row.Image, row.Button)) ||
+                    IsFeats && (!Attached(row.Arrow, row.Button) || !Attached(row.Info, row.Button)) ||
                     IsSkillChoice && (!Attached(row.Down, row.Button) || !Attached(row.Up, row.Button) ||
                         !Attached(row.RankBox, row.Button) || !Attached(row.RankText, row.RankBox)))
                     throw new InvalidOperationException("Detached CX character chooser row.");
                 // The existing CG_PACKAGE rows stay mounted during an operation.
                 if (IsPackageChoice) row.Enabled = !busy;
                 if (IsSkillChoice) PoseSkillArrows(row, i, pressed, busy);
-                bool down = pressed == ChooserRowBase + i;
+                if (IsFeats) PoseFeatControls(row, first + i, pressed, hover, busy);
+                bool down = pressed == first + i;
                 // CG_CLASS permits selecting an unavailable class to read its requirements.
-                string clip = !row.Enabled && !IsClassChoice || IsSkillChoice && busy ? "disabled" : i == selected ? (down ? "checkeddown" : "checkedup")
-                    : down ? "uncheckeddown" : hover == ChooserRowBase + i ? "hilite" : "uncheckedup";
+                string clip = !row.Enabled && !IsClassChoice || (IsSkillChoice || IsFeats) && busy ? "disabled"
+                    : i == selected ? (down ? "checkeddown" : "checkedup")
+                    : down ? "uncheckeddown" : hover == first + i ? "hilite" : "uncheckedup";
                 if (DbAnim.CurrentAnimation(row.Button) != clip) SetScrollClip(row.Button, clip);
             }
 
@@ -253,10 +260,16 @@ internal sealed partial class LiveArea
             if (!_chooserMeasured || child.IsNull && (uint)(slot - ChooserRowBase) >= _chooserRows.Count)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (IsPortrait) return PortraitCellBounds(_chooserRows[slot - ChooserRowBase]);
-            int obj = child.IsNull ? _chooserRows[slot - ChooserRowBase].Button.Index : child.Index;
+            DbId control = child.IsNull ? _chooserRows[slot - ChooserRowBase].Button : child;
+            return ChooserControlBounds(control, _chooserTop, ChooserViewport());
+        }
+
+        private static Vector4 ChooserControlBounds(DbId control, int top, Vector4 viewport)
+        {
+            int obj = control.Index;
             Vector4 rect = SheetBox(SceneDb.HitObjBMin[obj], SceneDb.HitObjBMax[obj]);
-            rect.Y -= _chooserTop;
-            return ClippedChooserRow(rect, ChooserViewport());
+            rect.Y -= top;
+            return ClippedChooserRow(rect, viewport);
         }
 
         private static Vector4 ClippedChooserRow(Vector4 rect, Vector4 view)

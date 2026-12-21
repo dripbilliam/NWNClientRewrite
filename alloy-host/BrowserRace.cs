@@ -39,12 +39,12 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("Stale character choice list.");
         }
 
-        private void AttachChoiceIcon(ChooserRow row, string icon)
+        private static void AttachChoiceIcon(ChooserRow row, DbId scene, string icon)
         {
             if (icon.Length == 0) return;
             if (icon.Length > 16 || !System.Text.Ascii.IsValid(icon) || string.IsNullOrWhiteSpace(icon))
                 throw new InvalidDataException("Invalid character choice icon.");
-            row.Image = PartyControl("gui_icon_1x1s", _chooserScene, row.Button, "icon");
+            row.Image = PartyControl("gui_icon_1x1s", scene, row.Button, "icon");
             if (ObjectTex.Replace(row.Image, "gui_replace01", icon, kind: TexKind.Plain) != 1 ||
                 !icon.Equals(SheetImage(SheetPart(row.Image, "icon")), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Missing character choice icon binding.");
@@ -58,6 +58,14 @@ internal sealed partial class LiveArea
                 index, button = row.Button.Value, parent = SceneDb.ObjAttachTo[row.Button.Index].Value,
                 model = SceneDb.ObjModel[row.Button.Index]?.Name, clip = DbAnim.CurrentAnimation(row.Button), enabled = row.Enabled,
                 nameText = row.Name.Value, nameVertices = TextObjects.Of(row.Name)!.QuadVerts,
+                arrow = row.Arrow.Value, info = row.Info.Value,
+                arrowParent = row.Arrow.IsNull ? 0u : SceneDb.ObjAttachTo[row.Arrow.Index].Value,
+                infoParent = row.Info.IsNull ? 0u : SceneDb.ObjAttachTo[row.Info.Index].Value,
+                arrowClip = row.Arrow.IsNull ? null : DbAnim.CurrentAnimation(row.Arrow),
+                infoClip = row.Info.IsNull ? null : DbAnim.CurrentAnimation(row.Info),
+                arrowModel = row.Arrow.IsNull ? null : SceneDb.ObjModel[row.Arrow.Index]?.Name,
+                infoModel = row.Info.IsNull ? null : SceneDb.ObjModel[row.Info.Index]?.Name,
+                infoVisible = !row.Info.IsNull && SceneDb.ObjVisible[row.Info.Index],
                 rank = row.RankText.IsNull ? null : ReadNumber(row.RankText),
                 rankBox = row.RankBox.Value, rankText = row.RankText.Value,
                 rankVertices = row.RankText.IsNull ? 0 : TextObjects.Of(row.RankText)!.QuadVerts,

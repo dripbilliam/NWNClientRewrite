@@ -101,9 +101,10 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 	source_frontend.skills.set_modal_owner(ui.modal_order,"other")
 	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.skills,source_frontend)
 	source_frontend.feats.set_modal_owner(ui.modal_order,"other")
-	ui.modal_surfaces.bind_layer(source_frontend.feats,source_frontend)
-	source_frontend.feats.info_popup.set_modal_order(ui.modal_order);source_frontend.feats.group_popup.set_modal_order(ui.modal_order)
-	ui.modal_surfaces.bind_layer(source_frontend.feats.info_popup,source_frontend);ui.modal_surfaces.bind_layer(source_frontend.feats.group_popup,source_frontend)
+	if not alloy:
+		ui.modal_surfaces.bind_layer(source_frontend.feats,source_frontend)
+		source_frontend.feats.info_popup.set_modal_order(ui.modal_order);source_frontend.feats.group_popup.set_modal_order(ui.modal_order)
+		ui.modal_surfaces.bind_layer(source_frontend.feats.info_popup,source_frontend);ui.modal_surfaces.bind_layer(source_frontend.feats.group_popup,source_frontend)
 	source_frontend.spells.info_popup.set_modal_order(ui.modal_order)
 	ui.modal_surfaces.bind_layer(source_frontend.spells.info_popup,source_frontend)
 	source_frontend.associate.info_popup.set_modal_order(ui.modal_order)
@@ -220,7 +221,7 @@ func refresh_source() -> void:
 		if source_binding_needed("abilitiesbutton",active):source_frontend.bind_attributes(summary_identity(),attribute_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_attributes,commit_source_attributes)
 		if source_binding_needed("packagesbutton",active):source_frontend.bind_packages(summary_identity(),preload("res://systems/native_data/creation_package_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,enter_source_packages,commit_source_package)
 		if (not alloy or active=="package-configuration") and source_binding_needed("package-configuration",active):bind_source_skills()
-		if source_binding_needed("package-feats",active):source_frontend.bind_feats(summary_identity(),feat_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,edit_source_feats,commit_source_feats)
+		if (not alloy or active=="package-feats") and source_binding_needed("package-feats",active):source_frontend.bind_feats(summary_identity(),feat_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_feats,commit_source_feats)
 		if source_binding_needed("package-school",active):source_frontend.bind_school(summary_identity(),preload("res://systems/native_data/creation_school_state.gd").choices(rules),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_school)
 		if source_binding_needed("package-domains",active):source_frontend.bind_domains(summary_identity(),preload("res://systems/native_data/creation_domains_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_domains)
 		if source_binding_needed("package-spells",active):source_frontend.bind_spells(summary_identity(),spell_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,enter_source_spells,edit_source_spells,commit_source_spells)
@@ -282,7 +283,7 @@ func commit_source_skills(accepted: bool,identity: Array) -> Dictionary:
 		# model before transferring its callback, rather than showing a cached
 		# pre-Skills pane while discarding the warm immutable feat definitions.
 		var feats_identity:=summary_identity()
-		source_frontend.bind_feats(feats_identity,feat_source_model(feats_identity),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,edit_source_feats,commit_source_feats)
+		source_frontend.bind_feats(feats_identity,feat_source_model(feats_identity),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_feats,commit_source_feats)
 	render()
 	return {"accepted":true,"next":"package-feats" if int(slots.normal)!=0 or int(slots.bonus)!=0 else "package-post-skills"}
 func feat_source_model(identity: Array) -> Dictionary:

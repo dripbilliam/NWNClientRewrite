@@ -95,6 +95,8 @@ internal sealed partial class LiveArea
         internal void BeginListRows(int list, int count, int selected)
         {
             RequireActive();
+            if (Role == FeatGroup) { BeginFeatGroup(list, count, selected); return; }
+            if (IsFeats) { BeginFeatList(list, count, selected); return; }
             if (IsChooser || HasChoiceList) { BeginChooserRows(list, count, selected); return; }
             var rows = RowsFor(list);
             // Row slots 100..299 belong to servers, starting at 300 to game types.
@@ -120,6 +122,20 @@ internal sealed partial class LiveArea
                 if (list != 0 || second.Length != 0 || third.Length != 0 || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
                     throw new InvalidDataException("Unknown portrait grid fields.");
                 SetPortraitCell(index, flags, first);
+                return;
+            }
+            if (Role == FeatGroup)
+            {
+                if (list != 0 || flags != 1 || second.Length != 0 || third.Length != 0 || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
+                    throw new InvalidDataException("Invalid CG_FEATS_POPUP row fields.");
+                AddFeatGroupRow(index, first);
+                return;
+            }
+            if (IsFeats)
+            {
+                if (third.Length != 0 || fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
+                    throw new InvalidDataException("Unknown CG_FEATS row fields.");
+                AddFeatRow(list, index, flags, first, second);
                 return;
             }
             if (IsChooser || HasChoiceList)
@@ -170,7 +186,9 @@ internal sealed partial class LiveArea
         internal Vector4 ListWindow(int list, int top, float sizeTime)
         {
             RequireActive();
+            if (IsFeatPopup && list == 0) return FeatPopupWindow(top, sizeTime);
             if (IsPortrait) return PortraitWindow(list, top, sizeTime);
+            if (IsFeats) return FeatWindow(list, top, sizeTime);
             if (IsChooser || HasChoiceList) return ChooserWindow(list, top, sizeTime);
             var rows = RowsFor(list);
             if (_requested || rows.Count != rows.Next || top < 0)
@@ -214,6 +232,13 @@ internal sealed partial class LiveArea
         internal void SetListRail(int list, float time, float offset, string up, string down)
         {
             RequireActive();
+            if (IsFeatPopup && list == 0)
+            {
+                if (!_creationHelpMeasured || _requested) throw new InvalidOperationException("Missing Feats popup scroll measurement.");
+                SetDescriptionRail(time, offset, up, down);
+                return;
+            }
+            if (IsFeats) { SetFeatRail(list, time, offset, up, down); return; }
             if (IsChooser || HasChoiceList || IsPortrait) { SetChooserRail(list, time, offset, up, down); return; }
             var rows = RowsFor(list);
             if (_requested || !rows.Measured) throw new InvalidOperationException("Missing browser list layout.");
@@ -256,10 +281,13 @@ internal sealed partial class LiveArea
             var list = RowsFor(slot >= 300 ? 1 : 0);
             int line = slot - (slot >= 300 ? 300 : 100);
             if (!list.Measured || line >= list.Count) throw new InvalidDataException("Missing browser row.");
-            TextDoc text = list.Document;
+            return TextRowBounds(list.Columns[0], line, ListViewport(list));
+        }
+
+        private static Vector4 TextRowBounds(DbId column, int line, Vector4 box)
+        {
+            TextDoc text = TextObjects.Of(column)!;
             if (line < text.TopLine || line >= text.TopLine + text.VisibleLines) return default;
-            DbId column = list.Columns[0];
-            Vector4 box = ListViewport(list);
             float y = (-SceneDb.ObjPos[column.Index].Y + (text.MaxHeight - text.VisibleHeight) * text.AlignV
                        - text.SubLineScroll) / TextObjects.UnitPerPixel;
             for (int i = text.TopLine; i < line; ++i) y += TextSlots.GetLinePixelHeight(column, i);

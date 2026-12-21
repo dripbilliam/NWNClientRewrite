@@ -1,5 +1,5 @@
 extends RefCounted
-## Isolated PRE_PLAYMOD trial. Change only a disposable draft through Skills,
+## Isolated PRE_PLAYMOD trial. Change only a disposable draft through Feats,
 ## then cancel the draft. Never submit, export or change an installed character.
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
@@ -22,6 +22,7 @@ var _alignment_probe
 var _attributes_probe
 var _packages_probe
 var _skills_probe
+var _feats_probe
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -221,7 +222,9 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		return "New Character changed the pregame admission or existing local file"
 	if _cancelled: return _return_to_chooser(session, lobby, chooser, creator, proof)
 	var preparing := false
-	if _skills_probe != null:
+	if _feats_probe != null:
+		preparing = _feats_probe.preparing(creator)
+	elif _skills_probe != null:
 		preparing = _skills_probe.preparing(creator)
 	elif creator.phase == "package-preparing" and _packages_probe != null:
 		preparing = _packages_probe.preparing(creator)
@@ -233,6 +236,11 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not is_instance_valid(front) or not front.wanted: return ""
 	if receipt.has("view") and front.generation != _generation: return "Creation draft generation changed"
 	if not front.child.is_empty():
+		if front.child == "package-feats" and _feats_probe == null:
+			if _skills_probe == null or not _skills_probe.accepted(creator): return "Unexpected transfer to Feats"
+			_feats_probe = preload("res://tools/alloy/chooser_feats_check.gd").new()
+			return _feats_probe.begin(creator, receipt)
+		if _feats_probe != null: return _feats_probe.poll(session, creator)
 		if _skills_probe != null: return _skills_probe.poll(session, creator)
 		if _packages_probe != null: return _packages_probe.poll(session, creator)
 		if _attributes_probe != null: return _attributes_probe.poll(session, creator)
@@ -246,7 +254,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not front.main.is_visible_in_tree(): return ""
 	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
 		return "A child covered CG_MAIN before the next draft action"
-	if _skills_probe != null: _child_view = _skills_probe.retired_view
+	if _feats_probe != null: _child_view = _feats_probe.retired_view
+	elif _skills_probe != null: _child_view = _skills_probe.retired_view
 	elif _packages_probe != null: _child_view = _packages_probe.retired_view
 	elif _attributes_probe != null: _child_view = _attributes_probe.retired_view
 	elif _alignment_probe != null: _child_view = _alignment_probe.retired_view
@@ -265,7 +274,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 			or panel.model.to_lower() != "pnl_chr_genm" or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
 			or not panel.creation is Dictionary or panel.gender != null or panel.race != null or panel.portrait != null \
 			or panel.classChoice != null or panel.alignment != null or panel.attributes != null or panel.packageChoice != null \
-			or panel.skills != null or state.preNotice != null \
+			or panel.skills != null or panel.feats != null or state.preNotice != null \
 			or state.preBrowserRetired != (_child_view if _child_view > 0 else proof.view) \
 			or chooser.view > 0 or chooser.presented or state.inModule or state.mainGate:
 		receipt.ownership = {"main":main.view, "presented":main.presented, "current":main.is_current(),
@@ -364,6 +373,9 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		_skills_probe = preload("res://tools/alloy/chooser_skills_check.gd").new()
 		return _skills_probe.begin(session, creator, receipt)
 	if not receipt.has("finalView"):
+		if _feats_probe != null:
+			var failure: String = _feats_probe.finish(creator, panel)
+			if not failure.is_empty(): return failure
 		var returned: String = _skills_probe.finish(creator, receipt, panel)
 		if not returned.is_empty() or not receipt.has("finalView"): return returned
 		_final_panel = int(panel.panel)

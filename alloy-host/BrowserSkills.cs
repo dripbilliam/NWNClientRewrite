@@ -17,7 +17,7 @@ internal sealed partial class LiveArea
         ];
 
         private bool IsSkillChoice => Role == Skills;
-        private string ChoiceModel => IsSkillChoice ? SkillRowModel : ChoiceRowModel;
+        private string ChoiceModel => IsFeats ? FeatRowModel : IsSkillChoice ? SkillRowModel : ChoiceRowModel;
 
         private void CreateSkillHeader(GffStruct list)
         {
@@ -59,14 +59,14 @@ internal sealed partial class LiveArea
         private static void PoseSkillArrows(ChooserRow row, int index, int pressed, bool busy)
         {
             bool active = row.Enabled && !busy;
-            Set(row.Down, active && pressed == SkillDown + index);
-            Set(row.Up, active && pressed == SkillUp + index);
+            SetArrowPose(row.Down, active && pressed == SkillDown + index);
+            SetArrowPose(row.Up, active && pressed == SkillUp + index);
+        }
 
-            static void Set(DbId button, bool held)
-            {
-                string clip = held ? "down" : "up";
-                if (DbAnim.CurrentAnimation(button) != clip) SetScrollClip(button, clip);
-            }
+        private static void SetArrowPose(DbId button, bool held)
+        {
+            string clip = held ? "down" : "up";
+            if (DbAnim.CurrentAnimation(button) != clip) SetScrollClip(button, clip);
         }
 
         private DbId SkillChild(int slot)

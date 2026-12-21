@@ -62,20 +62,19 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is not (>= 2 and <= 4 or 14))
+            if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is not (>= 2 and <= 4 or 14 or 26 or 27))
                 throw new InvalidOperationException("Stale browser dialog admission.");
             if (_preBrowser != null)
             {
-                // Only name notices and the character chooser's own delete
-                // confirmation can be attached to an existing browser panel.
-                if ((RequireBrowser(parentView).Role, role) is not ((3, 4) or (13, 14)) || _preNotice != null)
+                // Each nested dialog belongs to its own admitted parent.
+                if ((RequireBrowser(parentView).Role, role) is not ((3, 4) or (13, 14) or (25, 26 or 27)) || _preNotice != null)
                     throw new InvalidOperationException("Invalid browser notice owner.");
                 _preBrowserShown = false;
                 _preNotice = new LiveArea.BrowserPanel(_resources!, view, role);
                 return 0;
             }
             var menu = RequirePreMain(parentView);
-            if (!menu.Multiplayer || role == 14) throw new InvalidOperationException("Invalid browser dialog owner.");
+            if (!menu.Multiplayer || role is 14 or 26 or 27) throw new InvalidOperationException("Invalid browser dialog owner.");
             _preMainShown = false;
             menu.CutHint();
             _preBrowser = new LiveArea.BrowserPanel(_resources!, view, role);
@@ -128,6 +127,17 @@ public static unsafe partial class LiveClient
     public static int PreDetailsRail(int view, float time, float offset, byte* up, byte* down)
     {
         try { RequireBrowser(view).SetDetailsRail(time, offset, Text(up), Text(down)); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreFeatsPlace(int view, int x, int y, int pressed, int hover, int enabled, int availableSelected, int knownSelected, int busy)
+    {
+        try
+        {
+            RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, InputBit(busy), feats: (availableSelected, knownSelected));
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 
