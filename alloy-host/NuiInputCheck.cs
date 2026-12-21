@@ -211,27 +211,139 @@ internal static class NuiInputCheck
         return failed;
     }
 
-    // Probe the unmodified service boundary with a resource-backed window.
+    // Compare the resource-backed window to its policy-enabled test variant.
     // No policy writes here. CX alone owns registration, updates and release.
-    private static void CheckPolicyInput(JsonDocument jui)
+    private static void CheckPolicyInput(nint ctx, nint foreign, JsonDocument jui)
     {
         const string id = "grandchild";
         const string key = "nui.grandchild.opacity";
-        var window = System.Text.Json.Nodes.JsonNode.Parse(jui.RootElement.GetRawText())!.AsObject();
+        const string background = "nui.grandchild.background";
+        const string payload = """{"cx_policy":{"bind":"panel_policy"}}""";
+        string source = jui.RootElement.GetRawText();
+        var window = System.Text.Json.Nodes.JsonNode.Parse(source)!.AsObject();
         window["cx"] = System.Text.Json.Nodes.JsonNode.Parse(
             """{"opacity":0.85,"background":{"bind":"panel_bg"},"cardstyle":1}""");
         string json = window.ToJsonString();
         var plan = CxTranslate.Translate(id, json);
-        var control = CxTranslate.Translate("", """{"cx_policy":{"bind":"panel_policy"}}""");
-        bool held = ServerPolicy.TryGet(key, out _);
-        bool capability = Capabilities.Collect("0").Any(p => p.Name == "cx_cap_policy");
-        Console.WriteLine($"NUI input policy sets={plan.Sets.Count} refusals={plan.Refused.Count} " +
-            $"headless={control.Headless} armed={RustHost.NuiCxArmed} announced={capability} held={held}");
+        var control = CxTranslate.Translate("", payload);
         if (plan.Headless || !control.Headless || control.PayloadBind != "panel_policy" ||
             !plan.Sets.Exists(s => s.Key == key && s.Value == "0.85") ||
-            !plan.Sets.Exists(s => s.Key == "nui.grandchild.background" && s.Bind == "panel_bg") ||
+            !plan.Sets.Exists(s => s.Key == background && s.Bind == "panel_bg") ||
             plan.Refused.Count != 1)
             throw new InvalidDataException("CX did not recognize the window policy inputs.");
+
+        // Each admission has its own one-based document ordinal, including a
+        // replacement with the same server window name.
+        int documents = 0;
+        var bindings = new List<string>();
+        var refused = new List<(string Kind, string Key, string Value, string Reason)>();
+        nint Open(string name, string contents, int expected)
+        {
+            nint owner = ++documents;
+            int actual = CxWindows.OpenStandalone(ctx, owner, name, contents);
+            if (actual != expected)
+                throw new InvalidOperationException($"CX policy document {owner} returned {actual}, expected {expected}.");
+            return owner;
+        }
+        void Tick(nint owner, params (string Name, string Json)[] updates) =>
+            CxWindows.TickStandalone(ctx, owner, updates, bindings.Add,
+                (kind, name, value, reason) => refused.Add((kind, name, value, reason)));
+        static string? Value(string name) => ServerPolicy.TryGet(name, out var actual) ? actual : null;
+        string Receipt() => $"Document {documents}, opacity={Value(key) ?? "absent"}, background={Value(background) ?? "absent"}, " +
+            $"holds={ServerPolicy.Count}, binds=[{string.Join(", ", bindings)}], refusals=[{string.Join(", ", refused)}].";
+
+        static void Rejected(Action attempt)
+        {
+            try { attempt(); }
+            catch (InvalidOperationException) { return; }
+            throw new InvalidOperationException("Invalid window policy operation accepted.");
+        }
+
+        var properties = Capabilities.Collect("0").Where(p => p.Name == "cx_cap_policy").ToArray();
+        if (!RustHost.NuiCxArmed || properties.Length != 1 || properties[0].Value != 1 || ServerPolicy.Count != 0)
+            throw new InvalidOperationException($"CX policy startup armed={RustHost.NuiCxArmed} " +
+                $"capabilities=[{string.Join(", ", properties)}]. {Receipt()}");
+        Open(id, source, 0);
+        if (ServerPolicy.Count != 0) throw new InvalidOperationException("The original JUI acquired a policy.");
+        nint first = Open(id, json, 1);
+        if (Value(key) != "0.85" || Value(background) != null)
+            throw new InvalidOperationException("Unexpected initial window holds. " + Receipt());
+        Rejected(() => CxWindows.OpenStandalone(ctx, first, id, json));
+        Rejected(() => CxWindows.CloseStandalone(foreign, first));
+        Rejected(() => Tick(first, ("panel_bg", "0.1"), ("panel_bg", "")));
+        if (Value(background) != null || bindings.Count != 0 || refused.Count != 0)
+            throw new InvalidOperationException("A rejected batch changed the window. " + Receipt());
+        Tick(first);
+        if (bindings.Count != 1 || bindings[0] != "panel_bg" || refused.Count != 1 ||
+            refused[0] != ("style", "cardstyle", "1", "cardstyle must be an object"))
+            throw new InvalidOperationException("Missing CX policy registration or refusal. " + Receipt());
+        Tick(first, ("panel_bg", "0.25"), ("panel_bg", "0.75"));
+        if (Value(background) != "0.75" || bindings.Count != 1 || refused.Count != 1)
+            throw new InvalidOperationException("CX lost ordered window updates or repeated a callback. " + Receipt());
+
+        window["cx"] = System.Text.Json.Nodes.JsonNode.Parse("""{"opacity":0.5}""");
+        nint replacement = Open(id, window.ToJsonString(), 1);
+        CxWindows.CloseStandalone(ctx, first);
+        Rejected(() => Tick(first));
+        Rejected(() => CxWindows.CloseStandalone(ctx, first));
+        if (Value(key) != "0.5" || Value(background) != null)
+            throw new InvalidOperationException("Closing the old window violated replacement ownership. " + Receipt());
+        CxWindows.CloseStandalone(ctx, replacement);
+        if (ServerPolicy.Count != 0) throw new InvalidOperationException("A window hold survived its last owner. " + Receipt());
+
+        // A headless hold survives its document. Only another policy input
+        // releases it here, without ending the surrounding server session.
+        nint session = Open("", payload, 2);
+        Tick(session, ("panel_policy", """{"nui.grandchild.opacity":0.25}"""));
+        CxWindows.CloseStandalone(ctx, session);
+        if (bindings.Count != 2 || bindings[1] != "panel_policy" || Value(key) != "0.25")
+            throw new InvalidOperationException("CX lost the bound session hold on document close. " + Receipt());
+        nint release = Open("", payload, 2);
+        Tick(release, ("panel_policy", """{"nui.grandchild.opacity":null}"""));
+        CxWindows.CloseStandalone(ctx, release);
+        if (bindings.Count != 3 || bindings[2] != "panel_policy" || refused.Count != 1 || ServerPolicy.Count != 0)
+            throw new InvalidOperationException("The headless policy release was not applied cleanly. " + Receipt());
+        nint bad = Open("", payload, 2);
+        Tick(bad, ("panel_policy", "{"));
+        if (refused.Count != 1 || ServerPolicy.Count != 0)
+            throw new InvalidOperationException("A malformed payload changed policy or skipped the queue. " + Receipt());
+        Tick(bad);
+        Tick(bad);
+        CxWindows.CloseStandalone(ctx, bad);
+        if (refused.Count != 2 || refused[1].Key != "cx_policy" ||
+            refused[1].Reason != "the policy update JSON could not be read")
+            throw new InvalidOperationException("CX did not return a single deferred refusal. " + Receipt());
+
+        // An application callback failure terminates that document. Never
+        // retry consumed events or unwind past an unmanaged stack frame.
+        foreach (bool failBind in new[] { true, false })
+        {
+            nint failing = Open(id, json, 1);
+            var failure = new InvalidDataException("Reject this policy callback.");
+            bool observed = false;
+            try
+            {
+                CxWindows.TickStandalone(ctx, failing, [], _ =>
+                {
+                    Rejected(() => CxWindows.CloseStandalone(ctx, failing));
+                    if (failBind) throw failure;
+                }, (_, _, _, _) => throw (failBind ? new Exception("Unexpected refusal.") : failure));
+            }
+            catch (InvalidDataException ex) when (ReferenceEquals(ex, failure)) { observed = true; }
+            finally { CxWindows.CloseStandalone(ctx, failing); }
+            if (!observed || ServerPolicy.Count != 0)
+                throw new InvalidOperationException("Policy callback escaped or leaked an active hold. " + Receipt());
+        }
+
+        // Keep the live hold on this last document through actual submission
+        // and release the entire context without an explicit document close.
+        nint drawn = Open(id, json, 1);
+        Tick(drawn, ("panel_bg", "0.75"));
+        if (Value(background) != "0.75" || Value(key) != "0.85")
+            throw new InvalidOperationException("The final draw has no authored policy. " + Receipt());
+        Console.WriteLine($"NUI input policy sets={plan.Sets.Count} refusals={refused.Count} binds={bindings.Count} " +
+            $"headless={control.Headless} armed={RustHost.NuiCxArmed} announced={properties.Length} " +
+            $"documents={documents} held={ServerPolicy.Count}");
     }
 
     private static void CheckRefusal(ExtenderLog log, byte[] font, float size)
@@ -285,13 +397,20 @@ internal static class NuiInputCheck
             using var second = new NuklearContext(log, font, 16f);
             // The server names this window grandchild. Exercise the actual
             // window and command layout, not just the context offsets.
-            string priorProbe = NuiKnobs.PolicyProbe.V;
+            if (!string.IsNullOrEmpty(NuiKnobs.PolicyProbe.V))
+                throw new InvalidOperationException("The policy draw must run without diagnostic overrides.");
+            var announcements = new List<int>();
             try
             {
-                NuiKnobs.PolicyProbe.V = "nui.grandchild.background=0.75";
+                Capabilities.Advertise((name, value) => {
+                    if (name == "cx_cap_policy") announcements.Add(value);
+                });
                 VerifyOwners(vk, scene, jui, child, first, second);
             }
-            finally { NuiKnobs.PolicyProbe.V = priorProbe; }
+            finally { Capabilities.DisconnectStandalone(); }
+            if (!announcements.SequenceEqual(new[] { 1, 0, 1, 0 }))
+                throw new InvalidOperationException($"Policy announcements [{string.Join(", ", announcements)}].");
+            Console.WriteLine("NUI input policy transitions=1,0,1,0 stale=refused callback-failures=2 active-release=clean");
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
         }
         finally { AlloyRenderer.ClosePreview(); }
@@ -304,6 +423,7 @@ internal static class NuiInputCheck
     private static void VerifyOwners(VkBackend vk, InstalledScene scene, JsonDocument jui, JsonDocument child,
                                      NuklearContext first, NuklearContext second)
     {
+        nint a = first.Live.Context, b = second.Live.Context;
         foreach (var owner in new[] { first, second })
         {
             uint atlas = owner.Atlas;
@@ -311,17 +431,20 @@ internal static class NuiInputCheck
                 throw new InvalidOperationException("Inherited a NUI owner or commands.");
             owner.Bind();
             if (owner == first) RejectOtherOwner(second);
-            CheckPolicyInput(jui);
             var failed = CheckWidgetLifetime(vk, scene, owner, child.RootElement);
             CheckWidgetLifetime(vk, scene, owner, child.RootElement, failed);
             CheckWidgetLifetime(vk, scene, owner, child.RootElement, failed, priorHit: true);
             CheckButton(vk, scene, owner, child.RootElement);
+            CheckPolicyInput(owner.Live.Context, owner == first ? b : a, jui);
             Queue(owner.Live.Context, "grandchild", jui.RootElement, 0, 0, false);
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
             if (NuiHitTest.TryGet(out _) || !NuiHitTest.TakeWindowGone())
                 throw new InvalidOperationException("CX retained the previous window or pointer hit.");
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: false);
             owner.Dispose();
+            if (RustHost.NuiCxArmed || ServerPolicy.Count != 0 ||
+                Capabilities.Collect("0").Any(p => p.Name == "cx_cap_policy"))
+                throw new InvalidOperationException("CX retained an active policy service or hold after disposal.");
             if (NuiService.Activity.Counting || NuiHitTest.Armed || NuiHitTest.TryGet(out _) ||
                 VkTextures.Has(atlas) || owner.Queued != 0 || vk.Faults != 0 || NuiFlush.StandaloneLive ||
                 NuiFlush.StandaloneFrames != 0 || NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneLayers != 0)
