@@ -91,6 +91,10 @@ if ($CheckNuiInputs) {
     }
     $out = Join-Path $out 'nui56/isolated'
     $bin = Join-Path $out 'bin/NWNAnalog.AlloyHost/release_win-x64'
+    [void][IO.Directory]::CreateDirectory($out)
+    $child = Join-Path $out 'child.json'
+    & node "$PSScriptRoot/nui/check-child.mjs" $child
+    if ($LASTEXITCODE) { throw 'Failed to read the installed child window.' }
     $nuiKey = Join-Path $root '../FullDecomp/NwnRootInstall/data/nwn_base.key'
     if (-not (Test-Path -LiteralPath $nuiKey)) { throw 'Missing installed base key for the NUI draw check.' }
 }
@@ -113,7 +117,7 @@ try {
     & $dotnet build $project --configuration Release --artifacts-path $out --no-restore -p:UseSharedCompilation=false
     if ($LASTEXITCODE) { throw 'Alloy host build failed.' }
     if ($CheckNuiInputs) {
-        & "$bin/NWNAnalog.AlloyHost.exe" --check-nui-inputs $jui $nuiKey
+        & "$bin/NWNAnalog.AlloyHost.exe" --check-nui-inputs $jui $nuiKey $child
         if ($LASTEXITCODE) { throw 'Nuklear input lifetime check failed.' }
     }
 } finally {

@@ -26,8 +26,10 @@ try {
     & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
     $env:TMP = $obj
     $env:TEMP = $obj
-    $exports = 'nk_input_begin','nk_input_end','nk_begin_titled','nk_end','nk_layout_row_dynamic','nk_label' |
-        ForEach-Object { "/EXPORT:$_" }
+    $exports = @(
+        'nk_input_begin','nk_input_motion','nk_input_button','nk_input_end','nk_begin_titled','nk_end',
+        'nk_layout_row_dynamic','nk_widget_bounds','nk_label','nk_button_label'
+    ) | ForEach-Object { "/EXPORT:$_" }
     cl.exe /nologo /std:c17 /wd5287 /O2 /MT /DNDEBUG /LD "/I$obj" "$PSScriptRoot/nui/context.c" /link /OUT:nwnnui.dll @exports
     if ($LASTEXITCODE) { throw 'Could not build nwnnui.dll.' }
     Copy-Item -LiteralPath "$obj/nwnnui.dll" -Destination $target -Force

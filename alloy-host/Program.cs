@@ -36,11 +36,11 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args is not (["--check-nui-inputs", _, _] or ["--check-server-link"] or ["--check-weather"] or ["--check-scene"] or ["--check-raster"] or ["--check-raster", _] or
+        if (args is not (["--check-nui-inputs", _, _, _] or ["--check-server-link"] or ["--check-weather"] or ["--check-scene"] or ["--check-raster"] or ["--check-raster", _] or
             ["--check-raster-loader"] or ["--check-raster-loader", _] or ["--check-raster-gpu", _, _] or
             ["--check-gpu"] or ["--check-casters", _] or ["--check-viewport", _] or ["--check-model", _, _] or ["--check-stream", _] or ["--check-present", _] or ["--check-draw", _, _] or ["--show", _, _]))
         {
-            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-nui-inputs <godot_nui_jui.jui> <base.key> | --check-server-link | --check-scene | --check-weather | (--check-raster | --check-raster-loader) [specular.tga] | --check-raster-gpu <specular.tga> <base.key> | --check-gpu | --check-casters <base.key> | --check-viewport <base.key> | --check-stream <base.key> | --check-present <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
+            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-nui-inputs <godot_nui_jui.jui> <base.key> <child.json> | --check-server-link | --check-scene | --check-weather | (--check-raster | --check-raster-loader) [specular.tga] | --check-raster-gpu <specular.tga> <base.key> | --check-gpu | --check-casters <base.key> | --check-viewport <base.key> | --check-stream <base.key> | --check-present <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
             return 2;
         }
 
@@ -49,7 +49,7 @@ internal static class Program
             ConfigureDirectories();
             Console.WriteLine(args[0] switch
             {
-                "--check-nui-inputs" => NuiInputCheck.Run(args[1], args[2]),
+                "--check-nui-inputs" => NuiInputCheck.Run(args[1], args[2], args[3]),
                 "--check-server-link" => ServerLinkCheck.Run(),
                 "--check-scene" => SceneProbe.Run(),
                 "--check-weather" => WeatherStartupCheck.Run(),

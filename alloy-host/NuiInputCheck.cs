@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using static NWNAnalog.AlloyHost.Nuklear;
 using System.Text.Json;
 using CX.Alloy;
 using CX.Alloy.Db;
@@ -44,44 +44,77 @@ internal sealed partial class LiveArea
 
 internal static class NuiInputCheck
 {
-    private const string Lib = NuklearContext.Library;
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Bounds { public float X, Y, W, H; }
-
-    [DllImport(Lib)] private static extern void nk_input_begin(nint context);
-    [DllImport(Lib)] private static extern void nk_input_end(nint context);
-    [DllImport(Lib)] private static extern int nk_begin_titled(nint context,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string title,
-        Bounds bounds, uint flags);
-    [DllImport(Lib)] private static extern void nk_layout_row_dynamic(nint context, float height, int columns);
-    [DllImport(Lib)] private static extern void nk_label(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, uint alignment);
-    [DllImport(Lib)] private static extern void nk_end(nint context);
-
-    private static void QueueLabel(nint ctx, JsonElement jui)
+    private static (Bounds Button, string? Click) Queue(nint ctx, string id, JsonElement layout,
+                                                        int x, int y, bool down)
     {
-        var root = jui.GetProperty("root");
-        var children = root.GetProperty("children");
-        if (root.GetProperty("type").GetString() != "col" || children.GetArrayLength() != 1 ||
-            children[0].GetProperty("type").GetString() != "label")
-            throw new InvalidDataException("Expected the resource-backed grandchild from the local NUI module.");
-        var geometry = jui.GetProperty("geometry");
+        var root = layout.GetProperty("root");
+        var geometry = layout.GetProperty("geometry");
+        if (root.GetProperty("type").GetString() != "col") throw new InvalidDataException("Unexpected NUI layout.");
         Bounds bounds = new() {
             X = geometry.GetProperty("x").GetSingle(), Y = geometry.GetProperty("y").GetSingle(),
             W = geometry.GetProperty("w").GetSingle(), H = geometry.GetProperty("h").GetSingle()
         };
-        var title = jui.GetProperty("title").GetString() ?? throw new InvalidDataException("Missing NUI title.");
-        var label = children[0].GetProperty("value").GetString() ?? throw new InvalidDataException("Missing NUI text.");
-        const uint Border = 1, Title = 64, TextLeft = 0x11;
+        string title = layout.GetProperty("title").GetString() ?? throw new InvalidDataException("Missing NUI title.");
         nk_input_begin(ctx);
+        nk_input_motion(ctx, x, y);
+        nk_input_button(ctx, Left, x, y, down ? 1 : 0);
         nk_input_end(ctx);
-        bool open = nk_begin_titled(ctx, "JsonWindow::grandchild", title, bounds, Border | Title) != 0;
+        Bounds button = default;
+        string? click = null;
+        bool open = nk_begin_titled(ctx, "JsonWindow::" + id, title, bounds, Border | Title) != 0;
         try
         {
             if (!open) throw new InvalidOperationException("Expected a visible native NUI resource.");
-            nk_layout_row_dynamic(ctx, children[0].GetProperty("height").GetSingle(), 1);
-            nk_label(ctx, label, TextLeft);
+            foreach (var child in root.GetProperty("children").EnumerateArray())
+            {
+                nk_layout_row_dynamic(ctx, child.GetProperty("height").GetSingle(), 1);
+                switch (child.GetProperty("type").GetString())
+                {
+                    case "label":
+                        nk_label(ctx, child.GetProperty("value").GetString()!, TextLeft);
+                        break;
+                    case "button":
+                        string element = child.GetProperty("id").GetString()!;
+                        if (element == "third") button = nk_widget_bounds(ctx);
+                        if (nk_button_label(ctx, child.GetProperty("label").GetString()!) != 0)
+                        {
+                            if (click != null) throw new InvalidOperationException("Two buttons accepted one press.");
+                            click = element;
+                        }
+                        break;
+                    default:
+                        throw new InvalidDataException("Unexpected widget in the installed NUI child.");
+                }
+            }
         }
         finally { nk_end(ctx); }
+        return (button, click);
+    }
+
+    private static void CheckButton(VkBackend vk, InstalledScene scene, NuklearContext owner, JsonElement child)
+    {
+        var ctx = owner.Live.Context;
+        string id = child.GetProperty("id").GetString()!;
+        var layout = child.GetProperty("layout");
+        var prior = NuiService.Activity.Drawn;
+        var (b, initial) = Queue(ctx, id, layout, 0, 0, false);
+        LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
+        if (initial != null || b.W <= 0 || b.H <= 0)
+            throw new InvalidOperationException("No unique native child button.");
+        int x = (int)(b.X + b.W / 2), y = (int)(b.Y + b.H / 2);
+        int clicks = 0;
+        foreach (bool down in new[] { false, true, true, false, false })
+        {
+            var (_, click) = Queue(ctx, id, layout, x, y, down);
+            LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
+            if (click == null) continue;
+            if (click != "third") throw new InvalidOperationException("Nuklear activated the wrong button.");
+            clicks++;
+        }
+        bool hit = NuiHitTest.TryGet(out var current);
+        Console.WriteLine($"NUI input window={id} third={clicks} widgets={NuiService.Activity.Drawn - prior} " +
+            $"counting={NuiService.Activity.Counting} hitArmed={NuiHitTest.Armed} hit={hit} row={current.Row}");
+        if (clicks != 1) throw new InvalidOperationException($"NUI child activated {clicks} times.");
     }
 
     private static void CheckRefusal(ExtenderLog log, byte[] font, float size)
@@ -102,9 +135,10 @@ internal static class NuiInputCheck
             throw new InvalidOperationException("Another NUI context could replace or release the active one.");
     }
 
-    internal static string Run(string juiPath, string keyPath)
+    internal static string Run(string juiPath, string keyPath, string childPath)
     {
         using var resources = new CX.MdlCheck.KeyBif(keyPath);
+        using var child = JsonDocument.Parse(File.ReadAllBytes(childPath));
         using var jui = JsonDocument.Parse(File.ReadAllBytes(juiPath));
         using var ttf = typeof(Program).Assembly.GetManifestResourceStream("DejaVuSans")
             ?? throw new InvalidDataException("Missing the packaged UI font.");
@@ -138,7 +172,7 @@ internal static class NuiInputCheck
             try
             {
                 NuiKnobs.PolicyProbe.V = "nui.grandchild.background=0.75";
-                VerifyOwners(vk, scene, jui, first, second);
+                VerifyOwners(vk, scene, jui, child, first, second);
             }
             finally { NuiKnobs.PolicyProbe.V = priorProbe; }
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
@@ -147,10 +181,10 @@ internal static class NuiInputCheck
         if (AlloyDevice.VulkanMade != null || GuiPass.Capturing || GuiPassVk.Stats().Length != 0 ||
             NuiFlush.StandaloneLive || FrameDelta.Ready)
             throw new InvalidOperationException("The NUI preview retained its device or window.");
-        return "NUI verified for two native owners with CX window policy, a submitted resource label and an empty frame each.";
+        return "NUI verified for two native owners with CX window policy, one native button press, a submitted resource label and an empty frame each.";
     }
 
-    private static void VerifyOwners(VkBackend vk, InstalledScene scene, JsonDocument jui,
+    private static void VerifyOwners(VkBackend vk, InstalledScene scene, JsonDocument jui, JsonDocument child,
                                      NuklearContext first, NuklearContext second)
     {
         foreach (var owner in new[] { first, second })
@@ -160,7 +194,8 @@ internal static class NuiInputCheck
                 throw new InvalidOperationException("Inherited a NUI owner or commands.");
             owner.Bind();
             if (owner == first) RejectOtherOwner(second);
-            QueueLabel(owner.Live.Context, jui.RootElement);
+            CheckButton(vk, scene, owner, child.RootElement);
+            Queue(owner.Live.Context, "grandchild", jui.RootElement, 0, 0, false);
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: false);
             owner.Dispose();
