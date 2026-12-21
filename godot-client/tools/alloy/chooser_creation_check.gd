@@ -1,12 +1,19 @@
 extends RefCounted
-## Isolated PRE_PLAYMOD trial. Only New and Cancel are input targets.
-## Never change a draft field, submit the draft or export a character.
+## Isolated PRE_PLAYMOD trial. Change only the disposable draft's gender,
+## then cancel the draft. Never submit, export or change an installed character.
+const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 var _ticket := []
 var _source := {}
 var _generation := -1
 var _cancelled := false
 var _scrolls := 0
+var _initial_draft := {}
+var _ticket_gender := []
+var _parent_view := -1
+var _child_view := -1
+var _radio_changed := false
+var _final_panel := -1
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -33,7 +40,7 @@ func _return_to_chooser(session, lobby, chooser, creator, proof: Dictionary) -> 
 			or front.wanted or front.main.visible:
 		return "Cancel retained the creation draft"
 	if lobby.state.get("creating", true) or not lobby.can_select() or not chooser.is_visible_in_tree(): return ""
-	if not chooser.is_current() or chooser.view <= receipt.view or not chooser.automatic_selection.is_empty() \
+	if not chooser.is_current() or chooser.view <= receipt.finalView or not chooser.automatic_selection.is_empty() \
 			or not chooser.show_pregenerated or chooser.row_keys.find(_ticket[1]) != proof.index \
 			or front.main.view > 0 or front.main.presented:
 		return "Cancel did not restore the original character selection"
@@ -44,7 +51,8 @@ func _return_to_chooser(session, lobby, chooser, creator, proof: Dictionary) -> 
 	var state: Dictionary = session._alloy_renderer.stats()
 	var panel: Variant = state.get("preBrowser")
 	if not panel is Dictionary or panel.view != chooser.view or panel.role != 13 or panel.issued <= 0 \
-			or state.preBrowserRetired != receipt.view or not _stale(receipt.view) or panel.creation != null:
+			or state.preBrowserRetired != receipt.finalView or not _stale(receipt.finalView) \
+			or panel.creation != null or panel.gender != null:
 		return "CG_MAIN was not retired on return to PRE_PLAYMOD"
 	var native: Dictionary = panel.chooser
 	if native.page != 0 or native.selected != proof.index or native.rows.size() != proof.count:
@@ -87,6 +95,113 @@ func _release_outside(window: Window, main, box: Rect2) -> String:
 		return ""
 	return "No passive release point outside Cancel"
 
+func _open_gender(session, front, receipt: Dictionary) -> String:
+	var gender = front.gender
+	if gender is Control or "assets" in gender or "frame" in gender or "help_body" in gender \
+			or gender.visible or front.flow.completed.portrait or front.flow.completed.gender:
+		return "Unexpected Gender owner or draft progress"
+	_parent_view = front.main.view
+	var serial: int = front.serial
+	if not session.probe_browser_click(front.main, "genderbutton", 10):
+		return "CX Gender did not own the main button"
+	if front.serial <= serial or front.child != "genderbutton" or not front.owns(front.ticket) \
+			or not gender.visible or front.main.visible or front.ticket == _ticket_gender:
+		return "Gender did not acquire a new child ticket"
+	_ticket_gender = front.ticket.duplicate()
+	_radio_changed = false
+	receipt.gender.picks.append(10)
+	return ""
+
+func _poll_gender(session, creator, front, evidence: Dictionary) -> String:
+	var gender = front.gender
+	if front.child != "genderbutton" or not front.owns(_ticket_gender) or gender.scope != _ticket_gender \
+			or not gender.visible or front.main.visible or creator.rules.draft != _initial_draft:
+		return "Gender changed the draft or lost its child ticket before OK"
+	if not gender.is_visible_in_tree(): return ""
+	if front.surface.visible or not gender.modal_lease.active or not gender.modal_lease.admits():
+		return "CG_SEX did not own the active modal"
+	var state: Dictionary = session._alloy_renderer.stats()
+	var panel: Variant = state.get("preBrowser")
+	if not panel is Dictionary or panel.role != 16 or panel.view != gender.view or gender.view <= _parent_view \
+			or panel.model.to_lower() != "pnl_chr_genm" or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
+			or panel.creation != null or state.preNotice != null or state.preBrowserRetired != _parent_view \
+			or front.main.view > 0 or front.main.presented or state.inModule or state.mainGate:
+		return "CG_SEX did not exclusively replace CG_MAIN"
+	if panel.issued <= 0 or panel.presents <= 0 or not panel.gender is Dictionary: return ""
+	var selected: int = evidence.chosen if _radio_changed else evidence.original
+	var title: int = 445 + selected if _radio_changed else 203
+	var description: int = 199 + selected if _radio_changed else 447
+	if gender.state.selected != selected or gender.state.help_title != title or gender.state.help_description != description:
+		return "Gender selection or help did not match the current choice"
+	if panel.checks != (1 << selected): return ""
+	if panel.controls.size() < 7: return "Missing CG_SEX controls"
+	for slot in 7:
+		var control: Dictionary = panel.controls[slot]
+		if control.slot != slot or control.text <= 0: return "Missing CG_SEX caption"
+		if not control.visible or not control.drawn: return ""
+		if slot >= 4: continue
+		var model := "ctl_btn_pre_178" if slot < 2 else "ctl_btn_pre_176"
+		if control.button <= 0 or control.parent != panel.panel or control.model.to_lower() != model:
+			return "Wrong CG_SEX button attachment"
+	if panel.controls[selected].clip != "checkedup" or panel.controls[1 - selected].clip not in ["uncheckedup", "hilite"]:
+		return "Gender radio state disagrees with CX"
+	var help: Dictionary = panel.gender
+	if help.model.to_lower() != "ctl_cg_help" or help.scene <= 0 or help.camera <= 0 \
+			or help.list != panel.controls[6].button or help.text != panel.controls[6].text \
+			or panel.controls[5].parent != help.list or not help.rail is Dictionary or help.rail.bar <= 0:
+		return "Missing native Gender help or scrollbar"
+	var body: String = front.main.text_owner.raw({"strRef":description})
+	var encoded := Encoding.encode(body, 0, true, true)
+	if body.is_empty() or not encoded.ready or help.inputBytes != encoded.bytes.size():
+		return "Gender help does not match the installed TLK input"
+	if not help.clipped or help.lines <= 0 or help.vertices <= 0: return ""
+	if not _radio_changed:
+		if not _stale(_parent_view): return "Retired CG_MAIN accepted input under Gender"
+		if not evidence.visits.is_empty(): evidence.reopened = true
+		_child_view = gender.view
+		var tag := "malebutton" if evidence.chosen == 0 else "femalebutton"
+		if not session.probe_browser_click(gender, tag, evidence.chosen): return "Missing Gender radio hit"
+		evidence.picks.append(evidence.chosen)
+		_radio_changed = true
+		return ""
+	if gender.view != _child_view: return "Radio click replaced its Gender owner"
+	var cancel: bool = evidence.visits.is_empty()
+	var dismissal_slot := 3 if cancel else 2
+	var visit := {"view":_child_view, "role":panel.role, "model":panel.model.to_lower(),
+			"scene":panel.scene, "camera":panel.camera, "panel":panel.panel, "presents":panel.presents,
+			"issued":panel.issued, "selected":selected, "checks":panel.checks, "helpTitle":title,
+			"helpDescription":description, "helpScene":help.scene, "helpCamera":help.camera,
+			"list":help.list, "text":help.text, "vertices":help.vertices, "inputBytes":help.inputBytes}
+	if not session.probe_browser_click(gender, "cancelbutton" if cancel else "okbutton", dismissal_slot):
+		return "Missing Gender dismissal hit"
+	if not front.child.is_empty() or front.owns(_ticket_gender) or not front.main.visible or gender.visible:
+		return "Gender did not return directly to CG_MAIN"
+	evidence.picks.append(dismissal_slot)
+	evidence.visits.append(visit)
+	return ""
+
+func _after_gender(session, creator, front, receipt: Dictionary, panel: Dictionary) -> String:
+	var evidence: Dictionary = receipt.gender
+	var visit: Dictionary = evidence.visits.back()
+	if front.main.view <= _child_view or front.gender.view > 0 or front.gender.presented \
+			or front.gender.visible or front.gender.modal_lease.active or not _stale(_child_view):
+		return "CG_SEX did not retire on return to CG_MAIN"
+	visit.returnedView = front.main.view
+	if evidence.visits.size() == 1:
+		if creator.rules.draft != _initial_draft or front.current_gender != evidence.original:
+			return "Gender Cancel mutated the disposable draft"
+		evidence.cancelled = true
+		return _open_gender(session, front, receipt)
+	var expected := _initial_draft.duplicate(true)
+	expected.gender = evidence.chosen
+	if creator.rules.draft != expected or front.current_gender != evidence.chosen \
+			or not front.flow.completed.gender or not front.flow.enabled.race or (int(panel.enabled) & (1 << 7)) == 0:
+		return "Gender OK did not commit only the new draft choice and enable Race"
+	evidence.merge({"accepted":true, "stale":true, "legacyIdle":true})
+	receipt.finalView = front.main.view
+	_final_panel = int(panel.panel)
+	return ""
+
 func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
 	var receipt: Dictionary = proof.creation
@@ -102,7 +217,14 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		return "Unexpected creation draft transition before Cancel"
 	if not lobby.state.get("creating", false) or creator.phase != "editing": return ""
 	var front = creator.source_frontend
-	if not is_instance_valid(front) or not front.wanted or not front.main.is_visible_in_tree(): return ""
+	if not is_instance_valid(front) or not front.wanted: return ""
+	if receipt.has("view") and front.generation != _generation: return "Creation draft generation changed"
+	if not front.child.is_empty():
+		if _ticket_gender.is_empty(): return "Unexpected child before Gender"
+		return _poll_gender(session, creator, front, receipt.gender)
+	if not front.main.is_visible_in_tree(): return ""
+	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
+		return "A child covered CG_MAIN before the next draft action"
 	var main = front.main
 	if main is Control or main.summary_view != null or not front.child.is_empty() or creator.source_fallback \
 			or creator.source_entered != creator.summary_identity() or front.scope != creator.source_entered \
@@ -112,7 +234,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	var panel: Variant = state.get("preBrowser")
 	if not panel is Dictionary or panel.role != 15 or panel.view != main.view or main.view <= proof.confirm.view \
 			or panel.model.to_lower() != "pnl_chr_genm" or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
-			or not panel.creation is Dictionary or state.preNotice != null or state.preBrowserRetired != proof.view \
+			or not panel.creation is Dictionary or panel.gender != null or state.preNotice != null \
+			or state.preBrowserRetired != (_child_view if _child_view > 0 else proof.view) \
 			or chooser.view > 0 or chooser.presented or state.inModule or state.mainGate:
 		receipt.ownership = {"main":main.view, "presented":main.presented, "current":main.is_current(),
 			"retired":state.preBrowserRetired, "notice":state.preNotice != null, "module":state.inModule,
@@ -122,12 +245,14 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 				receipt.ownership[field] = panel.get(field)
 		return "CG_MAIN did not replace the retired chooser"
 	if panel.issued <= 0 or panel.presents <= 0 or not panel.creation.record is Dictionary: return ""
+	# The loading owner can already have presented before the first editing placement.
+	if int(panel.enabled) != main._enabled: return ""
 	var record: Dictionary = panel.creation.record
 	if record.page != 0 or record.panel <= 0 or record.body <= 0 or record.title <= 0 or record.parent != panel.panel \
 			or record.icons.size() != 6 or record.fields.size() != 25 or record.tabs.size() != 4:
 		return "CG_MAIN did not attach its creation summary"
 	if (int(panel.enabled) & (1 << 2)) == 0 or (int(panel.enabled) & (1 << 4)) != 0:
-		return "Expected enabled Cancel and disabled Play for an untouched draft"
+		return "Expected enabled Cancel and disabled Play for an incomplete draft"
 	var cancel: Dictionary = panel.controls[2]
 	var play: Dictionary = panel.controls[4]
 	for control in [cancel, play]:
@@ -145,10 +270,20 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 				"legacyIdle":true, "staleChooser":true, "playDisabled":true,
 				"record":{"panel":record.panel, "body":record.body, "title":record.title,
 					"icons":record.icons.size(), "fields":record.fields.size()}})
+		_initial_draft = creator.rules.draft.duplicate(true)
+		var original: int = _initial_draft.gender
+		if original not in [0, 1] or front.current_gender != original or (int(panel.enabled) & (1 << 10)) == 0:
+			return "Missing initial draft gender"
+		receipt.gender = {"original":original, "chosen":1 - original, "picks":[], "visits":[]}
+		return _open_gender(session, front, receipt)
+	if not receipt.has("finalView"):
+		if receipt.gender.visits.is_empty(): return "CG_SEX closed without a dismissal click"
+		var returned := _after_gender(session, creator, front, receipt, panel)
+		if not returned.is_empty() or not receipt.has("finalView"): return returned
 		Pointer._button(session.root, box.get_center(), true)
 		receipt.picks.append(2)
 		return ""
-	if main.view != receipt.view or front.generation != _generation or panel.panel != receipt.panel:
+	if main.view != receipt.finalView or panel.panel != _final_panel:
 		return "Cancel press changed creation ownership"
 	if not receipt.get("outside", false):
 		if main._held != 2 or main._pressed != 2:

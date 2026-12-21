@@ -225,7 +225,17 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		main.action_requested.connect(main_action)
 	else:
 		main=preload("res://systems/native_creation_main_frame.gd").new(); surface.add_child(main); main.configure(painter,text,base_catalog,cache_path); main.prepared.connect(refresh); main.action_requested.connect(main_action); main.start()
-	gender=preload("res://systems/native_gender_chooser.gd").new();surface.add_child(gender);gender.configure(painter,text,base_catalog,cache_path);gender.prepared.connect(place);gender.finished.connect(gender_result);gender.start()
+	if alloy_creator!=null:
+		gender=load("res://tools/alloy/cx_creation_gender.gd").new()
+		add_child(gender)
+		gender.setup(alloy_creator,self,text,base_catalog)
+	else:
+		gender=preload("res://systems/native_gender_chooser.gd").new()
+		surface.add_child(gender)
+		gender.configure(painter,text,base_catalog,cache_path)
+		gender.prepared.connect(place)
+		gender.start()
+	gender.finished.connect(gender_result)
 	race=preload("res://systems/native_race_chooser.gd").new();surface.add_child(race);race.configure(painter,text,base_catalog,cache_path);race.prepared.connect(place);race.finished.connect(race_result);race.start()
 	class_chooser=preload("res://systems/native_class_chooser.gd").new();surface.add_child(class_chooser);class_chooser.configure(painter,text,base_catalog,cache_path);class_chooser.prepared.connect(place);class_chooser.finished.connect(class_result);class_chooser.start()
 	alignment=preload("res://systems/native_alignment_chooser.gd").new();surface.add_child(alignment);alignment.configure(painter,text,base_catalog,cache_path);alignment.prepared.connect(place);alignment.finished.connect(alignment_result);alignment.start()
@@ -243,12 +253,16 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 	if alloy_creator==null:
 		status_view=preload("res://systems/native_creation_status.gd").new();surface.add_child(status_view);status_view.configure(painter,text,base_catalog,cache_path);status_view.prepared.connect(place);status_view.finished.connect(dismiss_status)
 	get_viewport().size_changed.connect(place)
+func open_gender() -> void:
+	if alloy_creator!=null: gender.open_choice()
+	else: gender.open()
+
 func bind_gender(value_scope: Array,current: int,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var changed: bool=gender_scope!=value_scope or current_gender!=current or gender_commit!=commit
 	gender_scope=value_scope.duplicate();current_gender=current;gender_commit=commit
 	if changed and not gender_applying and child=="genderbutton" and scope==gender_scope:
-		serial+=1;ticket=scope+[serial,child];gender.set_context(current_gender,ticket);gender.open()
+		serial+=1;ticket=scope+[serial,child];gender.set_context(current_gender,ticket);open_gender()
 	return true
 func bind_races(value_scope: Array,values: Array,current: int,subrace_value: String,recommended: bool,active_text,art,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
@@ -280,7 +294,9 @@ func bind_classes(value_scope: Array,values: Dictionary,recommended: bool,active
 func begin(value_scope: Array,rule_context: Dictionary,active_classes: Array) -> void:
 	if closed: return
 	if value_scope!=scope: clear_summary()
-	generation+=1; retire_child(); scope=value_scope.duplicate(); context=rule_context.duplicate(); classes=active_classes; phase="editing";phase_status="";phase_revision+=1;flow.initialize(); wanted=true; surface.show(); refresh()
+	generation+=1; retire_child(); scope=value_scope.duplicate(); context=rule_context.duplicate(); classes=active_classes; phase="editing";phase_status="";phase_revision+=1;flow.initialize(); wanted=true
+	if alloy_creator==null: surface.show()
+	refresh()
 	if int(context.get("customizeMode",0))!=0: open_child("portraitbutton")
 func bind_alignment(value_scope: Array,values: Dictionary,recommended: bool,active_text,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
@@ -421,15 +437,22 @@ func associate_result(accepted: bool,value: Dictionary,value_ticket: Array) -> v
 	if not result is Dictionary or not result.get("accepted",false):associate.open();return
 	if not accepted:accept_child(value_ticket,3)
 	else:retire_child();open_child(str(result.next),int(result.code))
+func alloy_dialog():
+	if closed or alloy_creator==null:return null
+	match child:
+		"":return main
+		"genderbutton":return gender
+	return null
+
 func open_child(tag: String,code: int=0x8010) -> void:
 	if closed or not wanted: return
 	serial+=1; child=tag; ticket=scope+[serial,tag]; main.dismiss()
-	if alloy_creator!=null: surface.show()
+	if alloy_creator!=null: surface.visible=alloy_dialog()==null
 	if is_instance_valid(status_view):status_view.dismiss()
 	if tag=="portraitbutton" and scope==portrait_scope and is_instance_valid(portrait_art) and portrait_catalog!=null:
 		portrait.set_context(portrait_values,current_portrait,ticket,portrait_art,portrait_catalog); portrait.open()
 	elif tag=="genderbutton" and scope==gender_scope and gender_commit.is_valid():
-		gender.set_context(current_gender,ticket);gender.open()
+		gender.set_context(current_gender,ticket);open_gender()
 	elif tag=="racebutton" and scope==race_scope and race_commit.is_valid():
 		race.set_context(race_values,current_race,current_subrace,race_recommended,race_text,race_art,ticket);race.open()
 	elif tag=="classbutton" and scope==class_scope and class_commit.is_valid():
@@ -471,12 +494,12 @@ func portrait_result(accepted: bool,base: String,value_ticket: Array) -> void:
 func gender_result(accepted: bool,selected: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="genderbutton":return
 	if not accepted:accept_child(value_ticket,2);return
-	if not gender_commit.is_valid():gender.open();return
+	if not gender_commit.is_valid():open_gender();return
 	# A real commit refreshes this same draft. Its changed gender must not
 	# reticket its own in-flight OK; independent replacements still retire it.
 	gender_applying=true;var result: Variant=gender_commit.call(selected,scope.duplicate());gender_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0)) not in [0x800d,0x8017]:gender.open();return
+	if not result is Dictionary or not result.get("accepted",false) or int(result.get("code",0)) not in [0x800d,0x8017]:open_gender();return
 	current_gender=int(result.gender);accept_child(value_ticket,int(result.code))
 func race_result(accepted: bool,selected: int,subrace_value: Variant,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="racebutton":return
@@ -529,7 +552,7 @@ func refresh() -> void:
 	main.visible=wanted and child.is_empty() and main.layout_ready
 	refresh_status()
 	if not wanted: surface.hide()
-	elif alloy_creator!=null: surface.visible=not child.is_empty()
+	elif alloy_creator!=null: surface.visible=alloy_dialog()==null
 	place()
 func attributes_action(operation: String,index: int,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="abilitiesbutton" or not attributes_edit.is_valid():return

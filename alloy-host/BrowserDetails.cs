@@ -27,9 +27,12 @@ internal sealed partial class LiveArea
         private float _descriptionSpan;
         private bool _railReady;
         private int _enabled, _checks;
-        private DbId DescriptionBox => _controls[Description];
-        private TextDoc DescriptionDoc => TextObjects.Of(_labels[Description]) ??
-            throw new InvalidOperationException("Missing server description document.");
+        private int DescriptionSlot => IsGender ? GenderHelp : Description;
+        private int DescriptionViewport => IsGender ? 29 : Description;
+        private int DescriptionThumb => IsGender ? 50 : 41;
+        private DbId DescriptionBox => _controls[DescriptionSlot];
+        private TextDoc DescriptionDoc => TextObjects.Of(_labels[DescriptionSlot]) ??
+            throw new InvalidOperationException("Missing browser description document.");
         private int DescriptionHeight => checked((int)MathF.Round(DescriptionDoc.MaxHeight / TextObjects.UnitPerPixel));
         private int DescriptionStep => checked((int)MathF.Round(DescriptionDoc.FontHeight));
 
@@ -156,16 +159,7 @@ internal sealed partial class LiveArea
                     if (!_labels[slot].IsNull && TextObjects.Of(_labels[slot]) is not { LineCount: > 0 })
                         throw new InvalidOperationException($"Missing server details publication {slot}.");
 
-            if (PositionPanel(x, y, 44))
-            {
-                const float unit = TextObjects.UnitPerPixel;
-                Vector3 top = PanelHook(DescriptionBox, "text0"), bottom = PanelHook(DescriptionBox, "text1");
-                DbCamera.SetViewPort(_descriptionCamera, checked(x + (int)MathF.Round(top.X / unit - _extent.X)),
-                    checked(y + (int)MathF.Round(bottom.Y / unit + _extent.Y + _extent.W)),
-                    (int)MathF.Round(DescriptionDoc.MaxWidth / unit), DescriptionHeight);
-                DbCamera.SetPosition(_descriptionCamera, new(top.X, bottom.Y, 10));
-                DbAnim.ComposeFor(SceneDb.CamObj[_descriptionCamera.Index]);
-            }
+            if (PositionPanel(x, y, 44)) PositionDescription(x, y);
             for (int i = 0; i < 4; ++i)
             {
                 bool active = (enabled & (1 << i)) != 0;
@@ -177,9 +171,26 @@ internal sealed partial class LiveArea
                 SetScrollClip(_controls[i], (checks & (1 << (i - FirstCheck))) != 0 ? "checkedup" : "uncheckedup");
             _enabled = enabled;
             _checks = checks;
-            var metrics = ScrollDocument(_labels[Description], DescriptionDoc, scroll, DescriptionStep, DescriptionHeight);
-            _descriptionSpan = _descriptionRail.Begin(_scene, DescriptionBox, sizeTime);
+            var metrics = MeasureDescription(scroll, sizeTime);
             _placed = true;
+            return metrics;
+        }
+
+        private void PositionDescription(int x, int y)
+        {
+            const float unit = TextObjects.UnitPerPixel;
+            Vector3 top = PanelHook(DescriptionBox, "text0"), bottom = PanelHook(DescriptionBox, "text1");
+            DbCamera.SetViewPort(_descriptionCamera, checked(x + (int)MathF.Round(top.X / unit - _extent.X)),
+                checked(y + (int)MathF.Round(bottom.Y / unit + _extent.Y + _extent.W)),
+                (int)MathF.Round(DescriptionDoc.MaxWidth / unit), DescriptionHeight);
+            DbCamera.SetPosition(_descriptionCamera, new(top.X, bottom.Y, 10));
+            DbAnim.ComposeFor(SceneDb.CamObj[_descriptionCamera.Index]);
+        }
+
+        private Vector4 MeasureDescription(int scroll, float sizeTime)
+        {
+            var metrics = ScrollDocument(_labels[DescriptionSlot], DescriptionDoc, scroll, DescriptionStep, DescriptionHeight);
+            _descriptionSpan = _descriptionRail.Begin(_scene, DescriptionBox, sizeTime);
             _railReady = false;
             return new(metrics.X, metrics.Y, metrics.Z, _descriptionSpan);
         }
@@ -188,28 +199,34 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (Role != Details || !_placed || _requested) throw new InvalidOperationException("Missing server details placement.");
+            SetDescriptionRail(time, offset, up, down);
+        }
+
+        private void SetDescriptionRail(float time, float offset, string up, string down)
+        {
             _descriptionRail.Set(time, offset, up, down);
             _railReady = true;
         }
 
         private Vector4 DescriptionBounds(int slot)
         {
-            if (slot != Description)
-                return _descriptionRail.Bounds(DescriptionBox, slot switch { 45 => 1, 46 => 0, _ => slot - 39 });
+            if (slot != DescriptionViewport)
+                return _descriptionRail.Bounds(DescriptionBox, (slot - DescriptionThumb) switch { 4 => 1, 5 => 0, var i => i + 2 });
             var doc = DescriptionDoc;
-            Vector3 p = SceneDb.ObjPos[_labels[Description].Index];
+            Vector3 p = SceneDb.ObjPos[_labels[DescriptionSlot].Index];
             return new Vector4(p.X, -p.Y, doc.MaxWidth, doc.MaxHeight) / TextObjects.UnitPerPixel;
         }
 
         private int PickDetails(int x, int y, DbId hit, int part)
         {
             int rail = _descriptionRail.Pick(hit, part);
-            if (rail >= 0) return rail == 0 ? 44 : 40 + rail;
+            if (rail >= 0) return DescriptionThumb + (rail == 0 ? 3 : rail - 1);
             if (_descriptionClip.Contains(x, y) &&
-                CastPanel(_descriptionScene, _descriptionCamera, x, y, out _) == _labels[Description])
-                return Description;
+                CastPanel(_descriptionScene, _descriptionCamera, x, y, out _) == _labels[DescriptionSlot])
+                return DescriptionViewport;
             if (hit.IsNull) return -1;
-            if (hit == _panel) return DetailsPanel;
+            if (hit == _panel) return IsGender ? Panel : DetailsPanel;
+            if (hit == DescriptionBox) return DescriptionViewport;
             int slot = Array.IndexOf(_controls, hit);
             if (slot >= 0) return slot;
             slot = Array.IndexOf(_labels, hit);
@@ -233,11 +250,18 @@ internal sealed partial class LiveArea
         private object? DescriptionStats()
         {
             if (Role != Details) return null;
+            return DescriptionReceipt();
+        }
+
+        private object DescriptionReceipt()
+        {
             var doc = DescriptionDoc;
             var metrics = DocumentMetrics(doc, DescriptionStep, DescriptionHeight);
             return new
             {
-                scene = _descriptionScene.Value, camera = _descriptionCamera.Value, text = _labels[Description].Value,
+                scene = _descriptionScene.Value, camera = _descriptionCamera.Value, text = _labels[DescriptionSlot].Value,
+                list = DescriptionBox.Value, model = SceneDb.ObjModel[DescriptionBox.Index]?.Name, font = doc.Font?.Name,
+                clipped = !_descriptionClip.IsEmpty, inputBytes = IsGender ? EditSelect.Joined(doc).Length : (int?)null,
                 lines = doc.LineCount, vertices = doc.QuadVerts, runs = doc.RunCount, top = metrics.Y, total = metrics.X,
                 step = metrics.Z, viewport = metrics.W, span = _descriptionSpan, rail = _descriptionRail.Stats
             };

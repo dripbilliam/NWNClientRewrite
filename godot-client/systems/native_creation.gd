@@ -83,7 +83,7 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 		source_frontend.main.prepared.connect(try_enter_source)
 		tail=preload("res://systems/native_creation_tail.gd").new();add_child(tail);tail.configure(self,painter,text,base_catalog,cache_path)
 	source_frontend.gender.set_modal_owner(ui.modal_order,"other")
-	ui.modal_surfaces.bind_layer(source_frontend.gender,source_frontend)
+	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.gender,source_frontend)
 	source_frontend.portrait.set_modal_owner(ui.modal_order,"other")
 	ui.modal_surfaces.bind_layer(source_frontend.portrait,source_frontend)
 	source_frontend.race.set_modal_owner(ui.modal_order,"other")

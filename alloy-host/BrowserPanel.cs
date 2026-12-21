@@ -51,14 +51,14 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
             _editors = new PanelEditor?[role == Login ? 3 : 2];
-            int count = IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsGender ? GenderHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -82,7 +82,7 @@ internal sealed partial class LiveArea
             IsChooser ? slot is >= 0 and <= 5 or >= 9 and <= 11 :
             IsCreation ? slot is >= 0 and < CreationTitle :
             Role == Connect ? slot == 1 :
-            Role == Details ? slot is >= 0 and < 4 :
+            Role is Details or Gender ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
             slot == 0 || slot == 1 && Role != Notice ||
             slot == 2 && Role is (Direct or Profile or Filters) || IsCheck(slot) || Role == Profile && slot == Profiles;
@@ -100,6 +100,7 @@ internal sealed partial class LiveArea
             (string resource, string?[] tags) = Role switch
             {
                 Connect => ("server_connect", ConnectTags),
+                Gender => ("cg_sex", GenderTags),
                 Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
                 Notice => ("okpanel", NoticeTags),
@@ -112,6 +113,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
+                Gender => "pnl_chr_genm",
                 Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
                 PlayerPassword => "pnl_util_ok_save",
@@ -125,8 +127,8 @@ internal sealed partial class LiveArea
             for (int slot = 0; slot < tags.Length; ++slot)
             {
                 if (tags[slot] is not { } tag) continue;
-                int type = IsEdit(slot) || IsStatusMessage(slot) ? 8 : IsCheck(slot) ? 2 :
-                    slot == 2 && Role != Confirm ? 1 : IsButton(slot) ? 9 : 5;
+                int type = IsEdit(slot) || IsStatusMessage(slot) || IsGender && slot == GenderHelp ? 8 : IsCheck(slot) ? 2 :
+                    slot == 2 && Role is not (Confirm or Gender) ? 1 : IsButton(slot) ? 9 : 5;
                 if (!children.TryGetValue(tag, out var source) ||
                     source.Get("Obj_Type")?.Integer != type ||
                     !parent.Equals(JournalName(source, "Obj_Parent"), StringComparison.OrdinalIgnoreCase))
@@ -135,6 +137,7 @@ internal sealed partial class LiveArea
                 if (type != 5)
                 {
                     owner = AttachBrowserControl(slot, source, _panel);
+                    if (IsGender && slot == GenderHelp) { CreateGenderHelp(source); continue; }
                     if (type != 8 || IsStatusMessage(slot)) SetScrollClip(owner, type == 2 ? "uncheckedup" : "up");
                     if (type == 1) continue;
                     if (type == 2 || Role == Filters && type == 8)
@@ -238,6 +241,9 @@ internal sealed partial class LiveArea
                 !SceneDb.Objects.Valid(_panel) || SceneDb.ObjScene[_panel.Index] != _scene || HasPassword && !Masked)
                 throw new InvalidOperationException("Stale or unmasked CX browser panel.");
             if (Role == Details) { RequireDetailsAttachments(); return; }
+            if (IsGender && (!SceneDb.Scenes.Valid(_descriptionScene) || !SceneDb.Cameras.Valid(_descriptionCamera) ||
+                SceneDb.CamScene[_descriptionCamera.Index] != _descriptionScene))
+                throw new InvalidOperationException("Stale character gender help view.");
             if (IsChooser) { RequireChooser(); return; }
             if (IsList) { RequireList(); return; }
             for (int slot = 0; slot < _controls.Length; ++slot)
@@ -252,9 +258,10 @@ internal sealed partial class LiveArea
                     CheckLabel when IsCheck(Check) => _controls[Check],
                     NotFullLabel when Role == Filters => _controls[NotFull],
                     ModuleLabel when Role == Filters => _controls[FirstEdit],
+                    GenderHelpTitle when IsGender => DescriptionBox,
                     _ => control.IsNull ? _panel : control
                 };
-                if (TextObjects.Of(text) == null || SceneDb.ObjScene[text.Index] != _scene ||
+                if (TextObjects.Of(text) == null || SceneDb.ObjScene[text.Index] != (IsGender && slot == GenderHelp ? _descriptionScene : _scene) ||
                     SceneDb.ObjAttachTo[text.Index] != parent)
                     throw new InvalidOperationException($"Detached browser caption {slot}.");
             }
@@ -283,6 +290,7 @@ internal sealed partial class LiveArea
             if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (Role == Details) { DetailLabel(slot, text); return; }
+            if (IsGender && slot is GenderHelpTitle or GenderHelp) { SetGenderHelp(slot, text); return; }
             if (HasRecord) { SetChooserLabel(slot, text); return; }
             if (IsList) { SetListLabel(slot, text); return; }
             DbId id = _labels[slot];
@@ -359,8 +367,9 @@ internal sealed partial class LiveArea
         internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending)
         {
             RequireActive();
-            int allowed = Role switch { Filters => 3, Profile => 1, _ => 0 };
-            if (IsList || HasRecord || Role is Details or Login || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
+            int allowed = Role switch { Filters or Gender => 3, Profile => 1, _ => 0 };
+            if (IsGender && (_requested || checks == 3) ||
+                IsList || HasRecord || Role is Details or Login || pressed != -1 && !IsButton(pressed) || hover != -1 && !IsButton(hover) ||
                 focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
@@ -373,17 +382,23 @@ internal sealed partial class LiveArea
                         throw new InvalidOperationException($"Missing browser label {slot}.");
                 }
             }
-            PositionPanel(x, y, 0);
+            if (PositionPanel(x, y, 0) && IsGender) PositionDescription(x, y);
             if (pending) focus = pressed = hover = -1;
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
                 if (!IsButton(slot)) continue;
                 string clip;
-                if (IsCheck(slot))
+                if (IsGender && slot < 2)
+                {
+                    bool selected = (checks & (1 << slot)) != 0;
+                    // ctl_btn_pre_178 has hilite only for an unselected choice.
+                    clip = CheckClip(selected, pressed == slot, !selected && hover == slot);
+                }
+                else if (IsCheck(slot))
                     clip = CheckClip((checks & (1 << (slot - Check))) != 0, pressed == slot, hover == slot);
                 else
                     clip = pending && slot != 2 ? "disabled" : pressed == slot ? "down" :
-                        slot != 2 && hover == slot ? "hilite" : "up";
+                        (slot != 2 || IsGender) && hover == slot ? "hilite" : "up";
                 SetScrollClip(_controls[slot], clip);
             }
             _editors[0]?.Focus(focus == FirstEdit);
@@ -391,7 +406,7 @@ internal sealed partial class LiveArea
             _focus = focus;
             _pending = pending;
             _checked = Role == Profile && checks != 0;
-            if (Role == Filters) _checks = checks;
+            if (Role is Filters or Gender) _checks = checks;
             if (!_placed) HitFeed.Fold();
             _placed = true;
         }
@@ -415,7 +430,8 @@ internal sealed partial class LiveArea
             if (slot == (IsList || HasRecord ? ListPanelSlot : Role == Details ? DetailsPanel : Panel))
                 return new(0, 0, _extent.Z, _extent.W);
             if (Role == Login && slot >= LoginChoice) return LoginDropBounds(slot);
-            bool document = Role == Details && (slot == Description || slot is >= 41 and <= 46);
+            bool document = Role is Details or Gender &&
+                (slot == DescriptionViewport || (uint)(slot - DescriptionThumb) < 6);
             bool list = (IsList || IsChooser) && slot >= 28 || HasRecord && slot is >= 16 and <= 19 ||
                 IsCreation && slot is 29 or 30 or >= 50 and <= 55 or >= 70 and <= 75 or >= RecordRowBase and < LobbyRowBase;
             if (!list && !document && !HasSlot(slot)) throw new ArgumentOutOfRangeException(nameof(slot));
@@ -447,7 +463,7 @@ internal sealed partial class LiveArea
         internal int Pick(int x, int y)
         {
             RequireActive();
-            if (!_placed || _presents == 0 || _pending || Role == Details && !_railReady) return -1;
+            if (!_placed || _presents == 0 || _pending || Role is Details or Gender && !_railReady) return -1;
             if (Role == Login && _loginDrop?.Open == true) return PickLoginDrop(x, y);
             DbId hit = CastPanel(_scene, _camera, x, y, out int part);
             if (IsChooser) return PickChooser(x, y, hit, part);
@@ -456,7 +472,7 @@ internal sealed partial class LiveArea
                 int recordHit = PickRecord(x, y);
                 if (recordHit >= 0) return recordHit;
             }
-            if (Role == Details) return PickDetails(x, y, hit, part);
+            if (Role is Details or Gender) return PickDetails(x, y, hit, part);
             if (IsList) return PickList(x, y, hit, part);
             if (hit.IsNull) return -1;
             if (hit == _panel) return IsCreation ? ListPanelSlot : Panel;
@@ -527,7 +543,7 @@ internal sealed partial class LiveArea
         internal void RequestView()
         {
             RequireActive();
-            if (!_placed || _requested || Role == Details && !_railReady)
+            if (!_placed || _requested || Role is Details or Gender && !_railReady)
                 throw new InvalidOperationException("Invalid browser view request.");
             RequestGuiView(_scene, _camera);
             if (IsChooser)
@@ -537,7 +553,7 @@ internal sealed partial class LiveArea
                 else RequestLobbyView();
             }
             if (IsCreation) RequestRecordView();
-            if (Role == Details) RequestDescription();
+            if (Role is Details or Gender) RequestDescription();
             if (IsList) RequestListRows();
             _requested = true;
         }
@@ -569,6 +585,7 @@ internal sealed partial class LiveArea
                     drop = Role == Login ? LoginDropStats : null,
                     chooser = IsChooser ? ChooserStats : null,
                     creation = IsCreation ? new { encouraged = _creationEncouraged, record = RecordStats } : null,
+                    gender = IsGender ? DescriptionReceipt() : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>
                     {
@@ -608,7 +625,7 @@ internal sealed partial class LiveArea
                 if (TextObjects.Of(_labels[LoginHelp]) is { } help) _ = EditSelect.Joined(help);
                 ReleaseLoginDrop();
             }
-            if (Role == Details) _descriptionRail.Release();
+            if (Role is Details or Gender) _descriptionRail.Release();
             if (IsChooser) ReleaseChooser();
             if (IsCreation) ReleaseRecord();
             if (IsList) ReleaseListRows();

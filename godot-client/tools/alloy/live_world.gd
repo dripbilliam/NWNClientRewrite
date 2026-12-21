@@ -380,9 +380,11 @@ func _entry_covered(session, page: PreMain) -> bool:
 	var profiles = session.get("login_profiles")
 	return not page.input_allowed() or (is_instance_valid(profiles) and profiles.visible)
 
-func release_chooser(chooser) -> void:
+func release_chooser(chooser, gameplay) -> void:
 	# The session catalog is retired synchronously, before the next UI tick.
-	if is_instance_valid(_dialog) and (_dialog == chooser or _dialog.role == 15): _close_main()
+	if not is_instance_valid(_dialog): return
+	var front = gameplay.creator.source_frontend if is_instance_valid(gameplay) and is_instance_valid(gameplay.creator) else null
+	if _dialog == chooser or (is_instance_valid(front) and _dialog.get_parent() == front): _close_main()
 
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
@@ -395,7 +397,7 @@ func _main_frame(session, delta: float) -> void:
 	var game = session.get("gameplay_ui")
 	var creator = game.creator if is_instance_valid(game) and game.alloy_party else null
 	var front = creator.source_frontend if is_instance_valid(creator) and creator.phase != "closed" else null
-	var creation = front.main if is_instance_valid(front) and not front.closed and front.child.is_empty() else null
+	var creation = front.alloy_dialog() if is_instance_valid(front) else null
 	var creating: bool = is_instance_valid(creation) and creation.visible
 	if (joining and selecting) or (creating and (joining or selecting)):
 		_accept("Overlapping CX connection, selection or creation")

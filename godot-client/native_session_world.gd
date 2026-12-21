@@ -2145,7 +2145,8 @@ func run() -> void:
 		if is_instance_valid(character_lobby) and character_lobby.alloy and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.escape(): return true
 		if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_party and gameplay_ui.creator.phase!="closed":
 			var front=gameplay_ui.creator.source_frontend
-			if is_instance_valid(front) and front.main.escape(): return true
+			var dialog=front.alloy_dialog() if is_instance_valid(front) else null
+			if is_instance_valid(dialog) and dialog.escape(): return true
 		if is_instance_valid(server_browser) and server_browser.wanted: return server_browser.escape()
 		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and loading_screen.world_ready()
 		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced or holding_loading_screen): cancel_loading(); return true
@@ -3452,7 +3453,7 @@ func reset_session() -> void:
 	if is_instance_valid(login_profiles): login_profiles.reset()
 	save_last_seen_appearance()
 	if is_instance_valid(character_lobby):
-		if character_lobby.alloy: _alloy_renderer.release_chooser(character_lobby.native_chooser)
+		if character_lobby.alloy: _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
 		character_lobby.close_native()
 	preload("res://systems/native_data/prework_store.gd").forget(catalog)
 	pending_combat.clear(); pending_visual.clear(); pending_voice.clear(); pending_script_sounds.clear()
@@ -3522,7 +3523,7 @@ func shutdown() -> void:
 	if is_instance_valid(local_delete_probe): local_delete_probe.stop()
 	if is_instance_valid(character_preview_probe): character_preview_probe.stop()
 	if is_instance_valid(character_lobby):
-		if character_lobby.alloy and is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser)
+		if character_lobby.alloy and is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
 		character_lobby.close_native(); report.lobby_preferences=character_lobby.preferences.snapshot(); character_lobby.local_catalog.close(); report.local_character_catalog=character_lobby.local_catalog.snapshot()
 	if is_instance_valid(server_browser): server_browser.close_native()
 	if is_instance_valid(render_menu): render_menu.dismiss()

@@ -1373,10 +1373,21 @@ async function finish(reason){
       Array.isArray(proof.returns)&&proof.returns.length===2&&proof.returns.every(positive)&&proof.returns[0]!==proof.returns[1]&&
       wire?.sent.join(',')==='1,2,1,2'&&wire.received===0&&wire.closedBeforePlay===true&&wire.extended===true;
     };
+    const verifiedGender=(g,first,last)=>{
+     if(![0,1].includes(g?.original)||g.chosen!==1-g.original||!g.cancelled||!g.reopened||!g.accepted||
+        !g.legacyIdle||!g.stale||!Array.isArray(g.picks)||g.picks.join(',')!==[10,g.chosen,3,10,g.chosen,2].join(',')||
+        !Array.isArray(g.visits)||g.visits.length!==2||g.visits[1]?.returnedView!==last)return false;
+     return g.visits.every((v,index)=>v?.role===16&&v.model==='pnl_chr_genm'&&v.selected===g.chosen&&
+      v.checks===(1<<g.chosen)&&v.helpTitle===445+g.chosen&&v.helpDescription===199+g.chosen&&
+      v.view>(index===0?first:g.visits[0].returnedView)&&v.returnedView>v.view&&
+      [v.view,v.scene,v.camera,v.panel,v.presents,v.issued,v.inputBytes,v.vertices,v.helpScene,v.helpCamera,
+       v.list,v.text,v.returnedView].every(positive));
+    };
     const verifiedCreation=(p,view,connection)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
-      p.role===15&&p.model==='pnl_chr_genm'&&p.view>view&&p.returnedView>p.view&&
+      p.role===15&&p.model==='pnl_chr_genm'&&p.view>view&&p.returnedView>p.finalView&&
+      verifiedGender(p.gender,p.view,p.finalView)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&
