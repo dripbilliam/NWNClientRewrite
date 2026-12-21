@@ -16,12 +16,6 @@ class OfferButton extends HudButton:
 	func _get_drag_data(_point: Vector2) -> Variant:
 		return panel.begin_drag(slot, receipt)
 
-	func _can_drop_data(point: Vector2, data: Variant) -> bool:
-		return panel.move_cell(get_global_transform_with_canvas() * point, data, receipt) >= 0
-
-	func _drop_data(point: Vector2, data: Variant) -> void:
-		panel.move_item(get_global_transform_with_canvas() * point, data, receipt)
-
 var view := -1
 var wanted := false
 var examine_mode := false
@@ -156,6 +150,15 @@ func begin_drag(slot: int, record: int) -> Variant:
 	_pointer = get_viewport().get_mouse_position()
 	return data
 
+func return_to_bag(at: Vector2i, data: Variant) -> String:
+	if not _barter.can_remove(data): return ""
+	var row := _item(_drag_slot, view)
+	if row.is_empty() or row.itemId != data.itemId: return ""
+	var cell: Variant = ClassDB.class_call_static(BACKEND, &"barter_return", _generation, view, int(row.itemId), at.x, at.y)
+	if not cell is int: return str(cell)
+	if cell >= 0: _barter.remove_to(data, cell & 255, cell >> 8)
+	return ""
+
 func move_cell(point: Vector2, data: Variant, record: int) -> int:
 	if record != view or not _barter.can_remove(data): return -1
 	var row := _item(_drag_slot, record)
@@ -168,9 +171,14 @@ func move_cell(point: Vector2, data: Variant, record: int) -> int:
 	_failure = str(cell)
 	return -1
 
-func move_item(point: Vector2, data: Variant, record: int) -> void:
-	var cell := move_cell(point, data, record)
+func release_offer(point: Vector2, covered: bool) -> bool:
+	if _drag_slot < 0: return false
+	var data: Variant = get_viewport().gui_get_drag_data()
+	if not _barter._owns_item_drag(data, _serial): return false
+	var cell := -1 if covered else move_cell(point, data, view)
+	_barter._cancel_owned_drag(_serial)
 	if cell >= 0: _barter.item_command("move", data.itemId, cell % 3, floori(cell / 3.0))
+	return true
 
 func _invoke(slot: int, record: int) -> void:
 	if record != view or not allows_pointer_capture() or _drag_slot >= 0 or buttons[slot].disabled: return
@@ -193,7 +201,7 @@ func _button(slot: int) -> String:
 	var rect: Variant = _bounds(slot)
 	if not rect is Rect2 or not rect.has_area(): return "Missing CX barter bounds %d • %s" % [slot, rect]
 	var button: HudButton
-	if slot == 8 or slots.has(slot):
+	if slots.has(slot):
 		var offer := OfferButton.new()
 		offer.receipt = view
 		offer.panel = self
@@ -232,6 +240,8 @@ func _leave(slot: int, record: int) -> void:
 	if record == view and slot == _hover: _hover = -1
 
 func _cancel_input() -> void:
+	if _drag_slot >= 0 and is_inside_tree() and get_viewport().gui_is_dragging():
+		_barter._cancel_owned_drag(_serial)
 	dragging = false
 	_capture.cancel()
 	_pressed = -1
@@ -243,6 +253,7 @@ func _notification(what: int) -> void:
 	super(what)
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT] \
 			or what == NOTIFICATION_DRAG_END and _drag_slot >= 0:
+		if what == NOTIFICATION_DRAG_END: _drag_slot = -1
 		_cancel_input()
 
 func _input(event: InputEvent) -> void:

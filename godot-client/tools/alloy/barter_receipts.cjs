@@ -86,7 +86,7 @@ function create(report,send){
    check(i===1&&t.ownLocked&&t.otherLocked&&!t.ownAccepted&&!t.otherAccepted,'cancel without locked return offers');
   }else check(op==='window'||op==='start','unexpected command');
   check(proof.requests.length<64,'command limit');
-  if(op==='add'||op==='gold')check(located(m),'missing explicit offer cell');
+  if(op==='add'||op==='gold'||op==='move')check(located(m),'missing explicit offer cell');
   const ticket={op,x:m.x,y:m.y,serial:op==='start'?null:t.serial,itemId:m.itemId,amount:m.amount,value:m.value,sent:false};
   proof.requests.push(ticket);
   return ticket;
@@ -160,19 +160,41 @@ function verify(report,trial){
     ['completed','exchanged','cancelled','refunded','closed','legacyIdle'].some(k=>t[k]!==true)||
     !Array.isArray(p.requests)||!p.requests.every(r=>r?.sent===true)||!Array.isArray(p.replies)||
     !Array.isArray(p.reservations)||!Array.isArray(p.results)||p.results.length!==2||p.reservations.length!==2)return false;
- const starts=p.replies.filter(r=>r?.kind==='barter-start'),stops=p.replies.filter(r=>r?.kind==='barter-close');
- if(starts.length!==2||stops.length!==2||starts[0].serial>=starts[1].serial)return false;
+ // The original server can repeat 35/4 after cancellation. Retain every
+ // reply, but count settlements by trade and reject conflicting outcomes.
+ const starts=p.replies.filter(r=>r?.kind==='barter-start');
+ if(starts.length!==2||starts[0].serial>=starts[1].serial||
+    p.replies.some(r=>!starts.some(s=>s.serial===r.serial)))return false;
+ const closeRequests=p.requests.filter(r=>r.op==='close');
+ if(closeRequests.length!==1||closeRequests[0].serial!==starts[1].serial)return false;
  return p.results.every((result,i)=>{
   const {serial,firstId,secondId}=starts[i],reservation=p.reservations[i];
   const sent=p.requests.filter(r=>r.serial===serial),reply=p.replies.filter(r=>r.serial===serial);
+  const end=reply.findIndex(r=>r.kind==='barter-close');
+  if(reply[0]!==starts[i]||end<1||reply.slice(end).some(r=>
+     r.kind!=='barter-close'||r.major!==35||r.minor!==4||r.completed!==!i))return false;
   const proof=t.trades[i],items=proof?.offers?.items;
-  if(proof?.serial!==serial||proof.peerSerial!==result?.peerSerial||proof.stale!==true||
+  if(proof?.serial!==serial||proof.peerSerial!==result?.peerSerial||proof.stale!==true||proof.deniedGold!==true||
      proof.reserved!==reservation?.gold||proof.settled?.gold!==result?.gold||proof.settled?.peerGold!==result?.peerGold||
-     !same(proof.hits,[5,8,2,i?3:1])||!Array.isArray(items)||!Array.isArray(t.status)||
+     !same(proof.hits,i?[5,5,8,2,3]:[5,8,2,1])||!Array.isArray(items)||!Array.isArray(t.status)||
      !t.status.some(s=>s.operation==='add'&&s.offerItemId===reservation?.remote&&s.trade?.serial===proof.peerSerial))return false;
+  const moves=sent.filter(r=>r.op==='move');
+  if(i){
+   if(moves.length||!Number.isSafeInteger(proof.retiredCarry)||!(proof.retiredCarry>=proof.start.view&&proof.retiredCarry<proof.locked.view))return false;
+  }else{
+   const before=items.find(q=>q.own&&q.item===reservation.local);
+   if(!before||!located(proof.moved??{})||proof.moved.item!==reservation.local||!proof.moved.own||
+      (proof.moved.x===before.x&&proof.moved.y===before.y)||moves.length!==1||
+      moves[0].itemId!==reservation.local||moves[0].x!==proof.moved.x||moves[0].y!==proof.moved.y)return false;
+   if(!Array.isArray(proof.menus)||proof.menus.length!==2||![true,false].every(own=>
+      proof.menus.some(m=>m.remove===own&&m.header===true&&m.item===(own?reservation.local:reservation.remote))))return false;
+   const edits=sent.filter(r=>['add','remove'].includes(r.op));
+   if(!same(edits.map(r=>r.op),['add','remove','add'])||!proof.held||proof.held.item!==reservation.local||
+      proof.held.recipe<0||!proof.returned||proof.returned.channel!=='R'||edits[1].itemId!==reservation.local||
+      edits[1].x!==proof.returned.x||edits[1].y!==proof.returned.y||edits[1].x===255||edits[1].y===255)return false;
+  }
   const local=items.find(q=>q.own&&q.item===reservation.local),remote=items.find(q=>!q.own&&q.item===reservation.remote);
   return located(local??{})&&located(remote??{})&&starts[i].major===35&&starts[i].minor===2&&firstId===(i?t.partner:t.owner)&&secondId===(i?t.owner:t.partner)&&
-   stops[i].major===35&&stops[i].minor===4&&stops[i].serial===serial&&stops[i].completed===!i&&
    reservation?.serial===serial&&reservation.gold===t.before-(i?8:5)&&reservation.local===(i?t.peerItem:t.ownItem)&&
    reservation.remote===(i?t.ownItem:t.peerItem)&&result?.serial===serial&&result.completed===!i&&
    result.mainItem===t.peerItem&&result.partnerItem===t.ownItem&&result.gold===t.before-5&&result.peerGold===t.peerBefore+5&&

@@ -328,6 +328,12 @@ func _input(event: InputEvent) -> void:
 			if not _failure.is_empty(): return
 		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
 			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
+		# UiHost gets first refusal. For a drag from our trade, CX picks
+		# the destination from the window position on the actual release.
+		if dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \
+				and is_instance_valid(ui.barter) and ui.barter.active():
+			if ui.barter.view.release_offer(event.position, bool(dispatched & 1) or blocks_pointer(event.position)):
+				dispatched |= 1
 		if dispatched is int and is_instance_valid(spells):
 			if not (dispatched & 1) and down and button > 0 and spells.mouse_chord(button, at):
 				dispatched |= 1

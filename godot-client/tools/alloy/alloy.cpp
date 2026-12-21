@@ -308,6 +308,7 @@ struct Client {
  int (*barter_ref)(int, int, int, int*);
  int (*barter_cell)(int, int, int, int, int, int, int*);
  int (*barter_gold)(int, int, int*);
+ int (*barter_return)(int, int, uint32_t, int, int, int*);
  int (*barter_close)(int, int);
  int (*store_open)(int, int, int64_t, int, int, int, int);
  int (*store_label)(int, int, int, const char*);
@@ -699,6 +700,7 @@ void bind_client() {
  bind("BarterRef", api.barter_ref);
  bind("BarterCell", api.barter_cell);
  bind("BarterGold", api.barter_gold);
+ bind("BarterReturn", api.barter_return);
  bind("BarterClose", api.barter_close);
  bind("StoreOpen", api.store_open);
  bind("StoreLabel", api.store_label);
@@ -1503,7 +1505,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 EditPopupOpen, StackPopupOpen, InventorySplit, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
-                BarterOpen, BarterLabel, BarterPortrait, BarterItem, BarterWindow, BarterDrag, BarterBounds, BarterPick, BarterRef, BarterCell, BarterGold, BarterClose,
+                BarterOpen, BarterLabel, BarterPortrait, BarterItem, BarterWindow, BarterDrag, BarterBounds, BarterPick, BarterRef, BarterCell, BarterGold, BarterReturn, BarterClose,
                 StoreOpen, StoreLabel, StoreItem, StoreWindow, StoreDrag, StoreBounds, StorePick, StoreClose, StoreMetrics, StoreSpan, StoreScroll,
                 ExamineOpen, ExamineBounds, ExamineRef, ExamineLabel, ExamineImage, ExamineWindow,
                 ExaminePick, ExamineClose, ExamineMetrics, ExamineSpan, ExamineScroll,
@@ -1784,6 +1786,7 @@ Method methods[] = {
  {Op::BarterRef, "barter_ref", "iii", {"generation", "view", "slot"}},
  {Op::BarterCell, "barter_cell", "iiiiii", {"generation", "view", "x", "y", "width", "height"}},
  {Op::BarterGold, "barter_gold", "ii", {"generation", "view"}},
+ {Op::BarterReturn, "barter_return", "iiuii", {"generation", "view", "item", "x", "y"}},
  {Op::BarterClose, "barter_close", "ii", {"generation", "view"}},
  {Op::StoreOpen, "store_open", "iiuiiii", {"generation", "view", "owner", "serial", "tab", "page", "pages"}},
  {Op::StoreLabel, "store_label", "iiis", {"generation", "view", "slot", "caption"}},
@@ -3086,6 +3089,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(value));
    break;
   }
+  case Op::BarterReturn: {
+   int cell{};
+   rc = client.barter_return(integers[0], integers[1], object_ids[2], integers[3], integers[4], &cell);
+   if (!rc) result.emplace(static_cast<int64_t>(cell));
+   break;
+  }
   case Op::BarterClose:
    rc = client.barter_close(integers[0], integers[1]);
    break;
@@ -3628,7 +3637,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
        method.op == Op::BarterBounds || method.op == Op::BarterPick || method.op == Op::BarterRef ||
-       method.op == Op::BarterCell || method.op == Op::BarterGold ||
+       method.op == Op::BarterCell || method.op == Op::BarterReturn || method.op == Op::BarterGold ||
        method.op == Op::StoreBounds || method.op == Op::StorePick ||
        method.op == Op::StoreMetrics || method.op == Op::StoreSpan ||
        method.op == Op::ExamineRef || method.op == Op::ExamineBounds || method.op == Op::ExaminePick ||

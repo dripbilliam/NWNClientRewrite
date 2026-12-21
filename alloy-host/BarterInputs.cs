@@ -96,6 +96,29 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+    // UiHost delivers top-left physical pixels. StoreRelease always buys,
+    // while StoreCell is the same footprint and occupancy test with no send.
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int BarterReturn(int generation, int view, uint item, int x, int y, int* result)
+    {
+        try
+        {
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            var area = BarterArea(generation, view);
+            *result = -1;
+            if (!area.CameraPresented || _window?.Aligned != true || area.Inventory is not { } inventory ||
+                !inventory.Input.CanBarter || !inventory.Window.Open ||
+                InventoryService.StandaloneKeyboard && !InventoryService.StandaloneSearchFocused ||
+                !InventoryService.StandaloneHit(x, y) || !InventoryNative.IsBartered(item, inventory.Input) ||
+                !inventory.Input.Items.TryGetValue(item, out var offered) || offered.Possessor != inventory.Owner ||
+                offered.InvSlotWidth < 1 || offered.InvSlotHeight < 1) return 0;
+            if (inventory.Window.StoreCell(x, y, item, offered.InvSlotWidth, offered.InvSlotHeight, out int col, out int row))
+                *result = col | InventoryModel.Flip(row, offered.InvSlotHeight) << 8;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int BarterCell(int generation, int view, int x, int y, int width, int height, int* result)
     {
