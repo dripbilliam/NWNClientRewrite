@@ -85,12 +85,18 @@ internal sealed partial class LiveArea : IDisposable
             if (!SceneDb.Cameras.Valid(camera) ||
                 ((delegate* unmanaged<nint, nint, int>)CameraSlots.Table[6])(view, scene) != 1)
                 throw new InvalidOperationException("CX could not attach the camera to this scene.");
-            // AttachToScene fills the camera row. Its embedded Gob also
-            // belongs to this scene for riders and the CX retirement queue.
             DbId obj = SceneDb.CamObj[camera.Index];
             if (!SceneDb.Objects.Valid(obj)) throw new InvalidOperationException("Missing CX camera object.");
-            ObjectSlots.JoinScene(obj, new CX.Engine.Camera(view).GobSub, Facade.SceneId(scene), scene);
-            if (world) WorldShaderInputs.BindWorldInputs(camera);
+            // SceneSlots.Animate advances a world camera separately after its
+            // objects. Enrolling the embedded Gob as well would solve a live
+            // follow twice. Panel cameras still carry their GUI riders.
+            if (world)
+            {
+                if (!SceneDb.ObjScene[obj.Index].IsNull || SceneDb.CamScene[camera.Index] != Facade.SceneId(scene))
+                    throw new InvalidOperationException("Incorrect CX world camera scene ownership.");
+                WorldShaderInputs.BindWorldInputs(camera);
+            }
+            else ObjectSlots.JoinScene(obj, new CX.Engine.Camera(view).GobSub, Facade.SceneId(scene), scene);
             return camera;
         }
         catch
@@ -288,6 +294,8 @@ internal sealed partial class LiveArea : IDisposable
         {
             WorldShaderInputs.UnbindWorldInputs(Camera);
             DestroySceneCamera(Camera);
+            if (SceneDb.Cameras.Valid(Camera) || SceneDb.Objects.Valid(_cameraObject))
+                throw new InvalidOperationException("CX retained a retired world camera or its embedded object.");
         }
         if (SceneDb.Scenes.Valid(Scene)) DestroyScene(Scene);
         foreach (var children in _tileReferences.Values)

@@ -1879,9 +1879,10 @@ async function finish(reason){
    if(message.kind==='stock-group-selection'&&current.world.module)sendForConnection(connection,{
     kind:'raw-stock-group-selection',generation:areaGeneration,areaId:current.world.areaId,operation:message.operation,objectIds:message.objectIds
    });
-   if(message.kind==='camera-mode')send({kind:'raw-camera-mode',mode:message.mode});
+   if(message.kind==='camera-mode')send({kind:'raw-camera-mode',mode:message.mode,generation:areaGeneration});
    if(message.kind==='cutscene-mode')send({kind:'raw-camera-cutscene',enabled:message.enabled});
-   if(message.kind==='camera-limits'||message.kind==='camera-lock')send({kind:'raw-camera-constraints',command:message});
+   if(['camera-limits','camera-lock','camera-flags','camera-height','camera-location','camera-store','camera-restore'].includes(message.kind))
+    send({kind:'raw-camera-constraints',command:message,generation:areaGeneration});
    if(message.kind==='audio-stream'&&current.resourceResult?.ready)send(message);
    if(message.kind==='resource-override'){
     sendForConnection(connection,message);

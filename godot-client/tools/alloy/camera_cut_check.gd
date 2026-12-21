@@ -87,6 +87,38 @@ func _exercise(start: Vector3) -> bool:
 	world.controlled_id = SUBJECT
 	return _publish("control restored", true)
 
+func _camera_command(command: Dictionary, old := false) -> void:
+	receive({"connection":session_connection - int(old), "kind":"raw-camera-constraints", "command":command})
+
+func _server_camera() -> bool:
+	var state: Dictionary = controller.follow_state.state
+	var mode: int = state.mode
+	var prior := Vector3(state.yaw, state.pitch, state.distance)
+	_camera_command({"kind":"camera-location","mask":1,"yawRadians":3.0e38})
+	if not _require(state.yaw == prior.x and controller.follow_state.angle(1.0e16) == -80.0, "large yaw"): return false
+	_camera_command({"kind":"camera-store"})
+	_camera_command({"kind":"camera-location", "mask":6, "pitch":35.0, "distance":5.0})
+	if not _require(state.pitch == 35.0 and state.distance == 5.0, "server location"): return false
+	if not _publish("server location", true): return false
+	_camera_command({"kind":"camera-height", "height":1.75})
+	_camera_command({"kind":"camera-flags", "flags":16})
+	_camera_command({"kind":"camera-flags", "flags":0}, true)
+	_camera_command({"kind":"camera-height", "height":NAN})
+	if not _require(state.flags == 16 and state.offset[2] == 1.75, "stale or malformed camera command"): return false
+	var impulse: float = state.turnDelta
+	controller.follow_state.input({"yaw":12.0})
+	if not _require(state.turnDelta == impulse, "server yaw block"): return false
+	_camera_command({"kind":"camera-flags", "flags":0})
+	_camera_command({"kind":"camera-height", "height":0.0})
+	set_camera_mode(2 if mode != 2 else 1)
+	_camera_command({"kind":"camera-restore"})
+	if not _require(state.savedCamera == null and state.mode == mode and active_camera_mode == mode \
+			and state.flags == 0 and state.heightOverride == null \
+			and prior.is_equal_approx(Vector3(state.yaw, state.pitch, state.distance)), "server restore"): return false
+	if not _publish("server restore", true): return false
+	_camera_command({"kind":"camera-restore"})
+	return _publish("empty restore", false)
+
 func _visit(area: Dictionary, start: Vector3) -> bool:
 	epoch += 1
 	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"begin_area", epoch, area.width,
@@ -102,8 +134,38 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 		world.desired[id] = {"object":{"id":id, "objectType":5, "replicated":{"position":start}}}
 		world.motion.observe(id, {"position":start}, true)
 		world.apply_pose(id)
-	var anchored := Entry.new().anchor(camera, controller, Vector3(start.x, start.z, -start.y))
-	var passed := _require(anchored, "entry anchor") and _exercise(start)
+	var saved: Variant = controller.follow_state.state.savedCamera if controller.follow_state != null else null
+	entry_camera = Entry.new()
+	if epoch == 41: _camera_command({"kind":"camera-store"})
+	receive({"connection":session_connection,"kind":"raw-camera-mode","mode":2})
+	_camera_command({"kind":"camera-restore"})
+	var queued := _require(pending_camera_constraints.size() == (4 if epoch == 42 else 3), "pre-admission command order")
+	var anchored := entry_camera.anchor(camera, controller, Vector3(start.x, start.z, -start.y))
+	if epoch == 42:
+		queued = _require(saved is Dictionary and controller.follow_state.state.savedCamera == saved, "lost Store on travel") and queued
+	flush_camera_constraints()
+	if epoch == 42:
+		receive({"connection":session_connection,"generation":epoch-1,"kind":"raw-camera-constraints",
+				"command":{"kind":"camera-height","height":9.0}})
+		var state: Dictionary = controller.follow_state.state
+		queued = _require(Vector3(state.yaw, state.pitch, state.distance).is_equal_approx(\
+				Vector3(saved.yaw, saved.pitch, saved.distance)), "failed to restore the previous area's camera") and queued
+		# A mode change resets height. The flags must survive, and the late
+		# old-area height must never be applied to this camera.
+		queued = _require(state.heightOverride == null and state.flags == 32, "wrong camera generation") and queued
+		_camera_command({"kind":"camera-flags","flags":0})
+	var admitted := _require(pending_camera_constraints.is_empty() and active_camera_mode == 1 \
+			and controller.follow_state.state.savedCamera == null and controller.follow_state.state.mode == 1,
+			"restore across queued mode change")
+	var passed := _require(anchored, "entry anchor") and queued and admitted and _exercise(start) and _server_camera()
+	if epoch == 41 and passed:
+		_camera_command({"kind":"camera-store"})
+		receive({"connection":session_connection,"generation":epoch+1,"kind":"raw-camera-constraints",
+				"command":{"kind":"camera-height","height":2.5}})
+		receive({"connection":session_connection,"generation":epoch+1,"kind":"raw-camera-constraints",
+				"command":{"kind":"camera-flags","flags":32}})
+		passed = _require(controller.follow_state.state.heightOverride == null and controller.follow_state.state.flags == 0,
+				"retiring view took a future command")
 	for owner in world.instances.values(): owner.free()
 	world.instances.clear()
 	world.free()
@@ -134,8 +196,11 @@ func _run_camera_check() -> bool:
 	camera.current = true
 	controller = CameraController.new()
 	root.add_child(controller)
+	session_connection = 1
 	epoch = 40
 	var passed := _visit(area, start) and _visit(area, start)
+	clear_camera_constraints()
+	passed = _require(controller.follow_state == null and pending_camera_constraints.is_empty() and camera_memory.is_empty(), "connection retained camera state") and passed
 	var closed := _accepted(ClassDB.class_call_static(Output.BACKEND, &"shutdown"), "shutdown")
 	controller.free()
 	camera.free()

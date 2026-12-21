@@ -927,12 +927,13 @@ func receive(message: Dictionary) -> void:
 			receive_area_shadow_direction(message)
 		"raw-camera-mode":
 			var value: Variant=message.get("mode")
-			if preload("res://systems/native_data/overhead_speech_scope.gd").integer(value,0,2): set_camera_mode(int(value))
+			if preload("res://systems/native_data/overhead_speech_scope.gd").integer(value,0,2):
+				receive_camera_constraint({"kind":"camera-mode","mode":int(value)}, int(message.get("generation", 0)))
 		"raw-camera-cutscene":
 			var enabled: Variant=message.get("enabled")
 			if enabled is bool: set_camera_cutscene(enabled)
 		"raw-camera-constraints":
-			if message.get("command") is Dictionary: receive_camera_constraint(message.command)
+			if message.get("command") is Dictionary: receive_camera_constraint(message.command, int(message.get("generation", 0)))
 		"movement":
 			_apply_world_movement(message)
 		"drive-ack":
@@ -1257,16 +1258,34 @@ func configure_camera_preferences() -> void:
 	controller.wheel_sensitivity=camera_wheel_sensitivity
 	controller.set_dialog_zoom(dialog_zoom)
 	for field in camera_limits: controller.set_preferred_limit(field,camera_limits[field])
-func receive_camera_constraint(command: Dictionary) -> void:
-	if command.get("kind") not in ["camera-limits","camera-lock"]: return
-	if is_instance_valid(controller) and controller.follow_state!=null:
-		controller.follow_state.apply_command(command)
-	else:
-		pending_camera_constraints.append(command)
+func receive_camera_constraint(command: Dictionary, generation := 0) -> void:
+	if command.get("kind") not in ["camera-mode","camera-limits","camera-lock","camera-flags","camera-height",
+			"camera-location","camera-store","camera-restore"]: return
+	# The session can have entered the next area before its first snapshot
+	# reaches us. Generation zero denotes the connection before first entry.
+	if generation < 0 or (generation > 0 and generation < epoch): return
+	if (generation > 0 and generation > epoch) or not entry_camera.anchored \
+			or not is_instance_valid(controller) or controller.follow_state == null:
+		pending_camera_constraints.append({"generation":generation, "command":command})
+		return
+	if command.kind == "camera-mode":
+		set_camera_mode(command.mode)
+		return
+	var state: Dictionary = controller.follow_state.state
+	var restoring: bool = command.kind == "camera-restore" and state.savedCamera != null
+	if not controller.follow_state.apply_command(command): return
+	if restoring:
+		set_camera_mode(int(state.mode))
+		controller.notify_camera_cut()
+	elif command.kind == "camera-location" and state.scriptLocation.rate == 0 and int(command.mask) & 7:
+		controller.notify_camera_cut()
 func flush_camera_constraints() -> void:
-	if pending_camera_constraints.is_empty() or not is_instance_valid(controller) or controller.follow_state==null: return
-	for command in pending_camera_constraints: controller.follow_state.apply_command(command)
-	pending_camera_constraints.clear()
+	if pending_camera_constraints.is_empty() or not entry_camera.anchored or not is_instance_valid(controller) or controller.follow_state==null: return
+	# A Store, mode change and Restore can all arrive before the area's
+	# camera has an owner. Apply them once, in the server's order.
+	var commands := pending_camera_constraints
+	pending_camera_constraints = []
+	for request in commands: receive_camera_constraint(request.command, request.generation)
 func set_camera_cutscene(enabled: bool) -> void:
 	if camera_cutscene==enabled:return
 	# Original 51/1 -> 786450 -> 6df430 stores the +630 Tab enable gate.
@@ -1275,6 +1294,7 @@ func set_camera_cutscene(enabled: bool) -> void:
 		gameplay_ui.key_bindings.set_highlight_suppressed(enabled)
 func clear_camera_constraints() -> void:
 	pending_camera_constraints.clear()
+	camera_memory.clear()
 	# Stock clears the client cutscene setting on connection teardown. An area
 	# replacement clears the conversation camera but keeps this connection state.
 	set_camera_cutscene(false)

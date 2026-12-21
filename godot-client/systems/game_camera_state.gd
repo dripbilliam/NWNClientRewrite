@@ -87,6 +87,9 @@ static func mul(a: float,b: float) -> float: return f(a*b)
 static func sine(v: float) -> float: return f(sin(f(v)))
 static func cosine(v: float) -> float: return f(cos(f(v)))
 static func angle(value: float) -> float:
+	# Reduce full turns before the signed half-turn test. At large
+	# magnitudes, subtracting one turn in float32 can leave the same value.
+	if absf(value) > 360.0: value = fmod(value, 360.0)
 	while value < -180: value = add(value,360)
 	while value > 180: value = add(value,-360)
 	return value
@@ -265,6 +268,9 @@ func inherit_constraints(prior: Dictionary) -> void:
 	state.rawLimits=prior.rawLimits.duplicate()
 	state.locks=prior.locks.duplicate()
 	state.flags=prior.flags
+	# Store/Restore belongs to the connection, independent of which
+	# area's actor currently owns Follow.
+	state.savedCamera = prior.get("savedCamera")
 	# Native attachment allocates a fresh Follow. Its locked pitch and
 	# distance bands start at the attachment defaults.
 	if state.locks.pitch:
@@ -327,6 +333,7 @@ func apply_command(command: Dictionary) -> bool:
 			var distance := clampf(f(command.distance) if int(mask) & 2 else float(state.distance),limits.minDist,limits.maxDist)
 			var pitch := clampf(f(command.pitch) if int(mask) & 4 else float(state.pitch),limits.minPitch,limits.maxPitch)
 			var yaw := mul(f(f(command.yawRadians if int(mask) & 1 else state.yaw)-f(1.5707964)),f(DEG))
+			if not is_finite(yaw): return false
 			var speed: int = int(command.transition) if int(mask) & 8 else 0
 			state.scriptLocation = {"distance":distance,"yaw":yaw,"pitch":pitch,"rate":speed if speed >= 0 and speed <= 180 else 0}
 			_profile_script_position = true
