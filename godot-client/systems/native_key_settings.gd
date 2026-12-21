@@ -4,7 +4,6 @@ signal finished
 signal artwork_ready
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/key_settings_layout.gd")
-const Rules=preload("res://systems/native_data/keymap_rules.gd")
 const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
 const Keys=preload("res://systems/native_key_bindings.gd")
 # Only rows with an installed native input/action path can accept edits.
@@ -178,12 +177,7 @@ func render_rows() -> void:
 	for child in body.get_children(): body.remove_child(child); child.queue_free()
 	row_buttons.clear(); row_labels.clear()
 	for index in 4: buttons["tab"+str(index)].set_pressed_no_signal(index==page)
-	var rows: Array=[]
-	for row in bindings.pending.normal.rows:
-		if int(row.page)==page: rows.append({"kind":"normal","index":int(row.action),"text":text_owner.raw({"strRef":int(row.strRef)})})
-	if page==1:
-		rows.append({"kind":"heading","text":"Hotbar key bindings"})
-		for index in 36: rows.append({"kind":"hotbar","index":index,"text":Keys.hotbar_slot_caption(index)})
+	var rows: Array=bindings.settings_rows(page,text_owner)
 	var offset: Vector2=definition.row.first-definition.clip.position
 	var step: Vector2=definition.row.step
 	for index in rows.size():
@@ -193,8 +187,6 @@ func render_rows() -> void:
 		var id:=key_id(source.kind,int(source.index)); var button:=Button.new(); body.add_child(button)
 		frame.button(button,{"resource":definition.row.resource,"rect":rect,"offset":origin,"caption":{"AurString_Font":"fnt_galahad14"}},body,models,false,true); button.toggle_mode=true
 		button_capture.bind(button,allows_pointer_capture)
-		button.disabled=source.kind=="normal" and not supports_action(int(source.index))
-		button.set_meta("binding_tooltip", "This action is not available in the native client yet." if button.disabled else "Click to bind. Right-click to clear." if source.kind=="hotbar" else "Click to bind.")
 		button.button_down.connect(capture.bind(id))
 		button.pressed.connect(select_row.bind(source.kind,int(source.index),id))
 		if source.kind=="hotbar": button.gui_input.connect(clear_row.bind(int(source.index)))
@@ -219,33 +211,18 @@ func refresh_bindings() -> void:
 	if closed or not layout_ready or not bindings.valid_transaction(ticket): return
 	var advisories: Dictionary = bindings.enhancement_advisory_rows(bindings.pending)
 	for id in row_buttons:
-		var button: Button=row_buttons[id]; var kind: String=button.get_meta("key_kind"); var index: int=button.get_meta("key_index"); var capture: bool=bindings.capturing and bindings.capture_kind==kind and bindings.capture_index==index
-		var caption: String=Rules.key_label(int(bindings.pending.normal.values.get(index,0)),func(ref):return text_owner.raw({"strRef":ref})) if kind=="normal" else bindings.caption(bindings.pending.hotbar[index],func(ref):return text_owner.raw({"strRef":ref}))
-		# A key name is a single caption. The original Right Arrow TLK entry
-		# ends with a line terminator; a Godot Label would otherwise reserve an
-		# empty second line and lift its right/bottom anchored text into row1.
-		_set_row_conflict(id, button, caption.trim_suffix("\n").trim_suffix("\r"), capture, advisories.get(id, []))
-		button.set_pressed_no_signal(str(selected.get(page,""))==id); align_row(id)
+		var button: Button = row_buttons[id]
+		var state: Dictionary = bindings.settings_entry(button.get_meta("key_kind"), button.get_meta("key_index"), text_owner, advisories)
+		button.disabled = state.disabled
+		button.tooltip_text = state.tooltip
+		var labels: Dictionary = row_labels[id]
+		var color := Color(0.6, 0.6, 0.6) if state.disabled else Keys.NEARBY_CONFLICT_COLOR if state.conflict else Color.WHITE
+		labels.binding.text = state.binding
+		labels.binding.add_theme_color_override("font_color", color)
+		labels.text.add_theme_color_override("font_color", Color(0.8, 0.1, 0.1) if state.capturing else color)
+		button.set_pressed_no_signal(str(selected.get(page,""))==id)
+		align_row(id)
 	if is_instance_valid(notice): notice.text=bindings.failure
-
-func _set_row_conflict(id: String, button: Button, caption: String, capture: bool, conflicts: Array) -> void:
-	var labels: Dictionary = row_labels[id]
-	var color := Color.WHITE
-	button.tooltip_text = str(button.get_meta("binding_tooltip"))
-	if button.disabled:
-		color = Color(0.6, 0.6, 0.6)
-	elif not conflicts.is_empty():
-		color = Keys.NEARBY_CONFLICT_COLOR
-		var shortcuts: PackedStringArray = []
-		for conflict in conflicts:
-			var shortcut: String = bindings.caption(conflict.chord, func(ref): return text_owner.raw({"strRef": ref}))
-			var priority := "takes priority" if conflict.enabled else "will take priority if you enable " + str(conflict.feature)
-			shortcuts.append("%s (%s) %s during gameplay." % [conflict.name, shortcut, priority])
-		button.tooltip_text += "\n\n%s\nThis binding is still saved." % "\n".join(shortcuts)
-		caption = "! " + caption
-	labels.binding.text = "" if capture else caption
-	labels.binding.add_theme_color_override("font_color", color)
-	labels.text.add_theme_color_override("font_color", Color(0.8, 0.1, 0.1) if capture else color)
 
 func select_row(kind: String,index: int,id: String) -> void:
 	if closed or not visible or not modal_lease.admits() or int(held.get(id,-1))!=revision or not bindings.valid_transaction(ticket): return

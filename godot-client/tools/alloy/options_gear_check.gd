@@ -1,6 +1,7 @@
 extends RefCounted
 ## Only the isolated functional visit invokes this check. All inputs go to
 ## the live client viewport, including the two halves of the gear click.
+const KeyBindings = preload("res://systems/native_key_bindings.gd")
 const Keyboard = preload("res://tools/alloy/chat_check.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 
@@ -10,11 +11,17 @@ static func _current(ctx: Dictionary) -> bool:
 		and session._alloy_renderer == ctx.renderer and session.root.has_focus() \
 		and is_instance_valid(ctx.ui) and session.gameplay_ui == ctx.ui and ctx.ui.presentation_admitted \
 		and is_instance_valid(ctx.menu) and session.render_menu == ctx.menu and ctx.menu.native_scope == ctx.scope \
+		and is_instance_valid(ctx.editor) and ctx.menu.key_owner == ctx.editor \
 		and is_instance_valid(ctx.frame) and ctx.menu.native_frame == ctx.frame \
 		and is_instance_valid(ctx.cx) and ctx.cx == ctx.ui.desktop.alloy_spells and ctx.cx.installed \
 		and str(ctx.cx.view) == ctx.proof.view and ctx.cx._current()
 
 static func _legacy_idle(ctx: Dictionary) -> bool:
+	var keys = ctx.editor
+	if not keys is Node or keys is CanvasItem \
+			or not keys.find_children("*", "CanvasItem", true, false).is_empty(): return false
+	for property in keys.get_property_list():
+		if property.name in ["assets", "row_buttons", "row_labels", "row_art_keys", "models", "scroller"]: return false
 	var node = ctx.frame
 	if node is CanvasItem or ctx.menu.panel.visible or ctx.menu.fallback.visible: return false
 	if not node.find_children("*", "CanvasItem", true, false).is_empty(): return false
@@ -51,7 +58,7 @@ static func _native_error(ctx: Dictionary, panel: Dictionary, confirming: bool) 
 	if not refs.is_empty(): return "Missing CX Options labels " + str(refs.keys())
 	return ""
 
-static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open: bool, child := false) -> String:
+static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open: bool, child := false, record := true) -> String:
 	var confirming := stage == "confirmation"
 	var active := parent or child or confirming
 	var before: int = ctx.renderer.stats().presents
@@ -64,7 +71,7 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 		if state.faults != 0 or state.generation != ctx.proof.generation or not spells is Dictionary \
 				or spells.view != ctx.proof.view or spells.player != ctx.proof.owner or spells.generation != state.generation \
 				or not spells.check is Dictionary or not spells.check.get("optionsGear") is Dictionary \
-				or not spells.check.get("settings") is Dictionary or not state.has("optionsPanel"):
+				or not spells.check.get("settings") is Dictionary or not state.has("optionsPanel") or not state.has("keysPanel"):
 			return "Missing CX gear or settings observations for this admission during " + stage
 		if state.presents < before + 2 or not ctx.renderer.world_presented(ctx.world, ctx.visit.epoch): continue
 		var menu = ctx.menu
@@ -73,7 +80,7 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 		var owner = ctx.frame
 		var native: Variant = state.optionsPanel
 		last = {"stage":stage, "presents":state.presents, "gear":gear, "flags":spells.flags,
-			"parent":owner.visible and not owner.confirming, "child":menu.key_owner.is_visible_in_tree(),
+			"parent":owner.visible and not owner.confirming, "child":menu.key_owner.visible,
 			"confirmation":owner.visible and owner.confirming, "panel":native, "legacyIdle":_legacy_idle(ctx),
 			"disabledHost":not owner.button_admitted("loadbutton") and not owner.button_admitted("savebutton"),
 			"capture":ctx.ui.modal_order.has_pointer_owner(ctx.renderer),
@@ -93,6 +100,8 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 			return "Options modal ownership mismatch " + str(last)
 		if not last.legacyIdle or not last.disabledHost:
 			return "Legacy Options owner or enabled host-only control " + stage
+		if not child and (state.keysPanel != null or ctx.editor.presented or ctx.editor.view >= 0):
+			return "Inactive Controls retained its native owner during " + stage
 		if parent or confirming:
 			if not menu.native_playing or not owner.presented or not native is Dictionary or native.presents < 2:
 				continue
@@ -128,7 +137,8 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 		if stage in ["options", "confirmation", "cancelled", "reopened", "newParent"]:
 			if ctx.views.has(owner.view): return "Options reused a retired view during " + stage
 			ctx.views.append(owner.view)
-		ctx.proof.stages.append(last)
+		ctx.latest = last
+		if record: ctx.proof.stages.append(last)
 		return ""
 	return "No presented Options state for " + stage + " " + str(last)
 
@@ -182,13 +192,310 @@ static func _click(ctx: Dictionary, tag: String, slot: int) -> String:
 	var at := rect.get_center()
 	if not rect.has_area() or not root.get_visible_rect().has_point(at) or owner.pick(at) != slot:
 		return "Missing native Options hit on " + tag
-	var sample: Dictionary = ctx.proof.stages.back()
+	var sample: Dictionary = ctx.latest
 	Pointer.Tips._move(root, at)
 	if owner.pick(at) != slot or owner.view != sample.panel.view or not owner.button_admitted(tag):
 		return "Options hit changed before " + tag
 	sample.pick = slot
 	Pointer._button(root, at, true)
 	Pointer._button(root, at, false)
+	return ""
+
+static func _controls_owned(ctx: Dictionary, page: int, ticket: int) -> bool:
+	var keys = ctx.editor
+	return _current(ctx) and keys.visible and keys.page == page \
+		and keys.ticket == ticket and ctx.ui.key_bindings.valid_transaction(ticket) \
+		and keys.modal_lease.active and keys.modal_lease.admits() and keys.modal_lease.ticket.scope == ctx.scope \
+		and ctx.menu.playing_options_active and not ctx.menu.modal_lease.active and not ctx.frame.visible
+
+static func _controls_sample(ctx: Dictionary, page: int, ticket: int, record := true) -> Variant:
+	var before: int = ctx.renderer.stats().presents
+	var keys = ctx.editor
+	for attempt in 120:
+		await RenderingServer.frame_post_draw
+		if not _controls_owned(ctx, page, ticket): return "Controls lost the active key transaction"
+		var state: Dictionary = ctx.renderer.stats()
+		if state.faults != 0 or state.generation != ctx.proof.generation or not _legacy_idle(ctx):
+			return "Controls generation or legacy owner changed"
+		if state.presents <= before: continue
+		var native: Variant = state.get("keysPanel")
+		if not keys.presented or not native is Dictionary or native.presents < 2: continue
+		if state.optionsPanel != null or state.spells.check.optionsGear.visible \
+				or keys.generation != state.generation or native.view != keys.view or native.owner != ctx.proof.owner \
+				or native.page != page or native.count != keys.rows.size() or native.rows.size() != keys.rows.size() \
+				or native.top != keys.top or native.scene <= 0 or native.camera <= 0 or native.panel <= 0 \
+				or native.body <= 0 or native.list <= 0 or native.rowScene <= 0 or native.rowCamera <= 0 \
+				or native.model != "pnl_opt_key" or native.bodyModel != "pnl_opt_key_page":
+			return "Wrong native Controls scene, row list or owner on page " + str(page)
+		if native.issued == null or native.issued <= 0: continue
+		var tabs := {}
+		for label: Dictionary in native.labels:
+			var slot := int(label.slot)
+			if slot < 0 or slot > 3: continue
+			if label.text <= 0 or label.vertices <= 0 or label.caption.is_empty() \
+					or int(label.labelRef) != 10408 + slot or label.caption != ctx.ui.text.raw({"strRef":10408 + slot}):
+				return "Missing Controls tab caption or glyphs at " + str(slot)
+			tabs[slot] = int(label.vertices)
+		if tabs.size() != 4: return "Missing installed Controls tabs"
+		var normal := 0
+		var bindings = ctx.ui.key_bindings
+		for source: Dictionary in bindings.pending.normal.rows:
+			if source.page != page: continue
+			if normal >= keys.rows.size(): return "Missing keymap action on page " + str(page)
+			var row: Dictionary = keys.rows[normal]
+			var item: Dictionary = native.rows[normal]
+			if row.kind != "normal" or row.index != source.action or row.text != ctx.ui.text.raw({"strRef":source.strRef}) \
+					or item.slot != 32 + normal or item.model != "ctl_opt_btn_key" or item.name != row.text \
+					or item.button <= 0 or item.nameText <= 0:
+				return "Controls row differs from the installed keymap at " + str(normal)
+			normal += 1
+		if normal <= 0 or keys.rows.size() != normal + (37 if page == 1 else 0):
+			return "Unexpected Controls page population"
+		if page == 1:
+			if not (int(native.rows[normal].flags) & 1): return "Missing hotbar heading"
+			for i in 36:
+				var index := normal + 1 + i
+				var row: Dictionary = keys.rows[index]
+				var item: Dictionary = native.rows[index]
+				if row.kind != "hotbar" or row.index != i or row.text != KeyBindings.hotbar_slot_caption(i) \
+						or item.slot != 32 + index or item.model != "ctl_opt_btn_key" or item.name != row.text \
+						or item.button <= 0 or (int(item.flags) & 3):
+					return "Missing or disabled Controls hotbar row " + str(i)
+		if not record: return native
+		ctx.proof.controls.samples.append({"owner":native.owner, "scene":native.scene, "camera":native.camera,
+			"view":native.view, "page":page, "count":native.count, "presents":native.presents, "issued":native.issued,
+			"top":native.top, "tabVertices":[tabs[0], tabs[1], tabs[2], tabs[3]]})
+		return native
+	return "No submitted Controls page " + str(page)
+
+static func _controls_click(ctx: Dictionary, slot: int) -> String:
+	var keys = ctx.editor
+	var window: Window = ctx.check.session.root
+	var rect: Rect2 = keys.bounds(slot)
+	if slot >= 32: rect = rect.intersection(keys.bounds(11))
+	var at := rect.get_center()
+	if not _controls_owned(ctx, keys.page, keys.ticket) or not keys.presented or not rect.has_area() \
+			or not window.get_visible_rect().has_point(at) or keys.pick(at) != slot:
+		return "Controls button has no live CX pick at " + str(slot)
+	Pointer.Tips._move(window, at)
+	if keys.pick(at) != slot: return "Controls hit changed before press"
+	Pointer._button(window, at, true)
+	Pointer._button(window, at, false)
+	ctx.proof.controls.hits.append(slot)
+	return ""
+
+static func _controls_scroll(ctx: Dictionary, ticket: int, slot: int) -> String:
+	var window: Window = ctx.check.session.root
+	var keys = ctx.editor
+	var picks := {}
+	for attempt in keys.rows.size():
+		if not _controls_owned(ctx, 1, ticket) or not keys.presented: return "Controls lost the wheel owner"
+		var list: Rect2 = keys.bounds(11)
+		var target: Rect2 = keys.bounds(slot)
+		for index in keys.rows.size():
+			if keys.rows[index].kind == "heading" or picks.has(index): continue
+			var box: Rect2 = keys.bounds(32 + index)
+			if list.has_point(box.get_center()) and keys.pick(box.get_center()) == 32 + index:
+				picks[index] = true
+		if list.has_point(target.get_center()) and keys.pick(target.get_center()) == slot:
+			if ctx.proof.controls.wheel == 0: return "Last hotbar row started in view"
+			ctx.proof.controls.picks = picks.size()
+			if picks.size() != keys.rows.size() - 1:
+				var missing := []
+				var origins := []
+				for index in keys.rows.size():
+					if keys.rows[index].kind != "heading" and not picks.has(index): missing.append(index)
+					origins.append(roundi(keys.bounds(32 + index).position.y - list.position.y + keys.top))
+				return "Missed native Controls rows " + str([missing, origins, keys.top])
+			return ""
+		var at := list.get_center()
+		var hit: int = keys.pick(at)
+		# A native row gap or the hotbar heading can cross the midpoint.
+		if hit < 32:
+			for i in keys.rows.size():
+				var row: Rect2 = keys.bounds(32 + i)
+				if list.has_point(row.get_center()) and keys.pick(row.get_center()) == 32 + i:
+					at = row.get_center()
+					hit = 32 + i
+					break
+		if hit < 32 or not window.get_visible_rect().has_point(at):
+			var sample := []
+			for i in keys.rows.size():
+				var row: Rect2 = keys.bounds(32 + i)
+				if i == 0 or i == keys.rows.size() - 1 or list.intersects(row):
+					sample.append([i, row, keys.pick(row.get_center())])
+			return "No CX row under Controls wheel " + str([keys.top, list, at, hit, sample])
+		var top: int = keys.top
+		Pointer.Tips._move(window, at)
+		for down in [true, false]:
+			var event := InputEventMouseButton.new()
+			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			event.factor = 1.0
+			event.position = at
+			event.global_position = at
+			event.pressed = down
+			window.push_input(event, true)
+		ctx.proof.controls.wheel += 1
+		for frame in 12:
+			await RenderingServer.frame_post_draw
+			if not _controls_owned(ctx, 1, ticket): return "Controls wheel retired the page"
+			if keys.presented and keys.top > top: break
+		if keys.top <= top: return "Controls did not scroll on a real native hit"
+	return "Unable to reach the last hotbar binding"
+
+static func _discarded(ctx: Dictionary, before: Dictionary, view: int, ticket: int) -> String:
+	var bindings = ctx.ui.key_bindings
+	if ctx.editor.visible or ctx.editor.presented or ctx.editor.modal_lease.active or ctx.editor.view >= 0 \
+			or ctx.renderer.stats().get("keysPanel") != null or bindings.valid_transaction(ticket) \
+			or bindings.capturing or not bindings.pending.is_empty() or bindings.active != before.active \
+			or bindings.profile() != before.profile or bindings.path != before.path \
+			or FileAccess.file_exists(bindings.path) != before.exists \
+			or (before.exists and FileAccess.get_sha256(bindings.path) != before.digest):
+		return "Closing Controls retained ownership, a pending edit or a changed profile"
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"keys_pick", ctx.world.generation, view, 0, 0)
+	if not stale is String or not "stale" in stale.to_lower(): return "Retired Controls pick was admitted"
+	return ""
+
+# Use Cancel and Escape only. X and Close commit the transaction, and
+# dragging the title persists the panel position.
+static func _resize_controls(ctx: Dictionary, ticket: int) -> String:
+	var keys = ctx.editor
+	var window: Window = ctx.check.session.root
+	var size := window.size
+	var at: Vector2 = keys.bounds(3).get_center()
+	if keys.pick(at) != 3: return "Controls tab did not accept a resize test press"
+	Pointer.Tips._move(window, at)
+	Pointer._button(window, at, true)
+	if not keys.has_pointer_capture(): return "No Controls press before resize"
+	window.size = size - Vector2i(24, 16)
+	var sample: Variant = await _controls_sample(ctx, 0, ticket, false)
+	var resized := window.size != size
+	var released: bool = not keys.has_pointer_capture()
+	if _controls_owned(ctx, 0, ticket):
+		Pointer._button(window, keys.bounds(3).get_center(), false)
+	window.size = size
+	if sample is String: return sample
+	if not resized or not released or not _controls_owned(ctx, 0, ticket):
+		return "Controls retained a tab press across a window resize"
+	sample = await _controls_sample(ctx, 0, ticket, false)
+	if sample is String: return sample
+	if window.size != size: return "Controls resize did not restore the window"
+	ctx.proof.controls.resized = true
+	return ""
+
+static func _binding_hover(ctx: Dictionary, ticket: int, slot: int) -> String:
+	var keys = ctx.editor
+	var box: Rect2 = keys.bounds(slot).intersection(keys.bounds(11))
+	var at := box.get_center()
+	if not box.has_area() or keys.pick(at) != slot: return "Missing Controls tooltip hit"
+	Pointer.Tips._move(ctx.check.session.root, at)
+	for frame in 90:
+		await RenderingServer.frame_post_draw
+		if not _controls_owned(ctx, 1, ticket): return "Controls lost tooltip ownership"
+		var state: Dictionary = ctx.renderer.stats()
+		var tip: Variant = state.optionsTooltip
+		if tip == null: continue
+		if tip.model != "bindings" or tip.scene <= 0 or tip.scene != tip.tooltipScene or tip.scene == state.keysPanel.scene:
+			return "Wrong Controls tooltip owner"
+		if tip.vertices > 0 and tip.atlas:
+			ctx.proof.controls.hint = tip.vertices
+			return ""
+	return "No CX Controls tooltip"
+
+static func _controls(ctx: Dictionary) -> String:
+	var keys = ctx.editor
+	var window: Window = ctx.check.session.root
+	var bindings = ctx.ui.key_bindings
+	var exists := FileAccess.file_exists(bindings.path)
+	var before := {"active":bindings.active.duplicate(true), "profile":bindings.profile(),
+		"path":bindings.path, "exists":exists, "digest":FileAccess.get_sha256(bindings.path) if exists else ""}
+	var proof := {"samples":[], "hits":[], "wheel":0, "legacyIdle":_legacy_idle(ctx)}
+	ctx.proof.controls = proof
+	var issue := _click(ctx, "controlsbutton", 3)
+	if not issue.is_empty(): return issue
+	issue = await _sample(ctx, "controls", false, false, true)
+	if not issue.is_empty(): return issue
+	var ticket: int = keys.ticket
+	var sample: Variant = await _controls_sample(ctx, 0, ticket)
+	if sample is String: return sample
+	if sample.top != 0 or bindings.pending != before.active: return "Unexpected starting Controls transaction"
+	issue = await _resize_controls(ctx, ticket)
+	if not issue.is_empty(): return issue
+	proof.pages = [sample.count]
+	for extra in [2, 3]:
+		issue = _controls_click(ctx, extra)
+		if not issue.is_empty(): return issue
+		sample = await _controls_sample(ctx, extra, ticket, false)
+		if sample is String: return sample
+		proof.pages.append(sample.count)
+	issue = _controls_click(ctx, 1)
+	if not issue.is_empty(): return issue
+	sample = await _controls_sample(ctx, 1, ticket)
+	if sample is String: return sample
+	var index: int = keys.rows.size() - 1
+	proof.row = index
+	proof.hotbars = bindings.pending.hotbar.size()
+	issue = await _controls_scroll(ctx, ticket, 32 + index)
+	if not issue.is_empty(): return issue
+	sample = await _controls_sample(ctx, 1, ticket)
+	if sample is String: return sample
+	var item: Dictionary = sample.rows[index]
+	if sample.top <= 0 or item.nameVertices <= 0 or item.recipe < 0 or item.bindingVertices <= 0:
+		return "Last hotbar shortcut was not published"
+	issue = await _binding_hover(ctx, ticket, 32 + index)
+	if not issue.is_empty(): return issue
+	issue = _controls_click(ctx, 32 + index)
+	if not issue.is_empty(): return issue
+	if not bindings.capturing or bindings.capture_kind != "hotbar" or bindings.capture_index != 35 \
+			or not bindings.blocked() or not _controls_owned(ctx, 1, ticket):
+		return "Hotbar slot 35 did not acquire keyboard capture"
+	sample = await _controls_sample(ctx, 1, ticket, false)
+	if sample is String: return sample
+	item = sample.rows[index]
+	if not (int(item.flags) & 4) or not item.binding.is_empty() or not bindings.capturing:
+		return "Native Controls did not retain capture on the selected row"
+	proof.capture = true
+	var chord := {"key":KEY_K, "modifiers":2}
+	if bindings.active.hotbar[35] == chord: return "No distinct Ctrl+K edit available"
+	Keyboard._key(window, KEY_K, 0, true)
+	if bindings.capturing or bindings.pending.hotbar[35] != chord or bindings.active != before.active:
+		return "Ctrl+K was not limited to the pending hotbar transaction"
+	sample = await _controls_sample(ctx, 1, ticket)
+	if sample is String: return sample
+	item = sample.rows[index]
+	var caption: String = bindings.caption(chord, func(ref): return ctx.ui.text.raw({"strRef":ref}))
+	if item.binding != caption or item.bindingVertices <= 0 or (int(item.flags) & 4):
+		return "Controls did not draw the pending key caption"
+	proof.pending = bindings.pending.hotbar[35].duplicate()
+	proof.caption = item.binding
+	proof.vertices = item.bindingVertices
+	var view: int = keys.view
+	issue = _controls_click(ctx, 5)
+	if not issue.is_empty(): return issue
+	issue = await _sample(ctx, "returned", true, false, false, false)
+	if not issue.is_empty(): return issue
+	issue = _discarded(ctx, before, view, ticket)
+	if not issue.is_empty(): return issue
+	proof.cancelled = true
+	issue = _click(ctx, "controlsbutton", 3)
+	if not issue.is_empty(): return issue
+	issue = await _sample(ctx, "controls", false, false, true, false)
+	if not issue.is_empty(): return issue
+	if ticket == keys.ticket or view == keys.view or bindings.pending != before.active:
+		return "Controls reused a cancelled transaction or view"
+	ticket = keys.ticket
+	sample = await _controls_sample(ctx, 0, ticket)
+	if sample is String: return sample
+	view = keys.view
+	Keyboard._key(window, KEY_ESCAPE)
+	issue = await _sample(ctx, "returned", true, false)
+	if not issue.is_empty(): return issue
+	issue = _discarded(ctx, before, view, ticket)
+	if not issue.is_empty(): return issue
+	proof.escaped = true
+	proof.stale = true
+	proof.unchanged = true
+	ctx.proof.childVerified = true
 	return ""
 
 static func _exercise(ctx: Dictionary) -> String:
@@ -225,19 +532,8 @@ static func _exercise(ctx: Dictionary) -> String:
 	issue = await _sample(ctx, "cancelled", true, false)
 	if not issue.is_empty(): return issue
 
-	# Enter the real Controls child and discard the untouched transaction.
-	# The playing menu is still active here but the gear must not be.
-	var bindings: Dictionary = ctx.ui.key_bindings.active.duplicate(true)
-	issue = _click(ctx, "controlsbutton", 3)
+	issue = await _controls(ctx)
 	if not issue.is_empty(): return issue
-	issue = await _sample(ctx, "controls", false, false, true)
-	if not issue.is_empty(): return issue
-	Keyboard._key(root, KEY_ESCAPE)
-	issue = await _sample(ctx, "returned", true, false)
-	if not issue.is_empty(): return issue
-	if not ctx.ui.key_bindings.pending.is_empty() or bindings != ctx.ui.key_bindings.active:
-		return "Leaving Controls retained a transaction or changed the key profile"
-	ctx.proof.childVerified = true
 
 	var gear: Dictionary = ctx.proof.stages.back().gear
 	var pixel := Vector2(gear.x + gear.w * 0.5, gear.y + gear.h * 0.5)
@@ -303,8 +599,10 @@ static func run(check, world, visit: Dictionary) -> Dictionary:
 	var proof := {"owner":world.controlled_id, "generation":visit.epoch, "view":str(cx.view), "stages":[],
 		"childVerified":false, "released":false}
 	var ctx := {"check":check, "visit":visit, "world":world, "renderer":session._alloy_renderer,
-		"menu":menu, "frame":menu.native_frame, "views":[], "scope":menu.native_scope.duplicate(), "ui":ui, "cx":cx, "proof":proof}
+		"menu":menu, "editor":menu.key_owner, "frame":menu.native_frame, "views":[], "scope":menu.native_scope.duplicate(), "ui":ui, "cx":cx, "proof":proof}
 	var issue := await _exercise(ctx)
-	if not issue.is_empty(): return {"failure":issue}
+	if not issue.is_empty():
+		proof.failure = issue
+		return proof
 	proof.success = true
 	return proof

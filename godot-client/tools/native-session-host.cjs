@@ -1221,8 +1221,15 @@ async function finish(reason){
     const expected=['idle','options','confirmation','cancelled','controls','returned','hover','pressed','released','closed','reopened','held','interrupted','newParent','staleRelease','resumed','dismissed'];
     const admissions=[first,travel,rejoined];
     report.optionsGearVerified=!!(functionalOnly&&admissions.every(v=>{
-     const p=v?.optionsGear;
-     return p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
+     const p=v?.optionsGear, keys=p?.controls, samples=keys?.samples;
+     const controls=keys?.capture&&keys.cancelled&&keys.escaped&&keys.legacyIdle&&keys.stale&&keys.unchanged&&
+      keys.hotbars===36&&keys.row>=36&&keys.wheel>0&&keys.pending?.key===75&&keys.pending.modifiers===2&&
+      keys.caption?.length>0&&keys.vertices>0&&keys.resized&&keys.hint>0&&keys.picks===keys.row&&keys.pages?.length===3&&keys.pages.every(n=>n>0)&&
+      keys.hits?.length===5&&keys.hits.every((n,i)=>n===[2,3,1,32+keys.row,5][i])&&
+      samples?.length===5&&samples.every((s,i)=>s.page===[0,1,1,1,0][i]&&s.owner===p.owner&&s.scene>0&&s.camera>0&&s.issued>0&&
+       s.presents>=2&&s.tabVertices?.length===4&&s.tabVertices.every(n=>n>0)&&s.count>0&&(!s.page||s.count===keys.row+1)&&
+       (i===2||i===3?s.top>0:s.top===0)&&(i===4?s.view!==samples[0].view:s.view===samples[0].view));
+     return controls&&p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
       p.stages?.length===expected.length&&p.stages.every((s,i)=>{
        const parent=['options','cancelled','returned','hover','pressed','reopened','held','newParent','staleRelease'].includes(s.stage);
        const open=['pressed','released','held','interrupted','newParent','staleRelease','resumed'].includes(s.stage);
@@ -1234,7 +1241,9 @@ async function finish(reason){
         (s.stage!=='hover'||s.gear.hover)&&s.settings.open===open&&s.settings.keyboard===open&&
         s.settings.suppress===open&&(open?s.settings.vertices>0:s.settings.vertices===0);
       });
-    })&&new Set(admissions.map(v=>v.optionsGear.view)).size===3);
+    })&&new Set(admissions.map(v=>v.optionsGear.view)).size===3&&
+     new Set(admissions.flatMap(v=>v.optionsGear.controls.samples.map(s=>s.view))).size===6&&
+     check?.final?.keysPanel===null);
    }
    const complete=(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&

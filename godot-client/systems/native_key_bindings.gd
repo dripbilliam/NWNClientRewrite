@@ -134,6 +134,39 @@ func defaults(ticket: int) -> void:
 	if not valid_transaction(ticket): return
 	stop_capture(); pending={"normal":Rules.populate(table,language,{},true),"hotbar":hotbar_defaults()}; edited.emit()
 func valid_transaction(ticket: int) -> bool: return bindings_ready and not closed and ticket==revision and not pending.is_empty()
+# The game owns its editable keymap and the localized descriptions of pending
+# changes. Both startup choices read the same transaction, including advisories.
+func settings_rows(page: int, text) -> Array:
+	var rows := []
+	for row in pending.normal.rows:
+		if int(row.page) == page:
+			rows.append({"kind":"normal", "index":int(row.action), "text":text.raw({"strRef":int(row.strRef)})})
+	if page == 1:
+		rows.append({"kind":"heading", "text":"Hotbar key bindings"})
+		for index in 36:
+			rows.append({"kind":"hotbar", "index":index, "text":hotbar_slot_caption(index)})
+	return rows
+
+func settings_entry(kind: String, index: int, text, advisories: Dictionary) -> Dictionary:
+	var resolve := func(ref): return text.raw({"strRef":ref})
+	var disabled := kind == "normal" and not supports_configurable_action(index)
+	var capture := capturing and capture_kind == kind and capture_index == index
+	var label: String = Rules.key_label(int(pending.normal.values.get(index, 0)), resolve) if kind == "normal" else caption(pending.hotbar[index], resolve)
+	# Key names are one line. The installed Right Arrow TLK entry ends in CRLF.
+	label = label.trim_suffix("\n").trim_suffix("\r")
+	var tooltip := "This action is not available in the native client yet." if disabled else "Click to bind. Right-click to clear." if kind == "hotbar" else "Click to bind."
+	var conflicts: Array = [] if disabled else advisories.get(kind + ":" + str(index), [])
+	if not conflicts.is_empty():
+		var shortcuts: PackedStringArray = []
+		for conflict in conflicts:
+			var shortcut := caption(conflict.chord, resolve)
+			var priority := "takes priority" if conflict.enabled else "will take priority if you enable " + str(conflict.feature)
+			shortcuts.append("%s (%s) %s during gameplay." % [conflict.name, shortcut, priority])
+		tooltip += "\n\n%s\nThis binding is still saved." % "\n".join(shortcuts)
+		label = "! " + label
+	return {"disabled":disabled, "capturing":capture, "conflict":not conflicts.is_empty(),
+		"binding":"" if capture else label, "tooltip":tooltip}
+
 func start_capture(kind: String,index: int,ticket: int) -> bool:
 	if not valid_transaction(ticket) or kind not in ["normal","hotbar"]: return false
 	if kind=="hotbar" and (index<0 or index>=36): return false

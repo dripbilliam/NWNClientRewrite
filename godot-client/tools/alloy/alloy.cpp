@@ -318,6 +318,16 @@ struct Client {
  decltype(invite_bounds) options_bounds;
  decltype(invite_pick) options_pick;
  decltype(invite_close) options_close;
+ decltype(pvp_open) keys_open;
+ decltype(options_ref) keys_ref;
+ decltype(options_label) keys_label;
+ decltype(options_bounds) keys_bounds;
+ decltype(options_pick) keys_pick;
+ decltype(options_close) keys_close;
+ int (*keys_page)(int, int, int, int);
+ int (*keys_row)(int, int, int, int, const char*, const char*);
+ int (*keys_window)(int, int, int, int, int, int, int, int, float, float*);
+ int (*keys_rail)(int, int, float, float, const char*, const char*);
  decltype(note_input) edit_popup_input;
  decltype(note_pointer) edit_popup_pointer;
  decltype(note_text) edit_popup_text;
@@ -724,6 +734,16 @@ void bind_client() {
  bind("OptionsBounds", api.options_bounds);
  bind("OptionsPick", api.options_pick);
  bind("OptionsClose", api.options_close);
+ bind("KeysOpen", api.keys_open);
+ bind("KeysRef", api.keys_ref);
+ bind("KeysLabel", api.keys_label);
+ bind("KeysBounds", api.keys_bounds);
+ bind("KeysPick", api.keys_pick);
+ bind("KeysClose", api.keys_close);
+ bind("KeysPage", api.keys_page);
+ bind("KeysRow", api.keys_row);
+ bind("KeysWindow", api.keys_window);
+ bind("KeysRail", api.keys_rail);
  bind("EditPopupOpen", api.edit_popup_open);
  bind("StackPopupOpen", api.stack_popup_open);
  bind("InventorySplit", api.inventory_split);
@@ -1555,6 +1575,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
+                KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 EditPopupOpen, StackPopupOpen, InventorySplit, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
                 BarterOpen, BarterLabel, BarterPortrait, BarterItem, BarterWindow, BarterDrag, BarterBounds, BarterPick, BarterRef, BarterCell, BarterGold, BarterReturn, BarterClose,
                 StoreOpen, StoreLabel, StoreItem, StoreWindow, StoreDrag, StoreBounds, StorePick, StoreClose, StoreMetrics, StoreSpan, StoreScroll,
@@ -1837,6 +1858,16 @@ Method methods[] = {
  {Op::OptionsBounds, "options_bounds", "iii", {"generation", "view", "slot"}},
  {Op::OptionsPick, "options_pick", "iiii", {"generation", "view", "x", "y"}},
  {Op::OptionsClose, "options_close", "ii", {"generation", "view"}},
+ {Op::KeysOpen, "keys_open", "iiu", {"generation", "view", "owner"}},
+ {Op::KeysRef, "keys_ref", "iii", {"generation", "view", "slot"}},
+ {Op::KeysLabel, "keys_label", "iiis", {"generation", "view", "slot", "text"}},
+ {Op::KeysBounds, "keys_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::KeysPick, "keys_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::KeysClose, "keys_close", "ii", {"generation", "view"}},
+ {Op::KeysPage, "keys_page", "iiii", {"generation", "view", "page", "count"}},
+ {Op::KeysRow, "keys_row", "iiiiss", {"generation", "view", "index", "flags", "name", "binding"}},
+ {Op::KeysWindow, "keys_window", "iiiiiiiif", {"generation", "view", "x", "y", "top", "selected", "pressed", "hover", "size_time"}},
+ {Op::KeysRail, "keys_rail", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
  {Op::StackPopupOpen, "stack_popup_open", "iiuui", {"generation", "view", "owner", "item", "serial"}},
  {Op::InventorySplit, "inventory_split", "iului", {"generation", "owner", "view", "item", "amount"}},
  {Op::EditPopupOpen, "edit_popup_open", "iiuii", {"generation", "view", "owner", "slot", "serial"}},
@@ -3256,9 +3287,33 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::OptionsOpen:
    rc = client.options_open(integers[0], integers[1], object_ids[2], integers[3]);
    break;
+  case Op::KeysPage:
+   rc = client.keys_page(integers[0], integers[1], integers[2], integers[3]);
+   break;
+  case Op::KeysRow:
+   rc = client.keys_row(integers[0], integers[1], integers[2], integers[3], text[0].c_str(), text[1].c_str());
+   break;
+  case Op::KeysWindow: {
+   if (std::abs(numbers[8]) > FLT_MAX) return "Alloy key size time exceeds Float32";
+   std::array<float, 4> metrics{};
+   rc = client.keys_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
+                           integers[6], integers[7], static_cast<float>(numbers[8]), metrics.data());
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (float n : metrics) result->append(Variant(static_cast<double>(n)));
+   }
+   break;
+  }
+  case Op::KeysRail:
+   if (std::abs(numbers[2]) > FLT_MAX || std::abs(numbers[3]) > FLT_MAX) return "Alloy key rail argument exceeds Float32";
+   rc = client.keys_rail(integers[0], integers[1], static_cast<float>(numbers[2]), static_cast<float>(numbers[3]),
+                         text[0].c_str(), text[1].c_str());
+   break;
+  case Op::KeysClose:
   case Op::OptionsClose:
   case Op::InviteClose:
-   rc = (method.op == Op::OptionsClose ? client.options_close : client.invite_close)(integers[0], integers[1]);
+   rc = (method.op == Op::KeysClose ? client.keys_close :
+         method.op == Op::OptionsClose ? client.options_close : client.invite_close)(integers[0], integers[1]);
    break;
   case Op::StackPopupOpen:
    rc = client.stack_popup_open(integers[0], integers[1], object_ids[2], object_ids[3], integers[4]);
@@ -3349,8 +3404,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::ExamineClose:
    rc = client.examine_close(integers[0], integers[1]);
    break;
+  case Op::KeysOpen:
   case Op::PvpOpen:
-   rc = client.pvp_open(integers[0], integers[1], object_ids[2]);
+   rc = (method.op == Op::KeysOpen ? client.keys_open : client.pvp_open)(integers[0], integers[1], object_ids[2]);
    break;
   case Op::PvpAction:
    rc = client.pvp_action(integers[0], integers[1], integers[2], text[0].c_str(), integers[4]);
@@ -3404,12 +3460,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::EditPopupRef:
   case Op::InviteRef:
   case Op::OptionsRef:
+  case Op::KeysRef:
   case Op::PvpRef:
   case Op::JournalLabelRef: {
    int ref{};
    rc = (method.op == Op::ExamineRef ? client.examine_ref : method.op == Op::EditPopupRef ? client.edit_popup_ref :
                  method.op == Op::InviteRef ? client.invite_ref :
                  method.op == Op::OptionsRef ? client.options_ref :
+                 method.op == Op::KeysRef ? client.keys_ref :
                  method.op == Op::PvpRef ? client.pvp_ref : client.journal_label_ref)(integers[0], integers[1], integers[2], &ref);
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
@@ -3429,12 +3487,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::EditPopupLabel:
   case Op::InviteLabel:
   case Op::OptionsLabel:
+  case Op::KeysLabel:
   case Op::PvpLabel:
   case Op::JournalLabel:
    rc = (method.op == Op::StoreLabel ? client.store_label :
                  method.op == Op::EditPopupLabel ? client.edit_popup_label :
                  method.op == Op::InviteLabel ? client.invite_label :
                  method.op == Op::OptionsLabel ? client.options_label :
+                 method.op == Op::KeysLabel ? client.keys_label :
                  method.op == Op::PvpLabel ? client.pvp_label : client.journal_label)(integers[0], integers[1], integers[2], text[0].c_str());
    break;
   case Op::SheetOpen:
@@ -3513,6 +3573,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::EditPopupBounds:
   case Op::InviteBounds:
   case Op::OptionsBounds:
+  case Op::KeysBounds:
   case Op::PvpBounds:
   case Op::JournalBounds:
   case Op::SheetBounds: {
@@ -3522,6 +3583,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::ExamineBounds ? client.examine_bounds : method.op == Op::EditPopupBounds ? client.edit_popup_bounds :
                  method.op == Op::InviteBounds ? client.invite_bounds :
                  method.op == Op::OptionsBounds ? client.options_bounds :
+                 method.op == Op::KeysBounds ? client.keys_bounds :
                  method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
    rc = bounds(integers[0], integers[1], integers[2], rect.data());
    if (!rc) result.emplace(rect);
@@ -3536,6 +3598,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::EditPopupPick:
   case Op::InvitePick:
   case Op::OptionsPick:
+  case Op::KeysPick:
   case Op::PvpPick:
   case Op::JournalPick:
   case Op::SheetPick: {
@@ -3545,6 +3608,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::ExaminePick ? client.examine_pick : method.op == Op::EditPopupPick ? client.edit_popup_pick :
                  method.op == Op::InvitePick ? client.invite_pick :
                  method.op == Op::OptionsPick ? client.options_pick :
+                 method.op == Op::KeysPick ? client.keys_pick :
                  method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
    rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
@@ -3874,6 +3938,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::ExamineMetrics || method.op == Op::ExamineSpan ||
        method.op == Op::InviteRef || method.op == Op::InviteBounds || method.op == Op::InvitePick ||
        method.op == Op::OptionsRef || method.op == Op::OptionsBounds || method.op == Op::OptionsPick ||
+       method.op == Op::KeysRef || method.op == Op::KeysBounds || method.op == Op::KeysPick || method.op == Op::KeysWindow ||
        method.op == Op::EditPopupRef || method.op == Op::EditPopupBounds || method.op == Op::EditPopupPick ||
        method.op == Op::PvpRef || method.op == Op::PvpBounds || method.op == Op::PvpPick ||
        method.op == Op::PvpRows || method.op == Op::PvpSpan ||

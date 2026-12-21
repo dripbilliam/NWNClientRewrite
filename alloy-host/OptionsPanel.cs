@@ -360,7 +360,7 @@ internal sealed partial class LiveArea
 
     internal void ReleaseOptions()
     {
-        if (_tips[0].Model == "options") ReleasePartyTip();
+        ReleaseOptionsTooltip("options");
         _optionsPlaced = _optionsRequested = false;
         foreach (DbId label in _optionsLabels)
             if (SceneDb.Objects.Valid(label)) TextObjects.Destroy(label);

@@ -110,7 +110,8 @@ func configure(viewport: Window) -> String:
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"cx_options_pointer", &"cx_options_press_lost",
 			&"options_open", &"options_ref", &"options_label", &"options_window", &"options_pick", &"options_bounds",
-			&"options_close", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
+			&"options_close", &"keys_open", &"keys_ref", &"keys_label", &"keys_window", &"keys_pick", &"keys_bounds",
+			&"keys_close", &"keys_rail", &"keys_page", &"keys_row", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check") and not functional_check
@@ -1285,6 +1286,8 @@ func retire(owner: Node = null) -> void:
 			var frame = menu.native_frame
 			if menu.playing_options_active and menu.native_scope.size() == 4 and menu.native_scope[1] == _generation:
 				menu.dismiss()
+			if is_instance_valid(menu.key_owner) and menu.key_owner.generation == _generation:
+				_accept(menu.key_owner.release())
 			if is_instance_valid(frame) and frame.generation == _generation:
 				_accept(frame.release())
 		_options_tip = {}
@@ -1551,7 +1554,10 @@ func options_focus_lost() -> void:
 func options_pointer(event: InputEventMouse, button: int, down: bool, wheel: int) -> bool:
 	if not _root.has_focus() or not world_presented(get_tree().get("world"), _generation): return false
 	var menu = get_tree().get("render_menu")
-	if not is_instance_valid(menu) or not menu._cx_options() or not menu.native_frame.presented: return false
+	if not is_instance_valid(menu) or not menu._cx_options(): return false
+	if is_instance_valid(menu.key_owner) and menu.key_owner.visible:
+		return menu.key_owner.pointer(event, button, down, wheel)
+	if not menu.native_frame.presented: return false
 	var frame = menu.native_frame
 	var hit: int = frame.pick(event.position)
 	if frame.confirming or frame.has_pointer_capture():
@@ -1593,10 +1599,16 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	var menu = get_tree().get("render_menu")
 	var options_active: bool = is_instance_valid(menu) and menu.playing_options_active
 	var frame = menu.native_frame if is_instance_valid(menu) and menu._cx_options() else null
-	if is_instance_valid(frame) and (frame.visible or frame.view >= 0):
-		if not _accept(frame.sync(epoch, controlled_id)): return false
-		if frame.view < 0: _options_tip = {}
-		elif not _sync_options_tooltip(frame): return false
+	var controls = menu.key_owner if is_instance_valid(frame) else null
+	# Retire the departing scene and its tooltip before admitting the next owner.
+	for surface in [controls, frame]:
+		if is_instance_valid(surface) and not surface.visible and surface.view >= 0:
+			if not _accept(surface.release()): return false
+			_options_tip = {}
+	var active = controls if is_instance_valid(controls) and controls.visible else frame
+	if is_instance_valid(active) and active.visible:
+		if not _accept(active.sync(epoch, controlled_id)): return false
+		if not _sync_options_tooltip(active): return false
 	_presenting = true
 	var options_shown := options_active and _options_parent(menu)
 	var ticket: Dictionary = menu.modal_lease.ticket if options_shown else {}
@@ -1622,6 +1634,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		return false
 	_options_ticket = ticket
 	if is_instance_valid(frame): frame.presented = frame.visible and frame.view >= 0 and frame.kind == int(frame.confirming)
+	if is_instance_valid(controls) and controls.visible: controls.on_presented()
 	published_world_ms = now_ms
 	_presented_size = size
 	if not _root.transparent_bg: _root.transparent_bg = true

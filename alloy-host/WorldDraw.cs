@@ -226,6 +226,7 @@ public sealed unsafe partial class AlloyRenderer
         LiveClient.FrameArea?.RequestPartyView();
         LiveClient.FrameArea?.RequestConversationView();
         LiveClient.FrameArea?.RequestOptionsView();
+        LiveClient.FrameArea?.RequestKeysView();
         LiveClient.FrameArea?.RequestOptionsTooltipView();
         int resolves = PostChain.ResolveSeq, frames = FrameSeq;
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX frame.");

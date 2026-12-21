@@ -235,6 +235,13 @@ func _create_native_parent() -> void:
 		native_frame=preload("res://systems/native_entry_menu_frame.gd").new()
 		panel.add_child(native_frame)
 
+func _create_cx_controls(text) -> void:
+	key_owner=preload("res://tools/alloy/cx_key_settings.gd").new()
+	add_child(key_owner)
+	key_owner.configure(self,text,key_bindings,layout_path)
+	key_owner.set_modal_order(modal_order,modal_surfaces,self)
+	key_owner.finished.connect(child_closed)
+
 func _bind_parent_signals() -> void:
 	if _cx_options(): return
 	native_frame.prepared.connect(func():update_native(); place())
@@ -261,9 +268,11 @@ func configure_native(shared_frame,text,catalog,cache_path: String,value: Array)
 	if is_instance_valid(key_bindings):
 		observed_bindings=key_bindings
 		if not observed_bindings.changed.is_connected(update_native): observed_bindings.changed.connect(update_native)
-		key_owner=preload("res://systems/native_key_settings.gd").new(); get_child(0).add_child(key_owner); key_owner.configure(shared_frame,text,catalog,cache_path,key_bindings,layout_path)
-		key_owner.set_modal_order(modal_order,modal_surfaces,self)
-		key_owner.prepared.connect(update_native); key_owner.artwork_ready.connect(update_native); key_owner.finished.connect(child_closed)
+		if _cx_options(): _create_cx_controls(text)
+		else:
+			key_owner=preload("res://systems/native_key_settings.gd").new(); get_child(0).add_child(key_owner); key_owner.configure(shared_frame,text,catalog,cache_path,key_bindings,layout_path)
+			key_owner.set_modal_order(modal_order,modal_surfaces,self)
+			key_owner.prepared.connect(update_native); key_owner.artwork_ready.connect(update_native); key_owner.finished.connect(child_closed)
 	var saved:=ConfigFile.new()
 	if not layout_path.is_empty() and saved.load(layout_path)==OK:
 		var position: Variant=saved.get_value("positions","ingame_options",Vector2.INF)
@@ -362,7 +371,10 @@ func native_configuration_step(state: Dictionary) -> Dictionary:
 				observed_bindings=key_bindings
 				if not observed_bindings.changed.is_connected(update_native):observed_bindings.changed.connect(update_native)
 		15:
-			if not state.has("keys_entry") and is_instance_valid(key_bindings):
+			if _cx_options() and is_instance_valid(key_bindings):
+				_create_cx_controls(state.text)
+				if not native_configuration_current(state):return {"done":true,"accepted":false}
+			elif not state.has("keys_entry") and is_instance_valid(key_bindings):
 				key_owner=preload("res://systems/native_key_settings.gd").new();get_child(0).add_child(key_owner)
 				if not native_configuration_current(state):return {"done":true,"accepted":false}
 				state.keys_entry=key_owner.begin_entry_configuration(state.frame,state.text,state.catalog,str(state.cache),key_bindings,layout_path)
@@ -489,13 +501,15 @@ func save_position(location: Vector2=Vector2.INF) -> void:
 	var saved:=ConfigFile.new(); saved.load(layout_path); saved.set_value("positions","ingame_options",retained_position); saved.save(layout_path)
 func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(pregame) and pregame.visible: return true
-	if is_instance_valid(key_owner) and key_owner.visible: return key_owner.get_global_rect().has_point(point)
+	if is_instance_valid(key_owner) and key_owner.visible:
+		return key_owner.pick(point)>=0 if _cx_options() else key_owner.get_global_rect().has_point(point)
 	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.get_global_rect().has_point(point)
 	if _cx_options():return native_frame.pick(point)>=0
 	if not panel.visible: return false
 	if is_instance_valid(native_frame) and is_instance_valid(native_frame.confirmation) and native_frame.confirmation.visible: return native_frame.confirmation.get_global_rect().has_point(point)
 	return panel.get_global_rect().has_point(point)
 func has_pointer_capture() -> bool:
+	if is_instance_valid(key_owner) and key_owner.visible: return key_owner.has_pointer_capture()
 	return dragging or (is_instance_valid(native_frame) and native_frame.has_pointer_capture())
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return

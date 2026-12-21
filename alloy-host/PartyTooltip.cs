@@ -24,10 +24,12 @@ public static unsafe partial class LiveClient
             throw new InvalidOperationException("Stale tooltip owner.");
         // Placement and clear use the owner of the existing measurement.
         model ??= area.TooltipModel;
-        if (model != "options" && !(clear && model.Length == 0 && !area.HasPlayerPanel(owner)))
-            return PartyPanelOwner(generation, owner);
-        if (column != 0 || owner < 0 || area.OptionsOwner != owner || area.OptionsScene.IsNull ||
-            !SceneDb.Scenes.Valid(area.OptionsScene))
+        if (clear && model.Length == 0 && !area.HasPlayerPanel(owner))
+            model = area.KeysScene.IsNull ? "options" : "bindings";
+        if (model is not ("options" or "bindings")) return PartyPanelOwner(generation, owner);
+        DbId scene = area.TooltipSource(model);
+        long expected = model == "bindings" ? area.KeysOwner : area.OptionsOwner;
+        if (column != 0 || owner < 0 || expected != owner || scene.IsNull || !SceneDb.Scenes.Valid(scene))
             throw new InvalidOperationException("Stale Options tooltip owner.");
         return area;
     }
@@ -80,22 +82,34 @@ internal sealed partial class LiveArea
     private readonly TipColumn[] _tips = [new(), new()];
     private DbId _tipScene => _tips[0].Scene;
     internal string TooltipModel => _tips[0].Model;
-    internal object? OptionsTooltipStats => _tips[0].Model == "options" ? PartyTipStats() : null;
+    internal object? OptionsTooltipStats => TooltipModel is "options" or "bindings" ? PartyTipStats() : null;
+
+    internal DbId TooltipSource(string model) => model switch
+    {
+        "bindings" => KeysScene,
+        "options" => OptionsScene,
+        _ => _partyScene
+    };
+
+    private void ReleaseOptionsTooltip(string model)
+    {
+        if (TooltipModel == model) ReleasePartyTip();
+    }
 
     internal void RequestOptionsTooltipView()
     {
-        if ((_partyScene.IsNull || _partyImage.Length == 0) && _tips[0].Model == "options" &&
-            !OptionsScene.IsNull && !_tipScene.IsNull)
+        if ((_partyScene.IsNull || _partyImage.Length == 0) && TooltipModel is ("options" or "bindings") &&
+            !TooltipSource(TooltipModel).IsNull && !_tipScene.IsNull)
             RequestPartyTipView();
     }
 
     internal (float Height, int Lines, bool Overflow) MeasureTooltip(int column, string model, ReadOnlySpan<byte> label,
                                                                     string font, int width)
     {
-        DbId source = model == "options" ? OptionsScene : _partyScene;
+        DbId source = TooltipSource(model);
         if (source.IsNull || width <= 0 || label.IsEmpty || font.Length == 0 || (uint)column > 1 ||
             column == 1 && (model != "comparison" || _tips[0].Model != model || _tips[0].Text.IsNull) ||
-            model is not ("plain" or "item" or "comparison" or "label" or "pb_portrait" or "options") &&
+            model is not ("plain" or "item" or "comparison" or "label" or "pb_portrait" or "options" or "bindings") &&
             !_partyButtons.ContainsKey(model) &&
             !(model.StartsWith("pb_mbr_pic:", StringComparison.Ordinal) && int.TryParse(model.AsSpan(11), out int entry) &&
               entry >= 1 && entry <= _members.Count))
@@ -137,7 +151,7 @@ internal sealed partial class LiveArea
         {
             if ((uint)column > 1) throw new ArgumentOutOfRangeException(nameof(column));
             TipColumn tip = _tips[column];
-            DbId source = tip.Model == "options" ? OptionsScene : _partyScene;
+            DbId source = TooltipSource(tip.Model);
             if (tip.Text.IsNull || !tip.Scene.IsNull || width < 1 || height < 1 || screenW < 1 || screenH < 1 ||
                 !bubble.StartsWith("pnl_bubble", StringComparison.Ordinal) || source.IsNull ||
                 SceneDb.ObjScene[tip.Text.Index] != source)
