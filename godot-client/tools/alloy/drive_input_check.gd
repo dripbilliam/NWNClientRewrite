@@ -5,11 +5,12 @@ extends RefCounted
 const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Bindings = preload("res://systems/native_key_bindings.gd")
 
-static func _key(window: Window, key: Dictionary, down: bool) -> void:
+static func _key(window: Window, key: Dictionary, down: bool, repeat := false) -> void:
 	var event := InputEventKey.new()
 	event.keycode = key.key
 	event.physical_keycode = key.key
 	event.pressed = down
+	event.echo = repeat
 	event.shift_pressed = bool(key.modifiers & Bindings.SHIFT)
 	event.ctrl_pressed = bool(key.modifiers & Bindings.CTRL)
 	window.push_input(event, true)

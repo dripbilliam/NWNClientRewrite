@@ -193,12 +193,49 @@ func _exercise(start: Vector3) -> bool:
 			"player did not regain native follow"): return false
 	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":true})
 	if not _publish("attachment before transfer", true, 5): return false
-	world.controlled_id = SUBJECT + 1
-	if not _publish("control transfer", true) or not _publish("same owner", false): return false
+	if not _drive_transfer(): return false
 	if not _require(not controller.follow_state.state.has("attachedId") and not controller.follow_state.state.findClearView,
 			"attachment survived control transfer"): return false
 	world.controlled_id = SUBJECT
 	return _publish("control restored", true)
+
+func _drive_step(generation: int, id: int, fields: PackedInt32Array) -> Variant:
+	return ClassDB.class_call_static(Output.BACKEND, &"cx_drive_begin", generation, id, fields)
+
+func _drive_end(id: int, ticket: int, sent: int) -> Variant:
+	return ClassDB.class_call_static(Output.BACKEND, &"cx_drive_end", epoch, id, ticket, sent)
+
+# Failure and retirement checks only. No test movement is sent here. The live
+# keyboard exercise verifies steering against replicated server positions.
+func _drive_transfer() -> bool:
+	var s: Dictionary = controller.follow_state.state
+	var id: int = world.controlled_id
+	var fields := PackedInt32Array([0,0,0,0,0,0,0,world.desired[id].object.objectType,0,0,0,s.manualLatch,s.wasIdle])
+	if not _require(_drive_step(epoch - 1, id, fields) is String and _drive_step(epoch, id + 1, fields) is String
+			and _drive_step(epoch, id, fields.slice(1)) is String, "invalid drive admission"): return false
+	var invalid := fields.duplicate()
+	invalid[8] = 65536
+	if not _require(_drive_step(epoch, id, invalid) is String, "overflowing drive flags"): return false
+	var pending: Variant = _drive_step(epoch, id, fields)
+	if not _require(pending is Array and pending.size() == 17 and pending[13] > 0, "missing drive ticket"): return false
+	var ticket: int = pending[13]
+	if not _require(_drive_step(epoch, id, fields) is String and _drive_end(id, ticket + 1, 1) is String
+			and _drive_end(id, ticket, 2) is String, "overlapping drive update"): return false
+	var cancelled: Variant = _drive_end(id, ticket, -1)
+	if not _require(cancelled is Array and cancelled[1] == 1 and not cancelled[2] and not cancelled[3]
+			and not cancelled[5] and _drive_end(id, ticket, 0) is String, "interrupted drive update"): return false
+	pending = _drive_step(epoch, id, fields)
+	if not _require(pending is Array, "drive did not recover"): return false
+	ticket = pending[13]
+	world.controlled_id = SUBJECT + 1
+	if not _publish("control transfer", true) or not _publish("same owner", false): return false
+	if not _require(_drive_end(id, ticket, 1) is String and _drive_end(world.controlled_id, ticket, 1) is String,
+			"drive completion outlived its player"): return false
+	var next: Variant = _drive_step(epoch, world.controlled_id, fields)
+	if not _require(next is Array and next[13] != ticket, "reused drive ticket"): return false
+	var idle: Variant = _drive_end(world.controlled_id, next[13], 0)
+	return _require(idle is Array and idle[0] and idle[1] == 1 and not idle[2] and not idle[3]
+			and not idle[5] and not idle[6] and not idle[7], "drive state crossed owners")
 
 func _camera_command(command: Dictionary, old := false) -> void:
 	receive({"connection":session_connection - int(old), "kind":"raw-camera-constraints", "command":command})

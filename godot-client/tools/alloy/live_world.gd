@@ -72,7 +72,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
@@ -212,6 +212,8 @@ func _begin(world, shiny_water: bool) -> bool:
 	var table := TextEncoding.codepage_table(code)
 	if table.is_empty(): return _accept("Missing active HUD code page %d" % code)
 	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_codepage", PackedInt32Array(table.single))): return false
+	_follow_ready = false
+	_drive_ticket = 0
 	_generation = world.generation
 	_area_acknowledged = false
 	_owner_id = world.get_instance_id()
@@ -342,6 +344,9 @@ func _admitted(world, id: int, instance: Variant) -> bool:
 
 func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	if not _actors.has(id): return true
+	if _follow_ready and (id == _follow_receipt.controlled or id == _follow_receipt.attached):
+		_follow_ready = false
+		_drive_ticket = 0
 	var actor := instance_from_id(_actors[id].owner)
 	if is_instance_valid(actor) and actor.has_meta(&"native_nameplate_height"):
 		actor.remove_meta(&"native_nameplate_height")
@@ -474,6 +479,56 @@ static func publish_actor_motion(generation: int, id: int, movement: Dictionary,
 		movement.script, movement.newPath, movement.factor, movement.acceleration, step_ms,
 		desired.x, desired.y, movement.correction)
 
+const DriveMotion = preload("res://systems/network_motion.gd")
+var _drive_ticket := 0
+
+func bind_drive(keyboard) -> void:
+	keyboard.cx_drive_begin = _begin_drive
+	keyboard.cx_drive_end = _end_drive
+
+func _begin_drive(current: Dictionary, keys: PackedInt32Array, walk: int, changed: bool) -> Dictionary:
+	var session := get_tree()
+	var world = session.get("world")
+	if not _fault.is_empty() or not _follow_ready or not is_instance_valid(world) \
+			or world.get_instance_id() != _owner_id or world.generation != _generation \
+			or world.closed or world.retiring or world.controlled_id != current.id \
+			or _follow_receipt.get("controlled") != current.id or _follow_receipt.get("lifetime") != current.state.lifetime \
+			or not is_same(world.motion.objects.get(current.id), current.state): return {}
+	var s: Dictionary = session.get("controller").follow_state.state
+	var fields := keys.duplicate()
+	fields.append_array(PackedInt32Array([walk, current.object_type, current.ai_flags, int(current.drive_enabled),
+			int(changed), int(s.manualLatch), int(s.wasIdle)]))
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"cx_drive_begin", _generation, current.id, fields)
+	if not reply is Array or reply.size() != 17:
+		_accept(reply if reply is String else "Missing CX drive inputs")
+		return {}
+	s.manualLatch = reply[11]
+	s.wasIdle = reply[12]
+	_drive_ticket = reply[13]
+	var direction := Vector3(reply[14], reply[15], reply[16])
+	if reply[9] and DriveMotion.display_bearing_changed(current.state.orientation, direction):
+		world.motion.note_display_pose_changed(current.id)
+	return {"keys":PackedInt32Array(reply.slice(0,6)), "walk":reply[6], "changed":bool(reply[7]),
+			"abort":bool(reply[8]), "active":bool(reply[9]), "tenths":reply[10], "direction":direction}
+
+func _end_drive(current: Dictionary, sent: bool) -> Dictionary:
+	var ticket := _drive_ticket
+	_drive_ticket = 0
+	if not ticket or not _follow_ready: return {}
+	var world = get_tree().get("world")
+	var interrupted: bool = not is_instance_valid(world) or world.get_instance_id() != _owner_id \
+			or world.generation != _generation or world.retiring or world.closed or world.controlled_id != current.id \
+			or not is_same(world.motion.objects.get(current.id), current.state)
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"cx_drive_end", _generation, current.id, ticket,
+			-1 if interrupted else int(sent))
+	if not reply is Array or reply.size() != 11:
+		_accept(reply if reply is String else "Missing CX drive result")
+		return {}
+	if interrupted: return {}
+	return {"live":bool(reply[0]), "why":reply[1], "held":bool(reply[2]), "turnAxis":reply[3],
+			"tenths":reply[4], "sends":reply[5], "latches":reply[6], "aborts":reply[7], "mode":reply[8],
+			"probeOk":bool(reply[9]), "noForward":bool(reply[10])}
+
 var _follow_ready := false
 var _follow_receipt: Dictionary = {}
 
@@ -504,7 +559,8 @@ func _advance_follow(session, world, delta: float, controlled: int, geometry: in
 	if s.findClearView and controller.alloy_follow_error.is_empty(): controller.finish_alloy_clear_view(_generation)
 	if not controller.alloy_follow_error.is_empty(): return _accept(controller.alloy_follow_error)
 	_follow_ready = true
-	_follow_receipt = {"generation":_generation, "controlled":controlled, "attached":attached, "mode":result[1],
+	_follow_receipt = {"generation":_generation, "controlled":controlled, "lifetime":movement.lifetime,
+			"attached":attached, "mode":result[1],
 			"gate":result[2], "solves":result[6], "eye":result.slice(7,10), "fov":result[14]}
 	return true
 
@@ -1083,6 +1139,8 @@ func retire(owner: Node = null) -> void:
 	_placed.clear()
 	_glowing.clear()
 	_view_lights.clear()
+	_follow_ready = false
+	_drive_ticket = 0
 	_generation = -1
 	_weather_placed_generation = -1
 	published_world_ms = -1

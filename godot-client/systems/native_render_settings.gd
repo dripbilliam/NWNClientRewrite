@@ -1005,7 +1005,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	var saved_overhead: Variant = config.get_value("enhancements", "overhead_preferences", {})
 	var overhead_values: Dictionary = saved_overhead if saved_overhead is Dictionary else {}
 	overhead_enhancements = OverheadEnhancements.clean(overhead_values.merged({"enabled": true}, true))
-	camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
+	if not alloy_interact: camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
 	value = config.get_value("enhancements", "development_assets_enabled", false)
 	development_assets_enabled = value is bool and value
 	value = config.get_value("enhancements", "development_assets_folder", "")
@@ -1105,10 +1105,11 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		elif control is OptionButton:
 			control.select(control.get_item_index(overhead_enhancements[field]))
 			control.item_selected.connect(func(index: int): set_overhead_preference(control.get_item_id(index), field))
-	camera_profile_editor.bind(built.nodes, camera_profiles, camera_profile_defaults, set_camera_profiles, camera_mode)
-	fov_changed.connect(func(_value: float): camera_profile_editor.refresh())
-	camera_wheel_sensitivity_changed.connect(func(_value: float): camera_profile_editor.refresh())
-	camera_limit_changed.connect(func(_field: String, _value: float): camera_profile_editor.refresh())
+	if not alloy_interact:
+		camera_profile_editor.bind(built.nodes, camera_profiles, camera_profile_defaults, set_camera_profiles, camera_mode)
+		fov_changed.connect(func(_value: float): camera_profile_editor.refresh())
+		camera_wheel_sensitivity_changed.connect(func(_value: float): camera_profile_editor.refresh())
+		camera_limit_changed.connect(func(_field: String, _value: float): camera_profile_editor.refresh())
 	var ambience_control: SpinBox = built.nodes.audio_ambience_gain_control
 	ambience_control.suffix = "%"
 	ambience_control.get_line_edit().tooltip_text = ambience_control.tooltip_text
@@ -2988,7 +2989,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
-	return (alloy_interact and key == "nearby_interaction_enabled") or (alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES)
+	return (alloy_interact and key in ["nearby_interaction_enabled", "camera_profiles_enabled"]) or (alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES)
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	if _cx_owns_toggle(key): return

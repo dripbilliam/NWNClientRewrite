@@ -312,8 +312,9 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.instance_removed.connect(func(id):
 				registry.clear_tab_reveal(id)
 				if registry.forget_entity(id):hud.queue_refresh_entities())
-			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
-			keyboard.set_camera_controller(controller)
+			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=send_drive_command if is_instance_valid(_alloy_renderer) else player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
+			if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_drive(keyboard)
+			else: keyboard.set_camera_controller(controller)
 			if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
 			keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
 			keyboard.ready_waypoint_target = stock_ready_waypoint_target
@@ -614,6 +615,8 @@ func _send_profiled(value: Dictionary) -> void:
 	if write_error!=OK:
 		report.protocol_write_error={"error":write_error,"bytes":encoded.size(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
 		creation_runtime.event("protocol:enqueue-error",report.protocol_write_error)
+	elif kind=="drive":
+		_drive_enqueued=true
 	elif kind=="area-ready":
 		_entry_ready_enqueued(value)
 	elif kind=="examine" and is_instance_valid(gameplay_ui):
@@ -833,8 +836,9 @@ func receive(message: Dictionary) -> void:
 					registry.clear_tab_reveal(id)
 					if registry.forget_entity(id): hud.queue_refresh_entities())
 				creation_trace("snapshot:input-after-keyboard-before")
-				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
-				keyboard.set_camera_controller(controller)
+				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=send_drive_command if is_instance_valid(_alloy_renderer) else player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
+				if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_drive(keyboard)
+				else: keyboard.set_camera_controller(controller)
 				if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
 				keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
 				keyboard.ready_waypoint_target = stock_ready_waypoint_target
@@ -1699,6 +1703,15 @@ func stamp_stock_movement(value: Dictionary) -> bool:
 	value.sequence = sequence
 	value.sequenceOwner = witness
 	return true
+
+# Only a successful enqueue can advance CX's sent-heading latch.
+# Remote acceptance and replication are independent of this synchronous result.
+var _drive_enqueued := false
+
+func send_drive_command(value: Dictionary) -> bool:
+	_drive_enqueued=false
+	player_command(value)
+	return _drive_enqueued
 
 func player_command(value: Dictionary) -> void:
 	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return

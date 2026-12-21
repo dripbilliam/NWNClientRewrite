@@ -1913,7 +1913,7 @@ func run() -> void:
 	render_settings.camera_wheel_sensitivity_changed.connect(set_camera_wheel_sensitivity)
 	for field in render_settings.camera_limits: set_camera_limit(field,render_settings.camera_limits[field])
 	render_settings.camera_limit_changed.connect(set_camera_limit)
-	render_settings.camera_profiles_changed.connect(apply_camera_profiles)
+	if not render_settings.alloy_interact: render_settings.camera_profiles_changed.connect(apply_camera_profiles)
 	if not render_settings.alloy_interact: render_settings.nearby_interaction_changed.connect(apply_nearby_interaction_preferences)
 	render_settings.target_selection_changed.connect(apply_target_selection_preferences)
 	set_dialog_zoom(render_settings.dialog_zoom)
@@ -2390,19 +2390,20 @@ func stock_options_blocks_pointer(point: Vector2) -> bool:
 
 func configure_camera_preferences() -> void:
 	super.configure_camera_preferences()
-	controller.set_camera_profile_suspended(camera_cutscene)
-	apply_camera_profiles()
-	camera_fov_binding.set_profile_controller(controller)
+	if not is_instance_valid(_alloy_renderer):
+		controller.set_camera_profile_suspended(camera_cutscene)
+		apply_camera_profiles()
+		camera_fov_binding.set_profile_controller(controller)
 	controller.pointer_input_block = stock_options_blocks_pointer
 	controller.set_gameplay_input_blocked(camera_input_blocked())
 
 func set_camera_cutscene(enabled: bool) -> void:
 	super.set_camera_cutscene(enabled)
-	if is_instance_valid(controller):
+	if not is_instance_valid(_alloy_renderer) and is_instance_valid(controller):
 		controller.set_camera_profile_suspended(enabled)
 
 func apply_camera_profiles() -> void:
-	if is_instance_valid(controller):
+	if not is_instance_valid(_alloy_renderer) and is_instance_valid(controller):
 		controller.set_camera_profiles(render_settings.camera_profiles_enabled, render_settings.camera_profiles)
 func open_entity_inspector() -> void:
 	if stock_options.visible:

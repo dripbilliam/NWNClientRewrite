@@ -40,7 +40,11 @@ internal sealed partial class LiveArea
     private void ReleaseCameraFollow()
     {
         if (_followTarget.IsNull) return;
-        try { CameraService.StopStandalone(Camera); }
+        try
+        {
+            try { CameraDriveService.StopStandalone(); }
+            finally { CameraService.StopStandalone(Camera); }
+        }
         finally
         {
             DbAnimCamera.ReleaseStandalone(Camera);
@@ -81,7 +85,16 @@ internal sealed partial class LiveArea
         if (entering)
         {
             DbAnimCamera.BindStandalone(Camera, target);
-            try { CameraService.StartStandalone(Camera); }
+            try
+            {
+                CameraService.StartStandalone(Camera);
+                try { CameraDriveService.StartStandalone(Camera); }
+                catch
+                {
+                    CameraService.StopStandalone(Camera);
+                    throw;
+                }
+            }
             catch
             {
                 DbAnimCamera.ReleaseStandalone(Camera);

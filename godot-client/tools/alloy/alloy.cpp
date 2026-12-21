@@ -135,6 +135,8 @@ struct Client {
  int (*remove_actor)(int, int64_t);
  int (*seed_actor_run)(int, int64_t, int, int, const char*, double, int, double, double, double);
  int (*seal_actor)(int, int64_t);
+ int (*cx_drive_begin)(int, uint32_t, const int*, int, int*, float*);
+ int (*cx_drive_end)(int, uint32_t, uint32_t, int, int*);
  int (*advance_world_follow)(int, double, int64_t, int, const float*, uint32_t, const float*, const int*, int, const float*, int, double, int*, float*);
  int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
  int (*actor_footstep)(int, int64_t, int, int, int, int, int, int, StepSoundFn, void*);
@@ -512,6 +514,8 @@ void bind_client() {
  bind("SeedActorRun", api.seed_actor_run);
  bind("SealActor", api.seal_actor);
  bind("AdvanceWorldFollow", api.advance_world_follow);
+ bind("CxDriveBegin", api.cx_drive_begin);
+ bind("CxDriveEnd", api.cx_drive_end);
  bind("AdvanceWorldScene", api.advance_world_scene);
  bind("BindActorEvents", api.bind_actor_events);
  bind("UnbindActorEvents", api.unbind_actor_events);
@@ -1478,7 +1482,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 19;
 struct Method {
  Op op;
@@ -1574,6 +1578,8 @@ Method methods[] = {
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
  {Op::SeedActorRun, "seed_actor_run", "iuiisfifff", {"generation", "id", "model", "queue_index", "clip", "speed", "flags", "time", "weight", "transition"}},
  {Op::SealActor, "seal_actor", "iu", {"generation", "id"}},
+ {Op::CxDriveBegin, "cx_drive_begin", "iuI", {"generation", "player", "fields"}},
+ {Op::CxDriveEnd, "cx_drive_end", "iuui", {"generation", "player", "ticket", "sent"}},
  {Op::AdvanceWorldFollow, "advance_world_follow", "iflivuvIFf", {"generation", "delta", "controlled_id", "geometry", "focus", "attached", "orientation", "state", "controls", "fov"}},
  {Op::AdvanceWorldScene, "advance_world_scene", "iflifff", {"generation", "delta", "controlled_id", "geometry", "focus_x", "focus_y", "focus_z"}},
  {Op::BindActorEvents, "bind_actor_events", "iuol", {"generation", "id", "rig", "binding_serial"}},
@@ -2104,6 +2110,28 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.seed_actor_run(integers[0], id, integers[2], integers[3], text[0].c_str(), numbers[5],
                               integers[6], numbers[7], numbers[8], numbers[9]); break;
   case Op::SealActor: rc = client.seal_actor(integers[0], id); break;
+  case Op::CxDriveBegin: {
+   PackedInput fields(args[2], as_indices);
+   int reply[14]{};
+   float facing[3]{};
+   rc = client.cx_drive_begin(integers[0], object_ids[1], fields.indices(), fields.count, reply, facing);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (int i = 0; i < 13; ++i) result->append(Variant(static_cast<int64_t>(reply[i])));
+    result->append(Variant(static_cast<int64_t>(static_cast<uint32_t>(reply[13]))));
+    for (float x : facing) result->append(Variant(static_cast<double>(x)));
+   }
+   break;
+  }
+  case Op::CxDriveEnd: {
+   int reply[11]{};
+   rc = client.cx_drive_end(integers[0], object_ids[1], object_ids[2], integers[3], reply);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (int x : reply) result->append(Variant(static_cast<int64_t>(x)));
+   }
+   break;
+  }
   case Op::AdvanceWorldFollow: {
    float focus[3], direction[3], pose[16]{};
    int receipt[7]{};
@@ -3444,7 +3472,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::JournalNoteInput || method.op == Op::JournalNoteText || method.op == Op::JournalNoteMetrics ||
        method.op == Op::NoteScrollSpan ||
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
-       method.op == Op::AdvanceWorldFollow || method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
+       method.op == Op::AdvanceWorldFollow || method.op == Op::CxDriveBegin || method.op == Op::CxDriveEnd ||
+       method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||
