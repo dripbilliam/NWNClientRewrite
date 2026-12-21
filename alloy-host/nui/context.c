@@ -1,0 +1,110 @@
+/* NWNAnalog's Nuklear allocations. The recorder gets the real context,
+ * command buffer, font texture and upstream entry points. No GL backend. */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#define NK_INCLUDE_FIXED_TYPES
+#define NK_INCLUDE_STANDARD_IO
+#define NK_INCLUDE_STANDARD_VARARGS
+#define NK_INCLUDE_DEFAULT_ALLOCATOR
+#define NK_INCLUDE_VERTEX_BUFFER_OUTPUT
+#define NK_INCLUDE_FONT_BAKING
+#define NK_IMPLEMENTATION
+#include "nuklear.h"
+
+#define API __declspec(dllexport)
+#define CHECK(member, bytes) _Static_assert(offsetof(struct nk_buffer, member) == bytes, "nk_buffer." #member)
+_Static_assert(sizeof(void *) == 8 && sizeof(nk_draw_index) == 2, "CX requires x64 and 16-bit indices");
+_Static_assert(sizeof(struct nk_buffer) == 0x78, "nk_buffer");
+CHECK(type, 0x38);
+CHECK(memory.ptr, 0x40);
+CHECK(memory.size, 0x48);
+CHECK(allocated, 0x58);
+CHECK(needed, 0x60);
+CHECK(calls, 0x68);
+CHECK(size, 0x70);
+_Static_assert(sizeof(struct nk_convert_config) == 0x40, "nk_convert_config");
+_Static_assert(offsetof(struct nk_convert_config, tex_null) == 0x18, "tex_null");
+_Static_assert(offsetof(struct nk_convert_config, vertex_layout) == 0x28, "vertex_layout");
+_Static_assert(sizeof(struct nk_draw_command) == 0x20 && offsetof(struct nk_draw_command, texture) == 0x18, "draw command");
+_Static_assert(sizeof(struct nk_draw_vertex_layout_element) == 0x10, "vertex layout");
+_Static_assert(NK_FORMAT_FLOAT == 6 && NK_FORMAT_R8G8B8A8 == 11 && NK_FORMAT_COUNT == 19, "vertex formats");
+_Static_assert(NK_COMMAND_SCISSOR == 1 && NK_COMMAND_RECT_FILLED == 5 && NK_COMMAND_IMAGE == 17, "NUI commands");
+
+struct nwn_nui {
+    struct nk_context ctx;
+    struct nk_buffer cmds;
+    struct nk_font_atlas atlas;
+    struct nk_font *font;
+    struct nk_draw_null_texture solid;
+    int initialized;
+};
+
+struct nui_inputs {
+    struct nk_context *ctx;
+    struct nk_buffer *cmds;
+    struct nk_draw_null_texture *solid;
+    nk_flags (*convert)(struct nk_context *, struct nk_buffer *, struct nk_buffer *,
+                        struct nk_buffer *, const struct nk_convert_config *);
+    void (*clear)(struct nk_context *);
+};
+
+API void nwn_nui_release(struct nwn_nui *n)
+{
+    if (!n) return;
+    if (n->initialized) {
+        nk_free(&n->ctx);
+        nk_buffer_free(&n->cmds);
+    }
+    if (n->atlas.pixel)
+        nk_font_atlas_end(&n->atlas, nk_handle_ptr(NULL), NULL);
+    nk_font_atlas_clear(&n->atlas);
+    free(n);
+}
+
+/* The returned atlas byte span is borrowed until attach or release. */
+API struct nwn_nui *nwn_nui_bake(void *ttf, int len, float height, const void **pixels, int *w, int *h)
+{
+    if (!ttf || len <= 0 || !(height > 0) || !pixels || !w || !h) return NULL;
+    struct nwn_nui *n = calloc(1, sizeof(*n));
+    if (!n) return NULL;
+    nk_font_atlas_init_default(&n->atlas);
+    nk_font_atlas_begin(&n->atlas);
+    n->font = nk_font_atlas_add_from_memory(&n->atlas, ttf, (nk_size)len, height, NULL);
+    if (!n->font || !(*pixels = nk_font_atlas_bake(&n->atlas, w, h, NK_FONT_ATLAS_RGBA32))) {
+        nwn_nui_release(n);
+        return NULL;
+    }
+    return n;
+}
+
+API int nwn_nui_attach(struct nwn_nui *n, int texture, struct nui_inputs *out)
+{
+    if (!n || !texture || !out || !n->atlas.pixel || n->initialized) return 0;
+    nk_font_atlas_end(&n->atlas, nk_handle_id(texture), &n->solid);
+    nk_font_atlas_cleanup(&n->atlas);
+    if (!nk_init_default(&n->ctx, &n->font->handle)) return 0;
+    nk_buffer_init_default(&n->cmds);
+    n->initialized = 1;
+    if (!n->ctx.memory.memory.ptr || !n->cmds.memory.ptr) return 0;
+    *out = (struct nui_inputs){&n->ctx, &n->cmds, &n->solid, nk_convert, nk_clear};
+    return 1;
+}
+
+API size_t nwn_nui_queued(const struct nwn_nui *n)
+{
+    return n && n->initialized ? n->ctx.memory.allocated : 0;
+}
+
+/* Offsets come from this build, never from the original executable. */
+API const int *nwn_nui_layout(void)
+{
+    static const int layout[] = {
+        sizeof(struct nk_context), offsetof(struct nk_context, delta_time_seconds),
+        offsetof(struct nk_context, draw_list.cmd_count), offsetof(struct nk_context, draw_list.cmd_offset),
+        offsetof(struct nk_context, memory.memory.ptr), offsetof(struct nk_context, memory.allocated),
+        offsetof(struct nk_context, begin), offsetof(struct nk_context, seq),
+        sizeof(struct nk_window), offsetof(struct nk_window, next), NK_WINDOW_HIDDEN
+    };
+    return layout;
+}

@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$RebuildNative)
+param([switch]$RebuildNative, [switch]$CheckNuiInputs)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
@@ -73,6 +73,18 @@ foreach ($lib in 'cxrs', 'cxfsr', 'cxatlas') {
     }
 }
 
+# The test build never overwrites a live client's host assembly or DLL.
+if ($CheckNuiInputs) {
+    $jui = Join-Path $root 'runtime-logs/local-multiplayer-server/override/godot_nui_jui.jui'
+    if (-not (Test-Path -LiteralPath $jui) -or
+        (Get-FileHash -LiteralPath $jui).Hash -cne '0681DDA6631D46B142C472B081FE9F5E8D3507193641694025521E4CD72595C8') {
+        throw 'Expected the resource-backed grandchild from the local GodotNui6 module.'
+    }
+    $out = Join-Path $out 'nui56/isolated'
+    $bin = Join-Path $out 'bin/NWNAnalog.AlloyHost/release_win-x64'
+    & "$PSScriptRoot/build-nui.ps1" -OutputDirectory $bin
+}
+
 $settings = @{
     DOTNET_ROOT = "$tools/dotnet"
     DOTNET_CLI_HOME = "$tools/home"
@@ -90,6 +102,10 @@ try {
     if ($LASTEXITCODE) { throw 'Alloy package restore failed.' }
     & $dotnet build $project --configuration Release --artifacts-path $out --no-restore -p:UseSharedCompilation=false
     if ($LASTEXITCODE) { throw 'Alloy host build failed.' }
+    if ($CheckNuiInputs) {
+        & "$bin/NWNAnalog.AlloyHost.exe" --check-nui-inputs $jui
+        if ($LASTEXITCODE) { throw 'Nuklear input lifetime check failed.' }
+    }
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
 }
