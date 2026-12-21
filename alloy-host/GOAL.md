@@ -316,6 +316,12 @@ The user explicitly approved three #39 conversation connections on the separate 
 - Supply the existing entry and reply paths with the decoded server text, speaker identity and portrait, reply IDs, availability counts, page flags and close events. Keep Interact notification and selection in CX.
 - Use existing window key and clipboard callbacks. Connect only CX's reply, abort, local close and rejection handling to the current game session. CX decides what to send. Use one disposable character on an isolated local server for live verification.
 
+The user explicitly approved three #39 nameplate connections on the separate standalone branch. Verify the pre-change project push and matching bundle before editing. Preserve original executable startup and CX decisions. Use isolated DensePerf for live checks.
+
+- Connect NameplateService startup, HUD and session lifetime, hover and highlight events, speech and quick-chat input and teardown. The ordinary bubble and feedback hooks require the original game. CX keeps its window, channel rules, duration, queue and drawing.
+- Allow PlateTable to read actual object IDs and lifetimes, names, reactions, health, visibility, caption overrides, CX camera and projected anchors, and active damage labels. The original table requires game pointers. Keep selection, placement and release in CX.
+- Supply the standalone catalog for portrait lookup and release and connect optional name clicks to CX's existing Tell editor. A click must not send chat.
+
 For subsequent small exceptions only, the user authorized proceeding after a successful Git push of the pre-change checkpoint. Document the exact need and scope. Push the current NWNAnalog branch with its matching standalone bundle to the project remote and verify the remote commit before making each such change. A local commit alone does not satisfy this condition. Larger exceptions still require explicit approval.
 
 Small standalone keyboard exception for #39 under the pre-change push rule. The spellbook search, loadout name and radial rename controls use shared TextInput, which compares SDL key codes and calls original clipboard functions. The standalone spell menu also checks SDL arrow codes in CascadeMenu. NWNAnalog supplies actual window keys and clipboard callbacks to SpellbookWindowInput, but these controls cannot receive them. After the verified checkpoint, pass those same inputs only to these three spell editors and the spell context menu. Preserve CX editing, selection, navigation and original defaults for all other callers.

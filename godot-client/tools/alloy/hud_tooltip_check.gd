@@ -142,7 +142,11 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 					await RenderingServer.frame_post_draw
 				session.world_input.context_action.call(hit, point)
 		if not desktop.radial_active() or not desktop.is_current():
-			return "CX did not admit the " + source + " menu"
+			return "CX did not admit the " + source + " menu " + str({
+				"foreground":window.has_focus(), "chatFocus":ui.chat._focused, "current":desktop.is_current(),
+				"actor":not desktop.actor().is_empty(), "target":not desktop.target.is_empty(),
+				"modal":ui.modal_order.has_live_top(), "request":desktop.radial_request_id(),
+				"inventory":ui.inventory.alloy_inventory._current(), "failure":desktop.alloy_menu._failure})
 		var request: int = desktop.radial_request_id()
 		while check.is_processing() and not session.closing:
 			await RenderingServer.frame_post_draw

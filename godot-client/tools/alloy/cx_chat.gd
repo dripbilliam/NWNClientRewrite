@@ -275,6 +275,7 @@ func _input(event: InputEvent) -> void:
 			and (not inventory_only or (event is InputEventMouse and blocks_pointer(event.position)))
 	if dialog_only:
 		if not get_window().has_focus(): return
+		inventory_only = false
 		inventory = null
 	elif inventory_only:
 		if not inventory._current() or not get_window().has_focus(): return

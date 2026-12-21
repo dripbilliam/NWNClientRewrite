@@ -136,6 +136,14 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 			return "The member card or rail has another art owner"
 		for button: Button in [bar.up, bar.down]:
 			if not button.call(&"_has_point", button.size * 0.5): return "Native party arrow did not hit " + str(button.name)
+		# A disclosed party card can arrive before the corresponding
+		# creature is actually placed. Require both before testing removal.
+		if visit.has("plateInputs"):
+			result.waiting = "native placement of the disclosed summoned speaker"
+			var placed := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, world, int(row.id))
+			if not placed.get("visible", false): continue
+			if placed.get("connection") != visit.connection: return "Summoned speaker belongs to another connection"
+			visit.plateInputs.associate.witness = [int(row.id), placed.nativeLifetime, placed.knownLifetime]
 		summoned = int(row.id)
 		original_card = weakref(card)
 		original_rail = weakref(bar)
@@ -150,8 +158,8 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 			var facts := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(session.gameplay_ui, world, summoned)
 			if not facts.get("visible", false) or facts.get("connection") != visit.connection:
 				issue = "Summoned member lacks a disclosed speech source before dismissal"
-			else:
-				visit.plateInputs.associate.witness = [summoned, facts.nativeLifetime, facts.knownLifetime]
+			elif visit.plateInputs.associate.witness != [summoned, facts.nativeLifetime, facts.knownLifetime]:
+				issue = "Summoned speaker was replaced before dismissal"
 		result.waiting = "signed unsummon and roster removal"
 		desktop.command({"kind":"native-associate", "targetId":summoned, "command":-10})
 		if not issue.is_empty(): return issue

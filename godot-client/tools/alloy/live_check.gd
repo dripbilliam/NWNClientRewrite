@@ -898,6 +898,22 @@ func _process(_delta: float) -> void:
 					result.pending_window = pending
 					_record()
 				return
+			# The private HUD check sends keyboard events without the
+			# user's normal activating click. Request focus once, and let
+			# the window and live chat publish it before any test inputs.
+			if result.functional_only and result.endpoint == "127.0.0.1:5135" \
+					and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
+				if not result.has("hudFocus"):
+					var focused: bool = session.root.has_focus()
+					result.hudFocus = {"requested":not focused, "admitted":[]}
+					if not focused:
+						session.root.unfocusable = false
+						session.root.grab_focus()
+				var chat = session.gameplay_ui.chat
+				if not session.root.has_focus() or not chat.active() or not chat._focused: return
+				if not result.hudFocus.admitted.has(session.epoch):
+					result.hudFocus.admitted.append(session.epoch)
+					_record()
 			if is_instance_valid(session.environment.sunlight):
 				_fail("Godot sun active during Alloy output")
 				return

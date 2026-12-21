@@ -781,15 +781,17 @@ static func _scroll(check, world, visit: Dictionary, desktop, proof: Dictionary,
 	var trial: Dictionary = proof.details
 	var expected := 0.0
 	var arrow := 14
+	var prior := {}
 	for sample in 4:
-		var current: Variant = await _present(check, world, visit, desktop, 0, proof.height)
+		var current: Variant = await _present(check, world, visit, desktop, 0, proof.height, prior)
 		if current is String: return current
+		prior = current
 		var data: Dictionary = current.statistics.details
 		var limit := float(data.total) - float(data.viewport)
 		if limit <= 0.0: return "The real character details did not fill their CX viewport"
 		var thumb: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_bounds", visit.epoch, int(current.view), 12)
 		if not thumb is Rect2 or not thumb.has_area(): return "Missing CX thumb during character scrolling • " + str(thumb)
-		trial.samples.append({"view":current.view, "document":data.text, "top":data.top, "height":data.viewport,
+		trial.samples.append({"view":current.view, "presents":current.presents, "document":data.text, "top":data.top, "height":data.viewport,
 				"total":data.total, "step":data.step, "vertices":data.vertices, "thumbY":thumb.position.y})
 		if absf(float(data.top) - expected) > 0.6:
 			return "CX did not accept character scroll " + str(trial.samples)
@@ -813,6 +815,7 @@ static func _scroll(check, world, visit: Dictionary, desktop, proof: Dictionary,
 				if data.top > data.step * 3.0 + 0.6:
 					_wheel(window, point, MOUSE_BUTTON_WHEEL_UP)
 				expected = 0.0
+		trial.samples.back().requestedTop = desktop.sheet_frame.alloy_header.details.bar.range_control.value
 	var samples: Array = trial.samples
 	if samples[1].thumbY <= samples[0].thumbY or samples[2].thumbY == samples[1].thumbY \
 			or not is_equal_approx(samples[3].thumbY, samples[0].thumbY):
