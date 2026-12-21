@@ -92,8 +92,13 @@ internal sealed partial class LiveArea : IDisposable
             // follow twice. Panel cameras still carry their GUI riders.
             if (world)
             {
-                if (!SceneDb.ObjScene[obj.Index].IsNull || SceneDb.CamScene[camera.Index] != Facade.SceneId(scene))
+                DbId owner = SceneDb.CamScene[camera.Index];
+                if (!SceneDb.ObjScene[obj.Index].IsNull || !SceneDb.Scenes.Valid(owner) ||
+                    owner != Facade.SceneId(scene) || !SceneDb.SceneIsWorld[owner.Index])
                     throw new InvalidOperationException("Incorrect CX world camera scene ownership.");
+                // The camera itself joined the scene, not its embedded Gob.
+                // Give CX the actual scene kind for its shell retirement policy.
+                SeamShell.NoteScene(view, SceneDb.SceneIsWorld[owner.Index]);
                 WorldShaderInputs.BindWorldInputs(camera);
             }
             else ObjectSlots.JoinScene(obj, new CX.Engine.Camera(view).GobSub, Facade.SceneId(scene), scene);

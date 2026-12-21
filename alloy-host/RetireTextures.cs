@@ -6,11 +6,11 @@ internal static class TextureRetirement
 {
     // A world departs before its source. Previews can close the source
     // directly, and pregame catalogs never enter the module gate.
-    internal static void LeaveModule()
+    internal static bool LeaveModule()
     {
-        if (!CX.Framework.GameGate.InModule) return;
+        if (!CX.Framework.GameGate.InModule) return false;
         CX.Framework.GameGate.InModule = false;
-        CX.Alloy.CasterPass.OnPassSlot();
+        return CX.Alloy.AlloyRenderer.RetireStandaloneModule();
     }
 
     // ModuleEdge invalidates idle slots. A detached slot, however, can still accept

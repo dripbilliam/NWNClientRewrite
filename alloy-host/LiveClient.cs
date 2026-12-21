@@ -593,8 +593,8 @@ public static unsafe partial class LiveClient
                 int observed = 0, survivors = 0;
                 var referenced = _modelCheck?.Held(out observed);
                 int lastFrame = AlloyRenderer.FrameSeq;
-                TextureRetirement.LeaveModule();
-                bool presented = AlloyRenderer.RetireStandaloneModule();
+                int lastShadowFrame = CasterPass.ShadowObservation.Frame;
+                bool presented = TextureRetirement.LeaveModule();
                 if (!presented)
                 {
                     // A failed or unpresented area can own catalog entries
@@ -602,9 +602,9 @@ public static unsafe partial class LiveClient
                     DbFeed.ModuleEdge(_log);
                     Programs.State.SpliceStale = true;
                 }
-                if (AlloyRenderer.FrameSeq != lastFrame)
-                    throw new InvalidOperationException("Module retirement advanced the CX frame.");
-                if (_modelCheck != null) _log?.Info($"Standalone catalog retirement: presented={presented}, frame unchanged.");
+                if (AlloyRenderer.FrameSeq != lastFrame || CasterPass.ShadowObservation.Frame != lastShadowFrame)
+                    throw new InvalidOperationException("Module retirement advanced a CX frame or shadow pass.");
+                if (_modelCheck != null) _log?.Info($"Standalone catalog retirement: presented={presented}, frame and shadow pass unchanged.");
                 // Folding before eviction offers the outgoing tile meshes to MeshChart again
                 // after the scene has revoked its jobs. Let CX free those ranges first.
                 DbFeed.FoldFrame();

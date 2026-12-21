@@ -75,6 +75,7 @@ internal static unsafe partial class TexRegistry
         try
         {
             FrameSnapshot.ReleaseStandaloneNoise();
+            if (NWNAnalog.AlloyHost.TextureRetirement.LeaveModule()) return;
             if (SessionSource is NWNAnalog.AlloyHost.InstalledScene) DbFeed.ModuleEdge(null);
             else ModuleEdge();
         }
