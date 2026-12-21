@@ -2760,7 +2760,9 @@ async function finish(reason){
   }
   else if(message.kind==='reply'){
    if(actionQuickbarCheck){report.quickbarDialogTimeline??=[];if(report.quickbarDialogTimeline.length<64)report.quickbarDialogTimeline.push({at:Date.now(),direction:'client',kind:'reply',entryId:message.entryId,replyId:message.replyId,abort:message.abort});}
-   const result=await(await import('./native-dialog-input.mjs')).submitNativeDialogReply(session,{...scope,entryId:message.entryId,replyId:message.replyId,abort:message.abort},value=>send({kind:'ui-protocol',generation:message.generation,message:value,dialogResynchronization:true}));
+   const result=await(await import('./native-dialog-input.mjs')).submitNativeDialogReply(session,
+    {...scope,actorId:message.actorId,ownerId:message.ownerId,entryId:message.entryId,replyId:message.replyId,abort:message.abort},
+    value=>send({kind:'ui-protocol',generation:message.generation,message:value,dialogResynchronization:true}),{alloyRenderer});
    if(actionQuickbarCheck&&report.quickbarDialogTimeline.length<64)report.quickbarDialogTimeline.push({at:Date.now(),direction:'result',kind:'reply',resynchronized:result.resynchronized??false});
    if(conversationFixture)(report.conversationSubmissions??=[]).push({entryId:message.entryId,replyId:message.replyId,
     abort:message.abort,sent:result.sent===true,resynchronized:result.resynchronized===true});

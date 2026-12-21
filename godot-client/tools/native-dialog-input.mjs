@@ -1,7 +1,7 @@
 // Protocol-only UI resynchronization. The original server/session still owns
 // offered replies, dialogue state and every transmitted choice.
-export async function submitNativeDialogReply(session,request,emit){
- try{return await session.replyDialog(request);}
+export async function submitNativeDialogReply(session,request,emit,{alloyRenderer=false}={}){
+ try{return await session.replyDialog(request,{alloyRenderer});}
  catch(error){
   if(error.message!=='Native dialog reply is stale or unavailable')throw error;
   const current=session.dialog;

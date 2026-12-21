@@ -2683,10 +2683,10 @@ func receive_profiled(message: Dictionary) -> void:
 					gameplay_ui.desktop.sort_spells_query=func() -> bool: return render_settings.sort_spellbook_spells
 				gameplay_ui.desktop.players_frame.popup.bind_preferences(render_settings)
 				var shadow_updates: Array[Callable] = [
-					gameplay_ui.conversation_skin.set_text_shadow,
 					gameplay_ui.inventory.frame_skin.fonts.set_item_count_shadow,
 				]
 				if not gameplay_ui.alloy_party:
+					shadow_updates.append(gameplay_ui.conversation_skin.set_text_shadow)
 					shadow_updates.append(gameplay_ui.inventory_windows.alternate.frame_skin.fonts.set_item_count_shadow)
 				for update_shadow in shadow_updates:
 					if not render_settings.dialog_text_shadow_changed.is_connected(update_shadow):

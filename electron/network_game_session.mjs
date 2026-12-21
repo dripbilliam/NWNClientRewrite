@@ -419,13 +419,28 @@ export class NetworkGameSession extends EventEmitter {
   if(playerAccount!==undefined&&(request.channel!==4||typeof playerAccount!=='string'||this.world.players.get(request.playerId)?.name!==playerAccount))throw Error('That native Tell player has changed');
   await this.peer.sendGameMessage(chatRequest(request));return{sent:true};
  }
- async replyDialog({areaId,areaGeneration,entryId,replyId,abort=false}){
-  this.controlledActor(areaId,areaGeneration);const dialog=this.dialog,choices=dialog?.replies;
-  if(!choices||choices.entryId!==entryId||![true,false].includes(abort)||(!abort&&!choices.replies.some(r=>r.id===replyId)&&!(choices.replies.length===0&&replyId===0xffffffff)))throw new Error('Native dialog reply is stale or unavailable');
-  // Native Escape chooses the first reply instead of aborting when the
-  // secondary reply count equals one (6f81e0 / panel fieldbc0).
-  if(abort&&choices.secondCount===1){replyId=choices.replies[0]?.id??0xffffffff;abort=false;}
-  await this.peer.sendGameMessage(dialogReplyRequest({ownerId:dialog.ownerId,entryId,replyId:abort?0xffffffff:replyId,abort}));return{sent:true};
+ async replyDialog({areaId,areaGeneration,actorId,ownerId,entryId,replyId,abort},{alloyRenderer=false}={}){
+  const actor=this.controlledActor(areaId,areaGeneration),dialog=this.dialog,choices=dialog?.replies;
+  if(!choices||choices.entryId!==entryId)throw Error('Native dialog reply is stale or unavailable');
+  if(alloyRenderer){
+   // CX already chose the wire operation. Only the first server list contains
+   // available replies. The second is history, and an empty page closes locally.
+   if(actorId!==actor.id||ownerId!==dialog.ownerId||ownerId===OBJECT_INVALID||
+      typeof abort!=='boolean'||!choices.replies.length||
+      (abort?replyId!==0xffffffff:replyId===0xffffffff||
+       !choices.replies.some((row,i)=>i<choices.firstCount&&row.id===replyId)))
+    throw Error('Native dialog reply is stale or unavailable');
+  }else{
+   ownerId=dialog.ownerId;
+   if(abort===undefined)abort=false;
+   if(typeof abort!=='boolean'||(!abort&&!choices.replies.some(r=>r.id===replyId)&&!(choices.replies.length===0&&replyId===0xffffffff)))
+    throw Error('Native dialog reply is stale or unavailable');
+   // The original Godot route handles Escape with one secondary reply
+   // by choosing the first reply (6f81e0 / panel fieldbc0).
+   if(abort&&choices.secondCount===1){replyId=choices.replies[0]?.id??0xffffffff;abort=false;}
+   else if(abort)replyId=0xffffffff;
+  }
+  await this.peer.sendGameMessage(dialogReplyRequest({ownerId,entryId,replyId,abort}));return{sent:true};
  }
  controlledActor(areaId,areaGeneration){
   const id=this.world.localObjectId,actor=this.world.registry.get(id);

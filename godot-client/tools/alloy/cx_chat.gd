@@ -14,6 +14,7 @@ const KEYS := [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE, KEY_BACKSPACE, KEY_DELETE,
 	KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_SLASH]
 
 var ui
+var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
 var generation := -1
 var view := 0
 var keyboard := false
@@ -111,6 +112,7 @@ func sync(epoch: int, timing: Dictionary) -> String:
 	return _receive()
 
 func retire() -> void:
+	dialog.retire()
 	suspend_input()
 	generation = -1
 	keyboard = false
@@ -182,7 +184,7 @@ func _receive() -> String:
 	while _attached():
 		var event: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_event", generation, view)
 		if not event is Array: return str(event)
-		if event.is_empty(): return ""
+		if event.is_empty(): return dialog.receive(self)
 		match event[0]:
 			"notice":
 				append_message({"text":event[4], "system":true})
@@ -282,10 +284,16 @@ func _input(event: InputEvent) -> void:
 		if event.echo and key in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]: return
 		var paste := DisplayServer.clipboard_get() if keyboard and event.ctrl_pressed and key == KEY_V else ""
 		var entered := String.chr(event.unicode) if event.unicode >= 32 and event.unicode != 127 else ""
-		if not keyboard and is_instance_valid(spells) and spells.key_input(event, key, entered):
+		var in_dialog: bool = not inventory_only and ui.conversation.opened
+		# An entry alone has no accepted page. Never let a key close a
+		# stale window while its server replacement is waiting to publish.
+		if in_dialog and not keyboard and dialog.waiting(ui):
 			get_viewport().set_input_as_handled()
 			return
-		if not keyboard and is_instance_valid(inventory) and inventory.key_input(key, event.shift_pressed,
+		if not in_dialog and not keyboard and is_instance_valid(spells) and spells.key_input(event, key, entered):
+			get_viewport().set_input_as_handled()
+			return
+		if not in_dialog and not keyboard and is_instance_valid(inventory) and inventory.key_input(key, event.shift_pressed,
 				event.ctrl_pressed, event.alt_pressed, entered):
 			get_viewport().set_input_as_handled()
 			return
@@ -293,6 +301,12 @@ func _input(event: InputEvent) -> void:
 		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_key", generation, view, key,
 			int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), entered, paste)
 	elif event is InputEventMouseMotion or event is InputEventMouseButton:
+		if event is InputEventMouseButton and event.pressed:
+			if ui.conversation.visible and ui.conversation.custom_panel_active() \
+					and ui.conversation.get_global_rect().has_point(event.position): return
+			if not inventory_only and ui.conversation.opened and dialog.waiting(ui) and blocks_pointer(event.position):
+				get_viewport().set_input_as_handled()
+				return
 		var button := 0
 		var wheel := 0
 		var down := false

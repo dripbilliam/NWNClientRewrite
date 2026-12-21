@@ -109,6 +109,8 @@ function verifyConversation(report, value) {
   }
   const page = check.pages[i], n = page?.native, count = i === 1 ? 1 : 2;
   const entry = events[at++], offer = events[at++];
+  if (typeof n?.bodyHex !== 'string' || !/^(?:[a-f0-9]{2})+$/.test(n.bodyHex)) return false;
+  const text = Buffer.from(n.bodyHex,'hex').toString('utf8');
   if (entry?.kind !== 'dialog-entry' || entry.major !== 20 || entry.minor !== 1 ||
       entry.speakerId !== check.speaker || entry.ownerId !== check.speaker || entry.entry !== entries[i] ||
       offer?.kind !== 'dialog-replies' || offer.major !== 20 || offer.minor !== 2 ||
@@ -118,8 +120,8 @@ function verifyConversation(report, value) {
       new Set(offer.replies).size !== count || !offer.replies.every((id,j) => uint(id) &&
        page.replies[j] === id && n.rows[j]?.id === id && n.rows[j].selectable === (j < offer.firstCount)) ||
       n.visible !== true || n.open !== true || n.owner !== check.speaker || n.page !== offer.entryId ||
-      !positive(n.vertices) || n.speakerName !== 'Native Speaker' || typeof n.text !== 'string' ||
-      !n.text.includes(entries[i]) || (i !== 1 && !n.text.includes('token-ready')) ||
+      !positive(n.vertices) || n.speakerName !== 'Native Speaker' || check.pointerAccepted !== true ||
+      !text.includes(entries[i]) || (i !== 1 && !text.includes('token-ready')) ||
       (i === 1 && n.rows[0].hit !== true) || !positive(n.serial) || n.serial <= serial) return false;
   serial = n.serial;
   const row = events[at++], result = sent[i], abort = i === 2, reply = abort ? 0xffffffff : offer.replies[0];

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
+using CX.Services.Dialog;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
@@ -22,8 +23,12 @@ public static unsafe partial class LiveClient
 
     internal static void ReleaseChat()
     {
-        try { ChatService.ReleaseStandalone(); }
-        finally { _chat = null; }
+        try { ReleaseDialog(); }
+        finally
+        {
+            try { ChatService.ReleaseStandalone(); }
+            finally { _chat = null; }
+        }
     }
 
     [UnmanagedCallersOnly]
@@ -50,6 +55,7 @@ public static unsafe partial class LiveClient
                 catch { ReleaseChat(); throw; }
             }
             if (!ChatService.StandaloneAreaActive) ChatService.BeginStandaloneArea();
+            StartDialog(_chat, (uint)keys[2], (uint)keys[6]);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -130,7 +136,10 @@ public static unsafe partial class LiveClient
             chat.Paste = Text(paste);
             try
             {
-                bool handled = key > 0 && ChatService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
+                bool handled = key > 0 && chat.Focused && !ChatService.WantsKey && DialogService.StandaloneVisible &&
+                    DialogService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
+                if (!handled && key > 0)
+                    handled = ChatService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
                 if (!handled && *entered != 0) handled = ChatService.StandaloneText(Text(entered));
                 *result = (handled ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
             }
@@ -165,7 +174,8 @@ public static unsafe partial class LiveClient
         try
         {
             Chat(generation, view);
-            *result = ChatService.OwnsStandaloneWindow(UiHost.HitTest(x, y)) ? 1 : 0;
+            var hit = UiHost.HitTest(x, y);
+            *result = ChatService.OwnsStandaloneWindow(hit) || hit != null && hit == DialogService.StandaloneWindow ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

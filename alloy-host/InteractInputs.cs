@@ -123,19 +123,6 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxInteractConversation(int generation, long view, uint speaker)
-    {
-        try
-        {
-            var input = CurrentInteract(generation, view).Active!;
-            InteractInput.ConversationOpened(speaker);
-            ++input.Conversations;
-            return 0;
-        }
-        catch (Exception error) { return Fail(error); }
-    }
-
-    [UnmanagedCallersOnly]
     public static int CxInteractEnd(int generation, long view)
     {
         try

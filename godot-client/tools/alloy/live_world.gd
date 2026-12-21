@@ -1464,6 +1464,10 @@ func _process(delta: float) -> void:
 	var wind: Array = wind_source.parameters.wind
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	if not present_world(delta, int(world.controlled_id), timing.now_ms, wind): return
+	# The original conversation admission reads the active HUD gate. The
+	# current frame publishes that gate when CX accepts its world view.
+	var chat = session.gameplay_ui.chat
+	if not _accept(chat.dialog.sync(chat)): return
 	if not _accept(QuickbarPanel.presented(session.gameplay_ui, _generation, _hud_pixel)): return
 	var ui = session.gameplay_ui
 	if is_instance_valid(ui) and ui.alloy_party and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.action_queue):

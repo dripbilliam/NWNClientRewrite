@@ -22,13 +22,13 @@ var _rank := Label.new()
 var _points := Label.new()
 var _points_card: PanelContainer
 var _scroll := ScrollContainer.new()
-var _list := VBoxContainer.new()
-var _caption := Label.new()
+var _list: VBoxContainer
+var _caption: Label
 var _footer := HBoxContainer.new()
 var _status := Label.new()
 var _buttons: Array[Button] = []
 
-func setup() -> void:
+func setup(search_only := false) -> void:
 	setup_surface()
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 9)
@@ -62,20 +62,23 @@ func setup() -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(_scroll)
-	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_scroll.add_child(_list)
+	if not search_only:
+		_list = VBoxContainer.new()
+		_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_scroll.add_child(_list)
+		_caption = Label.new()
+		_caption.add_theme_color_override("font_color", BRASS)
+		_list.add_child(_caption)
+		_caption.text = tr("Choose an action")
+		_prompt_card = _card(Color("22231b"), Color("504932"))
+		_list.add_child(_prompt_card)
+		_prompt = ServerText.label({}, 0)
+		_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_prompt_card.add_child(_prompt)
 	_results.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_results.add_theme_constant_override("separation", 5)
 	_scroll.add_child(_results)
-	_caption.add_theme_color_override("font_color", BRASS)
-	_list.add_child(_caption)
-	_caption.text = tr("Choose an action")
-	_prompt_card = _card(Color("22231b"), Color("504932"))
-	_list.add_child(_prompt_card)
-	_prompt = ServerText.label({}, 0)
-	_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_prompt_card.add_child(_prompt)
 	var rule := ColorRect.new()
 	rule.custom_minimum_size.y = 1
 	rule.color = Color("5c4d34")
@@ -111,20 +114,22 @@ func _add_stat(parent: HBoxContainer, caption: String, value: Label) -> PanelCon
 	return card
 
 func render(details: Dictionary, prompt: Dictionary, rows: Array, busy: bool) -> void:
-	var compact := not bool(details.root) and rows.size() > 6
-	_list.add_theme_constant_override("separation", 3 if compact else 6)
 	_stats.visible = details.root
-	_caption.visible = details.root
 	_search.visible = details.root
-	_prompt_card.visible = not details.root and not str(prompt.get("text", "")).is_empty()
 	if details.root:
 		_rank.text = str(details.rank)
 		_points.text = str(details.points)
 		_points_card.visible = int(details.points) >= 0
-	else:
-		ServerText.set_text(_prompt, prompt)
 	_search.text = ""
 	_filter("")
+	if _list == null:
+		set_busy(busy)
+		return
+	var compact := not bool(details.root) and rows.size() > 6
+	_list.add_theme_constant_override("separation", 3 if compact else 6)
+	_caption.visible = details.root
+	_prompt_card.visible = not details.root and not str(prompt.get("text", "")).is_empty()
+	if not details.root: ServerText.set_text(_prompt, prompt)
 	for button in _buttons:
 		button.get_parent().remove_child(button)
 		button.queue_free()
@@ -178,7 +183,7 @@ func _filter(query: String) -> void:
 	_matches = RecipeIndex.search(query, RecipeIndex.Data.RECIPES.size())
 	_offset = 0
 	_results.visible = not query.strip_edges().is_empty()
-	_list.visible = not _results.visible
+	if _list != null: _list.visible = not _results.visible
 	_show_page()
 
 func _turn_page(direction: int) -> void:

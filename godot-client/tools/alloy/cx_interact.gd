@@ -113,10 +113,6 @@ func sync(epoch: int, visible := true) -> String:
 	if visible and not session._alloy_renderer.free_active(): mouse.sync(self)
 	return _failure
 
-func conversation_opened(owner: int) -> void:
-	if not _current() or not _failure.is_empty(): return
-	_failure = ClassDB.class_call_static(BACKEND, &"cx_interact_conversation", generation, view, owner)
-
 func release(code: int) -> void:
 	if _last_view == 0 or code == 0 or not _failure.is_empty(): return
 	_failure = ClassDB.class_call_static(BACKEND, &"cx_interact_up", code)

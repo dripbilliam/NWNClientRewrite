@@ -25,7 +25,10 @@ var reply_available: Array[bool] = []
 var rows: Array=[]
 var serial:=0
 var local_end:=false
+var owner_id:=-1
+var actor_id:=-1
 var speaker_id:=-1
+var _alloy := false
 var native_skin
 var modal_order
 var entry_rich: Dictionary={}
@@ -46,8 +49,17 @@ var _custom_resize_origin := Vector2.ZERO
 var _custom_resize_previous := Vector2.ZERO
 var _custom_resizing := false
 
-func setup(storage: String = "user://native-menu-layout.cfg") -> void:
+func setup(storage: String = "user://native-menu-layout.cfg", alloy: bool = false) -> void:
 	close_hides = false
+	_alloy = alloy
+	if _alloy:
+		# CX owns the whole conversation window. Only the optional Arelith
+		# helpers need a separate movable surface.
+		settings_path = storage
+		set_process_input(false)
+		set_process_unhandled_key_input(false)
+		reset()
+		return
 	configure("Conversation", "local-dialog", Vector2(550, 200), storage)
 	body = Text.label({}, 540)
 	body.custom_minimum_size.y = 75
@@ -68,9 +80,10 @@ func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 	reset()
 
 func clear_replies() -> void:
-	for child in replies.get_children():
-		replies.remove_child(child)
-		child.queue_free()
+	if not _alloy:
+		for child in replies.get_children():
+			replies.remove_child(child)
+			child.queue_free()
 	reply_ids.clear()
 	reply_available.clear(); rows.clear()
 
@@ -81,27 +94,28 @@ func reset_scroll(child: Control) -> void:
 
 func reset() -> void:
 	_set_crafting({})
-	serial+=1; local_end=false; speaker_id=-1
+	serial+=1; local_end=false; owner_id=-1; actor_id=-1; speaker_id=-1
 	opened = false
 	entry_id = -1
 	pending = false
 	clear_replies()
 	_set_door_state({})
-	body.clear()
-	entry_rich.clear()
+	if not _alloy: body.clear()
+	entry_rich = {}
 	if is_instance_valid(failure_notice): failure_notice.hide()
 	hide()
 
 func present_if_ready() -> void:
 	if not opened: hide(); return
 	if custom_panel_active():
-		window_column.hide()
+		if not _alloy: window_column.hide()
 		if is_instance_valid(native_skin) and is_instance_valid(native_skin.stage):
 			native_skin.stage.hide()
 		_custom_panel.show()
 		show()
 		move_to_front()
 		return
+	if _alloy: hide(); return
 	if is_instance_valid(native_skin):
 		var failure: String=native_skin.art_failure()
 		if not failure.is_empty():
@@ -120,40 +134,48 @@ func present(message: Dictionary) -> void:
 		"dialog-close": reset()
 		"dialog-entry":
 			serial+=1; speaker_id=int(message.get("speakerId",-1)); local_end=false
+			owner_id = int(message.get("ownerId", -1))
+			actor_id = int(message.get("actorId", -1))
 			opened = true
 			entry_id = -1
 			pending = false
-			end_button.disabled = true
 			clear_replies()
 			_set_door_state({})
-			entry_rich=message.get("rich", {"text": message.get("text", "")}).duplicate(true)
-			Text.set_text(body, entry_rich)
+			if _alloy:
+				entry_rich = message.get("rich", {})
+			else:
+				end_button.disabled = true
+				entry_rich=message.get("rich", {"text": message.get("text", "")}).duplicate(true)
+				Text.set_text(body, entry_rich)
+				reset_scroll(body)
+				reset_scroll(replies)
 			_set_crafting(message.get("crafting", {}))
-			reset_scroll(body)
-			reset_scroll(replies)
 			present_if_ready()
 			rendered.emit(str(message.kind))
 		"dialog-replies":
 			if not opened:
 				return
 			var next_entry_id := int(message.entryId)
-			if entry_id >= 0 and next_entry_id != entry_id:
+			if not _alloy and entry_id >= 0 and next_entry_id != entry_id:
 				reset_scroll(replies)
 			clear_replies()
 			serial+=1; local_end=bool(message.get("localEnd",false))
 			entry_id = next_entry_id
 			pending = false
-			end_button.disabled = false
+			if not _alloy: end_button.disabled = false
 			for row in message.replies:
 				var reply_id := int(row.id)
-				var server_available := bool(row.get("server_available", row.get("available", true)))
-				var bound:=serial; var index:=reply_ids.size()
 				reply_ids.append(reply_id)
+				if _alloy and not crafting_panel_active() and not message.has("door_checks"):
+					continue
+				var server_available := bool(row.get("server_available", row.get("available", not _alloy)))
 				reply_available.append(server_available)
 				var presentation_row: Dictionary = row.duplicate(true)
 				presentation_row["server_available"] = server_available
 				presentation_row["available"] = server_available
 				rows.append(presentation_row)
+				if _alloy: continue
+				var bound:=serial; var index:=reply_ids.size()-1
 				var button := Text.reply_button(row.get("rich", {"text": row.get("text", "")}), reply_ids.size())
 				button.disabled=not server_available
 				var handle: WeakRef=weakref(button)
@@ -169,35 +191,41 @@ func present(message: Dictionary) -> void:
 					_set_crafting({})
 				else:
 					crafting.confirmed = true
-					_craft_panel.render(crafting, entry_rich, rows, false)
+					if not _alloy or crafting.root:
+						_show_crafting(false)
+					elif _custom_panel != null and _custom_panel == _craft_panel:
+						_close_custom_panel()
 			rendered.emit(str(message.kind))
-			if custom_panel_active():
+			if custom_panel_active() or _alloy:
 				present_if_ready()
 		"dialog-error":
 			if int(message.get("entryId", -1)) != entry_id:
 				return
 			pending = false
-			for index in replies.get_child_count(): replies.get_child(index).disabled=not reply_available[index]
+			if not _alloy:
+				for index in replies.get_child_count(): replies.get_child(index).disabled=not reply_available[index]
+				end_button.disabled = entry_id < 0
 			if door_panel_active():
 				_door_state["can_repeat"] = false
 				var failure := str(message.get("text", "")).strip_edges()
 				_door_state["error"] = tr("The server did not accept that choice.") if failure.is_empty() else failure
 				_render_door_panel()
-			if crafting_panel_active():
+			if _custom_panel != null and _custom_panel == _craft_panel:
 				_craft_panel.set_busy(false, str(message.get("text", tr("Choice unavailable."))))
-			end_button.disabled = entry_id < 0
 			rendered.emit(str(message.kind))
 		"dialog-selected":
+			if _alloy and not crafting_panel_active(): return
 			# Original6fbbc0 updates the matching reply, not the speaker's entry.
 			if opened and int(message.get("field1",-1))==entry_id:
 				var found:=-1
-				for index in reply_ids.size():
+				for index in rows.size():
 					if reply_ids[index]==int(message.field0): found=index; break
 				if found>=0:
 					rows[found].rich=message.get("rich",{}); rows[found].selected=true
-				else:
+				elif not _alloy:
 					reply_ids.append(int(message.field0)); reply_available.append(false); rows.append({"id":int(message.field0),"rich":message.get("rich",{}),"available":false,"server_available":false,"selected":true,"offered":false})
 					var button:=Text.reply_button(message.get("rich",{}),reply_ids.size()); button.disabled=true; replies.add_child(button)
+				if _alloy: return
 				if door_panel_active():
 					_render_door_panel()
 				elif crafting_panel_active() and not pending:
@@ -219,17 +247,26 @@ func release_crafting_panel() -> void:
 func _set_crafting(details: Dictionary) -> void:
 	var was_active := crafting_panel_active()
 	crafting = details.duplicate()
+	if _alloy:
+		# Retain the workstation's scope across pages. Only show search
+		# once the real, selectable production-by-ID offer has arrived.
+		if _custom_panel != null and _custom_panel == _craft_panel:
+			_close_custom_panel()
+		return
 	if crafting.is_empty():
 		if was_active: _close_custom_panel()
 		return
+	_show_crafting(true)
+
+func _show_crafting(waiting: bool) -> void:
 	if not is_instance_valid(_craft_panel):
 		_craft_panel = CraftPanel.new()
-		_craft_panel.setup()
+		_craft_panel.setup(_alloy)
 		_craft_panel.header.gui_input.connect(_title_input)
 		_craft_panel.recipe_selected.connect(recipe_selected.emit)
 		_attach_custom_panel(_craft_panel)
-	_craft_panel.render(crafting, entry_rich, [], true)
-	if not was_active:
+	_craft_panel.render(crafting, entry_rich, rows, waiting)
+	if _custom_panel != _craft_panel:
 		_open_custom_panel(_craft_panel, CRAFT_SIZE_KEY, CRAFT_PREFERRED_SIZE)
 
 func door_panel_active() -> bool:
@@ -254,12 +291,12 @@ func _set_door_state(state: Dictionary) -> void:
 	if not was_active and not active:
 		return
 	var blocked_ids: Array = _door_state.get("policy_blocked_ids", [])
-	for index in reply_ids.size():
+	for index in rows.size():
 		var row: Dictionary = rows[index]
 		var enabled := bool(row.get("server_available", true)) and not blocked_ids.has(reply_ids[index])
 		row["available"] = enabled
 		reply_available[index] = enabled
-		replies.get_child(index).disabled = pending or not enabled
+		if not _alloy: replies.get_child(index).disabled = pending or not enabled
 	if active:
 		if not was_active:
 			_set_crafting({})
@@ -271,20 +308,26 @@ func _set_door_state(state: Dictionary) -> void:
 func _open_door_panel() -> void:
 	if not is_instance_valid(_door_panel):
 		_door_panel = DoorPanel.new()
-		_door_panel.setup()
+		_door_panel.setup(_alloy)
+		if _alloy: _door_panel.header.gui_input.connect(_title_input)
 		_door_panel.check_again_requested.connect(door_check_again_requested.emit)
 		_door_panel.override_requested.connect(door_override_requested.emit)
 		_attach_custom_panel(_door_panel)
 	_open_custom_panel(_door_panel, DOOR_SIZE_KEY, DOOR_PREFERRED_SIZE)
 
 func _attach_custom_panel(panel: DialogPanel) -> void:
-	panel.requested.connect(choose)
+	if not _alloy: panel.requested.connect(choose)
 	panel.resize_started.connect(_begin_custom_resize)
 	panel.resize_changed.connect(_resize_custom_panel)
 	panel.resize_finished.connect(_finish_custom_resize)
 	add_child(panel)
 
 func _open_custom_panel(panel: DialogPanel, key: String, preferred: Vector2) -> void:
+	if _alloy:
+		if layout_key.is_empty():
+			configure_placement("", "local-dialog-assist", Vector2(12, 100), settings_path)
+			add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		set_process_input(true)
 	_custom_panel = panel
 	_size_key = key
 	_custom_preferred_size = _saved_sizes.get(key, preferred)
@@ -295,7 +338,7 @@ func _open_custom_panel(panel: DialogPanel, key: String, preferred: Vector2) -> 
 	_stock_dialog_size = size
 	_stock_dialog_position = position
 	custom_minimum_size = Vector2.ZERO
-	window_column.hide()
+	if not _alloy: window_column.hide()
 	if is_instance_valid(native_skin) and is_instance_valid(native_skin.stage):
 		native_skin.stage.hide()
 	_custom_panel.show()
@@ -307,6 +350,11 @@ func _close_custom_panel() -> void:
 	_custom_panel = null
 	custom_minimum_size = _stock_dialog_minimum_size
 	size = _stock_dialog_size
+	if _alloy:
+		dragging = false
+		set_process_input(false)
+		hide()
+		return
 	if not stock_window_position:
 		position = _stock_dialog_position
 	window_column.visible = not is_instance_valid(native_skin) or not is_instance_valid(native_skin.stage)
@@ -314,6 +362,9 @@ func _close_custom_panel() -> void:
 func _render_door_panel() -> void:
 	var panel_state := _door_state.duplicate()
 	panel_state["busy"] = pending or bool(_door_state.get("busy", false))
+	if _alloy:
+		_door_panel.render({}, panel_state)
+		return
 	var trap_id := int(_door_state.get("trap_reply_id", -1))
 	var primary_ids: Array = _door_state.get("primary_reply_ids", [])
 	var choices: Array[Dictionary] = []
@@ -335,7 +386,7 @@ func _render_door_panel() -> void:
 
 func _clamp() -> void:
 	if not custom_panel_active():
-		super._clamp()
+		if not _alloy: super._clamp()
 		return
 	_fit_custom_panel(_custom_preferred_size)
 	if stock_window_position or _custom_resizing:
@@ -407,11 +458,27 @@ func _load_custom_size() -> void:
 		_custom_preferred_size = saved
 
 func available(reply_id: int) -> bool:
-	for index in reply_ids.size():
+	for index in reply_available.size():
 		if reply_ids[index]==reply_id and reply_available[index]: return true
 	return false
+
+func receive_cx(owner: int, page: int, reply: int, abort: bool) -> bool:
+	if not _alloy or not opened or pending or local_end or actor_id < 0 or owner < 0 or page < 0 \
+			or owner != owner_id or page != entry_id:
+		return false
+	# CX selected the reply. Only Arelith's live door policy may veto it.
+	if not abort and door_reply_allowed.is_valid() and not door_reply_allowed.call(reply):
+		return false
+	mark_reply_pending()
+	request.emit({"kind":"reply", "actorId":actor_id, "ownerId":owner_id, "entryId":entry_id,
+		"replyId":reply, "abort":abort})
+	return true
+
 func choose(reply_id: int, abort: bool = false) -> void:
 	if not opened or entry_id < 0 or pending or not abort and not available(reply_id):
+		return
+	if _alloy:
+		receive_cx(owner_id, entry_id, reply_id, abort)
 		return
 	if not abort and door_reply_allowed.is_valid() and not door_reply_allowed.call(reply_id):
 		return
@@ -421,13 +488,14 @@ func choose(reply_id: int, abort: bool = false) -> void:
 
 func mark_reply_pending() -> void:
 	pending = true
-	for button in replies.get_children():
-		button.disabled = true
+	if not _alloy:
+		for button in replies.get_children():
+			button.disabled = true
+		end_button.disabled = true
 	if door_panel_active():
 		_door_state.erase("error")
 		_render_door_panel()
-	if crafting_panel_active(): _craft_panel.set_busy(true)
-	end_button.disabled = true
+	if _custom_panel != null and _custom_panel == _craft_panel: _craft_panel.set_busy(true)
 	rendered.emit("dialog-pending")
 
 func _title_input(event: InputEvent) -> void:
@@ -446,7 +514,7 @@ func _save() -> void:
 	super._save()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not visible or not event is InputEventKey or not event.pressed or event.echo:
+	if _alloy or not visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit:

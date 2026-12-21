@@ -197,7 +197,12 @@ struct Client {
  int (*cx_mouse_walk)(int, int64_t, int*);
  int (*cx_mouse_hide)(int, int64_t, uint32_t, int*);
  int (*cx_interact_up)(int);
- int (*cx_interact_conversation)(int, int64_t, uint32_t);
+ int (*cx_dialog_entry)(int, int64_t, int, uint32_t, uint32_t, const char*, const char*, const char*);
+ int (*cx_dialog_replies)(int, int64_t, int, uint32_t, int, int, const uint32_t*, const char**, int);
+ int (*cx_dialog_reject)(int, int64_t, int, uint32_t);
+ int (*cx_dialog_hit)(int, int64_t, int, int, int, int*);
+ int (*cx_dialog_event)(int, int64_t, int64_t*);
+ int (*cx_dialog_close)(int, int64_t);
  int (*cx_interact_end)(int, int64_t);
  int (*cx_interact_close)(int64_t);
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
@@ -591,7 +596,12 @@ void bind_client() {
  bind("CxMouseWalk", api.cx_mouse_walk);
  bind("CxMouseHide", api.cx_mouse_hide);
  bind("CxInteractUp", api.cx_interact_up);
- bind("CxInteractConversation", api.cx_interact_conversation);
+ bind("CxDialogEntry", api.cx_dialog_entry);
+ bind("CxDialogReplies", api.cx_dialog_replies);
+ bind("CxDialogReject", api.cx_dialog_reject);
+ bind("CxDialogHit", api.cx_dialog_hit);
+ bind("CxDialogEvent", api.cx_dialog_event);
+ bind("CxDialogClose", api.cx_dialog_close);
  bind("CxInteractEnd", api.cx_interact_end);
  bind("CxInteractClose", api.cx_interact_close);
  bind("CxChatBegin", api.cx_chat_begin);
@@ -1483,7 +1493,8 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
-                CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractConversation, CxInteractEnd, CxInteractClose,
+                CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
+                CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -1677,7 +1688,12 @@ Method methods[] = {
  {Op::CxMouseHide, "cx_mouse_hide", "ilu", {"generation", "view", "hit"}},
  {Op::CxMouseWalk, "cx_mouse_walk", "il", {"generation", "view"}},
  {Op::CxInteractUp, "cx_interact_up", "i", {"code"}},
- {Op::CxInteractConversation, "cx_interact_conversation", "ilu", {"generation", "view", "speaker"}},
+ {Op::CxDialogEntry, "cx_dialog_entry", "iliuusss", {"generation","view","serial","owner","speaker","text","name","portrait"}},
+ {Op::CxDialogReplies, "cx_dialog_replies", "iliuiiaa", {"generation","view","serial","page","old","continue_flag","ids","lines"}},
+ {Op::CxDialogReject, "cx_dialog_reject", "iliu", {"generation","view","serial","page"}},
+ {Op::CxDialogHit, "cx_dialog_hit", "iliii", {"generation","view","serial","x","y"}},
+ {Op::CxDialogEvent, "cx_dialog_event", "il", {"generation","view"}},
+ {Op::CxDialogClose, "cx_dialog_close", "il", {"generation","view"}},
  {Op::CxInteractEnd, "cx_interact_end", "il", {"generation", "view"}},
  {Op::CxInteractClose, "cx_interact_close", "l", {"last_view"}},
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
@@ -2625,9 +2641,48 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxInteractUp:
    rc = client.cx_interact_up(integers[0]);
    break;
-  case Op::CxInteractConversation:
-   if (!current_window_owner(interact_owner, signed64)) return "Stale interaction conversation owner";
-   rc = client.cx_interact_conversation(integers[0], signed64, object_ids[2]);
+  case Op::CxDialogEntry:
+   rc = client.cx_dialog_entry(integers[0], signed64, integers[2], object_ids[3], object_ids[4],
+                               text[0].c_str(), text[1].c_str(), text[2].c_str());
+   break;
+  case Op::CxDialogReplies: {
+   Variant ids(args[6]), lines(args[7]);
+   const auto n = Variant(ids, "size", nullptr, 0).integer();
+   if (n < 0 || n > INT32_MAX || n != Variant(lines, "size", nullptr, 0).integer())
+    return "Inconsistent CX conversation replies";
+   std::vector<uint32_t> indices(static_cast<size_t>(n));
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> pointers(static_cast<size_t>(n));
+   for (int i = 0; i < n; i++) {
+    Variant index(ids, i), line(lines, i);
+    if (type_of(index.data) != GDEXTENSION_VARIANT_TYPE_INT || index.integer() < 0 || index.integer() > UINT32_MAX ||
+        type_of(line.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Invalid CX conversation reply";
+    indices[i] = static_cast<uint32_t>(index.integer());
+    names[i] = Text(line.data).bytes();
+    pointers[i] = names[i].c_str();
+   }
+   rc = client.cx_dialog_replies(integers[0], signed64, integers[2], object_ids[3], integers[4], integers[5],
+                                 indices.data(), pointers.data(), static_cast<int>(n));
+   break;
+  }
+  case Op::CxDialogReject:
+   rc = client.cx_dialog_reject(integers[0], signed64, integers[2], object_ids[3]);
+   break;
+  case Op::CxDialogHit: {
+   int hit{};
+   rc = client.cx_dialog_hit(integers[0], signed64, integers[2], integers[3], integers[4], &hit);
+   if (!rc) result.emplace(static_cast<int64_t>(hit));
+   break;
+  }
+  case Op::CxDialogEvent: {
+   int64_t fields[6]{};
+   rc = client.cx_dialog_event(integers[0], signed64, fields);
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   if (!rc && fields[0]) for (const auto field : fields) result->append(Variant(field));
+   break;
+  }
+  case Op::CxDialogClose:
+   rc = client.cx_dialog_close(integers[0], signed64);
    break;
   case Op::CxInteractClose:
    rc = client.cx_interact_close(signed64);
@@ -3620,6 +3675,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
        method.op == Op::AdvanceWorldFollow || method.op == Op::CxFreeWindow || method.op == Op::CxDriveBegin || method.op == Op::CxDriveEnd ||
        method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
+       method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||

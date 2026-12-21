@@ -3,6 +3,7 @@ extends "res://systems/arelith_dialog_panel.gd"
 signal check_again_requested
 signal override_requested
 
+var header: HBoxContainer
 var _prompt: RichTextLabel
 var _status: Label
 var _error: Label
@@ -23,15 +24,16 @@ var _can_repeat := false
 var _can_override := false
 var _busy := false
 
-func setup() -> void:
-	if is_instance_valid(_prompt):
+func setup(checks_only := false) -> void:
+	if is_instance_valid(_status):
 		return
 	setup_surface()
 
 	var chrome := VBoxContainer.new()
 	chrome.add_theme_constant_override("separation", 8)
 	add_child(chrome)
-	var header := HBoxContainer.new()
+	header = HBoxContainer.new()
+	if checks_only: header.mouse_filter = Control.MOUSE_FILTER_STOP
 	header.add_theme_constant_override("separation", 8)
 	chrome.add_child(header)
 	var icon := Control.new()
@@ -60,20 +62,22 @@ func setup() -> void:
 	stack.add_theme_constant_override("separation", 8)
 	scroller.add_child(stack)
 
-	var prompt_card := _card(Color("22231b"), Color("484735"))
-	stack.add_child(prompt_card)
-	_prompt = ServerText.label({}, 0)
-	_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	prompt_card.add_child(_prompt)
+	if not checks_only:
+		var prompt_card := _card(Color("22231b"), Color("484735"))
+		stack.add_child(prompt_card)
+		_prompt = ServerText.label({}, 0)
+		_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		prompt_card.add_child(_prompt)
 	_status = _wrapped_label(TEXT_COLOR)
 	stack.add_child(_status)
 	_error = _wrapped_label(AMBER)
 	stack.add_child(_error)
 	_build_progress_card(stack)
 
-	_choices = VBoxContainer.new()
-	_choices.add_theme_constant_override("separation", 4)
-	stack.add_child(_choices)
+	if not checks_only:
+		_choices = VBoxContainer.new()
+		_choices.add_theme_constant_override("separation", 4)
+		stack.add_child(_choices)
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 6)
 	chrome.add_child(tools)
@@ -90,7 +94,7 @@ func setup() -> void:
 
 func render(prompt: Dictionary, state: Dictionary) -> void:
 	setup()
-	ServerText.set_text(_prompt, prompt)
+	if _prompt != null: ServerText.set_text(_prompt, prompt)
 	_busy = bool(state.get("busy", false))
 	_can_repeat = bool(state.get("can_repeat", false))
 	_can_override = bool(state.get("can_override", false))
@@ -109,6 +113,9 @@ func render(prompt: Dictionary, state: Dictionary) -> void:
 	_render_progress(state)
 	_override.text = tr("Restore checks") if bool(state.get("overridden", false)) else tr("Override checks")
 
+	if _choices == null:
+		_sync_availability()
+		return
 	_enabled_choices.clear()
 	for choice in state.get("choices", []):
 		var id: int = choice.id
