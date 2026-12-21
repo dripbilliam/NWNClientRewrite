@@ -3007,6 +3007,13 @@ func probe_pregame_entry() -> bool:
 			var hidden: Dictionary=_alloy_renderer.stats()
 			checks.menu_under_options=hidden.mainGate and not hidden.inModule and hidden.preMain is Dictionary \
 				and hidden.preMain.view==initial_view and not ui.main.is_visible_in_tree()
+			if report.has("pre_main_check"):
+				var conflict: String=await load("res://tools/alloy/pre_main_check.gd").check_capture(self)
+				if not conflict.is_empty():
+					report.pre_main_check.failure=conflict
+					report.pre_main_check.success=false
+					return false
+				report.pre_main_check.controlsReleased=true
 		ui.options.buttons.closebutton.pressed.emit()
 		if cx:
 			while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and is_instance_valid(ui.main) and not ui.main.is_visible_in_tree(): await process_frame

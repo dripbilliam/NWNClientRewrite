@@ -3,6 +3,7 @@ using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
 using CX.Framework;
+using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -23,6 +24,10 @@ internal sealed partial class LiveArea
         private DbId _scene, _camera, _panel;
         private Vector4 _extent;
         private int _enabled, _presents, _issued;
+        private readonly Tooltip _hint = new();
+        private Window? _hintWindow;
+        private VertexBatch? _hintBatch;
+        private int _hintVertices;
         private bool _placed, _requested, _disposed;
 
         internal int View { get; }
@@ -38,6 +43,10 @@ internal sealed partial class LiveArea
             {
                 Create();
                 RequireActive();
+                _hintWindow = new Window(0, 0, 0, 0)
+                {
+                    Focusable = false, HitTestOverride = static (_, _) => false, DrawOver = DrawHint
+                };
             }
             catch { Dispose(); throw; }
         }
@@ -178,6 +187,35 @@ internal sealed partial class LiveArea
             return slot >= 0 ? slot : Array.IndexOf(_labels, hit);
         }
 
+        internal void CutHint() => _hint.Cut();
+
+        internal void PointHint(int slot, int x, int y, string description)
+        {
+            if ((uint)slot < Tags.Length && (_enabled & (1 << slot)) == 0 && description.Length > 0)
+                _hint.Hover(Tags[slot], description, x, y, y);
+            else _hint.Leave();
+        }
+
+        private void DrawHint()
+        {
+            _hintVertices = 0;
+            if (!_requested || !GameGate.AtMainMenu || KnobPanelService.IsOpen)
+            {
+                _hint.Cut();
+                return;
+            }
+            if (TextRig.Atlas is not { } face || !TextRig.Ready) return;
+            var batch = _hintBatch ??= new VertexBatch(face.SolidU, face.SolidV);
+            batch.Reset(face.SolidU, face.SolidV);
+            _hint.Draw(batch, face, face.Ascent, PanelChrome.C(PanelChrome.ListBg), PanelChrome.Tx,
+                TextRig.ViewportW, TextRig.ViewportH);
+            if (batch.VertexCount == 0) return;
+            var layer = UiHostService.Windows(UiLayer.Popup);
+            int before = layer.VertN;
+            TextRig.DrawBatch(batch.AsSpan(), batch.VertexCount);
+            _hintVertices = (layer.VertN - before) / VertexBatch.Floats;
+        }
+
         internal void RequestView()
         {
             RequireActive();
@@ -209,6 +247,7 @@ internal sealed partial class LiveArea
                     model = SceneDb.ObjModel[_panel.Index]?.Name, recipe = Recipe(_panel),
                     x = SceneDb.CamViewX[_camera.Index], y = SceneDb.CamViewY[_camera.Index],
                     presents = _presents, issued = _issued, enabledMask = _enabled,
+                    hint = _hint.Hovering, hintVertices = _hintVertices,
                     controls = _buttons.Select((button, slot) =>
                     {
                         DbId text = _labels[slot];
@@ -230,6 +269,10 @@ internal sealed partial class LiveArea
         {
             if (_disposed) return;
             _placed = _requested = false;
+            _hint.Cut();
+            if (_hintWindow != null) UiHost.Unregister(_hintWindow);
+            _hintWindow = null;
+            _hintBatch = null;
             foreach (DbId label in _labels)
                 if (SceneDb.Objects.Valid(label)) TextObjects.Destroy(label);
             foreach (DbId button in _buttons)

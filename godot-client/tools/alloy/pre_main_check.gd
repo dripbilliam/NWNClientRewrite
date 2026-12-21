@@ -93,12 +93,23 @@ static func _exercise(ctx: Dictionary) -> String:
 	Pointer.Tips._move(window, points[4])
 	if main.hover != 4: return "Options did not receive its CX hover"
 	Pointer.Tips._move(window, points[0])
+	for frame in 300:
+		await RenderingServer.frame_post_draw
+		if not _current(ctx): return "Retired while hovering the unavailable New action"
+		var state: Dictionary = ctx.renderer.stats().preMain
+		if not state.hint: return "CX did not receive the disabled control's explanation"
+		if state.hintVertices > 0:
+			ctx.proof.hintVertices = state.hintVertices
+			break
+	if not ctx.proof.has("hintVertices"): return "No CX tooltip after the native dwell"
 	Pointer._button(window, points[0], true)
 	var captured: bool = main.has_pointer_capture() or main.pressed != -1 or main.hover != -1
 	Pointer._button(window, points[0], false)
 	if captured or main.has_pointer_capture() or not ctx.actions.is_empty(): return "Disabled New accepted input"
 	issue = await _sample(ctx, "disabled")
 	if not issue.is_empty(): return issue
+	var after: Dictionary = ctx.renderer.stats().preMain
+	if after.hint or after.hintVertices != 0: return "A disabled press retained its tooltip"
 	ctx.proof.disabled = true
 	Pointer.Tips._move(window, points[4])
 	issue = await _sample(ctx, "hover")
@@ -157,6 +168,52 @@ static func _exercise(ctx: Dictionary) -> String:
 	if not issue.is_empty(): return issue
 	if main.hover != 4 or main.pick(points[4]) != 4 or main.has_pointer_capture() or main.pressed != -1:
 		return "Main menu did not resume pointer input after Escape"
+	return ""
+
+# Start a binding edit underneath the independent CX gear. Only CX can
+# decide when its settings window takes keyboard ownership.
+static func check_capture(session) -> String:
+	var ui = session.render_menu.pregame
+	var window: Window = session.root
+	var renderer = session._alloy_renderer
+	if session.initialized or session.closing or not window.has_focus() or ui.page != "options" \
+			or not ui.options.is_visible_in_tree() or ui.options.buttons.controlbutton.disabled:
+		return "No active pregame Controls child"
+	ui.options.buttons.controlbutton.pressed.emit()
+	for frame in 3: await RenderingServer.frame_post_draw
+	if session.closing or not ui.keys.is_visible_in_tree() or ui.page != "keys": return "Controls failed to open"
+	var bindings = ui.bindings
+	var ticket: int = ui.keys.ticket
+	if not bindings.valid_transaction(ticket): return "Missing Controls transaction"
+	var draft: Dictionary = bindings.pending.duplicate(true)
+	for row in ui.keys.row_buttons.values():
+		if not row.is_visible_in_tree() or row.disabled: continue
+		var at: Vector2 = row.get_global_rect().get_center()
+		if not window.get_visible_rect().has_point(at): continue
+		Pointer.Tips._move(window, at)
+		Pointer._button(window, at, true)
+		Pointer._button(window, at, false)
+		break
+	if not bindings.capturing: return "No pending Controls binding before settings"
+	var gear: Dictionary = renderer.stats().preMainGear
+	if not gear.visible: return "Missing main menu gear under Controls"
+	var pixel := Vector2(gear.x + gear.w * 0.5, gear.y + gear.h * 0.5)
+	var point := window.get_final_transform().affine_inverse() * pixel
+	Pointer.Tips._move(window, point)
+	Pointer._button(window, point, true)
+	Pointer._button(window, point, false)
+	await RenderingServer.frame_post_draw
+	if not renderer.stats().preMainSettings.keyboard: return "CX settings did not take keyboard ownership"
+	if bindings.capturing: return "Controls still capturing while CX settings owns the keyboard"
+	Keyboard._key(window, KEY_ESCAPE)
+	await RenderingServer.frame_post_draw
+	if renderer.stats().preMainSettings.open or not bindings.valid_transaction(ticket) or ui.page != "keys" \
+			or not ui.keys.is_visible_in_tree() or bindings.pending != draft:
+		return "Settings Escape changed the Controls transaction"
+	Keyboard._key(window, KEY_ESCAPE)
+	await RenderingServer.frame_post_draw
+	if ui.page != "options" or ui.keys.visible or not ui.options.visible or bindings.valid_transaction(ticket):
+		return "Controls did not return to pregame Options"
 	return ""
 
 static func run(session) -> Dictionary:

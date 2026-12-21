@@ -8,6 +8,7 @@ signal exit_requested
 signal button_sound_requested
 signal main_menu_admitted
 signal source_ready(painter,text,catalog,cache_path: String)
+const UNAVAILABLE := "Unavailable in this client build."
 const Loader=preload("res://systems/native_data/session_catalog.gd")
 const SharedRasters=preload("res://systems/native_data/shared_ui_rasters.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
@@ -210,7 +211,7 @@ func refresh() -> void:
 			for tag in enabled: colors[tag]=Color.WHITE if enabled[tag] else Color(0.5,0.5,0.5,1)
 			main.set_context(scope(),enabled,colors)
 			for tag in main.buttons:
-				if tag not in ["multibutton","optionsbutton","exitbutton"]: main.buttons[tag].tooltip_text="Unavailable in this client build."
+				if tag not in ["multibutton","optionsbutton","exitbutton"]: main.buttons[tag].tooltip_text=UNAVAILABLE
 			var became_visible: bool=admitted and not main.visible
 			main.visible=admitted
 			client_tools_button.visible = admitted

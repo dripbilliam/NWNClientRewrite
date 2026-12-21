@@ -154,14 +154,20 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int PreMainPointer(int view, int x, int y, int button, int pressed, int clicks, int wheel, int gui, int* flags)
+    public static int PreMainPointer(int view, int x, int y, int button, int pressed, int clicks, int wheel, int gui,
+                                     int slot, byte* unavailable, int* flags)
     {
         try
         {
-            RequirePreMain(view);
+            var menu = RequirePreMain(view);
             if (!GameGate.AtMainMenu || _window?.Aligned != true)
                 throw new InvalidOperationException("Missing active main-menu surface.");
-            return MenuPointer(x, y, button, pressed, clicks, wheel, gui, flags);
+            int status = MenuPointer(x, y, button, pressed, clicks, wheel, gui, flags);
+            if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true) *flags |= 4;
+            if (button != 0 || wheel != 0 || (*flags & 1) != 0 || !_preMainShown)
+                menu.CutHint();
+            else menu.PointHint(slot, x, y, Text(unavailable));
+            return status;
         }
         catch (Exception error) { return Fail(error); }
     }
@@ -170,6 +176,7 @@ public static unsafe partial class LiveClient
     {
         // The menu has exclusive use of UiHost outside a module. A right
         // or middle press can be captured here just like a left press.
+        _preMain?.CutHint();
         UiHost.ClearPointerGrabs();
         if (KnobPanelService.StandalonePanel is not { } panel) return;
         panel.MouseUp();

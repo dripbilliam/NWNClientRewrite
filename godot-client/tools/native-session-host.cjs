@@ -508,7 +508,7 @@ async function finish(reason){
   if(preMainTrial){
    const main=value.pre_main_check, entry=value.pregame_entry, stages=main?.stages;
    const order=['admitted','disabled','hover','held','cancelled','gearHover','pressed','released','closed','resumed'];
-   report.preMainVerified=!!(main?.success&&main.focusReleased&&main.focused&&main.legacyIdle&&main.disabled&&main.cancelled&&main.hits?.length===7&&
+   report.preMainVerified=!!(main?.success&&main.hintVertices>0&&main.controlsReleased&&main.focusReleased&&main.focused&&main.legacyIdle&&main.disabled&&main.cancelled&&main.hits?.length===7&&
     main.hits.every((v,i)=>v.slot===i)&&stages?.length===order.length&&stages.every((s,i)=>
      s.stage===order[i]&&s.mainGate&&!s.inModule&&s.gear?.visible&&s.gear.vertices>0&&!s.gear.shown&&
      s.main?.view===main.view&&s.main.issued>0&&s.main.controls?.length===7&&s.main.controls.every(c=>c.vertices>0)&&

@@ -388,10 +388,15 @@ func pre_main_input(event: InputEvent) -> bool:
 	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
 	var flags: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_pointer", _main_view, pixel.x, pixel.y,
 		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
-		int(hit >= 0 or covered))
+		int(hit >= 0 or covered), -1 if covered else hit, ui.UNAVAILABLE)
 	if not flags is int:
 		_accept(flags)
 		return true
+	# CX took the keyboard during this press. The pending key row must
+	# relinquish its earlier viewport handler before the next key arrives.
+	if flags & 4 and ui.page == "keys" and ui.bindings.capturing:
+		ui.bindings.stop_capture()
+		ui.keys.refresh_bindings()
 	if flags & 1: return true
 	return not covered and _main_page.pointer(event)
 

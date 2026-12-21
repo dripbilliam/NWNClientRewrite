@@ -234,7 +234,7 @@ struct Client {
  int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_options_press_lost)(int);
  int (*cx_options_pointer)(int, int, int, int, int, int, int, int, int*);
- decltype(cx_options_pointer) pre_main_pointer;
+ int (*pre_main_pointer)(int, int, int, int, int, int, int, int, int, const char*, int*);
  decltype(cx_options_press_lost) pre_main_press_lost;
  int (*cx_chat_hit)(int, int64_t, int, int, int*);
  int (*cx_chat_tell)(int, int64_t, const char*, int);
@@ -1712,7 +1712,7 @@ Method methods[] = {
  {Op::PreMainPlace, "pre_main_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "enabled_mask"}},
  {Op::PreMainBounds, "pre_main_bounds", "ii", {"view", "slot"}},
  {Op::PreMainPick, "pre_main_pick", "iii", {"view", "x", "y"}},
- {Op::PreMainPointer, "pre_main_pointer", "iiiiiiii", {"view", "x", "y", "button", "pressed", "clicks", "wheel", "gui"}},
+ {Op::PreMainPointer, "pre_main_pointer", "iiiiiiiiis", {"view", "x", "y", "button", "pressed", "clicks", "wheel", "gui", "slot", "unavailable"}},
  {Op::PreMainPressLost, "pre_main_press_lost", "i", {"view"}},
  {Op::BeginArea, "begin_area", "iiifio", {"generation", "width", "height", "transition", "profile", "catalog"}},
  {Op::ReloadModels, "reload_models", "ia", {"generation", "keys"}},
@@ -3104,12 +3104,17 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxOptionsPressLost:
    rc = client.cx_options_press_lost(integers[0]);
    break;
-  case Op::PreMainPointer:
+  case Op::PreMainPointer: {
+   int flags{};
+   rc = client.pre_main_pointer(integers[0], integers[1], integers[2], integers[3], integers[4],
+                                integers[5], integers[6], integers[7], integers[8], text[0].c_str(), &flags);
+   if (!rc) result.emplace(static_cast<int64_t>(flags));
+   break;
+  }
   case Op::CxOptionsPointer: {
    int flags{};
-   auto pointer = method.op == Op::PreMainPointer ? client.pre_main_pointer : client.cx_options_pointer;
-   rc = pointer(integers[0], integers[1], integers[2], integers[3], integers[4],
-                integers[5], integers[6], integers[7], &flags);
+   rc = client.cx_options_pointer(integers[0], integers[1], integers[2], integers[3], integers[4],
+                                  integers[5], integers[6], integers[7], &flags);
    if (!rc) result.emplace(static_cast<int64_t>(flags));
    break;
   }
