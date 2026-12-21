@@ -350,6 +350,8 @@ Small #39 standalone inventory cell access under the pre-change push rule. Dragg
 
 Small #39 conversation portrait input under the verified pre-change push rule. TextRig.DrawPortrait refuses all textures without the game's AurTextureGet and AurTex. The standalone catalog already selects, holds and releases portraits. Accept only that selected standalone texture in the existing DrawPortrait call for DialogService on the separate branch through TextRig.ResolveTid. Preserve the original game path, crop, quad, clipping and draw logic. Do not add a second drawing path.
 
+Small #39 standalone stock panel input access under the verified pre-change push rule. DialogService.TakeEntry explicitly returns a node to the game when its window is disabled or the HUD is hidden. The standalone replies and key inputs currently reject that result. Supplying the installed PNL_DIALOG scene to Alloy alone cannot reach the private MakeReplies, Select and SendEscape decisions. After the verified checkpoint let only those standalone nodes reuse the same message fields, reply publication, key handling and choice methods, exposing CX's actual reply rows and accepting the picked row from the installed panel. Do not build a second CX window or change TakeEntry, selection, abort, availability, drawing, original executable behavior or the pinned source.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
