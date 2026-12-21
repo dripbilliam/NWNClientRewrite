@@ -36,6 +36,9 @@ using InteractCancel = int (*)(int64_t, int, int);
 using InteractAct = int (*)(int64_t, uint32_t);
 using InteractWalk = int (*)(int64_t, uint32_t, float*);
 using InteractSound = int (*)(int64_t, const char*);
+struct MouseObject { uint32_t id; int kind, visible, highlightable; float pos[3]; };
+static_assert(sizeof(MouseObject) == 28);
+using MouseArea = int (*)(int64_t, MouseObject* (*)(int));
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
@@ -180,10 +183,11 @@ struct Client {
  int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
  int (*cx_spell_end)(int, int64_t);
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
-                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound);
+                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea);
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int*);
  int (*cx_mouse_window)(int, int64_t, const int*, int, int*, float*);
  int (*cx_mouse_walk)(int, int64_t, int*);
+ int (*cx_mouse_hide)(int, int64_t, uint32_t, int*);
  int (*cx_interact_up)(int);
  int (*cx_interact_conversation)(int, int64_t, uint32_t);
  int (*cx_interact_end)(int, int64_t);
@@ -556,6 +560,7 @@ void bind_client() {
  bind("CxInteractKey", api.cx_interact_key);
  bind("CxMouseWindow", api.cx_mouse_window);
  bind("CxMouseWalk", api.cx_mouse_walk);
+ bind("CxMouseHide", api.cx_mouse_hide);
  bind("CxInteractUp", api.cx_interact_up);
  bind("CxInteractConversation", api.cx_interact_conversation);
  bind("CxInteractEnd", api.cx_interact_end);
@@ -1080,6 +1085,42 @@ struct PackedInput {
  PackedInput(const PackedInput&) = delete;
 };
 
+// The callback fills the player's pinned buffer. No retained object mirrors.
+int mouse_area(int64_t view, MouseObject* (*borrow)(int)) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view) || !borrow) return -1;
+  Variant rows(*interact_owner, "mouse_area", nullptr, 0);
+  if (type_of(rows.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto count = Variant(rows, "size", nullptr, 0).integer();
+  if (count < 0 || count > INT_MAX) return -1;
+  if (!count) return 0;
+  MouseObject* objects = borrow(static_cast<int>(count));
+  if (!objects) return -1;
+  for (int i = 0; i < count; ++i) {
+   Variant row(rows, i);
+   if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+   const auto size = Variant(row, "size", nullptr, 0).integer();
+   const auto id = Variant(row, 0).integer();
+   if (id < 0 || id > UINT32_MAX) return -1;
+   auto& item = objects[i];
+   item = {};
+   item.id = static_cast<uint32_t>(id);
+   if (size == 1) continue;
+   if (size != 5) return -1;
+   const auto kind = Variant(row, 1).integer();
+   Variant visible(row, 2), highlightable(row, 3), pos(row, 4);
+   if (kind < 0 || kind > INT_MAX || type_of(visible.data) != GDEXTENSION_VARIANT_TYPE_BOOL ||
+       type_of(highlightable.data) != GDEXTENSION_VARIANT_TYPE_BOOL ||
+       type_of(pos.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3) return -1;
+   item.kind = static_cast<int>(kind);
+   item.visible = booleanize(visible.data);
+   item.highlightable = booleanize(highlightable.data);
+   as_vector3(item.pos, pos.data);
+  }
+  return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
+
 // Borrow the disclosed rows only for this press. The managed receiver copies
 // each outline before returning. Nothing here retains a second world or queue.
 int interact_area(int64_t view, float* origin, uint32_t* hovered, uint32_t* lock,
@@ -1399,7 +1440,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
-                CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxInteractUp, CxInteractConversation, CxInteractEnd, CxInteractClose,
+                CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractConversation, CxInteractEnd, CxInteractClose,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -1581,6 +1622,7 @@ Method methods[] = {
  {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
  {Op::CxInteractKey, "cx_interact_key", "iliiii", {"generation", "view", "code", "down", "repeat", "free"}},
  {Op::CxMouseWindow, "cx_mouse_window", "ilI", {"generation", "view", "input"}},
+ {Op::CxMouseHide, "cx_mouse_hide", "ilu", {"generation", "view", "hit"}},
  {Op::CxMouseWalk, "cx_mouse_walk", "il", {"generation", "view"}},
  {Op::CxInteractUp, "cx_interact_up", "i", {"code"}},
  {Op::CxInteractConversation, "cx_interact_conversation", "ilu", {"generation", "view", "speaker"}},
@@ -2402,7 +2444,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    interact_owner.emplace(args[2]);
    rc = client.cx_interact_begin(integers[0], signed64, object_ids[3], keys.indices(), keys.count,
                                  interact_window_key, interact_window_name, interact_game_action, interact_area,
-                                 interact_cancel, interact_act, interact_walk, interact_sound);
+                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area);
    if (rc) interact_owner.reset();
    break;
   }
@@ -2424,6 +2466,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     for (int x : reply) result->append(Variant(static_cast<int64_t>(x)));
     for (float x : turns) result->append(Variant(static_cast<double>(x)));
    }
+   break;
+  }
+  case Op::CxMouseHide: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale mouse pick owner";
+   int hidden{};
+   rc = client.cx_mouse_hide(integers[0], signed64, object_ids[2], &hidden);
+   if (!rc) result.emplace(static_cast<int64_t>(hidden));
    break;
   }
   case Op::CxMouseWalk: {
@@ -3372,7 +3421,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::JournalNoteInput || method.op == Op::JournalNoteText || method.op == Op::JournalNoteMetrics ||
        method.op == Op::NoteScrollSpan ||
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
-       method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk ||
+       method.op == Op::CxInteractKey || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxChatKey ||
        method.op == Op::CxChatPointer ||
        method.op == Op::CxChatHit ||

@@ -63,7 +63,17 @@ func target_area_ids() -> PackedInt64Array:
 			ids.append(int(source.id))
 	return ids
 
-func target_object(id: int) -> Dictionary:
+# Preserve disclosure order and the raw ID even if the object was
+# withdrawn before CX read it. Projection and ranking happen in CX.
+func mouse_area() -> Array:
+	var rows: Array = []
+	for id in target_area_ids():
+		var facts := target_object(id, false)
+		if facts.is_empty(): rows.append([id])
+		else: rows.append([id, facts.type, facts.visible, facts.highlightable, facts.position])
+	return rows
+
+func target_object(id: int, combat := true) -> Dictionary:
 	if _interaction_scope().is_empty(): return {}
 	var source: Dictionary = ui.desktop.objects.get(id, {})
 	var kind := int(source.get("objectType", 0))
@@ -77,11 +87,13 @@ func target_object(id: int) -> Dictionary:
 			"highlightable":session._native_tab_admission(source)}
 	if kind == 5:
 		var position: Variant = session.world.motion.objects.get(id, {}).get("render")
-		if not position is Vector3 or not position.is_finite() or not state.has_all(["field8D4", "field700", "reaction"]): return {}
+		if not position is Vector3 or not position.is_finite(): return {}
 		facts.position = position
-		facts.aiFlags = int(state.field8D4)
-		facts.combatState = state.field700
-		facts.attitude = int(state.reaction)
+		if combat:
+			if not state.has_all(["field8D4", "field700", "reaction"]): return {}
+			facts.aiFlags = int(state.field8D4)
+			facts.combatState = state.field700
+			facts.attitude = int(state.reaction)
 	else:
 		var point := InteractObjects.nwn_position(source)
 		if point.size() != 3: return {}

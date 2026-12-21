@@ -3196,6 +3196,7 @@ func configure_world_input() -> void:
 		keyboard.mouse_input = gameplay_ui.alloy_interact.mouse_input
 		controller.alloy_mouse = gameplay_ui.alloy_interact.mouse
 		world_input.alloy_mouse = gameplay_ui.alloy_interact.mouse
+		world_input.mouse_hide = gameplay_ui.alloy_interact.hide_pick
 	if is_instance_valid(development_assets) and development_assets.catalog == catalog:
 		development_assets.set_world(world)
 	world_input.extra_pointer_block = native_pointer_blocked

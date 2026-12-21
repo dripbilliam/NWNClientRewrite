@@ -34,7 +34,8 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, int, int, int> cancel,
         delegate* unmanaged<long, uint, int> act,
         delegate* unmanaged<long, uint, float*, int> walk,
-        delegate* unmanaged<long, byte*, int> sound)
+        delegate* unmanaged<long, byte*, int> sound,
+        delegate* unmanaged<long, nint, int> aimArea)
     {
         try
         {
@@ -42,12 +43,12 @@ public static unsafe partial class LiveClient
             if (_interact?.Active != null || _ui == 0 || _resources == null || _area?.Generation != generation ||
                 !_area.InventoryOwner(player) || view == 0 || keys == null || count != 4 || windowKey == null ||
                 windowName == null || gameAction == null || area == null || cancel == null || act == null ||
-                walk == null || sound == null)
+                walk == null || sound == null || aimArea == null)
                 throw new InvalidOperationException("Invalid CX Interact admission.");
             var input = new InteractArea(generation, view, player)
             {
                 WindowKey = windowKey, WindowName = windowName, GameAction = gameAction,
-                Area = area, Cancel = cancel, Act = act, Walk = walk, Sound = sound
+                Area = area, Cancel = cancel, Act = act, Walk = walk, Sound = sound, AimArea = aimArea
             };
             var modifiers = new ReadOnlySpan<uint>(keys, count);
             input.Keys = new(modifiers[0], modifiers[1], modifiers[2], modifiers[3], input.Code, input.Name);
@@ -87,9 +88,20 @@ public static unsafe partial class LiveClient
                 throw new ArgumentException("Invalid CX Interact key.");
             bool consumed = false;
             if (down == 0) InteractInput.KeyUp(code);
-            else if (free != 0 && GameGate.InGame && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords &&
-                     UiHost.ResolveChord(code) == InteractInput.Chord)
-                consumed = world.Press(code, repeat != 0);
+            else if (free != 0 && GameGate.InGame && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
+            {
+                var chord = UiHost.ResolveChord(code);
+                if (chord == InteractInput.Chord) consumed = world.Press(code, repeat != 0);
+                else if (chord == MouseLookService.StandaloneToggle)
+                {
+                    if (repeat == 0)
+                    {
+                        if (code < 0) chord.FireMouse(-code, 0);
+                        else chord.Fire((uint)code, 0);
+                    }
+                    consumed = true;
+                }
+            }
             *used = consumed ? 1 : 0;
             return 0;
         }
@@ -225,7 +237,11 @@ public static unsafe partial class LiveClient
         internal uint LastTarget = TypingSignal.ObjectInvalid, Crosshair = TypingSignal.ObjectInvalid, Lock = TypingSignal.ObjectInvalid;
         internal uint Hovered = TypingSignal.ObjectInvalid;
         internal bool ActionHeld, MouseActive;
-        internal int MouseEvents, MouseFlags;
+        internal int MouseEvents, MouseFlags, AimReads, AimCount;
+        internal bool ReadingAim;
+        internal Exception? AimError;
+        internal MouseLookService.WindowObject[] AimObjects = [];
+        internal delegate* unmanaged<long, nint, int> AimArea;
         internal string LastFeedback = "";
         internal double[]? LastWalkPoint;
         internal object Stats => new
@@ -240,7 +256,8 @@ public static unsafe partial class LiveClient
             lastWalkPoint = LastWalkPoint,
             hovered = Hovered, actionHeld = ActionHeld, crosshair = Crosshair, locked = Lock,
             mouseActive = MouseActive, mouseEvents = MouseEvents, mouseFlags = MouseFlags,
-            cameraMode = CameraService.Mode, mouseHeld = MouseLookService.ActionHeld, cursor = AimAssist.CursorId()
+            cameraMode = CameraService.Mode, mouseHeld = MouseLookService.ActionHeld, cursor = AimAssist.CursorId(),
+            aimReads = AimReads, aimCount = AimCount, aimTarget = AimAssist.AssistTarget
         };
 
         internal bool Sent(int result)

@@ -70,6 +70,7 @@ var extra_pointer_block: Callable
 var context_action: Callable
 var cursor_action: Callable
 var alloy_mouse
+var mouse_hide: Callable
 var hover_presentation: Callable
 var left_click_exclusion: Callable
 var ground_miss: Callable
@@ -720,6 +721,8 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 				pending_button = 0
 				return
 			hit = registry.pick_from_segment(segment, excluded, false)
+			if mouse_hide.is_valid() and int(hit.get("id", -1)) >= 0 and mouse_hide.call(int(hit.id)):
+				hit = {}
 			if registry.alloy_ground_pending:
 				pending_button = 0
 				return

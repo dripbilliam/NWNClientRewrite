@@ -421,6 +421,13 @@ func _interact_admission(current: Dictionary) -> String:
 			refusal = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_window", int(current.generation), cx.view, PackedInt32Array([5]))
 			if not refusal is String or refusal.is_empty(): return "CX accepted a truncated mouse input"
 			if not cx.pointer_walk_allowed(): return "CX incorrectly blocked a normal ground walk"
+			if cx.hide_pick(session.world.controlled_id): return "CX suppressed the player outside action mode"
+			var rows: Array = cx._source.mouse_area()
+			var player := false
+			for row in rows:
+				if row.size() == 5 and row[0] == session.world.controlled_id and row[1] == 5:
+					player = row[4] == session.world.motion.objects[session.world.controlled_id].render
+			if not player: return "The CX aim area lost the current physical player"
 		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_interact_key",
 				int(old.generation), int(old.view), KEY_F7, 1, 0, 1)
 		if not denied is String or denied.is_empty(): return "Retired CX interaction owner accepted input"

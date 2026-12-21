@@ -33,6 +33,13 @@ func mouse_input(event: InputEvent) -> bool:
 func release_mouse() -> void:
 	if _active: mouse.release(self)
 
+func hide_pick(id: int) -> bool:
+	if not _active or not _current() or not _failure.is_empty(): return true
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_mouse_hide", generation, view, id)
+	if result is int: return result != 0
+	_failure = str(result)
+	return true
+
 func pointer_walk_allowed() -> bool:
 	if not _active or not _current() or not _failure.is_empty(): return false
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_mouse_walk", generation, view)

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using CX.Services.Camera;
+using CX.Alloy.Db;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -9,8 +10,81 @@ public static unsafe partial class LiveClient
     // admission as Interact. Never carry a capture across a player change.
     private static void StartMouseLook(InteractArea input, int alt)
     {
-        MouseLookService.StartStandalone(_log!, input.Keys, alt);
+        MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim);
         input.MouseActive = true;
+    }
+
+    // The buffer is borrowed synchronously by CX's PostPresent callback.
+    // The pinned array stays rooted at the controlled player until it retires.
+    [UnmanagedCallersOnly]
+    private static MouseLookService.WindowObject* BorrowMouseObjects(int count)
+    {
+        try
+        {
+            if (count <= 0 || _interact?.Active is not { ReadingAim: true } input) return null;
+            if (input.AimObjects.Length < count)
+                input.AimObjects = GC.AllocateArray<MouseLookService.WindowObject>(count, pinned: true);
+            fixed (MouseLookService.WindowObject* data = input.AimObjects) return data;
+        }
+        catch (Exception error)
+        {
+            if (_interact?.Active is { } input) input.AimError = error;
+            return null;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte ReadMouseAim(MouseLookService.WindowAim* result)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.MouseActive || result == null || _area == null) return 0;
+            CurrentInteract(input.Generation, input.View);
+            if (input.ReadingAim) throw new InvalidOperationException("Recursive CX mouse query.");
+            input.ReadingAim = true;
+            int count;
+            try { count = input.AimArea(input.View, (nint)(delegate* unmanaged<int, MouseLookService.WindowObject*>)&BorrowMouseObjects); }
+            finally { input.ReadingAim = false; }
+            if ((uint)count > (uint)input.AimObjects.Length || input != _interact?.Active)
+                throw new InvalidDataException("Invalid CX aim object list.");
+            var camera = _area.Camera;
+            if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Missing CX aim camera.");
+            int i = camera.Index;
+            fixed (MouseLookService.WindowObject* objects = input.AimObjects)
+            {
+                *result = new MouseLookService.WindowAim
+                {
+                    Eye = DbCamera.PosOf(camera), Rot = DbCamera.RotOf(camera),
+                    Fov = DbCamera.ViewAngleOf(camera), Width = SceneDb.CamViewW[i],
+                    Height = SceneDb.CamViewH[i], Near = SceneDb.CamNear[i],
+                    Player = input.Player, Count = count, Objects = count != 0 ? objects : null
+                };
+            }
+            ++input.AimReads;
+            input.AimCount = count;
+            return 1;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.AimError ??= error;
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxMouseHide(int generation, long view, uint hit, int* hidden)
+    {
+        try
+        {
+            var input = CurrentInteract(generation, view).Active!;
+            if (!input.MouseActive || hidden == null)
+                throw new InvalidOperationException("No CX mouse owner for pick.");
+            *hidden = MouseLookService.HideStandalone(hit, input.Player) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly]

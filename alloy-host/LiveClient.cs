@@ -226,6 +226,7 @@ public static unsafe partial class LiveClient
             RegisterObjectFactory(FrameRegistry.Global, _log);
             HitTest.Log = _log;
             HitFeed.Logger(_log);
+            if (_ui != 0) CX.Services.Camera.MouseLookService.RegisterStandaloneAim(_log);
             _vk = AlloyRenderer.StartHost(_log);
             Weather.InstallStandalone(_log);
             // SeamDraw owns the first Fold subscriber. Supply the current area's
@@ -437,6 +438,7 @@ public static unsafe partial class LiveClient
             area.PartyPresented();
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
+            if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);
             TexRegistry.CheckCatalogAccess();
             timing?.Window();
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
