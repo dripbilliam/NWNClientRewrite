@@ -211,6 +211,29 @@ internal static class NuiInputCheck
         return failed;
     }
 
+    // Probe the unmodified service boundary with a resource-backed window.
+    // No policy writes here. CX alone owns registration, updates and release.
+    private static void CheckPolicyInput(JsonDocument jui)
+    {
+        const string id = "grandchild";
+        const string key = "nui.grandchild.opacity";
+        var window = System.Text.Json.Nodes.JsonNode.Parse(jui.RootElement.GetRawText())!.AsObject();
+        window["cx"] = System.Text.Json.Nodes.JsonNode.Parse(
+            """{"opacity":0.85,"background":{"bind":"panel_bg"},"cardstyle":1}""");
+        string json = window.ToJsonString();
+        var plan = CxTranslate.Translate(id, json);
+        var control = CxTranslate.Translate("", """{"cx_policy":{"bind":"panel_policy"}}""");
+        bool held = ServerPolicy.TryGet(key, out _);
+        bool capability = Capabilities.Collect("0").Any(p => p.Name == "cx_cap_policy");
+        Console.WriteLine($"NUI input policy sets={plan.Sets.Count} refusals={plan.Refused.Count} " +
+            $"headless={control.Headless} armed={RustHost.NuiCxArmed} announced={capability} held={held}");
+        if (plan.Headless || !control.Headless || control.PayloadBind != "panel_policy" ||
+            !plan.Sets.Exists(s => s.Key == key && s.Value == "0.85") ||
+            !plan.Sets.Exists(s => s.Key == "nui.grandchild.background" && s.Bind == "panel_bg") ||
+            plan.Refused.Count != 1)
+            throw new InvalidDataException("CX did not recognize the window policy inputs.");
+    }
+
     private static void CheckRefusal(ExtenderLog log, byte[] font, float size)
     {
         try { using var rejected = new NuklearContext(log, font, size); }
@@ -288,6 +311,7 @@ internal static class NuiInputCheck
                 throw new InvalidOperationException("Inherited a NUI owner or commands.");
             owner.Bind();
             if (owner == first) RejectOtherOwner(second);
+            CheckPolicyInput(jui);
             var failed = CheckWidgetLifetime(vk, scene, owner, child.RootElement);
             CheckWidgetLifetime(vk, scene, owner, child.RootElement, failed);
             CheckWidgetLifetime(vk, scene, owner, child.RootElement, failed, priorHit: true);
