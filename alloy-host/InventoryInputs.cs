@@ -111,7 +111,7 @@ internal sealed class InventoryConnection
         ? InventoryService.AssociateWindow ?? throw new InvalidOperationException("Retired associate inventory.")
         : InventoryService.StandaloneWindow;
     internal readonly Dictionary<uint, string> Words = new();
-    internal readonly Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags)> Events = new();
+    internal readonly Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags, long TradeSerial, int Amount)> Events = new();
     internal int Slot = -1, GuiTag;
     internal WorldHit Target;
 
@@ -149,7 +149,7 @@ internal sealed class InventoryConnection
     }
 
     internal void Emit(string kind, uint oid = 0, int x = 0, int y = 0, WorldHit world = default)
-        => Events.Enqueue((kind, oid, 0, x, y, 0, "", "", world, 0, 0));
+        => Events.Enqueue((kind, oid, 0, x, y, 0, "", "", world, 0, 0, -1, 0));
 
     internal static unsafe void SetEquipment(uint[] destination, int* source, int count, bool worn)
     {
@@ -201,7 +201,7 @@ public static unsafe partial class LiveClient
         {
             Word = id => CurrentInventory().Words[id],
             Action = (a, wireY) => CurrentInventory().Events.Enqueue(
-                (a.Kind.ToString(), a.Oid, a.Mask, a.X, wireY, a.Other, a.Text, a.Sound, default, a.Destination, a.RadialFlags)),
+                (a.Kind.ToString(), a.Oid, a.Mask, a.X, wireY, a.Other, a.Text, a.Sound, default, a.Destination, a.RadialFlags, -1, 0)),
             Status = open => CurrentInventory().Emit("Status", x: open ? 1 : 0),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
             LootStep = forward => CurrentInventory().Emit("LootStep", x: forward ? 1 : 0),
@@ -209,6 +209,10 @@ public static unsafe partial class LiveClient
             HoverItem = item => CurrentInventory().Emit("HoverItem", item),
             QuickSlot = (_, _) => CurrentInventory().Slot,
             GuiTag = (_, _) => CurrentInventory().GuiTag,
+            BarterHit = (x, y) => _area is { CameraPresented: true } area && _window?.Aligned == true
+                ? area.BarterHit(x, y) : null,
+            BarterOffer = (serial, partner, item, amount, x, y) => CurrentInventory().Events.Enqueue(
+                ("offer", item, 0, x, y, partner, "", "", default, 0, 0, serial, amount)),
             PickWorld = (_, _) => CurrentInventory().Target,
             Drop = (verb, oid, amount, world) => CurrentInventory().Emit(verb, oid, amount, world: world),
             Move = (x, y) => CurrentInventory().Emit("MoveWindow", x: (int)x, y: (int)y)
@@ -583,7 +587,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxInvEvent(int generation, uint owner, long view, nint result, delegate* unmanaged<nint, byte*, uint, uint, int, int, uint, byte*, byte*, int, uint, int, double, double, double, uint, int, void> emit)
+    public static int CxInvEvent(int generation, uint owner, long view, nint result, delegate* unmanaged<nint, byte*, uint, uint, int, int, uint, byte*, byte*, int, uint, int, double, double, double, uint, int, long, int, void> emit)
     {
         try
         {
@@ -595,7 +599,7 @@ public static unsafe partial class LiveClient
             fixed (byte* text = Encoding.UTF8.GetBytes(action.Text + "\0"))
             fixed (byte* sound = Encoding.UTF8.GetBytes(action.Sound + "\0"))
                 emit(result, kind, action.Oid, action.Mask, action.X, action.Y, action.Other, text, sound,
-                    (int)hit.Kind, hit.Oid, hit.Type, hit.Point.X, hit.Point.Y, hit.Point.Z, action.Destination, action.RadialFlags);
+                    (int)hit.Kind, hit.Oid, hit.Type, hit.Point.X, hit.Point.Y, hit.Point.Z, action.Destination, action.RadialFlags, action.TradeSerial, action.Amount);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

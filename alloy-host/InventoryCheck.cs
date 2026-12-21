@@ -303,21 +303,23 @@ internal sealed partial class LiveArea
                 if (!player.Dragging || !player.DragIcon(out var d) || d.Oid != item)
                     throw new InvalidOperationException("No CX inventory item drag.");
                 UiHost.DispatchMouseButton(false, 1, x, y);
-                Expect(verb, item, at, slot < 0 ? null : slot);
+                if (verb.Length != 0) Expect(verb, item, at, slot < 0 ? null : slot);
+                else if (primary.Events.Skip(at).Any(e => e.Kind != "HoverItem"))
+                    throw new InvalidOperationException("CX accepted a barter drop without a live trade.");
             }
             int before = primary.Events.Count;
             UiHost.DispatchMouseButton(true, 3, bag.X, bag.Y);
             UiHost.DispatchMouseButton(false, 3, bag.X, bag.Y);
             Expect("Radial", item, before);
             Drag("quickbar", 0, 8);
-            Drag("offer", InventoryWindow.BarterBoxTag, -1);
+            Drag("", InventoryWindow.BarterBoxTag, -1);
             before = primary.Events.Count;
             input.StoreDrag = (46, 1, 1);
             UiHost.DispatchMouseButton(false, 1, free.X, free.Y);
             input.StoreDrag = default;
             Expect("Buy", 46, before);
             Drag("sell", InventoryNative.StoreBoxTag, -1);
-            log.Info("CX inventory request callbacks verified: radial, quickbar, offer, buy and sell.");
+            log.Info("CX inventory request callbacks verified: radial, quickbar, refusal without a trade, buy and sell.");
         }
         finally
         {

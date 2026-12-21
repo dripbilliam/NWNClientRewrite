@@ -24,10 +24,6 @@ class AmountSurface extends Control:
 var owner_inventory
 var frame
 var assets
-var _defer_layout := false
-var _deferred_catalog
-var _deferred_cache_path := ""
-var _pending_open: Array=[]
 var jobs: Dictionary={}
 var gui: Dictionary={}
 var models: Dictionary={}
@@ -87,22 +83,6 @@ func dialog_title() -> String: return owner_inventory.text_owner.raw({"strRef":6
 func configure(inventory,parent: Control,catalog,cache_path: String) -> void:
 	owner_inventory=inventory; frame=inventory.frame_skin
 	parent.add_child(self); parent.move_child(self,0); set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); mouse_filter=Control.MOUSE_FILTER_STOP; hide(); set_process(false)
-	if inventory.get("alloy_session")==true:
-		_defer_layout=true
-		_deferred_catalog=catalog
-		_deferred_cache_path=cache_path
-		set_process_input(false)
-		return
-	_load_layout(catalog,cache_path)
-
-func _request_amount_dialog() -> void:
-	if closed or not failure.is_empty(): return
-	_pending_open=current_context()
-	if _deferred_catalog!=null:
-		_load_layout(_deferred_catalog,_deferred_cache_path)
-		_deferred_catalog=null
-
-func _load_layout(catalog,cache_path: String) -> void:
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(catalog); assets.cache_directory=cache_path; assets.completed.connect(prepared)
 	jobs[assets.request("inv_stacksplit",2047,"gff")]="gui"
 func collect(root: Dictionary) -> void:
@@ -158,14 +138,6 @@ func build() -> void:
 		buttons[tag].button_down.connect(func(): change(step); repeat_step=step; repeat_elapsed=0; repeat_initial=true; repeat_button=buttons[tag])
 		buttons[tag].button_up.connect(func(): repeat_step=0; repeat_button=null)
 	number.text_submitted.connect(func(_text):confirm()); modal.hide(); layout_ready=true; frame.refresh()
-	if _defer_layout: set_process_input(true)
-	if not _pending_open.is_empty():
-		var current: bool=_pending_open==current_context()
-		_pending_open.clear()
-		if current: _resume_amount_dialog()
-
-func _resume_amount_dialog() -> void:
-	open(true)
 
 func position_title() -> void:
 	if not is_instance_valid(title_label): return
@@ -176,17 +148,11 @@ func current_context() -> Array:
 	var barter: Dictionary=barter_context.call() if barter_context.is_valid() else {}
 	return [owner_inventory.generation,owner_inventory.area_id,owner_inventory.controlled_id,int(barter.get("serial",-1))]
 func balance() -> int:
-	var value: Variant=owner_inventory.summary(owner_inventory.objects.get(owner_inventory.controlled_id,{})).gold
-	return int(value) if value!=null else -1
+	return owner_inventory.gold_balance()
 func open(barter_source: bool=false) -> void:
 	if closed: return
-	if _defer_layout:
-		if not barter_source: return
-		if not layout_ready:
-			_request_amount_dialog()
-			return
 	var barter: Dictionary=barter_context.call() if barter_context.is_valid() else {}
-	if closed or not layout_ready or balance()<=0 or (barter_source and (not barter.get("open",false) or barter.get("locked",false))) or not barter_source and not owner_inventory.ui.wanted: return
+	if not layout_ready or balance()<=0 or (barter_source and (not barter.get("open",false) or barter.get("locked",false))) or not barter_source and not owner_inventory.ui.wanted: return
 	cancel(); from_barter=barter_source; context=current_context(); maximum=balance(); number.text="1"; modal.position=(get_viewport_rect().size-modal.size)*0.5; modal.show(); modal.move_to_front(); number.grab_focus(); number.select_all(); set_process(true); stats.opened+=1
 	modal_lease.activate(context)
 func change(step: int) -> void: number.text=str(Amount.changed(number.text,maximum,step))
@@ -240,7 +206,6 @@ func send(target: Dictionary) -> void:
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_DRAG_END and not payload.is_empty(): payload.clear(); hide(); set_process(false); stats.canceled+=1
 func cancel() -> void:
-	_pending_open.clear()
 	modal_lease.retire()
 	repeat_step=0; repeat_elapsed=0; repeat_initial=true; repeat_button=null
 	if is_instance_valid(number): number.release_focus()
@@ -265,7 +230,6 @@ func snapshot() -> Dictionary: return {"ready":layout_ready,"failure":failure,"d
 func close() -> void:
 	if closed: return
 	cancel();modal_lease.close(); closed=true
-	_deferred_catalog=null
 	if is_instance_valid(assets): assets.close()
 	jobs.clear(); models.clear()
 	pending_modal_order=null;pending_modal_surfaces=null;pending_modal_canvas=null

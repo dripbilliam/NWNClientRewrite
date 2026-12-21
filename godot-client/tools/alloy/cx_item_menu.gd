@@ -18,7 +18,13 @@ func open_at(point: Vector2, item_id: int) -> void:
 		_failure = "Stale or duplicate CX item menu request"
 		return
 	var merchant_view := -1
-	if _commands.current_row().get("channel") == "M":
+	var channel: String = _commands.current_row().get("channel", "")
+	if channel in ["A", "B"]:
+		# Both sides of the trade already have a live CX inventory icon.
+		if not _cx._published.has(item_id):
+			_failure = "Missing CX inventory item for barter menu"
+			return
+	elif channel == "M":
 		# The stock scene already owns the exact resource names and palette.
 		merchant_view = _cx.inventory.store_skin.view
 		if merchant_view < 0:

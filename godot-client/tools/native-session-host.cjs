@@ -117,6 +117,10 @@ const identify=identifyFixture?require('./alloy/identify_receipts.cjs'):null;
 const playersFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_PLAYERS_CHECK==='1';
 const playersPeer=playersFixture&&process.env.NWNANALOG_ALLOY_PLAYERS_PEER==='1';
 const invitationFixture=playersPeer&&process.env.NWNANALOG_ALLOY_PLAYERS_INVITES==='1';
+const barterFixture=playersPeer&&process.env.NWNANALOG_ALLOY_PLAYERS_BARTER==='1';
+if(process.env.NWNANALOG_ALLOY_PLAYERS_BARTER==='1'&&(!barterFixture||invitationFixture))
+ throw Error('Barter verification requires the isolated Players pair without invitations');
+let barterTrial=null;
 const invitationCase=invitationFixture?process.env.NWNANALOG_ALLOY_PLAYERS_INVITE_CASE:null;
 const invitationPlans={
  replies:{operations:['start','invite','invite','leave','invite','close'],answers:['reject','accept','ignore']},
@@ -485,6 +489,7 @@ async function finish(reason){
    if(playersFixture){
     report.alloyPlayersCheck=value.alloy_live_check??null;
     report.playersVerified=require('./alloy/players_receipts.cjs').verifyPlayers(report,value);
+     if(barterFixture)report.barterVerified=report.playersVerified;
     if(!report.playersVerified){
      report.success=false;
      report.failure??='Incomplete isolated CX Players roster, picks or release';
@@ -1395,6 +1400,12 @@ async function finish(reason){
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
    Object.assign(report,{playersPeer,invitationFixture,playersCommands:[],playersActions:[],playersEvents:[]});
+    if(barterFixture){
+     report.barterFixture=true;
+     barterTrial=require('./alloy/barter_receipts.cjs').create(report,message=>{
+      if(!ending&&lobby.connection===message.connection)send(message);
+     });
+    }
    if(invitationFixture)Object.assign(report,{invitationCase,playersInvites:[],playersMembership:[]});
   }
   if(journalFixture)report.journalOverflow=hash==='a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd';
@@ -1522,6 +1533,7 @@ async function finish(reason){
  }
  if(macroTrial)sourceFiles.push('tools/alloy/macro_receipts.cjs','../src/network_quickbar.js');
  if(playersFixture)sourceFiles.push('tools/alloy/players_receipts.cjs');
+ if(barterFixture)sourceFiles.push('tools/alloy/barter_receipts.cjs');
  if(invitationFixture)sourceFiles.push('tools/alloy/invitation_receipts.cjs');
  if(storeFixture)sourceFiles.push('tools/alloy/store_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
  if(identifyFixture)sourceFiles.push('tools/alloy/identify_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
@@ -1815,6 +1827,7 @@ async function finish(reason){
    if(actionCombatPresentationCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.id===current.world.localObjectId&&row.state&&(row.state.animation!==undefined||row.state.facingTarget!==undefined)){report.combatPresentationReceived??=[];if(report.combatPresentationReceived.length<96)report.combatPresentationReceived.push({at:Date.now(),id:row.id,animation:row.state.animation,cast:row.state.cast,attacks:row.state.attacks?.length??0,facingTarget:row.state.facingTarget,pathCount:row.state.path?.length});}
    if(actionNpcCombatCheck&&message.kind==='object-updates')for(const row of message.records??[]){const object=current.world.registry.get(row.id);if(object?.objectType===5&&!object.replicationRemoved&&row.state&&(row.state.animation!==undefined||row.state.facingTarget!==undefined)){report.npcCombatReceived??=[];if(report.npcCombatReceived.length<128)report.npcCombatReceived.push({at:Date.now(),id:row.id,nativeLifetime:rawCombat.identity(object),generation:areaGeneration,areaId:current.world.areaId,animation:row.state.animation,attacks:structuredClone(row.state.attacks??[]),facingTarget:row.state.facingTarget,pathCount:row.state.path?.length,classesDisclosed:Object.hasOwn(object.replicated?.stats??{},'classes')});}}
    if(playersPeer&&report.playersPartner&&areaGeneration===report.playersSolo.generation){
+    if(barterFixture)barterTrial.receive(current.world,message);
     if(invitationFixture&&message.kind==='party-invite-notice'&&message.major===36&&message.minor===3&&
        report.playersInvites.length<16){
      const {serial,name}=current.world.partyInviteNotice;
@@ -2454,6 +2467,8 @@ async function finish(reason){
    return;
   }
   if(message.generation!==session.areaGeneration||message.areaId!==session.world.areaId)throw Error('Native input belongs to a retired world');
+   const barterTicket=barterFixture&&['native-barter','inventory-gold'].includes(message.kind)
+    ?barterTrial.request(session.world,barterPeer,message):null;
   if(storeFixture&&['examine','native-store','chat','item-action','item-use','inventory-gold','native-chat-party','native-item-ability','native-barter'].includes(message.kind))
    merchant.request(report,session,lobby.connection,message);
   if(identifyFixture&&['examine','native-store','chat','item-action','item-use','inventory-gold','native-chat-party'].includes(message.kind))
@@ -2461,6 +2476,7 @@ async function finish(reason){
   if(message.kind==='area-ready')entryPlayerArrivalSessions.get(session)?.areaReadyReceived(session);
   if(message.kind==='area-ready'){if(!session.areaReadySent)await session.areaReady(message.generation);report.areas.push({connection:lobby.connection,id:message.areaId,generation:message.generation});crashContext.record('area-ready',{connection:lobby.connection,areaId:message.areaId,generation:message.generation});return;}
   if(playersFixture&&['native-players','native-party','native-player-attitude','native-chat-party'].includes(message.kind)){
+    if(barterFixture)throw Error('Unexpected non-trade player command');
    const other=report.playersPartner;
    if(!playersPeer||!other){
     report.playersCommands.push({kind:message.kind,operation:message.operation});
@@ -2508,7 +2524,7 @@ async function finish(reason){
     const key=barterPeerKey;barterPeerKey='';barterPeerAbort=new AbortController();
     const participant=await import('./native-barter-peer.mjs');
     barterPeerWork=participant.startPlayersParticipant({install,userDirectory,cdKey:key,
-     mainSession:session,signal:barterPeerAbort.signal,publish:()=>{}});
+      mainSession:session,signal:barterPeerAbort.signal,publish:barterFixture?barterTrial.publish:()=>{}});
     try{barterPeer=await barterPeerWork;}
     catch(error){
      report.playersStartup={stage:error.stage??'startup',phase:error.phase??'uncreated',reason:error.reasonCode??null,
@@ -2522,9 +2538,17 @@ async function finish(reason){
      throw Error('Missing mutual player disclosure');
     report.playersPartner={playerId:other[0],objectId:other[1].objectId,characterId:other[1].character.id,
      operations:['start'],removed:false};
+     if(barterFixture)barterTrial.start(world,barterPeer);
     return;
    }
    const other=report.playersPartner;
+    if(barterFixture){
+     if(message.value!=null)throw Error('Barter peer actions use only the two current offers');
+     await barterTrial.perform(world,barterPeer,op,()=>!ending&&session.world===world&&ownsConnection(message));
+     if(op==='close')barterPeer=null;
+     other.operations.push(op);
+     return;
+    }
    const sequence=invitationFixture?invitationPlans[invitationCase].operations:['start','like','dislike','like','close'];
    if(!other||!barterPeer||other.removed||world.players.size!==2||world.players.get(other.playerId)?.name!=='NativeBarterPartner'||
       !op||op!==sequence[other.operations.length])throw Error('Stale Players trial participant');
@@ -2623,7 +2647,8 @@ async function finish(reason){
     else if(message.kind==='native-activity'){const actor=session.controlledActor(scope.areaId,scope.areaGeneration);result=await(await import('./activity-input.mjs')).submitNativeActivity(session,{...scope,actor,actorId:actor.id},input);if(actionRadialCheck){report.radialActivityRequests??=[];if(report.radialActivityRequests.length<32)report.radialActivityRequests.push({activityId:message.activityId,targetId:message.targetId,sent:result.sent});}}
     else if(message.kind==='native-skill'){const actor=session.controlledActor(scope.areaId,scope.areaGeneration);result=await(await import('./skill-input.mjs')).submitNativeSkill(session,{...scope,actor,actorId:actor.id},input);}else{const method=handlers[message.kind];if(!method)throw Error('That action is not connected yet');
     result=await session[method](input);}
-    if(alloyLiveTrial&&message.kind==='native-store'&&report.storeProof)merchant.storeSent(report,session,input.operation,result?.sent);
+     if(alloyLiveTrial&&message.kind==='native-barter'&&report.barterFixture)barterTicket.sent=result?.sent===true;
+     if(alloyLiveTrial&&message.kind==='native-store'&&report.storeProof)merchant.storeSent(report,session,input.operation,result?.sent);
     if(alloyLiveTrial&&message.kind==='native-store'&&report.identifyProof)identify.storeSent(report,session,input.operation,result?.sent);
     if(message.kind==='native-cancel-action'){
      if(result?.stale&&(message.widgetSerial!==undefined||message.clientKnownLifetime!==undefined))throw Error('Queued action is no longer current');
@@ -2755,7 +2780,10 @@ async function finish(reason){
    return;
   }
   else if(message.kind==='inventory-container')await session.containerInput({...scope,actorId:session.world.localObjectId,targetId:message.targetId,operation:message.operation,containerReceipt:message.containerReceipt});
-  else if(message.kind==='inventory-gold')await session.transferGold({...scope,actorId:message.actorId,targetId:message.targetId,amount:message.amount,position:message.position,placement:message.placement??false,x:message.x??0,y:message.y??0,barterSerial:message.barterSerial});
+  else if(message.kind==='inventory-gold'){
+   const result=await session.transferGold({...scope,actorId:message.actorId,targetId:message.targetId,amount:message.amount,position:message.position,placement:message.placement??false,x:message.x??0,y:message.y??0,barterSerial:message.barterSerial});
+   if(barterTicket)barterTicket.sent=result?.sent===true;
+  }
   else if(message.kind==='item-use')await session.useInventoryItem({...scope,itemId:message.itemId,targetId:message.targetId,allBackpackPages:message.allBackpackPages===true,backpackCell:message.backpackCell,sourceCell:message.sourceCell});
   else if(message.kind==='item-action'){if(actionQuickbarCheck){report.quickbarItemTrace??=[];if(report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'client-preflight',kind:message.kind,operation:message.operation,item:quickbarTestItemState(session.world,message.itemId)});}
    const result=await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,allBackpackPages:message.allBackpackPages===true,...Object.fromEntries(['slot','x','y','destinationId','amount','containerReceipt','targetItemId','sourceCell','targetCell','destinationReceipt','destinationCell','position'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});
@@ -2781,6 +2809,11 @@ async function finish(reason){
   if(identifyFixture){
    report.identifyRejected={kind:message.kind,operation:message.operation};
    void finish('Rejected Identify fixture command '+message.kind);
+   return;
+  }
+  if(barterFixture){
+   report.barterRejected={kind:message.kind,operation:message.operation,reason:error.message?.startsWith('Isolated barter ')?error.message:'Command rejected'};
+   void finish('Rejected barter trial command '+message.kind);
    return;
   }
   if(playersFixture&&['test-players-solo','test-players-peer','native-players','native-party','native-player-attitude','native-chat-party'].includes(message.kind)){

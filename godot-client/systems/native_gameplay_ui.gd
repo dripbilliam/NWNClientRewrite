@@ -238,9 +238,11 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	examine=preload("res://tools/alloy/cx_examine_panel.gd").new() if alloy_party else Examine.new()
 	examine_surface.add_child(examine); examine.setup(layout);examine.set_modal_order(modal_order,modal_surfaces,examine_surface.get_parent())
 	inventory=InventoryOwner.new(); inventory.alloy_session=alloy_party; add_child(inventory); inventory.configure(controls,catalog,cache_path,text,layout); inventory.request.connect(request.emit)
-	inventory.gold.set_modal_order(modal_order,modal_surfaces,layer);inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
-	inventory.gold.world_pick=func(point): return world_registry.pick(world_camera,point) if is_instance_valid(world_registry) and is_instance_valid(world_camera) else {}
-	inventory.gold.world_blocked=blocks_pointer
+	if not alloy_party:
+		inventory.gold.set_modal_order(modal_order,modal_surfaces,layer)
+		inventory.gold.world_pick=func(point): return world_registry.pick(world_camera,point) if is_instance_valid(world_registry) and is_instance_valid(world_camera) else {}
+		inventory.gold.world_blocked=blocks_pointer
+	inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
 	inventory_windows=preload("res://systems/native_inventory_windows.gd").new(); add_child(inventory_windows); inventory_windows.configure(self,catalog,cache_path,layout)
 	skin_owner=UiSkin.new(); add_child(skin_owner); skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme()); skin_owner.configure(catalog,cache_path)
 	popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
@@ -342,10 +344,11 @@ func stock_window_eviction_ready() -> bool:
 		var merchant = inventory.store_skin
 		if is_instance_valid(merchant) and (merchant.has_pointer_capture() or
 				is_instance_valid(merchant.confirmation) and merchant.confirmation.visible): return false
-	elif is_instance_valid(inventory.ui.store_panel) and inventory.ui.store_panel.selection.visible: return false
-	if alloy_party and inventory.stack_dialog.wanted: return false
-	for amount in [inventory.gold] if alloy_party else [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
-		if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
+		if inventory.stack_dialog.wanted: return false
+	else:
+		if is_instance_valid(inventory.ui.store_panel) and inventory.ui.store_panel.selection.visible: return false
+		for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
+			if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
 	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
 		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty() \
 		and (alloy_party or not desktop.book.carries_spell())
@@ -434,12 +437,12 @@ func project_inventory_visibility() -> void:
 	else:
 		inventory.item_context.wheel.visible=interactive
 		inventory.item_context.wheel.process_mode=Node.PROCESS_MODE_INHERIT if interactive else Node.PROCESS_MODE_DISABLED
-	for dialog in [inventory.gold,inventory.stack_dialog]:
+	for dialog in [inventory.stack_dialog] if alloy_party else [inventory.gold,inventory.stack_dialog]:
 		if is_instance_valid(dialog.modal_surface):
 			dialog.modal_surface.get_parent().visible=interactive
 			dialog.modal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
 		dialog.process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
-	inventory.gold.set_process_input(interactive and (not alloy_party or inventory.gold.layout_ready))
+	if not alloy_party: inventory.gold.set_process_input(interactive)
 func toggle_inventory() -> void:
 	var active: bool=inventory.ui.wanted and (presentation_enabled or inventory_revealed())
 	var container_id: int=inventory.active_container_id()

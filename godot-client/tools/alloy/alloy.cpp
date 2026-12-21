@@ -232,7 +232,7 @@ struct Client {
  int (*cx_inv_pointer)(int, uint32_t, int64_t, int, int, int, int, int, int*);
  int (*cx_inv_toggle)(int, uint32_t, int64_t, int, int*);
  int (*cx_inv_target)(int, uint32_t, int64_t, int, int, int, uint32_t, int, double, double, double, int, uint32_t, int);
- int (*cx_inv_event)(int, uint32_t, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, uint32_t, const char*, const char*, int, uint32_t, int, double, double, double, uint32_t, int));
+ int (*cx_inv_event)(int, uint32_t, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, uint32_t, const char*, const char*, int, uint32_t, int, double, double, double, uint32_t, int, int64_t, int));
  int (*cx_bar_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
  int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
  int (*cx_bar_binding)(int, int64_t, int64_t, int, int, int, int, int, const char*);
@@ -297,6 +297,18 @@ struct Client {
  decltype(note_input) edit_popup_input;
  decltype(note_pointer) edit_popup_pointer;
  decltype(note_text) edit_popup_text;
+ int (*barter_open)(int, int, int64_t, int, uint32_t, int);
+ int (*barter_label)(int, int, int, const char*);
+ int (*barter_portrait)(int, int, int, const char*);
+ int (*barter_item)(int, int, int, int64_t, int, int, int, int, int, const char*, const char**, int, const int32_t*, int, int, int, int);
+ int (*barter_window)(int, int, int, int, int, int, int);
+ int (*barter_drag)(int, int, int, int, int, int, int);
+ int (*barter_bounds)(int, int, int, float*);
+ int (*barter_pick)(int, int, int, int, int*);
+ int (*barter_ref)(int, int, int, int*);
+ int (*barter_cell)(int, int, int, int, int, int, int*);
+ int (*barter_gold)(int, int, int*);
+ int (*barter_close)(int, int);
  int (*store_open)(int, int, int64_t, int, int, int, int);
  int (*store_label)(int, int, int, const char*);
  int (*store_item)(int, int, int, int64_t, int, int, int, int, int, const char*, const char**, int, const int32_t*, int, int, int);
@@ -676,6 +688,18 @@ void bind_client() {
  bind("EditPopupInput", api.edit_popup_input);
  bind("EditPopupPointer", api.edit_popup_pointer);
  bind("EditPopupText", api.edit_popup_text);
+ bind("BarterOpen", api.barter_open);
+ bind("BarterLabel", api.barter_label);
+ bind("BarterPortrait", api.barter_portrait);
+ bind("BarterItem", api.barter_item);
+ bind("BarterWindow", api.barter_window);
+ bind("BarterDrag", api.barter_drag);
+ bind("BarterBounds", api.barter_bounds);
+ bind("BarterPick", api.barter_pick);
+ bind("BarterRef", api.barter_ref);
+ bind("BarterCell", api.barter_cell);
+ bind("BarterGold", api.barter_gold);
+ bind("BarterClose", api.barter_close);
  bind("StoreOpen", api.store_open);
  bind("StoreLabel", api.store_label);
  bind("StoreItem", api.store_item);
@@ -1479,6 +1503,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 EditPopupOpen, StackPopupOpen, InventorySplit, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
+                BarterOpen, BarterLabel, BarterPortrait, BarterItem, BarterWindow, BarterDrag, BarterBounds, BarterPick, BarterRef, BarterCell, BarterGold, BarterClose,
                 StoreOpen, StoreLabel, StoreItem, StoreWindow, StoreDrag, StoreBounds, StorePick, StoreClose, StoreMetrics, StoreSpan, StoreScroll,
                 ExamineOpen, ExamineBounds, ExamineRef, ExamineLabel, ExamineImage, ExamineWindow,
                 ExaminePick, ExamineClose, ExamineMetrics, ExamineSpan, ExamineScroll,
@@ -1748,6 +1773,18 @@ Method methods[] = {
  {Op::EditPopupInput, "edit_popup_input", "iiissii", {"generation", "view", "serial", "action", "text", "value", "mods"}},
  {Op::EditPopupPointer, "edit_popup_pointer", "iiiiis", {"generation", "view", "serial", "x", "y", "mode"}},
  {Op::EditPopupText, "edit_popup_text", "iiii", {"generation", "view", "serial", "selected"}},
+ {Op::BarterOpen, "barter_open", "iiuiui", {"generation", "view", "owner", "serial", "partner", "locked"}},
+ {Op::BarterLabel, "barter_label", "iiis", {"generation", "view", "slot", "caption"}},
+ {Op::BarterPortrait, "barter_portrait", "iiis", {"generation", "view", "slot", "name"}},
+ {Op::BarterItem, "barter_item", "iiiuiiiiisaIiii", {"generation", "view", "slot", "item", "x", "y", "width", "height", "stack", "model", "names", "rows", "kind", "rotate", "own"}},
+ {Op::BarterWindow, "barter_window", "iiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "flags"}},
+ {Op::BarterDrag, "barter_drag", "iiiiiii", {"generation", "view", "slot", "x", "y", "width", "height"}},
+ {Op::BarterBounds, "barter_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::BarterPick, "barter_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::BarterRef, "barter_ref", "iii", {"generation", "view", "slot"}},
+ {Op::BarterCell, "barter_cell", "iiiiii", {"generation", "view", "x", "y", "width", "height"}},
+ {Op::BarterGold, "barter_gold", "ii", {"generation", "view"}},
+ {Op::BarterClose, "barter_close", "ii", {"generation", "view"}},
  {Op::StoreOpen, "store_open", "iiuiiii", {"generation", "view", "owner", "serial", "tab", "page", "pages"}},
  {Op::StoreLabel, "store_label", "iiis", {"generation", "view", "slot", "caption"}},
  {Op::StoreItem, "store_item", "iiiuiiiiisaIii", {"generation", "view", "slot", "item", "x", "y", "width", "height", "stack", "model", "names", "rows", "kind", "rotate"}},
@@ -2830,7 +2867,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
    rc = client.cx_inv_event(integers[0], object_ids[1], signed64, &*result,
        [](void* out, const char* action, uint32_t oid, uint32_t mask, int x, int y, uint32_t other,
-          const char* text, const char* sound, int kind, uint32_t target, int type, double wx, double wy, double wz, uint32_t destination, int radial_flags) noexcept {
+          const char* text, const char* sound, int kind, uint32_t target, int type, double wx, double wy, double wz, uint32_t destination, int radial_flags, int64_t trade_serial, int amount) noexcept {
         auto& values = *static_cast<Variant*>(out);
         values.append(Variant(action));
         values.append(Variant(static_cast<int64_t>(oid)));
@@ -2848,6 +2885,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
         values.append(Variant(wz));
         values.append(Variant(static_cast<int64_t>(destination)));
         values.append(Variant(static_cast<int64_t>(radial_flags)));
+        values.append(Variant(trade_serial));
+        values.append(Variant(static_cast<int64_t>(amount)));
        });
    break;
   }
@@ -3013,6 +3052,42 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::EditPopupClose:
    rc = client.edit_popup_close(integers[0], integers[1]);
+   break;
+  case Op::BarterOpen:
+   rc = client.barter_open(integers[0], integers[1], object_ids[2], integers[3], object_ids[4], integers[5]);
+   break;
+  case Op::BarterLabel:
+   rc = client.barter_label(integers[0], integers[1], integers[2], text[0].c_str());
+   break;
+  case Op::BarterPortrait:
+   rc = client.barter_portrait(integers[0], integers[1], integers[2], text[0].c_str());
+   break;
+  case Op::BarterWindow:
+   rc = client.barter_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::BarterDrag:
+   rc = client.barter_drag(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::BarterRef: {
+   int value{};
+   rc = client.barter_ref(integers[0], integers[1], integers[2], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::BarterCell: {
+   int value{};
+   rc = client.barter_cell(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::BarterGold: {
+   int value{};
+   rc = client.barter_gold(integers[0], integers[1], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::BarterClose:
+   rc = client.barter_close(integers[0], integers[1]);
    break;
   case Op::StoreOpen:
    rc = client.store_open(integers[0], integers[1], object_ids[2], integers[3], integers[4], integers[5], integers[6]);
@@ -3198,6 +3273,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
    break;
   }
+  case Op::BarterBounds:
   case Op::StoreBounds:
   case Op::ExamineBounds:
   case Op::EditPopupBounds:
@@ -3206,7 +3282,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::JournalBounds:
   case Op::SheetBounds: {
    std::array<float, 4> rect{};
-   auto bounds = method.op == Op::StoreBounds ? client.store_bounds :
+   auto bounds = method.op == Op::BarterBounds ? client.barter_bounds :
+                 method.op == Op::StoreBounds ? client.store_bounds :
                  method.op == Op::ExamineBounds ? client.examine_bounds : method.op == Op::EditPopupBounds ? client.edit_popup_bounds :
                  method.op == Op::InviteBounds ? client.invite_bounds :
                  method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
@@ -3217,6 +3294,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::SheetWindow:
    rc = client.sheet_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
    break;
+  case Op::BarterPick:
   case Op::StorePick:
   case Op::ExaminePick:
   case Op::EditPopupPick:
@@ -3225,7 +3303,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::JournalPick:
   case Op::SheetPick: {
    int slot{};
-   auto pick = method.op == Op::StorePick ? client.store_pick :
+   auto pick = method.op == Op::BarterPick ? client.barter_pick :
+                 method.op == Op::StorePick ? client.store_pick :
                  method.op == Op::ExaminePick ? client.examine_pick : method.op == Op::EditPopupPick ? client.edit_popup_pick :
                  method.op == Op::InvitePick ? client.invite_pick :
                  method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
@@ -3262,10 +3341,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.quickbar_close(integers[0], id, signed64);
    break;
   case Op::ActionQueueArt:
+  case Op::BarterItem:
   case Op::StoreItem:
   case Op::ExamineImage:
   case Op::QuickbarIcon: {
-   Variant refs(args[method.op == Op::ActionQueueArt ? 2 : method.op == Op::ExamineImage ? 3 : method.op == Op::StoreItem ? 10 : 6]);
+   Variant refs(args[method.op == Op::ActionQueueArt ? 2 : method.op == Op::ExamineImage ? 3 : (method.op == Op::StoreItem || method.op == Op::BarterItem) ? 10 : 6]);
    const auto n = Variant(refs, "size", nullptr, 0).integer();
    if (n < 0 || n > INT32_MAX) return "Invalid Alloy icon texture count";
    std::vector<std::string> names(static_cast<size_t>(n));
@@ -3278,6 +3358,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    if (method.op == Op::ActionQueueArt) {
     rc = client.action_queue_art(integers[0], id, pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n));
+    break;
+   }
+   if (method.op == Op::BarterItem) {
+    PackedInput rows(args[11], as_indices);
+    rc = client.barter_item(integers[0], integers[1], integers[2], object_ids[3], integers[4], integers[5],
+                            integers[6], integers[7], integers[8], text[0].c_str(),
+                            pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
+                            rows.count ? index_at(rows.data, 0) : nullptr, rows.count, integers[12], integers[13], integers[14]);
     break;
    }
    if (method.op == Op::StoreItem) {
@@ -3539,6 +3627,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
        method.op == Op::EffectBounds || method.op == Op::EffectPick ||
+       method.op == Op::BarterBounds || method.op == Op::BarterPick || method.op == Op::BarterRef ||
+       method.op == Op::BarterCell || method.op == Op::BarterGold ||
        method.op == Op::StoreBounds || method.op == Op::StorePick ||
        method.op == Op::StoreMetrics || method.op == Op::StoreSpan ||
        method.op == Op::ExamineRef || method.op == Op::ExamineBounds || method.op == Op::ExaminePick ||

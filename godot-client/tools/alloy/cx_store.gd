@@ -349,22 +349,31 @@ func _control(slot: int) -> String:
 func _item(id: int, slot: int) -> String:
 	var row := _current(slot)
 	if row.is_empty(): return "Missing disclosed merchant cell %d" % id
+	return publish_item(_ui, _generation, view, slot, row, int(_scope.back()))
+
+# Both PNL_STORE and PNL_BARTER attach the same installed item artwork.
+static func publish_item(ui, generation: int, panel: int, slot: int, row: Dictionary, gender: int) -> String:
+	var id := int(row.itemId)
 	var decoder := ItemIcon.new()
-	var item: Dictionary = _inventory.objects[id].item
-	var plan := decoder.plan(item, _ui.text.tables, int(_scope.back()))
+	var item: Dictionary = ui.inventory.objects[id].item
+	var plan := decoder.plan(item, ui.text.tables, gender)
 	if plan.is_empty(): return decoder.failure
-	var selected := decoder.select(plan, _ui.catalog)
+	var selected := decoder.select(plan, ui.catalog)
 	if selected.is_empty(): return decoder.failure
 	var model := Models.presentation_model(selected, "normal")
-	var base := ItemIcon.row(_ui.text.tables, "baseitems", int(item.baseItem))
+	var base := ItemIcon.row(ui.text.tables, "baseitems", int(item.baseItem))
 	var kind := ItemIcon.number(base.get("ModelType"), -1)
-	var small := Models._small_presentation_for_plan(plan, item, _ui.text.tables)
-	if small.is_empty(): return "Missing merchant menu icon information"
+	var small := Models._small_presentation_for_plan(plan, item, ui.text.tables)
+	if small.is_empty(): return "Missing item menu icon information"
 	var names: Array[String] = []
 	var palette := PackedInt32Array()
 	var issue := Icons._layers(selected, names, palette)
 	if not issue.is_empty(): return issue
-	return ClassDB.class_call_static(BACKEND, &"store_item", _generation, view, slot, id, int(row.x),
+	if row.channel in ["A", "B"]:
+		return ClassDB.class_call_static(BACKEND, &"barter_item", generation, panel, slot, id, int(row.x),
+				int(row.y), int(row.width), int(row.height), int(row.stack), model, names, palette, kind,
+				int(small == "small_r"), int(row.channel == "B"))
+	return ClassDB.class_call_static(BACKEND, &"store_item", generation, panel, slot, id, int(row.x),
 			int(row.y), int(row.width), int(row.height), int(row.stack), model, names, palette, kind, int(small == "small_r"))
 
 func _open(generation: int, scope: Array, stock: Array) -> String:

@@ -40,7 +40,7 @@ func _enter(world, ui, state: Dictionary) -> void:
 			or state.get("examine") != null or ui.inventory.store.get("open", false):
 		_fail("Identify requires a new isolated merchant session and an idle CX Examine owner")
 		return
-	result.startGold = ui.inventory.gold.balance()
+	result.startGold = ui.inventory.gold_balance()
 	if result.startGold < 0: return
 	ui.inventory.request.connect(_observe_operation)
 	_fixture(ui, "-native-store-setup", "setup grant")
@@ -109,7 +109,7 @@ func _paid_view(ui, state: Dictionary, paid: bool) -> String:
 	if paid:
 		if not _stale(receipt.view, _first_point): return "Paid item retained the pre-charge Examine view"
 		receipt.updated = native
-		receipt.afterGold = inv.gold.balance()
+		receipt.afterGold = inv.gold_balance()
 		receipt.identified = true
 		_last_point = pixel
 		_advance("retire Examine", 15)
@@ -119,7 +119,7 @@ func _paid_view(ui, state: Dictionary, paid: bool) -> String:
 			receipt.revision = native.revision
 			receipt.native = native
 			receipt.slot = slot
-			receipt.beforeGold = inv.gold.balance()
+			receipt.beforeGold = inv.gold_balance()
 			_first_point = pixel
 			_held_at = at
 			Hud._button(session.root, at, true)
@@ -137,7 +137,7 @@ func _stages(ui, state: Dictionary) -> String:
 	var inv = ui.inventory
 	var store: Dictionary = inv.store
 	var receipt: Dictionary = result.identify
-	var gold: int = inv.gold.balance()
+	var gold: int = inv.gold_balance()
 	match step:
 		"setup grant":
 			# GodotStores gives the player 50,000 gold before its setup acknowledgement.

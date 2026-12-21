@@ -5,6 +5,7 @@ const View=preload("res://systems/native_barter_view.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const SceneHost=preload("res://systems/native_item_icon_panel_host.gd")
 const INVALID:=2130706432
+var alloy := false
 var owner_ui
 var view
 var assets
@@ -37,8 +38,18 @@ var stats:={"views":0,"commands":0,"stale_input":0,"rejected":0,"native_only":tr
 func scene_icons_enabled() -> bool:
 	return owner_ui!=null and is_instance_valid(owner_ui.inventory) and owner_ui.inventory.get("retained_item_icons")==true
 func configure(ui,catalog,cache_path: String,storage: String) -> void:
-	owner_ui=ui; view=View.new(); ui.controls.add_child(view); view.setup(self,storage)
-	ui.inventory.ui.barter_owner=self; ui.inventory.gold.barter_context=context
+	owner_ui=ui
+	alloy=ui.get("alloy_party")==true
+	ui.inventory.ui.barter_owner=self
+	if alloy:
+		view=preload("res://tools/alloy/cx_barter.gd").new()
+		ui.controls.add_child(view)
+		view.setup(self,storage)
+		layout_ready=true
+		set_process(false)
+		return
+	view=View.new(); ui.controls.add_child(view); view.setup(self,storage)
+	ui.inventory.gold.barter_context=context
 	if scene_icons_enabled(): ui.inventory.icons.prepared.connect(scene_icon_ready)
 	else: ui.inventory.icons.completed.connect(icon_ready)
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(catalog); assets.cache_directory=cache_path; assets.completed.connect(prepared)
@@ -56,6 +67,9 @@ func _process(_delta: float) -> void:
 	elif not cohort.failures.is_empty():
 		art_pending=false;art_error=str(cohort.failures[0]);set_process(false);view.admit_failure(art_error)
 func cancel_art_admission() -> void:
+	if alloy:
+		view.invalidate()
+		return
 	art_pending=false;art_error="";last_art_cohort={};icon_targets.clear();icon_failures.clear();set_process(false)
 	if is_instance_valid(scene_host): scene_host.clear()
 func request_art_admission() -> void:
@@ -194,21 +208,36 @@ func refresh() -> void:
 		for entry in inventory.inventories.get(channel,{}).get("entries",[]):
 			var id:=int(entry.id); var object: Dictionary=objects.get(id,{})
 			if object.get("replicationRemoved",false) or not object.get("item") is Dictionary: continue
+			if alloy:
+				var location: Variant=object.get("inventoryLocation")
+				if not location is Dictionary or location.get("channel")!=channel or object.get("inventoryLocationStatus")=="last-disclosed": continue
 			var item: Dictionary=object.item; var base: Dictionary=inventory.IconPlan.row(owner_ui.text.tables,"baseitems",int(item.get("baseItem",-1)))
 			var row:={"entryId":id,"itemId":id,"channel":channel,"x":int(entry.x),"y":int(entry.y),"width":maxi(1,int(inventory.IconPlan.number(base.get("InvSlotWidth")))) ,"height":maxi(1,int(inventory.IconPlan.number(base.get("InvSlotHeight")))),"stack":int(item.get("stackSize",item.get("field454",1))),"name":owner_ui.text.resolve(item.get("name",{}),actor),"pending":pending.has("item:"+str(id))}
 			var fingerprint:=Cache.digest(var_to_bytes([item,object.get("inventoryLocation")]))
-			row.tooltip=preload("res://systems/native_data/item_tooltip.gd").project(item,owner_ui.text,actor)
-			row.signature=fingerprint; rows.append(row); sources.append([channel,entry,item,object.get("inventoryLocation")]); all[id]=row
+			if not alloy: row.tooltip=preload("res://systems/native_data/item_tooltip.gd").project(item,owner_ui.text,actor)
+			row.signature=fingerprint
+			if alloy:
+				row.receipt=[object.get("nativeLifetime"),object.get("clientKnownLifetime"),object.get("inventoryAdmission"),object.inventoryLocation.get("addSerial")]
+				sources.append(row.receipt)
+			rows.append(row); sources.append([channel,entry,item,object.get("inventoryLocation")]); all[id]=row
 			if channel=="B": own[id]=row
 	var identities: Dictionary={}; var identity_signature: Array=[]
 	for id in [actor,int(state.partnerId)]:
 		identities[id]=owner_ui.desktop.rules.presentation_object(objects,id,owner_ui.desktop.state.get("players",[]))
 		var replicated: Dictionary=identities[id].replicated
 		identity_signature.append([replicated.get("name"),replicated.get("portraitRef"),replicated.get("portrait")])
-	var scene_source: Variant=[inventory.icons.binding_scope(),inventory.icons.catalog.source_store.get_instance_id()] if scene_icons_enabled() else null
+	var scene_source: Variant=null
+	if alloy:
+		scene_source=[owner_ui.text.revision,objects.get(actor,{}).get("appearance",{}).get("gender",0),inventory.alloy_inventory.view]
+	elif scene_icons_enabled():
+		scene_source=[inventory.icons.binding_scope(),inventory.icons.catalog.source_store.get_instance_id()]
 	var next:=Cache.digest(var_to_bytes([epoch,actor,area,state,sources,pending,identity_signature,scene_source]))
 	if signature==next: return
-	signature=next; own_rows=own; all_rows=all; view.render(state,rows,pending); stats.views+=1
+	signature=next; own_rows=own; all_rows=all; stats.views+=1
+	if alloy:
+		view.observe(identities)
+		return
+	view.render(state,rows,pending)
 	if is_instance_valid(scene_host): scene_host.clear(); scene_host.resize_panel(view.size)
 	view.heading.text=owner_ui.text.resolve({"strRef":0x1ab4},int(state.partnerId),{"nativeB8":1,"context":identities[int(state.partnerId)]})
 	for pair in [["playerportrait",actor],["barratorportrait",int(state.partnerId)]]:
@@ -280,6 +309,7 @@ func drop_item(data: Variant) -> Dictionary:
 	return own_rows[int(data.itemId)] if can_remove(data) else {}
 
 func can_drop(data: Variant,cell: Vector2i) -> bool:
+	if alloy: return false
 	if not Rect2i(0,0,3,10).has_point(cell): return false
 	if data is Dictionary and data.get("kind","")=="native-inventory-gold":
 		return drop_input_ready(data) and owner_ui.inventory.gold.valid(data)
@@ -312,7 +342,11 @@ func item_menu(id: int,point: Vector2) -> void:
 func receive(message: Dictionary) -> void:
 	if closed: return
 	if message.kind=="native-action-result" and message.get("action","")=="native-barter" and not message.get("accepted",false):
-		pending.clear(); receipts.clear(); view.notice.text=str(message.get("text","Barter request was rejected.")); stats.rejected+=1; signature=""; refresh()
+		pending.clear(); receipts.clear(); stats.rejected+=1; signature=""
+		var reason := str(message.get("text","Barter request was rejected."))
+		if alloy: owner_ui.chat.append_message({"system":true,"text":reason})
+		else: view.notice.text=reason
+		refresh()
 	elif message.kind=="barter-reject" and int(message.get("nativeBarterSerial",-1))==int(state.get("serial",-2)):
 		if int(message.operation) in [5,6,13]: pending.erase("item:"+str(int(message.targetId)))
 		if int(message.operation) in [7,9]: pending.erase("lock" if int(message.operation)==7 else "accept")
@@ -321,12 +355,20 @@ func receive(message: Dictionary) -> void:
 		var key: String="lock" if message.kind=="barter-lock" else "accept"; receipts[key]=int(message.get("nativeBarterRevision",0))
 		if int(state.get("revision",0))>=int(receipts[key]): pending.erase(key); receipts.erase(key)
 		signature=""; refresh()
-func blocks_pointer(point: Vector2) -> bool: return view.visible and view.get_global_rect().has_point(point)
+func blocks_pointer(point: Vector2) -> bool:
+	if alloy: return view.blocks_pointer(point)
+	return view.visible and view.get_global_rect().has_point(point)
 func snapshot() -> Dictionary: return {"ready":layout_ready,"failure":failure,"active":active(),"own_items":own_rows.size(),"items":all_rows.size(),"pending":pending.size(),"art_pending":art_pending,"art_error":art_error,"art_cohort":last_art_cohort,"stats":stats.duplicate(),"full_barter_acceptance":false}
 func close() -> void:
 	if closed: return
 	closed=true
 	_cancel_owned_drag(int(state.get("serial",-1)))
+	if alloy:
+		view.close()
+		view.queue_free()
+		owner_ui.inventory.ui.barter_owner=null
+		objects={}; pending.clear(); all_rows.clear(); own_rows.clear()
+		return
 	cancel_art_admission();assets.close()
 	if scene_icons_enabled():
 		if owner_ui.inventory.icons.prepared.is_connected(scene_icon_ready): owner_ui.inventory.icons.prepared.disconnect(scene_icon_ready)

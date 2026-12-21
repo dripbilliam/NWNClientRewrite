@@ -62,7 +62,7 @@ func _enter(world, ui, state: Dictionary) -> void:
 	if state.get("store") != null or ui.inventory.store.get("open", false):
 		_fail("Expected a new merchant visit")
 		return
-	result.startGold = ui.inventory.gold.balance()
+	result.startGold = ui.inventory.gold_balance()
 	if result.startGold < 0: return
 	ui.inventory.request.connect(_observe_store)
 	_fixture(ui, "-native-store-setup", "setup grant")
@@ -277,7 +277,7 @@ func _merchant_menu(ui, state: Dictionary) -> String:
 	var proof: Dictionary = result.store
 	var sell := step == "sell menu"
 	if _before.has(_item) or inv.pending.has(_item) or not _in(inv, "R" if sell else "M") \
-			or inv.gold.balance() != (proof.boughtGold if sell else proof.beforeGold) \
+			or inv.gold_balance() != (proof.boughtGold if sell else proof.beforeGold) \
 			or _operations != (["page","page","panel","panel","buy"] if sell else ["page","page","panel","panel"]):
 		return "Unexpected merchant action or membership before menu selection"
 	if state.inventory == null or not state.inventory.open or state.inventory.owner != result.actor:
@@ -360,7 +360,7 @@ func _split_stage(ui, state: Dictionary) -> String:
 	var native: Variant = state.editPopup
 	var bought := ["page","page","panel","panel","buy"]
 	if popup.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") or is_instance_valid(inv.item_context.wheel) \
-			or inv.gold.balance() != proof.boughtGold or inv.store.gold != 100000 + proof.price:
+			or inv.gold_balance() != proof.boughtGold or inv.store.gold != 100000 + proof.price:
 		return "Split changed editor ownership or merchant balances"
 	if step in ["split cancelled", "split received"]:
 		if native != null or popup.wanted or popup.visible or popup.view >= 0 or popup.modal_lease.active \
@@ -387,7 +387,7 @@ func _split_stage(ui, state: Dictionary) -> String:
 			split.remaining = source.stack
 			split.granted = cell.stack
 			split.closed = old
-			proof.soldGold = inv.gold.balance()
+			proof.soldGold = inv.gold_balance()
 			return _click(inv.store_skin, 0, "merchant closed")
 		return ""
 	if _operations != bought or inv.pending.has(_item) or not _in(inv, "R"):
@@ -438,7 +438,7 @@ func _stages(ui, state: Dictionary) -> String:
 	var skin = inv.store_skin
 	var store: Dictionary = inv.store
 	var native: Variant = state.get("store")
-	var gold: int = inv.gold.balance()
+	var gold: int = inv.gold_balance()
 	var proof: Dictionary = result.store
 	if inv.ui.store_panel != null or inv.ui.store_icon_host != null or not inv.views.is_empty() or not inv.ui.items.is_empty():
 		return "Godot merchant assets or rows ran beside CX"

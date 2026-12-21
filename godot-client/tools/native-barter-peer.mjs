@@ -19,6 +19,8 @@ export async function startPlayersParticipant(options){
 }
 
 async function startParticipant({install,userDirectory,cdKey,publish,mainSession,signal},port){
+ const tradeTrial=port===5135&&process.env.NWNANALOG_ALLOY_PLAYERS_BARTER==='1';
+ if(tradeTrial&&process.env.NWNANALOG_ALLOY_PLAYERS_INVITES==='1')throw Error('Choose one isolated Players trial');
  let session,created,last='',disposed=false,ready=false,preparedItemId=null,stage='resources';
  const diagnostics=[],receivedChat=[],receivedHud=[],hudCommands=[];
  const cancel=()=>{disposed=true;void session?.disconnect().catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});
@@ -32,7 +34,10 @@ async function startParticipant({install,userDirectory,cdKey,publish,mainSession
  const snapshot=()=>{
   const actor=session?.world.registry.get(session.world.localObjectId),state=session?.world.barter;
   const captionId=preparedItemId??session?.world.inventories.get('I')?.entries.find(row=>row.slot===2)?.id,caption=session?.world.registry.get(captionId)?.item;
-  return{chat:receivedChat.map(row=>({...row})),hudReceipts:receivedHud.map(row=>({...row})),hudCommands:hudCommands.map(row=>({...row})),party:session?.world.party??[],partyState:actor?.replicated?.party??{},partyInviteNotice:session?.world.partyInviteNotice??null,mainTargetId:peerViewOfMain(),ready,phase:session?.phase??'starting',actorId:session?.world.localObjectId??0x7f000000,mainViewActorId:mainViewOfPeer(),areaId:session?.world.areaId??0x7f000000,preparedItemId,equipmentCaption:caption?{id:captionId,mode:caption.field2b8,text:caption.field2c0}:null,gold:actor?.playerState?.combat?.field898??null,backpack:(session?.world.inventories.get('R')?.entries??[]).map(v=>v.id).sort((a,b)=>a-b),offered:(session?.world.inventories.get('B')?.entries??[]).map(v=>v.id).sort((a,b)=>a-b),trade:state?structuredClone(state):null};
+  const inventory=channel=>(session?.world.inventories.get(channel)?.entries??[]).map(v=>v.id).sort((a,b)=>a-b);
+  const facts={mainTargetId:peerViewOfMain(),ready,phase:session?.phase??'starting',actorId:session?.world.localObjectId??0x7f000000,mainViewActorId:mainViewOfPeer(),areaId:session?.world.areaId??0x7f000000,preparedItemId,gold:actor?.playerState?.combat?.field898??null,backpack:inventory('R'),offered:inventory('B'),trade:state?structuredClone(state):null};
+  if(tradeTrial)return {...facts,received:inventory('A')};
+  return{...facts,chat:receivedChat.map(row=>({...row})),hudReceipts:receivedHud.map(row=>({...row})),hudCommands:hudCommands.map(row=>({...row})),party:session?.world.party??[],partyState:actor?.replicated?.party??{},partyInviteNotice:session?.world.partyInviteNotice??null,equipmentCaption:caption?{id:captionId,mode:caption.field2b8,text:caption.field2c0}:null};
  };
  const update=()=>{if(disposed)return;const value=snapshot(),key=JSON.stringify(value);if(key!==last){last=key;publish(value);}};
  try{
@@ -42,16 +47,25 @@ async function startParticipant({install,userDirectory,cdKey,publish,mainSession
   stage='connect';await session.connect({host:'127.0.0.1',port,metadata:created.metadata,timeout:30000});stage='character-selection';await wait(()=>session.phase==='character-selection'&&session.resourceResult?.ready);
   const original=await fs.readFile(path.join(install,'data/lcv/fighter.bic')),hash=crypto.createHash('sha256').update(original).digest('hex'),character=await actionTestCharacter(original);
   stage='character-upload';await session.selectCharacter(character.bytes);character.bytes.fill(0);await wait(()=>session.phase==='area-loading');stage='area-ready';await session.areaReady(session.areaGeneration);await wait(()=>session.phase==='playing'&&session.world.registry.get(session.world.localObjectId)?.objectType===5);
-  if(port===5125){
+  if(port===5125||tradeTrial){
   stage='inventory';const scope={areaId:session.world.areaId,areaGeneration:session.areaGeneration};await session.inventoryWindow({...scope,open:true});await session.inventoryPanel({...scope,panel:0});
   await wait(()=>session.world.inventories.get('I')?.entries.some(row=>row.slot===2)&&session.world.inventories.has('R'));
   }
   stage='disclosed-players';await wait(()=>mainViewOfPeer()!==0x7f000000&&peerViewOfMain()!==0x7f000000);ready=true;
+  const actor=session.world.localObjectId,partner=peerViewOfMain(),generation=session.areaGeneration;
   const api={snapshot,metadata:{originalCharacterSha256:hash,protocolOnly:true,endpoint:'127.0.0.1:'+port},async perform(operation,value){
    if(disposed||session.phase!=='playing')throw Error('Owned barter peer is unavailable');
    const actorId=session.world.localObjectId,scope={actorId,areaId:session.world.areaId,areaGeneration:session.areaGeneration},state=session.world.barter;
    if(port===5135){
-    const permitted=process.env.NWNANALOG_ALLOY_PLAYERS_INVITES==='1'
+    if(tradeTrial&&(actorId!==actor||session.areaGeneration!==generation||session.world.players.size!==2||
+       peerViewOfMain()!==partner||mainSession.closed||mainSession.phase!=='playing'||
+       (operation==='prepare-item'||operation==='start'?state?.open:!state?.open||state.partnerId!==partner)))
+     throw Error('Retired barter trial participant');
+    const permitted=tradeTrial
+     ? (operation==='prepare-item'||operation==='start')&&value===undefined ||
+       operation==='add'&&Number.isSafeInteger(value)&&session.world.inventories.get('R')?.entries.some(row=>row.id===value) ||
+       ['window','lock'].includes(operation)&&value===true || operation==='accept'&&typeof value==='boolean'
+     : process.env.NWNANALOG_ALLOY_PLAYERS_INVITES==='1'
      ? (operation==='party-invite'||operation==='party-leave')&&value===undefined
      : operation==='attitude'&&typeof value==='boolean';
     if(!permitted)throw Error('Unexpected operation for this Players participant');
@@ -87,7 +101,8 @@ async function startParticipant({install,userDirectory,cdKey,publish,mainSession
     const id=Number.isInteger(value)?value:preparedItemId;
     const item=id!==null?session.world.registry.get(id):(session.world.inventories.get('R')?.entries??[]).map(row=>session.world.registry.get(row.id)).find(item=>item?.inventoryLocation?.ownerId===actorId&&!session.objectRules.quickbarItemInfo?.(item.item?.baseItem)?.container);
     if(!item)throw Error('Owned barter peer has no available carried item');await session.barterInput({...scope,serial:state?.serial,operation:'add',itemId:item.id,x:0,y:0});
-   }else if(['lock','accept','close'].includes(operation))await session.barterInput({...scope,serial:state?.serial,operation,value:Boolean(value)});
+   }else if(['lock','accept','close'].includes(operation)||tradeTrial&&operation==='window')await session.barterInput({...scope,serial:state?.serial,operation,value:Boolean(value),
+     ...(tradeTrial&&operation==='accept'?{offerLockRevision:state.offerLockRevision}:{})});
    else throw Error('Unsupported owned barter peer operation');
    update();
   },async close(){signal?.removeEventListener('abort',cancel);disposed=true;await session.disconnect();}};

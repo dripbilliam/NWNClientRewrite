@@ -157,12 +157,13 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		store_skin.setup(self,get_parent())
 	else:
 		store_skin=preload("res://systems/native_store_frame.gd").new(); add_child(store_skin); store_skin.configure(self,catalog,cache_path)
-	gold=preload("res://systems/native_gold_transfer.gd").new(); gold.configure(self,parent,catalog,cache_path); ui.gold_owner=null if alloy_session else gold
-	if role=="alternate":ui.gold_owner=null
 	if alloy_session:
 		stack_dialog=preload("res://tools/alloy/cx_stack_popup.gd").new()
 		stack_dialog.setup(self,get_parent())
 	else:
+		gold=preload("res://systems/native_gold_transfer.gd").new()
+		gold.configure(self,parent,catalog,cache_path)
+		if role=="primary": ui.gold_owner=gold
 		stack_dialog=preload("res://systems/native_item_stack.gd").new()
 		stack_dialog.configure(self,parent,catalog,cache_path)
 	item_context=preload("res://systems/native_item_context.gd").new(); add_child(item_context); item_context.configure(self)
@@ -200,7 +201,6 @@ func _alloy_visibility(phase: StringName) -> void:
 			if phase==&"close": send_command({"kind":"native-store","operation":"close","storeGeneration":int(store.generation)})
 		item_context.cancel()
 		stack_dialog.cancel()
-		if not gold.from_barter: gold.cancel()
 		_update_merchant()
 
 func record_presentation(phase: StringName) -> void:
@@ -612,7 +612,7 @@ func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionar
 		retained_reopen_request = -1
 		combined_open_request = -1
 		combined_pages = null
-		gold.cancel()
+		if is_instance_valid(gold): gold.cancel()
 		ui.reset(); item_context.cancel(); stack_dialog.cancel(); signature=""; views.clear(); pending.clear(); icon_bindings.clear(); page=0; container_page=0; notice_text=""
 	generation=epoch; area_id=area; controlled_id=controlled; objects={}; prewarm_dirty=true
 	for object in source: objects[int(object.id)]=object
@@ -783,6 +783,9 @@ func store_command(message: Dictionary) -> void:
 	elif operation=="panel": value.panel=int(message.panel)
 	elif operation!="close": return
 	send_command(value)
+func gold_balance() -> int:
+	var value: Variant=summary(objects.get(controlled_id,{})).gold
+	return int(value) if value!=null else -1
 func summary(actor: Dictionary) -> Dictionary:
 	var combat: Dictionary=actor.get("playerState",{}).get("combat",{}); var state: Dictionary=actor.get("inventoryStats",{})
 	var weight: Variant=state.get("field28c",combat.get("field978")); var abilities: Array=actor.get("playerState",{}).get("abilities",{}).get("current",[])
@@ -1532,7 +1535,8 @@ func blocks_pointer(point: Vector2) -> bool:
 		var hit: bool=alloy_inventory.blocks_pointer(point)
 		if hit or window_role=="alternate": return hit
 		if store_skin.blocks_pointer(point): return true
-	return gold.blocks_pointer(point) or stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
+	elif gold.blocks_pointer(point): return true
+	return stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
 func receive(message: Dictionary) -> void:
 	# Powers are dispatched by the targeting system, outside item_action.
 	# Refresh on dispatch without interpreting it as a successful use.

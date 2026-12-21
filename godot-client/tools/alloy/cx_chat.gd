@@ -217,6 +217,9 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 	if is_instance_valid(ui.examine_skin) and ui.examine.allows_pointer_capture():
 		var examine_slot: int = ui.examine_skin.pick(point)
 		return examine_slot >= 0 and (not wheel or examine_slot >= 9)
+	if is_instance_valid(ui.barter) and ui.barter.active():
+		var barter_slot: int = ui.barter.view.pick(point)
+		if barter_slot >= 0 and (not wheel or barter_slot in [8, 9] or barter_slot >= 32): return true
 	var merchant = ui.inventory.store_skin
 	if is_instance_valid(merchant) and merchant.allows_pointer_capture():
 		var stock_slot: int = merchant.pick(point)

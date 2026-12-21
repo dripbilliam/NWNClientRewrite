@@ -4,6 +4,7 @@ param(
  [string]$Run,
  [switch]$Players,
  [switch]$PlayerPeer,
+ [switch]$Barter,
  [switch]$Invitations,
  [ValidateSet('replies','withdraw','escape','preference','hidden')]
  [string]$InvitationCase='replies',
@@ -31,6 +32,7 @@ if($Identify -and ($Journal -or $EffectIcons -or $Players)){throw 'Use the isola
 if($Journal -and $EffectIcons){throw 'Use a separate isolated trial for each fixture.'}
 if($PSBoundParameters.ContainsKey('InvitationCase') -and -not $Invitations){throw 'Use -Invitations to select the popup trial.'}
 if($Invitations -and -not $PlayerPeer){throw 'Invitations require the second isolated participant.'}
+if($Barter -and (-not $PlayerPeer -or $Invitations)){throw 'Barter requires -Players -PlayerPeer without invitations.'}
 if($PlayerPeer -and -not $Players){throw 'The participant requires the isolated Players trial.'}
 if($Players -and ($Journal -or $EffectIcons)){throw 'Use the isolated Players fixture by itself.'}
 if($Players){
@@ -39,7 +41,7 @@ if($Players){
  $hash='FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'
  $folder='players-trials'
  $label='Players'
- $prefix='players-'
+ $prefix=if($Barter){'barter-'}else{'players-'}
 }elseif($Journal -or $Identify -or $Store){
  $module='GodotJournal2'
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotJournal2.mod'
@@ -133,6 +135,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
+$previous.NWNANALOG_ALLOY_PLAYERS_BARTER=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_PLAYERS_BARTER','Process')
 foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','NWNANALOG_ALLOY_PLAYERS_INVITES','NWNANALOG_ALLOY_PLAYERS_PEER','NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_ASSOCIATE_CHECK','NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK','NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_JOURNAL_OVERFLOW','NWNANALOG_ALLOY_IDENTIFY_CHECK','NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_STORE_DRAG','NWNANALOG_ALLOY_STORE_MENU','NWNANALOG_ALLOY_STORE_STACK','NWNANALOG_ALLOY_STORE_SPLIT','NWNANALOG_ALLOY_STORE_RESTRICTED'){
  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
@@ -156,6 +159,7 @@ try{
   [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_IDENTIFY_CHECK',$null,'Process')
  }
  $env:NWNANALOG_ALLOY_PLAYERS_PEER=if($PlayerPeer){'1'}else{'0'}
+ $env:NWNANALOG_ALLOY_PLAYERS_BARTER=if($Barter){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_PLAYERS_INVITES=if($Invitations){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_PLAYERS_INVITE_CASE=if($Invitations){$InvitationCase.ToLowerInvariant()}else{$null}
  $maximumClients=if($PlayerPeer){'2'}else{'1'}
@@ -202,6 +206,7 @@ try{
  if($LASTEXITCODE -ne 0){throw "The $label client failed for $Run."}
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
  if($Players){
+  if([bool]$report.barterFixture -ne [bool]$Barter -or ($Barter -and $report.barterVerified -ne $true)){throw 'Incomplete CX barter verification.'}
   if($Invitations -and $report.invitationCase -ne $InvitationCase){throw 'Wrong CX invitation trial.'}
   if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer -or $report.invitationFixture -ne [bool]$Invitations){throw 'Incomplete CX Players verification.'}
  }elseif($Store){

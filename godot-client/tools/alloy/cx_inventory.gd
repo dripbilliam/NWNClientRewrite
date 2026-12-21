@@ -331,7 +331,7 @@ func _pixel(point: Vector2) -> Vector2i:
 	return Vector2i((get_viewport().get_final_transform() * point).floor())
 
 func blocks_pointer(point: Vector2) -> bool:
-	if not opened or not _current(): return false
+	if (not opened and not keyboard) or not _current(): return false
 	var at := _pixel(point)
 	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_hit", generation, player, view, at.x, at.y)
 	if hit is int: return hit != 0
@@ -373,7 +373,7 @@ func suppress_chords() -> bool:
 func key_input(key: int, shift: bool, ctrl: bool, alt: bool, text: String) -> bool:
 	var other = _other()
 	if not _current() or (not opened and not (is_instance_valid(other) and other.opened) \
-			and not inventory.item_context.active() and not ui.desktop.radial_active()): return false
+			and not keyboard and not inventory.item_context.active() and not ui.desktop.radial_active()): return false
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_key", generation, player, view,
 			key, int(shift), int(ctrl), int(alt), text)
 	if not result is int:
@@ -433,7 +433,7 @@ func pointer_input(event: InputEventMouse) -> String:
 		_dirty = false
 	var error := _state(event.position, event)
 	if not error.is_empty(): return error
-	if opened and (get_viewport().gui_is_dragging() or (event is InputEventMouseButton and \
+	if (opened or keyboard) and (get_viewport().gui_is_dragging() or (event is InputEventMouseButton and \
 			event.button_index == MOUSE_BUTTON_LEFT)):
 		return _target(event.position)
 	return ""
@@ -449,10 +449,8 @@ func _target(point: Vector2) -> String:
 	if not _associate and is_instance_valid(store) and store.is_visible_in_tree():
 		var picked: int = store.pick(point)
 		if picked == 9 or picked >= 32: tag = STORE_TAG
-	if is_instance_valid(ui.barter) and ui.barter.active():
-		var grid = ui.barter.view.grids.get("B")
-		if is_instance_valid(grid) and grid.is_visible_in_tree() and grid.get_global_rect().has_point(point):
-			tag = BARTER_TAG
+	if not _associate and is_instance_valid(ui.barter) and ui.barter.active() and ui.barter.view.own_hit(point):
+		tag = BARTER_TAG
 	var kind := 0
 	var id := INVALID
 	var object_type := 0
@@ -498,7 +496,7 @@ func _receive_view(sync_request: bool) -> String:
 		var event: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_event", generation, player, view)
 		if not event is Array: return str(event)
 		if event.is_empty(): break
-		if event.size() == 16 and event[0] == "Status": closing = event[3] == 0
+		if event.size() == 18 and event[0] == "Status": closing = event[3] == 0
 		var error := _action(event)
 		if not error.is_empty(): return error
 	var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_flags", generation, player, view)
@@ -519,7 +517,7 @@ func _receive_view(sync_request: bool) -> String:
 	return ""
 
 func _action(event: Array) -> String:
-	if event.size() != 16: return "Incomplete CX inventory event"
+	if event.size() != 18: return "Incomplete CX inventory event"
 	var kind: String = event[0]
 	var id: int = event[1]
 	var x: int = event[3]
@@ -586,7 +584,14 @@ func _action(event: Array) -> String:
 		"quickbar":
 			ui.desktop.assign(x, {"type":1, "itemId":id, "intParam":0xff00ff})
 		"offer":
-			if ui.barter.active(): ui.barter.item_command("add", id)
+			if not ui.barter.active() or ui.barter.state.serial != event[16] or ui.barter.state.partnerId != other \
+					or ui.barter.state.ownLocked or ui.barter.pending.has("lock") or ui.barter.pending.has("close"):
+				return ""
+			if id == INVALID:
+				inventory.send_command({"kind":"inventory-gold", "actorId":player, "amount":event[17], "targetId":other,
+						"placement":true, "x":x, "y":y, "barterSerial":event[16]})
+			elif _published.has(id) and inventory._action_cell(id).get("channel") == "R":
+				ui.barter.item_command("add", id, x, y)
 		"drop":
 			inventory.send_command({"kind":"item-action", "operation":"drop", "itemId":id, "position":event.slice(11, 14)})
 		"use":

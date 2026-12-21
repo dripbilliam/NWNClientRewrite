@@ -193,7 +193,9 @@ function verifyPlayers(report, value) {
   distinct(panels.flatMap(({native: n}) => [n.scene, n.rows.scene])) &&
   distinct(panels.flatMap(({native: n}) => [n.camera, n.rows.camera])) &&
   distinct(panels.flatMap(({native: n}) => [...panelIds(n), ...rowIds(n.rows)])) &&
-  (report.invitationFixture === true ? require('./invitation_receipts.cjs').verifyInvitations(report, value) :
+  (report.barterFixture === true ? report.playersPeer === true && report.invitationFixture === false &&
+   require('./barter_receipts.cjs').verify(report, trial) :
+   report.invitationFixture === true ? require('./invitation_receipts.cjs').verifyInvitations(report, value) :
    report.invitationFixture === false && trial.invitations == null &&
    (report.playersPeer === true ? report.playersIdentity?.distinct === true && peerVisit(report, trial) :
     report.playersPeer === false && trial.peer == null && report.playersPartner == null &&

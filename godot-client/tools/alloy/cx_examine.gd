@@ -207,7 +207,7 @@ func sync() -> void:
 	var inv = owner_ui.inventory
 	var store: Dictionary = inv.store
 	var price := int(store.get("identifyPrice", -1))
-	var gold: int = inv.gold.balance()
+	var gold: int = inv.gold_balance()
 	var object: Dictionary = inv.objects.get(_target, {})
 	var known: bool = panel.state.get("identified", true) or object.get("item", {}).get("identified", false)
 	var offered: bool = store.get("open", false) and [owner_ui.generation, store.get("generation")] != _retired_store

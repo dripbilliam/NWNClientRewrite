@@ -221,7 +221,7 @@ internal sealed partial class LiveArea
         labels = _noteControls.ToDictionary(pair => pair.Key, pair => TextObjects.Of(pair.Value.Text)?.QuadVerts),
         buttons = _noteControls.Where(p => p.Key.EndsWith("button", StringComparison.Ordinal))
             .ToDictionary(p => p.Key, p => SceneDb.ObjVisible[p.Value.Body.Index] ? DbAnim.CurrentAnimation(p.Value.Body) : ""),
-        issued = !_storePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _tipScene.IsNull ? (int?)DbGui.LastIssued : null
+        issued = !_storePlaced && !_barterPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _tipScene.IsNull ? (int?)DbGui.LastIssued : null
     };
 
     internal void RequireNote(int serial)

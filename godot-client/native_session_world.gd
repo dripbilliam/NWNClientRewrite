@@ -2698,7 +2698,10 @@ func receive_profiled(message: Dictionary) -> void:
 		"test-lobby-participant-status":
 			if args.get("lobby-pages-check","")=="true" and args.get("actions-check","")=="true": test_lobby_participant=message.get("value",{}).duplicate(true)
 		"test-barter-peer-status":
-			if args.get("actions-check","")=="true" and args.get("actions-barter-check","")=="true":
+			if OS.get_environment("NWNANALOG_ALLOY_PLAYERS_BARTER")=="1" and int(message.get("serial",0))>int(test_barter_peer.get("serial",0)):
+				test_barter_peer=message.get("value",{}).duplicate(true)
+				test_barter_peer.serial=int(message.serial)
+			elif args.get("actions-check","")=="true" and args.get("actions-barter-check","")=="true":
 				test_barter_peer=message.get("value",{}).duplicate(true)
 				send({"kind":"test-barter-peer-observed","serial":int(message.get("serial",0)),"invitation":bool(test_barter_peer.get("partyState",{}).get("field7DC",false))})
 		"begin-performance-window":

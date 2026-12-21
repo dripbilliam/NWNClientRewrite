@@ -83,7 +83,11 @@ func _menu_admission(row: Dictionary) -> Array:
 			if paired.is_empty(): return []
 			state.append(paired)
 	elif is_instance_valid(trade):
-		if row.channel!=inventory.objects[int(row.itemId)].inventoryLocation.channel: return []
+		if not is_instance_valid(trade.view) or trade.view.view<0 or row.channel not in ["A","B"]: return []
+		var location: Dictionary=inventory.objects[int(row.itemId)].inventoryLocation
+		var owner: int=inventory.controlled_id if row.channel=="B" else int(trade.state.partnerId)
+		if row.channel!=location.channel or location.get("ownerId")!=owner: return []
+		state.append(trade.view.view)
 		state.append(trade.can_remove(trade.payload(int(row.itemId))))
 	if row.channel=="C": state.append(inventory.inventories.get("C",{}).get("receipt"))
 	return state
