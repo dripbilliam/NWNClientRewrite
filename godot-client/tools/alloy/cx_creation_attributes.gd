@@ -1,8 +1,6 @@
-extends "res://tools/alloy/cx_creation_choice.gd"
+extends "res://tools/alloy/cx_creation_edits.gd"
 ## CG_ATTRIBUTES edits the live draft through the creator's existing callbacks.
 ## The panel keeps the current input lease and the last requested ability help.
-signal action_requested(operation: String, index: int, ticket: Array)
-signal finished(accepted: bool, ticket: Array)
 
 const ATTRIBUTES := 22
 const AttributeText = preload("res://systems/native_data/creation_attributes_text.gd")
@@ -13,40 +11,15 @@ const FIRST_UP := 21
 const FIRST_SCORE := 32
 const GENERAL := 6
 
-var model: Dictionary = {}
-var can_recommend := true
 var help_index := -1
-var cost := ""
-var repeat_clock := Repeat.new()
-var repeat_slot := -1
-var _editing := false
-var _values_dirty := true
 
 func setup(creator, frontend, text, base_catalog) -> void:
 	setup_choice(creator, frontend, text, base_catalog, ATTRIBUTES, "attributes", true, "abilitiesbutton")
 
 func set_context(value: Dictionary, recommended: bool, active_text, ticket: Array) -> void:
 	if _closed: return
-	dismiss()
-	scope = ticket.duplicate()
-	model = value
-	can_recommend = recommended
-	data_text = active_text
+	bind_edits(value, recommended, active_text, ticket)
 	help_index = -1
-	help_prefix = ""
-	cost = ""
-	_values_dirty = true
-
-func update_model(value: Dictionary) -> void:
-	if not is_current(): return
-	model = value
-	_values_dirty = true
-	# Each draft edit advances creator.serial. Renew only the arrow that
-	# synchronously received its own result on this still-admitted view.
-	if _editing and repeat_slot >= 0 and _held == repeat_slot and available():
-		_press_scope = _lease()
-	else:
-		cancel_input()
 
 func _initialize() -> String:
 	if data_text == null: return "Missing CG_ATTRIBUTES text"
@@ -58,10 +31,6 @@ func _caption_slots() -> Array:
 func _help_sources() -> Array:
 	if not model.get("ready", false): return [-1, -1]
 	return AttributeText.HELP[GENERAL if help_index < 0 else help_index].duplicate()
-
-func _help_changed() -> void:
-	# Updating the help box for the held arrow keeps its repeat timer live.
-	if repeat_slot < 0: super._help_changed()
 
 func _labels(first := false) -> String:
 	var issue := super._labels(first)
@@ -137,58 +106,8 @@ func _activate(slot: int) -> void:
 			if slot >= FIRST_SCORE: show_help(slot - FIRST_SCORE)
 			elif slot < FIRST_DOWN: show_help(slot - FIRST_NAME)
 
-func _pointer_hit(event: InputEventMouse, hit: int) -> void:
-	var was_idle := _held < 0
-	super._pointer_hit(event, hit)
-	if was_idle and _held == hit and hit >= FIRST_DOWN and hit < FIRST_UP + Layout.KEYS.size():
-		repeat_slot = hit
-		repeat_clock.begin()
-		_edit_arrow()
-
-func _edit_arrow() -> void:
-	if not available() or repeat_slot < 0 or repeat_slot != _held or _press_scope != _lease():
-		cancel_input()
-		return
-	var up := repeat_slot >= FIRST_UP
-	var index := repeat_slot - (FIRST_UP if up else FIRST_DOWN)
-	var identity := scope.duplicate()
-	var admission := revision
-	_editing = true
-	action_requested.emit("up" if up else "down", index, identity)
-	_editing = false
-	if available() and revision == admission and scope == identity and repeat_slot >= 0:
-		if _press_scope == _lease(): show_help(index)
-		else: cancel_input()
-
-func cancel_input() -> void:
-	repeat_slot = -1
-	repeat_clock.stop()
-	super.cancel_input()
-
-func _process(delta: float) -> void:
-	super._process(delta)
-	if repeat_slot < 0: return
-	if not available() or _held != repeat_slot or not _is_button(repeat_slot) or _press_scope != _lease():
-		cancel_input()
-		return
-	if repeat_clock.tick(roundi(delta * 1000000.0), pick(_point) == repeat_slot): _edit_arrow()
-
-func complete(accepted: bool) -> void:
-	if not available() or (accepted and not _is_button(0)): return
-	var ticket := release_ticket()
-	if ticket.is_empty(): return
-	finished.emit(accepted, ticket)
-	if not visible and scope == ticket: scope = []
-
-func escape() -> bool:
-	if not is_current() or _covered(): return false
-	if available(): complete(false)
-	return true
-
-func _key(event: InputEventKey) -> void:
-	if event.pressed and not event.echo and event.keycode == KEY_ESCAPE: escape()
-
-func close() -> void:
-	super.close()
-	model = {}
-	help_prefix = ""
+func _arrow(slot: int) -> void:
+	if slot < FIRST_DOWN or slot >= FIRST_UP + Layout.KEYS.size(): return
+	var up := slot >= FIRST_UP
+	var index := slot - (FIRST_UP if up else FIRST_DOWN)
+	if edit_arrow(slot, up, index): show_help(index)

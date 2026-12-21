@@ -296,7 +296,18 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 		packages.prepared.connect(place)
 		packages.start()
 	packages.finished.connect(packages_result)
-	skills=preload("res://systems/native_skills_chooser.gd").new();surface.add_child(skills);skills.configure(painter,text,base_catalog,cache_path);skills.prepared.connect(place);skills.action_requested.connect(skills_action);skills.finished.connect(skills_result);skills.start()
+	if alloy_creator!=null:
+		skills=load("res://tools/alloy/cx_creation_skills.gd").new()
+		add_child(skills)
+		skills.setup(alloy_creator,self,text,base_catalog)
+	else:
+		skills=preload("res://systems/native_skills_chooser.gd").new()
+		surface.add_child(skills)
+		skills.configure(painter,text,base_catalog,cache_path)
+		skills.prepared.connect(place)
+		skills.start()
+	skills.action_requested.connect(skills_action)
+	skills.finished.connect(skills_result)
 	feats=preload("res://systems/native_feats_chooser.gd").new();surface.add_child(feats);feats.configure(painter,text,base_catalog,cache_path);feats.prepared.connect(place);feats.action_requested.connect(feats_action);feats.finished.connect(feats_result);feats.start()
 	school=preload("res://systems/native_school_chooser.gd").new();surface.add_child(school);school.configure(painter,text,base_catalog,cache_path);school.prepared.connect(place);school.finished.connect(school_result);school.start()
 	# Original9c69a0 constructs this class-dependent child on demand. Keep
@@ -436,7 +447,13 @@ func bind_skills(value_scope: Array,values: Dictionary,recommended: bool,active_
 	if changed and not skills_applying and child=="package-configuration" and scope==skills_scope:
 		serial+=1;ticket=scope+[serial,child];open_skills()
 	return true
-func open_skills() -> void:skills.set_context(skills_context,skills_recommended,skills_text,skills_art,ticket);skills.open()
+func open_skills(bind:=true) -> void:
+	if alloy_creator!=null:
+		if bind: skills.set_context(skills_context,skills_recommended,skills_text,ticket)
+		skills.open_choice()
+	else:
+		if bind: skills.set_context(skills_context,skills_recommended,skills_text,skills_art,ticket)
+		skills.open()
 func bind_feats(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,edit: Callable,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var text_revision: int=int(active_text.revision) if active_text!=null else -1
@@ -543,10 +560,14 @@ func alloy_dialog():
 		"alignbutton":return alignment
 		"abilitiesbutton":return attributes
 		"packagesbutton":return packages
+		"package-configuration":return skills
 	return null
 
 func open_child(tag: String,code: int=0x8010) -> void:
 	if closed or not wanted: return
+	# Configure changes the package and resets ranks while its own panel
+	# still owns the draft. Publish Skills from that result before admission.
+	if alloy_creator!=null and tag=="package-configuration": alloy_creator.bind_source_skills()
 	serial+=1; child=tag; ticket=scope+[serial,tag]; main.dismiss()
 	if alloy_creator!=null: surface.visible=alloy_dialog()==null
 	if is_instance_valid(status_view):status_view.dismiss()
@@ -703,7 +724,7 @@ func skills_result(accepted: bool,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-configuration" or not skills_commit.is_valid():return
 	skills_applying=true;var result: Variant=skills_commit.call(accepted,scope.duplicate());skills_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false):skills.open();return
+	if not result is Dictionary or not result.get("accepted",false):open_skills(false);return
 	if not accepted:accept_child(value_ticket,3)
 	else:
 		# Transfer the existing Package chain callback. Unported Feats/next

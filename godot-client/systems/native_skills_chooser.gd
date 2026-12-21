@@ -1,6 +1,7 @@
 extends "res://systems/native_source_modal.gd"
 signal action_requested(operation: String,id: int,ticket: Array)
 signal finished(accepted: bool,ticket: Array)
+const SkillText=preload("res://systems/native_data/creation_skill_text.gd")
 const Layout=preload("res://systems/native_data/creation_skills_layout.gd")
 const Repeat=preload("res://systems/native_data/gui_repeat.gd")
 var model: Dictionary={}
@@ -66,7 +67,7 @@ func refresh() -> void:
 		var label: Label=row_buttons[index].get_child(0);label.modulate=Color.WHITE if entry.enabled else Color(.5,.5,.5,1)
 		ranks[index].text=str(int(model.details[entry.id].rank))
 	points.text=str(int(model.points));buttons.recommendbutton.disabled=busy or not can_recommend;buttons.recommendbutton.get_child(0).modulate=Color.WHITE if can_recommend else Color(.5,.5,.5,1)
-	if selected<0 and help.current.is_empty():help.present(data_text,58250,58251)
+	if selected<0 and help.current.is_empty():help.present(data_text,SkillText.GENERAL[0],SkillText.GENERAL[1])
 func clear_rows() -> void:
 	stop_repeat();held.clear();signature=[]
 	if is_instance_valid(data_art):
@@ -104,9 +105,8 @@ func select_index(index: int) -> void:
 func show_help() -> void:
 	if not model.get("ready",false) or selected<0:return
 	var entry: Dictionary=model.entries[selected]
-	if not entry.enabled:help.present(data_text,5847,5848);return
-	var value: Dictionary=model.details[entry.id];var prefix:=""
-	for part in [[6597,value.rank],[6596,value.modifier],[6598,value.value]]:prefix+=data_text.raw({"strRef":part[0]})+": "+str(int(part[1]))+"\n"
+	if not entry.enabled:help.present(data_text,SkillText.UNAVAILABLE[0],SkillText.UNAVAILABLE[1]);return
+	var value: Dictionary=model.details[entry.id];var prefix:=SkillText.prefix(value,data_text)
 	cost.text=str(int(value.cost));help.present_content(data_text,int(entry.title),int(entry.description),prefix);help_icon_resource=str(entry.icon)
 	#9d2a90 requests attachment to "Icon"; Gob::AttachToObject8c540 returns
 	# no attachment when absent. The shipped CTL_CG_HELP has no such node.

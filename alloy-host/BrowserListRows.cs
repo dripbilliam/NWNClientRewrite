@@ -124,7 +124,7 @@ internal sealed partial class LiveArea
             }
             if (IsChooser || HasChoiceList)
             {
-                if (list is not (0 or 3) || HasChoiceList && (list != 0 || third.Length != 0) ||
+                if (list is not (0 or 3) || HasChoiceList && (list != 0 || !IsSkillChoice && third.Length != 0) ||
                     fourth.Length != 0 || fifth.Length != 0 || sixth.Length != 0)
                     throw new InvalidDataException("Unknown character list fields.");
                 if (list == 3) AddLobbyPlayer(index, flags, first, second, third);

@@ -99,7 +99,7 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 	source_frontend.packages.set_modal_owner(ui.modal_order,"other")
 	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.packages,source_frontend)
 	source_frontend.skills.set_modal_owner(ui.modal_order,"other")
-	ui.modal_surfaces.bind_layer(source_frontend.skills,source_frontend)
+	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.skills,source_frontend)
 	source_frontend.feats.set_modal_owner(ui.modal_order,"other")
 	ui.modal_surfaces.bind_layer(source_frontend.feats,source_frontend)
 	source_frontend.feats.info_popup.set_modal_order(ui.modal_order);source_frontend.feats.group_popup.set_modal_order(ui.modal_order)
@@ -219,7 +219,7 @@ func refresh_source() -> void:
 		if source_binding_needed("alignbutton",active):source_frontend.bind_alignment(summary_identity(),{"data":rules.cls().duplicate(true),"classId":int(rules.draft.classId),"goodEvil":int(rules.draft.goodEvil),"lawChaos":int(rules.draft.lawChaos)},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_alignment)
 		if source_binding_needed("abilitiesbutton",active):source_frontend.bind_attributes(summary_identity(),attribute_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_attributes,commit_source_attributes)
 		if source_binding_needed("packagesbutton",active):source_frontend.bind_packages(summary_identity(),preload("res://systems/native_data/creation_package_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,enter_source_packages,commit_source_package)
-		if source_binding_needed("package-configuration",active):source_frontend.bind_skills(summary_identity(),skill_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,edit_source_skills,commit_source_skills)
+		if (not alloy or active=="package-configuration") and source_binding_needed("package-configuration",active):bind_source_skills()
 		if source_binding_needed("package-feats",active):source_frontend.bind_feats(summary_identity(),feat_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,edit_source_feats,commit_source_feats)
 		if source_binding_needed("package-school",active):source_frontend.bind_school(summary_identity(),preload("res://systems/native_data/creation_school_state.gd").choices(rules),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_school)
 		if source_binding_needed("package-domains",active):source_frontend.bind_domains(summary_identity(),preload("res://systems/native_data/creation_domains_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_domains)
@@ -243,6 +243,10 @@ func enter_source_packages(identity: Array) -> bool:
 	if not rules.reset_source_choices():return false
 	source_post.reset()
 	rules.draft.packageSource=true;rules.draft.packageEquipment=[];render();return true
+func bind_source_skills() -> void:
+	var identity:=summary_identity()
+	source_frontend.bind_skills(identity,skill_source_model(identity),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_skills,commit_source_skills)
+
 func skill_source_model(identity: Array) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity():return {"ready":false}
 	return preload("res://systems/native_data/creation_skill_state.gd").compose(rules,ui.text)

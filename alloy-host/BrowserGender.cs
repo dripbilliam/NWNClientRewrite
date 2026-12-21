@@ -35,7 +35,7 @@ internal sealed partial class LiveArea
                 TextObjects.Of(title) is not { MaxWidth: > 0, MaxHeight: > 0 })
                 throw new InvalidDataException("Missing character creation help title anchors or font.");
             TextSlots.SetAlignment(title, JournalNumber(style, "AurString_AlignH"));
-            TextSlots.SetAlignmentVertical(title, IsGender ? .5f : JournalNumber(style, "AurString_AlignV"));
+            TextSlots.SetAlignmentVertical(title, IsGender || IsSkillChoice ? .5f : JournalNumber(style, "AurString_AlignV"));
             TextSlots.SetTextWrapping(title, false);
             TextSlots.SetColorDefault(title, JournalNumber(style, "AurString_ColorR"), JournalNumber(style, "AurString_ColorG"),
                 JournalNumber(style, "AurString_ColorB"), JournalNumber(style, "AurString_ColorA"));

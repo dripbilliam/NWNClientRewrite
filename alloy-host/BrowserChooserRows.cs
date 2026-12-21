@@ -17,10 +17,15 @@ internal sealed partial class LiveArea
         {
             internal bool Enabled = enabled;
             internal DbId Button, Name, Caption, Image;
+            internal DbId Up, Down, RankBox, RankText;
             internal int PortraitPart = -1;
 
             internal void Release()
             {
+                if (SceneDb.Objects.Valid(RankText)) TextObjects.Destroy(RankText);
+                if (SceneDb.Objects.Valid(RankBox)) DestroyModelObject(RankBox);
+                if (SceneDb.Objects.Valid(Up)) DestroyModelObject(Up);
+                if (SceneDb.Objects.Valid(Down)) DestroyModelObject(Down);
                 if (SceneDb.Objects.Valid(Image)) DestroyModelObject(Image);
                 if (SceneDb.Objects.Valid(Caption)) TextObjects.Destroy(Caption);
                 if (SceneDb.Objects.Valid(Name)) TextObjects.Destroy(Name);
@@ -46,7 +51,7 @@ internal sealed partial class LiveArea
 
         private void InitializeChooserRows()
         {
-            string model = HasChoiceList ? ChoiceRowModel : ChooserRowModel;
+            string model = HasChoiceList ? ChoiceModel : ChooserRowModel;
             (_chooserScene, _chooserCamera) = MapScene(model);
             DbId list = ChooserListBox;
             _ = JournalAnchor(list, "listitem");
@@ -73,7 +78,8 @@ internal sealed partial class LiveArea
 
         private void BeginChooserRows(int list, int count, int selected)
         {
-            if (_requested || list != 0 || count < 0 || count > SceneDb.MaxObjects / 3 || selected < -1 || selected >= count)
+            if (_requested || list != 0 || count < 0 || count > SceneDb.MaxObjects / 3 ||
+                IsSkillChoice && count > byte.MaxValue || selected < -1 || selected >= count)
                 throw new InvalidDataException("Invalid character list publication.");
             ClearChooserRows();
             _chooserCount = count;
@@ -81,16 +87,16 @@ internal sealed partial class LiveArea
             _presents = _issued = 0;
         }
 
-        private void AddChooserRow(int index, int flags, string name, string caption, string portrait)
+        private void AddChooserRow(int index, int flags, string name, string second, string third)
         {
             if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1) ||
                 IsPackageChoice && flags != 1)
                 throw new InvalidDataException("Invalid character chooser row.");
             if (HasChoiceList)
-                AddChooserControl(ChoiceRowModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
-                    flags == 1, name, "", "", icon: caption);
+                AddChooserControl(ChoiceModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
+                    flags == 1, name, third, "", icon: second);
             else AddChooserControl(ChooserRowModel, ChooserListBox, _chooserScene, _chooserRows, SheetRowChain,
-                    flags == 1, name, caption, portrait);
+                    flags == 1, name, second, third);
         }
 
         private void AddChooserControl(string model, DbId list, DbId scene, List<ChooserRow> rows, int chain,
@@ -136,7 +142,11 @@ internal sealed partial class LiveArea
                     if (row.PortraitPart < 0) throw new InvalidDataException("Missing CX character portrait binding.");
                 }
                 row.Name = Caption("text0", "text1", name);
-                if (model == ChoiceRowModel) AttachChoiceIcon(row, icon);
+                if (model == ChoiceModel)
+                {
+                    AttachChoiceIcon(row, icon);
+                    if (IsSkillChoice) AttachSkillControls(row, caption);
+                }
                 else row.Caption = Caption("label0", "label1", caption);
                 rows.Add(row);
             }
@@ -150,14 +160,14 @@ internal sealed partial class LiveArea
                 {
                     _ = SheetPart(row.Button, first);
                     _ = SheetPart(row.Button, last);
-                    if (TextSlots.SetFont(id, model == ChoiceRowModel ? _choiceFont : "fnt_galahad14") < 0 ||
+                    if (TextSlots.SetFont(id, model == ChoiceModel ? _choiceFont : "fnt_galahad14") < 0 ||
                         TextSlots.AttachCornersToObjects(id, row.Button, first, last) == 0 ||
                         TextObjects.Of(id) is not { MaxWidth: > 0, MaxHeight: > 0 })
                         throw new InvalidDataException("Missing character row label font or anchors.");
                     TextSlots.SetAlignment(id, 0);
                     TextSlots.SetAlignmentVertical(id, .5f);
                     TextSlots.SetTextWrapping(id, false);
-                    float colour = model == LobbyRowModel || model == ChoiceRowModel && !enabled ? .5f : 1;
+                    float colour = model == LobbyRowModel || model == ChoiceModel && !enabled ? .5f : 1;
                     TextSlots.SetColorDefault(id, colour, colour, colour, 1);
                     SetStoreText(id, WindowInputs.EncodeChat(value), false);
                     return id;
@@ -182,13 +192,16 @@ internal sealed partial class LiveArea
                 DbId parent = i == 0 ? list : i % chain == 0 ? default : rows[i - 1].Button;
                 if (!Attached(row.Button, parent) || !Attached(row.Name, row.Button) ||
                     (!row.Caption.IsNull && !Attached(row.Caption, row.Button)) ||
-                    (!row.Image.IsNull && !Attached(row.Image, row.Button)))
+                    (!row.Image.IsNull && !Attached(row.Image, row.Button)) ||
+                    IsSkillChoice && (!Attached(row.Down, row.Button) || !Attached(row.Up, row.Button) ||
+                        !Attached(row.RankBox, row.Button) || !Attached(row.RankText, row.RankBox)))
                     throw new InvalidOperationException("Detached CX character chooser row.");
                 // The existing CG_PACKAGE rows stay mounted during an operation.
                 if (IsPackageChoice) row.Enabled = !busy;
+                if (IsSkillChoice) PoseSkillArrows(row, i, pressed, busy);
                 bool down = pressed == ChooserRowBase + i;
                 // CG_CLASS permits selecting an unavailable class to read its requirements.
-                string clip = !row.Enabled && !IsClassChoice ? "disabled" : i == selected ? (down ? "checkeddown" : "checkedup")
+                string clip = !row.Enabled && !IsClassChoice || IsSkillChoice && busy ? "disabled" : i == selected ? (down ? "checkeddown" : "checkedup")
                     : down ? "uncheckeddown" : hover == ChooserRowBase + i ? "hilite" : "uncheckedup";
                 if (DbAnim.CurrentAnimation(row.Button) != clip) SetScrollClip(row.Button, clip);
             }
@@ -236,10 +249,11 @@ internal sealed partial class LiveArea
             if (slot == 28) return ChooserViewport();
             if (slot is >= 40 and <= 45)
                 return _chooserRail.Bounds(ChooserListBox, slot switch { 44 => 1, 45 => 0, _ => slot - 38 });
-            if (!_chooserMeasured || (uint)(slot - ChooserRowBase) >= _chooserRows.Count)
+            DbId child = SkillChild(slot);
+            if (!_chooserMeasured || child.IsNull && (uint)(slot - ChooserRowBase) >= _chooserRows.Count)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (IsPortrait) return PortraitCellBounds(_chooserRows[slot - ChooserRowBase]);
-            int obj = _chooserRows[slot - ChooserRowBase].Button.Index;
+            int obj = child.IsNull ? _chooserRows[slot - ChooserRowBase].Button.Index : child.Index;
             Vector4 rect = SheetBox(SceneDb.HitObjBMin[obj], SceneDb.HitObjBMax[obj]);
             rect.Y -= _chooserTop;
             return ClippedChooserRow(rect, ChooserViewport());
@@ -263,6 +277,8 @@ internal sealed partial class LiveArea
         {
             record = RecordStats, server = LobbyServerStats(), players = LobbyPlayersStats(),
             help = HasChoiceList ? DescriptionReceipt() : null,
+            points = IsSkillChoice ? ReadNumber(_labels[SkillPoints]) : null,
+            cost = IsSkillChoice ? ReadNumber(_labels[SkillCost]) : null,
             page = _chooserPage, list = ChooserListBox.Value,
             model = SceneDb.ObjModel[ChooserListBox.Index]?.Name,
             scene = _chooserScene.Value, camera = _chooserCamera.Value,

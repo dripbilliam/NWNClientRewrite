@@ -20,7 +20,7 @@ internal sealed partial class LiveArea
         private bool IsRace => Role == Race;
         private bool IsClassChoice => Role == ClassChoice;
         private bool IsPackageChoice => Role == PackageChoice;
-        private bool HasChoiceList => IsRace || IsClassChoice || IsPackageChoice;
+        private bool HasChoiceList => IsRace || IsClassChoice || IsPackageChoice || IsSkillChoice;
         private string _choiceFont = "";
 
         private void CreateChoiceList(GffStruct list)
@@ -28,6 +28,7 @@ internal sealed partial class LiveArea
             if (list.Get("Obj_Caption")?.Struct is not { } caption)
                 throw new InvalidDataException("Missing character choice list caption.");
             _choiceFont = JournalName(caption, "AurString_Font");
+            if (IsSkillChoice) CreateSkillHeader(list);
             InitializeChooserRows();
         }
 
@@ -57,6 +58,15 @@ internal sealed partial class LiveArea
                 index, button = row.Button.Value, parent = SceneDb.ObjAttachTo[row.Button.Index].Value,
                 model = SceneDb.ObjModel[row.Button.Index]?.Name, clip = DbAnim.CurrentAnimation(row.Button), enabled = row.Enabled,
                 nameText = row.Name.Value, nameVertices = TextObjects.Of(row.Name)!.QuadVerts,
+                rank = row.RankText.IsNull ? null : ReadNumber(row.RankText),
+                rankBox = row.RankBox.Value, rankText = row.RankText.Value,
+                rankVertices = row.RankText.IsNull ? 0 : TextObjects.Of(row.RankText)!.QuadVerts,
+                rankParent = row.RankBox.IsNull ? 0u : SceneDb.ObjAttachTo[row.RankBox.Index].Value,
+                up = row.Up.Value, down = row.Down.Value,
+                upParent = row.Up.IsNull ? 0u : SceneDb.ObjAttachTo[row.Up.Index].Value,
+                downParent = row.Down.IsNull ? 0u : SceneDb.ObjAttachTo[row.Down.Index].Value,
+                upClip = row.Up.IsNull ? null : DbAnim.CurrentAnimation(row.Up),
+                downClip = row.Down.IsNull ? null : DbAnim.CurrentAnimation(row.Down),
                 image = row.Image.Value, imageModel = part < 0 ? null : SceneDb.ObjModel[row.Image.Index]?.Name,
                 imageParent = part < 0 ? 0u : SceneDb.ObjAttachTo[row.Image.Index].Value,
                 icon = part < 0 ? "" : SheetImage(part), recipe = part < 0 ? -1 : SceneDb.PartRecipe[part]

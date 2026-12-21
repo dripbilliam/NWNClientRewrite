@@ -51,14 +51,14 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
             View = view;
             _catalog = catalog;
             _editors = new PanelEditor?[role == Login ? 3 : 2];
-            int count = IsAttributes ? AttributeValue + AttributeCount : IsAlignment ? AlignmentTags.Length : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
+            int count = IsSkillChoice ? SkillTags.Length : IsAttributes ? AttributeValue + AttributeCount : IsAlignment ? AlignmentTags.Length : IsPortrait ? PortraitGrid + 1 : role == Subrace ? EditPopupTags.Length : HasChoiceList ? ChoiceList + 1 : IsGender ? CreationHelp + 1 : IsCreation ? CreationStatus + 1 : IsChooser ? ChooserNotice + 1 : role == Login ? Status + 1 : IsList ? 36 : role == Details ? LastCaption + 1 : Profiles + 1;
             _controls = new DbId[count];
             _labels = new DbId[count];
             _refs = new int[count];
@@ -84,7 +84,7 @@ internal sealed partial class LiveArea
             Role == Connect ? slot == 1 :
             IsAttributes ? slot is >= 0 and < 3 or >= AttributeDown and < AttributeCost :
             IsAlignment ? slot is >= 0 and < 3 or >= FirstAlignment and <= LastAlignment :
-            IsClassChoice ? slot is >= 0 and < 3 :
+            IsClassChoice || IsSkillChoice ? slot is >= 0 and < 3 :
             Role is Details or Gender or Race or PackageChoice ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
             slot == 0 || slot == 1 && Role != Notice ||
@@ -107,6 +107,7 @@ internal sealed partial class LiveArea
                 Race => ("cg_race", RaceTags),
                 ClassChoice => ("cg_class", ClassTags),
                 PackageChoice => ("cg_package", PackageTags),
+                Skills => ("cg_skills", SkillTags),
                 Alignment => ("cg_alignment", AlignmentTags),
                 Attributes => ("cg_attributes", AttributeTags),
                 Portrait => ("cg_portrait", PortraitTags),
@@ -123,7 +124,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
-                Gender or Race or ClassChoice or PackageChoice or Alignment or Attributes => "pnl_chr_genm",
+                Gender or Race or ClassChoice or PackageChoice or Skills or Alignment or Attributes => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 Filters => "pnl_opt_gen",
                 Profile => "pnl_vidopts",
@@ -213,7 +214,7 @@ internal sealed partial class LiveArea
         {
             bool edit = IsEdit(slot), message = Role == Notice && slot == 1 || Role is (Confirm or Subrace) && slot == 2 || IsStatusMessage(slot);
             bool description = Role == Details && slot == Description;
-            bool field = Role == Details && slot is >= 4 and <= Description;
+            bool field = Role == Details && slot is >= 4 and <= Description || IsSkillChoice && slot is SkillPoints or SkillCost;
             if (source.Get("Obj_Caption")?.Struct is not { } caption)
                 throw new InvalidDataException($"Missing browser caption {slot}.");
             if (Role is not (Login or Confirm) && !field && !edit && !message && !(Role == Profile && slot is (Reason or Profiles)))
@@ -286,6 +287,7 @@ internal sealed partial class LiveArea
                     NotFullLabel when Role == Filters => _controls[NotFull],
                     ModuleLabel when Role == Filters => _controls[FirstEdit],
                     CreationHelpTitle when HasCreationHelp => DescriptionBox,
+                    SkillHeader when IsSkillChoice => ChooserListBox,
                     >= AttributeValue when IsAttributes => AttributeParent(slot),
                     _ => control.IsNull ? _panel : control
                 };
@@ -309,6 +311,12 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (IsPortrait && slot == PortraitPreview) { SetPortraitPreview(text); return; }
+            if (IsSkillChoice && slot >= SkillRank)
+            {
+                if ((uint)(slot - SkillRank) >= _chooserRows.Count) throw new ArgumentOutOfRangeException(nameof(slot));
+                SetSkillRank(_chooserRows[slot - SkillRank], text);
+                return;
+            }
             if (Role == Login && !IsEdit(slot))
             {
                 if (slot >= LoginChoice) SetLoginDropItem(slot, text);
@@ -319,9 +327,9 @@ internal sealed partial class LiveArea
             if ((uint)slot >= _labels.Length || _labels[slot].IsNull)
                 throw new ArgumentOutOfRangeException(nameof(slot));
             if (Role == Details) { DetailLabel(slot, text); return; }
-            if (IsAttributes && AttributeNumber(slot))
+            if (IsAttributes && AttributeNumber(slot) || IsSkillChoice && slot is SkillPoints or SkillCost)
             {
-                if (_requested) throw new InvalidOperationException("Already submitted ability values.");
+                if (_requested) throw new InvalidOperationException("Already submitted character creation values.");
                 SetDynamicField(_labels[slot], text, false);
                 return;
             }
@@ -351,7 +359,8 @@ internal sealed partial class LiveArea
                         TextObjects.ShowAsManyLines(status);
                     }
                 }
-                else if (slot is 5 or 6 or 7 or CheckLabel || Role == Filters && slot == ModuleLabel)
+                else if (slot is 5 or 6 or 7 or CheckLabel || Role == Filters && slot == ModuleLabel ||
+                         IsSkillChoice && slot >= SkillHeader)
                     SetFreeOptionsCaption(id, text, null);
                 else SetStoreText(id, text, Role == Notice && slot == 1 || Role is (Confirm or Subrace) && slot == 2);
                 return;
@@ -399,18 +408,20 @@ internal sealed partial class LiveArea
             ? pressed ? "checkeddown" : hover ? "checkedhilite" : "checkedup"
             : pressed ? "uncheckeddown" : hover ? "hilite" : "uncheckedup";
 
-        internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? alignment = null)
+        internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? alignment = null, int? skill = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race or PackageChoice => 15, ClassChoice => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
+            int allowed = Role switch { Filters or Gender or Portrait => 3, Profile => 1, Race or PackageChoice => 15, ClassChoice or Skills => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
             bool Valid(int slot) => slot == -1 || IsButton(slot) || IsAlignment && slot == 4 ||
-                IsAttributes && AttributeHelpHit(slot) || HasChoiceList && (slot == 4 ||
+                IsAttributes && AttributeHelpHit(slot) || IsSkillChoice && !SkillChild(slot).IsNull ||
+                HasChoiceList && (!IsSkillChoice && slot == 4 ||
                 slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count) ||
                 IsPortrait && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count;
             if (IsAlignment != alignment.HasValue || alignment is < -1 or > 8 ||
+                IsSkillChoice != skill.HasValue || skill is int index && (index < -1 || index >= _chooserCount) ||
                 (HasCreationHelp || IsPortrait) && _requested || IsGender && checks == 3 ||
                 IsList || HasRecord || Role is Details or Login || !Valid(pressed) || !Valid(hover) ||
-                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect or PackageChoice) && pending)
+                focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect or PackageChoice or Skills) && pending)
                 throw new InvalidDataException("Invalid browser control state.");
             if (!_placed)
             {
@@ -423,6 +434,7 @@ internal sealed partial class LiveArea
                 }
             }
             if (PositionPanel(x, y, 0) && HasCreationHelp) PositionDescription(x, y);
+            if (skill.HasValue) _chooserSelected = skill.Value;
             if (HasChoiceList) PlaceChooserRows(x, y, pressed, hover, pending);
             if (IsPortrait) PlacePortraits(x, y, pressed);
             if (pending && !IsPackageChoice) focus = pressed = hover = -1;
@@ -667,6 +679,7 @@ internal sealed partial class LiveArea
                     race = IsRace ? ChooserStats : null,
                     classChoice = IsClassChoice ? ChooserStats : null,
                     packageChoice = IsPackageChoice ? ChooserStats : null,
+                    skills = IsSkillChoice ? ChooserStats : null,
                     portrait = IsPortrait ? PortraitStats : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>

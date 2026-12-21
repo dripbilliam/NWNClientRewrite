@@ -97,9 +97,12 @@ internal sealed partial class LiveArea
             }
         }
 
+        private static string ReadNumber(DbId label) =>
+            System.Text.Encoding.ASCII.GetString(EditSelect.Joined(TextObjects.Of(label)!));
+
         private object AttributeStats()
         {
-            string Number(int slot) => System.Text.Encoding.ASCII.GetString(EditSelect.Joined(TextObjects.Of(_labels[slot])!));
+            string Number(int slot) => ReadNumber(_labels[slot]);
             return new
             {
                 help = DescriptionReceipt(),

@@ -206,6 +206,12 @@ internal sealed partial class LiveArea
                 if (!row.IsNull)
                 {
                     int index = _chooserRows.FindIndex(r => row == r.Button || row == r.Name || row == r.Caption || row == r.Image);
+                    if (index < 0 && IsSkillChoice)
+                        for (int i = 0; i < _chooserRows.Count; ++i)
+                        {
+                            int child = SkillHit(_chooserRows[i], i, row);
+                            if (child >= 0) return child;
+                        }
                     if (index < 0) throw new InvalidOperationException("Unowned character row hit.");
                     return ChooserRowBase + index;
                 }

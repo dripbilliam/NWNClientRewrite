@@ -1493,6 +1493,17 @@ async function finish(reason){
        v.view>(i?p.visits[0].returnedView:first)&&positive(v.returnedView)&&v.returnedView>v.view&&
        (v.enabled&15)===15&&!v.hasIcon);
     };
+    const verifiedSkills=(s,first,last,p)=>{
+     if(!verifiedChoiceRow(s,24,s?.count)||!s.cancelled||!s.restored||!s.stale||!s.legacyIdle||
+        s.classId!==p.classId||s.packageId!==p.id||s.packageView<=first||s.view<=s.packageView||
+        s.returnedView!==last||last<=s.view||s.requests!==1||s.enabled!==7||s.rank!==1||
+        s.remaining!==s.points-s.cost||s.remaining<0||s.refunded!==s.points||s.recommended!==p.skills||
+        s.spent>s.points||!Array.isArray(s.picks))return false;
+     const row=s.index;
+     return s.picks.join(',')===[5,1000+p.index,3,1000+row,3000+row,2000+row,2,1].join(',')&&
+      [s.packageView,last,s.rankBox,s.rankText,s.rankVertices,s.up,s.down,s.pointsText,s.costText,
+       s.helpTitle,s.helpDescription,s.generalBytes,s.generalVertices,s.points,s.cost,s.spent,s.recommended].every(positive);
+    };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
@@ -1501,7 +1512,8 @@ async function finish(reason){
       verifiedPortrait(p.portrait,p.choiceView,p.portraitView)&&verifiedClass(p.classChoice,p.portraitView,p.classView)&&
       verifiedAlignment(p.alignment,p.classView,p.alignmentView,p.classChoice.id)&&
       verifiedAttributes(p.attributes,p.alignmentView,p.attributesView,p.classChoice.id)&&
-      verifiedPackages(p.packages,p.attributesView,p.finalView,p.classChoice.id,join)&&
+      verifiedPackages(p.packages,p.attributesView,p.packagesView,p.classChoice.id,join)&&
+      verifiedSkills(p.skills,p.packagesView,p.finalView,p.packages)&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,
        p.record?.body,p.record?.title].every(positive)&&p.record.icons===6&&p.record.fields===25&&
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&
