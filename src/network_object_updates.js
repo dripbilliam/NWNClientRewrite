@@ -166,7 +166,12 @@ function update(r,build,p){
  }
  if(mask&16){
   if(objectType===10){s.interactionFlags=Array.from({length:6},()=>r.readBool());s.field424=s.interactionFlags[2];s.field428=s.interactionFlags[3];s.hasTransition=s.interactionFlags[5];}
-  else if(objectType===9)s.interactionFlags=Array.from({length:5},()=>r.readBool());
+  else if(objectType===9){
+   s.interactionFlags=Array.from({length:5},()=>r.readBool());
+   // SetLocked in the private DensePerf Interact fixture changes only bit 2
+   // on this same placeable. Refresh the Locked field supplied on creation.
+   s.field378=s.interactionFlags[2];
+  }
   else if(objectType===7){
    const base=p.objectState?.(id);
    if(typeof base?.isTrap!=='number')throw new UnhandledRecord('Trigger creation state for update is unavailable');

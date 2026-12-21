@@ -1,0 +1,86 @@
+// Private Interact trial only. The installed API supplies command ordinals.
+// Only the server changes placeable state, independently of client disclosure.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {openServerResourceContext} from '../../../../electron/server_resource_context.mjs';
+import {parseGff} from '../../../../src/gff.js';
+import {gffField, typedGff, writeGff} from '../../../../src/gff_writer.js';
+import {parseNcs, parseScriptApi} from '../../../../src/ncs.js';
+import {decodeResourceText, parseErf} from '../../../../src/resource_archive.js';
+import {OracleScript, writeMod} from '../../../../scripts/native-oracle-data.mjs';
+
+const run = /^--run=([a-z0-9-]+)$/.exec(process.argv[2] ?? '')?.[1];
+assert.ok(run && process.argv.length === 3, 'Provide one --run=<lowercase-or-digits-or-dashes>');
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+const source = path.join(root, '.cache/alloy-host/denseperf/modules/DensePerf.mod');
+const entries = new Map(parseErf(await fs.readFile(source)).entries);
+assert.equal(parseGff(entries.get('module:2014')).root.Mod_OnPlrChat, 'dense_transfer');
+const tags = [];
+for (const area of ['a', 'b']) {
+  const key = `dense_${area}:2023`;
+  const git = typedGff(parseGff(entries.get(key)).root);
+  const braziers = git.fields['Placeable List'].value.filter(row => row.fields.Appearance.value === 57);
+  assert.equal(braziers.length, 48);
+  for (const [index, {fields}] of braziers.entries()) {
+    assert.equal(fields.Tag.value, `prop_${area}_${index}`);
+    assert.equal(fields.Static.value, 0);
+    assert.equal(fields.Useable.value, 1);
+    fields.Lockable = gffField(0, 1);
+    fields.Locked = gffField(0, 0);
+    if (area === 'a') tags.push(fields.Tag.value);
+  }
+  entries.set(key, writeGff('GIT ', git));
+}
+
+const catalog = await openServerResourceContext({install:path.resolve(root, '../FullDecomp/NwnRootInstall')});
+const api = parseScriptApi(decodeResourceText(await catalog.getResource('nwscript', 2009)));
+const script = new OracleScript(api);
+const op = (call, ...args) => ({call, args});
+const prop = tag => op('GetObjectByTag', tag, 0);
+for (const [message, operation, value, marker] of [
+  ['-lock46', 'Locked', 1, 'INTERACT46_LOCKED='],
+  ['-unlock46', 'Locked', 0, 'INTERACT46_LOCKED='],
+  ['-off46', 'UseableFlag', 0, 'INTERACT46_USEABLE='],
+  ['-on46', 'UseableFlag', 1, 'INTERACT46_USEABLE='],
+]) {
+  script.ifThen({equalString:[op('GetPCChatMessage'), message]}, () => {
+    for (const tag of tags) script.statement(op('Set' + operation, prop(tag), value));
+    const observed = op('Get' + operation, prop('prop_a_35'));
+    const line = {concat:[marker, op('IntToString', observed)]};
+    script.statement(op('WriteTimestampedLogEntry', line));
+    script.statement(op('SendMessageToPC', op('GetPCChatSpeaker'), line));
+    script.byte(0x20, 0); // Return from this command only.
+  });
+}
+
+// Unmatched chat reaches the original travel script with every relative
+// branch unchanged. OracleScript.finish supplies the final RETN.
+const prior = entries.get('dense_transfer:2010');
+parseNcs(prior, 'dense_transfer');
+assert.deepEqual([...prior.slice(-2)], [0x20, 0]);
+script.byte(...prior.subarray(13, -2));
+const chat = script.finish();
+parseNcs(chat, 'dense_transfer');
+assert.deepEqual(chat.subarray(-prior.length + 13), Buffer.from(prior.subarray(13)));
+entries.set('dense_transfer:2010', chat);
+
+const bytes = writeMod([...entries].map(([key, data]) => {
+  const [name, type] = key.split(':');
+  return [name, Number(type), data];
+}));
+const output = parseErf(bytes).entries;
+assert.equal(output.size, entries.size);
+for (const [key, data] of entries) assert.deepEqual(Buffer.from(output.get(key)), Buffer.from(data));
+
+let directory = root;
+for (const part of ['runtime-logs', 'interact-trials', run, 'modules']) {
+  directory = path.join(directory, part);
+  await fs.mkdir(directory).catch(error => { if (error.code !== 'EEXIST') throw error; });
+  assert.ok((await fs.lstat(directory)).isDirectory(), 'Expected a real trial directory');
+}
+const file = path.join(directory, 'DensePerf.mod');
+await fs.writeFile(file, bytes, {flag:'wx'});
+console.log(JSON.stringify({run, braziers:tags.length, sha256:createHash('sha256').update(bytes).digest('hex')}));

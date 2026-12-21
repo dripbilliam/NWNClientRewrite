@@ -216,6 +216,8 @@ export class NetworkWorld {
    const object=this.registry.get(message.objectId);
    if(object?.objectType!==GAME_OBJECT_TYPE.placeable||typeof message.admitted!=='boolean')return false;
    object.replicated??={};
+   // Placeable Useable is the same live BOOL as +11c. Keep its wire bit shape.
+   object.replicated.field264=Number(message.admitted);
    object.replicated.nativeHighlightAdmission=message.admitted;this.#trackRawObject(object.id);
    return true;
   }
@@ -1031,6 +1033,9 @@ export class NetworkWorld {
      // Keep the last supplied BOOL even if a later packet omits the field.
      const highlightAdmission=state.light?.field264??(record.action==='create'&&o.objectType===GAME_OBJECT_TYPE.placeable?state.field264:undefined);
      if(highlightAdmission!==undefined)o.replicated.nativeHighlightAdmission=Boolean(highlightAdmission);
+     // Only a placeable exposes this bit to gameplay as Useable. Leave the
+     // original A record and the U/common light fields intact.
+     if(o.objectType===GAME_OBJECT_TYPE.placeable&&state.light?.field264!==undefined)o.replicated.field264=state.light.field264;
      // U/32 replaces the whole portrait. A numeric WORD carries no CResRef.
      // Keep the explicit empty name so roster data cannot revive an old one.
      if(state.portrait!==undefined&&state.portrait<=0xfffd)state.portraitRef='';

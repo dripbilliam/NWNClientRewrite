@@ -6,6 +6,8 @@ const Tab = preload("res://tools/alloy/tab_target_check.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Keys = preload("res://tools/alloy/chat_check.gd")
+const Feedback = preload("res://tools/alloy/mouse_feedback_check.gd")
+const Motion = preload("res://tools/alloy/free_camera_check.gd")
 const Queue = preload("res://tools/alloy/action_queue_check.gd")
 const Project = preload("res://systems/native_data/gui_projection.gd")
 const Interaction = preload("res://systems/native_interaction_policy.gd")
@@ -39,13 +41,130 @@ static func _brazier(session, owner) -> Dictionary:
 			break
 	return candidate
 
-static func _pressed(before: Dictionary, after: Dictionary, code: int, id: int) -> bool:
+static func _pressed(before: Dictionary, after: Dictionary, code: int, id: int, crosshair := 0x7f000000) -> bool:
 	return after.view == before.view and after.player == before.player and after.generation == before.generation \
-			and after.tabLock == id and after.locked == id and not after.actionHeld and after.crosshair == 0x7f000000 \
+			and after.tabLock == id and after.locked == id and after.actionHeld == (crosshair != 0x7f000000) and after.crosshair == crosshair \
 			and after.lastCode == code and after.bound and after.picks == before.picks + 1 and after.queued == 0 \
 			and after.sees == before.sees and after.walks == before.walks and after.rejected == before.rejected \
 			and after.cancellations == before.cancellations and after.tab.defaults == before.tab.defaults \
 			and after.tab.clicks == before.tab.clicks
+
+# Interact must refuse a creature under the action crosshair even when a
+# different, usable placeable is locked. Then release only the crosshair
+# so the same F9 can go through the lock and the server's action queue.
+static func _crosshair(check, world, visit: Dictionary, owner, target: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	var window: Window = session.root
+	var center := window.get_visible_rect().get_center()
+	var input = session.world_input
+	var desktop = owner.ui.desktop
+	var view := int(owner.view)
+	var before: Dictionary = session._alloy_renderer.stats().interact
+	var commands := int(session.report.get("pointer_commands", 0))
+	if before.mouse.toggle != KEY_F13 or not before.mouse.toggleWins or before.mouseHeld:
+		return "Expected the isolated action-camera binding before pointed Interact"
+	Feedback.toggle(window, KEY_F13)
+	Pointer._move(window, center)
+	var issue := "No distinct creature under the active CX crosshair during the brazier lock"
+	proof.prioritySamples = []
+	for tick in 160:
+		await session.process_frame
+		if not Feedback._current(check, world, visit, owner, view) or not owner.mouse.action \
+				or not Lifetime.matches(desktop.objects.get(target.id, {}), target.lifetime):
+			issue = "Lost the live Interact owner during the combined pick"
+			break
+		var hit: Dictionary = input.alloy_target_click().get("hit", {})
+		var id := int(hit.get("id", -1))
+		if tick % 8 == 7:
+			proof.prioritySamples.append([id, int(desktop.objects.get(id, {}).get("objectType", -1)), input.presented_hover,
+				session._alloy_renderer.stats().interact.tabLock])
+		if id != world.controlled_id and id != target.id and id == input.presented_hover \
+				and input.last_hit.get("id") == id and desktop.objects.get(id, {}).get("objectType") == 5 \
+				and world.alloy_placement_current(id, world.instances.get(id)):
+			var held: Dictionary = session._alloy_renderer.stats().interact
+			if not held.mouseHeld or held.tabLock != target.id or not desktop.actor().playerState.get("actionQueue", []).is_empty():
+				issue = "Lost the idle lock before the simultaneous Interact press"
+				break
+			Keys._key(window, KEY_F9)
+			var result: Dictionary = session._alloy_renderer.stats().interact
+			proof.priority = {"creature":id, "crosshair":result.crosshair, "lock":result.locked,
+				"actions":result.actions - before.actions, "feedback":result.feedback - before.feedback,
+				"commands":int(session.report.get("pointer_commands", 0)) - commands}
+			issue = "CX did not refuse the creature before considering the locked brazier"
+			if _pressed(held, result, KEY_F9, target.id, id) and result.hovered == id \
+					and result.lastFeedback == "You can't do that with your target." and proof.priority.feedback == 1 \
+					and proof.priority.actions == 0 and proof.priority.commands == 0:
+				proof.erase("prioritySamples")
+				issue = ""
+			break
+		if tick % 8 == 7: Motion._motion(window, center, Vector2(24, 0))
+	if owner.mouse.action and Feedback._current(check, world, visit, owner, view):
+		Feedback.toggle(window, KEY_F13)
+		Pointer._move(window, center)
+	if not issue.is_empty(): return issue
+	if not Tab._current(check, world, visit, owner) or session._alloy_renderer.stats().interact.tabLock != target.id:
+		return "The lock did not survive crosshair release"
+	return ""
+
+# Only the pinned, one-player Interact fixture accepts these four commands.
+# Wait for actual server disclosure, never install test facts in the world.
+static func _edges(check, world, visit: Dictionary, owner, target: Dictionary, proof: Dictionary, lock: bool) -> String:
+	var session = check.session
+	var desktop = owner.ui.desktop
+	var scope := "locks" if lock else "usability"
+	var log: Array = []
+	proof[scope] = log
+	for command: String in (["-lock46", "-unlock46"] if lock else ["-off46", "-on46"]):
+		if not Tab._current(check, world, visit, owner) or desktop.state.get("players", []).size() != 1:
+			return "Lost isolated Interact owner before state command"
+		var old: Dictionary = desktop.objects.get(target.id, {}).get("replicated", {})
+		var prior: Array = old.get("interactionFlags", []).duplicate()
+		var enabled: bool = bool(old.get("nativeHighlightAdmission", false))
+		var sample := {"command":command, "before":prior, "enabled":enabled}
+		log.append(sample)
+		desktop.command({"kind":"chat", "channel":1, "text":command})
+		var until := mini(check.deadline - 500, Time.get_ticks_msec() + 5000)
+		while Time.get_ticks_msec() < until:
+			await RenderingServer.frame_post_draw
+			if not Tab._current(check, world, visit, owner) or owner.ui.desktop != desktop \
+					or not Lifetime.matches(desktop.objects.get(target.id, {}), target.lifetime):
+				return "Lost disclosed placeable during server state update"
+			var current: Dictionary = desktop.objects[target.id].replicated
+			var flags: Array = current.get("interactionFlags", [])
+			var admitted := bool(current.get("nativeHighlightAdmission", false))
+			sample.flags = flags.duplicate()
+			sample.locked = bool(current.get("field378", false))
+			sample.admitted = admitted
+			sample.eligible = Interaction.eligible(desktop.objects[target.id], world.area_id)
+			if (lock and flags.size() == 5 and flags != prior) or (not lock and admitted != enabled):
+				sample.updated = true
+				break
+		if not sample.get("updated", false): return "No placeable update after " + command
+		if not lock:
+			if sample.admitted != (command == "-on46") or sample.eligible != sample.admitted:
+				return "Gameplay admission disagreed with the current CX placeable input"
+			continue
+		var expected := command == "-lock46"
+		if prior.size() != 5 or sample.locked != expected or bool(prior[2]) == expected:
+			return "Expected a change to the disclosed lock on the same placeable"
+		var changed := prior.duplicate()
+		# Preserve the JSON number type for the unchanged-bit comparison.
+		changed[2] = sample.flags[2]
+		if sample.flags[2] != int(expected) or sample.flags != changed or not sample.admitted or not sample.eligible:
+			return "SetLocked changed other inputs"
+		if expected:
+			var before: Dictionary = session._alloy_renderer.stats().interact
+			var commands := int(session.report.get("pointer_commands", 0))
+			if before.tabLock != target.id or not desktop.actor().playerState.get("actionQueue", []).is_empty():
+				return "Lost the idle pointer lock before testing SetLocked"
+			Keys._key(session.root, KEY_F9)
+			var after: Dictionary = session._alloy_renderer.stats().interact
+			if not _pressed(before, after, KEY_F9, target.id) or after.actions != before.actions \
+					or after.feedback != before.feedback + 1 or after.lastFeedback != "You can't do that with your target." \
+					or int(session.report.get("pointer_commands", 0)) != commands:
+				return "CX attempted to activate the locked brazier"
+			sample.refused = true
+	return ""
 
 static func _receipt(check, world, visit: Dictionary, owner, target: Dictionary, proof: Dictionary, next_serial: int) -> String:
 	var session = check.session
@@ -61,6 +180,10 @@ static func _receipt(check, world, visit: Dictionary, owner, target: Dictionary,
 		if not cx is Dictionary or stats.faults or cx.view != str(owner.view) or cx.tabLock != 0 \
 				or cx.actions != proof.actions or cx.tab.defaults != proof.defaults \
 				or int(session.report.get("pointer_commands", 0)) != proof.commands:
+			if cx is Dictionary:
+				proof.unexpected = {"viewChanged":cx.view != str(owner.view), "faults":stats.faults,
+					"lock":cx.tabLock, "actions":cx.actions - proof.actions, "defaults":cx.tab.defaults - proof.defaults,
+					"commands":int(session.report.get("pointer_commands", 0)) - proof.commands}
 			return "Lost the released lock or received a second world action"
 		var actions: Array = desktop.actor().playerState.get("actionQueue", [])
 		var panel: Variant = stats.actionQueue
@@ -142,6 +265,13 @@ static func run(check, world, visit: Dictionary) -> String:
 		proof.known = live.tab.known
 		proof.clicks = live.tab.clicks
 		proof.defaults = live.tab.defaults
+		var state_test := OS.get_environment("NWNANALOG_ALLOY_INTERACT_STATE_CHECK") == "1"
+		if int(visit.tabCast.cast) == 2:
+			var priority := await _crosshair(check, world, visit, owner, target, proof)
+			if not priority.is_empty(): return priority
+		if state_test:
+			var locked := await _edges(check, world, visit, owner, target, proof, true)
+			if not locked.is_empty(): return locked
 		var prior: Dictionary = session._alloy_renderer.stats().interact
 		Keys._key(window, KEY_F7)
 		var refused: Dictionary = session._alloy_renderer.stats().interact
@@ -167,6 +297,9 @@ static func run(check, world, visit: Dictionary) -> String:
 			return "Backspace did not retire the clicked lock"
 		var issue := await _receipt(check, world, visit, owner, target, proof, next_serial)
 		if not issue.is_empty(): return issue
+		if state_test:
+			var usable := await _edges(check, world, visit, owner, target, proof, false)
+			if not usable.is_empty(): return usable
 		proof.success = true
 		return ""
 	return "The clicked lock never presented with its current lifetimes"

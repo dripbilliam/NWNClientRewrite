@@ -114,6 +114,7 @@ if(detailsTrial&&(!localOnly||arg('server')!=='127.0.0.1:5135'||process.argv.inc
 const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false,filterWrites:0,filterPersisted:false};
 const trialFilter=v=>v?.module==='DensePerf'&&v.hideEmpty===true&&v.hideFull===true&&Object.keys(v).length===3;
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
+const interactTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_INTERACT_STATE_CHECK==='1';
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
 const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
@@ -2034,6 +2035,21 @@ async function finish(reason){
    report.associateWire=[];
   }
  }
+ if(interactTrial){
+  if(!/^alloy-join-functional-gui39interact46gear39state46-[a-z0-9-]{1,16}$/.test(run)||hudFixture||chatTrial||
+     !process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||
+     process.env.NWNANALOG_ALLOY_TAB_TARGET_CHECK!=='1')throw Error('Expected isolated Interact state trial');
+  const home=path.join(root,'runtime-logs','interact-trials',run);
+  for(const name of ['modules/DensePerf.mod','client/nwm/DensePerf.nwm']){
+   const file=path.join(home,name);
+   if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!=='fcf8ecabb6781e99067ac6f6f700a09e3dc497d69b238a684720405b8090c718')
+    throw Error('Expected the isolated Interact fixture in both catalogs');
+  }
+  startup.userDirectory=path.join(home,'client');
+  startup.settingsDirectory=startup.userDirectory;
+  startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};
+  report.interactRequests=0;
+ }
  if(directHandoffCheck){directHandoffFixture=await(await import('./native-direct-handoff-fixture.mjs')).read(directHandoffMode.directory);startup.userDirectory=directHandoffFixture.clientDirectory;startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};}
  if(creationDirectory){report.creationVaultFixture=await require('./native-creation-vault-fixture.cjs').read(creationDirectory);startup.userDirectory=path.join(report.creationVaultFixture.directory,'client');startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};await fs.mkdir(startup.userDirectory,{recursive:true});}
  if(creationReconnectFrom){const file=await fs.realpath(creationReconnectFrom),reports=await fs.realpath(path.join(project,'reports'));if(!file.startsWith(reports+path.sep)||!/^native-creation-[a-z0-9-]+\.json$/.test(path.basename(file))||(await fs.stat(file)).size>16*1024*1024)throw Error('Creation reconnect reference escapes its explicit accepted report');const bytes=await fs.readFile(file),previous=JSON.parse(bytes);if(!previous.success||!previous.creationProof?.success||!previous.creationTailExportProof?.success||!previous.creationPostAdmissionExportComplete||previous.endpoint!=='127.0.0.1:5129'||previous.creationVaultFixture?.descriptorSha256!==report.creationVaultFixture.descriptorSha256)throw Error('Creation reconnect reference is not accepted from this exact original vault');report.creationReconnectReference={file,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};}
@@ -3478,6 +3494,15 @@ async function finish(reason){
   else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId,
     merchantAdmission:alloyRenderer?message.merchantAdmission:undefined});
   else if(message.kind==='chat'){
+   if(interactTrial){
+    const steps=['-lock46','-unlock46','-off46','-on46'];
+    if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
+       message.recipient!==undefined||message.craftingRequestId!==undefined||report.interactRequests>=steps.length||
+       message.text!==steps[report.interactRequests]){
+     void finish('Invalid isolated Interact fixture request');return;
+    }
+    report.interactRequests++;
+   }
    if(hudFixture){
     if(playersFixture||conversationFixture)throw Error('This isolated HUD test does not send chat');
     const count=report.fixtureRequests??0;
