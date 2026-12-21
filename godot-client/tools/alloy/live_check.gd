@@ -1255,6 +1255,13 @@ func _process(_delta: float) -> void:
 					if not issue.is_empty():
 						_fail(issue)
 						return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_FREE_CAMERA_CHECK") == "1":
+					_advance("CX free camera", 35)
+					var issue: String = await preload("res://tools/alloy/free_camera_check.gd").run(self, session.world, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DRIVE_INPUT_CHECK") == "1":
 					_advance("camera drive inputs", 15)
 					var issue: String = await preload("res://tools/alloy/drive_input_check.gd").run(self, session.world, current)

@@ -2989,7 +2989,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
-	return (alloy_interact and key in ["nearby_interaction_enabled", "camera_profiles_enabled"]) or (alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES)
+	return (alloy_interact and key in ["nearby_interaction_enabled", "camera_profiles_enabled", "detached_camera_enabled"]) or (alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES)
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	if _cx_owns_toggle(key): return

@@ -1,0 +1,261 @@
+extends RefCounted
+
+## Only the isolated Wizard rejoin. Drive the real chat editor and window keys,
+## observing the camera used for presentation and the live movement sender.
+const Scope = preload("res://tools/alloy/party_member_check.gd")
+const Chat = preload("res://tools/alloy/chat_check.gd")
+const Inputs = preload("res://tools/alloy/drive_input_check.gd")
+const Bindings = preload("res://systems/native_key_bindings.gd")
+const COMMAND := "/free enter"
+const FREE := 10 # CX DriveWhy.Free
+const FOV := 63.0 # The isolated profile's free.fov
+
+static func _point(xyz: Array) -> Vector3:
+	return Vector3(xyz[0], xyz[1], xyz[2])
+
+static func _current(check, world, visit: Dictionary, initial: Dictionary) -> bool:
+	var session = check.session
+	if session.closing or not check._same_visit(world, visit) or session.keyboard != initial.keyboard \
+			or session._alloy_renderer != initial.renderer: return false
+	var current: Dictionary = session.keyboard_context()
+	return current.get("identity") == initial.identity and is_same(current.state, initial.state) \
+			and current.drive_allowed and current.position == initial.position
+
+static func _enter(check, world, visit: Dictionary, initial: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	var ui = session.gameplay_ui
+	var window: Window = session.root
+	var chat := await Chat._sample(check, world, visit, false, 0, 0)
+	if chat.is_empty() or not _current(check, world, visit, initial) or not window.has_focus() \
+			or not ui.presentation_enabled or ui.gui_suspended or ui.chat.keyboard:
+		return "No idle focused CX chat for free camera"
+	var renderer = initial.renderer
+	var start: Dictionary = renderer._free_camera
+	if not start.get("localEntry", false) or not start.armed or start.active or not renderer._follow_ready \
+			or renderer._follow_receipt.gate != 0 or is_equal_approx(renderer._follow_receipt.fov, FOV):
+		return "No local CX free camera command or distinct follow view " + str(start)
+	proof.start = start.duplicate(true)
+	proof.follow = renderer._follow_receipt.duplicate(true)
+	proof.chatSent = chat.sent
+	proof.chatView = chat.view
+	Chat._key(window, KEY_ENTER)
+	if not ui.chat.keyboard: return "CX did not take keyboard focus"
+	for i in COMMAND.length():
+		Chat._key(window, COMMAND.to_upper().unicode_at(i) as Key, COMMAND.unicode_at(i))
+	var draft := await Chat._sample(check, world, visit, true, COMMAND.length(), chat.view)
+	if not _current(check, world, visit, initial): return "Free camera owner changed before command"
+	# localEntry reads CommandRegistry.Knows and compares the live Edit.Text
+	# while typing. Do not submit unknown commands or a different draft.
+	if draft.is_empty() or draft.sent != chat.sent or not window.has_focus() or not ui.chat.keyboard \
+			or not initial.keyboard.key_bindings.blocked() or initial.keyboard.drive_keys().has(1) \
+			or not renderer._free_camera.get("localEntry", false):
+		if ui.chat.keyboard: Chat._key(window, KEY_ESCAPE)
+		return "CX did not confirm the local free camera command"
+	Chat._key(window, KEY_ENTER)
+	return ""
+
+static func _observe(check, world, visit: Dictionary, initial: Dictionary, proof: Dictionary, stage: String) -> String:
+	var session = check.session
+	var renderer = initial.renderer
+	var keyboard = initial.keyboard
+	var ui = session.gameplay_ui
+	var entering := stage == "entry"
+	var leaving := stage == "restored"
+	var before := int(renderer._follow_receipt.solves)
+	var frame_id := int(renderer._frames)
+	for frame in (480 if stage == "leash" else 60):
+		await session.process_frame
+		if not _current(check, world, visit, initial): return "Player moved or camera ownership changed"
+		if keyboard.request_serial != proof.request or keyboard.moving or keyboard.stats.stop != proof.stops:
+			return "Free camera sent a creature action " + str(keyboard.cx_drive_stats)
+		if session.controller.detached_view_active or session.world_input._detached_camera != null \
+				or session.world_input._detached_controls != null:
+			return "Legacy detached view acquired the camera"
+		var follow: Dictionary = renderer._follow_receipt
+		if not renderer._follow_ready or follow.solves <= before or renderer._frames <= frame_id: continue
+		if follow.generation != visit.epoch or follow.controlled != proof.player or follow.attached != proof.player \
+				or follow.lifetime != proof.lifetime or follow.mode != proof.follow.mode:
+			return "Changed CX follow owner " + str(follow)
+		var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, proof.player, proof.lifetime)
+		if facts.get("combat") != 0 or facts.serverMax != proof.serverMax: return "Lost flight inputs " + str(facts)
+		var state: Dictionary = renderer._free_camera
+		if not state.get("armed", false): return "CX free camera disarmed"
+		if entering and not state.active: continue
+		if leaving and state.active: continue
+		if state.active == leaving or state.entries != proof.start.entries + 1:
+			return "Unexpected CX free camera lifetime " + str(state)
+		if facts.hudOff == leaving or ui.presentation_enabled != leaving or ui.chat.keyboard:
+			if entering or leaving: continue
+			return "CX lost ownership of the HUD during free camera"
+		var eye := _point(follow.eye)
+		if not eye.is_finite() or session.camera.global_position.distance_to(Vector3(eye.x, eye.z, -eye.y)) > 0.001 \
+				or not is_equal_approx(session.camera.fov, follow.fov):
+			return "Camera and CX view diverged " + str(follow)
+		if leaving:
+			if not is_equal_approx(follow.fov, proof.follow.fov) or follow.gate != 0: continue
+			if keyboard.drive_keys().has(1) or not keyboard.physical_held.is_empty() or not keyboard.held.is_empty():
+				return "Free camera left movement keys held"
+			proof.returned = follow.duplicate(true)
+		else:
+			if not is_equal_approx(state.fov, FOV) or not is_equal_approx(follow.fov, FOV) \
+					or eye.distance_to(_point(state.position)) > 0.001:
+				return "Free camera did not own the solved view " + str([state, follow])
+			match stage:
+				"flight":
+					if Array(facts.keys) != [1,0,0,0,0,0]: return "Lost the held forward slot while the HUD was hidden"
+					var drive: Dictionary = keyboard.cx_drive_stats
+					if drive.is_empty() or drive == proof.beforeDrive: continue
+					if not drive.live or drive.why != FREE or drive.held or drive.turnAxis != 0 \
+							or drive.sends != proof.beforeDrive.get("sends", 0) or drive.aborts != proof.beforeDrive.get("aborts", 0):
+						return "CX did not suppress player drive " + str(drive)
+					if eye.distance_to(_point(proof.entry.position)) < 0.1: continue
+					proof.drive = drive.duplicate()
+					proof.keys = Array(facts.keys)
+				"roll":
+					if is_equal_approx(state.roll, proof.flight.roll): continue
+				"leash":
+					if not state.leashed or state.leashHits <= proof.roll.leashHits: continue
+					proof.distance = eye.distance_to(facts.position)
+					var radius: float = facts.serverMax if facts.serverMax >= 0 else state.limit
+					if not is_equal_approx(state.leash, radius) or absf(proof.distance - radius) > 0.001 \
+							or eye.z <= proof.roll.position[2]:
+						return "CX free camera exceeded or missed its current leash " + str(state)
+		proof[stage] = state.duplicate(true)
+		proof[stage].solves = follow.solves
+		proof[stage].hudOff = facts.hudOff
+		return ""
+	return "Missing free camera " + stage + " " + str([renderer._free_camera, renderer._follow_receipt, keyboard.cx_drive_stats])
+
+static func _button(window: Window, pos: Vector2, index: MouseButton, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = index
+	event.pressed = down
+	event.position = pos
+	window.push_input(event, true)
+
+static func _motion(window: Window, pos: Vector2, delta: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = pos
+	event.relative = delta
+	event.screen_relative = window.get_final_transform().basis_xform(delta)
+	window.push_input(event, true)
+
+static func _native_look(session, renderer, proof: Dictionary, center: Vector2) -> String:
+	# Exercise CX capture and focus cancellation without applying an OS
+	# capture to another window. Read the same live controls as the event path.
+	var window: Window = session.root
+	var pixel := Vector2i((window.get_final_transform() * center).floor())
+	var facts: Dictionary = session.alloy_free_camera_inputs(session.session_connection, renderer._generation,
+			proof.player, proof.lifetime)
+	if facts.is_empty() or not window.has_focus(): return "No focused native camera window"
+	var event := PackedInt32Array([renderer.FREE_PRESS, 3, 0, pixel.x, pixel.y, 0, 0,
+			window.size.x, window.size.y, 1, 0, 0, facts.combat, int(not facts.hudOff)])
+	event.append_array(facts.keys)
+	event.append_array(PackedInt32Array([KEY_ESCAPE,KEY_SPACE,KEY_C,KEY_Z,KEY_X,KEY_SHIFT]))
+	var held: Variant = ClassDB.class_call_static(renderer.BACKEND, &"cx_free_window",
+			renderer._generation, proof.player, event, facts.position, facts.serverMax)
+	if not held is Array or not held[0] or not held[7]: return "CX did not capture free look " + str(held)
+	event[0] = renderer.FREE_MOTION
+	event[1] = 0
+	event[5] = 18
+	event[6] = 3
+	var look: Variant = ClassDB.class_call_static(renderer.BACKEND, &"cx_free_window",
+			renderer._generation, proof.player, event, facts.position, facts.serverMax)
+	var lost: Variant = ClassDB.class_call_static(renderer.BACKEND, &"cx_free_window",
+			renderer._generation, proof.player, PackedInt32Array([renderer.FREE_LOST]), facts.position, facts.serverMax)
+	if not look is Array or not lost is Array or not look[0] or not look[7] or is_equal_approx(look[15], held[15]) \
+			or lost[7] or not lost[8] or lost[9] != pixel.x or lost[10] != pixel.y:
+		return "CX free look did not rotate and restore the pointer " + str([held,look,lost])
+	proof.nativeLook = {"yaw":look[15],"before":held[15],"released":true,"origin":[pixel.x,pixel.y]}
+	return ""
+
+static func _pointer(session, renderer, proof: Dictionary) -> String:
+	var window: Window = session.root
+	var region := window.get_visible_rect()
+	var center := region.get_center()
+	var speed: float = renderer._free_camera.speed
+	_motion(window, center, Vector2.ZERO)
+	for button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_button(window, center, button, true)
+		_button(window, center, button, false)
+		if button == MOUSE_BUTTON_WHEEL_UP: proof.faster = renderer._free_camera.speed
+	if proof.faster <= speed or not is_equal_approx(speed, renderer._free_camera.speed):
+		return "CX free camera did not receive both wheel events"
+	var issue := _native_look(session, renderer, proof, center)
+	if not issue.is_empty(): return issue
+	# Never take the pointer from another window. The focused test may
+	# exercise capture only at the actual current in-window position.
+	proof.pointer = false
+	var pos := window.get_mouse_position()
+	if not window.has_focus() or not region.has_point(pos) or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		return ""
+	var mode := Input.mouse_mode
+	var yaw: float = renderer._free_camera.yaw
+	_button(window, pos, MOUSE_BUTTON_RIGHT, true)
+	var held: bool = renderer._free_camera.looking and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if held:
+		_button(window, pos, MOUSE_BUTTON_MIDDLE, true)
+		_motion(window, pos, Vector2(18.0, 3.0))
+	_button(window, pos, MOUSE_BUTTON_RIGHT, false)
+	if held: _button(window, pos, MOUSE_BUTTON_MIDDLE, false)
+	if not held or renderer._free_camera.looking or Input.mouse_mode != mode or is_equal_approx(yaw, renderer._free_camera.yaw):
+		return "CX free look did not own and release the pointer"
+	proof.pointer = true
+	return ""
+
+static func run(check, world, visit: Dictionary) -> String:
+	var session = check.session
+	if not Scope._scope(check, session, world, visit) or check.result.visits.size() != 2 \
+			or not is_same(check.result.visits[1], visit) or visit.has("freeCamera"):
+		return "Free camera requires the isolated 5135 functional Wizard rejoin"
+	var initial: Dictionary = session.keyboard_context()
+	var keyboard = session.keyboard
+	if initial.get("id") != world.controlled_id or initial.object_type != 5 or not initial.drive_allowed \
+			or keyboard.moving or not keyboard.held.is_empty() or not keyboard.physical_held.is_empty():
+		return "No idle player for CX free camera"
+	initial.keyboard = keyboard
+	initial.renderer = session._alloy_renderer
+	var run_key := Bindings.native_chord(keyboard.key_bindings.active.normal.values[90])
+	if run_key.key != KEY_W or not Bindings.valid_chord(run_key): return "Missing Wizard forward binding"
+	var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, initial.id, initial.state.lifetime)
+	if facts.get("combat") != 0 or facts.hudOff: return "No permitted free camera source"
+	var proof := {"player":initial.id, "lifetime":initial.state.lifetime, "success":false,
+			"serverMax":facts.serverMax, "request":keyboard.request_serial, "stops":keyboard.stats.stop,
+			"beforeDrive":keyboard.cx_drive_stats.duplicate()}
+	visit.freeCamera = proof
+	var issue := await _enter(check, world, visit, initial, proof)
+	if not issue.is_empty(): return issue
+	var focus: bool = keyboard.require_focus
+	keyboard.require_focus = false
+	issue = await _observe(check, world, visit, initial, proof, "entry")
+	if issue.is_empty(): issue = _pointer(session, initial.renderer, proof)
+	var controls := {"flight":[run_key], "roll":[{"key":KEY_Z,"modifiers":0}],
+			"leash":[{"key":KEY_SHIFT,"modifiers":0},{"key":KEY_SPACE,"modifiers":Bindings.SHIFT}]}
+	for stage in ["flight", "roll", "leash"]:
+		if not issue.is_empty(): break
+		if keyboard.key_bindings.blocked():
+			issue = "CX free camera left the gameplay keys blocked"
+			break
+		var keys: Array = controls[stage]
+		for key in keys: Inputs._key(session.root, key, true)
+		if stage == "flight":
+			var events: int = keyboard.stats.admission_events
+			var dirty: bool = keyboard.input_pending
+			Inputs._key(session.root, run_key, true, true)
+			proof.echo = keyboard.stats.admission_events == events and keyboard.input_pending == dirty
+			if not proof.echo: issue = "Free camera admitted a repeated movement key"
+		if issue.is_empty(): issue = await _observe(check, world, visit, initial, proof, stage)
+		if session.closing or session.keyboard != keyboard or not check._same_visit(world, visit): break
+		for i in range(keys.size() - 1, -1, -1): Inputs._key(session.root, keys[i], false)
+	if is_instance_valid(keyboard): keyboard.require_focus = focus
+	if not _current(check, world, visit, initial): return "Lost player before free camera exit " + issue
+	if initial.renderer._free_camera.get("active", false): Chat._key(session.root, KEY_ESCAPE)
+	if not issue.is_empty(): return issue
+	issue = await _observe(check, world, visit, initial, proof, "restored")
+	if not issue.is_empty(): return issue
+	var chat := await Chat._sample(check, world, visit, false, 0, proof.chatView)
+	if chat.is_empty() or chat.sent != proof.chatSent or not _current(check, world, visit, initial):
+		return "CX chat did not restore without a message send"
+	proof.sent = chat.sent - proof.chatSent
+	proof.success = true
+	return ""

@@ -172,7 +172,11 @@ public static unsafe partial class LiveClient
         _interact.Active = null;
         try
         {
-            if (input?.MouseActive == true) MouseLookService.StopStandalone();
+            if (input?.MouseActive == true)
+            {
+                try { ReleaseFlight(); }
+                finally { MouseLookService.StopStandalone(); }
+            }
         }
         finally { FeedbackLine.ReleaseStandalone(); }
     }

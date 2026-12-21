@@ -28,10 +28,11 @@ var mouse = preload("res://tools/alloy/cx_mouse_look.gd").new()
 
 func mouse_input(event: InputEvent) -> bool:
 	if not _active or not _current() or not _failure.is_empty(): return false
+	if session._alloy_renderer.free_active(): return false
 	return mouse.event_input(self, event)
 
 func release_mouse() -> void:
-	if _active: mouse.release(self)
+	if _active and not session._alloy_renderer.free_active(): mouse.release(self)
 
 func hide_pick(id: int) -> bool:
 	if not _active or not _current() or not _failure.is_empty(): return true
@@ -76,12 +77,18 @@ func close() -> String:
 func suspend(epoch: int, world) -> String:
 	release_mouse()
 	_active = false
+	# A hidden HUD can be carried into an area. Retain the native window
+	# source for free camera without routing ordinary HUD input to it.
+	if is_instance_valid(world) and is_instance_valid(ui) and ui.gui_suspended and ui.presentation_admitted \
+			and is_instance_valid(ui.desktop) and ui.controlled_id == world.controlled_id \
+			and world.ready_for_control() and world.desired.has(world.controlled_id):
+		return sync(epoch, false)
 	if not _current() or epoch != generation or not is_instance_valid(world) \
 			or _player != world.controlled_id or not world.desired.has(_player):
 		return retire()
 	return _failure
 
-func sync(epoch: int) -> String:
+func sync(epoch: int, visible := true) -> String:
 	if not _failure.is_empty(): return _failure
 	if _source != null and (generation != epoch or not _current()):
 		var error := retire()
@@ -102,8 +109,8 @@ func sync(epoch: int) -> String:
 		_player = ui.controlled_id
 		_lifetime = Lifetime.token(actor)
 		_last_view = id
-	_active = true
-	mouse.sync(self)
+	_active = visible
+	if visible and not session._alloy_renderer.free_active(): mouse.sync(self)
 	return _failure
 
 func conversation_opened(owner: int) -> void:

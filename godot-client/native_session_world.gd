@@ -767,12 +767,19 @@ func native_gameplay_ui_ready() -> void:
 	gameplay_ui.key_bindings.gameplay_capture_query = options_capture_active
 	if gameplay_ui.alloy_party:
 		gameplay_ui.key_bindings.gameplay_capture_query = func() -> bool:
-			return options_capture_active() or (is_instance_valid(gameplay_ui) and (
+			if options_capture_active(): return true
+			if not is_instance_valid(gameplay_ui): return false
+			# Hidden panels cannot claim the six held keys from CX flight.
+			# A player can still explicitly reveal the inventory while hidden.
+			if gameplay_ui.gui_suspended:
+				return is_instance_valid(gameplay_ui.inventory) and is_instance_valid(gameplay_ui.inventory.alloy_inventory) \
+					and gameplay_ui.inventory_revealed() and gameplay_ui.inventory.alloy_inventory.keyboard
+			return (
 				(is_instance_valid(gameplay_ui.chat) and gameplay_ui.chat.keyboard) or
 				(is_instance_valid(gameplay_ui.desktop) and is_instance_valid(gameplay_ui.desktop.alloy_spells)
 				and gameplay_ui.desktop.alloy_spells.keyboard) or
 				(is_instance_valid(gameplay_ui.inventory) and is_instance_valid(gameplay_ui.inventory.alloy_inventory)
-				and gameplay_ui.inventory.alloy_inventory.keyboard)))
+				and gameplay_ui.inventory.alloy_inventory.keyboard))
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
 	gameplay_ui.desktop.dm_scene_capture_changed.connect(set_stock_dm_scene_capture)
 	if not render_settings.keyhole_available: return
@@ -2064,7 +2071,7 @@ func run() -> void:
 			gameplay_ui.door_checks.refresh_display())
 	render_settings.chat_enhancements_changed.connect(apply_chat_enhancements)
 	if not render_settings.alloy_spellbook: render_settings.spellbook_enhancements_changed.connect(apply_spellbook_enhancements)
-	render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
+	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
 	render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
 	render_settings.nui_scrolling_changed.connect(apply_nui_scrolling)
 	render_settings.radial_preferences_changed.connect(func(value):
@@ -3190,12 +3197,22 @@ func shutdown() -> void:
 	# The base shutdown closes gameplay UI before its first await. Release only
 	# this server catalog; the independent pregame catalog closed above.
 	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
+
+# A hidden HUD suspends Interact and MouseLook. The free camera still owns
+# its window events, including Escape, while the world keyboard is live.
+func _alloy_window_input(event: InputEvent, source: Node) -> bool:
+	if source != keyboard or closing or not is_instance_valid(_alloy_renderer): return false
+	if _alloy_renderer.free_input(event): return true
+	return is_instance_valid(gameplay_ui) and not gameplay_ui.closed and gameplay_ui.alloy_interact.mouse_input(event)
+
 func configure_world_input() -> void:
 	if not is_instance_valid(world_input): return
 	if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_interact != null and is_instance_valid(keyboard):
 		keyboard.interact_press = gameplay_ui.alloy_interact.press
-		keyboard.mouse_input = gameplay_ui.alloy_interact.mouse_input
+		keyboard.mouse_input = _alloy_window_input.bind(keyboard)
+		world_input.alloy_free_lost = _alloy_renderer.free_lost
 		controller.alloy_mouse = gameplay_ui.alloy_interact.mouse
+		controller.alloy_free_active = _alloy_renderer.free_active
 		world_input.alloy_mouse = gameplay_ui.alloy_interact.mouse
 		world_input.mouse_hide = gameplay_ui.alloy_interact.hide_pick
 	if is_instance_valid(development_assets) and development_assets.catalog == catalog:
@@ -3213,9 +3230,10 @@ func configure_world_input() -> void:
 			target_selection_sight_clear)
 		if is_instance_valid(gameplay_ui.desktop.quickcast):
 			gameplay_ui.desktop.quickcast.target_selection_query = world_input.queue_target_quickcast
-		world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 		apply_target_selection_preferences()
-		apply_detached_camera_preference(render_settings.detached_camera_enabled)
+		if not gameplay_ui.alloy_party:
+			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
+			apply_detached_camera_preference(render_settings.detached_camera_enabled)
 		apply_overhead_enhancements()
 
 func apply_overhead_enhancements() -> void:

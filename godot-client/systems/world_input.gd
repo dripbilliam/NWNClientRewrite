@@ -70,6 +70,7 @@ var extra_pointer_block: Callable
 var context_action: Callable
 var cursor_action: Callable
 var alloy_mouse
+var alloy_free_lost: Callable
 var mouse_hide: Callable
 var hover_presentation: Callable
 var left_click_exclusion: Callable
@@ -833,6 +834,9 @@ func _exit_tree() -> void:
 		key_bindings.target_shortcut_claims = Callable()
 
 func _notification(what: int) -> void:
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT] \
+			and alloy_free_lost.is_valid() and not is_queued_for_deletion():
+		alloy_free_lost.call()
 	if what == NOTIFICATION_DISABLED:
 		presented_hover = -1
 		if _nearby != null: _clear_nearby_interaction()

@@ -42,8 +42,12 @@ internal sealed partial class LiveArea
         if (_followTarget.IsNull) return;
         try
         {
-            try { CameraDriveService.StopStandalone(); }
-            finally { CameraService.StopStandalone(Camera); }
+            try { LiveClient.ReleaseFlight(); }
+            finally
+            {
+                try { CameraDriveService.StopStandalone(); }
+                finally { CameraService.StopStandalone(Camera); }
+            }
         }
         finally
         {

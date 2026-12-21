@@ -27,6 +27,7 @@ var old_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var gameplay_input_blocked := false
 var pointer_input_block: Callable
 var alloy_mouse
+var alloy_free_active: Callable
 var keyboard_pan := true
 var edge_turning := false
 var turn_speed := DEFAULT_TURN_SPEED:
@@ -424,7 +425,7 @@ func alloy_follow_controls() -> PackedFloat32Array:
 	if follow_state == null or _alloy_inputs.is_empty() or not is_instance_id_valid(_follow_owner):
 		return PackedFloat32Array()
 	if not _alloy_prepared:
-		_held_follow_controls()
+		if not alloy_free_active.is_valid() or not alloy_free_active.call(): _held_follow_controls()
 		if not follow_state.prepare_controls(_alloy_inputs, _alloy_inputs.seconds, true):
 			alloy_follow_error = "Invalid Alloy camera input"
 		_alloy_prepared = true
@@ -525,6 +526,7 @@ func _read_pose() -> void:
 	pitch = asin(clampf(offset.y / distance, -1.0, 1.0))
 
 func _input(event: InputEvent) -> void:
+	if alloy_free_active.is_valid() and alloy_free_active.call(): return
 	if camera == null or gameplay_input_blocked or detached_view_active:
 		return
 	if follow_state!=null and event is InputEventKey and is_instance_valid(key_bindings):
@@ -571,6 +573,7 @@ func _input(event: InputEvent) -> void:
 		orbit(delta)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if alloy_free_active.is_valid() and alloy_free_active.call(): return
 	if gameplay_input_blocked or detached_view_active: return
 	if camera == null:
 		return

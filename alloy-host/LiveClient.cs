@@ -227,7 +227,11 @@ public static unsafe partial class LiveClient
             HitTest.Log = _log;
             HitFeed.Logger(_log);
             CX.Services.Camera.CameraService.RegisterStandalone(_log);
-            if (_ui != 0) CX.Services.Camera.MouseLookService.RegisterStandaloneAim(_log);
+            if (_ui != 0)
+            {
+                CX.Services.Camera.MouseLookService.RegisterStandaloneAim(_log);
+                CX.Services.Camera.FreeCameraService.RegisterStandalone(_log);
+            }
             _vk = AlloyRenderer.StartHost(_log);
             Weather.InstallStandalone(_log);
             // SeamDraw owns the first Fold subscriber. Supply the current area's

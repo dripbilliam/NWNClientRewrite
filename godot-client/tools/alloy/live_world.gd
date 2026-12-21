@@ -72,7 +72,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
@@ -478,6 +478,105 @@ static func publish_actor_motion(generation: int, id: int, movement: Dictionary,
 		animation, movement.walkRate, movement.runRate, movement.path.size(),
 		movement.script, movement.newPath, movement.factor, movement.acceleration, step_ms,
 		desired.x, desired.y, movement.correction)
+
+const FreeBindings = preload("res://systems/native_key_bindings.gd")
+enum { FREE_SYNC, FREE_DOWN, FREE_UP, FREE_PRESS, FREE_RELEASE, FREE_MOTION, FREE_LOST,
+		FREE_WHEEL, FREE_CLOSE, FREE_POLL }
+
+var _free_camera: Dictionary = {}
+var _free_previous_mode := -1
+
+func _release_free_pointer() -> void:
+	if _free_previous_mode >= 0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = _free_previous_mode
+	_free_previous_mode = -1
+
+func free_active() -> bool:
+	return _free_camera.get("active", false)
+
+func free_lost() -> void:
+	if _owner_id and _free_camera.get("armed", false): _free_window(FREE_LOST)
+	_release_free_pointer()
+
+func free_input(event: InputEvent) -> bool:
+	if not _owner_id or not _free_camera.get("armed", false) or not _fault.is_empty(): return false
+	if event is InputEventMouseButton and event.pressed and not _root.has_focus(): return free_active()
+	if event is InputEventKey:
+		return _free_window(FREE_DOWN if event.pressed else FREE_UP, event, FreeBindings.physical(event))
+	if event is InputEventMouseMotion: return _free_window(FREE_MOTION, event)
+	if event is InputEventMouseButton:
+		var button: int = event.button_index
+		if button == MOUSE_BUTTON_WHEEL_UP or button == MOUSE_BUTTON_WHEEL_DOWN:
+			return event.pressed and _free_window(FREE_WHEEL, event, 0, 1 if button == MOUSE_BUTTON_WHEEL_UP else -1)
+		# MouseLook and FreeCamera share the same CX window button codes.
+		match button:
+			MOUSE_BUTTON_LEFT: button = 1
+			MOUSE_BUTTON_MIDDLE: button = 2
+			MOUSE_BUTTON_RIGHT: button = 3
+			_: return false
+		return _free_window(FREE_PRESS if event.pressed else FREE_RELEASE, event, button)
+	return false
+
+func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) -> bool:
+	var session := get_tree()
+	var ui = session.get("gameplay_ui")
+	var transform := _root.get_final_transform()
+	var id: int = _follow_receipt.get("controlled", 0)
+	var fields := PackedInt32Array([kind])
+	var position := Vector3.ZERO
+	var maximum := 0.0
+	if kind not in [FREE_POLL, FREE_CLOSE, FREE_LOST]:
+		if not _follow_ready or _follow_receipt.generation != _generation: return false
+		var live: Dictionary = session.alloy_free_camera_inputs(session.session_connection, _generation,
+				id, _follow_receipt.lifetime)
+		if live.is_empty():
+			if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
+			return false
+		if _root.size.x <= 0 or _root.size.y <= 0:
+			free_lost()
+			return false
+		var pos: Vector2 = event.position if event is InputEventMouse else _root.get_mouse_position()
+		var pixel := Vector2i((transform * pos).floor())
+		var relative := Vector2.ZERO
+		if event is InputEventMouseMotion:
+			relative = event.screen_relative
+			if relative == Vector2.ZERO: relative = transform.basis_xform(event.relative)
+		var hit: bool = kind == FREE_PRESS and is_instance_valid(session.world_input) \
+				and session.world_input._pointer_surface_blocked(pos)
+		position = live.position
+		maximum = live.serverMax
+		fields.append_array(PackedInt32Array([code, int(event is InputEventKey and event.echo),
+				pixel.x, pixel.y, roundi(relative.x), roundi(relative.y), _root.size.x, _root.size.y,
+				int(_root.has_focus()), int(hit), wheel, live.combat, int(not live.hudOff)]))
+		fields.append_array(live.keys)
+		fields.append_array(PackedInt32Array([KEY_ESCAPE, KEY_SPACE, KEY_C, KEY_Z, KEY_X, KEY_SHIFT]))
+	var out: Variant = ClassDB.class_call_static(BACKEND, &"cx_free_window", _generation, id, fields, position, maximum)
+	if not out is Array or out.size() != 22:
+		_release_free_pointer()
+		_accept(out if out is String else "Missing CX free camera result")
+		return true
+	if out[2] and not free_active():
+		# Release the previous window input owners before accepting CX flight.
+		if is_instance_valid(session.controller): session.controller.cancel_manual_input()
+		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release_mouse()
+	_free_camera = {"armed":bool(out[1]), "active":bool(out[2]), "leashed":bool(out[3]), "entries":out[4],
+			"leashHits":out[5], "looking":bool(out[7]), "localEntry":bool(out[11]), "position":out.slice(12,15),
+			"yaw":out[15], "pitch":out[16], "roll":out[17], "fov":out[18], "leash":out[19],
+			"speed":out[20], "limit":out[21]}
+	if out[6] >= 0 and is_instance_valid(ui) and not ui.closed:
+		ui.set_gui_suspended(out[6] == 0)
+	if out[7]:
+		if _free_previous_mode < 0:
+			_free_previous_mode = Input.mouse_mode
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			_accept("CX free camera could not capture the pointer")
+			return true
+	else:
+		_release_free_pointer()
+	if out[8] and _root.has_focus() and kind != FREE_LOST:
+		_root.warp_mouse(transform.affine_inverse() * Vector2(out[9], out[10]))
+	return bool(out[0])
 
 const DriveMotion = preload("res://systems/network_motion.gd")
 var _drive_ticket := 0
@@ -1105,6 +1204,9 @@ func _sync_highlights(world, registry, camera: Camera3D) -> bool:
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
 	if is_inside_tree():
+		if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
+		_free_camera = {}
+		_release_free_pointer()
 		var ui = get_tree().get("gameplay_ui")
 		if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
 			if is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
@@ -1264,10 +1366,19 @@ func _process(delta: float) -> void:
 		if session.gameplay_presentation_allowed() or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()):
 			_accept("No controlled actor position for the Alloy scene")
 		return
-	if not _accept(publish_keyhole_inputs(_generation, session.controller.detached_view_active,
-			session.camera_cutscene, session.keyhole_policy)): return
+	if _follow_ready:
+		_free_window(FREE_SYNC)
+		if not _fault.is_empty(): return
+	elif _free_camera.get("armed", false):
+		_free_window(FREE_CLOSE)
+		if not _fault.is_empty(): return
 	if not _sync_actors(world, delta, focus, settings.second_story_mode, session, settings.fov_degrees): return
+	if _free_camera.get("armed", false):
+		_free_window(FREE_POLL)
+		if not _fault.is_empty(): return
 	if not _follow_ready: return
+	if not _accept(publish_keyhole_inputs(_generation, _free_camera.get("active", false),
+			session.camera_cutscene, session.keyhole_policy)): return
 	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
 	if not _sync_blind_lights(world): return
 	if not _area_acknowledged and session.acknowledged == _generation:

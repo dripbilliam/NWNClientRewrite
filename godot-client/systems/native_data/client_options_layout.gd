@@ -132,13 +132,13 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 				] + TargetOptions.definition(alloy_spellbook)),
 				control("column", "enhancements_camera", {"name": "Camera controls"}, [
 					label("Camera controls"),
-				] + ([label("Camera profiles and steering are in CX settings.")] if alloy_interact else [
+				] + ([label("Camera profiles, steering and free camera are in CX settings.")] if alloy_interact else [
 					help_check("camera_profiles_enabled_toggle", "Use separate camera profiles",
 						"Applies your saved camera preferences separately in Chase, Top-down, and Driving modes."),
-				] + CameraProfileEditor.definition()) + [
+				] + CameraProfileEditor.definition() + [
 					help_check("detached_camera_enabled_toggle", "Enable detached screenshot camera",
 						"Move the camera around the loaded scene in local play or multiplayer. Press Ctrl+Alt+F12 to enter or leave. Tab opens framing controls, the Show/Hide GUI binding toggles the HUD, and Esc returns to your character. WASD moves, Space/C changes height, Q/E rolls, and the wheel changes speed."),
-				]),
+				])),
 			]),
 			control("column", "enhancements_group_interface_hud", {"name": "Interface and HUD"}, [
 				label("Interface and HUD"),
