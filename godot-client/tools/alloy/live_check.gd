@@ -1712,6 +1712,9 @@ func _process(_delta: float) -> void:
 					or int(current.shadows.framesAtBudget) != 0 or int(current.shadows.framesWithDepartures) != 0:
 				_fail("Alloy retained lights from the previous visit")
 				return
+			if current.get("nameplatesActive", true) or current.get("nameplates") != null:
+				_fail("Nameplate service outlived its CX area")
+				return
 			if int(current.props) != 0 or int(current.propParts) != 0 or renderer.prop_count() != 0:
 				_fail("Alloy retained objects from the previous visit")
 				return

@@ -139,6 +139,7 @@ var controlled_id:=-1
 var closed:=false
 var alloy_party:=false
 var alloy_interact
+var alloy_plates
 var _alloy_inventory_revealed:=false
 var alloy_party_pick: Callable
 var _alloy_tooltips: Node
@@ -288,6 +289,8 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		chat=preload("res://tools/alloy/cx_chat.gd").new()
 		add_child(chat)
 		chat.setup(self)
+		alloy_plates=preload("res://tools/alloy/cx_nameplates.gd").new()
+		alloy_plates.setup(self)
 
 func configure_stock_window_slots() -> void:
 	stock_window_slots = StockWindowSlots.new()
@@ -1467,6 +1470,9 @@ func close() -> void:
 		var issue: String = alloy_interact.close()
 		if not issue.is_empty(): push_error(issue)
 		alloy_interact = null
+	if alloy_plates != null:
+		alloy_plates.close()
+		alloy_plates = null
 	if alloy_party and is_instance_valid(chat): chat.close()
 	closed=true; world_camera_yaw=Callable(); clear_floating()
 	dm_debug_waiting.clear()

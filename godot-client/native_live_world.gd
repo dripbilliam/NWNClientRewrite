@@ -301,6 +301,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			_native_entry_next(state,"input")
 		"input":
 			world_input=InputOwner.new();host.add_child(world_input);world_input.configure(registry,camera,hud);world_input.camera_controller=controller;world_input.action=world_action
+			if gameplay_ui.alloy_party: world_input.feedback_targets.connect(gameplay_ui.alloy_plates.feedback_targets)
 			world_input.left_click_exclusion=pointer_click_excluded_actor
 			world_input.ground_miss=project_missed_ground_click
 			var hover=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover);hover.configure(world,registry);world_input.hover_presentation=hover.select
@@ -707,6 +708,7 @@ func receive(message: Dictionary) -> void:
 			gameplay_ui.alloy_party=is_instance_valid(_alloy_renderer)
 			if gameplay_ui.alloy_party: gameplay_ui.alloy_party_pick=Callable(_alloy_renderer,"pick_party_control")
 			gameplay_ui.configure(catalog,install,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),str(args.get("menu-layout","user://native-menu-layout.cfg")),sources.customTlk if sources.get("customTlk") is Dictionary else {},language,nui_version)
+			if gameplay_ui.alloy_party: gameplay_ui.alloy_plates.mouseover_feedback_enabled=native_mouseover_feedback_enabled()
 			gameplay_ui.world_camera=camera; gameplay_ui.world_registry=registry
 			gameplay_ui.quick_chat_talk_color=gameplay_ui.ChatPreferences.talk_color(str(sources.get("profileDirectory","")))
 			gameplay_ui.chat.chat_window_logging_enabled=native_log_chat_window
@@ -823,6 +825,7 @@ func receive(message: Dictionary) -> void:
 				creation_trace("snapshot:registry-hud-after-input-before")
 				FrameProfile.finish("transition_registry_hud_ms",transition_began);transition_began=FrameProfile.begin()
 				world_input=InputOwner.new(); host.add_child(world_input); world_input.configure(registry,camera,hud); world_input.camera_controller=controller; world_input.action=world_action
+				if gameplay_ui.alloy_party: world_input.feedback_targets.connect(gameplay_ui.alloy_plates.feedback_targets)
 				world_input.left_click_exclusion=pointer_click_excluded_actor
 				world_input.ground_miss=project_missed_ground_click
 				var hover_presentation=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover_presentation);hover_presentation.configure(world,registry);world_input.hover_presentation=hover_presentation.select

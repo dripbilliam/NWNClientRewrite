@@ -144,6 +144,20 @@ func exercise(fixture: Dictionary, install: String) -> void:
 	submit(tell, current)
 	flush(current)
 	check(delivered.size() == 1, "Repeated packet suppressed")
+	# Disclosure can precede the world instance. Do not spend the delivery
+	# serial or forget the bytes while waiting for the matching placement.
+	speech.clear()
+	delivered.clear()
+	submit(tell, current)
+	var wait_owner := func(_event: Dictionary) -> bool: return false
+	check(speech.deliver(current, text, observe, wait_owner).is_empty() and delivered.is_empty() \
+			and speech._pending.size() == 1, "Wait for matching placement")
+	var placed := func(event: Dictionary) -> bool:
+		return event.witness == [id, int(row.nativeLifetime), int(row.clientKnownLifetime)]
+	check(speech.deliver(current, text, observe, placed).is_empty() and delivered.size() == 1 \
+			and delivered[0].bytes == Codec.encode(tell.text.text, 0).bytes, "Deliver after placement")
+	flush(current)
+	check(delivered.size() == 1 and speech._pending.is_empty(), "No second playback on the next presentation")
 	for field in ["nativeLifetime", "clientKnownLifetime"]:
 		speech.clear()
 		delivered.clear()

@@ -1,0 +1,192 @@
+extends RefCounted
+
+# Live game inputs for NameplateService. CX owns plate membership, text,
+# expiry, projection and interaction. Keep only the current feedback events
+# and their disclosure witnesses between the input and frame boundaries.
+const BACKEND := &"NwnAlloy"
+const Objects = preload("res://tools/alloy/cx_plate_objects.gd")
+const Speech = preload("res://tools/alloy/cx_plate_speech.gd")
+const Anchor = preload("res://systems/native_data/overhead_speech_anchor.gd")
+const Caption = preload("res://systems/native_data/nameplate_state.gd")
+const Scope = preload("res://systems/native_data/overhead_speech_scope.gd")
+
+var mouseover_feedback_enabled := true
+var _ui
+var _world
+var _speech := Speech.new()
+var _scope: Array = []
+var _revision := -1
+var _live := false
+var _withdrawals: Array[Array] = []
+var _held := false
+var _pointer: Array = []
+var _tab: Dictionary = {}
+var _speakers: Dictionary = {}
+var _failure := ""
+
+func setup(ui) -> void:
+	_ui = ui
+	ui.speech_received.connect(_receive)
+	ui.quick_chat_received.connect(_quick_chat)
+	ui.speech_source_retired.connect(_withdraw)
+
+func close() -> void:
+	if is_instance_valid(_ui):
+		_ui.speech_received.disconnect(_receive)
+		_ui.quick_chat_received.disconnect(_quick_chat)
+		_ui.speech_source_retired.disconnect(_withdraw)
+	_ui = null
+	_world = null
+	_speech.clear()
+	_enter([])
+
+func _enter(scope: Array) -> void:
+	if _scope == scope: return
+	_scope = scope
+	_live = false
+	_revision = -1
+	_withdrawals.clear()
+	_speakers.clear()
+	_tab.clear()
+	_pointer = []
+	_held = false
+
+static func _identity(current: Dictionary) -> Array:
+	var info := Scope.context(current.get("connection"), current.get("generation"), current.get("areaId"))
+	return [info.connection, info.generation, info.areaId] if info.ready else []
+
+func _receive(current: Dictionary, receipt: Dictionary) -> void:
+	if _failure.is_empty(): _failure = _speech.receive(current, receipt)
+
+func _quick_chat(current: Dictionary, metadata: Dictionary, body: String, raw: PackedByteArray) -> void:
+	if _failure.is_empty(): _failure = _speech.quick_chat(current, metadata, body, raw)
+
+func _withdraw(current: Dictionary, witness: Array) -> void:
+	_speech.withdraw(current, witness)
+	if _scope.is_empty() or _identity(current) != _scope or witness.size() != 3: return
+	var id: int = witness[0]
+	if _tab.get(id) == witness: _tab.erase(id)
+	if _pointer == witness: _pointer = []
+	if _speakers.get(id) == witness: _speakers.erase(id)
+	if _live: _withdrawals.append(witness)
+
+# The bulk Tab writer runs on an area sweep. The independent pointer writer
+# can change between sweeps and is also called after a sweep with Tab held.
+func feedback_targets(ids: Array, hovered: int, held: bool, sweep: bool) -> void:
+	if not is_instance_valid(_ui) or _ui.closed: return
+	_enter(_identity(_ui.overhead_context()))
+	if _scope.is_empty(): return
+	_held = held
+	if not held or sweep: _tab.clear()
+	if held and sweep and mouseover_feedback_enabled:
+		for id in Caption.visible_ids(ids, _ui.world_registry.entities):
+			var source: Dictionary = _ui.text.objects.get(id, {})
+			if source.get("objectType") != 5 or not Caption.permits_caption(source, true): continue
+			var who := Anchor.witness(source)
+			if not who.is_empty(): _tab[id] = who
+	var row: Dictionary = _ui.text.objects.get(hovered, {})
+	var pointer := Anchor.witness(row)
+	if pointer.is_empty() or row.get("objectType") not in [5, 6, 9] or not Caption.permits_caption(row, false):
+		_pointer = []
+	elif mouseover_feedback_enabled or held and (sweep or pointer == _pointer):
+		_pointer = pointer
+	else:
+		_pointer = []
+
+func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
+	if submitted.has(id): return ""
+	var facts := Objects.object_facts(_ui, _world, id)
+	if facts.is_empty():
+		submitted[id] = []
+		return ""
+	var witness := [id, facts.nativeLifetime, facts.knownLifetime]
+	var plated: bool = _pointer == witness or _tab.get(id) == witness
+	var anchor: Variant = Objects.world_anchor(facts, _world, eye)
+	var portrait: String = _ui.desktop.rules.portrait(_ui.text.objects[id], 3)
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_plate_object", _scope[1], id,
+			facts.nativeLifetime, facts.knownLifetime, facts.type, facts.position, int(facts.visible),
+			int(anchor != null), anchor if anchor != null else Vector3.ZERO, int(plated),
+			int(facts.get("attitude", 0)), int(facts.get("damage", -1)), int(facts.get("overrideMode", 0)),
+			facts.get("name", ""), facts.get("first", ""), facts.get("last", ""), facts.get("overrideName", ""),
+			facts.get("overrideText", ""), portrait)
+	if error.is_empty(): submitted[id] = witness
+	return error
+
+func _speaker_ready(event: Dictionary, eye: Vector3, submitted: Dictionary) -> bool:
+	if not _failure.is_empty() or event.scope != _scope: return false
+	var id: int = event.source.id
+	_failure = _publish(id, eye, submitted)
+	return _failure.is_empty() and submitted.get(id) == event.witness
+
+func _line(event: Dictionary, channel: int, raw: PackedByteArray, forced: float, age: int) -> String:
+	# The original talk handler passes a different per-character factor on 11.
+	# CX applies its own duration, channel and caption rules to this call.
+	return ClassDB.class_call_static(BACKEND, &"cx_plate_line", _scope[1], event.source.id,
+			event.source.nativeLifetime, event.source.knownLifetime, channel, raw,
+			0.75 if channel == 11 else 1.0, forced, age)
+
+func sync_frame(world, generation: int, cutscene: bool, options_open: bool) -> String:
+	if not _failure.is_empty(): return _failure
+	if not is_instance_valid(_ui) or _ui.closed or _ui.generation != generation \
+			or not is_instance_valid(world) or world.closed or world.retiring or world.generation != generation \
+			or _ui.area_id != world.area_id:
+		return "Nameplate inputs outlived their area"
+	var current: Dictionary = _ui.overhead_context()
+	_enter(_identity(current))
+	if _scope.is_empty(): return "No live nameplate session"
+	_world = world
+	var error := ""
+	for witness in _withdrawals:
+		error = ClassDB.class_call_static(BACKEND, &"cx_plate_withdraw", generation, witness[0], witness[1], witness[2])
+		if not error.is_empty(): return error
+	_withdrawals.clear()
+
+	var active := []
+	var eye := [Vector3.ZERO]
+	var word := int(mouseover_feedback_enabled) | (int(_held) << 1)
+	var revision: int = _ui.text.revision
+	error = ClassDB.class_call_static(BACKEND, &"cx_plates_frame", generation, world.area_id, revision,
+			word, int(cutscene), int(options_open), active, eye)
+	if not error.is_empty(): return error
+	if not eye[0] is Vector3 or not eye[0].is_finite(): return "Invalid CX nameplate camera position"
+	if not _live or _revision != revision:
+		var rows: Array = _ui.text.tables.get("damagelevels", {}).get("orderedRows", [])
+		for index in mini(rows.size(), 256):
+			var caption: Variant = Objects.damage_word(_ui.text, index)
+			if caption == null: continue
+			error = ClassDB.class_call_static(BACKEND, &"cx_plate_word", generation, index, caption)
+			if not error.is_empty(): return error
+		_revision = revision
+		_live = true
+
+	var submitted := {}
+	if not _pointer.is_empty(): active.append(_pointer[0])
+	active.append_array(_tab.keys())
+	for id in active:
+		error = _publish(id, eye[0], submitted)
+		if not error.is_empty(): return error
+	error = _speech.deliver(current, _ui.text, _line, _speaker_ready.bind(eye[0], submitted))
+	if not error.is_empty(): return error
+	if not _failure.is_empty(): return _failure
+
+	var speakers := []
+	error = ClassDB.class_call_static(BACKEND, &"cx_plate_speakers", generation, speakers)
+	if not error.is_empty(): return error
+	_speakers.clear()
+	for id in speakers:
+		if submitted.has(id) and not submitted[id].is_empty(): _speakers[id] = submitted[id]
+	return ""
+
+# A disclosure may retire between the CX frame and the next look-at update.
+func active_speakers() -> Array:
+	var ids := []
+	if _speakers.is_empty() or not is_instance_valid(_ui) or _ui.closed or not is_instance_valid(_world) \
+			or _world.closed or _world.retiring or _identity(_ui.overhead_context()) != _scope \
+			or _world.generation != _scope[1] or _world.area_id != _scope[2]: return ids
+	for id in _speakers:
+		var row: Dictionary = _world.desired.get(id, {}).get("object", {})
+		if Anchor.matches_witness(row, _speakers[id]) and row.get("areaId") == _scope[2] \
+				and not row.get("destroyed", false) and not row.get("replicationRemoved", false) \
+				and Anchor.matches_witness(_ui.text.objects.get(id, {}), _speakers[id]):
+			ids.append(id)
+	return ids

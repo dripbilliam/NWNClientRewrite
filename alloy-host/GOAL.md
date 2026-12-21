@@ -358,6 +358,8 @@ Small #39 conversation portrait input under the verified pre-change push rule. T
 
 Small #39 standalone stock panel input access under the verified pre-change push rule. DialogService.TakeEntry explicitly returns a node to the game when its window is disabled or the HUD is hidden. The standalone replies and key inputs currently reject that result. Supplying the installed PNL_DIALOG scene to Alloy alone cannot reach the private MakeReplies, Select and SendEscape decisions. After the verified checkpoint let only those standalone nodes reuse the same message fields, reply publication, key handling and choice methods, exposing CX's actual reply rows and accepting the picked row from the installed panel. Do not build a second CX window or change TakeEntry, selection, abort, availability, drawing, original executable behavior or the pinned source.
 
+Small #39 tooltip scene input under the verified pre-change push rule. The first live nameplate trial stopped in the action menu. DbGui refused the tooltip as a vanilla speech bubble because both use PNL_BUBBLE. TooltipProbe.Scene is the existing assembly-visible scene ID read by DbGui. Only the original game's ShowTooltipText hook sets it. After a verified checkpoint, publish the actual standalone tooltip scene ID in that field on placement and release it on teardown. Put both comparison columns in that same scene using their own native controls. No CX source edits, renamed scenes, suppression overrides, fake game objects or changes to DbGui's rule.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

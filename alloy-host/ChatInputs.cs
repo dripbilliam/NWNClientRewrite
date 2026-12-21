@@ -23,7 +23,11 @@ public static unsafe partial class LiveClient
 
     internal static void ReleaseChat()
     {
-        try { ReleaseDialog(); }
+        try
+        {
+            try { ReleasePlates(); }
+            finally { ReleaseDialog(); }
+        }
         finally
         {
             try { ChatService.ReleaseStandalone(); }

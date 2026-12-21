@@ -7,6 +7,155 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    // This is the live game input for the current area. The active ID
+    // list, speech queue, drawing and hit state all belong to CX.
+    private static PlateInput? _plates;
+    private static bool _observePlates;
+
+    private static PlateInput Plates(int generation)
+    {
+        RequireOwner();
+        if (_area?.Generation != generation || _plates == null || !NameplateService.StandaloneActive)
+            throw new InvalidOperationException("Nameplate input for an inactive area.");
+        return _plates;
+    }
+
+    private static void ReleasePlates()
+    {
+        if (_plates == null) return;
+        try { NameplateService.ReleaseStandalone(); }
+        finally { _plates = null; _observePlates = false; }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlatesFrame(int generation, uint areaId, long revision, int feedbackWord,
+        int cutscene, int optionsOpen, void* output, delegate* unmanaged<void*, uint, void> append, Vector3* eye)
+    {
+        try
+        {
+            var area = CurrentArea(generation, areaId);
+            if (_ui == 0 || _chat == null || output == null || append == null || eye == null)
+                throw new InvalidOperationException("Missing CX nameplate UI or session.");
+            Chat(generation, _chat.View);
+            if (_plates == null)
+            {
+                _plates = new PlateInput { Camera = area.Camera, Area = areaId };
+                _observePlates = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1";
+                try { NameplateService.InstallStandalone(_log!, _plates); }
+                catch { ReleasePlates(); throw; }
+            }
+            var input = Plates(generation);
+            if (input.Area != areaId || input.Camera != area.Camera)
+                throw new InvalidOperationException("CX nameplate area or camera changed without retirement.");
+            input.FeedbackWord = feedbackWord;
+            input.Cutscene = InputBit(cutscene);
+            input.OptionsOpen = InputBit(optionsOpen);
+            if (input.TextRevision != revision || input.DamageWords == null)
+            {
+                input.DamageWords = new string?[256];
+                input.TextRevision = revision;
+            }
+            // Republish only the current disclosures requested by CX and
+            // incoming events. Absence must be observable on the next walk.
+            input.Objects.Clear();
+            *eye = DbCamera.PosOf(area.Camera);
+            foreach (uint id in NameplateService.StandaloneIds()) append(output, id);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateWord(int generation, int row, byte* word)
+    {
+        try
+        {
+            var words = Plates(generation).DamageWords;
+            if (words == null || (uint)row >= words.Length) throw new ArgumentOutOfRangeException(nameof(row));
+            words[row] = ChatConnection.ByteText(Text(word));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateObject(int generation, uint id, long nativeLifetime, long knownLifetime, int type,
+        Vector3* position, int visible, int hasAnchor, Vector3* anchor, int plated, int attitude, int damage,
+        int mode, byte* name, byte* first, byte* last, byte* overrideName, byte* overrideText, byte* portrait)
+    {
+        try
+        {
+            var input = Plates(generation);
+            if (nativeLifetime <= 0 || knownLifetime <= 0 || position == null || anchor == null ||
+                !float.IsFinite(position->LengthSquared()) || !float.IsFinite(anchor->LengthSquared()) ||
+                type is < 1 or > 255 || attitude is < 0 or > 255 || damage is < -1 or > 255)
+                throw new InvalidDataException("Invalid nameplate disclosure.");
+            var obj = new PlateObject
+            {
+                Id = id, Area = input.Area, NativeLifetime = nativeLifetime, KnownLifetime = knownLifetime,
+                Type = (byte)type, Position = *position, Visible = InputBit(visible), Retired = false,
+                Anchor = InputBit(hasAnchor) ? *anchor : null, Plated = InputBit(plated),
+                Attitude = (byte)attitude, Damage = damage, OverrideMode = mode,
+                Name = ChatConnection.ByteText(Text(name)), First = ChatConnection.ByteText(Text(first)),
+                Last = ChatConnection.ByteText(Text(last)), OverrideName = ChatConnection.ByteText(Text(overrideName)),
+                OverrideText = ChatConnection.ByteText(Text(overrideText)), Portrait = Text(portrait)
+            };
+            input.Objects.Add(id, obj);
+            if (obj.Plated) NameplateService.NoteStandalone(id);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateLine(int generation, uint id, long nativeLifetime, long knownLifetime, int channel,
+        byte* line, int length, double perChar, double forced, long ageMs)
+    {
+        try
+        {
+            var input = Plates(generation);
+            if (!input.Objects.TryGetValue(id, out var obj) ||
+                obj.NativeLifetime != nativeLifetime || obj.KnownLifetime != knownLifetime)
+                throw new InvalidOperationException("Speech for an undisclosed or retired speaker.");
+            if (length < 0 || length > 0 && line == null || channel is < -1 or > 255 || ageMs < 0 ||
+                !float.IsFinite((float)perChar) || !float.IsFinite((float)forced))
+                throw new InvalidDataException("Invalid CX speech input.");
+            NameplateService.BubbleStandalone(id, System.Text.Encoding.Latin1.GetString(new ReadOnlySpan<byte>(line, length)),
+                channel, (float)perChar, (float)forced, ageMs);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateWithdraw(int generation, uint id, long nativeLifetime, long knownLifetime)
+    {
+        try
+        {
+            var input = Plates(generation);
+            if (nativeLifetime <= 0 || knownLifetime <= 0) throw new InvalidDataException("Invalid speech withdrawal.");
+            NameplateService.WithdrawStandalone(id, nativeLifetime, knownLifetime);
+            if (input.Objects.TryGetValue(id, out var obj) &&
+                obj.NativeLifetime == nativeLifetime && obj.KnownLifetime == knownLifetime)
+                input.Objects.Remove(id);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateSpeakers(int generation, void* output, delegate* unmanaged<void*, uint, void> append)
+    {
+        try
+        {
+            Plates(generation);
+            if (output == null || append == null) throw new ArgumentNullException(nameof(output));
+            foreach (uint id in NameplateService.StandaloneSpeakers()) append(output, id);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
     // A pending model and a model without the optional hook are different
     // inputs. Neither can inherit a point from an earlier tenant of the ID.
     [UnmanagedCallersOnly]

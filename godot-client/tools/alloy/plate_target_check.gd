@@ -85,13 +85,27 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 		return "HUD did not independently clear pointer between Tab sweeps"
 	proof.coveredHover = _hover
 	var renderer = session._alloy_renderer
+	var stale := []
+	var response: String = ClassDB.class_call_static(&"NwnAlloy", &"cx_plate_speakers", int(visit.generation) - 1, stale)
+	if not "inactive area" in response or not stale.is_empty(): return "Retired area exposed the current CX speakers"
+	proof.staleRejected = true
+	var before: int = renderer.stats().presents
 	var held_frames := 0
-	while _sweeps < 2 or not proof.has("tabGlow"):
+	while _sweeps < 2 or not proof.has("tabGlow") or not proof.has("plate"):
 		await session.process_frame
 		if not check._same_visit(world, visit): return "Visit changed during Tab hold"
 		held_frames += 1
-		if _events > 90 or held_frames > 90 or not input.tab: return "Held Tab did not refresh the world list and CX glow"
+		if _events > 90 or held_frames > 90 or not input.tab: return "Held Tab missed a CX plate or glow %s" % [str(renderer.stats().get("nameplates")).left(450)]
 		var state: Dictionary = renderer.stats()
+		var plates: Variant = state.get("nameplates")
+		if not plates is Dictionary or not plates.window or not plates.enabled:
+			return "Missing CX nameplate window for the live Tab check"
+		if state.presents > before and plates.draws > 0 and plates.vertices > 0:
+			for row in plates.rows:
+				if row.id != target or not row.plated or row.name.is_empty() or row.vertices <= 0: continue
+				proof.plate = {"row":row,"presents":state.presents,"draws":plates.draws,
+					"vertices":plates.vertices,"visible":plates.visible,"portraits":plates.portraits,"overflow":plates.overflow}
+				break
 		var issue: String = check.glow_owner_error(state, int(visit.worldScene))
 		if not issue.is_empty(): return issue
 		var glow: Dictionary = state.glow
@@ -109,9 +123,42 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 	proof.sweeps = _sweeps
 	proof.refreshed = input.key_bindings.highlight_policy.refresh > 0
 	if not proof.refreshed: return "Held key did not reach refresh"
+	if OS.get_environment("NWNANALOG_ALLOY_PLATE_TELL_CHECK") == "1":
+		# Use a real CX hit from the current presentation before releasing
+		# Tab. A name click opens the editor. Nothing is sent to the server.
+		var chat_input = preload("res://tools/alloy/chat_check.gd")
+		var state: Dictionary = renderer.stats()
+		var hit := Vector2.INF
+		for row in state.nameplates.rows:
+			if row.id == target and row.hit:
+				hit = Vector2(row.x, row.y)
+				break
+		if not hit.is_finite(): return "No CX name hit for the live Tab target"
+		if state.chat.keyboard or state.chat.editing: return "Chat busy before name click"
+		var original: int = state.chat.sent
+		chat_input._click(window, hit)
+		var opened: Dictionary = renderer.stats()
+		if opened.nameplates.clicks != state.nameplates.clicks + 1 or not opened.chat.keyboard or opened.chat.sent != original:
+			return "Name click did not open just the CX editor %s" % [[hit, opened.nameplates.clicks, opened.chat.keyboard, opened.chat.sent]]
+		chat_input._key(window, KEY_ESCAPE)
+		var after: Dictionary = renderer.stats().chat
+		if after.keyboard or after.editing or after.sent != original: return "CX name click could not be cancelled without sending"
+		proof.nameClick = {"id":target,"point":hit,"opened":true,"sent":after.sent - original,"cancelled":true}
 	_tab(window, false)
 	input._pointer_at(0.0, covered)
 	if _held or input.tab or _hover != -1 or not _targets.is_empty() or input.key_bindings.highlight_key != 0:
 		return "Released Tab retained a target under the HUD"
 	proof.released = true
-	return ""
+	var last: int = renderer.stats().presents
+	for frame in 120:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Visit changed while releasing nameplate"
+		var state: Dictionary = renderer.stats()
+		if state.presents <= last or state.nameplates == null: continue
+		var found := false
+		for row in state.nameplates.rows:
+			if row.id == target: found = true
+		if not found:
+			proof.cleared = state.presents
+			return ""
+	return "CX retained the released plate for the Tab target"

@@ -110,6 +110,8 @@ public static unsafe partial class LiveClient
                 effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, invitation = area?.InviteStats, store = area?.StoreStats, barter = area?.BarterStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats,
                 cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(), interact = InteractStats(), interactSession = _interact != null,
                 conversation = ConversationStats(),
+                nameplates = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneStats() : null,
+                nameplatesActive = _plates != null || CX.Services.Nameplate.NameplateService.StandaloneActive,
                 inventory = area?.InventoryStats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
                 weather = _ui == 0 ? area?.WeatherStats : null,
@@ -491,7 +493,11 @@ public static unsafe partial class LiveClient
                     {
                         try
                         {
-                            try { ReleaseDialog(); }
+                            try
+                            {
+                                try { ReleasePlates(); }
+                                finally { ReleaseDialog(); }
+                            }
                             finally { CX.Services.Chat.ChatService.ReleaseStandaloneArea(); }
                         }
                         finally

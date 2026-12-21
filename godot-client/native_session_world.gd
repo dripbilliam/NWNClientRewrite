@@ -2023,7 +2023,9 @@ func run() -> void:
 		if is_instance_valid(world) and is_instance_valid(world.trap_presentation):
 			world.trap_presentation.set_color(role, color))
 	render_settings.mouseover_feedback_changed.connect(func(enabled):
-		if is_instance_valid(hud): hud.mouseover_feedback_enabled=enabled)
+		if is_instance_valid(hud): hud.mouseover_feedback_enabled=enabled
+		if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_plates != null:
+			gameplay_ui.alloy_plates.mouseover_feedback_enabled=enabled)
 	render_settings.hilite_enabled_changed.connect(func(enabled):
 		if is_instance_valid(registry): registry.set_hilite_enabled(enabled))
 	render_settings.hilite_glow_changed.connect(func(enabled):

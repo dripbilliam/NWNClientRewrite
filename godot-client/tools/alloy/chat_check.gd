@@ -270,7 +270,28 @@ static func _plate_receipt(check, world, visit: Dictionary, before: Dictionary) 
 	arrivals.clear()
 	if not error.is_empty(): return error
 	if proof.received != 1: return "Expected exactly one scoped self-Tell for the CX model"
-	return ""
+	var actor_id: int = proof.witness[0]
+	var renderer = check.session._alloy_renderer
+	for frame in 90:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit): return "Speaker left during CX bubble verification"
+		var state: Dictionary = renderer.stats()
+		var plates: Variant = state.get("nameplates")
+		if not plates is Dictionary or not plates.window or not plates.enabled: return "CX speech service missing"
+		if plates.vertices <= 0 or not ui.alloy_plates.active_speakers().has(actor_id): continue
+		for row in plates.rows:
+			if row.id != actor_id or not row.bubble or row.channel != 4 or row.vertices <= 0: continue
+			if row.lines != 1: return "One self-Tell yielded multiple CX lines"
+			proof.bubble = row
+			proof.draws = plates.draws
+			proof.portraits = plates.portraits
+			proof.held = plates.held
+			var stale: String = ClassDB.class_call_static(&"NwnAlloy", &"cx_plate_line", visit.generation,
+				actor_id, proof.witness[1], proof.witness[2] - 1, 4, "cxcheck".to_ascii_buffer(), 1.0, 0.0, 0)
+			if not "undisclosed or retired speaker" in stale: return "CX accepted speech for another lifetime"
+			proof.staleRejected = true
+			return ""
+	return "The self-Tell reached chat but no live CX bubble was drawn"
 
 static func _self_tell(check, world, visit: Dictionary, before: Dictionary) -> String:
 	var session = check.session

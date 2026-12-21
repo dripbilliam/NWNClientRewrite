@@ -95,7 +95,7 @@ func _resolve(line: Dictionary, text, current: Dictionary) -> Dictionary:
 
 # submit receives the original scoped event and only the input to CX's
 # popup call. It returns an error string on failure. No caption is retained.
-func deliver(current: Dictionary, text, submit: Callable) -> String:
+func deliver(current: Dictionary, text, submit: Callable, source_ready := Callable()) -> String:
 	var scope := Scope.context(current.get("connection"), current.get("generation"), current.get("areaId"))
 	if not scope.ready: return ""
 	_enter([scope.connection, scope.generation, scope.areaId])
@@ -131,7 +131,9 @@ func deliver(current: Dictionary, text, submit: Callable) -> String:
 			line.bytes = result.bytes
 			line.forced = result.forced
 			line.erase("receipt")
-		if not matched.ready:
+		# The receipt and the matching world's admission can reach this
+		# process on separate frames. Keep the same bytes and arrival time.
+		if not matched.ready or (source_ready.is_valid() and not source_ready.call(event)):
 			deferred[event.witness] = true
 			waiting.append(line)
 			continue

@@ -2,6 +2,7 @@ extends RefCounted
 
 # One live object lookup. CX owns caption selection, layout and lifetime.
 const Anchor = preload("res://systems/native_data/overhead_speech_anchor.gd")
+const Height = preload("res://systems/native_data/nameplate_anchor.gd")
 const Scope = preload("res://systems/native_data/overhead_speech_scope.gd")
 const Objects = preload("res://systems/native_render/object_stream.gd")
 const Rules = preload("res://systems/native_data/game_ui_rules.gd")
@@ -95,3 +96,19 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 		if misc.has("field270"): facts.overrideMode = int(misc.field270)
 		if misc.has("field278"): facts.overrideText = misc.field278
 	return facts
+
+# Supply the physical point of the game's popup. Camera projection and
+# clipping belong to CX. The gameplay lift helper takes Y-up coordinates.
+static func world_anchor(facts: Dictionary, world, eye: Vector3) -> Variant:
+	if not facts.visible: return null
+	var height: Variant = facts.get("height")
+	if facts.type in [7, 10]: height = 2.1
+	if height == null or not is_finite(height): return null
+	var head: Vector3 = facts.position + Vector3(0, 0, height)
+	if facts.type == 9:
+		var pose: Dictionary = world.desired[facts.id].get("model_pose", {})
+		if not pose.is_empty():
+			head = pose.point + pose.turn * Vector3(0, 0, height * pose.scale)
+	if not head.is_finite(): return null
+	var lifted := Height.lift(Vector3(head.x, head.z, -head.y), Vector3(eye.x, eye.z, -eye.y))
+	return Vector3(lifted.x, -lifted.z, lifted.y) if lifted.is_finite() else null

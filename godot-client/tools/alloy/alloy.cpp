@@ -205,6 +205,13 @@ struct Client {
  int (*cx_dialog_close)(int, int64_t);
  int (*cx_interact_end)(int, int64_t);
  int (*cx_interact_close)(int64_t);
+ int (*cx_plates_frame)(int, uint32_t, int64_t, int, int, int, void*, void (*)(void*, uint32_t), float*);
+ int (*cx_plate_word)(int, int, const char*);
+ int (*cx_plate_object)(int, uint32_t, int64_t, int64_t, int, const float*, int, int, const float*, int, int, int, int,
+                        const char*, const char*, const char*, const char*, const char*, const char*);
+ int (*cx_plate_line)(int, uint32_t, int64_t, int64_t, int, const uint8_t*, int, double, double, int64_t);
+ int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
+ int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -604,6 +611,12 @@ void bind_client() {
  bind("CxDialogClose", api.cx_dialog_close);
  bind("CxInteractEnd", api.cx_interact_end);
  bind("CxInteractClose", api.cx_interact_close);
+ bind("CxPlatesFrame", api.cx_plates_frame);
+ bind("CxPlateWord", api.cx_plate_word);
+ bind("CxPlateObject", api.cx_plate_object);
+ bind("CxPlateLine", api.cx_plate_line);
+ bind("CxPlateWithdraw", api.cx_plate_withdraw);
+ bind("CxPlateSpeakers", api.cx_plate_speakers);
  bind("CxChatBegin", api.cx_chat_begin);
  bind("CxChatState", api.cx_chat_state);
  bind("CxChatRoster", api.cx_chat_roster);
@@ -1496,6 +1509,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
+                CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -1697,6 +1711,12 @@ Method methods[] = {
  {Op::CxDialogClose, "cx_dialog_close", "il", {"generation","view"}},
  {Op::CxInteractEnd, "cx_interact_end", "il", {"generation", "view"}},
  {Op::CxInteractClose, "cx_interact_close", "l", {"last_view"}},
+ {Op::CxPlatesFrame, "cx_plates_frame", "iuliiiaa", {"generation", "area", "revision", "feedback_word", "cutscene", "options_open", "active", "eye"}},
+ {Op::CxPlateWord, "cx_plate_word", "iis", {"generation", "row", "word"}},
+ {Op::CxPlateObject, "cx_plate_object", "iulliviiviiiissssss", {"generation", "id", "native_lifetime", "known_lifetime", "kind", "position", "visible", "has_anchor", "anchor", "plated", "attitude", "damage", "mode", "name", "first", "last", "override_name", "override_text", "portrait"}},
+ {Op::CxPlateLine, "cx_plate_line", "iulliBffl", {"generation", "id", "native_lifetime", "known_lifetime", "channel", "line", "per_char", "forced", "age_ms"}},
+ {Op::CxPlateWithdraw, "cx_plate_withdraw", "iull", {"generation", "id", "native_lifetime", "known_lifetime"}},
+ {Op::CxPlateSpeakers, "cx_plate_speakers", "ia", {"generation", "speakers"}},
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
  {Op::CxChatState, "cx_chat_state", "iliiiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground", "modal" }},
  {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
@@ -1920,7 +1940,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  double numbers[MaxArgs]{};
  int64_t signed64 = 0, id = 0, target = 0, button_serial = 0;
  // Keep every UTF-8 argument alive through the direct call, including empty piece fields.
- std::array<std::string, 5> text;
+ std::array<std::string, 6> text;
+ int64_t lifetimes[2]{};
  size_t strings = 0;
  for (int i = 0; i < count; ++i) {
   auto value = const_cast<void*>(args[i]);
@@ -1943,6 +1964,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    as_int(&number, value);
    if (code == 'l' && ((method.op == Op::ActionQueueButton && i == 4) ||
                       (method.op == Op::EffectButton && i == 5))) button_serial = number;
+   else if (code == 'l' && (i == 2 || i == 3) &&
+            (method.op == Op::CxPlateObject || method.op == Op::CxPlateLine || method.op == Op::CxPlateWithdraw))
+    lifetimes[i - 2] = number;
    else if (code == 'l') signed64 = number;
    else if (code == 'u') {
     if (number < 0 || number > UINT32_MAX) return "Alloy object ID exceeds UInt32";
@@ -2692,6 +2716,62 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!current_window_owner(interact_owner, signed64)) return "Stale interaction end owner";
    rc = client.cx_interact_end(integers[0], signed64);
    if (!rc) interact_owner.reset();
+   break;
+  case Op::CxPlatesFrame:
+  case Op::CxPlateSpeakers: {
+   const bool frame = method.op == Op::CxPlatesFrame;
+   Variant ids(args[frame ? 6 : 1]);
+   if (Variant(ids, "size", nullptr, 0).integer() != 0 ||
+       booleanize(Variant(ids, "is_read_only", nullptr, 0).data) ||
+       booleanize(Variant(ids, "is_typed", nullptr, 0).data)) return "Expected an empty writable array for CX nameplate IDs";
+   auto append = [](void* out, uint32_t value) noexcept {
+    static_cast<Variant*>(out)->append(Variant(static_cast<int64_t>(value)));
+   };
+   if (!frame) {
+    rc = client.cx_plate_speakers(integers[0], &ids, append);
+    break;
+   }
+   Variant eye(args[7]);
+   if (Variant(eye, "size", nullptr, 0).integer() != 1 ||
+       booleanize(Variant(eye, "is_read_only", nullptr, 0).data) ||
+       type_of(Variant(eye, 0).data) != GDEXTENSION_VARIANT_TYPE_VECTOR3)
+    return "Expected a writable camera position for CX nameplates";
+   float position[3]{};
+   rc = client.cx_plates_frame(integers[0], object_ids[1], signed64, integers[3], integers[4], integers[5],
+                               &ids, append, position);
+   if (!rc) {
+    Variant point(position);
+    GDExtensionBool valid{}, oob{};
+    set_indexed(eye.data, 0, point.data, &valid, &oob);
+    if (!valid || oob) return "Cannot write nameplate camera position";
+   }
+   break;
+  }
+  case Op::CxPlateWord:
+   rc = client.cx_plate_word(integers[0], integers[1], text[0].c_str());
+   break;
+  case Op::CxPlateObject: {
+   float position[3], anchor[3];
+   as_vector3(position, const_cast<void*>(args[5]));
+   as_vector3(anchor, const_cast<void*>(args[8]));
+   rc = client.cx_plate_object(integers[0], object_ids[1], lifetimes[0], lifetimes[1], integers[4], position,
+                               integers[6], integers[7], anchor, integers[9], integers[10], integers[11], integers[12],
+                               text[0].c_str(), text[1].c_str(), text[2].c_str(), text[3].c_str(),
+                               text[4].c_str(), text[5].c_str());
+   break;
+  }
+  case Op::CxPlateLine: {
+   Variant line(args[5]);
+   const auto length = Variant(line, "size", nullptr, 0).integer();
+   if (length < 0 || length > INT32_MAX) return "Invalid CX speech byte count";
+   PackedBytes storage(line);
+   rc = client.cx_plate_line(integers[0], object_ids[1], lifetimes[0], lifetimes[1], integers[4],
+                             length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length),
+                             numbers[6], numbers[7], signed64);
+   break;
+  }
+  case Op::CxPlateWithdraw:
+   rc = client.cx_plate_withdraw(integers[0], object_ids[1], lifetimes[0], lifetimes[1]);
    break;
   case Op::CxChatBegin: {
    if (!object_from_id(object_id(args[2])) || static_cast<int64_t>(object_id(args[2])) != signed64)
