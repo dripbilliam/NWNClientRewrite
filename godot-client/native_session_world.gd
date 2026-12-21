@@ -2148,7 +2148,7 @@ func run() -> void:
 			var dialog=front.alloy_dialog() if is_instance_valid(front) else null
 			if is_instance_valid(dialog) and dialog.escape(): return true
 		if is_instance_valid(server_browser) and server_browser.wanted: return server_browser.escape()
-		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and loading_screen.world_ready()
+		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and (loading_screen.alloy or loading_screen.world_ready())
 		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced or holding_loading_screen): cancel_loading(); return true
 		return false
 	render_menu.options_requested.connect(open_render_settings)

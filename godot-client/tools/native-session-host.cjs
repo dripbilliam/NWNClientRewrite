@@ -1698,6 +1698,41 @@ async function finish(reason){
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&
       p.stale&&p.restored&&p.unchanged&&p.legacyIdle&&!report.nativeCreation&&!report.nativeExportRequests;
     };
+    const verifiedLoading=(panels,areas,final)=>{
+     if(!Array.isArray(panels)||!Array.isArray(areas)||areas.length!==3||!areas.every(positive)||
+        final?.loadingRetired!==panels.length||final.loadingPanelUp!==false||final.loadingShown!==false||final.loading!=null)return false;
+     let next=0,last=0,prior=0;
+     for(const p of panels){
+      if(!p||!Number.isSafeInteger(p.owner)||!p.owner||!Number.isSafeInteger(p.epoch)||p.retired!==prior++||
+       ![p.scene,p.camera,p.panel,p.bar,p.cancel].every(positive)||new Set([p.panel,p.bar,p.cancel]).size!==3||
+       p.model!=='pnl_loadscreen'||p.barModel!=='ctl_loadstatus'||p.labels!==3||
+       !p.opened||!p.legacyIdle||!p.panelUp||!p.barMatched||!p.released||!p.barCleared||
+       p.compact!==false||!Number.isSafeInteger(p.updates)||p.updates<0)return false;
+      if(p.owner>0){
+       if(p.owner<=last||p.world)return false;
+       last=p.owner;
+      }
+      if(p.updates===0){
+       if(p.presents!==0||p.issued!==0||p.only||p.world||p.hit)return false;
+      }else if(!positive(p.issued)||!positive(p.presents)||p.clip!=='percentage'||
+        !Number.isFinite(p.input)||p.input<0||p.input>100||!Number.isFinite(p.percent)||
+        Math.abs(p.input-p.percent)>0.001||p.engineStatus!==p.percent||
+        !Number.isFinite(p.sample)||!Number.isFinite(p.length)||p.length<=0||
+        Math.abs(p.sample-p.engineStatus/30)>0.0001||
+        !p.world&&(!p.only||!positive(p.submissions)))return false;
+      if(p.epoch===-2){if(p.world)return false;continue;}
+      if(p.epoch!==areas[next])return false;
+      if(p.owner<0){
+       if(p.owner!==-1-p.epoch||!p.world||!p.ready||!p.hit||!p.releaseOutside||
+          !positive(p.detailVertices)||!positive(p.detailVisible))return false;
+       ++next;
+      }
+     }
+     return next===areas.length;
+    };
+    if(process.env.NWNANALOG_ALLOY_LOADING_CHECK==='1'){
+     report.loadingVerified=verifiedLoading(check?.loadingPanels,[visits?.[0]?.epoch,visits?.[0]?.travel?.epoch,visits?.[1]?.epoch],last);
+    }
     const picks=report.chooserAdmissions;
     report.chooserVerified=!!(report.connectVerified&&Array.isArray(check?.choosers)&&check.choosers.length===2&&
      Array.isArray(picks)&&picks.length===2&&check.choosers.every((p,i)=>{
@@ -1717,7 +1752,7 @@ async function finish(reason){
        c.covered&&c.stale&&c.unchanged&&a?.connection===p.connection&&a.requestId===p.requestId&&a.installed&&a.preview;
      }));
    }
-   const complete=(!connectTrial||report.chooserVerified)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=(!connectTrial||report.chooserVerified&&report.loadingVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&

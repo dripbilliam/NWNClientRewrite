@@ -106,6 +106,7 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart - (_loadingOnly - _loadingAtAreaStart), retired = _retired,
                 loading = _loading?.Stats, loadingOwner = _loadingOwner, loadingEpoch = _loadingEpoch,
                 loadingRetired = _loadingRetired, loadingOnly = _loadingOnly, loadingShown = _loadingShown,
+                loadingPanelUp = CX.Ui.LoadScreen.PanelUp,
                 loadingLastOwner = _loadingLastOwner, loadingLastEpoch = _loadingLastEpoch,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
@@ -467,20 +468,23 @@ public static unsafe partial class LiveClient
             long previous = vk.Presents;
             if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
-            if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)
-                throw new InvalidOperationException($"CX could not load highlight texture '{glow}'.");
-            if (_loading != null) _loading.Presented();
-            else
+            try
             {
-                area.PartyPresented();
-                area.ConversationPresented();
-                area.OptionsPresented();
-                area.KeysPresented();
-                area.VideoPresented();
-                _loginPanel?.Presented();
+                if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)
+                    throw new InvalidOperationException($"CX could not load highlight texture '{glow}'.");
+                if (_loading != null) _loading.Presented();
+                else
+                {
+                    area.PartyPresented();
+                    area.ConversationPresented();
+                    area.OptionsPresented();
+                    area.KeysPresented();
+                    area.VideoPresented();
+                    _loginPanel?.Presented();
+                }
+                timing?.Presented();
             }
-            timing?.Presented();
-            FrameRegistry.Global.Run(FramePhase.PostPresent);
+            finally { FrameRegistry.Global.Run(FramePhase.PostPresent); }
             if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);
             TexRegistry.CheckCatalogAccess();
             timing?.Window();

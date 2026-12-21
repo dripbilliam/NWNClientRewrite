@@ -105,5 +105,31 @@ func _run() -> void:
 	screen.advance(23, shown)
 	_released(screen, "rejoin unable to reveal")
 	screen.free()
+	# Standalone admission shares these milestones without Godot controls.
+	var native := Loading.new()
+	native.alloy = true
+	root.add_child(native)
+	native.require_world_present(true)
+	native.set_show_world_while_loading(true)
+	native.begin(24, "dense_a")
+	native.advance(24, waiting)
+	native.native_presented(false)
+	_check(native.veil == null and native.get_child_count() == 0 and native.visible_started < 0
+		and not native.has_opaque_loading_cover(24), "pending artwork counted as an opaque CX panel")
+	native.native_presented(true)
+	_check(native.has_opaque_loading_cover(24) and not native.compact and native.blocks_input(),
+		"full CX cover lost while awaiting first present")
+	native.advance(24, partial.merged({"presented":true}, true))
+	native.native_presented(true)
+	_check(native.compact and not native.has_opaque_loading_cover(24) and native.blocks_input(),
+		"compact CX status granted control before admission")
+	native.advance(24, shown.merged({"errors":["area failed"]}))
+	_check(not native.compact and native.blocks_input() and "area failed" in native.native_description,
+		"failed area lost the native loading error or input gate")
+	native.advance(24, shown)
+	_check(not native.blocks_input() and not native.has_opaque_loading_cover(24),
+		"native load retained the cover after release")
+	native.reset()
+	native.free()
 	if not _failed: print("Alloy first reveal loading checks passed")
 	quit(1 if _failed else 0)

@@ -361,8 +361,8 @@ func _admit_dialog(dialog, view: int) -> bool:
 
 func _close_main() -> bool:
 	if _main_view < 0: return true
-	if _loading_owner > 0: return release_loading()
-	var released := _release_profiles(true)
+	var released := _loading_owner <= 0 or _close_loading_panel()
+	released = _release_profiles(true) and released
 	released = _release_main_child() and released
 	_forget_dialog()
 	var view := _main_view
@@ -1696,6 +1696,7 @@ func _sync_highlights(world, registry, camera: Camera3D) -> bool:
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
 	if _loading_owner < 0: release_loading()
+	loading_covers_world = false
 	_release_profiles(true)
 	if is_inside_tree():
 		if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
@@ -1790,8 +1791,11 @@ func _request_weather(row: int, percent: float) -> int:
 
 # A positive ticket owns a pre-area catalog. Once terrain has acquired its
 # own catalog, the panel lives with that area until reveal or retirement.
+signal loading_opened(panel, owner: int, epoch: int)
 signal loading_presented(panel, owner: int, epoch: int, world: bool, ready: bool)
 signal loading_released(owner: int, epoch: int)
+signal world_uncovered
+var loading_covers_world := false
 var _loading_owner := 0
 var _loading_epoch := -1
 var _loading_panel
@@ -1808,6 +1812,10 @@ func _loading_lost() -> void:
 	if is_instance_valid(_loading_panel): _loading_panel.native_lost()
 
 func release_loading() -> bool:
+	if _loading_owner > 0: return _close_main()
+	return _close_loading_panel()
+
+func _close_loading_panel() -> bool:
 	if not _loading_owner: return true
 	var view := _loading_owner
 	var epoch := _loading_epoch
@@ -1817,34 +1825,41 @@ func release_loading() -> bool:
 	_loading_epoch = -1
 	var ok := _accept(ClassDB.class_call_static(BACKEND, &"loading_close", view, epoch))
 	if ok: loading_released.emit(view, epoch)
-	if view > 0: return _close_main() and ok
 	return ok
 
 func _sync_loading(panel) -> bool:
 	if _loading_owner and (_loading_panel != panel or _loading_epoch != panel.epoch \
 			or (_loading_owner > 0 and _owner_id) or (_loading_owner < 0 and _loading_owner != -(_generation + 1))):
 		if not release_loading(): return false
-	if not _loading_owner:
+	var owner := _loading_owner
+	if not owner:
 		if _owner_id:
-			_loading_owner = -(_generation + 1)
+			owner = -(_generation + 1)
 		else:
 			if not _close_main() or not _ensure_started() or not _publish_text_inputs(): return false
 			_main_serial += 1
 			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, panel.ui.catalog, 35)): return false
 			_main_view = _main_serial
-			_loading_owner = _main_view
-		_loading_panel = panel
-		_loading_epoch = panel.epoch
+			owner = _main_view
 	if _loading_compact != panel.compact or _loading_size != _root.size or not panel.modal_lease.admits():
 		_loading_lost()
 	_loading_compact = panel.compact
-	return _accept(ClassDB.class_call_static(BACKEND, &"loading_update", _loading_owner, _loading_epoch,
+	if not _accept(ClassDB.class_call_static(BACKEND, &"loading_update", owner, panel.epoch,
 		panel.art_resource, panel.native_title, panel.native_description, panel.native_tip, panel.native_percent,
-		int(_loading_compact), int(_loading_hover), int(_loading_hover and _loading_pressed)))
+		int(_loading_compact), int(_loading_hover), int(_loading_hover and _loading_pressed))): return false
+	var opened := not _loading_owner
+	_loading_owner = owner
+	_loading_panel = panel
+	_loading_epoch = panel.epoch
+	if opened: loading_opened.emit(panel, owner, _loading_epoch)
+	return true
 
 func _loading_presented(size: Vector2i, art_ready: bool) -> void:
 	if not is_instance_valid(_loading_panel) or _loading_panel.epoch != _loading_epoch: return
 	_loading_size = size
+	# Keep the last aligned cover blocking gameplay even after the panel
+	# retires, until CX has replaced it with the first uncovered image.
+	if _loading_owner < 0: loading_covers_world = not _loading_compact
 	_loading_panel.native_presented(art_ready)
 	loading_presented.emit(_loading_panel, _loading_owner, _loading_epoch, _presented_size == size, art_ready)
 
@@ -2062,6 +2077,9 @@ func _area_frame(session, world, settings, delta: float) -> void:
 			return
 		_loading_presented(_presented_size, ready == 1)
 		return
+	if loading_covers_world:
+		loading_covers_world = false
+		world_uncovered.emit()
 	# The original conversation admission reads the active HUD gate. The
 	# current frame publishes that gate when CX accepts its world view.
 	var chat = session.gameplay_ui.chat
@@ -2204,10 +2222,10 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		_profiles_presented(false)
 		_root.transparent_bg = false
 		return false
-	_profiles_presented(true)
-	_options_ticket = ticket
-	if is_instance_valid(frame): frame.presented = frame.visible and frame.view >= 0 and frame.kind == int(frame.confirming)
-	if is_instance_valid(active) and active != frame: active.on_presented()
+	_profiles_presented(not _loading_owner)
+	_options_ticket = {} if _loading_owner else ticket
+	if is_instance_valid(frame): frame.presented = not _loading_owner and frame.visible and frame.view >= 0 and frame.kind == int(frame.confirming)
+	if not _loading_owner and is_instance_valid(active) and active != frame: active.on_presented()
 	published_world_ms = now_ms
 	_presented_size = size
 	if not _root.transparent_bg: _root.transparent_bg = true

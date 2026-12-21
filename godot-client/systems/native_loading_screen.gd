@@ -238,8 +238,8 @@ func note_first_visible_frame() -> void:
 	if blocks_input() and veil.is_visible_in_tree():visible_started=Time.get_ticks_msec()
 func native_presented(art_ready: bool) -> void:
 	if not alloy or not blocks_input(): return
-	if visible_started<0: visible_started=Time.get_ticks_msec()
-	_native_covered=not compact
+	_native_covered=art_ready and not compact
+	if visible_started<0 and (_native_covered or compact): visible_started=Time.get_ticks_msec()
 	if art_ready and not _art_counted and epoch>=0 and table_job<0 and not table.is_empty() and art_error.is_empty():
 		_art_counted=true
 		stats.art_loaded+=1

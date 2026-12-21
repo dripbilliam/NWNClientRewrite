@@ -587,6 +587,8 @@ func run() -> void:
 	loading_screen.back_requested.connect(cancel_loading)
 	if is_instance_valid(_alloy_renderer):
 		loading_screen.require_world_present(true)
+		_alloy_renderer.world_uncovered.connect(func():
+			if is_instance_valid(controller): controller.set_gameplay_input_blocked(camera_input_blocked()))
 		loading_screen.area_loading_started.connect(func(_generation: int):
 			if is_instance_valid(controller): controller.set_gameplay_input_blocked(true))
 	loading_screen.hint_for_chat=native_loadscreen_hints_in_chatlog
@@ -1268,7 +1270,7 @@ func capture_screen(profile: String) -> void:
 	await screen_capture.capture(root,destination,caption)
 	if is_instance_valid(screenshot_input): screenshot_input.set_detached_controls_capture_hidden(false)
 func alloy_entry_blocks_input() -> bool:
-	return is_instance_valid(_alloy_renderer) and is_instance_valid(loading_screen) and loading_screen.blocks_input()
+	return is_instance_valid(_alloy_renderer) and is_instance_valid(loading_screen) and (loading_screen.blocks_input() or _alloy_renderer.loading_covers_world)
 
 func camera_input_blocked() -> bool:
 	return alloy_entry_blocks_input()

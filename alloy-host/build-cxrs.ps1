@@ -61,9 +61,10 @@ if (-not $symbols) { throw 'No Vulkan imports found' }
 $symbols += 'cxrs_anim_pose_standalone_init', 'cxrs_anim_pose_standalone_retire', 'cxrs_anim_pose_standalone_shutdown'
 $symbols += 'cxrs_hotkey_server_link_standalone_start', 'cxrs_hotkey_server_link_standalone_receive', 'cxrs_hotkey_server_link_standalone_stop'
 $symbols += 'cxrs_hotkey_handshake_standalone_accept'
+$symbols += 'cxrs_load_bar_standalone'
 $lib = [System.Runtime.InteropServices.NativeLibrary]::Load($built)
 try {
     foreach ($symbol in $symbols) { [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($lib, $symbol) }
 } finally { [System.Runtime.InteropServices.NativeLibrary]::Free($lib) }
 Copy-Item -LiteralPath $built -Destination "$native/cxrs.dll" -Force
-Write-Host "Verified $($symbols.Count) Vulkan, pose and server link exports in $native/cxrs.dll"
+Write-Host "Verified $($symbols.Count) Vulkan, pose, server link and load bar exports in $native/cxrs.dll"

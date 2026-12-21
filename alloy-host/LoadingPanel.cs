@@ -23,6 +23,7 @@ internal sealed partial class LiveArea
         private int _width, _height, _parts, _presents, _issued;
         private string _art = "";
         private float _percent, _engineStatus;
+        private nint _boundBar;
         private bool _compact, _placed, _requested, _disposed, _canHit;
 
         internal LoadingPanel(SessionCatalog source)
@@ -84,6 +85,10 @@ internal sealed partial class LiveArea
                 TextSlots.SetMaxHeight(_badge, _buttonBox.W * Unit);
                 SetStoreText(_badge, WindowInputs.EncodeChat("Loading area…"), false);
                 RequireActive();
+                nint shell = Facade.ObjectShell(_bar);
+                if (!RustHost.LoadBarStandalone(shell, true))
+                    throw new InvalidOperationException("CX already owns a loading bar.");
+                _boundBar = shell;
             }
             catch { Dispose(); throw; }
         }
@@ -145,11 +150,22 @@ internal sealed partial class LiveArea
             }
             _ = ArtTexture();
             _percent = percent;
-            _engineStatus = LoadScreen.EngineStatus(Facade.ObjectShell(_bar), percent, LightmapBake.HoldHooked);
+            if (_boundBar == 0 || _boundBar != Facade.ObjectShell(_bar) || LoadScreen.Bar() != _boundBar)
+                throw new InvalidOperationException("CX lost its loading bar.");
+            _engineStatus = LoadScreen.EngineStatus(_boundBar, percent, LightmapBake.HoldHooked);
             // CGuiStatusBar::SetStatus samples the percentage animation at percent / 30.
             MemberPose(_bar, "percentage", _engineStatus / 30f);
             ShowNoteObject(_bar, !compact);
             ShowNoteObject(_panel, !compact);
+            // DescLabel accepts only one line. Supply the detail, including
+            // any failure message, to the wrapping TipLabel before the hint.
+            int newline = description.IndexOf('\n');
+            if (newline >= 0)
+            {
+                string detail = description[(newline + 1)..];
+                tip = tip.Length == 0 ? detail : detail + "\n" + tip;
+                description = description[..newline];
+            }
             for (int i = 0; i < _labels.Length; ++i)
             {
                 ShowNoteObject(_labels[i], !compact);
@@ -245,6 +261,7 @@ internal sealed partial class LiveArea
                     labels = _labels.Select((id, i) => new
                     {
                         tag = Tags[i], text = id.Value, vertices = TextObjects.Of(id)!.QuadVerts,
+                        lines = TextObjects.Of(id)!.LineCount, visibleLines = TextObjects.Of(id)!.VisibleLines,
                         visible = SceneDb.ObjVisible[id.Index]
                     }).ToArray(),
                     cancel = new
@@ -263,6 +280,13 @@ internal sealed partial class LiveArea
             if (_disposed) return;
             _disposed = true;
             _requested = _canHit = false;
+            if (_boundBar != 0)
+            {
+                if (LoadScreen.Bar() == _boundBar) LoadScreen.End();
+                if (!RustHost.LoadBarStandalone(_boundBar, false))
+                    throw new InvalidOperationException("Stale CX loading bar release.");
+                _boundBar = 0;
+            }
             foreach (DbId id in _labels)
                 if (SceneDb.Objects.Valid(id)) TextObjects.Destroy(id);
             if (SceneDb.Objects.Valid(_badge)) TextObjects.Destroy(_badge);
