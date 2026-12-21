@@ -1446,16 +1446,19 @@ async function finish(reason){
     };
     const verifiedAlignment=(a,first,last,classId)=>{
      const choice=n=>Number.isSafeInteger(n)&&n>=0&&n<9;
-     if(!a?.cancelled||!a.reopened||!a.stale||!a.accepted||!a.legacyIdle||!a.abilities||!a.disabledDenied||!a.help||
-        a.classId!==classId||![a.original,a.chosen,a.disabled,a.recommended].every(choice)||a.original===a.chosen||
+     if(!a?.cancelled||!a.reopened||!a.stale||!a.accepted||!a.legacyIdle||!a.abilities||!a.help||
+        a.classId!==classId||![a.original,a.chosen,a.recommended].every(choice)||a.original===a.chosen||
+        (a.disabled===-1?classId!==2||a.disabledDenied:!choice(a.disabled)||!a.disabledDenied)||
         a.chosen===a.disabled||a.chosen===a.recommended||![a.recommendBytes,a.generalBytes,a.generalVertices].every(positive)||
         ![15,50,85].includes(a.goodEvil)||![15,50,85].includes(a.lawChaos)||
         !Array.isArray(a.visits)||a.visits.length!==2||a.visits[1]?.returnedView!==last||!Array.isArray(a.picks))return false;
      const chosen=16+a.chosen, disabled=16+a.disabled;
-     return a.picks.join(',')===[0,chosen,2,chosen,4,disabled,1,0,chosen,0].join(',')&&
+     return a.picks.join(',')===[0,chosen,2,chosen,4,...(a.disabled===-1?[]:[disabled]),1,0,chosen,0].join(',')&&
       a.visits.every((v,i)=>v?.role===21&&v.view>(i?a.visits[0].returnedView:first)&&v.returnedView>v.view&&
-       v.checks===(1<<chosen)&&(v.enabled&v.checks)!==0&&(v.enabled&(1<<disabled))===0&&v.button!==v.disabledButton&&
-       [v.view,v.returnedView,v.scene,v.camera,v.panel,v.issued,v.presents,v.button,v.disabledButton,
+       v.checks===(1<<chosen)&&(v.enabled&v.checks)!==0&&
+       (a.disabled===-1?v.enabled===(7|(511<<16))&&v.disabledButton===0:
+        (v.enabled&(1<<disabled))===0&&positive(v.disabledButton)&&v.button!==v.disabledButton)&&
+       [v.view,v.returnedView,v.scene,v.camera,v.panel,v.issued,v.presents,v.button,
         v.helpTitle,v.helpDescription,v.helpScene,v.helpCamera,v.helpList,v.text,v.inputBytes,v.vertices].every(positive));
     };
     const verifiedAttributes=(a,first,last,classId)=>{
@@ -1558,6 +1561,35 @@ async function finish(reason){
       c.picks.join(',')===[5,1000+p.index,3,2,0,2,0,2,0].join(',')&&
       [c.scene,c.camera,c.panel,c.view,last].every(positive);
     };
+    const verifiedDomains=(d,first,last,p)=>{
+     const id=n=>Number.isSafeInteger(n)&&n>=0&&n<255;
+     if(d?.role!==29||d.model!=='pnl_chr_genm'||d.classId!==2||p.classId!==d.classId||
+        d.packageId!==p.id||d.returnedView!==last||last<=d.view||!d.added||!d.removed||
+        !d.denied||!d.cancelled||!d.restored||!d.stale||!d.legacyIdle||!Array.isArray(d.picks)||
+        ![d.views,d.issued,d.presents].every(seq=>Array.isArray(seq)&&seq.length===3&&seq.every(positive))||
+        !d.views.every((v,i)=>v>(i?d.views[i-1]:first))||d.view<=d.views[2]||
+        !Array.isArray(d.recommended)||d.recommended.length!==2||!d.recommended.every(id)||
+        d.recommended[0]===d.recommended[1]||!id(d.blocked)||d.recommended.includes(d.blocked))return false;
+     const row=d.manual;
+     return id(row?.id)&&id(row.index)&&row.index<d.count&&row.resident===true&&
+      Number.isSafeInteger(row.recipe)&&row.recipe>=0&&
+      d.picks.join(',')===[5,1000+p.index,3,2,0,2,0,1000+row.id,2000+row.id,
+       1000+row.id,3000+row.id,2,2000+d.blocked,1].join(',')&&
+      [d.view,last,d.scene,d.camera,d.panel,d.draws,d.frames,d.list,d.listScene,d.listCamera,d.count,
+       d.helpList,d.helpTitle,d.helpDescription,d.text,d.inputBytes,d.vertices,d.generalBytes,d.generalVertices,
+       row.nameText,row.nameVertices,row.button,row.image,row.texture,row.add,row.remove].every(positive);
+    };
+    const verifiedDomainCommit=(c,d,last,p)=>{
+     if(c?.role!==29||c.model!==d.model||c.classId!==d.classId||c.packageId!==d.packageId||
+        c.count!==d.count||c.returnedView!==last||last<=c.view||!c.accepted||!c.customize||!c.stale||
+        !c.retired||!c.unchanged||!Array.isArray(c.picks)||!Array.isArray(c.recommended)||
+        c.recommended.length!==2||!c.recommended.every((id,i)=>id===d.recommended[i])||
+        !Array.isArray(c.granted)||c.granted.length!==2||!c.granted.every(id=>Number.isSafeInteger(id)&&id>=0&&id<65535)||
+        ![c.views,c.issued,c.presents].every(seq=>Array.isArray(seq)&&seq.length===3&&seq.every(positive)))return false;
+     return c.views.every((v,i)=>v>(i?c.views[i-1]:d.returnedView))&&c.view>c.views[2]&&
+      c.picks.join(',')===[5,1000+p.index,3,2,0,2,0,2,0].join(',')&&
+      [c.view,c.scene,c.camera,c.panel,c.draws,c.frames,c.list,c.listScene,c.listCamera,last].every(positive);
+    };
     const verifiedCreation=(p,view,connection,join)=>{
      const pair=report.chooserDrafts?.find(d=>d.connection===connection);
      return report.chooserDrafts?.length===2&&pair?.began&&pair.cancelled&&pair.draft===p?.draft&&
@@ -1567,8 +1599,10 @@ async function finish(reason){
       verifiedAlignment(p.alignment,p.classView,p.alignmentView,p.classChoice.id)&&
       verifiedAttributes(p.attributes,p.alignmentView,p.attributesView,p.classChoice.id)&&
       verifiedPackages(p.packages,p.attributesView,p.packagesView,p.classChoice.id,join)&&
-      verifiedSkills(p.skills,p.packagesView,join?p.feats?.view:p.finalView,p.packages,join===1)&&
-      (join===0?p.feats===undefined&&p.spells===undefined&&p.spellsOK===undefined:
+      verifiedSkills(p.skills,p.packagesView,join?p.feats?.view:p.skills?.returnedView,p.packages,join===1)&&
+      (join===0?p.feats===undefined&&p.spells===undefined&&p.spellsOK===undefined&&
+       verifiedDomains(p.domains,p.skills.returnedView,p.domains?.returnedView,p.packages)&&
+       verifiedDomainCommit(p.domainsOK,p.domains,p.finalView,p.packages):p.domains===undefined&&p.domainsOK===undefined&&
        verifiedFeats(p.feats,p.spells?.view)&&verifiedSpells(p.spells,p.spells?.returnedView,p.packages)&&
        verifiedSpellCommit(p.spellsOK,p.spells,p.finalView,p.packages))&&
       [p.draft,p.view,p.returnedView,p.scene,p.camera,p.panel,p.presents,p.issued,p.record?.panel,

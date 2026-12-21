@@ -43,7 +43,7 @@ func begin(session, creator, receipt: Dictionary) -> String:
 			_mask |= 1 << (FIRST + i)
 			if chosen < 0 and i not in [original, recommended]: chosen = i
 		elif disabled < 0: disabled = i
-	if disabled < 0 or chosen < 0: return "Expected both restricted and alternate alignments on this class"
+	if chosen < 0 or (disabled < 0 and id != 2): return "Missing expected alignment choices for this class"
 	_data = {"classId":id, "original":original, "chosen":chosen, "disabled":disabled, "recommended":recommended,
 			"goodEvil":SCORES[chosen % 3], "lawChaos":SCORES[chosen / 3], "picks":[], "visits":[]}
 	receipt.alignment = _data
@@ -150,6 +150,7 @@ func poll(session, creator) -> String:
 			return _click(session, dialog, Alignment.TAGS[_data.chosen], FIRST + _data.chosen, Step.CHOSEN)
 		Step.GENERAL:
 			_data.merge({"generalBytes":help.inputBytes, "generalVertices":help.vertices})
+			if _data.disabled < 0: return _dismiss(session, front, true)
 			return _click(session, dialog, Alignment.TAGS[_data.disabled], FIRST + _data.disabled, Step.DENIED)
 		Step.DENIED:
 			if dialog._held >= 0 or dialog._pressed >= 0: return "Unavailable Alignment retained a press"
@@ -157,7 +158,7 @@ func poll(session, creator) -> String:
 			return _dismiss(session, front, true)
 	_data.visits.append({"view":_view, "role":panel.role, "scene":panel.scene, "camera":panel.camera,
 			"panel":panel.panel, "presents":panel.presents, "issued":panel.issued, "enabled":panel.enabled,
-			"checks":panel.checks, "button":controls[FIRST + index].button, "disabledButton":controls[FIRST + _data.disabled].button,
+			"checks":panel.checks, "button":controls[FIRST + index].button, "disabledButton":controls[FIRST + _data.disabled].button if _data.disabled >= 0 else 0,
 			"helpTitle":refs[0], "helpDescription":refs[1], "helpScene":help.scene, "helpCamera":help.camera,
 			"helpList":help.list, "text":help.text, "vertices":help.vertices, "inputBytes":help.inputBytes})
 	if cancel: return _click(session, dialog, "title", 4, Step.GENERAL)

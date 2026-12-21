@@ -20,7 +20,7 @@ internal sealed partial class LiveArea
         private bool IsRace => Role == Race;
         private bool IsClassChoice => Role == ClassChoice;
         private bool IsPackageChoice => Role == PackageChoice;
-        private bool HasChoiceList => IsRace || IsClassChoice || IsPackageChoice || IsSkillChoice;
+        private bool HasChoiceList => IsRace || IsClassChoice || IsPackageChoice || IsSkillChoice || IsDomains;
         private string _choiceFont = "";
 
         private void CreateChoiceList(GffStruct list)
@@ -76,6 +76,12 @@ internal sealed partial class LiveArea
                 index, button = row.Button.Value, parent = SceneDb.ObjAttachTo[row.Button.Index].Value,
                 model = SceneDb.ObjModel[row.Button.Index]?.Name, clip = DbAnim.CurrentAnimation(row.Button), enabled = row.Enabled,
                 nameText = row.Name.Value, nameVertices = TextObjects.Of(row.Name)!.QuadVerts,
+                id = row.DomainId, add = row.Arrow.Value, remove = row.Remove.Value,
+                addVisible = !row.Arrow.IsNull && SceneDb.ObjVisible[row.Arrow.Index],
+                removeVisible = !row.Remove.IsNull && SceneDb.ObjVisible[row.Remove.Index],
+                addClip = row.Arrow.IsNull ? null : DbAnim.CurrentAnimation(row.Arrow),
+                removeClip = row.Remove.IsNull ? null : DbAnim.CurrentAnimation(row.Remove),
+                removeParent = row.Remove.IsNull ? 0u : SceneDb.ObjAttachTo[row.Remove.Index].Value,
                 arrow = row.Arrow.Value, info = row.Info.Value,
                 arrowParent = row.Arrow.IsNull ? 0u : SceneDb.ObjAttachTo[row.Arrow.Index].Value,
                 infoParent = row.Info.IsNull ? 0u : SceneDb.ObjAttachTo[row.Info.Index].Value,

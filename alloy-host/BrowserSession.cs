@@ -131,6 +131,19 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreDomainsPlace(int view, int x, int y, int pressed, int hover, int enabled,
+        int oneId, int twoId, int availableIndex, int chosenIndex)
+    {
+        try
+        {
+            RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, false,
+                domains: (oneId, twoId, availableIndex, chosenIndex));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreSpellsPlace(int view, int x, int y, int pressed, int hover, int enabled, int availableSelected,
         int knownSelected, int busy, int level, int empty, int cannotLearn)
     {

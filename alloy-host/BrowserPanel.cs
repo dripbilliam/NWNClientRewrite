@@ -51,7 +51,7 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
@@ -87,7 +87,7 @@ internal sealed partial class LiveArea
             IsAlignment ? slot is >= 0 and < 3 or >= FirstAlignment and <= LastAlignment :
             IsSpells ? slot is >= 0 and < 4 || SpellLevelButton(slot) :
             IsFeatPopup ? slot == 0 || Role == FeatGroup && slot == 1 :
-            IsClassChoice || IsSkillChoice ? slot is >= 0 and < 3 :
+            IsClassChoice || IsSkillChoice || IsDomains ? slot is >= 0 and < 3 :
             Role is Details or Gender or Race or PackageChoice or Feats ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
             slot == 0 || slot == 1 && Role != Notice ||
@@ -113,6 +113,7 @@ internal sealed partial class LiveArea
                 Skills => ("cg_skills", SkillTags),
                 Feats => ("cg_feats", FeatTags),
                 Spells => ("cg_spells", SpellTags),
+                Domains => ("cg_domain", DomainTags),
                 FeatInfo => ("cg_spellinfo", FeatInfoTags),
                 FeatGroup => ("cg_feats_popup", FeatGroupTags),
                 Alignment => ("cg_alignment", AlignmentTags),
@@ -131,7 +132,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
-                Gender or Race or ClassChoice or PackageChoice or Skills or Feats or Spells or Alignment or Attributes => "pnl_chr_genm",
+                Gender or Race or ClassChoice or PackageChoice or Skills or Feats or Spells or Domains or Alignment or Attributes => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 FeatInfo or FeatGroup => "pnl_cg_spinfo",
                 Filters => "pnl_opt_gen",
@@ -433,19 +434,21 @@ internal sealed partial class LiveArea
 
         internal void Place(int x, int y, int pressed, int hover, int focus, int checks, bool pending, int? alignment = null,
             int? skill = null, (int Available, int Known)? feats = null,
-            (int Level, bool Empty, bool CannotLearn)? spells = null)
+            (int Level, bool Empty, bool CannotLearn)? spells = null,
+            (int First, int Second, int Available, int Chosen)? domains = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup => 3, Profile or FeatInfo => 1, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
+            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup => 3, Profile or FeatInfo => 1, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills or Domains => 7, Alignment => AlignmentButtons, Attributes => AttributeButtons, _ => 0 };
             bool Valid(int slot) => slot == -1 || IsButton(slot) || IsAlignment && slot == 4 ||
                 IsAttributes && AttributeHelpHit(slot) || IsSkillChoice && !SkillChild(slot).IsNull || UsesFeatRows && IsFeatSlot(slot) ||
                 Role == FeatGroup && slot >= ChooserRowBase && slot - ChooserRowBase < _featGroupCount ||
-                HasChoiceList && (!IsSkillChoice && slot == 4 ||
-                slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count) ||
+                HasChoiceList && !IsSkillChoice && slot == 4 ||
+                IsDomains && !DomainControl(slot).IsNull ||
+                HasChoiceList && !IsDomains && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count ||
                 IsPortrait && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count;
             if (IsAlignment != alignment.HasValue || alignment is < -1 or > 8 ||
                 IsSkillChoice != skill.HasValue || skill is int index && (index < -1 || index >= _chooserCount) ||
-                IsSpells != spells.HasValue || spells is { Level: < -1 or >= SpellLevels } ||
+                IsDomains != domains.HasValue || IsSpells != spells.HasValue || spells is { Level: < -1 or >= SpellLevels } ||
                 UsesFeatRows != feats.HasValue || (HasCreationHelp || IsPortrait || UsesFeatRows || IsFeatPopup) && _requested || IsGender && checks == 3 ||
                 IsList || HasRecord || Role is Details or Login || !Valid(pressed) || !Valid(hover) ||
                 focus != -1 && !IsEdit(focus) || (checks & ~allowed) != 0 || Role is not (Profile or Connect or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells) && pending)
@@ -464,6 +467,8 @@ internal sealed partial class LiveArea
             if (PositionPanel(x, y, 0) && HasDescription) PositionDescription(x, y);
             if (spells is { } spell) PlaceSpells(spell.Level, spell.Empty, spell.CannotLearn);
             if (feats is { } selectedFeats) PlaceFeatLists(x, y, pressed, hover, selectedFeats.Available, selectedFeats.Known, pending);
+            if (domains is { } selection)
+                PlaceDomains(selection.First, selection.Second, selection.Available, selection.Chosen, pressed, hover);
             if (skill.HasValue) _chooserSelected = skill.Value;
             if (HasChoiceList) PlaceChooserRows(x, y, pressed, hover, pending);
             if (IsPortrait) PlacePortraits(x, y, pressed);
@@ -603,6 +608,11 @@ internal sealed partial class LiveArea
                 if (IsPortrait && row >= ChooserRowBase && !_chooserRows[row - ChooserRowBase].Enabled) return 28;
                 if (row >= 0) return row;
                 if (hit == ChooserListBox) return 28;
+                if (IsDomains && !hit.IsNull)
+                {
+                    int chosen = DomainHit(_domainChosen, hit, true);
+                    if (chosen >= 0) return chosen;
+                }
             }
             if (HasDescription) return PickDetails(x, y, hit, part);
             if (IsList) return PickList(x, y, hit, part);
@@ -726,6 +736,7 @@ internal sealed partial class LiveArea
                     classChoice = IsClassChoice ? ChooserStats : null,
                     packageChoice = IsPackageChoice ? ChooserStats : null,
                     skills = IsSkillChoice ? ChooserStats : null,
+                    domains = IsDomains ? ChooserStats : null,
                     feats = Role == Feats ? FeatStats() : null,
                     spells = IsSpells ? SpellStats() : null,
                     featPopup = IsFeatPopup ? FeatPopupStats() : null,

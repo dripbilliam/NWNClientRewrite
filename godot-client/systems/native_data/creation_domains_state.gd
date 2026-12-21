@@ -13,6 +13,30 @@ func reset(value: Dictionary) -> void:
 	model=value.duplicate(true);available_ids=[];chosen=[];selected_available=-1;selected_chosen=-1;help_title=6011;help_description=5985
 	if model.get("ready",false):
 		for entry in model.entries:available_ids.append(int(entry.id))
+func rebind(value: Dictionary,preserve: bool) -> void:
+	if not preserve:
+		reset(value)
+		return
+	# A language or caption refresh may retain choices only when the
+	# same physical domains are present in the new model.
+	var old_chosen:=chosen.duplicate()
+	var old_available:=available_ids.duplicate()
+	var old_title:=help_title
+	var old_description:=help_description
+	var old_list:=selected_available
+	var old_slot:=selected_chosen
+	reset(value)
+	var old_ids:=old_chosen+old_available
+	var current_ids:=available_ids.duplicate()
+	old_ids.sort()
+	current_ids.sort()
+	if old_ids!=current_ids:return
+	chosen=old_chosen
+	available_ids=old_available
+	help_title=old_title
+	help_description=old_description
+	selected_available=old_list
+	selected_chosen=old_slot
 func entry(id: int) -> Dictionary:
 	for item in model.get("entries",[]):
 		if int(item.id)==id:return item

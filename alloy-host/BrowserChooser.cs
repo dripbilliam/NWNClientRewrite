@@ -205,6 +205,7 @@ internal sealed partial class LiveArea
                 DbId row = CastPanel(_chooserScene, _chooserCamera, x, y, out _);
                 if (!row.IsNull)
                 {
+                    if (IsDomains) return DomainHit(_chooserRows, row, false);
                     int index = _chooserRows.FindIndex(r => row == r.Button || row == r.Name || row == r.Caption || row == r.Image);
                     if (index < 0 && IsSkillChoice)
                         for (int i = 0; i < _chooserRows.Count; ++i)

@@ -106,6 +106,7 @@ func configure_source(painter,text,base_catalog,cache_path: String) -> void:
 		source_frontend.feats.info_popup.set_modal_order(ui.modal_order);source_frontend.feats.group_popup.set_modal_order(ui.modal_order)
 		ui.modal_surfaces.bind_layer(source_frontend.feats.info_popup,source_frontend);ui.modal_surfaces.bind_layer(source_frontend.feats.group_popup,source_frontend)
 	if alloy:
+		source_frontend.domains.set_modal_owner(ui.modal_order,"other")
 		source_frontend.spells.set_modal_owner(ui.modal_order,"other")
 	else:
 		source_frontend.spells.info_popup.set_modal_order(ui.modal_order)
@@ -226,7 +227,7 @@ func refresh_source() -> void:
 		if (not alloy or active=="package-configuration") and source_binding_needed("package-configuration",active):bind_source_skills()
 		if (not alloy or active=="package-feats") and source_binding_needed("package-feats",active):source_frontend.bind_feats(summary_identity(),feat_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_feats,commit_source_feats)
 		if source_binding_needed("package-school",active):source_frontend.bind_school(summary_identity(),preload("res://systems/native_data/creation_school_state.gd").choices(rules),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_school)
-		if source_binding_needed("package-domains",active):source_frontend.bind_domains(summary_identity(),preload("res://systems/native_data/creation_domains_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_domains)
+		if (not alloy or active=="package-domains") and source_binding_needed("package-domains",active):bind_source_domains()
 		if source_binding_needed("package-spells",active):source_frontend.bind_spells(summary_identity(),spell_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,enter_source_spells,edit_source_spells,commit_source_spells)
 		source_frontend.bind_post(summary_identity(),continue_source_creation)
 		if source_binding_needed("package-associate",active):source_frontend.bind_associate(summary_identity(),associate_source_model(summary_identity()),ui.text,ui.desktop.art,associate_source_action,commit_source_associate)
@@ -414,6 +415,10 @@ func commit_source_school(accepted: bool,selected: int,identity: Array) -> Dicti
 	rules.draft.known={};rules.draft.memorized={};rules.creation_spell_slots=slots.counts.duplicate();rules.draft.sourceSpellSlots=true
 	rules.draft.school=selected;render()
 	return {"accepted":true,"code":0x800f,"next":"package-post-skills"}
+func bind_source_domains() -> void:
+	var choices:=preload("res://systems/native_data/creation_domains_state.gd").choices(rules,ui.text)
+	source_frontend.bind_domains(summary_identity(),choices,rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,commit_source_domains)
+
 func commit_source_domains(accepted: bool,selected: Array,identity: Array) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity():return {}
 	if not accepted:

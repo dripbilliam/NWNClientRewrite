@@ -29,6 +29,15 @@ internal sealed partial class LiveArea
             if (source.Get("Obj_Caption")?.Struct is not { } style)
                 throw new InvalidDataException("Missing character creation help text style.");
             string font = JournalName(style, "AurString_Font");
+            if (IsDomains) CreateDomainTitle(source);
+            else CreateHelpTitle(style, font);
+            (_descriptionScene, _descriptionCamera) = MapScene(JournalName(source, "Obj_ResRef"));
+            DbId body = _labels[CreationHelp] = TextObjects.Create(_descriptionScene, -1);
+            AttachChooserDocument(body, DescriptionBox, font);
+        }
+
+        private void CreateHelpTitle(GffStruct style, string font)
+        {
             DbId title = _labels[CreationHelpTitle] = TextObjects.Create(_scene, 1);
             if (title.IsNull || TextSlots.SetFont(title, font) < 0 ||
                 TextSlots.AttachCornersToObjects(title, DescriptionBox, "title0", "title1") == 0 ||
@@ -39,9 +48,6 @@ internal sealed partial class LiveArea
             TextSlots.SetTextWrapping(title, false);
             TextSlots.SetColorDefault(title, JournalNumber(style, "AurString_ColorR"), JournalNumber(style, "AurString_ColorG"),
                 JournalNumber(style, "AurString_ColorB"), JournalNumber(style, "AurString_ColorA"));
-            (_descriptionScene, _descriptionCamera) = MapScene(JournalName(source, "Obj_ResRef"));
-            DbId body = _labels[CreationHelp] = TextObjects.Create(_descriptionScene, -1);
-            AttachChooserDocument(body, DescriptionBox, font);
         }
 
         private void SetCreationHelp(int slot, string value)

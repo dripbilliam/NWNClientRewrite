@@ -1,6 +1,6 @@
 extends RefCounted
-## After a verified Spells cancellation, reopen the same package on the same
-## Bard draft. Only the draft-local CG_SPELLS commit is under test here.
+## Reopen the cancelled package via the real Packages, Skills and Feats
+## controls. The Cleric trial branches to Domains after the Feats OK hit.
 const Post = preload("res://systems/native_data/creation_post_feats.gd")
 const CHILDREN := ["packagesbutton", "package-configuration", "package-feats", "package-spells"]
 const ROLES := [23, 24, 25, 28]
@@ -21,7 +21,7 @@ func _stale(view: int) -> bool:
 	return hit is String and "Stale" in hit
 
 func _click(session, dialog, tag: String, slot: int) -> String:
-	if not session.probe_browser_click(dialog, tag, slot): return "Missing native Spells retry hit %d" % slot
+	if not session.probe_browser_click(dialog, tag, slot): return "Missing native Package retry hit %d" % slot
 	_data.picks.append(slot)
 	return ""
 
@@ -33,12 +33,17 @@ func begin(session, creator, receipt: Dictionary) -> String:
 			or front.main.view != _interim or not front.flow.enabled.packages or front.flow.completed.packages \
 			or front.flow.enabled.customize or draft.classId != 1 or draft.packageId != receipt.packages.id \
 			or not draft.known.is_empty() or creator.source_spells.owner != null or creator.source_post.stage != 0:
-		return "Spells retry requires the clean cancelled Bard draft"
+		return "Package retry requires the clean cancelled Bard draft"
+	return _begin_retry(session, creator, receipt, "spellsOK")
+
+func _begin_retry(session, creator, receipt: Dictionary, key: String) -> String:
+	var front = creator.source_frontend
+	var draft: Dictionary = creator.rules.draft
 	_requests = [creator.package_request, creator.skills_request, creator.feats_request, creator.spells_request]
 	_prior = receipt
 	_index = receipt.packages.index
 	_data = {"classId":draft.classId, "packageId":draft.packageId, "views":[], "issued":[], "presents":[], "picks":[]}
-	receipt.spellsOK = _data
+	receipt[key] = _data
 	return _click(session, front.main, "packagesbutton", 5)
 
 func preparing(creator) -> bool:
@@ -75,7 +80,7 @@ func poll(session, creator) -> String:
 			or dialog.scope != front.ticket or front.main.visible or front.surface.visible or draft.classId != _data.classId \
 			or draft.packageId != _data.packageId or front.packages_art != null or front.skills_art != null \
 			or front.feats_art != null or front.spells_art != null:
-		return "Spells retry lost the current package or exclusive modal owner"
+		return "Package retry lost the current package or exclusive modal owner"
 	if not dialog.is_visible_in_tree(): return ""
 	var state: Dictionary = session._alloy_renderer.stats()
 	var panel: Variant = state.get("preBrowser")
@@ -84,16 +89,16 @@ func poll(session, creator) -> String:
 			or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or state.preBrowserRetired != previous \
 			or state.preNotice != null or state.inModule or state.mainGate or panel.pending or dialog.busy \
 			or not dialog.modal_lease.admits() or not dialog.available() or not _stale(previous):
-		return "Spells retry presented a stale or covered choice"
+		return "Package retry presented a stale or covered choice"
 	if panel.presents <= 0 or panel.issued <= 0: return ""
 	if _data.views.size() == page:
-		if front.owns(_ticket): return "Spells retry retained the previous child ticket"
+		if front.owns(_ticket): return "Package retry retained the previous child ticket"
 		_ticket = front.ticket.duplicate()
 		_data.views.append(dialog.view)
 		_data.issued.append(panel.issued)
 		_data.presents.append(panel.presents)
 	elif not front.owns(_ticket) or dialog.view != _data.views[page]:
-		return "Spells retry replaced its active chooser"
+		return "Package retry replaced its active chooser"
 	if step <= 2:
 		if not panel.packageChoice is Dictionary or dialog.state.entries[_index].id != _data.packageId \
 				or not draft.skills.is_empty() or not draft.feats.is_empty() or not draft.known.is_empty():
@@ -104,9 +109,9 @@ func poll(session, creator) -> String:
 			return "Reopened Packages changed the selected package"
 		return _click(session, dialog, "configurepckg", 3)
 	if not dialog.model.get("ready", false) or creator.package_request != _requests[0] + 1:
-		return "Missing current package choices on Spells retry"
+		return "Missing current package choices on Package retry"
 	if step in [3, 5, 7]:
-		if (int(panel.enabled) & 4) == 0: return "Missing native Recommend on Spells retry"
+		if (int(panel.enabled) & 4) == 0: return "Missing native Recommend on Package retry"
 		if step == 3 and (not panel.skills is Dictionary or not draft.skills.is_empty() or dialog.model.points != _prior.skills.points):
 			return "Reopened Skills did not restore the full budget"
 		if step == 5 and (not panel.feats is Dictionary or draft.skills != _skills or not dialog.model.selected.is_empty()):
@@ -115,7 +120,7 @@ func poll(session, creator) -> String:
 				or not creator.source_spells.receipt.events.is_empty() or dialog.model.remaining != _prior.spells.remaining):
 			return "Reopened Spells lost accepted feats or retained spell choices"
 		return _click(session, dialog, "recommendbutton", 2)
-	if (int(panel.enabled) & 1) == 0: return "Spells retry did not admit the current OK button"
+	if (int(panel.enabled) & 1) == 0: return "Package retry did not admit the current OK button"
 	match step:
 		4:
 			if creator.skills_request != _requests[1] + 1 or draft.skills.size() != _prior.skills.recommended \
@@ -124,7 +129,8 @@ func poll(session, creator) -> String:
 			_skills = draft.skills.duplicate()
 		6:
 			if creator.feats_request != _requests[2] + 1 or not dialog.model.canAccept \
-					or dialog.model.selected.size() != _prior.feats.recommended:
+					or dialog.model.selected.is_empty() \
+					or (_data.classId == 1 and dialog.model.selected.size() != _prior.feats.recommended):
 				return "Reopened Feats did not reproduce the allocation"
 			for row in dialog.model.known:
 				if row.enabled: _feats.append({"id":int(row.id), "kind":"source"})

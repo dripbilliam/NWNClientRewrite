@@ -18,10 +18,12 @@ internal sealed partial class LiveArea
             internal bool Enabled = enabled;
             internal DbId Button, Name, Caption, Image;
             internal DbId Up, Down, RankBox, RankText, Arrow, Info;
-            internal int PortraitPart = -1;
+            internal int PortraitPart = -1, DomainId = -1;
+            internal DbId Remove;
 
             internal void Release()
             {
+                if (SceneDb.Objects.Valid(Remove)) DestroyModelObject(Remove);
                 if (SceneDb.Objects.Valid(Info)) DestroyModelObject(Info);
                 if (SceneDb.Objects.Valid(Arrow)) DestroyModelObject(Arrow);
                 if (SceneDb.Objects.Valid(RankText)) TextObjects.Destroy(RankText);
@@ -81,7 +83,7 @@ internal sealed partial class LiveArea
         private void BeginChooserRows(int list, int count, int selected)
         {
             if (_requested || list != 0 || count < 0 || count > SceneDb.MaxObjects / 3 ||
-                IsSkillChoice && count > byte.MaxValue || selected < -1 || selected >= count)
+                (IsSkillChoice || IsDomains) && count > byte.MaxValue || IsDomains && selected != -1 || selected < -1 || selected >= count)
                 throw new InvalidDataException("Invalid character list publication.");
             ClearChooserRows();
             _chooserCount = count;
@@ -91,6 +93,7 @@ internal sealed partial class LiveArea
 
         private void AddChooserRow(int index, int flags, string name, string second, string third)
         {
+            if (IsDomains) { AddDomain(index, flags, name, second); return; }
             if (_requested || index != _chooserRows.Count || index >= _chooserCount || flags is not (0 or 1) ||
                 IsPackageChoice && flags != 1)
                 throw new InvalidDataException("Invalid character chooser row.");
@@ -143,7 +146,8 @@ internal sealed partial class LiveArea
                         }
                     if (row.PortraitPart < 0) throw new InvalidDataException("Missing CX character portrait binding.");
                 }
-                row.Name = Caption("text0", "text1", name);
+                if (IsDomains) AttachDomainControls(row, name);
+                else row.Name = Caption("text0", "text1", name);
                 if (model == ChoiceModel)
                 {
                     AttachChoiceIcon(row, scene, icon);
@@ -190,13 +194,15 @@ internal sealed partial class LiveArea
         private void PoseChooserRows(List<ChooserRow> rows, DbId list, DbId scene, int chain, int selected, int pressed, int hover,
             bool busy = false, int first = ChooserRowBase)
         {
+            bool chosen = IsDomains && scene == _scene;
             for (int i = 0; i < rows.Count; ++i)
             {
                 var row = rows[i];
-                DbId parent = i == 0 ? list : i % chain == 0 ? default : rows[i - 1].Button;
+                DbId parent = chosen || i == 0 ? list : i % chain == 0 ? default : rows[i - 1].Button;
                 if (!Attached(row.Button, parent) || !Attached(row.Name, row.Button) ||
                     (!row.Caption.IsNull && !Attached(row.Caption, row.Button)) ||
                     (!row.Image.IsNull && !Attached(row.Image, row.Button)) ||
+                    IsDomains && (!Attached(row.Arrow, row.Button) || !Attached(row.Remove, row.Button)) ||
                     UsesFeatRows && (!Attached(row.Arrow, row.Button) || !Attached(row.Info, row.Button)) ||
                     IsSkillChoice && (!Attached(row.Down, row.Button) || !Attached(row.Up, row.Button) ||
                         !Attached(row.RankBox, row.Button) || !Attached(row.RankText, row.RankBox)))
@@ -205,11 +211,13 @@ internal sealed partial class LiveArea
                 if (IsPackageChoice) row.Enabled = !busy;
                 if (IsSkillChoice) PoseSkillArrows(row, i, pressed, busy);
                 if (UsesFeatRows) PoseFeatControls(row, first + i, pressed, hover, busy);
-                bool down = pressed == first + i;
+                if (IsDomains) PoseDomainArrows(row, pressed, chosen);
+                int slot = first + (IsDomains ? row.DomainId : i);
+                bool down = pressed == slot;
                 // CG_CLASS permits selecting an unavailable class to read its requirements.
                 string clip = !row.Enabled && !IsClassChoice || (IsSkillChoice || UsesFeatRows) && busy ? "disabled"
                     : i == selected ? (down ? "checkeddown" : "checkedup")
-                    : down ? "uncheckeddown" : hover == first + i ? "hilite" : "uncheckedup";
+                    : down ? "uncheckeddown" : hover == slot ? "hilite" : "uncheckedup";
                 if (DbAnim.CurrentAnimation(row.Button) != clip) SetScrollClip(row.Button, clip);
             }
 
@@ -256,6 +264,7 @@ internal sealed partial class LiveArea
             if (slot == 28) return ChooserViewport();
             if (slot is >= 40 and <= 45)
                 return _chooserRail.Bounds(ChooserListBox, slot switch { 44 => 1, 45 => 0, _ => slot - 38 });
+            if (IsDomains) return DomainBounds(slot);
             DbId child = SkillChild(slot);
             if (!_chooserMeasured || child.IsNull && (uint)(slot - ChooserRowBase) >= _chooserRows.Count)
                 throw new ArgumentOutOfRangeException(nameof(slot));
@@ -298,6 +307,8 @@ internal sealed partial class LiveArea
             count = _chooserCount, selected = _chooserSelected, top = _chooserTop, step = _chooserStep,
             total = _chooserRows.Count * _chooserStep, viewport = MathF.Round(ChooserViewport().W),
             clipped = !_chooserClip.IsEmpty, rail = _chooserRail.Stats,
+            chosen = IsDomains ? _domainChosen.Select(ChoiceRowStats).ToArray() : null,
+            selectedChosen = _domainChosenIndex,
             rows = HasChoiceList ? _chooserRows.Select(ChoiceRowStats).ToArray() : _chooserRows.Select(ChooserRowStats).ToArray()
         };
 
@@ -314,7 +325,14 @@ internal sealed partial class LiveArea
         {
             _chooserReady = _chooserMeasured = false;
             _chooserClip = default;
-            for (int i = _chooserRows.Count - 1; i >= 0; --i) _chooserRows[i].Release();
+            var owners = IsDomains ? _domainRows : _chooserRows;
+            for (int i = owners.Count - 1; i >= 0; --i) owners[i].Release();
+            if (IsDomains)
+            {
+                _domainRows.Clear();
+                _domainChosen.Clear();
+                _domainChosenIndex = -1;
+            }
             _chooserRows.Clear();
             _chooserCount = _chooserSelected = -1;
             _chooserTop = 0;

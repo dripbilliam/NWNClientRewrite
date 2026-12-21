@@ -24,7 +24,7 @@ var _packages_probe
 var _skills_probe
 var _feats_probe
 var _spells_probe
-var _spells_accept
+var _package_retry
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
@@ -86,8 +86,8 @@ func _return_to_chooser(session, lobby, chooser, creator, proof: Dictionary) -> 
 	if work.wanted.size() != 3 or work.wanted[0] != scope or work.wanted[1] != chooser.text_owner.revision \
 			or work.task >= 0 or not work.pending.is_empty() or not chooser.record_projection.get("ready", false) \
 			or not native.record is Dictionary or native.record.page != 0 or native.record.details.vertices <= 0: return ""
-	if _spells_accept != null:
-		var failure: String = _spells_accept.retired(creator)
+	if _package_retry != null:
+		var failure: String = _package_retry.retired(creator)
 		if not failure.is_empty(): return failure
 	receipt.merge({"returnedView":chooser.view, "stale":true, "restored":true, "unchanged":true})
 	return ""
@@ -231,8 +231,8 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		var issue: String = _spells_probe.begin(creator, receipt, _feats_probe.spell_request)
 		if not issue.is_empty(): return issue
 	var preparing := false
-	if _spells_accept != null:
-		preparing = _spells_accept.preparing(creator)
+	if _package_retry != null:
+		preparing = _package_retry.preparing(creator)
 	elif _spells_probe != null:
 		preparing = _spells_probe.preparing(creator)
 	elif _feats_probe != null:
@@ -249,7 +249,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not is_instance_valid(front) or not front.wanted: return ""
 	if receipt.has("view") and front.generation != _generation: return "Creation draft generation changed"
 	if not front.child.is_empty():
-		if _spells_accept != null: return _spells_accept.poll(session, creator)
+		if _package_retry != null: return _package_retry.poll(session, creator)
 		if front.child == "package-feats" and _feats_probe == null:
 			if _skills_probe == null or not _skills_probe.accepted(creator): return "Unexpected transfer to Feats"
 			_feats_probe = preload("res://tools/alloy/chooser_feats_check.gd").new()
@@ -269,7 +269,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	if not front.main.is_visible_in_tree(): return ""
 	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
 		return "A child covered CG_MAIN before the next draft action"
-	if _spells_accept != null: _child_view = _spells_accept.retired_view
+	if _package_retry != null: _child_view = _package_retry.retired_view
 	elif _spells_probe != null: _child_view = _spells_probe.retired_view
 	elif _feats_probe != null: _child_view = _feats_probe.retired_view
 	elif _skills_probe != null: _child_view = _skills_probe.retired_view
@@ -291,7 +291,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 			or panel.model.to_lower() != "pnl_chr_genm" or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
 			or not panel.creation is Dictionary or panel.gender != null or panel.race != null or panel.portrait != null \
 			or panel.classChoice != null or panel.alignment != null or panel.attributes != null or panel.packageChoice != null \
-			or panel.skills != null or panel.feats != null or panel.spells != null or state.preNotice != null \
+			or panel.skills != null or panel.feats != null or panel.spells != null or panel.domains != null or state.preNotice != null \
 			or state.preBrowserRetired != (_child_view if _child_view > 0 else proof.view) \
 			or chooser.view > 0 or chooser.presented or state.inModule or state.mainGate:
 		receipt.ownership = {"main":main.view, "presented":main.presented, "current":main.is_current(),
@@ -390,9 +390,13 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		_skills_probe = preload("res://tools/alloy/chooser_skills_check.gd").new()
 		return _skills_probe.begin(session, creator, receipt)
 	if not receipt.has("finalView"):
-		if _spells_accept != null:
-			var result: String = _spells_accept.finish(creator, receipt, panel)
+		if _package_retry != null:
+			var result: String = _package_retry.finish(creator, receipt, panel)
 			if not result.is_empty(): return result
+			if receipt.has("domains") and not receipt.has("domainsOK"):
+				receipt.erase("finalView")
+				_package_retry = preload("res://tools/alloy/chooser_domains_check.gd").new()
+				return _package_retry.begin(session, creator, receipt)
 		else:
 			if _feats_probe != null:
 				if _spells_probe == null: return "Feats OK skipped the Spells trial"
@@ -402,10 +406,12 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 				if not failure.is_empty(): return failure
 			var returned: String = _skills_probe.finish(creator, receipt, panel)
 			if not returned.is_empty() or not receipt.has("finalView"): return returned
+			receipt.erase("finalView")
 			if _spells_probe != null:
-				receipt.erase("finalView")
-				_spells_accept = preload("res://tools/alloy/chooser_spells_accept_check.gd").new()
-				return _spells_accept.begin(session, creator, receipt)
+				_package_retry = preload("res://tools/alloy/chooser_spells_accept_check.gd").new()
+			else:
+				_package_retry = preload("res://tools/alloy/chooser_domains_check.gd").new()
+			return _package_retry.begin(session, creator, receipt)
 		_final_panel = int(panel.panel)
 		Pointer._button(session.root, box.get_center(), true)
 		receipt.picks.append(2)

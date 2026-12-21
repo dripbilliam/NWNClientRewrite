@@ -41,11 +41,7 @@ func assemble() -> void:
 	for tag in Layout.BUTTONS:make_button(tag,plan.entries[tag])
 func set_context(model: Dictionary,recommended: bool,active_text,art,value_scope: Array,retain_selection: bool=false) -> void:
 	if closed:return
-	var old_chosen:=state.chosen.duplicate();var old_available:=state.available_ids.duplicate();var old_help:=[state.help_title,state.help_description];var old_focus:=[state.selected_available,state.selected_chosen]
-	retire_input();clear_rows();scope=value_scope.duplicate();state.reset(model);can_recommend=recommended;data_text=active_text;data_art=art
-	var old_ids:=old_chosen+old_available;var current_ids:=state.available_ids.duplicate();old_ids.sort();current_ids.sort()
-	if retain_selection and old_ids==current_ids:
-		state.chosen=old_chosen;state.available_ids=old_available;state.help_title=int(old_help[0]);state.help_description=int(old_help[1]);state.selected_available=int(old_focus[0]);state.selected_chosen=int(old_focus[1])
+	retire_input();clear_rows();scope=value_scope.duplicate();state.rebind(model,retain_selection);can_recommend=recommended;data_text=active_text;data_art=art
 	refresh()
 func clear_rows() -> void:
 	for icon in icons:

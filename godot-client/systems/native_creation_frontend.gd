@@ -323,7 +323,16 @@ func configure(painter,text,base_catalog,cache_path: String) -> void:
 	school=preload("res://systems/native_school_chooser.gd").new();surface.add_child(school);school.configure(painter,text,base_catalog,cache_path);school.prepared.connect(place);school.finished.connect(school_result);school.start()
 	# Original9c69a0 constructs this class-dependent child on demand. Keep
 	# its preparation off the ordinary pregame/character-picker startup path.
-	domains=preload("res://systems/native_domains_chooser.gd").new();surface.add_child(domains);domains.configure(painter,text,base_catalog,cache_path);domains.prepared.connect(place);domains.finished.connect(domains_result)
+	if alloy_creator!=null:
+		domains=load("res://tools/alloy/cx_creation_domains.gd").new()
+		add_child(domains)
+		domains.setup(alloy_creator,self,text,base_catalog)
+	else:
+		domains=preload("res://systems/native_domains_chooser.gd").new()
+		surface.add_child(domains)
+		domains.configure(painter,text,base_catalog,cache_path)
+		domains.prepared.connect(place)
+	domains.finished.connect(domains_result)
 	if alloy_creator!=null:
 		spells=load("res://tools/alloy/cx_creation_spells.gd").new()
 		add_child(spells)
@@ -511,7 +520,14 @@ func bind_domains(value_scope: Array,values: Dictionary,recommended: bool,active
 	if changed and not domains_applying and child=="package-domains" and scope==domains_scope:
 		serial+=1;ticket=scope+[serial,child];open_domains(preserve)
 	return true
-func open_domains(preserve: bool=false) -> void:domains.set_context(domains_context,domains_recommended,domains_text,domains_art,ticket,preserve);domains.open();domains.start()
+func open_domains(preserve:=false,bind:=true) -> void:
+	if alloy_creator!=null:
+		if bind: domains.set_context(domains_context,domains_recommended,domains_text,ticket,preserve)
+		domains.open_choice()
+	else:
+		if bind: domains.set_context(domains_context,domains_recommended,domains_text,domains_art,ticket,preserve)
+		domains.open()
+		if bind: domains.start()
 func bind_spells(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,enter: Callable,edit: Callable,commit: Callable) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
 	var text_revision: int=int(active_text.revision) if active_text!=null else -1
@@ -596,6 +612,7 @@ func alloy_dialog():
 		"packagesbutton":return packages
 		"package-configuration":return skills
 		"package-feats":return feats
+		"package-domains":return domains
 		"package-spells":return spells
 	return null
 
@@ -604,6 +621,7 @@ func open_child(tag: String,code: int=0x8010) -> void:
 	# Configure changes the package and resets ranks while its own panel
 	# still owns the draft. Publish Skills from that result before admission.
 	if alloy_creator!=null and tag=="package-configuration": alloy_creator.bind_source_skills()
+	if alloy_creator!=null and tag=="package-domains": alloy_creator.bind_source_domains()
 	serial+=1; child=tag; ticket=scope+[serial,tag]; main.dismiss()
 	if alloy_creator!=null: surface.visible=alloy_dialog()==null
 	if is_instance_valid(status_view):status_view.dismiss()
@@ -794,7 +812,7 @@ func domains_result(accepted: bool,selected: Array,value_ticket: Array) -> void:
 	if not owns(value_ticket) or child!="package-domains" or not domains_commit.is_valid():return
 	domains_applying=true;var result: Variant=domains_commit.call(accepted,selected,scope.duplicate());domains_applying=false
 	if not owns(value_ticket):return
-	if not result is Dictionary or not result.get("accepted",false):domains.open();return
+	if not result is Dictionary or not result.get("accepted",false):open_domains(false,false);return
 	if not accepted:accept_child(value_ticket,3)
 	else:retire_child();open_child(str(result.next),int(result.code))
 func spells_action(operation: String,id: int,value_ticket: Array) -> void:
