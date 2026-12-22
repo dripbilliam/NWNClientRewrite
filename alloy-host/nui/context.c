@@ -33,6 +33,7 @@ _Static_assert(NK_COMMAND_SCISSOR == 1 && NK_COMMAND_RECT_FILLED == 5 && NK_COMM
 
 /* NkWindow.Name spans 64 bytes. NuiWindows uses a 0x400-byte scratch window.
  * NkCommand.Colours reads contiguous spans for multi-colour and text. */
+_Static_assert(NK_KEY_F12 == 42 && NK_KEY_MAX == 43, "nk_keys");
 _Static_assert(NK_WINDOW_MAX_NAME == 64 && sizeof(struct nk_window) <= 0x400, "NUI window");
 _Static_assert(sizeof(nk_size) == 8 && sizeof(struct nk_rect) == 16 &&
                sizeof(struct nk_color) == 4 && offsetof(struct nk_color, a) == 3, "NUI command fields");
@@ -60,7 +61,26 @@ struct nui_inputs {
     void (*clear)(struct nk_context *);
     struct nk_context **context_slot;
     void (*widget_space)(struct nk_rect *, const struct nk_context *, struct nk_window *, int);
+    nk_bool (*hovered)(const struct nk_context *);
 };
+
+API const struct nk_user_font *nwn_nui_font(const struct nk_context *ctx)
+{
+    return ctx->style.font;
+}
+
+API const struct nk_input *nwn_nui_input(const struct nk_context *ctx)
+{
+    return &ctx->input;
+}
+
+API struct nk_rect nwn_nui_scissor(struct nk_command_buffer *canvas, struct nk_rect bounds)
+{
+    struct nk_rect previous = canvas->clip, clip;
+    nk_unify(&clip, &previous, bounds.x, bounds.y, bounds.x + bounds.w, bounds.y + bounds.h);
+    nk_push_scissor(canvas, clip);
+    return previous;
+}
 
 API void nwn_nui_release(struct nwn_nui *n)
 {
@@ -92,9 +112,9 @@ API struct nwn_nui *nwn_nui_bake(void *ttf, int len, float height, const void **
     return n;
 }
 
-API int nwn_nui_attach(struct nwn_nui *n, int texture, struct nui_inputs *out)
+API int nwn_nui_attach(struct nwn_nui *n, int texture, struct nui_inputs *out, size_t bytes)
 {
-    if (!n || !texture || !out || !n->atlas.pixel || n->initialized) return 0;
+    if (!n || !texture || !out || bytes != sizeof(*out) || !n->atlas.pixel || n->initialized) return 0;
     nk_font_atlas_end(&n->atlas, nk_handle_id(texture), &n->solid);
     nk_font_atlas_cleanup(&n->atlas);
     if (!nk_init_default(&n->ctx, &n->font->handle)) return 0;
@@ -103,7 +123,7 @@ API int nwn_nui_attach(struct nwn_nui *n, int texture, struct nui_inputs *out)
     if (!n->ctx.memory.memory.ptr || !n->cmds.memory.ptr) return 0;
     n->active = &n->ctx;
     *out = (struct nui_inputs){n->active, &n->cmds, &n->solid, nk_convert, nk_clear,
-                               &n->active, nk_layout_widget_space};
+                               &n->active, nk_layout_widget_space, nk_window_is_any_hovered};
     return 1;
 }
 

@@ -364,7 +364,7 @@ internal static class NuiInputCheck
             throw new InvalidOperationException("Another NUI context could replace or release the active one.");
     }
 
-    internal static string Run(string juiPath, string keyPath, string childPath)
+    internal static string Run(string juiPath, string keyPath, string childPath, string? installedLabel = null)
     {
         using var resources = new CX.MdlCheck.KeyBif(keyPath);
         using var child = JsonDocument.Parse(File.ReadAllBytes(childPath));
@@ -411,6 +411,7 @@ internal static class NuiInputCheck
             if (!announcements.SequenceEqual(new[] { 1, 0, 1, 0 }))
                 throw new InvalidOperationException($"Policy announcements [{string.Join(", ", announcements)}].");
             Console.WriteLine("NUI input policy transitions=1,0,1,0 stale=refused callback-failures=2 active-release=clean");
+            ServerNuiCheck.Run(vk, scene, log, juiPath, Path.Combine(Path.GetDirectoryName(childPath)!, "session.json"), installedLabel);
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
         }
         finally { AlloyRenderer.ClosePreview(); }

@@ -52,6 +52,8 @@ if($AlloyRenderer -and ($CustomRenderer -or $Headless -or $DenseRendererCheck)){
  throw 'AlloyRenderer requires a graphical client without CustomRenderer or DenseRendererCheck.'
 }
 if($AlloyLiveCheck -and -not $AlloyRenderer){throw 'AlloyLiveCheck requires -AlloyRenderer.'}
+$serverNuiTrial = $env:NWNANALOG_ALLOY_NUI_CHECK -ceq '1'
+if($serverNuiTrial -and -not $AlloyLiveCheck){throw 'The server NUI trial requires the isolated Alloy launcher.'}
 if($DenseRendererCheck -or $AlloyLiveCheck){
  $denseAllowed=@('LocalOnly','Server','Run','ShadowLights','DetailedProfiling')
  if($AlloyLiveCheck){$denseAllowed+=@('AlloyLiveCheck','AlloyRenderer')}
@@ -103,8 +105,13 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  if($combatTextTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_COMBAT_TEXT_CHECK'
  })){throw 'The combat text fixture requires its own solo visit.'}
- $trialModule = if($combatTextTrial){'GodotFeedback1'}elseif($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
- if(($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
+ if($serverNuiTrial -and ($env:NWNANALOG_ALLOY_SELF_CHECK -cne '1' -or
+    $env:NWNANALOG_ALLOY_SELF_PROFILE -ne (Join-Path $nativeRoot ".cache/alloy-host/trial-profiles/$Run") -or
+    (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+      $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_SELF_CHECK'
+    }))){throw 'The server NUI check requires its own solo visit and private CX profile.'}
+ $trialModule = if($serverNuiTrial){'GodotNui6'}elseif($combatTextTrial){'GodotFeedback1'}elseif($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
+ if(($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial -or $serverNuiTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$' -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off')){
   throw "This HUD check requires the dedicated isolated $trialModule launcher."
@@ -123,6 +130,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
   if($interactTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/interact-trials/$Run"}
   if($combatTextTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/combat-text-trials/$Run"}
+  if($serverNuiTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/nui-trials/$Run"}
   if($associateTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/associate-inventory-trials/$Run"}
   if($effectTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/effect-icon-trials/$Run"}
   if($playersTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/players-trials/$Run"}
@@ -148,7 +156,15 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
    throw "The isolated $trialModule renderer trial process does not match its launch receipt."
   }
  }
- if($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial -or $interactTrial){
+ if($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial -or $interactTrial -or $serverNuiTrial){
+  if($serverNuiTrial){
+   if($denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo NUI trial.'}
+   foreach($name in 'override/godot_nui_jui.jui','client/override/godot_nui_jui.jui'){
+    if((Get-FileHash -LiteralPath (Join-Path $activeHome $name)).Hash -ne '0681DDA6631D46B142C472B081FE9F5E8D3507193641694025521E4CD72595C8'){
+     throw 'The server NUI trial requires the original grandchild JUI in both catalogs.'
+    }
+   }
+  }
   if($interactTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo Interact trial.'}
   if($storeTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){
    throw 'Expected the isolated solo merchant trial.'
@@ -162,6 +178,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   }
   if($combatTextTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo feedback trial.'}
   $moduleHash=if($flightTrial){'822370BFD2812E134F4D5E984919B0DE36CB034B336A74A6D52840DA53533CFE'}
+              elseif($serverNuiTrial){'71623937F71BF943C8437FAAEB130280251F2327B2636F4DA614A6FC70BD869B'}
               elseif($cameraAttachTrial){'C33BA392FEC3632BAF4ACFB2A72803F64B31E8C89988B65C66D56E2911D93722'}
               elseif($interactTrial){'FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'}
               elseif($combatTextTrial){'0923E003EF612D80E5B1423661B05AB6492CBC4FF95EDF7E9857751B3FE2A237'}
@@ -187,6 +204,9 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
 if($DirectHandoffCheck-or$LevelUpSourceCheck-or$ScriptFloatingCheck-or$ScriptFloatingVisual){
  . (Join-Path $PSScriptRoot 'tools/native-level-up-no-build.ps1')
  Assert-NativeLevelUpNoBuild -Root $PSScriptRoot
+}elseif($serverNuiTrial){
+ # Keep the installed client and its loaded extension files untouched.
+ & (Join-Path $PSScriptRoot 'tools/alloy/stage-nui-check.ps1') -Run $Run
 }else{
  & (Join-Path $PSScriptRoot 'tools/build-window-modes.ps1')
  if(-not$GdParticles){& (Join-Path $PSScriptRoot 'tools/ensure-particle-kernel.ps1')}
@@ -243,8 +263,10 @@ if(-not$Headless){
  if($nativeSecondaryScreen-ge0){$nativeStart.ArgumentList.Add('--native-screen='+$nativeSecondaryScreen)}
 }
 if($AlloyRenderer){
- & (Join-Path $nativeRoot 'alloy-host/build.ps1')
- & (Join-Path $PSScriptRoot 'tools/alloy/ensure-alloy.ps1')
+ if(-not $serverNuiTrial){
+  & (Join-Path $nativeRoot 'alloy-host/build.ps1')
+  & (Join-Path $PSScriptRoot 'tools/alloy/ensure-alloy.ps1')
+ }
  $nativeStart.ArgumentList.Add('--alloy-renderer')
 }
 if($LocalOnly-and-not($MenuCheck-or$LocalCheck-or$ActionCheck-or$CreationCheck-or$DirectHandoffCheck-or$LevelUpSourceCheck-or$ScriptFloatingCheck-or$ScriptFloatingVisual)){$nativeStart.ArgumentList.Add('--local-only')}

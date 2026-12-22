@@ -2213,9 +2213,10 @@ func run() -> void:
 		var journal := OS.get_environment("NWNANALOG_ALLOY_JOURNAL_CHECK") == "1"
 		var conversation_trial := OS.get_environment("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1"
 		var store_trial := OS.get_environment("NWNANALOG_ALLOY_STORE_CHECK") == "1"
+		var server_nui := OS.get_environment("NWNANALOG_ALLOY_NUI_CHECK") == "1"
 		var identify_trial := OS.get_environment("NWNANALOG_ALLOY_IDENTIFY_CHECK") == "1"
 		var players_trial := OS.get_environment("NWNANALOG_ALLOY_PLAYERS_CHECK") == "1"
-		if int(associate) + int(effects) + int(journal) + int(identify_trial) + int(store_trial) + int(players_trial) + int(conversation_trial) > 1:
+		if int(associate) + int(effects) + int(journal) + int(identify_trial) + int(store_trial) + int(players_trial) + int(conversation_trial) + int(server_nui) > 1:
 			fail("Select a single isolated Alloy fixture")
 			return
 		var trial := "live_check"
@@ -2224,6 +2225,7 @@ func run() -> void:
 		elif journal: trial = "journal_check"
 		elif conversation_trial: trial = "conversation_check"
 		elif store_trial: trial = "store_check"
+		elif server_nui: trial = "server_nui_check"
 		elif identify_trial: trial = "identify_check"
 		elif players_trial: trial = "players_live_check"
 		var live_check := load("res://tools/alloy/" + trial + ".gd") as GDScript
@@ -2408,6 +2410,9 @@ func open_startup_menu() -> void:
 	if server_browser.wanted: server_browser.close()
 	character_lobby.panel.hide(); render_menu.open(false); label.text=""
 	var ui=render_menu.pregame; var deadline:=Time.get_ticks_msec()+10000
+	# The isolated NUI visit uses a new client directory with no startup cache.
+	if OS.get_cmdline_user_args().has("--alloy-live-check") and OS.get_environment("NWNANALOG_ALLOY_NUI_CHECK") == "1":
+		deadline = Time.get_ticks_msec() + 60000
 	var graphical := DisplayServer.get_name()!="headless"
 	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or graphical and (not ui.main.art_ready() or not ui.main.is_visible_in_tree())): await process_frame
 	if closing: return
@@ -3669,7 +3674,7 @@ func target_selection_sight_clear(from: Vector3, to: Vector3) -> bool:
 	return query.call([from.x, -from.z, from.y], [to.x, -to.z, to.y]) == null
 
 func apply_nui_scrolling() -> void:
-	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.nui):
+	if is_instance_valid(gameplay_ui) and not gameplay_ui.alloy_party and is_instance_valid(gameplay_ui.nui):
 		gameplay_ui.nui.set_nui_scrolling(render_settings.nui_smooth_scroll, render_settings.nui_visible_rows,
 			render_settings.nui_clear_scrollbars)
 

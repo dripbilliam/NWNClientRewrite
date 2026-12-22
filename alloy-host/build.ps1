@@ -95,6 +95,8 @@ if ($CheckNuiInputs) {
     $child = Join-Path $out 'child.json'
     & node "$PSScriptRoot/nui/check-child.mjs" $child
     if ($LASTEXITCODE) { throw 'Failed to read the installed child window.' }
+    & node "$PSScriptRoot/nui/check-session.mjs" (Join-Path $out 'session.json')
+    if ($LASTEXITCODE) { throw 'Failed to capture decoded NUI fixture inputs.' }
     $nuiKey = Join-Path $root '../FullDecomp/NwnRootInstall/data/nwn_base.key'
     if (-not (Test-Path -LiteralPath $nuiKey)) { throw 'Missing installed base key for the NUI draw check.' }
 }

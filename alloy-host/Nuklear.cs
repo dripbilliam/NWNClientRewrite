@@ -29,4 +29,29 @@ internal static class Nuklear
     [DllImport(Lib)] internal static extern void nk_label(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, uint alignment);
     [DllImport(Lib)] internal static extern int nk_button_label(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string label);
     [DllImport(Lib)] internal static extern void nk_end(nint context);
+
+    internal const uint NoScrollbar = 32, NoInput = 1024;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Scroll { public float X, Y; }
+
+    [DllImport(Lib)] internal static extern void nk_input_scroll(nint context, Scroll delta);
+    [DllImport(Lib)] internal static extern void nk_input_unicode(nint context, uint codepoint);
+    [DllImport(Lib)] internal static extern void nk_input_key(nint context, int key, int down);
+    [DllImport(Lib)] internal static extern Bounds nk_window_get_bounds(nint context);
+    [DllImport(Lib)] internal static extern void nk_window_set_bounds(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, Bounds bounds);
+    [DllImport(Lib)] internal static extern int nk_window_is_closed(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Lib)] internal static extern void nk_window_close(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Lib)] internal static extern void nk_window_collapse(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int state);
+    [DllImport(Lib)] internal static extern int nk_window_is_collapsed(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Lib)] internal static extern void nk_layout_row_template_begin(nint context, float height);
+    [DllImport(Lib)] internal static extern void nk_layout_row_template_push_dynamic(nint context);
+    [DllImport(Lib)] internal static extern void nk_layout_row_template_push_variable(nint context, float minWidth);
+    [DllImport(Lib)] internal static extern void nk_layout_row_template_push_static(nint context, float width);
+    [DllImport(Lib)] internal static extern void nk_layout_row_template_end(nint context);
+    [DllImport(Lib)] internal static extern int nk_group_begin(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, uint flags);
+    [DllImport(Lib)] internal static extern void nk_group_end(nint context);
+    [DllImport(Lib)] internal static extern void nk_spacer(nint context);
+    [DllImport(Lib)] internal static extern void nk_widget_disable_begin(nint context);
+    [DllImport(Lib)] internal static extern void nk_widget_disable_end(nint context);
 }

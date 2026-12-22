@@ -1,0 +1,275 @@
+using System.Text;
+using System.Text.Json;
+using CX.Alloy.Db;
+using CX.Framework;
+using CX.Ui;
+using static NWNAnalog.AlloyHost.Nuklear;
+
+namespace NWNAnalog.AlloyHost;
+
+// Lifetime is the accepted connection. The catalog can change on area entry.
+// No borrowed resource or engine pointers are stored with the server JSON.
+internal sealed unsafe class ServerNuiSession : IDisposable
+{
+    private readonly NuklearContext _owner;
+    private readonly Dictionary<int, ServerNuiBody> _windows = [];
+    private readonly Queue<(int Token, long Serial, string Body, bool Close)> _outbound = [];
+    private readonly Queue<byte[]> _incoming = [];
+    private readonly Func<uint, string> _text;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private long _lastSerial;
+    private bool _closed, _visible;
+    private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
+    private int _mouseX, _mouseY;
+    internal NuklearContext Owner => _owner;
+    internal ServerNuiBody? Find(int token) => _windows.GetValueOrDefault(token);
+    internal int Count => _windows.Count;
+    internal int Pending => _incoming.Count;
+    internal bool Editing => _windows.Values.Any(body => body.Editing);
+    internal int Submitted { get; private set; }
+    internal ServerNuiProbe? Probe { get; init; }
+    internal int Resources { get; private set; }
+    internal int Applied { get; private set; }
+
+    internal ServerNuiSession(ExtenderLog log, Func<uint, string> text)
+    {
+        _text = text;
+        using var ttf = typeof(Program).Assembly.GetManifestResourceStream("DejaVuSans")
+            ?? throw new InvalidDataException("The NUI font is missing.");
+        byte[] font = new byte[checked((int)ttf.Length)];
+        ttf.ReadExactly(font);
+        _owner = new NuklearContext(log, font, 16);
+        try
+        {
+            _owner.Bind();
+            nk_input_begin(_owner.Live.Context);
+        }
+        catch { _owner.Dispose(); throw; }
+    }
+
+    internal void Receive(ReadOnlySpan<byte> json)
+    {
+        ObjectDisposedException.ThrowIf(_closed, this);
+        if (json.IsEmpty || json.Length > 1024 * 1024)
+            throw new InvalidDataException("Invalid NUI session frame.");
+        _incoming.Enqueue(json.ToArray());
+    }
+
+    private ServerNuiBody? Current(int token, long serial) =>
+        _windows.TryGetValue(token, out var body) && body.Document.Serial == serial ? body : null;
+
+    // A queued click or bind cannot survive replacement, even if the server
+    // immediately reuses both the token and the original author-supplied ID.
+    internal string? Next()
+    {
+        ObjectDisposedException.ThrowIf(_closed, this);
+        while (_outbound.TryDequeue(out var entry))
+        {
+            if (Current(entry.Token, entry.Serial) is not { } owner) continue;
+            if (entry.Close)
+            {
+                // The original sender withdraws a client-closed window
+                // itself. A second destroy is not guaranteed on the wire.
+                _windows.Remove(entry.Token);
+                owner.Dispose();
+            }
+            return entry.Body;
+        }
+        return null;
+    }
+
+    private string ReadJui(IResourceSource catalog, string resref)
+    {
+        var data = catalog.Read(resref, 2083) ?? throw new InvalidDataException("Missing server JUI resource.");
+        ReadOnlySpan<byte> bytes = data;
+        int end = bytes.IndexOf((byte)0);
+        if (end >= 0) bytes = bytes[..end];
+        if (bytes.Length > 4 * 1024 * 1024) throw new InvalidDataException("JUI exceeds parser capacity.");
+        if (bytes.StartsWith(Encoding.UTF8.Preamble)) bytes = bytes[3..];
+        ++Resources;
+        return Utf8.GetString(bytes);
+    }
+
+    private static (int Token, long Serial) Identity(JsonElement item)
+    {
+        int token = item.GetProperty("token").GetInt32();
+        long serial = item.GetProperty("nativeSerial").GetInt64();
+        if (token == 0 || serial is <= 0 or > 9007199254740991) throw new InvalidDataException("Missing NUI window identity.");
+        return (token, serial);
+    }
+
+    private void Apply(JsonElement message, IResourceSource catalog)
+    {
+        if (message.GetProperty("major").GetInt32() != 55) throw new InvalidDataException("Expected a NUI frame.");
+        var kind = message.GetProperty("kind").GetString();
+        int minor = message.GetProperty("minor").GetInt32();
+        if (kind == "nui-binds" && minor == 4)
+        {
+            foreach (var update in message.GetProperty("updates").EnumerateArray())
+            {
+                var (owner, lifetime) = Identity(update);
+                Current(owner, lifetime)?.Document.Update(update.GetProperty("bind").GetString()!,
+                    update.GetProperty("value"));
+            }
+            return;
+        }
+        var (token, serial) = Identity(message);
+        switch (kind, minor)
+        {
+            case ("nui-create", 1):
+                if (serial <= _lastSerial) return;
+                string id = message.GetProperty("id").GetString()!;
+                string json = message.GetProperty("format").GetInt32() switch
+                {
+                    1 => message.GetProperty("layout").GetRawText(),
+                    0 => ReadJui(catalog, message.GetProperty("resref").GetString()!),
+                    _ => throw new InvalidDataException("Unknown server NUI document format.")
+                };
+                _edges.Clear();
+                if (_windows.Remove(token, out var old)) old.Dispose();
+                var window = new ServerNuiWindow(_owner.Live.Context, token, serial, id, json,
+                    (body, close) => _outbound.Enqueue((token, serial, body, close)));
+                try { _windows.Add(token, new ServerNuiBody(window, _text)); }
+                catch { window.Dispose(); throw; }
+                _lastSerial = serial;
+                break;
+            case ("nui-destroy", 2):
+                if (Current(token, serial) is { } closing)
+                {
+                    _edges.Clear();
+                    _windows.Remove(token);
+                    closing.Dispose();
+                }
+                break;
+            case ("nui-layout", 5):
+                if (Current(token, serial) is { } target)
+                {
+                    _edges.Clear();
+                    // Other controls still hold this window's images. Sweep only
+                    // the unused references once the updated body has run.
+                    target.Document.Replace(message.GetProperty("element").GetString()!, message.GetProperty("layout"));
+                }
+                break;
+            default: throw new InvalidDataException("Unknown NUI message.");
+        }
+    }
+
+    // Drain in wire order once the real area catalog is available. In particular
+    // a 55/4 received during entry must not overtake a resource-backed create.
+    internal void Drain(IResourceSource catalog)
+    {
+        ObjectDisposedException.ThrowIf(_closed, this);
+        while (_incoming.TryDequeue(out var data))
+        {
+            using var json = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 132 });
+            Apply(json.RootElement, catalog);
+            ++Applied;
+        }
+    }
+
+    internal void Update(IResourceSource catalog)
+    {
+        Drain(catalog);
+        foreach (var body in _windows.Values)
+            body.Document.Tick();
+        Probe?.ReadBindings(_windows.Values);
+    }
+
+    internal void QueueWindows(int width, int height, bool visible = true)
+    {
+        if (!visible && _visible) Pointer(_mouseX, _mouseY, -3, false, 0);
+        _visible = visible;
+        if (!visible) return;
+        var ctx = _owner.Live.Context;
+        // The native button reads down && clicked. Deliver rapid down/up edges
+        // on distinct input passes, including when both arrived during a load.
+        int delivered = 0;
+        while (_edges.TryPeek(out var edge) && (delivered & (1 << edge.Button)) == 0)
+        {
+            _edges.Dequeue();
+            delivered |= 1 << edge.Button;
+            nk_input_button(ctx, edge.Button, edge.X, edge.Y, edge.Down ? 1 : 0);
+        }
+        nk_input_end(ctx);
+        try
+        {
+            Probe?.Begin();
+            foreach (var body in _windows.Values)
+            {
+                if (Probe != null) body.InspectWidget = Probe.Observe;
+                if (body.Draw(ctx, width, height)) ++Submitted;
+            }
+        }
+        finally { nk_input_begin(ctx); }
+    }
+
+    internal bool Covers(int x, int y)
+    {
+        if (_closed || !_visible || _windows.Count == 0) return false;
+        var input = _owner.Live;
+        bool probe = x != _mouseX || y != _mouseY;
+        if (probe) nk_input_motion(input.Context, x, y);
+        try { return UiInputService.NuiOver(input.Context, (delegate* unmanaged<nint, int>)input.Hovered, x, y); }
+        finally { if (probe) nk_input_motion(input.Context, _mouseX, _mouseY); }
+    }
+
+    internal bool Pointer(int x, int y, int button, bool down, int scroll)
+    {
+        if (button is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
+        if (button == -1) return Covers(x, y);
+        var ctx = _owner.Live.Context;
+        if (button == -3)
+        {
+            // On focus loss drop the transitions too. A synthetic mouse-up
+            // must never activate a control on the next visible frame.
+            _edges.Clear();
+            for (int i = 0; i < 4; ++i) nk_input_button(ctx, i, x, y, 0);
+            for (int i = 1; i < 43; ++i) nk_input_key(ctx, i, 0);
+            nk_input_end(ctx);
+            nk_input_begin(ctx);
+            return false;
+        }
+        nk_input_motion(ctx, _mouseX = x, _mouseY = y);
+        bool over = Covers(x, y);
+        if (button >= 0 && (over || !down) && _visible && _windows.Count > 0)
+            _edges.Enqueue((button, down, x, y));
+        if (scroll != 0 && over) nk_input_scroll(ctx, new Scroll { Y = scroll });
+        return over;
+    }
+
+    internal bool Key(int key, bool down, int codepoint, int modifiers)
+    {
+        bool editing = Editing;
+        if (!editing && down) return false;
+        if ((uint)key >= 43 || !Rune.IsValid(codepoint)) throw new InvalidDataException("Invalid NUI keyboard event.");
+        var ctx = _owner.Live.Context;
+        if (key != 0) nk_input_key(ctx, key, down ? 1 : 0);
+        if (down && codepoint >= 32 && codepoint != 127 && (modifiers & 6) == 0)
+            nk_input_unicode(ctx, (uint)codepoint);
+        return editing;
+    }
+
+    internal void ReleaseArea()
+    {
+        if (_visible) Pointer(_mouseX, _mouseY, -3, false, 0);
+        _visible = false;
+        foreach (var body in _windows.Values) body.ReleaseImages();
+    }
+
+    public void Dispose()
+    {
+        if (_closed) return;
+        try
+        {
+            foreach (var body in _windows.Values) body.Dispose();
+        }
+        finally
+        {
+            _windows.Clear();
+            _incoming.Clear();
+            _outbound.Clear();
+            _owner.Dispose();
+            _closed = true;
+        }
+    }
+}

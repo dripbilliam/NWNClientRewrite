@@ -1,0 +1,114 @@
+'use strict';
+
+// GodotNui6 only. Keep successful sends and server responses distinct. Never
+// put the game packets, window contents or player details in the trial report.
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const endpoint = '127.0.0.1:5135';
+const command = '-native-nui';
+
+function attach(report, session, connection, Reader, readNuiJson, current) {
+ if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
+ const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
+ const {world} = session;
+ let actor;
+ const scoped = () => current() && !session.closed && world === session.world && world.players.size === 1 &&
+  report.fixtureRequests === 1 && p.generation === session.areaGeneration && p.areaId === world.areaId &&
+  actor === world.localObjectId;
+ const owns = (id, token) => {
+  const live = world.nui.windows.get(token);
+  return live?.id === id && positive(live.serial) && live.serial === p[id];
+ };
+ const reject = () => {
+  p.rejected = true;
+  throw Error('Unexpected server NUI trial action or scope');
+ };
+ const requireStep = (name, allowed) => {
+  if (p[name] || !allowed) reject();
+  p[name] = true;
+ };
+
+ const send = session.peer.sendGameMessage.bind(session.peer);
+ session.peer.sendGameMessage = async (bytes, ...options) => {
+  const major = bytes[1], minor = bytes[2];
+  if (bytes[0] !== 112 || (major !== 9 && major !== 55)) return send(bytes, ...options);
+  const r = new Reader(1);
+  if (!r.setReadMessage(bytes.subarray(3), bytes.length - 3, 0xffffffff, 1)) reject();
+  const text = () => new TextDecoder().decode(r.readCExoString().bytes);
+  if (major === 9) {
+   p.generation = session.areaGeneration;
+   p.areaId = world.areaId;
+   actor = world.localObjectId;
+   requireStep('chat', minor === 1 && text() === command && positive(actor) && scoped());
+  } else {
+   if (!p.chat || !scoped() || ![3,4].includes(minor) || r.readInt() !== 1) reject();
+   const token = r.readInt(), live = world.nui.windows.get(token);
+   if (!live || !owns(live.id, token)) reject();
+   if (minor === 4) {
+    const bind = text(), value = readNuiJson(r), index = r.readInt();
+    if (bind === 'check') requireStep('check', live.id === 'root' && p.initialCheck && p.caption &&
+     p.count === 2000 && value === true && index === -1);
+   } else {
+    const type = text(), element = text(), index = r.readInt();
+    readNuiJson(r);
+    if (type === 'open' && live.id === 'root') requireStep('open', element === '_window_' && index === -1);
+    if (type === 'range' && live.id === 'root' && element === 'rows') p.rangeEvents++;
+    if (type === 'click') {
+     if (element === 'row') {
+      requireStep('row', live.id === 'root' && p.echoCheck && index >= 0 && index < p.count);
+      p.rowIndex = index;
+     } else if (element === 'next') requireStep('next', live.id === 'root' && p.replaced && index === -1);
+     else if (element === 'third') requireStep('third', live.id === 'child' && p.toolbar && index === -1);
+    }
+   }
+  }
+  if (r.messageReadUnderflow() || r.messageReadOverflow()) reject();
+  p.writes++;
+  const result = await send(bytes, ...options);
+  p.sent++;
+  return result;
+ };
+
+ session.on('message', ({message:m, areaGeneration}) => {
+  if (!current()) return;
+  if (world.players.size > 1) reject();
+  if (m.major !== 55) return;
+  if (!p.chat || !scoped() || areaGeneration !== p.generation) reject();
+  if (m.minor === 1 && m.kind === 'nui-create') {
+   const live = world.nui.windows.get(m.token);
+   const allowed = m.id === 'root' ? m.format === 1 && m.layout?.root?.type === 'col' :
+    m.id === 'child' || m.id === 'toolbar' ? p.next && m.format === 1 :
+    m.id === 'grandchild' && p.third && m.format === 0 && m.resref === 'godot_nui_jui';
+   if (!allowed || p[m.id] || live?.id !== m.id || !positive(live.serial)) reject();
+   p[m.id] = live.serial;
+  } else if (m.minor === 4 && m.kind === 'nui-binds') {
+   for (const {token, bind, value} of m.updates) {
+    if (!p.open || !owns('root', token)) continue;
+    if (bind === 'caption' && value === 'Native open event accepted') p.caption = true;
+    if (bind === 'count' && value === 2000) p.count = value;
+    if (bind === 'check' && value === false && !p.check) p.initialCheck = true;
+    if (bind === 'echo_check' && value === true && p.check) p.echoCheck = true;
+   }
+  } else if (m.minor === 5 && m.kind === 'nui-layout' && m.element === 'replace') {
+   requireStep('replaced', p.row && owns('root', m.token) && m.layout?.id === 'replaced' &&
+    m.layout.type === 'label' && m.layout.value === 'Native group replacement accepted');
+  }
+ });
+}
+
+function verify(report, value) {
+ const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
+ return !!(p && !p.rejected && positive(p.connection) && positive(p.generation) && report.areas?.length === 1 &&
+  area.connection === p.connection && area.id === p.areaId && area.generation === p.generation &&
+  report.alloyRenderer === true && report.endpoint === endpoint && report.publicConnections === 0 &&
+  !report.failure && !report.forcedNativeStop && report.nativeExit === 0 && value.success === true &&
+  value.clean_exit === true && value.protocol_finish_ack === true && value.workers_remaining === 0 && !value.failure &&
+  trial?.success === true && !trial.failure && trial.kind === 'server-nui' && trial.functional_only === true &&
+  trial.step === 'disconnected' && trial.endpoint === endpoint && trial.generation === p.generation &&
+  trial.fixtureRequests === 1 && report.fixtureRequests === 1 && p.chat && p.open && p.caption && p.initialCheck &&
+  p.count === 2000 && p.check && p.echoCheck && p.row && p.rowIndex === trial.rowIndex && p.replaced &&
+  p.next && p.third && [p.root,p.child,p.toolbar,p.grandchild].every(positive) &&
+  new Set([p.root,p.child,p.toolbar,p.grandchild]).size === 4 && p.writes > 0 && p.sent === p.writes &&
+  last?.generation === -1 && last.nui === null && last.faults === 0);
+}
+
+module.exports = {attach, verify, command};

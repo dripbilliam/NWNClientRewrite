@@ -10,6 +10,7 @@ param(
  [string]$InvitationCase='replies',
  [switch]$EffectIcons,
  [switch]$CombatText,
+ [switch]$ServerNui,
  [switch]$Store,
  [switch]$StoreDrag,
  [switch]$StoreMenu,
@@ -37,6 +38,7 @@ if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
+if($ServerNui -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','ServerNui'})){throw 'Run the solo server NUI fixture separately.'}
 if($CombatText -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','CombatText'})){throw 'Run the solo combat text fixture separately.'}
 if($Conversation -and ($Journal -or $EffectIcons -or $Players -or $PlayerPeer -or $Invitations -or $Barter -or $Identify -or $Store)){
  throw 'Use the isolated Conversation fixture by itself with one player.'
@@ -49,7 +51,17 @@ if($Invitations -and -not $PlayerPeer){throw 'Invitations require the second iso
 if($Barter -and (-not $PlayerPeer -or $Invitations)){throw 'Barter requires -Players -PlayerPeer without invitations.'}
 if($PlayerPeer -and -not $Players){throw 'The participant requires the isolated Players trial.'}
 if($Players -and ($Journal -or $EffectIcons)){throw 'Use the isolated Players fixture by itself.'}
-if($Players){
+if($ServerNui){
+ $module='GodotNui6'
+ $fixture=Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotNui6.mod'
+ $hash='71623937F71BF943C8437FAAEB130280251F2327B2636F4DA614A6FC70BD869B'
+ $jui=Join-Path $root 'runtime-logs/local-multiplayer-server/override/godot_nui_jui.jui'
+ $juiHash='0681DDA6631D46B142C472B081FE9F5E8D3507193641694025521E4CD72595C8'
+ if((Get-FileHash -LiteralPath $jui).Hash -ne $juiHash){throw 'Unexpected server NUI grandchild resource.'}
+ $folder='nui-trials'
+ $label='Server NUI'
+ $prefix='nui-'
+}elseif($Players){
  $module='GodotPlayers8'
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotPlayers8.mod'
  $hash='FB7B70F447E09ECDC292ABD498BF71CE1F68BBC936BA23C14BB12E7FC78BE451'
@@ -167,6 +179,13 @@ for(const name of ['modules/GodotJournal2.mod','client/nwm/GodotJournal2.nwm'])
   [IO.File]::Copy($fixture,(Join-Path $trial $name),$false)
  }
 }
+if($ServerNui){
+ foreach($folderName in 'override','client/override'){
+  $dir=Join-Path $trial $folderName
+  $null=New-Item -ItemType Directory -Path $dir
+  [IO.File]::Copy($jui,(Join-Path $dir 'godot_nui_jui.jui'),$false)
+ }
+}
 @"
 [server.identity]
 name = "Owned Alloy $label"
@@ -178,6 +197,12 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
+$previous.NWNANALOG_ALLOY_NUI_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_CHECK','Process')
+if($ServerNui){
+ foreach($name in 'NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_SELF_PROFILE'){
+  $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
+ }
+}
 $previous.NWNANALOG_ALLOY_COMBAT_TEXT_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_COMBAT_TEXT_CHECK','Process')
 $previous.NWNANALOG_ALLOY_CONVERSATION_VARIANT=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_VARIANT','Process')
 $previous.NWNANALOG_ALLOY_CONVERSATION_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK','Process')
@@ -196,7 +221,8 @@ try{
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_VARIANT',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_COMBAT_TEXT_CHECK',$null,'Process')
- if($CombatText -or $EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_CHECK',$null,'Process')
+ if($ServerNui -or $CombatText -or $EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
    [Environment]::SetEnvironmentVariable($flag.Name,$null,'Process')
@@ -235,7 +261,12 @@ try{
  }while($true)
  $env:NWNANALOG_ALLOY_HUD_CHECK='1'
  $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
- if($Players){$env:NWNANALOG_ALLOY_PLAYERS_CHECK='1'}
+ if($ServerNui){
+  $env:NWNANALOG_ALLOY_NUI_CHECK='1'
+  $env:NWNANALOG_ALLOY_SELF_CHECK='1'
+  $env:NWNANALOG_ALLOY_SELF_PROFILE=$trialProfile
+ }
+ elseif($Players){$env:NWNANALOG_ALLOY_PLAYERS_CHECK='1'}
  elseif($Store){
   $env:NWNANALOG_ALLOY_STORE_CHECK='1'
   $env:NWNANALOG_ALLOY_JOURNAL_OVERFLOW='0'
@@ -260,7 +291,9 @@ try{
  & (Join-Path $client 'join-native.ps1') -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run $Run
  if($LASTEXITCODE -ne 0){throw "The $label client failed for $Run."}
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
- if($Players){
+ if($ServerNui){
+  if($report.success -ne $true -or $report.serverNuiVerified -ne $true){throw 'Incomplete CX server NUI verification.'}
+ }elseif($Players){
   if([bool]$report.barterFixture -ne [bool]$Barter -or ($Barter -and $report.barterVerified -ne $true)){throw 'Incomplete CX barter verification.'}
   if($Invitations -and $report.invitationCase -ne $InvitationCase){throw 'Wrong CX invitation trial.'}
   if($report.success -ne $true -or $report.playersVerified -ne $true -or $report.playersPeer -ne [bool]$PlayerPeer -or $report.invitationFixture -ne [bool]$Invitations){throw 'Incomplete CX Players verification.'}

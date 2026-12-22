@@ -14,7 +14,7 @@ internal sealed unsafe class NuklearContext : IDisposable
     internal struct Inputs
     {
         internal nint Context, Commands, NullTexture, Convert, Clear;
-        internal nint ContextSlot, WidgetSpace;
+        internal nint ContextSlot, WidgetSpace, Hovered;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -35,7 +35,7 @@ internal sealed unsafe class NuklearContext : IDisposable
 
     [DllImport(Library)] private static extern nint nwn_nui_bake(byte* bytes, int len, float height,
         out nint rgba, out int width, out int rows);
-    [DllImport(Library)] private static extern int nwn_nui_attach(nint owner, uint name, out Inputs inputs);
+    [DllImport(Library)] private static extern int nwn_nui_attach(nint owner, uint name, out Inputs inputs, nuint bytes);
     [DllImport(Library)] private static extern void nwn_nui_release(nint owner);
     [DllImport(Library)] private static extern nuint nwn_nui_queued(nint owner);
     [DllImport(Library)] private static extern Layout* nwn_nui_layout_checked(nuint bytes);
@@ -76,7 +76,7 @@ internal sealed unsafe class NuklearContext : IDisposable
             if (VkTextures.Create(vk, _atlas, Format.Rgba8, w, h, 1, false, sampler, "NUI font atlas").IsNull ||
                 !VkTextures.Upload(vk, _atlas, 0, pixels) || !VkTextures.Resident(_atlas))
                 throw new InvalidOperationException("CX refused the NUI font texture.");
-            if (nwn_nui_attach(_owner, _atlas, out _inputs) == 0 || _inputs.Context == 0 || _inputs.Commands == 0 ||
+            if (nwn_nui_attach(_owner, _atlas, out _inputs, (nuint)sizeof(Inputs)) == 0 || _inputs.Hovered == 0 || _inputs.Context == 0 || _inputs.Commands == 0 ||
                 _inputs.Convert == 0 || _inputs.Clear == 0 || _inputs.NullTexture == 0 ||
                 _inputs.ContextSlot == 0 || *(nint*)_inputs.ContextSlot != _inputs.Context || _inputs.WidgetSpace == 0 ||
                 *(uint*)_inputs.NullTexture != _atlas)

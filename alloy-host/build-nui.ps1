@@ -29,7 +29,29 @@ try {
     $exports = @(
         'nk_input_begin','nk_input_motion','nk_input_button','nk_input_end','nk_begin_titled','nk_end','nk_window_find',
         'nk_layout_space_begin','nk_layout_space_end','nk_layout_space_push',
-        'nk_layout_row_dynamic','nk_widget_bounds','nk_label','nk_button_label'
+        'nk_layout_row_dynamic','nk_widget_bounds','nk_label','nk_button_label',
+        'nk_input_scroll','nk_input_unicode','nk_input_key',
+        'nk_window_is_closed','nk_window_close','nk_window_collapse','nk_window_get_bounds','nk_window_set_bounds',
+        'nk_window_is_collapsed','nk_layout_row_template_begin','nk_layout_row_template_push_dynamic',
+        'nk_layout_row_template_push_variable','nk_layout_row_template_push_static','nk_layout_row_template_end',
+        'nk_group_begin','nk_group_end','nk_spacer',
+        'nk_widget_disable_begin','nk_widget_disable_end','nk_list_view_begin',
+        'nk_list_view_end',
+        'nk_checkbox_label','nk_selectable_label','nk_option_label',
+        'nk_slider_int','nk_slider_float','nk_progress',
+        'nk_combo_begin_label','nk_combo_item_label','nk_combo_end',
+        'nk_edit_string','nk_color_pick','nk_color_cf',
+        'nk_rgba_cf','nk_window_get_content_region','nk_combo_begin_color',
+        'nk_edit_unfocus','nk_widget_is_mouse_clicked','nk_image','nk_image_id',
+        'nk_subimage_id','nk_button_image',
+        'nk_chart_begin','nk_chart_begin_colored','nk_chart_add_slot',
+        'nk_chart_add_slot_colored','nk_chart_push_slot','nk_chart_end',
+        'nk_window_get_canvas','nk_widget_is_hovered','nk_input_is_mouse_down',
+        'nk_push_scissor','nk_stroke_line','nk_stroke_curve',
+        'nk_stroke_rect','nk_fill_rect','nk_stroke_circle',
+        'nk_fill_circle','nk_stroke_arc','nk_fill_arc',
+        'nk_stroke_polyline','nk_fill_polygon','nk_draw_image',
+        'nk_draw_text'
     ) | ForEach-Object { "/EXPORT:$_" }
     cl.exe /nologo /std:c17 /wd5287 /O2 /MT /DNDEBUG /LD "/I$obj" "$PSScriptRoot/nui/context.c" /link /OUT:nwnnui.dll @exports
     if ($LASTEXITCODE) { throw 'Could not build nwnnui.dll.' }

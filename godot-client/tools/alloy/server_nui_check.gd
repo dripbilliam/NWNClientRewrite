@@ -1,0 +1,147 @@
+extends "res://tools/alloy/live_check.gd"
+## One private GodotNui6 session. Send test inputs at the native pointer
+## boundary without activating a background window or moving the desktop mouse.
+## Server responses and CX widget hits gate each successive action.
+const CONTROLS := ["check", "row", "next", "third"]
+var _visit := {}
+var _action := 0
+var _at := Vector2.ZERO
+var _submitted := 0
+var _row := -1
+
+func _ready() -> void:
+	result.merge({"kind":"server-nui", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "hits":[]}, true)
+	super._ready()
+	if not is_processing(): return
+	if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_NUI_CHECK") != "1" \
+			or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1":
+		_fail("Expected the isolated server NUI visit")
+
+func _enter(world, ui, state: Dictionary) -> void:
+	if not is_instance_valid(world) or not world.ready_for_control() or not is_instance_valid(ui) or not ui.presentation_enabled: return
+	var loading = session.loading_screen
+	if not is_instance_valid(loading) or loading.blocks_input() or loading.epoch != session.epoch \
+			or not loading.milestones.get("presented", false) or not session._alloy_renderer.world_presented(world, session.epoch): return
+	if state.get("partyPanel") == null or state.chat == null or not state.chat.active or state.chat.roster != 1 \
+			or ui.desktop.actor_id != world.controlled_id or not is_instance_valid(ui.nui): return
+	_visit = {"epoch":session.epoch, "connection":session.session_connection, "area_id":world.area_id, "controlled":{"id":world.controlled_id}}
+	if not PartyMemberCheck._scope(self, session, world, _visit) or session.session_connection != previous_connection:
+		_fail("Expected the isolated character and connection")
+		return
+	if not state.get("nui") is Dictionary or not state.nui.live or state.nui.windows != 0 or state.nui.probe == null \
+			or ui.nui.get_script().resource_path != "res://tools/alloy/cx_nui.gd" or ui.nui.get_child_count() != 0:
+		_fail("Expected the native session without Godot NUI controls")
+		return
+	result.generation = session.epoch
+	result.pointerSource = "native"
+	result.focusAtEntry = session.root.has_focus()
+	result.fixtureRequests += 1
+	result.startCommands = state.nui.commands
+	ui.desktop.command({"kind":"chat", "channel":1, "text":"-native-nui"})
+	_advance("open root", 35)
+
+func _interact(ui, native: Dictionary) -> void:
+	var probe: Dictionary = native.probe
+	var points: Dictionary = probe.points
+	if step == "grandchild":
+		if native.windows != 4 or native.jui != 1 or native.submitted <= _submitted or native.pending != 0: return
+		if native.commands <= result.startCommands or native.widgets <= 0 or ui.nui.get_child_count() != 0:
+			_fail("Missing CX submissions or old NUI controls still mounted")
+			return
+		result.receipt = native
+		result.transport = ui.nui.snapshot()
+		_advance("disconnect")
+		return
+	var id: String = CONTROLS[_action]
+	if step == "hover " + id:
+		if native.submitted <= _submitted: return
+		if probe.hovered != id or int(probe.index) != _row:
+			result.lastHit = {"expected":id, "actual":probe.hovered, "index":probe.index, "point":points.get(id)}
+			return
+		if not ui.nui.blocks_pointer(_at):
+			_fail("CX hover without native pointer coverage")
+			return
+		result.hits.append({"id":id, "row":_row})
+		_submitted = native.submitted
+		if not ui.nui._pointer(ui.nui._pixel(_at), 0, true):
+			_fail("CX declined the native press")
+			return
+		_advance("press " + id, 15)
+		return
+	if step == "press " + id:
+		if native.submitted <= _submitted: return
+		if not ui.nui._pointer(ui.nui._pixel(_at), 0, false):
+			_fail("CX declined the native release")
+			return
+		_submitted = native.submitted
+		_action += 1
+		_advance(["watch", "replacement", "child", "grandchild"][_action - 1], 30)
+		return
+	if native.submitted <= _submitted or not points.has(id): return
+	match step:
+		"open root":
+			if not probe.opened or not points.has("original") or native.windows != 1: return
+		"watch":
+			if not probe.watched: return
+		"replacement":
+			if not points.has("replaced") or points.has("original"): return
+		"child":
+			if native.windows != 3 or not points.has("toolbar_0"): return
+		_:
+			_fail("Unexpected trial step")
+			return
+	var point: Dictionary = points[id]
+	_row = int(point.row)
+	if id == "row": result.rowIndex = _row
+	_at = session.root.get_final_transform().affine_inverse() * Vector2(point.x, point.y)
+	if not session.root.get_visible_rect().has_point(_at):
+		_fail("Server NUI control outside the test viewport")
+		return
+	_submitted = native.submitted
+	if not ui.nui._interactive() or not ui.nui._pointer(ui.nui._pixel(_at), -2, false):
+		_fail("Expected native pointer coverage at " + id)
+		return
+	_advance("hover " + id, 15)
+
+func _finish_nui() -> void:
+	var lobby = session.character_lobby
+	var menu = session.render_menu
+	if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false) or is_instance_valid(session.world) \
+			or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) \
+			or not menu.pregame.main.is_visible_in_tree(): return
+	var state: Dictionary = session._alloy_renderer.retired_stats()
+	var current: Dictionary = session._alloy_renderer.stats()
+	if state.is_empty() or state.generation != -1 or state.retired != 1 or state.faults != 0 or state.get("catalog") != null \
+			or state.textures != 0 or state.textureReferences != 0 or state.actors != 0 \
+			or current.is_empty() or current.nui != null or current.device == null or current.device.connection != -1 or current.faults != 0:
+		_fail("The live server NUI visit retained a session or area owner")
+		return
+	result.retirement = state
+	result.final = {"generation":current.generation, "nui":current.nui, "faults":current.faults}
+	result.success = true
+	_advance("disconnected")
+	set_process(false)
+	session.shutdown()
+
+func _process(delta: float) -> void:
+	if session.closing: return
+	if step in ["main menu", "multiplayer", "direct connect", "character chooser", "disconnect"]:
+		super._process(delta)
+		return
+	if Time.get_ticks_msec() >= deadline:
+		_fail("NUI timeout waiting for " + step)
+		return
+	if step == "return to menu":
+		_finish_nui()
+		return
+	var world = session.world
+	var ui = session.gameplay_ui
+	var state: Dictionary = session._alloy_renderer.stats()
+	if step == "enter world":
+		_enter(world, ui, state)
+		return
+	if not PartyMemberCheck._scope(self, session, world, _visit) or not is_instance_valid(ui) \
+			or state.generation != result.generation or state.faults != 0 or not state.nui is Dictionary or not state.nui.live:
+		_fail("Lost the isolated NUI connection")
+		return
+	_interact(ui, state.nui)

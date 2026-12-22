@@ -69,6 +69,11 @@ struct Client {
  int (*device_receive)(int64_t, const uint8_t*, int);
  int (*device_event)(int64_t, void*, void (*)(void*, const char*, int, const char*));
  int (*device_close)(int64_t);
+ int (*nui_receive)(int64_t, const uint8_t*, int);
+ int (*nui_event)(int64_t, void*, void (*)(void*, const char*));
+ int (*nui_pointer)(int64_t, int, int, int, int, int, int*);
+ int (*nui_key)(int64_t, int, int, int, int, int*);
+ int (*check_server_nui)(const char*, const char*, const char*, const char*);
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
  int (*check_tile_pixels)();
@@ -259,7 +264,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, int (*)(int64_t, float, float), ChatArea, ChatLabel);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -574,6 +579,11 @@ void bind_client() {
  bind("ReceiveDevice", api.device_receive);
  bind("ReadDeviceEvent", api.device_event);
  bind("CloseDevice", api.device_close);
+ bind("ReceiveNui", api.nui_receive);
+ bind("ReadNuiEvent", api.nui_event);
+ bind("NuiPointer", api.nui_pointer);
+ bind("NuiKey", api.nui_key);
+ bind("CheckServerNui", api.check_server_nui);
  bind("StartOffscreenCheck", api.start_offscreen_check);
  bind("PrimaryModel", api.primary_model);
  bind("CheckTilePixels", api.check_tile_pixels);
@@ -1332,12 +1342,12 @@ int chat_area(int64_t view, uint32_t* self, float* origin, void* context, ChatCr
  } catch (...) { return -1; }
 }
 
-int chat_label(int64_t view, uint32_t ref, char* buffer, int capacity) noexcept {
+int read_ui_label(int64_t view, uint32_t ref, char* buffer, int capacity, const char* source) noexcept {
  try {
-  if (!current_chat(view) || ref < 66751 || ref > 66756) return -1;
+  if (!current_chat(view)) return -1;
   Variant key(static_cast<int64_t>(ref));
   GDExtensionConstVariantPtr args[] = {key.data};
-  Variant label(*chat_owner, "channel_label", args, 1);
+  Variant label(*chat_owner, source, args, 1);
   if (type_of(label.data) != GDEXTENSION_VARIANT_TYPE_STRING) return -1;
   const auto bytes = Text(label.data).bytes();
   if (bytes.size() > INT32_MAX) return -1;
@@ -1346,13 +1356,13 @@ int chat_label(int64_t view, uint32_t ref, char* buffer, int capacity) noexcept 
  } catch (...) { return -1; }
 }
 
-int chat_nui_covers(int64_t view, float x, float y) noexcept {
- try {
-  if (!current_chat(view)) return -1;
-  Variant px(static_cast<double>(x)), py(static_cast<double>(y));
-  GDExtensionConstVariantPtr args[] = {px.data, py.data};
-  return booleanize(Variant(*chat_owner, "nui_covers", args, 2).data) ? 1 : 0;
- } catch (...) { return -1; }
+int chat_label(int64_t view, uint32_t ref, char* buffer, int capacity) noexcept {
+ if (ref < 66751 || ref > 66756) return -1;
+ return read_ui_label(view, ref, buffer, capacity, "channel_label");
+}
+
+int nui_label(int64_t view, uint32_t ref, char* buffer, int capacity) noexcept {
+ return read_ui_label(view, ref, buffer, capacity, "nui_label");
 }
 
 // A Node Variant does not keep a freed Node alive. Check the instance ID
@@ -1811,7 +1821,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiKey, CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
@@ -1873,6 +1883,11 @@ Method methods[] = {
  {Op::DeviceReceive, "device_receive", "lB", {"connection", "message"}},
  {Op::DeviceEvent, "device_event", "l", {"connection"}},
  {Op::DeviceClose, "device_close", "l", {"connection"}},
+ {Op::NuiReceive, "nui_receive", "lB", {"connection", "data"}},
+ {Op::NuiEvent, "nui_event", "l", {"connection"}},
+ {Op::NuiPointer, "nui_pointer", "liiiii", {"connection", "x", "y", "button", "down", "scroll"}},
+ {Op::NuiKey, "nui_key", "liiii", {"connection", "key", "down", "unicode", "modifiers"}},
+ {Op::CheckServerNui, "check_server_nui", "ssss", {"jui", "key", "child", "label"}},
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
@@ -2426,6 +2441,43 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::DeviceClose: rc = client.device_close(signed64); break;
+  case Op::NuiReceive: {
+   Variant data(args[1]);
+   const auto length = Variant(data, "size", nullptr, 0).integer();
+   if (length < 1 || length > INT32_MAX) return "Invalid CX NUI input size";
+   PackedBytes storage(data);
+   rc = client.nui_receive(signed64, byte_at(storage.data, 0), static_cast<int>(length));
+   break;
+  }
+  case Op::NuiEvent: {
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   struct Output { Variant* values; bool received{}, failed{}; } output{&*result};
+   rc = client.nui_event(signed64, &output, [](void* out, const char* json) noexcept {
+    auto& event = *static_cast<Output*>(out);
+    if (!json || event.received) { event.failed = true; return; }
+    event.received = true;
+    try { event.values->append(Variant(json)); }
+    catch (...) { event.failed = true; }
+   });
+   if (!rc && output.failed) return "Cannot read CX NUI event";
+   break;
+  }
+  case Op::NuiPointer: {
+   int covered{};
+   rc = client.nui_pointer(signed64, integers[1], integers[2], integers[3], integers[4], integers[5], &covered);
+   if (!rc) result.emplace(static_cast<int64_t>(covered));
+   break;
+  }
+  case Op::NuiKey: {
+   int consumed{};
+   rc = client.nui_key(signed64, integers[1], integers[2], integers[3], integers[4], &consumed);
+   if (!rc) result.emplace(static_cast<int64_t>(consumed));
+   break;
+  }
+  case Op::CheckServerNui:
+   if (started) return "Server NUI check requires an inactive Alloy renderer";
+   rc = client.check_server_nui(text[0].c_str(), text[1].c_str(), text[2].c_str(), text[3].c_str());
+   break;
   case Op::StartOffscreenCheck:
    rc = client.start_offscreen_check(integers[0]);
    if (!rc) started = true;
@@ -3497,7 +3549,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     return "Invalid CX chat owner";
    PackedInput keys(args[3], as_indices);
    chat_owner.emplace(args[2]);
-   rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, chat_nui_covers, chat_area, chat_label);
+   rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label);
    if (rc) chat_owner.reset();
    break;
   }
@@ -4607,6 +4659,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
        method.op == Op::CxChatHit ||
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||
+       method.op == Op::NuiEvent || method.op == Op::NuiPointer || method.op == Op::NuiKey ||
        method.op == Op::CxMenuHit || method.op == Op::CxMenuEvent ||
        method.op == Op::CxInvKey ||
        method.op == Op::CxInvHit ||

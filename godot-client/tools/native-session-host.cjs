@@ -163,11 +163,17 @@ if(playersFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK
    !['NWNANALOG_ALLOY_PLAYERS_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key)))
  throw Error('Use the Players fixture separately from other HUD visits');
 const journalModule=journalFixture||conversationFixture||identifyFixture||storeFixture;
+const serverNuiFixture=process.env.NWNANALOG_ALLOY_NUI_CHECK==='1';
+if(serverNuiFixture&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||
+   Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
+    !['NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(key))))
+ throw Error('Use the isolated server NUI fixture separately from other live checks');
+const serverNui=serverNuiFixture?require('./alloy/nui_receipts.cjs'):null;
 const combatTextFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_COMBAT_TEXT_CHECK==='1';
 if(combatTextFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
    !['NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_COMBAT_TEXT_CHECK'].includes(key)))
  throw Error('Use the combat text fixture by itself');
-const hudFixture=associateTrial||effectFixture||journalModule||playersFixture||combatTextFixture;
+const hudFixture=associateTrial||effectFixture||journalModule||playersFixture||combatTextFixture||serverNuiFixture;
 if(storeFixture&&(process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'||Object.keys(process.env).some(key=>
    /^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
    !['NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key))))
@@ -251,8 +257,19 @@ const macroTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_MACRO_CHECK==='1';
 if(macroTrial&&(!sheetTrial||!/^alloy-join-functional-gui39[a-z0-9-]+$/.test(run)||
    path.resolve(process.env.NWNANALOG_ALLOY_SELF_PROFILE??'')!==path.join(root,'.cache','alloy-host','trial-profiles',run)))
  throw Error('The macro check requires an isolated 5135 Wizard HUD trial and its own CX profile');
-const fixtureHome=path.join(root,'runtime-logs',combatTextFixture?'combat-text-trials':playersFixture?'players-trials':journalModule?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
+if(serverNuiFixture&&path.resolve(process.env.NWNANALOG_ALLOY_SELF_PROFILE??'')!==path.join(root,'.cache','alloy-host','trial-profiles',run))
+ throw Error('Server NUI check requires a private CX profile for this run');
+const fixtureHome=path.join(root,'runtime-logs',serverNuiFixture?'nui-trials':combatTextFixture?'combat-text-trials':playersFixture?'players-trials':journalModule?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
 if(hudFixture&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated HUD trial name');
+// Each server NUI run builds into a separate project so it can coexist with
+// a client using the normal, loaded extension and its managed runtime.
+const launchProject=serverNuiFixture?path.join(root,'.cache','alloy-host','nui56',run,'godot-client'):project;
+function trialSource(file){
+ const staged=serverNuiFixture&&(file.startsWith('../.cache/alloy-host/bin/')||file.startsWith('.cache/alloy/')||
+   file.startsWith('.cache/native-kernel/')||file.startsWith('.cache/native-resource-index/')||
+   (!file.startsWith('../')&&/\.(?:gd|gdextension|godot|tres|tscn)$/.test(file)));
+ return path.join(staged?launchProject:project,file);
+}
 const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
 const output=path.join(reportsDirectory,run+'.json'),nativeReport=path.join(reportsDirectory,run+'.native.json');
 if(creationCheck&&process.env.NWN_CREATION_APPLY_DIAGNOSTIC==='1'&&(!debuggerCheck||engineRuntime!=='editor'))throw Error('Owned apply diagnostic requires the verified existing editor runtime under its debugger');
@@ -640,6 +657,13 @@ async function finish(reason){
     if(!report.identifyVerified){
      report.success=false;
      report.failure??='Incomplete isolated CX Identify, paid examination or release';
+    }
+   }else if(serverNuiFixture){
+    report.alloyServerNuiCheck=value.alloy_live_check??null;
+    report.serverNuiVerified=serverNui.verify(report,value);
+    if(!report.serverNuiVerified){
+     report.success=false;
+     report.failure??='Incomplete isolated server NUI wire receipts or retirement';
     }
    }else if(combatTextFixture){
     const trial=report.alloyCombatText=value.alloy_live_check??null,last=trial?.final,visit=trial?.visits?.[0];
@@ -1984,7 +2008,7 @@ async function finish(reason){
  }catch{report.success=false;report.failure??='Native result is unavailable';}
  if(/SCRIPT ERROR|^ERROR:|ObjectDB instances leaked|resources still in use/m.test(report.engineErrors??'')){report.success=false;report.failure??='Native engine or lifetime errors';}
  if(debuggerCheck){const debug=await fs.readFile(path.join(project,'reports',run+'.cdb.log'),'utf8').catch(()=>'');report.debuggerArmed=/^NATIVE_SESSION_ARMED\r?$/m.test(debug);report.nativeException=/^NATIVE_SESSION_EXCEPTION\r?$/m.test(debug);if(!report.debuggerArmed||report.nativeException){report.success=false;report.failure??='Native debugger evidence failed';}}
- report.sourceUnchanged=true;for(const[file,digest]of Object.entries(report.sourceSha256??{}))if(crypto.createHash('sha256').update(await fs.readFile(path.join(project,file))).digest('hex')!==digest)report.sourceUnchanged=false;
+ report.sourceUnchanged=true;for(const[file,digest]of Object.entries(report.sourceSha256??{}))if(crypto.createHash('sha256').update(await fs.readFile(trialSource(file))).digest('hex')!==digest)report.sourceUnchanged=false;
  if(!report.sourceUnchanged){report.success=false;report.failure??='Native sources changed during the check';}
  if(characterPreviewStore&&(!characterPreviewStore.closed||characterPreviewStore.files.size||report.characterPreviewCleanupFailed))report.success=false;
  report.loadedProtocolModules=[...loaded].filter(file=>file.startsWith(root+path.sep)).map(file=>path.relative(root,file).replaceAll('\\','/')).sort();
@@ -2035,8 +2059,9 @@ async function finish(reason){
  if(recordLoading){const parent=localCheck?os.tmpdir():path.join(startup.settingsDirectory,'native-loading-recordings');await fs.mkdir(parent,{recursive:true});recordingDirectory=await fs.mkdtemp(path.join(parent,localCheck?'nwn-native-loading-recording-':'capture-'));const {NativeLoadingRecording}=await import('./native-loading-recording.mjs');loadingRecording=new NativeLoadingRecording(recordingDirectory);report.recordingDirectory=recordingDirectory;console.log('NATIVE LOADING RECORDING: '+recordingDirectory);}
  let associateReader;
  if(hudFixture){
-  const fixture=combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=combatTextFixture?'0923e003ef612d80e5b1423661b05ab6492cbc4ff95edf7e9857751b3fe2a237':playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
+  const fixture=serverNuiFixture?'GodotNui6':combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
+  const hash=serverNuiFixture?'71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70bd869b':
+   combatTextFixture?'0923e003ef612d80e5b1423661b05ab6492cbc4ff95edf7e9857751b3fe2a237':playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
    conversationFixture&&process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT==='overflow'?'9b5c86df0a8feca67449bfbcafa9a6d53e83e36e2a7b7a3aa95a1bc9b3334215':
    conversationFixture&&process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT==='end'?'765e05c9957aefe60a9a0a4048284e6a6dca7c234dcbd1505912412f9c045aab':
    journalFixture&&process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'?'a0ffa191009eafe2636f4ea48a869a024a459cf1828143eacff7695e42a5b1fd':
@@ -2049,6 +2074,12 @@ async function finish(reason){
    const file=path.join(fixtureHome,name);
    if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==hash)
     throw Error('Expected the isolated authored '+fixture+' module in both catalogs');
+  }
+  if(serverNuiFixture)for(const dir of ['override','client/override']){
+   const file=path.join(fixtureHome,dir,'godot_nui_jui.jui');
+   if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==
+      '0681dda6631d46b142c472b081fe9f5e8d3507193641694025521e4cd72595c8')
+    throw Error('Unexpected isolated server NUI resource');
   }
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
@@ -2209,6 +2240,7 @@ async function finish(reason){
  if(barterFixture)sourceFiles.push('tools/alloy/barter_receipts.cjs');
  if(invitationFixture)sourceFiles.push('tools/alloy/invitation_receipts.cjs');
  if(storeFixture)sourceFiles.push('tools/alloy/store_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
+ if(serverNuiFixture)sourceFiles.push('tools/alloy/nui_receipts.cjs','../src/network_nui.js');
  if(identifyFixture)sourceFiles.push('tools/alloy/identify_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
  if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
   sourceFiles.push('tools/alloy/effect_receipts.cjs');
@@ -2222,8 +2254,9 @@ async function finish(reason){
   }
   const host='../alloy-host',bin='../.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64';
   sourceFiles.push(host+'/nui/context.c');
+  if(serverNuiFixture)sourceFiles.push('tools/alloy/stage-nui-check.ps1');
   for(const dir of [host,bin]){
-   for(const entry of await fs.readdir(path.join(project,dir),{withFileTypes:true})){
+   for(const entry of await fs.readdir(path.join(dir===bin?launchProject:project,dir),{withFileTypes:true})){
     if(entry.isFile()&&(dir===host?/\.(cs|csproj|ps1|lock\.json)$/:/\.(dll|deps\.json|runtimeconfig\.json)$/).test(entry.name))
      sourceFiles.push(dir+'/'+entry.name);
    }
@@ -2244,7 +2277,7 @@ async function finish(reason){
  // This has no polling/rendering effect and does not expand normal launch IO.
  if(localCheck)sourceFiles.push('tools/native-stock-log-runtime.cjs','tools/native-stock-tracy-runtime.cjs','tools/native-crash-context.cjs');
  if(localCheck){const pinDirectory=async directory=>{for(const entry of await fs.readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())throw Error('Linked protocol source cannot be pinned');if(entry.isDirectory())await pinDirectory(file);else if(/\.(?:js|mjs|cjs)$/.test(entry.name)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}}};for(const directory of ['src','electron'])await pinDirectory(path.join(root,directory));}
- report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(path.join(project,file))).digest('hex');
+ report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(trialSource(file))).digest('hex');
  }
  const install=portableData?startup.install:path.resolve(root,'../FullDecomp/NwnRootInstall'),userDirectory=startup.userDirectory;
  if(!path.isAbsolute(install)||!path.isAbsolute(userDirectory))throw Error('Invalid game or Documents folder');
@@ -2290,6 +2323,8 @@ async function finish(reason){
  const creationSelectionCodec=creationCheck?await import('../../src/network_character_selection.js'):null;
  const SheetReader=sheetTrial?(await import('../../src/native_message.js')).NativeMessageReader:associateReader;
  const JournalReader=journalFixture||conversationFixture?(await import('../../src/native_message.js')).NativeMessageReader:null;
+ const ServerNuiReader=serverNuiFixture?(await import('../../src/native_message.js')).NativeMessageReader:null;
+ const readNuiJson=serverNuiFixture?(await import('../../src/network_nui.js')).readNuiJson:null;
  const IdentifyReader=identifyFixture||storeFixture?(await import('../../src/native_message.js')).NativeMessageReader:null;
  const sessionConfigs=new WeakMap(),sessionPersistence=new WeakMap();
  let uiScalePercent,chatSwearFilterEnabled,gameObjectCacheBits;
@@ -2335,6 +2370,7 @@ async function finish(reason){
   const ownsPrivateNui=enabled=>nuiInboundNumbers.current({enabled,authenticated,ending,session,lobby,owner:current,connection});
   if(usesNuiObserver(privateNuiInboundNumbers))current.preserveNuiInboundNumbers=()=>ownsPrivateNui(usesNuiObserver(privateNuiInboundNumbers));
   if(usesNuiObserver(privateNuiLayoutRecovery))current.nativeNuiLayoutRecovery=()=>ownsPrivateNui(usesNuiObserver(privateNuiLayoutRecovery));
+  current.captureNuiDestroySerial=alloyRenderer;
   current.world.cxInventory=alloyRenderer;
   current.characterPreviewEncoder=bytes=>characterPreviewStore.encode(bytes);
   if(directHandoffCheck)current.on('portal-ready',next=>{try{directHandoffHarness.ready({previous:current,next});}catch(error){directHandoffHarness.fail(error.message);}});
@@ -2364,6 +2400,8 @@ async function finish(reason){
   }
   if(storeFixture)merchant.attach(report,current,connection,IdentifyReader);
   if(identifyFixture)identify.attach(report,current,connection,IdentifyReader);
+  if(serverNuiFixture)serverNui.attach(report,current,connection,ServerNuiReader,readNuiJson,
+   ()=>!ending&&current===session&&connection===lobby.connection);
   if(conversationFixture)require('./alloy/conversation_receipts.cjs').attach(report,current,connection,JournalReader);
   if(journalFixture){
    const originalSend=current.peer.sendGameMessage.bind(current.peer);
@@ -2628,7 +2666,9 @@ async function finish(reason){
    if(message.kind.startsWith('nui-')){
     const serial=message.kind==='nui-create'||nuiLayoutSerial!==undefined?current.world.nui.windows.get(message.token)?.serial:undefined;
     const recovery=nuiLayoutSerial!==undefined?{serial:nuiLayoutSerial,current:current.nativeNuiLayoutRecovery?.()===true,generation:current.areaGeneration}:undefined;
-    const frame=nuiInboundNumbers.protocolFrame(message,areaGeneration,serial,current.preserveNuiInboundNumbers?.()===true,recovery);
+    const frame=alloyRenderer
+     ?nuiInboundNumbers.alloyProtocolFrame(message,areaGeneration,current.world.nui.windows,recovery)
+     :nuiInboundNumbers.protocolFrame(message,areaGeneration,serial,current.preserveNuiInboundNumbers?.()===true,recovery);
     if(frame)send(frame);
    }
    if(message.kind.startsWith('barter-'))send({kind:'ui-protocol',generation:areaGeneration,message:{...message,nativeBarterSerial:current.world.barter?.serial??0,nativeBarterRevision:current.world.barter?.revision??0}});
@@ -3447,6 +3487,8 @@ async function finish(reason){
     partyTrace={at:Date.now(),operation:input.operation,requestId:input.requestId,flags:{singleton:flags.singleton,leader:flags.leader,invitation:flags.field7DC}};report.partyRequestTrace.push(partyTrace);
    }
    try{
+    if(alloyRenderer && message.kind==='native-nui-input')
+     Object.assign(input,nuiInboundNumbers.alloyInput(message.nativeNuiJson));
     if(message.kind==='native-level-up')levelReply=require('./native-level-up-reply-scope.cjs').captureLevelUpReplyScope(message)??{};
     // Do not reassign an already-issued action to a different controlled creature.
     if(['native-cast','native-spell-like','native-prepare','native-quickbar-assign'].includes(message.kind)&&message.actorId!==input.actorId)
@@ -3556,7 +3598,10 @@ async function finish(reason){
    if(hudFixture){
     if(playersFixture||conversationFixture)throw Error('This isolated HUD test does not send chat');
     const count=report.fixtureRequests??0;
-    const commands=storeFixture?merchant.commands:identifyFixture?identify.commands:journalFixture?[1,2,3,0].map(n=>'-native-journal-'+n):
+    if(serverNuiFixture&&(message.playerId!==undefined||message.playerAccount!==undefined)){
+     void finish('Unexpected server NUI fixture recipient');return;
+    }
+    const commands=serverNuiFixture?[serverNui.command]:storeFixture?merchant.commands:identifyFixture?identify.commands:journalFixture?[1,2,3,0].map(n=>'-native-journal-'+n):
      combatTextFixture?['-native-feedback']:effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
     if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
        message.recipient!==undefined||message.craftingRequestId!==undefined||count>=commands.length||
@@ -3582,6 +3627,7 @@ async function finish(reason){
    const receipt=await(await import('./chat-input.mjs')).nativeChatReceipt(session,scope,message);
    if(storeFixture&&receipt?.accepted===false)throw Error('Store fixture command failed');
    if(identifyFixture&&receipt?.accepted===false)throw Error('Identify fixture command failed');
+   if(serverNuiFixture&&receipt?.accepted===false)throw Error('Server NUI fixture command failed');
    if(receipt)send({kind:'ui-protocol',generation:message.generation,message:receipt});
   }
   else if(message.kind==='reply'){
@@ -3647,6 +3693,10 @@ async function finish(reason){
   if(storeFixture){
    report.storeRejected={kind:message.kind,operation:message.operation};
    void finish('Rejected Store fixture command '+message.kind);
+   return;
+  }
+  if(serverNuiFixture){
+   void finish('Rejected isolated server NUI fixture command');
    return;
   }
   if(identifyFixture){
@@ -3721,7 +3771,7 @@ async function finish(reason){
  report.stockTracy=tracyState;
  report.engineRuntime=runtimeSelection;
  const runtimeUsesProject=engineRuntime!=='release';
- const executable=runtimeSelection.executable,nativeArgs=[...(runtimeUsesProject?['--path',project]:[]),'--rendering-method','forward_plus','--rendering-driver','vulkan',...(headless?['--headless','--max-fps','60']:scriptFloatingVisual?['--max-fps','60']:[]),'--log-file',path.join(reportsDirectory,run+'.engine.log'),...(runtimeUsesProject?['--script',directHandoffCheck?'res://tests/native_direct_handoff_world.gd':scriptFloatingVisual?'res://tests/native_ordinary_speech_visual_world.gd':scriptFloatingCheck?'res://tests/native_script_floating_world.gd':'res://native_session_world.gd']:[]),'--',...(engineRuntime==='release'?['--release-entry=res://native_session_world.gd']:[]),'--ticket='+ticket,'--report='+nativeReport,'--profile-control='+path.join(reportsDirectory,run+'.profile-control.json'),...(creationCheck?['--creation-class='+(arg('creation-class')??'fighter'),'--creation-package='+creationPackage]:[]),...(actionCheck?['--actions-check=true']:[]),...(actionNuiCheck?['--actions-nui-check=true']:[]),...(localCheck&&!directHandoffCheck&&!scriptFloatingOwned?['--settings-check=true']:[]),...((localCheck||actionCheck||menuCheck)?['--render-preferences='+path.join(project,'reports',run+'.settings.cfg'),'--menu-layout='+path.join(project,'reports',run+'.layout.cfg')]:[]),...(nativeProfile?['--profile=true']:[])];
+ const executable=runtimeSelection.executable,nativeArgs=[...(runtimeUsesProject?['--path',launchProject]:[]),'--rendering-method','forward_plus','--rendering-driver','vulkan',...(headless?['--headless','--max-fps','60']:scriptFloatingVisual?['--max-fps','60']:[]),'--log-file',path.join(reportsDirectory,run+'.engine.log'),...(runtimeUsesProject?['--script',directHandoffCheck?'res://tests/native_direct_handoff_world.gd':scriptFloatingVisual?'res://tests/native_ordinary_speech_visual_world.gd':scriptFloatingCheck?'res://tests/native_script_floating_world.gd':'res://native_session_world.gd']:[]),'--',...(engineRuntime==='release'?['--release-entry=res://native_session_world.gd']:[]),'--ticket='+ticket,'--report='+nativeReport,'--profile-control='+path.join(reportsDirectory,run+'.profile-control.json'),...(creationCheck?['--creation-class='+(arg('creation-class')??'fighter'),'--creation-package='+creationPackage]:[]),...(actionCheck?['--actions-check=true']:[]),...(actionNuiCheck?['--actions-nui-check=true']:[]),...(localCheck&&!directHandoffCheck&&!scriptFloatingOwned?['--settings-check=true']:[]),...((localCheck||actionCheck||menuCheck)?['--render-preferences='+path.join(project,'reports',run+'.settings.cfg'),'--menu-layout='+path.join(project,'reports',run+'.layout.cfg')]:[]),...(nativeProfile?['--profile=true']:[])];
  if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockSecondStoryAbi===2)nativeArgs.push('--stock-second-story-receiver=2');
  if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockAoRawViewAbi===2)nativeArgs.push('--stock-raw-ao-view-receiver=2');
  if(runtimeSelection.stockWaterMsaaAbi===1)nativeArgs.push('--stock-water-msaa-copy=1');
@@ -3773,8 +3823,8 @@ async function finish(reason){
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled='+splash+'\n[graphics.movies.intro]\nenabled=false\n[game.character-generation]\nshow-pregenerated=false\n',{flag:'wx'});
   nativeArgs.push('--render-preferences='+prefs);
  }
- if(journalModule||playersFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
- if(invitationFixture){
+ if(journalModule||playersFixture||serverNuiFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
+ if(invitationFixture||serverNuiFixture){
   const settingsPath=path.join(fixtureHome,'client','native-options.cfg');
   // This fresh fixture has no saved intro preference. Enter the same main menu as the Players visit.
   await fs.writeFile(settingsPath,'[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});

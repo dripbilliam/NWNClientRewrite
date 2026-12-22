@@ -1,0 +1,79 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Alloy;
+using CX.Services.Nui;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    private static ServerNuiSession? _nui;
+
+    private static ServerNuiSession Nui(long connection)
+    {
+        RequireDevice(connection);
+        return _nui ?? throw new InvalidOperationException("No server NUI session.");
+    }
+
+    internal static bool NuiCovers(float x, float y) =>
+        _nui != null && _nui.Covers((int)x, (int)y);
+
+    private static object? NuiReceipt() => !LiveArea.IsPrivateMenuTrial() || _nui == null ? null : new
+    {
+        windows = _nui.Count, messages = _nui.Applied, pending = _nui.Pending, jui = _nui.Resources,
+        submitted = _nui.Submitted, live = NuiFlush.StandaloneLive, widgets = NuiService.Activity.Drawn,
+        commands = NuiFlush.StandaloneCommands, probe = _nui.Probe?.Receipt()
+    };
+
+    [UnmanagedCallersOnly]
+    public static int ReceiveNui(long connection, byte* buffer, int length)
+    {
+        try
+        {
+            if (buffer == null || length <= 0) throw new InvalidDataException("Missing server NUI input.");
+            Nui(connection).Receive(new ReadOnlySpan<byte>(buffer, length));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int ReadNuiEvent(long connection, nint context, delegate* unmanaged<nint, byte*, void> emit)
+    {
+        try
+        {
+            if (context == 0 || emit == null) throw new ArgumentNullException(nameof(emit));
+            var session = Nui(connection);
+            if (_area == null || _resources == null) return 0;
+            session.Drain(_resources);
+            if (session.Next() is { } reply)
+                fixed (byte* p = Encoding.UTF8.GetBytes(reply + "\0")) emit(context, p);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int NuiPointer(long connection, int x, int y, int button, int down, int scroll, int* covered)
+    {
+        try
+        {
+            if (covered == null) throw new ArgumentNullException(nameof(covered));
+            *covered = Nui(connection).Pointer(x, y, button, InputBit(down), scroll) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int NuiKey(long connection, int key, int down, int unicode, int modifiers, int* consumed)
+    {
+        try
+        {
+            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
+            *consumed = Nui(connection).Key(key, InputBit(down), unicode, modifiers) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}

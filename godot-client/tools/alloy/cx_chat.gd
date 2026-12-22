@@ -165,9 +165,10 @@ func completion_area() -> Variant:
 		rows.append([int(id), visible, str(stored.get("name", "")), position])
 	return [world.controlled_id, origin, rows]
 
-func nui_covers(x: float, y: float) -> bool:
-	return is_instance_valid(ui) and is_instance_valid(ui.nui) and ui.nui.blocks_pointer(
-			get_viewport().get_final_transform().affine_inverse() * Vector2(x, y))
+func nui_label(strref: int) -> Variant:
+	if not _attached(): return null
+	var entry: Dictionary = ui.text.fetch_reference(strref)
+	return str(entry.text) if entry.get("found", false) else ""
 
 func blocks_pointer(point: Vector2) -> bool:
 	if not _attached() or (not ui.presentation_enabled and not ui.conversation.opened): return false
@@ -292,6 +293,12 @@ func _input(event: InputEvent) -> void:
 	# Key-up must reach CX even during an area load or after a modal opened.
 	if event is InputEventKey and not event.pressed:
 		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release(Bindings.physical(event))
+		if is_instance_valid(ui) and is_instance_valid(ui.nui) and ui.nui.key_input(event):
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and not event.pressed and is_instance_valid(ui) \
+			and is_instance_valid(ui.nui) and ui.nui.pointer_release(event):
+		get_viewport().set_input_as_handled()
 		return
 	if not is_instance_valid(ui) or ui.closed or not _failure.is_empty() or not ui.presentation_admitted: return
 	var button := 0
@@ -354,6 +361,9 @@ func _input(event: InputEvent) -> void:
 		var focus := get_viewport().gui_get_focus_owner()
 		if not keyboard and (focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) \
 				and focus.get_meta(&"alloy_edit", false))): return
+		if not keyboard and not dialog_only and not inventory_only and is_instance_valid(ui.nui) and ui.nui.key_input(event):
+			get_viewport().set_input_as_handled()
+			return
 		var key := Bindings.physical(event)
 		if event.echo and key in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]: return
 		var paste := DisplayServer.clipboard_get() if keyboard and event.ctrl_pressed and key == KEY_V else ""

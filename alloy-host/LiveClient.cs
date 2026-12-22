@@ -101,7 +101,7 @@ public static unsafe partial class LiveClient
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
-                placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(), device = DeviceReceipt(),
+                placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(), device = DeviceReceipt(), nui = NuiReceipt(),
                 catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart - (_loadingOnly - _loadingAtAreaStart), retired = _retired,
                 loading = _loading?.Stats, loadingOwner = _loadingOwner, loadingEpoch = _loadingEpoch,
@@ -444,6 +444,7 @@ public static unsafe partial class LiveClient
             area.OptionsShown = InputBit(optionsShown);
             if (area.OptionsShown && !area.OptionsActive) throw new InvalidDataException("Options panel outside its menu.");
             area.CustomBar?.Publish();
+            _nui?.Update(_resources!);
             bool ready = TexRegistry.TexturesReady();
             if (_timing != null) _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (!ready)
@@ -464,6 +465,7 @@ public static unsafe partial class LiveClient
             timing?.Camera();
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             timing?.Fold();
+            _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible);
             AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale);
             timing?.Present();
             long previous = vk.Presents;
@@ -581,7 +583,8 @@ public static unsafe partial class LiveClient
                         }
                         finally
                         {
-                            _settingsIcons?.Dispose();
+                            try { _nui?.ReleaseArea(); }
+                            finally { _settingsIcons?.Dispose(); }
                             _settingsIcons = null;
                         }
                     }

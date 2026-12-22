@@ -289,6 +289,9 @@ export class NetworkGameSession extends EventEmitter {
   }
   const nativeNuiLayout=message.major===55&&(message.minor===1&&message.kind==='nui-create'&&message.format===1||
    message.minor===5&&message.kind==='nui-layout')&&this.nativeNuiLayoutRecovery?.()===true;
+  // A destroy retracts its token before the synchronous message delivery.
+  if(this.captureNuiDestroySerial&&message.kind==='nui-destroy')
+   message={...message,nativeSerial:this.world.nui.windows.get(message.token)?.serial};
   if(nativeNuiLayout&&message.kind==='nui-create')this.world.nui.admitNativeInlineCreate(message);
   else this.world.apply(message);
   if(message.kind==='object-control'&&this.primaryInventoryPageScope?.actorId!==this.world.localObjectId)this.primaryInventoryPageScope=null;

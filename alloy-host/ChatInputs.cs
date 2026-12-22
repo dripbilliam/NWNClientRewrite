@@ -47,19 +47,19 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CxChatBegin(int generation, long view, int* keys, int count,
-        delegate* unmanaged<long, float, float, int> covers,
+        delegate* unmanaged<long, uint, byte*, int, int> nuiLabel,
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
         delegate* unmanaged<long, uint, byte*, int, int> label)
     {
         try
         {
             RequireOwner();
-            if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || covers == null || area == null || label == null)
+            if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
-                _chat = new ChatConnection(view, covers, area, label);
+                _chat = new ChatConnection(view, nuiLabel, area, label);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -309,7 +309,7 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _label;
     internal readonly long View;
     private int _areaReads, _areaCount, _namedVisible, _labels;
-    private readonly delegate* unmanaged<long, float, float, int> _covers;
+    private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
     internal readonly Queue<(string Kind, int Code, long Id, string Name, string Body)> Events = new();
     private Dictionary<uint,(string Character,string Account)> _players = new();
     private string[] _online = [];
@@ -320,12 +320,12 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
     public bool Focused { get; internal set; }
     internal bool? Foreground { get; set; }
 
-    internal ChatConnection(long view, delegate* unmanaged<long, float, float, int> covers,
+    internal ChatConnection(long view, delegate* unmanaged<long, uint, byte*, int, int> nuiLabel,
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
         delegate* unmanaged<long, uint, byte*, int, int> label)
     {
         View = view;
-        _covers = covers;
+        _nuiLabel = nuiLabel;
         _area = area;
         _label = label;
     }
@@ -333,14 +333,21 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
     public string ChannelLabel(uint strref)
     {
         if (strref is < 66751 or > 66756) throw new ArgumentOutOfRangeException(nameof(strref));
-        byte* local = stackalloc byte[128];
-        int length = _label(View, strref, local, 128);
-        if (length < 0) throw new InvalidOperationException("Lost live chat channel table.");
         _labels |= 1 << (int)(strref - 66751);
+        return ReadLabel(_label, strref);
+    }
+
+    internal string NuiLabel(uint strref) => ReadLabel(_nuiLabel, strref);
+
+    private string ReadLabel(delegate* unmanaged<long, uint, byte*, int, int> read, uint strref)
+    {
+        byte* local = stackalloc byte[128];
+        int length = read(View, strref, local, 128);
+        if (length < 0) throw new InvalidOperationException("Lost the active language table.");
         if (length <= 128) return Encoding.UTF8.GetString(local, length);
         byte[] data = new byte[length];
         fixed (byte* p = data)
-            if (_label(View, strref, p, length) != length) throw new InvalidOperationException("Chat label changed during read.");
+            if (read(View, strref, p, length) != length) throw new InvalidOperationException("Language table changed during read.");
         return Encoding.UTF8.GetString(data);
     }
 
@@ -376,10 +383,7 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
         finally { handle.Free(); }
     }
 
-    public bool NuiCovers(float x, float y) => _covers(View, x, y) switch
-    {
-        0 => false, 1 => true, _ => throw new InvalidOperationException("Lost active chat coverage owner.")
-    };
+    public bool NuiCovers(float x, float y) => LiveClient.NuiCovers(x, y);
 
     public string Clipboard
     {

@@ -55,6 +55,12 @@ public static unsafe partial class LiveClient
             _deviceConnection = connection;
             try
             {
+                _nui = new ServerNuiSession(_log!, id => _chat?.NuiLabel(id)
+                    ?? throw new InvalidOperationException("No active NUI talk table."))
+                {
+                    Probe = LiveArea.IsPrivateMenuTrial() && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_NUI_CHECK") == "1"
+                        ? new ServerNuiProbe() : null
+                };
                 HotkeyHandshakeService.AcceptStandalone((name, value) =>
                 {
                     RequireDevice(connection);
@@ -113,7 +119,15 @@ public static unsafe partial class LiveClient
         try
         {
             try { HotkeyHandshakeService.StopStandalone(); }
-            finally { HotkeyServerLinkService.StopStandalone(); }
+            finally
+            {
+                try { _nui?.Dispose(); }
+                finally
+                {
+                    _nui = null;
+                    HotkeyServerLinkService.StopStandalone();
+                }
+            }
         }
         finally
         {
