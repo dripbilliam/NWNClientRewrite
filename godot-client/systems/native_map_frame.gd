@@ -12,11 +12,16 @@ var alloy_explored: Array=[]
 var alloy_pins: Dictionary={}
 class PinSource extends Button:
 	var owner_ref: WeakRef
-	func _get_drag_data(_position: Vector2) -> Variant:
+	func pin_drag_data() -> Variant:
 		var skin: Object=owner_ref.get_ref()
 		if not is_instance_valid(skin) or not skin.layout_ready or not skin.panel.wanted: return null
-		var preview:=TextureRect.new(); preview.texture=skin.desktop.art.textures.get("ir_buy"); preview.custom_minimum_size=Vector2(32,32); preview.size=Vector2(32,32); preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; preview.mouse_filter=Control.MOUSE_FILTER_IGNORE; set_drag_preview(preview)
 		return {"kind":"native-map-note","viewId":skin.panel.view_id,"scope":skin.scope()}
+	func _get_drag_data(_position: Vector2) -> Variant:
+		var data: Variant=pin_drag_data()
+		if data==null: return null
+		var skin: Object=owner_ref.get_ref()
+		var preview:=TextureRect.new(); preview.texture=skin.desktop.art.textures.get("ir_buy"); preview.custom_minimum_size=Vector2(32,32); preview.size=Vector2(32,32); preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; preview.mouse_filter=Control.MOUSE_FILTER_IGNORE; set_drag_preview(preview)
+		return data
 var desktop
 var panel
 var frame
@@ -58,7 +63,7 @@ func configure(owner,catalog,cache_path: String) -> void:
 	if not panel.board.alloy_view:
 		for name in Plan.TOOLS.values():
 			for clip in ["up","hilite","down"]: frame.art.request_model(name,clip)
-	var preview:=TextureRect.new(); add_child(preview); preview.hide(); desktop.art.bind(preview,"ir_buy")
+		var preview:=TextureRect.new(); add_child(preview); preview.hide(); desktop.art.bind(preview,"ir_buy")
 func scope() -> Array: return [desktop.generation,desktop.area_id,desktop.actor_id]
 func request_model(name: String) -> void:
 	if requested_names.has(name): return
@@ -193,6 +198,7 @@ func pan(relative: Vector2) -> void:
 	if not layout_ready: return
 	auto_center=false; panel.scroll.scroll_horizontal-=roundi(relative.x); panel.scroll.scroll_vertical-=roundi(relative.y)
 func valid_drag(data: Dictionary) -> bool:
+	if panel.board.alloy_view and (alloy_view<0 or alloy_view!=panel.view_id or not is_instance_valid(editor) or not editor.state.is_empty()): return false
 	return panel.wanted and layout_ready and data.get("kind","")=="native-map-note" and int(data.get("viewId",-1))==panel.view_id and data.get("scope",[])==scope()
 func drop_note(at: Vector2,data: Dictionary) -> void:
 	if not valid_drag(data) or not editor.layout_ready: return

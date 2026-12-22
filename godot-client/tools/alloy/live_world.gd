@@ -119,7 +119,7 @@ func configure(viewport: Window) -> String:
 			&"sheet_open", &"sheet_character", &"sheet_field", &"sheet_details", &"sheet_entries", &"sheet_description",
 			&"sheet_row", &"sheet_rows", &"sheet_row_span", &"sheet_row_scroll", &"sheet_drag", &"sheet_detail_metrics",
 			&"sheet_detail_span", &"sheet_detail_scroll", &"sheet_bounds", &"sheet_window", &"sheet_pick", &"sheet_close",
-			&"hud_text_inputs", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
+			&"hud_text_inputs", &"map_panel", &"map_bounds", &"map_drag", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"cx_options_pointer", &"cx_options_press_lost",
 			&"options_open", &"options_ref", &"options_label", &"options_window", &"options_pick", &"options_bounds",

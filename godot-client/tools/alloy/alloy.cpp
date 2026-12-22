@@ -574,6 +574,7 @@ struct Client {
  int (*sheet_close)(int, int);
  int (*map_panel)(int, int, int64_t, const char*, int, int, int);
  int (*map_bounds)(int, int, const char*, float*);
+ int (*map_drag)(int, int, int, int, int, int);
  int (*map_viewport)(int, int, int, int, int, int);
  int (*map_tile)(int, int, int, const char*, int);
  int (*map_button)(int, int, const char*, const char*);
@@ -1095,6 +1096,7 @@ void bind_client() {
  bind("SheetClose", api.sheet_close);
  bind("MapPanel", api.map_panel);
  bind("MapBounds", api.map_bounds);
+ bind("MapDrag", api.map_drag);
  bind("MapViewport", api.map_viewport);
  bind("MapTile", api.map_tile);
  bind("MapButton", api.map_button);
@@ -2635,7 +2637,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 SheetRow, SheetRows, SheetRowSpan, SheetRowScroll, SheetDrag,
                 SheetDescription, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
-                HudTextInputs, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
+                HudTextInputs, MapPanel, MapBounds, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -3095,6 +3097,7 @@ Method methods[] = {
  {Op::SheetClose, "sheet_close", "ii", {"generation", "view"}},
  {Op::MapPanel, "map_panel", "iilsiii", {"generation", "view", "owner", "frame", "columns", "rows", "pixels"}},
  {Op::MapBounds, "map_bounds", "iis", {"generation", "view", "model"}},
+ {Op::MapDrag, "map_drag", "iiiiii", {"generation", "view", "x", "y", "width", "height"}},
  {Op::MapViewport, "map_viewport", "iiiiii", {"generation", "view", "x", "y", "pan_x", "pan_y"}},
  {Op::MapTile, "map_tile", "iiisi", {"generation", "view", "index", "texture", "orientation"}},
  {Op::MapButton, "map_button", "iiss", {"generation", "view", "model", "clip"}},
@@ -5302,6 +5305,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(rect);
    break;
   }
+  case Op::MapDrag:
+   rc = client.map_drag(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
+   break;
   case Op::MapViewport:
    rc = client.map_viewport(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
    break;

@@ -332,7 +332,11 @@ internal sealed partial class LiveArea
             ++_popupPresents;
             _popupIssued = _tipScene.IsNull ? _lastPartyIssued : null;
         }
-        if (!_mapScene.IsNull) ++_mapPresents;
+        if (!_mapScene.IsNull)
+        {
+            ++_mapPresents;
+            MapDragPresented();
+        }
     }
 
     private static unsafe DbId PartyControl(string name, DbId scene, DbId parent = default, string? hook = null)

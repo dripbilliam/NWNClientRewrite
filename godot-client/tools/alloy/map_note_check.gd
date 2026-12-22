@@ -33,7 +33,7 @@ static func _text(generation: int, view: int, serial: int, selected: bool, expec
 	var raw: Variant = ClassDB.class_call_static(BACKEND, &"note_text", generation, view, serial, int(selected))
 	return raw is Array and raw.size() == 1 and raw[0] == expected
 
-static func _present(check, world, visit: Dictionary, before: int, serial: int) -> Dictionary:
+static func _present(check, world, visit: Dictionary, before: int, serial: int, dragging := false) -> Dictionary:
 	var session = check.session
 	var renderer = session._alloy_renderer
 	var until := Time.get_ticks_msec() + 2500
@@ -45,7 +45,13 @@ static func _present(check, world, visit: Dictionary, before: int, serial: int) 
 		if state.presents < before + 2 or not renderer.world_presented(world, visit.epoch): continue
 		if not state.get("mapPanel") is Dictionary or state.mapPanel.view != visit.map.view: return {}
 		var note: Variant = state.get("mapNote")
-		if serial < 0:
+		if not state.mapPanel.has("drag"): return {}
+		if dragging:
+			if note == null and state.mapPanel.issued == null and state.mapPanel.drag is Dictionary \
+					and state.mapPanel.drag.presents > 0: return state
+		elif state.mapPanel.drag != null:
+			return {}
+		elif serial < 0:
 			if note == null and state.mapPanel.issued != null and state.mapPanel.issued > 0: return state
 		elif note is Dictionary and note.serial == serial and note.issued != null and note.issued > 0:
 			return state
@@ -66,7 +72,8 @@ static func run(check, world, visit: Dictionary) -> String:
 	visit.map.note = result
 	if not check._same_visit(world, visit) or view != visit.map.view or not skin.display_ready() \
 			or not skin.pending.is_empty() or not editor.state.is_empty() or editor.panel.visible \
-			or not skin.models.is_empty() or not skin.requested_names.is_empty() or start.get("mapNote") != null:
+			or not skin.models.is_empty() or not skin.requested_names.is_empty() or start.get("mapNote") != null \
+			or not start.get("mapPanel") is Dictionary or not start.mapPanel.has("drag") or start.mapPanel.drag != null:
 		return "Unexpected map editor ownership before opening"
 	var source: Button = skin.buttons.pinbutton
 	var source_at := source.get_global_transform_with_canvas() * (source.size * 0.5)
@@ -76,24 +83,78 @@ static func run(check, world, visit: Dictionary) -> String:
 	if window.gui_is_dragging() or not source.call(&"_has_point", source.size * 0.5) or cell < 0 or cell >= board.explored.size() \
 			or int(board.explored[cell]) != 1 or not skin.panel.scroll.get_global_rect().has_point(target_at):
 		return "No current CX map pin source or disclosed drag destination"
+	var extent := Vector2i(window.get_visible_rect().size)
+	var target := Vector2i(target_at)
+	var rejected: Variant = ClassDB.class_call_static(BACKEND, &"map_drag", visit.epoch, view + 1,
+			target.x, target.y, extent.x, extent.y)
+	if not rejected is String or not rejected.contains("Stale area map view.") or renderer.stats().mapPanel.drag != null:
+		return "CX accepted a map pin drag from a stale map view"
+	var proof := {"staleRejected":true, "samples":[]}
+	result.drag = proof
+	for child in skin.get_children():
+		if child is TextureRect: return "The map retained a Godot pin preview"
+	var textures := window.find_children("*", "TextureRect", true, false)
+	var previous := source_at
+	var frame: Dictionary = start
+	var issue := ""
+	var drag: Variant
 	_move(window, source_at)
 	_edge(window, source_at, true)
-	_move(window, target_at, target_at - source_at)
+	for point: Vector2 in [target_at + Vector2(12, 8), target_at]:
+		_move(window, point, point - previous)
+		previous = point
+		var point_px := Vector2i(point)
+		drag = window.gui_get_drag_data()
+		if not window.gui_is_dragging() or not drag is Dictionary or not skin.valid_drag(drag):
+			issue = "Missing current map drag receipt"
+			break
+		var shown := await _present(check, world, visit, frame.presents, -1, true)
+		if shown.is_empty() or not window.gui_is_dragging() or window.gui_get_drag_data() != drag \
+				or not skin.valid_drag(drag) or skin.serial != requests or not skin.pending.is_empty() or not editor.state.is_empty():
+			issue = "Lost map drag owner or presentation before cancellation"
+			break
+		var pin: Dictionary = shown.mapPanel.drag
+		if pin.scene in [0, start.mapPanel.scene, start.mapPanel.board] or pin.camera in [0, start.mapPanel.camera, start.mapPanel.eye] \
+				or pin.sceneName != "sceneGUI_MouseOverlay" or not pin.front or pin.image == 0 or pin.recipe < 0 \
+				or pin.model != "gui_icon_1x1l" or pin.icon != "ir_buy" or pin.x != point_px.x or pin.y != point_px.y:
+			issue = "Missing native pin overlay at %s • %s" % [point_px, pin]
+			break
+		var old: Variant = frame.mapPanel.drag
+		if old != null and (pin.scene != old.scene or pin.camera != old.camera or pin.image != old.image \
+				or pin.presents <= old.presents or (pin.x == old.x and pin.y == old.y)):
+			issue = "The same native pin overlay did not follow the held pointer"
+			break
+		if skin.desktop.art.textures.has("ir_buy") or window.find_children("*", "TextureRect", true, false).any(
+				func(rect): return rect not in textures):
+			issue = "The map pin acquired a Godot icon or drag preview"
+			break
+		proof.samples.append(pin.merged({"at":[point_px.x, point_px.y]}))
+		frame = shown
 	# A root Viewport finishes a drag at the hardware cursor even for a
 	# pushed mouse event. Submit the actual drag to the board's normal
 	# disclosure gate at the requested cell without moving the OS cursor.
-	var drag: Variant = window.gui_get_drag_data()
-	window.gui_cancel_drag()
-	_edge(window, target_at, false)
-	if not drag is Dictionary or not skin.valid_drag(drag): return "Missing current map drag receipt"
+	if session.closing: return ""
+	if not check._same_visit(world, visit): return "Lost the map drag visit"
+	if window.gui_is_dragging(): window.gui_cancel_drag()
+	_edge(window, previous, false)
+	if not issue.is_empty(): return issue
+	proof.cancelled = not window.gui_is_dragging() and window.gui_get_drag_data() == null
+	var retired := await _present(check, world, visit, frame.presents, -1)
+	if session.closing: return ""
+	if not proof.cancelled or retired.is_empty() or retired.mapPanel.scene != start.mapPanel.scene \
+			or not skin.valid_drag(drag) or not editor.state.is_empty() or skin.serial != requests or not skin.pending.is_empty():
+		return "The pin overlay did not retire cleanly before the editor"
+	proof.retired = true
+	proof.noGodotPreview = true
 	board._drop_data(at, drag)
 	if editor.state.is_empty() or editor.state.type != -1 or editor.state.viewId != view \
 			or editor.state.scope != skin.scope() or board.last_drag.get("tile", -1) != cell:
 		return "The map pin drag did not open a scoped new-note editor"
 	var serial: int = editor.serial
-	var opened := await _present(check, world, visit, start.presents, serial)
+	var opened := await _present(check, world, visit, retired.presents, serial)
 	if session.closing: return ""
 	if opened.is_empty(): return "CX did not present the map note editor"
+	proof.retiredUnderEditor = opened.mapPanel.drag == null
 	var note: Dictionary = opened.mapNote
 	if note.scene in [0, opened.mapPanel.scene, opened.mapPanel.board] or note.camera in [0, opened.mapPanel.camera, opened.mapPanel.eye] \
 			or note.edit == 0 or note.view != view or not note.focus or not note.editable \

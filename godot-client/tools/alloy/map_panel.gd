@@ -23,13 +23,60 @@ class MapButton extends MapFrame.PinSource:
 			return false
 		return skin.alloy_pick.call(get_global_transform_with_canvas() * local) == model
 
-	func _get_drag_data(at: Vector2) -> Variant:
-		return super._get_drag_data(at) if model == "ctl_map_pinsrc" else null
+	func _get_drag_data(_at: Vector2) -> Variant:
+		return null
+
+class PinButton extends MapButton:
+	var pointer := Vector2.INF
+	var _payload: Dictionary = {}
+	var drag_shown := false
+
+	func _input(event: InputEvent) -> void:
+		# Use the event's viewport coordinates even when the OS cursor hasn't moved.
+		if event is InputEventMouse and is_visible_in_tree(): pointer = event.position
+
+	func _get_drag_data(_at: Vector2) -> Variant:
+		var data: Variant = pin_drag_data()
+		if data == null or not owner_ref.get_ref().valid_drag(data): return null
+		_payload = data
+		return data
+
+	func _owns_drag(window: Viewport) -> bool:
+		return not _payload.is_empty() and window.gui_is_dragging() and is_same(window.gui_get_drag_data(), _payload)
+
+	func cancel_pin_drag() -> void:
+		if is_inside_tree() and _owns_drag(get_viewport()): get_viewport().gui_cancel_drag()
+		_payload = {}
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_DRAG_END:
+			_payload = {}
+		elif what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_EXIT_TREE]:
+			cancel_pin_drag()
+
+	func sync_drag(generation: int, view: int, retiring := false) -> String:
+		var window := get_viewport()
+		var active := _owns_drag(window)
+		if active and (retiring or not is_visible_in_tree() or not owner_ref.get_ref().valid_drag(_payload)):
+			cancel_pin_drag()
+			active = false
+		var region := window.get_visible_rect()
+		var visible_drag := active and region.has_point(pointer)
+		if not visible_drag and not drag_shown: return ""
+		var at := Vector2i(pointer) if visible_drag else Vector2i.ZERO
+		var extent := Vector2i(region.size) if visible_drag else Vector2i.ZERO
+		var error: String = ClassDB.class_call_static(BACKEND, &"map_drag", generation, view,
+				at.x, at.y, extent.x, extent.y)
+		if error.is_empty(): drag_shown = visible_drag
+		return error
 
 static func release(ui, generation: int) -> String:
 	if not is_instance_valid(ui) or not is_instance_valid(ui.desktop): return ""
 	var skin = ui.desktop.map_frame
 	if not is_instance_valid(skin) or skin.alloy_view < 0: return ""
+	if skin.buttons.has("pinbutton"):
+		var issue: String = skin.buttons.pinbutton.sync_drag(generation, skin.alloy_view, true)
+		if not issue.is_empty(): return issue
 	var result: String = skin.editor.release(generation, skin.alloy_view)
 	if not result.is_empty(): return result
 	result = ClassDB.class_call_static(BACKEND, &"close_map", generation, skin.alloy_view)
@@ -57,8 +104,7 @@ static func sync(ui, world, generation: int, pixel: Callable) -> String:
 	var board = panel.board
 	if panel.view_id < 0 or panel.view_id != desktop.map_view or board.columns < 1:
 		return release(ui, generation)
-	if desktop.art.failed.has("ir_buy"): return "Original map pin preview unavailable: ir_buy"
-	if not is_instance_valid(skin.editor) or not skin.editor.layout_ready or not desktop.art.textures.has("ir_buy"): return ""
+	if not is_instance_valid(skin.editor) or not skin.editor.layout_ready: return ""
 	if skin.alloy_view < 0 and skin.alloy_retired_view == panel.view_id:
 		# A hidden HUD can be resumed without another map-open input. Its
 		# former CX view was retired with the previous player panel.
@@ -69,6 +115,9 @@ static func sync(ui, world, generation: int, pixel: Callable) -> String:
 	if skin.alloy_view != view or not skin.layout_ready or skin.shape_signature != shape:
 		var target := Plan.frame(board.columns, board.rows, skin.level, Vector2i(21, 24))
 		if not target.error.is_empty(): return target.error
+		if skin.alloy_view >= 0 and skin.buttons.has("pinbutton"):
+			result = skin.buttons.pinbutton.sync_drag(generation, skin.alloy_view, true)
+			if not result.is_empty(): return result
 		result = ClassDB.class_call_static(BACKEND, &"map_panel", generation, view, desktop.actor_id,
 				target.resource, board.columns, board.rows, target.pixels)
 		if not result.is_empty(): return result
@@ -113,7 +162,7 @@ static func _make_inputs(skin) -> void:
 	stage.add_child(skin.drag_header)
 	skin.drag_header.gui_input.connect(panel._title_input)
 	for hook in Plan.TOOLS:
-		var button := MapButton.new()
+		var button: MapButton = PinButton.new() if hook == "pinbutton" else MapButton.new()
 		button.owner_ref = weakref(skin)
 		button.model = Plan.TOOLS[hook]
 		button.focus_mode = Control.FOCUS_NONE
@@ -187,7 +236,7 @@ static func _controls(skin, generation: int, view: int) -> String:
 		var result: String = ClassDB.class_call_static(BACKEND, &"map_bar", generation, view, int(bar.horizontal),
 				pose[0], pose[1], pose[2])
 		if not result.is_empty(): return result
-	return ""
+	return skin.buttons.pinbutton.sync_drag(generation, view)
 
 static func _tiles(skin, definition: Dictionary, generation: int, view: int) -> String:
 	# The board replaces this receipt on map-state. Tile definitions already

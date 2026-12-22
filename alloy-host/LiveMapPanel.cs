@@ -21,6 +21,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int MapDrag(int generation, int view, int x, int y, int width, int height)
+    {
+        try { MapArea(generation, view).MoveMapDrag(x, y, width, height); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int MapPanel(int generation, int view, long owner, byte* frame, int columns, int rows, int pixels)
     {
         try
@@ -126,7 +133,8 @@ internal sealed partial class LiveArea
         view = _mapView, owner = _mapOwner, pixels = _mapPixels, frame = SceneDb.ObjModel[_mapFrame.Index]!.Name,
         scene = _mapScene.Value, camera = _mapCamera.Value, board = _mapBoard.Value, eye = _mapEye.Value,
         tiles = _mapTiles.Count, indices = _mapTiles.Keys.ToArray(), pins = _mapPins.Count, player = _mapPlayer.Value,
-        presents = _mapPresents, issued = !_storePlaced && !_barterPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _tipScene.IsNull && !_notePlaced && _mapPresents > 0 ? _lastPartyIssued : null,
+        drag = MapDragStats(),
+        presents = _mapPresents, issued = _pinDragScene.IsNull && !_storePlaced && !_barterPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _tipScene.IsNull && !_notePlaced && _mapPresents > 0 ? _lastPartyIssued : null,
         bars = _mapBars.Count(b => !b.IsNull), buttons = _mapButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
     };
 
@@ -432,6 +440,77 @@ internal sealed partial class LiveArea
         return SceneDb.ObjModel[hit.Index]?.Name ?? "";
     }
 
+    private const string PinDragIcon = "ir_buy";
+    private DbId _pinDragScene, _pinDragCamera, _pinDragImage;
+    private bool _pinDragRequested;
+    private int _pinDragPresents;
+
+    internal void MoveMapDrag(int x, int y, int width, int height)
+    {
+        if (width == 0 && height == 0) { ReleaseMapDrag(); return; }
+        if (_mapPresents == 0 || _notePlaced || _pinDragRequested || width <= 0 || height <= 0 ||
+            (uint)x >= width || (uint)y >= height)
+            throw new InvalidOperationException("Invalid or unpresented map pin drag.");
+        try
+        {
+            if (_pinDragScene.IsNull)
+            {
+                (_pinDragScene, _pinDragCamera) = MapScene("MouseOverlay");
+                SetDragIcon(_pinDragScene, ref _pinDragImage, PinDragIcon);
+            }
+            PositionDragCamera(_pinDragCamera, x, y, width, height);
+        }
+        catch { ReleaseMapDrag(); throw; }
+    }
+
+    private void RequestMapDrag()
+    {
+        if (_pinDragScene.IsNull) return;
+        if (!_mapButtons.TryGetValue("ctl_map_pinsrc", out var button) || !SceneDb.Objects.Valid(button) ||
+            SceneDb.ObjScene[button.Index] != _mapScene || SceneDb.ObjAttachTo[button.Index] != _mapFrame ||
+            !SceneDb.Scenes.Valid(_pinDragScene) || !SceneDb.Cameras.Valid(_pinDragCamera) ||
+            SceneDb.CamScene[_pinDragCamera.Index] != _pinDragScene || !SceneDb.Objects.Valid(_pinDragImage) ||
+            SceneDb.ObjScene[_pinDragImage.Index] != _pinDragScene || _pinDragRequested)
+            throw new InvalidOperationException("Detached CX map pin drag.");
+        RequestDragView(_pinDragScene, _pinDragCamera);
+        _pinDragRequested = true;
+    }
+
+    private void MapDragPresented()
+    {
+        if (_pinDragScene.IsNull) return;
+        if (!_pinDragRequested) throw new InvalidOperationException("Missing CX map pin drag view.");
+        _pinDragRequested = false;
+        CheckSheetImage(_pinDragImage, "icon", PinDragIcon, requireRecipe: true);
+        ++_pinDragPresents;
+    }
+
+    private object? MapDragStats()
+    {
+        if (_pinDragScene.IsNull) return null;
+        int part = SheetPart(_pinDragImage, "icon");
+        Vector3 eye = DbCamera.PosOf(_pinDragCamera);
+        return new
+        {
+            scene = _pinDragScene.Value, camera = _pinDragCamera.Value, sceneName = SceneDb.SceneName[_pinDragScene.Index],
+            front = _pinDragPresents > 0, presents = _pinDragPresents,
+            x = (int)MathF.Round(-eye.X / TextObjects.UnitPerPixel),
+            y = (int)MathF.Round(SceneDb.CamViewH[_pinDragCamera.Index] + eye.Y / TextObjects.UnitPerPixel),
+            image = _pinDragImage.Value, model = SceneDb.ObjModel[_pinDragImage.Index]?.Name,
+            icon = SheetImage(part), recipe = SceneDb.PartRecipe[part]
+        };
+    }
+
+    private void ReleaseMapDrag()
+    {
+        if (SceneDb.Objects.Valid(_pinDragImage)) DestroyModelObject(_pinDragImage);
+        if (SceneDb.Cameras.Valid(_pinDragCamera)) DestroySceneCamera(_pinDragCamera);
+        if (SceneDb.Scenes.Valid(_pinDragScene)) DestroyScene(_pinDragScene);
+        _pinDragScene = _pinDragCamera = _pinDragImage = default;
+        _pinDragRequested = false;
+        _pinDragPresents = 0;
+    }
+
     internal void RequestMapView()
     {
         if (_mapScene.IsNull) return;
@@ -446,10 +525,12 @@ internal sealed partial class LiveArea
         RequestGuiView(_mapScene, _mapCamera);
         if (_mapTiles.Count > 0 || _mapPins.Count > 0 || !_mapPlayer.IsNull)
             RequestGuiView(_mapBoard, _mapEye);
+        RequestMapDrag();
     }
 
     internal void ReleaseMapPanel()
     {
+        ReleaseMapDrag();
         ReleaseMapNote();
         _mapPresents = 0;
         if (!_mapPlayer.IsNull) DestroyModelObject(_mapPlayer);
