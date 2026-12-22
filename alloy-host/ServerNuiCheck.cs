@@ -37,6 +37,7 @@ internal sealed class ServerNuiProbe
     private string? _boundItem;
     private bool _inspectChange;
     private bool? _modelOnPolicyChange;
+    internal int ModelWheels;
     private int _portraitUses, _portraitWidth, _portraitHeight;
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
@@ -87,7 +88,7 @@ internal sealed class ServerNuiProbe
             _modelOnPolicyChange = false;
         }
         if (id == "model_missing") ++_missingVisits;
-        if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0")) return;
+        if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
     }
@@ -109,19 +110,27 @@ internal sealed class ServerNuiProbe
         }
     }
 
-    internal object Receipt()
+    internal unsafe object Receipt()
     {
         bool hit = NuiHitTest.TryGet(out var h);
         int modelSlots = 0;
         uint jarTexture = 0, portraitTexture = 0;
+        bool jarSpot = false;
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
-            if (slot.Rendered && slot.TargetW == 64 && slot.TargetH == 64) jarTexture = slot.TargetTex;
+            if (slot.Rendered && slot.TargetW == 64 && slot.TargetH == 64)
+            {
+                jarTexture = slot.TargetTex;
+                jarSpot = NuiImageSpot.PointerOn(slot);
+            }
             if (slot.Claimed && !slot.Rendered && slot.TargetW == 256 && slot.TargetH == 400 &&
                 GuiPassVk.HasStandin(slot.TargetTex)) portraitTexture = slot.TargetTex;
         }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
+            jarSpot, modelWheels = ModelWheels,
+            jarDrag = ServerPolicy.Str("model.jar.drag", ""), jarZoom = ServerPolicy.Str("model.jar.zoom", ""),
+            mouseState = CX.Engine.EngineFn.SdlGetMouseState != null, mouseCapture = CX.Engine.EngineFn.SdlCaptureMouse != null,
             portraitTexture, portraitUses = _portraitUses, portraitWidth = _portraitWidth, portraitHeight = _portraitHeight,
             modelOnPolicyChange = _modelOnPolicyChange,
             missingVisits = _missingVisits, modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,

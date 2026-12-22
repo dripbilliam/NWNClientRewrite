@@ -431,6 +431,10 @@ Self-approved #56 standalone NUI model stand-in access after verifying project c
 
 After a verified pre-change push, limit the change to standalone model stand-in admission from CX's attached catalog, slot ownership, successful upload reporting and withdrawal at policy change, replacement, draw or retirement. Reuse CX's existing ModelImage, crop, sizing, texture jobs and Vulkan upload. Keep the original executable image and resource path, algorithms, model selection, shaders and pinned checkout intact. No invented art for unspecified images, other target types or changes to the advertised capability.
 
+Proposed #56 standalone model image tracking. In gui39nui-model-d1 on unchanged CX e8f14385, the server requested drag 1 and zoom 1,5. The real Nuklear pointer and widget hit identified model_pic on the rendered jar. NuiImageSpot.PointerOn returned false and the original OnWheel consumed zero of one notch. The Rust standalone flush calls flush_hits only. The original on_flush also calls track_spots, which needs eleven command and buffer fields unavailable in the standalone table. Calling Track in NWNAnalog would use absent offsets and duplicate scheduling. The widget bounds cannot identify the actual image drawn within them.
+
+After a verified pre-change push, allow only CX's standalone Rust widget binding to take the actual eleven additional Nuklear offsets from the same native library and let its own flush run track_spots after flush_hits using the real inactive flags. Preserve command walking, image and pointer tests, original game behavior and pinned sources. NWNAnalog supplies the native layout and input events only. No SDL, drag state, other services or rendering changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

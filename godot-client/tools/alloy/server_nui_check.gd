@@ -91,6 +91,27 @@ func _interact(ui, native: Dictionary) -> void:
 		result.resumed = native
 		_advance("disconnect")
 		return
+	if step == "probe model":
+		if native.submitted <= _submitted: return
+		if probe.hovered != "model_pic":
+			result.lastHit = {"expected":"model_pic", "actual":probe.hovered, "point":points.get("model_pic")}
+			return
+		result.modelInput = {"hit":probe.hovered, "spot":probe.jarSpot, "drag":probe.jarDrag,
+				"zoom":probe.jarZoom, "mouseState":probe.mouseState, "mouseCapture":probe.mouseCapture}
+		var pixel: Vector2i = ui.nui._pixel(_at)
+		if not ui.nui._pointer(pixel, -2, false, 1) or not ui.nui._pointer(pixel, 0, true):
+			_fail("Model image did not receive native input")
+			return
+		_submitted = native.submitted
+		_advance("release model", 15)
+		return
+	if step == "release model":
+		if native.submitted <= _submitted: return
+		result.modelInput.wheels = probe.modelWheels
+		ui.nui._pointer(ui.nui._pixel(_at), 0, false)
+		_submitted = native.submitted
+		_advance("open root", 15)
+		return
 	var id: String = CONTROLS[_action]
 	if step == "hover " + id:
 		if native.submitted <= _submitted: return
@@ -136,6 +157,16 @@ func _interact(ui, native: Dictionary) -> void:
 					return
 				if not _portrait(probe) or probe.modelSlots != 3:
 					_fail("Expected the third server NUI slot with the original portrait crop")
+					return
+				if not result.has("modelInput"):
+					if not points.has("model_pic"): return
+					var jar: Dictionary = points.model_pic
+					_at = session.root.get_final_transform().affine_inverse() * Vector2(jar.x, jar.y)
+					if not ui.nui._pointer(ui.nui._pixel(_at), -2, false):
+						_fail("Missing NUI coverage at jar")
+						return
+					_submitted = native.submitted
+					_advance("probe model", 15)
 					return
 		"watch":
 			if not probe.watched: return

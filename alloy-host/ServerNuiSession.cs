@@ -117,6 +117,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     {
         if (_layoutChanged) return;
         _layoutChanged = true;
+        NuiModelView.OnRelease();
         _edges.Clear();
         nwn_nui_cancel_pointer(_owner.Live.Context, _mouseX, _mouseY);
     }
@@ -245,6 +246,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (button is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
         if (button == -1) return Covers(x, y);
         var ctx = _owner.Live.Context;
+        if (button == -3 || (button == Left && !down)) NuiModelView.OnRelease();
         if (button == -3)
         {
             // On focus loss drop the transitions too. A synthetic mouse-up
@@ -260,8 +262,15 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         bool over = Covers(x, y);
         if (_layoutChanged) return over;
         if (button >= 0 && (over || !down) && _visible && _windows.Count > 0)
+        {
+            if (button == Left && down) NuiModelView.OnPress();
             _edges.Enqueue((button, down, x, y));
-        if (scroll != 0 && over) nk_input_scroll(ctx, new Scroll { Y = scroll });
+        }
+        if (scroll != 0 && over)
+        {
+            if (!NuiModelView.OnWheel(scroll)) nk_input_scroll(ctx, new Scroll { Y = scroll });
+            else if (Probe != null) ++Probe.ModelWheels;
+        }
         return over;
     }
 

@@ -88,7 +88,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const pictures = m.layout.root.children[0]?.children?.filter(child => child.id === 'model_pic');
     const pic = pictures?.[0];
     requireStep('modelImage', pictures?.length === 1 && pic.type === 'image' && pic.value === '@model:jar' &&
-     pic.width === 64 && pic.height === 64 && pic.cx?.model?.target === 'model:plc_x0_jar' && pic.cx.model.size === '64x64');
+     pic.width === 64 && pic.height === 64 && pic.cx?.model?.target === 'model:plc_x0_jar' && pic.cx.model.size === '64x64' &&
+     pic.cx.model.drag === 1 && pic.cx.model.dragrange === '-45,45' && pic.cx.model.dist === 3 &&
+     pic.cx.model.zoom === '1,5' && pic.cx.model.zoomstep === 0.25);
     const missing = m.layout.root.children[0]?.children?.find(child => child.id === 'model_missing');
     requireStep('modelWindowBind', m.layout.cx?.background?.bind === 'echo_check');
     requireStep('missingImage', missing?.value === '@model:absent' &&
