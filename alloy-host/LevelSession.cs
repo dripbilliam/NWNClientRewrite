@@ -10,7 +10,7 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    // The in-game class selector borrows the current area catalog. It has
+    // Each in-game level-up stage borrows the current area catalog. It has
     // no pregame owner and cannot admit a second browser or notice.
     private static LiveArea.BrowserPanel? _levelPanel;
     private static LiveArea? _levelArea;
@@ -37,7 +37,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, actor);
             if (_ui == 0 || !GameGate.InModule || _resources == null || !GuiPass.Capturing ||
-                !ReferenceEquals(_resources, TexRegistry.SessionSource) || role != LiveArea.BrowserPanel.ClassChoice ||
+                !ReferenceEquals(_resources, TexRegistry.SessionSource) || !LiveArea.BrowserPanel.IsLevelRole(role) ||
                 _levelPanel != null || view <= _levelRetired || view <= (_loginPanel?.View ?? _loginRetired) ||
                 view <= _preMainRetired || view <= _preBrowserRetired || view <= _preNoticeRetired)
                 throw new InvalidOperationException("Invalid level-up admission.");
@@ -45,9 +45,12 @@ public static unsafe partial class LiveClient
             var panel = new LiveArea.BrowserPanel(_resources, view, role, levelUp: true);
             try
             {
-                // The same CX entries called by the game's CloseGUIsForLevelup.
-                if (_spells != null) SpellbookService.CloseAllModals();
-                if (area.Inventory != null) InventoryService.OnSetVisible(show: false, notify: true);
+                // CloseGUIsForLevelup runs on entry, before the Class choice.
+                if (role == LiveArea.BrowserPanel.ClassChoice)
+                {
+                    if (_spells != null) SpellbookService.CloseAllModals();
+                    if (area.Inventory != null) InventoryService.OnSetVisible(show: false, notify: true);
+                }
             }
             catch { panel.Dispose(); throw; }
             _levelPanel = panel;
@@ -80,7 +83,7 @@ public static unsafe partial class LiveClient
 
     internal static void RequestLevelView(LiveArea area)
     {
-        // The class ticket survives a modal or a rebuild of the player's
+        // The level-up ticket survives a modal or a rebuild of the player's
         // equipment. Only a new presentation may admit the new root for hits.
         _levelRoot = default;
         if (_levelPanel == null || LevelCovered || area != _levelArea) return;

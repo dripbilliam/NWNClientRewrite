@@ -3,6 +3,7 @@ extends RefCounted
 ## server begin/cancel. Never submit changes to the uploaded character.
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Sheet = preload("res://tools/alloy/sheet_check.gd")
+const AttributeText = preload("res://systems/native_data/creation_attributes_text.gd")
 
 static func _record_key(desktop, window: Window) -> bool:
 	var bindings = desktop.owner_ui.key_bindings
@@ -45,6 +46,106 @@ static func _select(session, pane, index: int) -> String:
 		if before == pane._lists[0].top: return "Class would not scroll to the requested row"
 		await RenderingServer.frame_post_draw
 	return "Class row outside the installed list"
+
+static func _stale(view: int) -> bool:
+	var pick: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
+	var key: Variant = ClassDB.class_call_static(&"NwnAlloy", &"level_presented", view)
+	return pick is String and "Stale" in pick and key is String and "Stale" in key
+
+static func _attributes(check, world, visit: Dictionary, owner, before: Array) -> String:
+	var session = check.session
+	var runtime = owner.source_runtime
+	var front = runtime.frontend
+	var draft = runtime.source_owner
+	var proof: Dictionary = visit.levelClass
+	var evidence := {"success":false, "step":"opening", "recommended":-1}
+	proof.attributes = evidence
+	var ability := 0
+	var initial: Array = []
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or session.closing or owner.token != proof.token \
+				or not runtime.owns() or not owner.ui.wanted or owner.ui.visible or owner.ui.body != null \
+				or owner.submitting or before != _facts(owner.desktop):
+			return "Level Up lost the original request or changed the actor before Cancel"
+		if draft.class_preparing: continue
+		if front.stage != "attributes" or draft.class_id != proof.recommended:
+			return "Recommended Class did not advance to Attributes"
+		var pane = front.alloy_dialog()
+		if pane == null or not pane.available() or pane.recommendation_busy or draft.recommendation_pending: continue
+		var draw: Dictionary = session._alloy_renderer.stats()
+		var panel: Variant = draw.get("levelPanel")
+		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
+		if pane is Control or pane.level_stage != "attributes" or pane.modal_lease.active or front.modal_order.has_live_top() \
+				or not draw.levelShown or panel.role != 22 or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
+				or panel.issued <= 0 or draw.get("preBrowser") != null or not draft.current(front.ticket) \
+				or not pane.bounds("cg_levup_attrib").has_area() or pane.bounds("costedit").has_area():
+			return "Attributes did not own its nonmodal level-up panel"
+		var model: Dictionary = pane.model
+		var native: Variant = panel.get("attributes")
+		if not model.get("ready", false) or not native is Dictionary or native.cost != null \
+				or native.points != str(int(model.points)) or native.values.size() != 6 \
+				or draft.attributes.selected != model.selectedAbility or draft.attributes.points() != model.points \
+				or pane._is_button(0) != (model.points == 0) or bool(int(panel.enabled) & 1) != (model.points == 0):
+			return "Level Attributes points, selection or OK diverged from the draft"
+		for i in 6:
+			if native.values[i] != AttributeText.score(model, i):
+				return "CX ability %d differs from the live draft" % i
+		if evidence.has("view") and pane.view != evidence.view: return "Attributes replaced its active view"
+		evidence.presents = panel.presents
+		match evidence.step:
+			"opening":
+				if model.selectedAbility != -1 or model.points != 1 or proof.view == pane.view or not _stale(proof.view):
+					return "Class did not retire into a fresh single-point Attributes draft"
+				evidence.classStale = true
+				evidence.view = pane.view
+				evidence.ability = ability
+				initial = model.scores.duplicate()
+				evidence.before = initial[ability]
+				evidence.canRecommend = pane.can_recommend
+				if not session.probe_browser_click(pane, "strlabel", 9): return "Attributes help missed"
+				evidence.step = "help"
+			"help":
+				if pane.help_index != ability or pane.help_refs != AttributeText.HELP[ability] \
+						or pane.help_prefix != AttributeText.prefix(model, ability, pane.data_text) \
+						or native.help.text <= 0 or native.help.inputBytes <= 0 or native.help.vertices <= 0:
+					return "CX did not publish the selected ability help"
+				evidence.help = true
+				evidence.helpBytes = native.help.inputBytes
+				if not session.probe_browser_click(pane, "strupbutton", 21): return "Attributes increment missed"
+				evidence.step = "allocated"
+			"allocated":
+				if model.selectedAbility != ability or model.points != 0 or model.scores[ability] != evidence.before + 1:
+					return "The first point did not raise the chosen ability"
+				evidence.allocated = model.scores[ability]
+				if not session.probe_browser_click(pane, "dexupbutton", 22): return "Duplicate allocation hit missed"
+				evidence.step = "duplicate"
+			"duplicate", "wrong refund":
+				if model.points != 0 or model.selectedAbility != ability or model.scores[ability] != evidence.allocated \
+						or model.scores[1] != initial[1] or pane.help_index != ability:
+					return "Level Up spent a second point or refunded a different ability"
+				if evidence.step == "duplicate":
+					evidence.duplicateBlocked = true
+					if not session.probe_browser_click(pane, "dexdownbutton", 16): return "Unrelated refund hit missed"
+					evidence.step = "wrong refund"
+				else:
+					evidence.wrongRefundBlocked = true
+					if not session.probe_browser_click(pane, "strdownbutton", 15): return "Attributes refund missed"
+					evidence.step = "refunded"
+			"refunded":
+				if model.points != 1 or model.selectedAbility != -1 or model.scores != initial:
+					return "Refund did not restore every ability and the unspent point"
+				evidence.refunded = model.scores[ability]
+				if not pane.can_recommend: return ""
+				if not session.probe_browser_click(pane, "recommendbutton", 2): return "Attributes Recommend missed"
+				evidence.step = "recommend"
+			"recommend":
+				var selected: int = model.selectedAbility
+				if model.points != 0 or selected < 0 or selected >= 6 or model.scores[selected] != initial[selected] + 1:
+					return "The current Wizard's recommendation did not spend its one point"
+				evidence.recommended = selected
+				return ""
+	return "Level Attributes interrupted"
 
 static func run(check, world, visit: Dictionary) -> String:
 	if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
@@ -105,6 +206,10 @@ static func run(check, world, visit: Dictionary) -> String:
 				if not draw.levelShown or pane is Control or "assets" in pane or "row_buttons" in pane or not pane.modal_lease.admits() \
 						or panel.view != pane.view or panel.role != 20 or panel.scene <= 0 or panel.camera <= 0 \
 						or panel.panel <= 0 or panel.issued <= 0 or draw.get("preBrowser") != null:
+					proof.failedOwner = {"shown":draw.levelShown, "legacy":pane is Control or "assets" in pane or "row_buttons" in pane,
+							"modal":pane.modal_lease.admits(), "presented":pane.presented, "view":panel.view, "expected":pane.view,
+							"role":panel.role, "scene":panel.scene, "camera":panel.camera, "panel":panel.panel,
+							"issued":panel.issued, "pregame":draw.get("preBrowser") != null}
 					return "Level Up has a duplicate owner or no active CX panel"
 				if not pane.state.resources_ready:
 					if pane._is_button(0) or pane._is_button(2) or not pane._is_button(1):
@@ -160,23 +265,39 @@ static func run(check, world, visit: Dictionary) -> String:
 				await RenderingServer.frame_post_draw
 				while check.is_processing() and not session.closing and pane.is_current() and not pane.available():
 					await RenderingServer.frame_post_draw
-				if not session.probe_browser_click(pane, "cancelbutton", 1): return "Class Cancel missed"
+				if not pane.available(): return "Class did not present the recommended choice"
+				if "-attributes-" in str(session.args.report).get_file():
+					var classes: Array = owner.snapshot.classes
+					if classes.size() != 1 or classes[0].level != 15 or classes[0].id != proof.recommended \
+							or not pane.state.can_accept() or pane.view != proof.view:
+						return "The Class recommendation does not match the installed Wizard"
+					proof.step = "attributes"
+					if not session.probe_browser_click(pane, "okbutton", 0): return "Wizard Class OK missed"
+					issue = await _attributes(check, world, visit, owner, before)
+					if not issue.is_empty(): return issue
+					pane = front.alloy_dialog()
+					if pane == null or not pane.available() or pane.view != proof.attributes.view:
+						return "Attributes did not retain its current view for Cancel"
+					proof.attributes.step = "cancel"
+				if not session.probe_browser_click(pane, "cancelbutton", 1): return "Level Up Cancel missed"
 				if pane.is_current() or front.wanted or ui.wanted or ui.visible or owner.submitting or owner.token >= 0 \
 						or before != _facts(desktop) or pane.modal_lease.active:
 					return "Cancel failed to clear the Level Up ticket or changed the actor"
 				proof.step = "retired"
 			"retired":
 				if panel != null: continue
-				var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", proof.view, 0, 0)
-				var stale_key: Variant = ClassDB.class_call_static(&"NwnAlloy", &"level_presented", proof.view)
-				if draw.levelRetired != proof.view or draw.levelShown or not stale is String or "Stale" not in stale \
-						or not stale_key is String or "Stale" not in stale_key:
-					return "Expected retired Level Up view %s, got %s, pick %s" % [proof.view,draw.levelRetired,str(stale).left(100)]
+				var retired: int = proof.attributes.view if proof.has("attributes") else proof.view
+				if draw.levelRetired != retired or draw.levelShown or not _stale(retired):
+					return "Expected retired Level Up view %s, got %s" % [retired, draw.levelRetired]
+				if proof.has("attributes"):
+					proof.attributes.staleRejected = true
+					proof.attributes.step = "retired"
 				proof.staleRejected = true
 				if sheet.wanted and not _record_key(desktop, window): return "Character sheet lost key binding"
 				proof.step = "closed"
 			"closed":
 				if sheet.wanted or draw.get("characterSheet") != null: continue
+				if proof.has("attributes"): proof.attributes.success = true
 				proof.success = true
 				return ""
 	return "Level Up interrupted"

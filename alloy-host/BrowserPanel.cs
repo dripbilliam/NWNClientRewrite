@@ -48,11 +48,12 @@ internal sealed partial class LiveArea
 
         internal int View { get; }
         internal int Role { get; }
+        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes;
 
         internal BrowserPanel(SessionCatalog catalog, int view, int role, bool levelUp = false)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (levelUp && role != ClassChoice) throw new ArgumentOutOfRangeException(nameof(role));
+            if (levelUp && !IsLevelRole(role)) throw new ArgumentOutOfRangeException(nameof(role));
             _levelUp = levelUp;
             if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains or School or Associate or OkScroll or Appearance or Information)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
@@ -127,7 +128,7 @@ internal sealed partial class LiveArea
                 Associate => ("cg_familiar", AssociateTags),
                 Information => ("cg_char_info", InformationTags),
                 OkScroll => ("okscrollpanel", OkScrollTags),
-                Attributes => ("cg_attributes", AttributeTags),
+                Attributes => (_levelUp ? "cg_levup_attrib" : "cg_attributes", AttributeTags),
                 Portrait => ("cg_portrait", PortraitTags),
                 Filters => ("serverlist_filt", FilterTags),
                 Profile => ("multi_login", ProfileTags),
@@ -157,7 +158,7 @@ internal sealed partial class LiveArea
             _panel = PartyControl(model, _scene);
             for (int slot = 0; slot < tags.Length; ++slot)
             {
-                if (tags[slot] is not { } tag) continue;
+                if (tags[slot] is not { } tag || IsAttributes && _levelUp && slot == AttributeCostLabel) continue;
                 int type = IsPortrait && slot == PortraitPreview || IsAttributes && slot == AttributeGroup ? 3 :
                     IsAttributes && slot is >= AttributeName and < AttributeDown ? 9 :
                     IsEdit(slot) || IsStatusMessage(slot) || IsInformation && slot == InformationVoices || HasDescription && slot == DescriptionSlot ||

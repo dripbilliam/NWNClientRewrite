@@ -73,19 +73,26 @@ func bind_modal(key: String,pane) -> void:
 		pane.info_popup.set_modal_order(modal_order);pane.group_popup.set_modal_order(modal_order)
 		if is_instance_valid(modal_surfaces):modal_surfaces.bind_layer(pane.info_popup,self);modal_surfaces.bind_layer(pane.group_popup,self)
 func alloy_dialog():
-	if closed or alloy_owner == null or not wanted or stage != "class" or not surface.visible: return null
+	if closed or alloy_owner == null or not wanted or stage not in ["class","attributes"] or not surface.visible: return null
 	var pane = panes.get(stage)
 	return pane if is_instance_valid(pane) and pane.is_current() else null
 
 func ensure_pane(key: String):
 	if panes.has(key):return panes[key]
 	var pane
-	if key == "class" and alloy_owner != null:
-		pane = preload("res://tools/alloy/cx_level_class.gd").new()
+	if alloy_owner != null and key in ["class","attributes"]:
+		match key:
+			"class":
+				pane = preload("res://tools/alloy/cx_level_class.gd").new()
+				pane.finished.connect(class_result)
+			"attributes":
+				pane = preload("res://tools/alloy/cx_creation_attributes.gd").new()
+				pane.finished.connect(attributes_result)
+				pane.action_requested.connect(attributes_action)
 		surface.add_child(pane)
 		panes[key] = pane
 		pane.setup(alloy_owner,self,text,catalog)
-		pane.finished.connect(class_result)
+		pane.configure_level(key)
 		bind_modal(key,pane)
 		return pane
 	match key:
@@ -143,13 +150,21 @@ func class_problem(message: String,identity: Array) -> void:
 func present_attributes(model: Dictionary,recommended: bool,active_text,identity: Array) -> void:
 	var pane=start_stage("attributes",identity)
 	if pane==null:return
-	pane.set_context(model,recommended,active_text,ticket);pane.open();pane.start();place();check_preparation("attributes",pane)
+	pane.set_context(model,recommended,active_text,ticket)
+	if alloy_owner != null:
+		pane.open_choice()
+		return
+	pane.open();pane.start();place();check_preparation("attributes",pane)
 func update_attributes(model: Dictionary,identity: Array) -> void:
 	if closed or not wanted or stage!="attributes" or scope!=identity:return
 	panes.attributes.update_model(model)
 func recommendation_busy(key: String,value: bool,message: String="") -> void:
 	if closed or not wanted or stage!=key or key not in ["attributes","skills","feats","spells","domains","school"] or not panes.has(key):return
-	var pane=panes[key];pane.set_busy(value)
+	var pane=panes[key]
+	if alloy_owner != null and key=="attributes":
+		pane.set_busy(value,message)
+		return
+	pane.set_busy(value)
 	if key in ["attributes","skills"] and not message.is_empty() and is_instance_valid(pane.help):
 		var active_text=pane.data_text if pane.data_text!=null else text
 		pane.help.present_content(active_text,4294967295,4294967295,message)

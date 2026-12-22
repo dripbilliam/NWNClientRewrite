@@ -22,6 +22,28 @@ var _session
 var _text_revision := -1
 var _shown_help: Array = []
 
+# A live level-up page shares the CX controls, but belongs to an area,
+# a server request and a controlled creature, never the lobby draft.
+var level_stage := ""
+var _level_connection := -1
+var _level_entry := -1
+var _level_identity: Array = []
+
+func configure_level(stage: String) -> void:
+	level_stage = stage
+
+func _owns_level_ticket() -> bool:
+	if not art_ready() or get_tree() != _session or _session.closing or _session._alloy_renderer != _renderer \
+			or _level_connection != _session.session_connection or _level_connection == _session.cancelled_connection \
+			or not _front.owns(scope) or _front.stage != level_stage or _front.panes.get(level_stage) != self \
+			or not is_instance_valid(_creator.source_runtime) or _creator.source_runtime.frontend != _front: return false
+	var ui = _session.gameplay_ui
+	var world = _session.world
+	return is_instance_valid(ui) and not ui.closed and ui.alloy_party and ui.desktop == _creator.desktop \
+			and ui.desktop.level_owner == _creator and ui.desktop.level_up == _creator.ui and _creator.ui.wanted \
+			and is_instance_valid(world) and _level_identity == [world.generation, world.area_id, world.controlled_id] \
+			and _level_entry == _creator.ui.request_serial and _creator.reply_scope.current(_creator.reply_context(), _level_entry)
+
 func setup_choice(creator, frontend, text, base_catalog, choice_role: int, owner_name: String,
 		with_help := true, child_tag := "") -> void:
 	_has_help = with_help
@@ -49,7 +71,26 @@ func _admission_changed(admitted: bool) -> void:
 	if not admitted: cancel_input()
 
 func _covered() -> bool:
+	if not level_stage.is_empty():
+		if not _session.gameplay_ui.presentation_enabled: return true
+		if level_stage == "attributes": return super._covered() or _front.modal_order.has_live_top()
+		if not modal_lease.active: return true
 	return super._covered() or not modal_lease.admits()
+
+func level_input(event: InputEvent) -> bool:
+	if level_stage.is_empty() or _covered(): return false
+	if level_stage != "attributes":
+		# A modal protects the HUD even before its first presentation.
+		return input(event) or event is InputEventMouse or event is InputEventKey
+	# CG_LEVUP_ATTRIB uses ordinary activation. Outside input still
+	# reaches the HUD unless a press or scrollbar drag started here.
+	if not available(): return false
+	if event is InputEventKey: return event.keycode == KEY_ESCAPE and input(event)
+	if not event is InputEventMouse: return false
+	var hit := pick(event.position)
+	var claimed := _held >= 0 or hit >= 0 or slot_bounds(PANEL).has_point(event.position)
+	if claimed or event is InputEventMouseMotion: _pointer_hit(event, hit)
+	return claimed
 
 func available() -> bool:
 	return _interactive()
@@ -58,6 +99,11 @@ func _catalog_current() -> bool:
 	return _front.main.base_catalog == catalog
 
 func art_ready() -> bool:
+	if not level_stage.is_empty():
+		return not _closed and is_inside_tree() and failure.is_empty() and is_instance_valid(_renderer) \
+				and is_instance_valid(_front) and not _front.closed and _front.text == text_owner \
+				and is_instance_valid(text_owner) and is_instance_valid(data_text) and is_instance_valid(catalog) \
+				and is_instance_valid(_creator) and catalog == _creator.source_catalog()
 	return not _closed and is_inside_tree() and failure.is_empty() and is_instance_valid(_front) \
 			and not _front.closed and is_instance_valid(_front.main) and _front.main.art_ready() \
 			and _front.main.text_owner == text_owner and _catalog_current()
@@ -69,6 +115,7 @@ func _owns_child() -> bool:
 	return _front.get(_owner_name) == self and _front.child == _child_tag
 
 func _owns_ticket() -> bool:
+	if not level_stage.is_empty(): return _owns_level_ticket()
 	if not art_ready() or get_tree() != _session or _session.closing or is_instance_valid(_session.world) \
 			or not is_instance_valid(_creator) or _creator.dead or not _phase_current() \
 			or _creator.source_frontend != _front or not _owns_child() \
@@ -84,11 +131,17 @@ func is_current() -> bool:
 	return visible and _owns_ticket()
 
 func open_choice() -> void:
-	if visible or not _owns_ticket(): return
+	if visible: return
+	if not level_stage.is_empty():
+		catalog = _creator.source_catalog()
+		_level_connection = _session.session_connection
+		_level_entry = _creator.ui.request_serial
+		_level_identity = _creator.source_identity()
+	if not _owns_ticket(): return
 	_begin(scope)
 	_focus = -1
 	set_process(true)
-	modal_lease.activate(scope, _modal_kind)
+	if level_stage != "attributes": modal_lease.activate(scope, _modal_kind)
 
 func retire_input() -> void:
 	cancel_input()
@@ -181,6 +234,9 @@ func release_ticket() -> Array:
 	return ticket
 
 func _lease() -> Array:
+	if not level_stage.is_empty():
+		return [scope, view, revision, _level_connection, _level_entry, _level_identity, _front.serial,
+				modal_lease.lifetime, text_owner.revision, data_text.revision]
 	return [scope, view, revision, _front.generation, _creator.serial, modal_lease.lifetime, text_owner.revision, data_text.revision]
 
 func _process(delta: float) -> void:

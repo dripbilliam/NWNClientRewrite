@@ -8,14 +8,14 @@ internal sealed partial class LiveArea
     internal sealed partial class BrowserPanel
     {
         private const int Attributes = 22, AttributeGroup = 3, AttributePoints = 7, AttributeName = 9,
-            AttributeDown = 15, AttributeUp = 21, AttributeCost = 27, AttributeValue = 32, AttributeCount = 6;
+            AttributeDown = 15, AttributeUp = 21, AttributeCost = 27, AttributeCostLabel = 28, AttributeValue = 32, AttributeCount = 6;
         private const int AttributeButtons = 7 | (0x3ffff << AttributeName);
         private bool IsAttributes => Role == Attributes;
         private static readonly string?[] AttributeTags =
         [
             "OkButton", "CancelButton", "RecommendButton", "CTL_CG_LSTBXAT", "Title", null, "HelpEdit", null, null,
             "StrLabel", "DexLabel", "ConLabel", "IntLabel", "WisLabel", "ChaLabel",
-            .. new string?[AttributeCost + 1 - AttributeDown], "TGuiLabel11", null, "TGuiLabel1"
+            .. new string?[AttributeCostLabel - AttributeDown], "TGuiLabel11", null, "TGuiLabel1"
         ];
 
         private static bool AttributeNumber(int slot) =>
@@ -40,7 +40,8 @@ internal sealed partial class LiveArea
             if (slot == AttributeGroup)
             {
                 Box(AttributePoints, "PointsEdit");
-                Box(AttributeCost, "CostEdit");
+                // CG_LEVUP_ATTRIB supplies only the remaining point.
+                if (!_levelUp) Box(AttributeCost, "CostEdit");
                 return;
             }
 
@@ -109,7 +110,7 @@ internal sealed partial class LiveArea
             return new
             {
                 help = DescriptionReceipt(),
-                points = Number(AttributePoints), cost = Number(AttributeCost),
+                points = Number(AttributePoints), cost = _levelUp ? null : Number(AttributeCost),
                 values = Enumerable.Range(AttributeValue, AttributeCount).Select(Number).ToArray()
             };
         }

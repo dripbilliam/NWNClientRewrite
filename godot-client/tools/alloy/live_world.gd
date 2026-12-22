@@ -2386,6 +2386,9 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 			if _owner_id != owner or _generation != epoch or not owner: return false
 			if release.is_valid(): release.call()
 	if result == "textures_pending":
+		# CX has cleared LevelPresented until the next submission. A
+		# retained picture cannot authorize a keyboard or pointer command.
+		_level_presented(false)
 		# Retain an aligned image while the next one waits for residency.
 		if size != _presented_size:
 			_root.transparent_bg = false
