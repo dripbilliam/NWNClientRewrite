@@ -14,6 +14,7 @@ var status:=""
 var submitting:=false
 var source_runtime
 var source_configured:=false
+var alloy := false
 var pending_open: Array=[]
 var requesting_ticket: Array=[]
 var protocol_features: Dictionary={}
@@ -26,6 +27,7 @@ const FeatSlots=preload("res://systems/native_data/creation_feat_slots.gd")
 const NativeRandom=preload("res://systems/native_data/native_client_random.gd")
 func configure(owner,view) -> void:
 	desktop=owner; ui=view; rules=desktop.rules
+	alloy = ui.get("alloy") == true
 	NativeRandom.acquire()
 	ui.presentation_reset.connect(retire_source);ui.source_reopen.connect(reopen_source)
 func source_identity() -> Array:return [desktop.generation,desktop.area_id,desktop.actor_id]
@@ -66,14 +68,22 @@ func send_level_request(message: Dictionary) -> bool:
 func configure_source(painter,base_text,base_catalog,cache_path: String) -> void:
 	if source_configured or painter==null or base_text==null or base_catalog==null or desktop.owner_ui.catalog==null:return
 	source_runtime=preload("res://systems/native_level_up_runtime.gd").new();ui.add_child(source_runtime)
-	source_runtime.configure(painter,base_text,base_catalog,desktop.owner_ui.catalog,cache_path,desktop.owner_ui.modal_order,desktop.owner_ui.modal_surfaces,source_identity,source_catalog,source_module,source_actor)
+	source_runtime.configure(painter,base_text,base_catalog,desktop.owner_ui.catalog,cache_path,desktop.owner_ui.modal_order,desktop.owner_ui.modal_surfaces,source_identity,source_catalog,source_module,source_actor,self if alloy else null)
 	source_runtime.watch_tables(desktop.owner_ui.get("assets"))
-	source_runtime.command_requested.connect(source_command);source_runtime.fallback_requested.connect(source_fallback);source_runtime.cancelled.connect(ui.reset)
+	source_runtime.command_requested.connect(source_command);source_runtime.cancelled.connect(ui.reset)
+	if not alloy: source_runtime.fallback_requested.connect(source_fallback)
 	source_runtime.frontend.cancelled.connect(requesting_cancelled);source_runtime.frontend.unavailable.connect(requesting_unavailable)
 	# Prepare only the original Class frame offscreen, before the first click.
 	# Choices still require the real server begin result and active rules.
-	source_runtime.frontend.ensure_pane("class")
+	if not alloy: source_runtime.frontend.ensure_pane("class")
 	source_configured=true
+func refuse_level(reason: String) -> void:
+	if not alloy or not ui.wanted: return
+	if reply_scope.current(reply_context(),int(ui.request_serial)) and not submitting:
+		send_level_request({"kind":"native-level-up","operation":"cancel","token":token})
+	ui.reset()
+	desktop.owner_ui.chat.append_message({"system":true,"category":"client-notice","text":"Level Up • "+reason})
+
 func requesting_current(ticket: Array) -> bool:
 	return ui.wanted and not requesting_ticket.is_empty() and ticket==requesting_ticket and is_instance_valid(source_runtime) and is_instance_valid(source_runtime.frontend) and source_runtime.frontend.owns(ticket) and reply_scope.current(reply_context(),int(ui.request_serial))
 func present_requesting(metadata: Dictionary) -> void:
@@ -92,6 +102,7 @@ func requesting_cancelled(ticket: Array) -> void:
 	if requesting_current(ticket):input({"kind":"level-cancel"})
 func requesting_unavailable(_stage: String,reason: String,ticket: Array) -> void:
 	if not requesting_current(ticket):return
+	if alloy: refuse_level(reason);return
 	retire_requesting();ui.activate_source(false);status=reason;ui.status.text=reason
 func source_command(message: Dictionary,identity: Array) -> void:
 	if identity!=source_identity() or not ui.wanted:return
@@ -130,6 +141,7 @@ func receive_result(message: Dictionary) -> void:
 		submitting=false;status=str(message.get("text","The action was not accepted."))
 		if requesting_current(requesting_ticket):source_runtime.frontend.panes["class"].set_waiting(status)
 		elif is_instance_valid(source_runtime) and source_runtime.owns():source_runtime.notice(status)
+		elif alloy:refuse_level(status)
 		else:render();ui.status.text=status
 		return
 	match str(message.get("operation","")):
@@ -138,6 +150,7 @@ func receive_result(message: Dictionary) -> void:
 		"submit":
 			if message.result.get("accepted",false):ui.reset()
 			elif is_instance_valid(source_runtime) and source_runtime.owns():source_runtime.rejected("The server rejected these choices. Cancel and reopen Level Up.")
+			elif alloy:refuse_level("The server rejected these choices. Reopen Level Up and check chat.")
 			else:submitting=false;status="The server rejected these choices; reopen Level Up and check chat.";render()
 func close() -> void:
 	retire_source()
@@ -172,6 +185,7 @@ func begin(result: Dictionary) -> void:
 		var started: bool=source_runtime.begin(result,source_identity(),desktop.owner_ui.text.tables,desktop.owner_ui.text,desktop.art,desktop.state.get("module",{}))
 		ui.activate_source(started)
 		if started:return
+	if alloy:refuse_level("The active level-up controls are unavailable.");return
 	select_class(initial_class())
 func select_class(id: int) -> void:
 	if id<0 or id>=available.size() or not available[id]: return
@@ -342,6 +356,7 @@ func errors() -> Array:
 func add(items: Array,type: String,label: String,operation: String="",value: Variant=null,extra: Dictionary={}) -> void:
 	var id:=controls.size(); controls[id]={"operation":operation,"value":value}; var item:={"type":type,"label":label,"controlId":id,"disabled":submitting}; item.merge(extra,true);item.disabled=submitting or bool(item.get("disabled",false));items.append(item)
 func render() -> void:
+	if alloy:return
 	if is_instance_valid(source_runtime) and source_runtime.owns():return
 	if not ui.wanted or snapshot.is_empty() or draft.is_empty(): return
 	var ready: bool=desktop.class_tables_ready(int(draft.classId))
@@ -400,6 +415,7 @@ func render() -> void:
 	# Session's cancel path preserves that pending submission and its draft.
 	var problems:=errors(); ui.receive({"kind":"level-view","viewId":serial,"step":step,"items":items,"status":status,"errors":problems,"canEdit":not submitting,"canBack":step>0 and not submitting,"canNext":step<6 and not submitting,"canFinish":problems.is_empty() and not submitting,"canCancel":true})
 func input(message: Dictionary) -> void:
+	if alloy and message.get("kind") not in ["level-open","level-cancel"]:return
 	if ui.source_active and str(message.get("kind","")) in ["level-page","level-control","level-submit"]:return
 	if message.has("viewId") and int(message.viewId)!=serial: return
 	for entry in message.get("texts",[]):
@@ -408,11 +424,14 @@ func input(message: Dictionary) -> void:
 	status=""
 	match str(message.kind):
 		"level-open":
+			if alloy and not source_configured:refuse_level("The active level-up resources are not ready.");return
 			if reply_scope.is_open() and reply_scope.current(reply_context(),int(ui.request_serial)):
 				reopen_source();return
 			pending_open=source_identity()+[ui.request_serial]
 			if not reply_scope.open(reply_context(),int(ui.request_serial)) or not send_level_request({"kind":"native-level-up","operation":"begin"}):
-				status="Waiting for the current controlled character.";ui.status.text=status
+				status="Waiting for the current controlled character."
+				if alloy:refuse_level(status)
+				else:ui.status.text=status
 		"level-cancel": send_level_request({"kind":"native-level-up","operation":"cancel","token":token}); snapshot.clear(); draft.clear(); ui.reset()
 		"level-page":
 			if int(message.viewId)==serial: step=clampi(int(message.step),0,6); render()

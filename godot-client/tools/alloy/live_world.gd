@@ -87,7 +87,7 @@ func configure(viewport: Window) -> String:
 			&"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
-			&"pre_login_open", &"pre_login_place", &"pre_login_drop",
+			&"level_open", &"level_presented", &"pre_login_open", &"pre_login_place", &"pre_login_drop",
 			&"pre_record_begin", &"pre_record_field", &"pre_record_details", &"pre_record_row", &"pre_record_description", &"pre_lobby_info", &"pre_creation_place", &"pre_radio_place", &"pre_skills_place", &"pre_feats_place", &"pre_information_voice", &"pre_appearance_place", &"pre_appearance_begin", &"pre_appearance_piece", &"pre_appearance_pose", &"pre_appearance_color", &"pre_domains_place", &"pre_spells_place", &"pre_portrait_begin",
 			&"pre_list_place", &"pre_list_begin", &"pre_list_row", &"pre_list_window", &"pre_list_rail",
 			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_details_place", &"pre_details_rail", &"pre_browser_bounds",
@@ -290,6 +290,50 @@ var _login
 var _login_view := -1
 var _login_revision := -1
 
+# A live Level Up ticket uses the area's catalog, separate from the
+# pregame chooser. The monotonically increasing view protects late hits.
+var _level_panel
+var _level_view := -1
+var _level_revision := -1
+
+func _release_level() -> bool:
+	if _level_view <= 0: return true
+	if is_instance_valid(_level_panel):
+		_level_panel.cancel_input()
+		_level_panel.presented = false
+		_level_panel.view = -1
+	var view := _level_view
+	_level_view = -1
+	_level_revision = -1
+	_level_panel = null
+	return _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_close", view))
+
+func _sync_level(epoch: int, controlled: int) -> bool:
+	var ui = get_tree().gameplay_ui
+	var panel = null
+	if is_instance_valid(ui) and not ui.closed and ui.presentation_admitted and is_instance_valid(ui.desktop):
+		var level = ui.desktop.level_owner
+		if is_instance_valid(level) and level.ui.wanted and is_instance_valid(level.source_runtime):
+			panel = level.source_runtime.frontend.alloy_dialog()
+	if _level_view > 0 and (panel == null or panel != _level_panel or panel.revision != _level_revision):
+		if not _release_level(): return false
+	if panel == null: return true
+	if _level_view <= 0:
+		_main_serial += 1
+		if not _accept(ClassDB.class_call_static(BACKEND, &"level_open", _main_serial, epoch, controlled, panel.role)): return false
+		_level_panel = panel
+		_level_view = _main_serial
+		_level_revision = panel.revision
+		panel.view = _level_view
+		if not _accept(panel.admit()): return false
+	return _accept(panel.sync())
+
+func _level_presented(visible: bool) -> void:
+	if is_instance_valid(_level_panel):
+		_level_panel.presented = visible and _level_view == _level_panel.view and _level_revision == _level_panel.revision \
+			and _level_panel.is_current()
+
+
 func _release_profiles(retiring := false) -> bool:
 	if _login_view < 0: return true
 	var view := _login_view
@@ -320,6 +364,7 @@ func _sync_profiles(owner: int, in_world: bool) -> bool:
 	return _accept(profiles.sync())
 
 func _profiles_presented(success: bool) -> void:
+	if not success: _level_presented(false)
 	if is_instance_valid(_login):
 		_login.presented = success and _login.visible and _login.view == _login_view and _login.revision == _login_revision
 
@@ -1812,6 +1857,7 @@ func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
 	if _loading_owner < 0: release_loading()
 	loading_covers_world = false
+	_release_level()
 	_release_profiles(true)
 	if is_inside_tree():
 		if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
@@ -2324,6 +2370,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	if is_instance_valid(active):
 		if not _accept(active.sync(epoch, controlled_id)): return false
 		if not _sync_options_tooltip(active): return false
+	if not _sync_level(epoch, controlled_id): return false
 	if not _sync_profiles(epoch, true): return false
 	_presenting = true
 	var options_shown := options_active and _login_view < 0 and _options_parent(menu)
@@ -2353,6 +2400,12 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		_root.transparent_bg = false
 		return false
 	_profiles_presented(not _loading_owner)
+	if _level_view > 0:
+		var shown: Variant = ClassDB.class_call_static(BACKEND, &"level_presented", _level_view)
+		if not shown is int:
+			_level_presented(false)
+			return _accept(shown)
+		_level_presented(shown == 1)
 	_options_ticket = {} if _loading_owner else ticket
 	if is_instance_valid(frame): frame.presented = not _loading_owner and frame.visible and frame.view >= 0 and frame.kind == int(frame.confirming)
 	if not _loading_owner and is_instance_valid(active) and active != frame: active.on_presented()

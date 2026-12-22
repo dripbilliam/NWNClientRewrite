@@ -265,6 +265,16 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
+const levelClassTrial=process.env.NWNANALOG_ALLOY_LEVEL_CHECK==='1';
+if(levelClassTrial&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_PLAYERS_PEER==='1'||process.env.NWNANALOG_ALLOY_SELF_PROFILE||
+   !/^alloy-join-functional-gui39level-[a-z0-9][a-z0-9-]{0,41}$/.test(run)||
+   !process.argv.includes('--server=127.0.0.1:5135')||arg('native-shadow-lights')!=='4'||
+   arg('detailed-profiling')!=='off'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||
+   Object.entries(process.env).some(([key,value])=>value==='1'&&/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&
+    !['NWNANALOG_ALLOY_LEVEL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key))))
+ throw Error('Level Class and Cancel require a private, untimed DensePerf HUD trial on 5135');
+const levelClassFile='../../FullDecomp/NwnRootInstall/data/lcv/wizard.bic';
+let levelClassAccount;
 const macroTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_MACRO_CHECK==='1';
 if(macroTrial&&(!sheetTrial||!/^alloy-join-functional-gui39[a-z0-9-]+$/.test(run)||
    path.resolve(process.env.NWNANALOG_ALLOY_SELF_PROFILE??'')!==path.join(root,'.cache','alloy-host','trial-profiles',run)))
@@ -347,6 +357,7 @@ let nativeClockOwner=null,nativeClockConnection=-1;
 const entryPlayerArrivals=require('./native-entry-player-arrivals.cjs').createEntryPlayerArrivals();
 const entryPlayerArrivalSessions=new WeakMap();
 const report={rawWorldBridgeWork,rawWorldBridgeTiming,rawWorldMotionWork:rawWorldMotion.counts,success:false,protocolOnly:true,renderingPrepared:false,publicConnections:0,states:[],areas:[],diagnostics:[],scope:'Direct native world entry; gameplay/effects/UI migration incomplete'};
+if(levelClassTrial)report.levelClassTrial={uploads:[],operations:[],begins:0,submits:0,exports:0};
 report.entryPlayerArrivals=entryPlayerArrivals.receipts;
 report.controlledSnapshotWake=controlledSnapshotWakeWork;
 const sessionFailureJournal=require('./native-session-failure-journal.cjs').createSessionFailureJournal({report,append:line=>fs.appendFile(output.replace(/\.json$/,'.connection.jsonl'),line)});
@@ -1034,6 +1045,17 @@ async function finish(reason){
     Math.abs(movement.server_distance-movement.alloy_distance)<=0.05&&Number.isSafeInteger(movement.joint_poses)&&
     movement.joint_poses>=2&&Array.isArray(movement.clips)&&movement.clips.some(c=>typeof c==='string'&&c.length>0);
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
+   if(report.levelClassTrial){
+    const e=report.levelClassTrial,begin=e.operations[0],cancel=e.operations[1];
+    report.levelClassVerified=!!(functionalOnly&&first?.levelClass?.success===true&&report.publicConnections===0&&
+     report.endpoint==='127.0.0.1:5135'&&e.uploads.length===2&&e.uploads.every((c,i)=>c===visits?.[i]?.connection)&&
+     e.fixture?.originalInputUnchanged&&e.fixture.originalSha256===report.sourceSha256[levelClassFile]&&
+     e.begins===1&&e.submits===0&&e.exports===0&&e.operations.length===2&&
+     begin.operation==='begin'&&cancel.operation==='cancel'&&begin.connection===first.connection&&
+     begin.generation===first.generation&&begin.connection===cancel.connection&&begin.generation===cancel.generation&&
+     begin.token===first.levelClass.token&&begin.token===cancel.token&&begin.token>0&&cancel.sent===true);
+    if(!report.levelClassVerified)report.failure??='Incomplete isolated Wizard Class and Cancel proof';
+   }
    const npc=first?.actor_pick;
    const pickedActor=npc?.same_owner===true&&Number.isSafeInteger(npc.id)&&npc.id>0&&
     Number.isFinite(npc.distance)&&npc.distance>=0.1&&Number.isFinite(npc.leg)&&npc.leg>=0&&npc.leg<=0.55&&
@@ -2275,6 +2297,7 @@ async function finish(reason){
  if(identifyFixture)sourceFiles.push('tools/alloy/identify_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
  if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
   sourceFiles.push('tools/alloy/effect_receipts.cjs');
+ if(levelClassTrial)sourceFiles.push('tools/native-level-up-source-fixture.mjs',levelClassFile);
  if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
  if(alloyRenderer){
   sourceFiles.push('tools/alloy/alloy.cpp','tools/alloy/alloy.gdextension','tools/alloy/live_world.gd',
@@ -2404,6 +2427,46 @@ async function finish(reason){
   current.captureNuiDestroySerial=alloyRenderer;
   current.world.cxInventory=alloyRenderer;
   current.characterPreviewEncoder=bytes=>characterPreviewStore.encode(bytes);
+  if(levelClassTrial){
+   const evidence=report.levelClassTrial;
+   // Only the immutable Wizard's network upload gets the XP grant. In particular
+   // the ordinary chooser preview still reads and stores the original bytes.
+   const select=current.selectCharacter.bind(current);
+   current.selectCharacter=async(original,options)=>{
+    const row=localCatalog.get('installed:wizard.bic'),file=path.join(install,'data/lcv/wizard.bic');
+    const owns=()=>!ending&&current===session&&current===lobby.session&&connection===lobby.connection&&
+     lobby.selectable()&&lobby.selected===row?.key&&lobby.endpoint.host==='127.0.0.1'&&lobby.endpoint.port===5135;
+    if(options!==undefined||!owns()||row?.source!=='installed'||row.storageSource!=='installed'||path.resolve(row.file)!==file||
+       !current.resolver||evidence.uploads.includes(connection)||evidence.uploads.length>=2)
+     throw Error('Level Class requires the exact installed Wizard on the current private session');
+    const {xpOnlyLevelSourceCharacter}=await import('./native-level-up-source-fixture.mjs');
+    const {parse2da}=await import('../../src/area.js'),{decodeResourceText}=await import('../../src/resource_archive.js');
+    const xp=parse2da(decodeResourceText(await current.resolver.getResource('exptable',2017)));
+    const fixture=xpOnlyLevelSourceCharacter(original,xp,'wizard-multiclass');
+    try{
+     if(!owns()||fixture.metadata.originalSha256!==row.nativeFile.sha256||
+        fixture.metadata.originalSha256!==report.sourceSha256[levelClassFile]||
+        (lobby.preview&&fixture.metadata.originalSha256!==lobby.preview.sha256)||
+        !fixture.metadata.originalInputUnchanged||fixture.metadata.onlyFieldChanged!=='Experience'||
+        (evidence.fixture&&fixture.metadata.uploadedSha256!==evidence.fixture.uploadedSha256))
+      throw Error('Level Class Wizard upload diverged from the original admission');
+     evidence.fixture=fixture.metadata;
+     const result=await select(fixture.bytes);
+     evidence.uploads.push(connection);
+     return result;
+    }finally{fixture.bytes.fill(0);}
+   };
+   const sendGame=current.peer.sendGameMessage.bind(current.peer);
+   current.peer.sendGameMessage=async(bytes,...options)=>{
+    if(bytes[0]===112){
+     if(bytes[1]===29&&bytes[2]===0){evidence.submits++;throw Error('Level submission forbidden during Class and Cancel');}
+     if(bytes[1]===6&&bytes[2]===31){evidence.exports++;throw Error('Character export forbidden during Class and Cancel');}
+    }
+    const sent=await sendGame(bytes,...options);
+    if(bytes[0]===112&&bytes[1]===29&&bytes[2]===4)evidence.begins++;
+    return sent;
+   };
+  }
   if(directHandoffCheck)current.on('portal-ready',next=>{try{directHandoffHarness.ready({previous:current,next});}catch(error){directHandoffHarness.fail(error.message);}});
   controlledSnapshotRequest=null;
   session=current;setupSession=null;catalogReady=false;snapshotGeneration=-1;rawPending=null;clearInventoryReopen();worldDeltas.reset();rawWorldMotion.reset();send({kind:'session-reset'});
@@ -2532,6 +2595,7 @@ async function finish(reason){
   current.on('state',state=>{if(ending||current!==session||connection!==lobby.connection)return;
    if(controlledSnapshotRequest&&state.phase==='playing')retryControlledSnapshotWake();if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});crashContext.phase(state.phase,connection);});
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
+   if(levelClassTrial&&current.world.players.size>1){void finish('Level Class requires a solo server');return;}
    if(inventoryReopen?.owner===current)current.observePrimaryInventoryReopen(inventoryReopen.scope,message,areaGeneration);
    // Keep the last inventory changes alongside the action journal. Record
    // identifiers and cell changes only, never item text or packet contents.
@@ -2728,6 +2792,7 @@ async function finish(reason){
  const createSession=async(request,connection,{signal,owned=()=>!ending&&connection===lobby.connection}={})=>{
   const {nativeVaultId=null,...options}=request,state={connection,vaultId:nativeVaultId};
    const created=await createInstalledNetworkSession({...options,language:activeLanguage,legacyCodepage,gameObjectCacheBits,stockMovementSequence:true,signal,runGeneralWork:generalWork.available()?generalWork.run:null,onServerQueryDebugNetwork:networkApplicationJournal.observeServerQuery(connection,owned),onDiagnostic:d=>{if(report.diagnostics.length<128)report.diagnostics.push(d);sessionFailureJournal.record(d,connection);},persistCharacter:async message=>{
+    if(levelClassTrial){report.levelClassTrial.exports++;throw Error('Private Level Class cannot save character data');}
     // Trial exports never enter the vault. Only the two owned Wizard replies are admitted.
     if(macroTrial){
      const {parseGff}=await import('../../src/gff.js');
@@ -2784,6 +2849,16 @@ async function finish(reason){
    const created=await createSession({install,...endpoint,name:details.name,credentials,userDirectory,cacheDirectory,modsDirectory:status.modsDirectory,disabledMods:status.disabledMods,modProfilePlan},connection,{signal});
    if(signal?.aborted||connection!==lobby.connection){await created.session.disconnect();throw Error('Cancelled native connection');}
    lobby.previewAccountScope=crypto.createHash('sha256').update(JSON.stringify([created.session.identity.publicKey,created.metadata.name])).digest('hex');
+   if(levelClassTrial){
+    const info=created.session.serverInfo;
+    if(endpoint.host!=='127.0.0.1'||endpoint.port!==5135||info?.serverName!=='DensePerf Renderer Trial'||
+       info.playerCount!==0||created.session.localVaultAllowed!==true||
+       (levelClassAccount&&levelClassAccount!==lobby.previewAccountScope)){
+     await created.session.disconnect();
+     throw Error('Expected the empty local-vault RendererTrial with the same private login');
+    }
+    levelClassAccount=lobby.previewAccountScope;
+   }
    attachLiveSession(created.session,connection);directPortal.bind(created.session,connection);report.publicConnections+=endpoint.host==='127.0.0.1'?0:1;
    if(!pin&&(localCheck||localOnly)&&endpoint.host==='127.0.0.1'&&endpoint.port===localPort){if(directHandoffCheck){const source=await(await import('./native-direct-handoff-fixture.mjs')).identityPin(directHandoffMode.directory,endpoint);pin=source.pin;}else if(scriptFloatingOwned){const source=await(await import('./native-script-floating-server.mjs')).pin(scriptFloatingDirectory);pin=source.pin;report.scriptFloatingServerIdentity={fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(levelSourceCheck){const source=await require('./native-level-up-source-server.cjs').pin(levelSourceDirectory);pin=source.pin;report.levelUpSourceServerIdentity={fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(creationDirectory){const source=await require('./native-creation-vault-fixture.cjs').pin(creationDirectory);pin=source.pin;report.creationServerIdentitySource={path:path.relative(root,source.sourcePath).replaceAll('\\','/'),fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(actionAssociateRecordCheck){const source=await require('./native-associate-record-pin.cjs').readAssociateRecordServerPin(report.associateRecordFixtureDirectory);pin=source.pin;report.associateRecordServerIdentitySource={path:path.relative(root,source.sourcePath).split(path.sep).join('/'),fileSha256:source.fileSha256,identitySha256:source.identitySha256};}else{const log=await fs.readFile(path.join(root,actionCheck?'runtime-logs/native-playability-actions-server/logs/nwengineLog.txt':'runtime-logs/local-multiplayer-server/logs/nwengineLog.txt'),'utf8');pin=log.match(/cryptographic public identity is: ([A-Za-z0-9+/=]+)/)?.[1];if(!pin)throw Error('Owned local server identity is unavailable');}}
    if(signal?.aborted||connection!==lobby.connection){await created.session.disconnect();return;}
@@ -2855,6 +2930,7 @@ async function finish(reason){
   report.lastCommandKind=message.kind;
   if(authenticated)crashContext.action(message,lobby.connection);
   if(authenticated&&message.kind==='login-profile-input'){
+   if(levelClassTrial)throw Error('Profile access forbidden during Level Class');
    if(loginTrial){
     if(!['open','close'].includes(message.operation)||'values' in message||'profileId' in message){
      void finish('Only opening and closing the isolated profile panel is allowed');
@@ -3134,6 +3210,7 @@ async function finish(reason){
      installed:message.key==='installed:wizard.bic'&&source?.storageSource==='installed',
      preview:lobby.preview?.format==='native-bic-file-v1'&&lobby.preview.sha256===source?.sha256&&lobby.preview.bytes===source?.bytes});
    }
+   if(levelClassTrial&&message.key!=='installed:wizard.bic')throw Error('Level Class requires the installed Wizard');
    await lobby.play(message);return;
   }
   if(message.kind==='lobby-disconnect'){lobby.requireOwner(message);if(lobby.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');rememberVaultId(lobby.session);const cleanup=directPortal.cancel(lobby.session,message.connection),leaving=lobby.leave(message);await Promise.all([cleanup,leaving]);return;}
@@ -3151,6 +3228,7 @@ async function finish(reason){
   if(message.kind==='creation-source-phase'||message.kind==='creation-native-phase'){if(creationApplyDiagnostic&&ownsConnection(message))creationApplyDiagnostic.record('native',message);return;}
   if(message.kind==='creation-proof'){if(!creationCheck||!ownsConnection(message))return;if(creationApplyDiagnostic)creationApplyDiagnostic.record('native',{kind:message.kind,phase:'Source controls completed',checks:message.checks,connection:message.connection});report.creationProof=message;if(creationReconnectFrom)report.creationReconnectSelection=message.reconnectSelection??{success:false};if(!message.success)void finish('Native character creation probe failed: '+JSON.stringify(message.failures));return;}
   if(message.kind.startsWith('native-creation-')){
+   if(levelClassTrial)throw Error('Character creation forbidden during Level Class');
    if(!ownsConnection(message))throw Error('Character creation belongs to a retired connection');
    if(connectTrial){
     const pair=(report.chooserDrafts??=[]).find(d=>d.connection===message.connection);
@@ -3530,6 +3608,14 @@ async function finish(reason){
      throw Error('Spell or quickbar action belongs to an old controlled creature');
     if(message.kind==='native-panel'&&message.panel==='effect'&&alloyRenderer&&message.effectSerial===undefined)
      throw Error('Missing native effect icon serial');
+    if(levelClassTrial&&message.kind==='native-level-up'){
+     if(!['begin','cancel'].includes(input.operation)){
+      report.levelClassTrial.submits++;
+      throw Error('Only Level Class and Cancel are authorized');
+     }
+     if(session.world.players.size!==1||report.endpoint!=='127.0.0.1:5135')
+      throw Error('Level Class requires the isolated solo server');
+    }
     if(levelSourceCheck&&message.kind==='native-level-up')levelSourceObservation=levelSourceHarness.request(session,lobby.connection,input);
     const handlers={'native-barter':'barterInput','native-script-target':'selectScriptTarget','native-nui-input':'nuiInput','native-cancel-action':'cancelAction','native-rest':'rest','native-pause-toggle':'togglePause','native-quick-save':'quickSave','native-disengage':'disengage','native-cancel-polymorph':'cancelPolymorph','native-panel':'hudPanel','native-cast':'castSpell','native-spell-like':'castSpellLike','native-feat':'useFeat','native-mode':'changeMode','native-quickbar-assign':'assignQuickbar','native-quickbar-activate':'activateQuickbar','native-prepare':'prepareSpell','native-player-attitude':'playerAttitude','native-associate':'associateCommand','native-quickchat':'quickChat','native-level-up':'levelUp','native-store':'storeInput','native-item-ability':'useItem','native-possess':'possessFamiliar'};
     if(message.kind==='native-emote')result=await session.playEmote(input);
@@ -3579,6 +3665,11 @@ async function finish(reason){
      (report.alloySheetSelections??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:message.actorId,owner:input.actorId,subject:input.targetId,actorLifetime:input.recordActorLifetime,
       subjectLifetime:input.recordTargetLifetime,open:input.open,panel:input.panel,definition:input.panel==='skill'?input.skillId:input.featId,sent:true});
+    if(levelClassTrial&&message.kind==='native-level-up'){
+     const begin=input.operation==='begin';
+     report.levelClassTrial.operations.push({operation:input.operation,connection:message.connection,generation:message.generation,
+      token:begin?result.token:input.token,...(begin?{}:{sent:result.sent===true&&result.cancelled===true})});
+    }
     if(levelSourceObservation)levelSourceHarness.result(levelSourceObservation,session,lobby.connection,result,levelReply);
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
     send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...storeReply,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});

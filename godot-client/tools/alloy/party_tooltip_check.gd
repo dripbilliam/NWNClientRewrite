@@ -32,6 +32,9 @@ static func run(check, visit: Dictionary) -> String:
 		var issue := await _hover(check, visit, control, row[0], ui.text.raw({"strRef":int(row[2])}))
 		if not issue.is_empty() or check.session.closing or not check.is_processing(): return issue
 	var player: Dictionary = party.rows[0]
+	if player.canLevelUp and OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") == "1":
+		var level: Button = party.cards[player.entryId].get_node("Box/Level")
+		return await _hover(check, visit, level, "ctl_btn_pb_lvlup", ui.text.raw({"strRef":0x209a}))
 	var portrait: Button = party.cards[player.entryId].get_node("Box/Portrait")
 	var caption := str(player.label)
 	if player.health is Dictionary: caption += " %d/%d" % [player.health.current, player.health.maximum]

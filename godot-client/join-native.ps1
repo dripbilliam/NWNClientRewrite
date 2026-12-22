@@ -52,6 +52,15 @@ if($AlloyRenderer -and ($CustomRenderer -or $Headless -or $DenseRendererCheck)){
  throw 'AlloyRenderer requires a graphical client without CustomRenderer or DenseRendererCheck.'
 }
 if($AlloyLiveCheck -and -not $AlloyRenderer){throw 'AlloyLiveCheck requires -AlloyRenderer.'}
+$levelClassTrial = $env:NWNANALOG_ALLOY_LEVEL_CHECK -ceq '1'
+if($levelClassTrial -and (-not $AlloyLiveCheck -or -not $LocalOnly -or $Server -cne '127.0.0.1:5135' -or
+   $Run -cnotmatch '^alloy-join-functional-gui39level-[a-z0-9][a-z0-9-]{0,41}$' -or
+   $env:NWNANALOG_ALLOY_PLAYERS_PEER -ceq '1' -or $env:NWNANALOG_ALLOY_SELF_PROFILE -or
+   $ShadowLights -ne 4 -or $DetailedProfiling -cne 'off' -or
+   $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or
+   (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_LEVEL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'
+   }))){throw 'Level Class and Cancel require the isolated solo, untimed DensePerf renderer trial.'}
 $serverNuiTrial = $env:NWNANALOG_ALLOY_NUI_CHECK -ceq '1'
 $serverNuiItemTrial = $env:NWNANALOG_ALLOY_NUI_ITEM_CHECK -ceq '1'
 $serverNuiLookTrial = $env:NWNANALOG_ALLOY_NUI_LOOK_CHECK -ceq '1'
@@ -156,6 +165,12 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   throw "Renderer checks require the running owned $trialModule server on UDP $densePort."
  }
  $activeHome=[regex]::Match($denseOwners[0].CommandLine,$profilePattern).Groups[1].Value
+ if($levelClassTrial -and ($denseOwners[0].CommandLine -notmatch '(?:^|\s)-servervault\s+0(?:\s|$)' -or
+    $denseOwners[0].CommandLine -notmatch '(?:^|\s)-autosaveinterval\s+0(?:\s|$)' -or
+    $denseOwners[0].CommandLine -notmatch '(?:^|\s)-servername\s+"DensePerf Renderer Trial"(?:\s|$)' -or
+    $denseOwners[0].CommandLine -match '(?:^|\s)-playerpassword\s')){
+  throw 'Level Class requires the standard local-vault DensePerf RendererTrial.'
+ }
  if($isolatedTrial){
   $trialReceipt=Get-Content -LiteralPath (Join-Path $activeHome 'launch.json') -Raw | ConvertFrom-Json
   if($trialReceipt.processId -ne $denseOwners[0].ProcessId -or
@@ -276,6 +291,7 @@ if(-not$Headless){
   $nativeStart.ArgumentList.Add('--dense-renderer-trial')
  }
  if($AlloyLiveCheck){
+  if($levelClassTrial -and $nativeSecondaryScreen -lt 0){throw 'Level Class requires a secondary display.'}
   $nativeStart.ArgumentList.Add('--alloy-live-trial')
  }
  if($nativeSecondaryScreen-ge0){$nativeStart.ArgumentList.Add('--native-screen='+$nativeSecondaryScreen)}

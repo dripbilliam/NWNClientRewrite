@@ -54,9 +54,9 @@ var recommendation_work
 var source_title_context:=TitleContext.new()
 var definitions_work
 var pending_class_completion: Dictionary={}
-func configure(painter,base_text,base_catalog,active_catalog,cache_path: String,order,surfaces,scope_reader: Callable,catalog_reader: Callable=Callable(),module_reader: Callable=Callable(),actor_reader: Callable=Callable()) -> void:
+func configure(painter,base_text,base_catalog,active_catalog,cache_path: String,order,surfaces,scope_reader: Callable,catalog_reader: Callable=Callable(),module_reader: Callable=Callable(),actor_reader: Callable=Callable(),alloy_owner=null) -> void:
 	if closed or is_instance_valid(frontend):return
-	current_identity=scope_reader;frontend=Front.new();add_child(frontend);frontend.configure(painter,base_text,base_catalog,cache_path);frontend.configure_owners(order,surfaces);source_owner.configure(frontend);source_owner.configure_jobs(active_catalog,cache_path)
+	current_identity=scope_reader;frontend=Front.new();frontend.alloy_owner=alloy_owner;add_child(frontend);frontend.configure(painter,base_text,base_catalog,cache_path);frontend.configure_owners(order,surfaces);source_owner.configure(frontend);source_owner.configure_jobs(active_catalog,cache_path)
 	self.active_catalog=active_catalog;current_catalog_reader=catalog_reader;current_module_reader=module_reader;cache_directory=cache_path
 	current_actor_reader=actor_reader;frontend.cancelled.connect(cancel_waiting)
 	frontend.configure_title_reader(source_title_payload)
@@ -231,6 +231,10 @@ func apply_fallback(captured: Array,reason: String) -> void:
 	if owns() and rules_scope==captured:fallback(reason)
 func fallback(reason: String) -> void:
 	if not owns():retire();return
+	if frontend.alloy_owner != null:
+		# A resource refusal must not instantiate the legacy editor.
+		frontend.alloy_owner.refuse_level(reason)
+		return
 	var old_result:=result.duplicate(true);var draft:=source_owner.private_draft() if source_owner.wanted and source_owner.class_id>=0 else {};var stage:=source_owner.navigation.stage
 	retire();fallback_requested.emit(old_result,draft,stage,reason)
 func primary_feats() -> Array:

@@ -86,6 +86,7 @@ internal static unsafe partial class WindowInputs
             throw new InvalidOperationException("Stale world view for the native HUD.");
         area.RequestPartyView();
         area.RequestConversationView();
+        LiveClient.RequestLevelView(area);
         area.RequestOptionsView();
         area.RequestKeysView();
         area.RequestVideoView();

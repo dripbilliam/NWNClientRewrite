@@ -73,6 +73,16 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 	if OS.get_environment("NWNANALOG_ALLOY_SHEET_CHECK") == "1" and not trial:
 		return "The character sheet check requires the isolated SelfActions trial"
 	var sources := ["portrait", "keyboard", "quickbar"]
+	if OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") == "1":
+		# The installed level button covers the portrait. The ordinary
+		# character still exercises the portrait menu on its own trial.
+		var row: Dictionary = party.rows[0]
+		var level: Button = party.cards[row.entryId].get_node("Box/Level")
+		if row.id != actor or not row.canLevelUp or not level.call(&"_has_point", level.size * 0.5) \
+				or not visit.get("levelClass", {}).get("success", false):
+			return "Missing verified Level Up overlay before menu input"
+		evidence.levelOverlay = true
+		sources.erase("portrait")
 	if trial:
 		if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
 				or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1" or actor == target:

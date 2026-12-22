@@ -22,7 +22,22 @@ var waiting := false
 var source_active:=false
 var request_serial:=0
 
+# In Alloy mode this node owns only the request and the live draft.
+var alloy := false
+func _init(use_alloy := false) -> void:
+	alloy = use_alloy
+	if alloy:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hide()
+
+func _ready() -> void:
+	if alloy:
+		set_process_input(false)
+		return
+	super._ready()
+
 func setup(storage: String = "user://native-menu-layout.cfg") -> void:
+	if alloy: return
 	configure("Level Up", "level-up", Vector2(100, 70), storage)
 	custom_minimum_size = Vector2(820, 700)
 	close_hides = false
@@ -50,17 +65,24 @@ func reset() -> void:
 
 func clear_body() -> void:
 	inputs.clear(); controls.clear()
+	if alloy: return
 	for child in body.get_children(): body.remove_child(child); child.queue_free()
 
 func open() -> void:
 	if wanted and source_active:source_reopen.emit();return
+	if alloy:
+		if wanted: return
+		wanted = true
+		request_serial += 1
+		request.emit({"kind":"level-open"})
+		return
 	if wanted: show(); move_to_front(); return
 	wanted = true;request_serial+=1; show(); move_to_front(); status.text = "Requesting server level-up choices…"
 	request.emit({"kind": "level-open"})
 
 func activate_source(value: bool) -> void:
 	source_active=value
-	if value:hide()
+	if value or alloy:hide()
 	elif wanted:show();move_to_front()
 
 func text_values() -> Array:
@@ -97,6 +119,9 @@ func close_level_up() -> void:
 	request.emit({"kind": "level-cancel"})
 
 func receive(message: Dictionary) -> void:
+	if alloy:
+		if message.kind in ["level-closed","level-complete"]: reset()
+		return
 	match message.kind:
 		"level-closed", "level-complete": reset()
 		"level-notice": status.text = str(message.text)

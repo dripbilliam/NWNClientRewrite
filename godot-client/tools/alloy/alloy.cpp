@@ -467,6 +467,8 @@ struct Client {
  decltype(keys_label) video_modes;
  int (*video_window)(int, int, int, int, int, int, int, int, int, float, float*);
  decltype(keys_rail) video_rail;
+ int (*level_open)(int, int, int64_t, int);
+ int (*level_presented)(int, int*);
  int (*pre_login_open)(int, int, int);
  int (*pre_login_place)(int, int, int, int, int, int, int, int);
  int (*pre_login_drop)(int, int, int, int, int, int*);
@@ -719,6 +721,8 @@ void bind_client() {
  bind("PreBrowserPlace", api.pre_browser_place);
  bind("PreDetailsPlace", api.pre_details_place);
  bind("PreDetailsRail", api.pre_details_rail);
+ bind("LevelOpen", api.level_open);
+ bind("LevelPresented", api.level_presented);
  bind("PreLoginOpen", api.pre_login_open);
  bind("PreLoginPlace", api.pre_login_place);
  bind("PreLoginDrop", api.pre_login_drop);
@@ -2613,7 +2617,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
                 MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, LevelOpen, LevelPresented, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -2708,6 +2712,8 @@ Method methods[] = {
  {Op::PreBrowserPlace, "pre_browser_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "checked_state", "pending"}},
  {Op::PreDetailsPlace, "pre_details_place", "iiiiiiiif", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "scroll", "size_time"}},
  {Op::PreDetailsRail, "pre_details_rail", "iffss", {"view", "time", "offset", "up", "down"}},
+ {Op::LevelPresented, "level_presented", "i", {"view"}},
+ {Op::LevelOpen, "level_open", "iiui", {"view", "generation", "actor", "role"}},
  {Op::PreLoginOpen, "pre_login_open", "iii", {"view", "owner", "world"}},
  {Op::PreLoginPlace, "pre_login_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "enabled", "selected"}},
  {Op::PreLoginDrop, "pre_login_drop", "iiiii", {"view", "action", "x", "y", "value"}},
@@ -3500,6 +3506,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreListRow:
    rc = client.pre_list_row(integers[0], integers[1], integers[2], integers[3], text[0].c_str(), text[1].c_str(),
                             text[2].c_str(), text[3].c_str(), text[4].c_str(), text[5].c_str());
+   break;
+  case Op::LevelPresented: {
+   int shown{};
+   rc = client.level_presented(integers[0], &shown);
+   if (!rc) result.emplace(static_cast<int64_t>(shown));
+   break;
+  }
+  case Op::LevelOpen:
+   rc = client.level_open(integers[0], integers[1], object_ids[2], integers[3]);
    break;
   case Op::PreLoginOpen:
    rc = client.pre_login_open(integers[0], integers[1], integers[2]);
@@ -5500,7 +5515,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxInteractKey || method.op == Op::CxMouseActivate || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||
-       method.op == Op::LoadingArtReady || method.op == Op::LoadingPick || method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
+       method.op == Op::LevelPresented || method.op == Op::LoadingArtReady || method.op == Op::LoadingPick || method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
        method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
        method.op == Op::PreAppearanceColor || method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||
        method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace || method.op == Op::PreListWindow || method.op == Op::PreLoginDrop ||

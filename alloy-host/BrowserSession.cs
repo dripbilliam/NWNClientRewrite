@@ -23,8 +23,9 @@ public static unsafe partial class LiveClient
             throw new InvalidOperationException("Stale pregame menu owner.");
     }
 
-    private static LiveArea.BrowserPanel RequireBrowser(int view, bool presented = false)
+    private static LiveArea.BrowserPanel RequireBrowser(int view, bool presented = false, bool allowLevel = false)
     {
+        if (allowLevel && _levelPanel?.View == view) return RequireLevel(view);
         if (_loginPanel?.View == view) return RequireLogin(view, presented);
         RequirePregame(_preMain?.View ?? _preBrowser?.View ?? -1);
         var panel = _preNotice?.View == view ? _preNotice : _preBrowser;
@@ -35,6 +36,7 @@ public static unsafe partial class LiveClient
 
     private static bool BrowserPresented(LiveArea.BrowserPanel panel) =>
         _window?.Aligned == true && (_loginPanel != null ? panel == _loginPanel && _loginShown :
+                                     panel == _levelPanel ? LevelCanPick :
                                      panel == _preNotice ? _preNoticeShown : _preBrowserShown);
 
     private static void DropNotice()
@@ -90,7 +92,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
-            *result = RequireBrowser(view).Reference(slot);
+            *result = RequireBrowser(view, allowLevel: true).Reference(slot);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -99,14 +101,14 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreBrowserLabel(int view, int slot, byte* text)
     {
-        try { RequireBrowser(view).Label(slot, Text(text)); return 0; }
+        try { RequireBrowser(view, allowLevel: true).Label(slot, Text(text)); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreBrowserPlace(int view, int x, int y, int pressed, int hover, int focus, int checkedState, int pending)
     {
-        try { RequireBrowser(view).Place(x, y, pressed, hover, focus, checkedState, InputBit(pending)); return 0; }
+        try { RequireBrowser(view, allowLevel: true).Place(x, y, pressed, hover, focus, checkedState, InputBit(pending)); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -306,7 +308,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var panel = RequireBrowser(view);
+            var panel = RequireBrowser(view, allowLevel: true);
             if (panel.HasRecord && list == 2) panel.BeginRecordRows(count, selected);
             else if (panel.IsChooser && list == 3) panel.BeginLobbyPlayers(count, selected);
             else panel.BeginListRows(list, count, selected);
@@ -321,7 +323,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            RequireBrowser(view).ListRow(list, index, flags, Text(first), Text(second), Text(third),
+            RequireBrowser(view, allowLevel: true).ListRow(list, index, flags, Text(first), Text(second), Text(third),
                                          Text(fourth), Text(fifth), Text(sixth));
             return 0;
         }
@@ -334,7 +336,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (metrics == null) throw new ArgumentNullException(nameof(metrics));
-            var panel = RequireBrowser(view);
+            var panel = RequireBrowser(view, allowLevel: true);
             var range = list switch
             {
                 1 when panel.HasRecord => panel.RecordWindow(top, sizeTime),
@@ -355,7 +357,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var panel = RequireBrowser(view);
+            var panel = RequireBrowser(view, allowLevel: true);
             if (panel.HasRecord && list == 1) panel.SetRecordRail(time, offset, Text(up), Text(down));
             else if (panel.HasCreationHelp && list == 1) panel.SetCreationHelpRail(time, offset, Text(up), Text(down));
             else if (panel.HasRecord && list == 2) panel.SetRecordRowRail(time, offset, Text(up), Text(down));
@@ -372,7 +374,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (rect == null) throw new ArgumentNullException(nameof(rect));
-            RequireBrowser(view).Bounds(slot).CopyTo(new Span<float>(rect, 4));
+            RequireBrowser(view, allowLevel: true).Bounds(slot).CopyTo(new Span<float>(rect, 4));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -384,7 +386,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (hit == null) throw new ArgumentNullException(nameof(hit));
-            var dialog = RequireBrowser(view);
+            var dialog = RequireBrowser(view, allowLevel: true);
             *hit = BrowserPresented(dialog) ? dialog.Pick(x, y) : -1;
             return 0;
         }
@@ -447,6 +449,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
+            if (_levelPanel?.View == view) { RequireOwner(); DropLevel(); return 0; }
             var panel = RequireBrowser(view);
             if (panel == _loginPanel) { DropLogin(); return 0; }
             if (panel == _preNotice) { DropNotice(); return 0; }

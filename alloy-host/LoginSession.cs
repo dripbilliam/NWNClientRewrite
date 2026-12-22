@@ -40,7 +40,7 @@ public static unsafe partial class LiveClient
         {
             var area = InputBit(world) ? _area ?? throw new InvalidOperationException("Missing login area.") : null;
             CheckLoginOwner(owner, area);
-            if (_loginPanel != null || view <= _loginRetired || view <= 0 || _preNotice != null ||
+            if (_loginPanel != null || view <= _loginRetired || view <= (_levelPanel?.View ?? _levelRetired) || _preNotice != null ||
                 view <= (_preMain?.View ?? 0) || view <= (_preBrowser?.View ?? 0))
                 throw new InvalidOperationException("Stale login profile admission.");
             _preBrowser?.BlurEditors();
@@ -48,7 +48,7 @@ public static unsafe partial class LiveClient
             _loginPanel = new LiveArea.BrowserPanel(_resources!, view, 11);
             _loginOwner = owner;
             _loginArea = area;
-            _loginShown = _preBrowserShown = _preMainShown = false;
+            _loginShown = _preBrowserShown = _preMainShown = _levelShown = false;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

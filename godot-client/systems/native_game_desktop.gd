@@ -208,7 +208,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self,catalog,cache_path)
 	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout,ui.alloy_party); players.request.connect(input_request)
 	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self,catalog,cache_path)
-	level_up=preload("res://systems/server_level_up.gd").new(); ui.controls.add_child(level_up); level_up.setup(layout)
+	level_up=preload("res://systems/server_level_up.gd").new(ui.alloy_party); ui.controls.add_child(level_up); level_up.setup(layout)
 	level_owner=preload("res://systems/native_level_up.gd").new(); level_owner.configure(self,level_up); level_up.request.connect(level_owner.input)
 	if ui.alloy_party:
 		buffs=preload("res://tools/alloy/cx_effect_bar.gd").new()

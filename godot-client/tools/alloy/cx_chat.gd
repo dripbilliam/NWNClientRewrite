@@ -893,7 +893,17 @@ func _input(event: InputEvent) -> void:
 			if is_instance_valid(renderer) and renderer.options_pointer(event, button, down, wheel):
 				get_viewport().set_input_as_handled()
 		return
+	# Keep key and captured drag releases above this modal. A newly
+	# requested class chooser cannot accept clicks until CX presents it.
 	var voice_only: bool = ui.modal_order.has_live_top()
+	if voice_only and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.level_owner):
+		var owner = ui.desktop.level_owner
+		if owner.ui.wanted and is_instance_valid(owner.source_runtime):
+			var pane = owner.source_runtime.frontend.alloy_dialog()
+			if pane != null and pane.modal_lease.admits():
+				if pane.input(event) or event is InputEventMouse or event is InputEventKey:
+					get_viewport().set_input_as_handled()
+				return
 	if voice_only:
 		var menu = ui.desktop.quick_chat
 		if not event is InputEventMouse or not is_instance_valid(menu) or not menu.visible or not menu.lease.admits(): return

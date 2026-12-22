@@ -111,6 +111,7 @@ public static unsafe partial class LiveClient
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 loginProfiles = _loginPanel?.Stats, loginRetired = _loginRetired,
+                levelPanel = _levelPanel?.Stats, levelRetired = _levelRetired, levelShown = _levelShown,
                 preBrowser = _preBrowser?.Stats, preBrowserRetired = _preBrowserRetired,
                 preNotice = _preNotice?.Stats, preNoticeRetired = _preNoticeRetired,
                 movie = MovieStats, startupSplash = _startupSplash?.Stats, preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
@@ -411,6 +412,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("No game window for the current area.");
             _area.CameraPresented = false;
             _loadingShown = false;
+            _levelShown = false;
             _window?.Hide();
             return 0;
         }
@@ -427,6 +429,7 @@ public static unsafe partial class LiveClient
         {
             RequireOwner();
             var area = _area;
+            _levelShown = false;
             if (_ui == 0) throw new InvalidOperationException("World presentation requires the game window.");
             if (!float.IsFinite((float)guiScale) || (float)guiScale <= 0)
                 throw new ArgumentOutOfRangeException(nameof(guiScale));
@@ -483,6 +486,7 @@ public static unsafe partial class LiveClient
                 {
                     area.PartyPresented();
                     area.ConversationPresented();
+                    if (LevelActive) _levelPanel!.Presented();
                     area.OptionsPresented();
                     area.KeysPresented();
                     area.VideoPresented();
@@ -500,6 +504,7 @@ public static unsafe partial class LiveClient
             area.CameraPresented = aligned;
             _loadingShown = aligned && _loading != null;
             _loginShown = aligned && _loading == null && _loginPanel != null;
+            _levelShown = aligned && LevelActive && !LevelCovered;
             timing?.Complete();
             if (++_frames == 1)
                 _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
@@ -563,7 +568,11 @@ public static unsafe partial class LiveClient
                     finally
                     {
                         try { ReleaseLoading(); }
-                        finally { DropLogin(); }
+                        finally
+                        {
+                            try { DropLogin(); }
+                            finally { DropLevel(); }
+                        }
                     }
                     // Window registration and font faces belong to the UI host.
                     // Only its active input and native artwork belong to this area.

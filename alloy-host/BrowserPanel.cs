@@ -36,6 +36,7 @@ internal sealed partial class LiveArea
         private static readonly string?[] ConnectTags = [null, "CancelButton", null, "MessageBox"];
 
         private readonly SessionCatalog _catalog;
+        private readonly bool _levelUp;
         private readonly DbId[] _controls, _labels;
         private readonly int[] _refs;
         private readonly PanelEditor?[] _editors;
@@ -48,9 +49,11 @@ internal sealed partial class LiveArea
         internal int View { get; }
         internal int Role { get; }
 
-        internal BrowserPanel(SessionCatalog catalog, int view, int role)
+        internal BrowserPanel(SessionCatalog catalog, int view, int role, bool levelUp = false)
         {
             ArgumentNullException.ThrowIfNull(catalog);
+            if (levelUp && role != ClassChoice) throw new ArgumentOutOfRangeException(nameof(role));
+            _levelUp = levelUp;
             if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains or School or Associate or OkScroll or Appearance or Information)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
@@ -248,7 +251,7 @@ internal sealed partial class LiveArea
                 if (caption.Get("Obj_StrRef")?.Integer is not long strref || strref is < 0 or > int.MaxValue)
                     throw new InvalidDataException($"Invalid browser string reference {slot}.");
                 // CG_CLASS binds the creation-mode title at startup (0x1408ec4b0).
-                _refs[slot] = IsClassChoice && slot == 4 ? 61920 : (int)strref;
+                _refs[slot] = IsClassChoice && !_levelUp && slot == 4 ? 61920 : (int)strref;
             }
             // Single-line input still needs a wrapped document to keep long
             // values intact and scroll to the caret. Enter is a browser command.

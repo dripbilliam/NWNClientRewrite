@@ -18,6 +18,7 @@ const Domains=preload("res://systems/native_level_up_domains.gd")
 const School=preload("res://systems/native_level_up_school.gd")
 const Associate=preload("res://systems/native_associate_chooser.gd")
 const SourceTitle=preload("res://systems/native_data/level_up_title_presentation.gd")
+var alloy_owner
 var painter
 var text
 var catalog
@@ -71,9 +72,22 @@ func bind_modal(key: String,pane) -> void:
 	if key=="feats":
 		pane.info_popup.set_modal_order(modal_order);pane.group_popup.set_modal_order(modal_order)
 		if is_instance_valid(modal_surfaces):modal_surfaces.bind_layer(pane.info_popup,self);modal_surfaces.bind_layer(pane.group_popup,self)
+func alloy_dialog():
+	if closed or alloy_owner == null or not wanted or stage != "class" or not surface.visible: return null
+	var pane = panes.get(stage)
+	return pane if is_instance_valid(pane) and pane.is_current() else null
+
 func ensure_pane(key: String):
 	if panes.has(key):return panes[key]
 	var pane
+	if key == "class" and alloy_owner != null:
+		pane = preload("res://tools/alloy/cx_level_class.gd").new()
+		surface.add_child(pane)
+		panes[key] = pane
+		pane.setup(alloy_owner,self,text,catalog)
+		pane.finished.connect(class_result)
+		bind_modal(key,pane)
+		return pane
 	match key:
 		"class":pane=Classes.new();pane.finished.connect(class_result)
 		"attributes":pane=Attributes.new();pane.finished.connect(attributes_result);pane.action_requested.connect(attributes_action)
@@ -99,6 +113,10 @@ func start_stage(key: String,identity: Array):
 func present_class(model: Dictionary,recommended: bool,active_text,art,identity: Array) -> void:
 	var pane=start_stage("class",identity)
 	if pane==null:return
+	if alloy_owner != null:
+		pane.set_context(model,recommended,active_text,ticket)
+		pane.open_choice()
+		return
 	pane.set_context(model,recommended,active_text,art,ticket);pane.open();pane.start();place();check_preparation("class",pane)
 func present_waiting(active_text,art,identity: Array,message: String) -> void:
 	present_class({"ready":false,"entries":[],"recommended":{}},false,active_text,art,identity)
@@ -113,11 +131,14 @@ func class_selection_id() -> int:
 func prepare_class(message: String,identity: Array) -> void:
 	if closed or not wanted or stage!="class" or scope!=identity or not panes.has("class"):return
 	var pane=panes["class"];pane.set_waiting(message)
-	if not pane.wanted:pane.open()
+	if not pane.wanted:
+		if alloy_owner != null:pane.open_choice()
+		else:pane.open()
 	place()
 func class_problem(message: String,identity: Array) -> void:
 	if closed or not wanted or stage!="class" or scope!=identity or not panes.has("class"):return
 	var pane=panes["class"]
+	if alloy_owner != null:pane.set_problem(message);return
 	if is_instance_valid(pane.help_region):pane.help_region.present_content(pane.data_text if pane.data_text!=null else text,4294967295,4294967295,message)
 func present_attributes(model: Dictionary,recommended: bool,active_text,identity: Array) -> void:
 	var pane=start_stage("attributes",identity)
@@ -204,10 +225,11 @@ func place() -> void:
 	if closed:return
 	var dimensions:=get_viewport().get_visible_rect().size
 	for pane in panes.values():
-		if pane.layout_ready:pane.position=(dimensions-pane.size)*0.5
+		if pane is Control and pane.layout_ready:pane.position=(dimensions-pane.size)*0.5
 func close() -> void:
 	if closed:return
 	dismiss();closed=true
 	for pane in panes.values():pane.close()
+	alloy_owner=null
 	panes.clear();source_title_reader=Callable();painter=null;text=null;catalog=null;modal_order=null;modal_surfaces=null
 func _exit_tree() -> void:close()

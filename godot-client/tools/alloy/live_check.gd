@@ -417,15 +417,17 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			_fail("Missing CX hit, playback or exclusive draw ownership for " + model + " " + str(native))
 			return false
 		hits.append(model)
+	var with_level: bool = player.canLevelUp and OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") == "1"
+	var active: Button = card.get_node("Box/Level") if with_level else button
 	if hits.size() != 8 or native.issued < 4 + 2 * hits.size() \
-			or not button.call(&"_has_point", button.size * 0.5) \
+			or not active.call(&"_has_point", active.size * 0.5) \
 			or native.buttons.has("ctl_btn_pb_lvlup") != card.get_node("Box/Level").is_visible_in_tree():
 		_fail("Missing native player controls " + str(native))
 		return false
 	visit.partyInput = {"owner":player.id, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
 		"hits":hits, "layoutModels":desktop.party_frame.layout_models,
 		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
-		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":true}
+		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":not with_level, "levelInput":with_level}
 	_advance("party tooltip", 65)
 	issue = await PartyTipCheck.run(self, visit)
 	if issue.is_empty() and not session.closing and is_processing():
@@ -2024,6 +2026,13 @@ func _process(_delta: float) -> void:
 				return
 			result.visits[0].busy = busy
 			_phases = null
+			if OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") == "1":
+				_advance("level class", 35)
+				var level_issue: String = await preload("res://tools/alloy/level_class_check.gd").run(self, session.world, result.visits[0])
+				if session.closing or not is_processing(): return
+				if not level_issue.is_empty():
+					_fail(level_issue)
+					return
 			_capture_client(result.visits[0], "alloy")
 			_advance("moving target", 20)
 		"moving target", "spell preview", "clear preview", "pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":

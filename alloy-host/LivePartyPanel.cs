@@ -270,9 +270,8 @@ internal sealed partial class LiveArea
         if (_partyScene.IsNull || _partyImage.Length == 0) return;
         if (!GuiPass.Capturing || DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd'))
             throw new InvalidOperationException($"CX refused the live party view. {DbGui.Stats()} {GuiPass.Stats()}");
-        // The installed conversation scene, when present, is submitted
-        // after all ordinary HUD scenes. Only it may claim LastIssued.
-        _lastPartyIssued = CX.Services.Dialog.DialogService.StandaloneStock ? null : DbGui.LastIssued;
+        // Conversation and level-up windows are submitted after the HUD.
+        _lastPartyIssued = CX.Services.Dialog.DialogService.StandaloneStock || LiveClient.LevelActive ? null : DbGui.LastIssued;
         ++_partyPresents;
         CustomBar?.Presented();
         if (!_quickScene.IsNull) ++_quickPresents;

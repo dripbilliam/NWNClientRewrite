@@ -721,6 +721,10 @@ static func _point(window: Window, desktop, generation: int, index: int) -> Vari
 		if window.gui_get_hovered_control() != target or (target is BaseButton and target.disabled):
 			return "Viewport did not reach CX character details control " + str(index)
 		return point
+	if index == 8:
+		if window.gui_get_hovered_control() != sheet.level_button or sheet.level_button.disabled:
+			return "Viewport did not reach the CX Level Up button"
+		return point
 	var controls: Array = [sheet.close_button] + sheet.tabs + [desktop.sheet_frame.footer, desktop.sheet_frame.alloy_header.title]
 	if window.gui_get_hovered_control() != controls[index] or controls[index].disabled:
 		return "Viewport did not reach " + (BUTTONS[index] if index < BUTTONS.size() else "title")
