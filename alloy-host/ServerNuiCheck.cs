@@ -112,6 +112,9 @@ internal sealed class ServerNuiProbe
         uint texture = 0;
         bool matches = false, rendered = false, headBound = false;
         int rightHandParts = 0;
+        string effects = ServerPolicy.Str("model." + key + ".vfx", "");
+        var extras = new List<string>();
+        bool originalCreature = false;
         string wear = ServerPolicy.Str("model." + key + ".wear", "");
         var refusal = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
             e.Key == "model." + key + ".wear");
@@ -162,6 +165,19 @@ internal sealed class ServerNuiProbe
             {
                 check.Parts = pieces.ToArray();
                 check.UsesAtBuild = check.Uses;
+            }
+            originalCreature = slot.Doll.Creature != 0;
+            if (target.Kind == TargetKind.Player)
+            {
+                var scene = SceneDb.ObjScene[pieces[0].Index];
+                if (!SceneDb.Scenes.Valid(scene)) throw new InvalidDataException("Detached player preview.");
+                for (int i = 1; i < SceneDb.Objects.High; i++)
+                {
+                    if (SceneDb.ObjScene[i] != scene) continue;
+                    var obj = SceneDb.Objects.IdAt(i);
+                    if (SceneDb.Objects.Valid(obj) && !pieces.Contains(obj) && SceneDb.ObjModel[i] is { } extra)
+                        extras.Add(extra.Name);
+                }
             }
             viewIndex = slot.Index;
             texture = slot.TargetTex;
@@ -282,6 +298,7 @@ internal sealed class ServerNuiProbe
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
+            effects, originalCreature, extras, effectRows = NuiModelTarget.VisualEffectRows(),
             armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,
             headModel, liveHead, headRows, separateHead, rejectedWear = refusal != null, reason = refusal?.Reason,

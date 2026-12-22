@@ -74,7 +74,7 @@ function chat(source, api, swordLook, withModel) {
         width: 24, height: 32, image_aspect: 5 });
       row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: { bind: 'actor_target' }, wear: { bind: 'actor_wear' }, size: '48x96' } } });
+        cx: { model: { target: { bind: 'actor_target' }, wear: { bind: 'actor_wear' }, vfx: { bind: 'actor_fx' }, vfxmute: 1, size: '48x96' } } });
       const helm = 'item:' + helmLook;
       row.children.push({ type: 'image', id: 'model_helm', value: '@model:helm',
         width: 24, height: 32, image_aspect: 5,
@@ -232,7 +232,7 @@ function equipDagger(script, player, right, header, itemType) {
 
 // Each real root check watch can advance at most one stage. Keep the dagger
 // bind unchanged through both server actions so CX sees the same object ID.
-function wearWatch(script, player, right, chest, creatureType, itemType, longsword, shieldLook, swordLook) {
+function wearWatch(script, player, right, chest, creatureType, itemType, longsword, shieldLook, swordLook, effects) {
   const module = call('GetModule');
   const item = call('GetLocalObject', module, daggerKey);
   const ground = call('GetLocalObject', module, groundKey);
@@ -314,6 +314,10 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         script.bindText(player, 'doll_wear', '');
         advance();
       }));
+      stage(10, advance => equipped(() => {
+        script.bindText(player, 'actor_fx', effects);
+        advance();
+      }));
       stage(8, advance => equipped(() => withMarkedCloak(() => {
         // No bind change. The preview must lose the actual withdrawn source.
         script.statement(call('DestroyObject', cloak, { float: 0 }));
@@ -361,6 +365,10 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
           });
         });
       }));
+      stage(11, advance => equipped(() => {
+        script.bindText(player, 'actor_fx', '');
+        advance();
+      }));
       stage(9, advance => equipped(() => {
         script.whenEqual(call('GetIsObjectValid', cloak), 0, 0x20, () => {
           script.statement(call('DeleteLocalObject', module, cloakKey));
@@ -403,7 +411,7 @@ function equipmentClick(script, player, chest, element) {
   });
 }
 
-function events(source, api, header, missingSword, shieldLook, swordLook) {
+function events(source, api, header, missingSword, shieldLook, swordLook, effects) {
   const steps = [...parseNcs(source).instructions.values()];
   // Only the original root open event publishes the initial bindings.
   const root = steps.findIndex(step => step.value === 'root');
@@ -441,6 +449,7 @@ function events(source, api, header, missingSword, shieldLook, swordLook) {
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
   script.bindText(player, 'doll_wear', '');
   script.bindText(player, 'actor_target', missingSword);
+  script.bindText(player, 'actor_fx', '');
   script.bindText(player, 'actor_wear', '');
   script.bindText(player, 'sword_target', 'item:' + swordLook);
   const index = slots.findIndex(([, name]) => name === 'CHEST');
@@ -482,7 +491,7 @@ function events(source, api, header, missingSword, shieldLook, swordLook) {
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
-        wearWatch(event, player, right, chest, Number(creature[1]), itemType, longsword, shieldLook, swordLook);
+        wearWatch(event, player, right, chest, Number(creature[1]), itemType, longsword, shieldLook, swordLook, effects);
       });
     });
   });
@@ -508,7 +517,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   assert.equal(typeof withLook, 'boolean');
   assert.equal(typeof withModel, 'boolean');
   assert.ok(!withModel || withLook, 'The model fixture requires the original look and item images');
-  let swordLook, missingSword, shieldLook;
+  let swordLook, missingSword, shieldLook, effects;
   if (withLook) {
     const ladder = new URL('../../../references/cx/tools/live/ladder/cxnui.nss', import.meta.url);
     const source = await readFile(ladder, 'utf8');
@@ -525,6 +534,10 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
     const shield = /^model\.me\.wear=(@look:[0-9a-f]{96})$/m.exec(await readFile(wear, 'utf8'));
     assert.ok(shield, 'Missing CX ladder shield preview');
     shieldLook = shield[1];
+    const policy = new URL('../../../references/cx/tools/live/ladder/model-vfx.policy', import.meta.url);
+    const rows = /^model\.me\.vfx=([\d,:]+)$/m.exec(await readFile(policy, 'utf8'));
+    assert.ok(rows, 'Missing CX ladder effect list');
+    effects = rows[1];
   }
   const install = fileURLToPath(new URL('../../../../FullDecomp/NwnRootInstall', import.meta.url));
   const catalog = await openServerResourceContext({ install });
@@ -533,7 +546,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   const { entries } = parseErf(original);
   if (withModel) await prepareSpeaker(entries, catalog, header);
   entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
-  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword, shieldLook, swordLook));
+  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword, shieldLook, swordLook, effects));
 
   // Preserve the module header, names and resource order.
   const table = original.readUInt32LE(28);

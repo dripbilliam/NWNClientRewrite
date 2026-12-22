@@ -94,7 +94,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  const modelCheck = (live, value) => {
   const step = p.checkValues.length + 1;
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
-  if (p.row || step > 10 || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
+  if (p.row || step > 12 || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
       checks[0].value?.bind !== 'check' || live.bindings.get('check') !== value) reject();
   if (step === 1) {
    requireStep('check', p.actorWearEmpty && p.dollWearEmpty && p.initialBadSword && p.initialAbsent &&
@@ -164,11 +164,17 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     item.item?.baseItem === 80 && Array.isArray(item.item.parts) && item.item.parts[0] === 3 &&
     item.equipmentOwnerId == null && item.inventoryLocation == null && cloak.admission == null && chestHeld() && swordHeld());
    cloakCreates.clear();
-  } else {
+  } else if (step === 10) {
    const previous = world.registry.get(cloak.item.id);
    requireStep('cloakWithdrawn', p.cloakDisclosed && p.cloakDeleted && live.bindings.get('doll_wear') === p.cloakId &&
     (!previous || (previous === cloak.item && previous.replicationRemoved)) &&
     world.entityDisclosures.existingToken(cloak.item) == null && chestHeld() && swordHeld());
+  } else if (step === 11) {
+   requireStep('fxRequested', p.cloakCleared && p.fxEmpty && live.bindings.get('actor_fx') === '' &&
+    live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
+  } else {
+   requireStep('fxRetained', p.fxApplied && live.bindings.get('actor_fx') === '147,408' &&
+    live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   }
   p.checkValues.push(value);
  };
@@ -221,7 +227,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (type === 'click') {
      if (element === 'row') {
       if (report.serverNuiModelFixture && (!p.actorWearRestored || !p.sampleRestored || !p.dollWearRestored ||
-          p.checkValues.length !== 10 || !p.cloakCleared || live.bindings.get('doll_wear') !== '' || !chestHeld() || !swordHeld())) reject();
+          p.checkValues.length !== 12 || !p.fxCleared || live.bindings.get('actor_fx') !== '' ||
+          !p.cloakCleared || live.bindings.get('doll_wear') !== '' || !chestHeld() || !swordHeld())) reject();
       requireStep('row', live.id === 'root' && p.echoCheck && index >= 0 && index < p.count);
       p.rowIndex = index;
       if (report.serverNuiModelFixture) p.beforeMove = armorState();
@@ -321,6 +328,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const placed = row.filter(child => child.id === 'ground_pic');
     requireStep('groundImage', placed.length === 1 && placed[0].type === 'image' && placed[0].value?.bind === 'ground_icon');
     requireStep('missingSwordImage', itemModel('missing_sword', 'actor_target'));
+    const preview = row.find(child => child.id === 'model_missing_sword').cx.model;
+    requireStep('fxBound', preview.vfx?.bind === 'actor_fx' && preview.vfxmute === 1);
     requireStep('actorWearBound', row.find(child => child.id === 'model_missing_sword').cx.model.wear?.bind === 'actor_wear');
    }
    p[m.id] = live.serial;
@@ -328,7 +337,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    for (const {token, bind, value} of m.updates) {
     if (!p.open || !owns('root', token)) {
      if (report.serverNuiModelFixture &&
-         ['actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
+         ['actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
           'sword_target','ground_icon'].includes(bind)) reject();
      continue;
     }
@@ -365,6 +374,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'speaker_seen') {
      requireStep('perceptionReported', p.swordDisclosed && p.checkValues.length === 3 && [0,1].includes(value));
      p.speakerSeen = value;
+    }
+    if (bind === 'actor_fx') {
+     if (!report.serverNuiModelFixture || !p.fxBound || p.row) reject();
+     if (!p.check) requireStep('fxEmpty', value === '');
+     else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408');
+     else requireStep('fxCleared', p.checkValues.length === 12 && p.fxRetained && value === '');
     }
     if (bind === 'actor_wear') {
      if (!report.serverNuiModelFixture || !p.actorWearBound) reject();
@@ -536,7 +551,8 @@ function verify(report, value) {
    image.matches && image.moving && image.clip && image.clip === image.idle && image.rendered &&
    image.liveRight?.join() === npcSword && image.rightModels?.join() === right &&
    image.bound === hasItem && image.handEmpty === !hasItem && image.held === hasItem && image.disclosed === hasItem;
-  if (p.checkValues?.join() !== 'true,false,true,false,true,false,true,false,true,false' || !p.dollWearBound || !p.dollWearEmpty ||
+  if (p.checkValues?.join() !== 'true,false,true,false,true,false,true,false,true,false,true,false' ||
+      !p.fxBound || !p.fxEmpty || !p.fxRequested || !p.fxApplied || !p.fxRetained || !p.fxCleared || !p.dollWearBound || !p.dollWearEmpty ||
       !p.chestHeld || !p.dollWearChest || !p.chestRetained || !p.dollWearRestored || p.chestRefused ||
       !p.actorWearRemoved || !p.dollWearDagger || !p.daggerHeld || !p.daggerWithdrawn || !p.daggerRestored ||
       !p.dollWearCleared || !p.actorWearRestored || !actor(borrowPlayer,'Player',trial.actorWorn,false,false,'zz') ||
