@@ -499,6 +499,10 @@ Self-approved #56 standalone held-image and pickup announcements after verifying
 
 After a verified pre-change push, share only HeldImageService’s two existing capability registrations and refresh listeners with the standalone service. For standalone advertisement use the attached service and bound live NUI context as installation readiness across area and menu transitions. Keep the CX versions, settings, hit-test gate, login and withdrawal logic. Stop listening at disconnect. Keep draw and press readiness, the original game, pin and shaders unchanged. No other services.
 
+Proposed #56 preserving the standalone drag registration through NUI reconnect. With two actual consecutive Nuklear contexts and the original ItemDragService.Init on each admission, private drag-z1 printed one cx_cap_drag=1 for the first and two for the second. Init installs a static DragOwns predicate and appends a capability and two refresh listeners. Initializing once avoids duplicate output but HeldImageService.StopStandalone and StartStandalone each discard that predicate. Only Init creates it. The backend has no way to retain it through those resets, and supplying another predicate would duplicate CX’s press decision.
+
+After a verified pre-change push, retain just the existing process-wide DragOwns delegate in the two fresh standalone HeldState allocations at start and stop, as HideStandalone already does. NWNAnalog will call stock ItemDragService.Init once, send actual press, motion, release and cancellation inputs, and release any gesture on input loss. Keep per-connection policy, item state and window teardown separate. No changes to the original executable path, gesture rules, capability versions, menu, drawing or pinned source.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -440,10 +440,18 @@ internal static class NuiInputCheck
                 _ => throw new InvalidOperationException("Unexpected item lookup.")))
             {
                 session.StartHeld(log);
+                // Use the stock initializer with each real held-image owner.
+                CX.Services.NuiItems.ItemDragService.Init(log);
                 List<(string, int)> sent = [];
+                List<int> drag = [];
                 try
                 {
-                    Capabilities.Advertise((name, value) => { if (Held(name)) sent.Add((name, value)); });
+                    Capabilities.Advertise((name, value) =>
+                    {
+                        if (Held(name)) sent.Add((name, value));
+                        if (name == "cx_cap_drag") drag.Add(value);
+                    });
+                    Console.WriteLine($"NUI drag admission={i + 1} armed={NuiHitTest.Armed} announced=[{string.Join(",", drag)}]");
                     if (!knob.Enforce("0")) throw new InvalidOperationException("Held-image hold rejected.");
                     knob.Release();
                     if (!sent.SequenceEqual(new[] {
