@@ -320,11 +320,15 @@ func _interact(ui, native: Dictionary) -> void:
 					return
 				result.blank = {"target":probe.blankTarget, "type":probe.blankType, "body":probe.blankBody,
 					"mesh":probe.blankMesh, "expected":probe.blankIdle, "clip":probe.blankClip, "moved":probe.blankMoved,
+					"nodes":probe.blankNodes, "meshes":probe.blankMeshes, "rendered":probe.blankRendered,
 					"texture":probe.blankTexture, "uses":probe.blankUses, "retired":probe.blankRetired}
-				if probe.blankTarget != "app:6" or probe.blankType != "P" or not probe.blankBody or probe.blankMesh != probe.blankBody \
-						or not probe.blankMoved or probe.blankClip != probe.blankIdle or probe.blankTexture <= 0 or probe.blankUses < 2:
+				# The installed blank human root is a skeleton. Its server row has no body
+				# selections. DbGui can only mark the slot rendered after an actual draw.
+				if probe.blankTarget != "app:6" or probe.blankType != "P" or probe.blankBody != "pmh0" or probe.blankMesh != probe.blankBody \
+						or not probe.blankMoved or probe.blankIdle != "pause1" or probe.blankClip != probe.blankIdle or probe.blankTexture <= 0 \
+						or probe.blankNodes != 56 or probe.blankMeshes != 0 or probe.blankRendered or probe.blankUses != 0:
 					if probe.houndVisits > result.beforeMove.houndVisits + 80:
-						_fail("Missing native modular appearance preview")
+						_fail("Invalid blank modular appearance or premature image")
 					return
 				if probe.itemWorn or not probe.equippedBound: return
 				if probe.retiredEquippedPieces <= result.beforeMove.retired: return

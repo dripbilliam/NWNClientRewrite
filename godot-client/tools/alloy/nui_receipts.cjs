@@ -232,14 +232,16 @@ function verify(report, value) {
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
-      !blank.body || blank.mesh !== blank.body || !blank.expected || blank.clip !== blank.expected ||
-      blank.moved !== true || !positive(blank.texture) || blank.uses < 2 || blank.retired !== 0 ||
+      blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||
+      blank.nodes !== 56 || blank.meshes !== 0 || blank.rendered !== false ||
+      blank.moved !== true || !positive(blank.texture) || blank.uses !== 0 || blank.retired !== 0 ||
       ![seen, resumed].every(v => v?.blankTarget === 'model:nwn_absent_56' && v.blankTexture === 0 &&
-       v.blankRetired === 1 && v.blankUses >= blank.uses) || resumed.blankUses !== seen.blankUses) return false;
+       v.blankRetired === 1 && v.blankUses === 0)) return false;
   const hound = v => v?.houndTarget === 'app:179' && v.houndAnim === 'ctaunt' && v.houndRows > 179 &&
    v.houndRace === 'c_hellhound' && v.houndMesh === v.houndRace && v.houndClip === 'ctaunt' &&
    v.houndMoved === true && positive(v.houndTexture) && positive(v.houndUses);
   if (!p.houndNamed || !p.houndIdle || !p.houndRestored || trial.idle?.pose !== '1' ||
+      trial.idle.target !== 'app:179' || trial.idle.mesh !== 'c_hellhound' ||
       trial.idle.expected !== 'cpause1' || trial.idle.clip !== trial.idle.expected || !trial.idle.moved ||
       !positive(trial.idle.texture) || !positive(trial.idle.retired) || !(seen.houndRetired > trial.idle.retired)) return false;
   if (!p.houndImage || !hound(seen) || !hound(resumed) || resumed.houndRetired !== seen.houndRetired + 1 ||

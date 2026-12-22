@@ -171,6 +171,8 @@ internal sealed class ServerNuiProbe
         bool helmPlt = false;
         uint houndTexture = 0, blankTexture = 0;
         string? blankMesh = null, blankClip = null;
+        int blankNodes = 0, blankMeshes = 0;
+        bool blankRendered = false;
         if (!_blank.IsNull && !SceneDb.Objects.Valid(_blank))
         {
             ++_blankRetired;
@@ -209,14 +211,19 @@ internal sealed class ServerNuiProbe
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
-            if (slot.Rendered && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body)
+            if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body)
             {
                 DbId root = CX.Alloy.Seam.Facade.ObjectId(body.Model);
                 if (!SceneDb.Objects.Valid(root) || (!_blank.IsNull && _blank != root))
                     throw new InvalidOperationException("Invalid or overlapping modular NUI preview.");
                 _blank = root;
                 blankTexture = slot.TargetTex;
-                blankMesh = SceneDb.ObjModel[root.Index]?.Name;
+                blankRendered = slot.Rendered;
+                var model = SceneDb.ObjModel[root.Index] ?? throw new InvalidDataException("Missing modular definition.");
+                blankMesh = model.Name;
+                blankNodes = model.Nodes.Length;
+                foreach (var node in model.Nodes)
+                    if (node.Mesh is { Render: true } geometry && geometry.Positions.Length > 0) ++blankMeshes;
                 if (DbAnim.RunCount(root) > 0)
                 {
                     var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(root, 0));
@@ -321,6 +328,7 @@ internal sealed class ServerNuiProbe
             retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems,
             blankTarget = ServerPolicy.Str("model.absent.target", ""), blankType = _blankType,
             blankBody = _blankBody, blankIdle = _blankIdle, blankMesh, blankClip, blankTexture,
+            blankNodes, blankMeshes, blankRendered,
             blankMoved = _blankMoved, blankUses = _blankUses, blankRetired = _blankRetired,
             houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
             houndVisits = _houndVisits, houndUses = _houndUses, houndRows = _houndRows, houndRace = _houndRace,
