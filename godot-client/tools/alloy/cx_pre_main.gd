@@ -137,6 +137,10 @@ func sync() -> String:
 	if not layout_ready or not _current(): return "Stale CX " + kind + " placement"
 	var viewport := get_viewport().get_visible_rect().size
 	_origin = ((viewport - _size).max(Vector2.ZERO) * 0.5).round()
+	# The main and multiplayer panels have the logo above the buttons.
+	# When they overflow, keep the bottom row on screen.
+	if not _options and _size.y > viewport.y:
+		_origin.y = viewport.y - _size.y
 	return ClassDB.class_call_static(BACKEND, &"pre_main_place", view, roundi(_origin.x),
 			roundi(viewport.y - _origin.y - _size.y), pressed, hover, _enabled)
 

@@ -523,7 +523,8 @@ Each label is the original audit classification. A status is a work state. The f
 
 ## Deferred visual issues
 
-- **#39, pregame.** Check the Client Tools caption in the previously unused News slot, progress placement on small windows and scaled displays, uncounted manifest status, and the software pointer across page and area changes. The private transfer runs verified native controls, presentations, input and cleanup. They did not judge placement or appearance.
+- **#39, pregame, corrected and checked.** At 1024×720 and 125% UI scale, vism2 showed a complete Client Tools label, the manifest message without a numeric bar and a 3/13 bar below Cancel. Exit was clipped. Oversized main and multiplayer panels now keep their bottom edge on screen. CX still handles layout inside the model, text, drawing and picks. In vism3 all enabled main buttons were fully visible and picked at center at 800×600 and 640×360 at 100%, then 1024×720 at 125%. The artwork above the controls can be cropped, including the disabled New row at 640×360. vism4 without the observer passed on screen 1 at 1280×800 and 110%, including two connection cancellations, recovery, travel, rejoin, and distinct CX cursor scenes for all three area visits.
+- **DensePerf and GodotJournal2, dark shapes pending.** The vism1 world cursor capture shows black shapes near two torches. The visj2 outdoor scene without those torches shows similar shapes at the water edge on both sides of the player. Investigate the source with matched camera views.
 
 - **#58, anamorphic startup media, corrected.** On a 1280×800 window CX used to draw wotclogo.wbm at 1200×800. The decoder's 720×540 display dimensions now reach CX’s existing fit while it still uploads the original 720×480 plane. CX reported 1067×800, verified by its actual draw log in firstfit and showfit. Two Vulkan snapshots showed the centered, upright image. The normal queue, skips, audio decoding and teardown passed in orderfit.
 

@@ -322,9 +322,16 @@ func _tools_trial(ui) -> bool:
 	var current: Dictionary = session._alloy_renderer.stats().preMain
 	var button: Dictionary = current.controls[6]
 	if is_instance_valid(ui.client_tools_button) or button.tag.to_lower() != "reponewsbutton" or button.caption != "Client Tools" or not button.enabled \
-			or button.vertices <= 0 or button.recipe < 0 or current.issued < 1:
+			or button.visibleCaption != button.caption or button.vertices <= 0 or button.recipe < 0 or current.issued < 1:
 		_fail("Client Tools did not reach the installed CX main menu")
 		return false
+	var viewport: Rect2 = session.root.get_visible_rect()
+	for control in current.controls:
+		if not control.enabled: continue
+		var box: Rect2 = ui.main.bounds(control.tag.to_lower())
+		if not box.has_area() or not viewport.encloses(box) or ui.main.pick(box.get_center()) != control.slot:
+			_fail("Unreachable main menu button %s at %s in %s" % [control.tag,box,viewport])
+			return false
 	if not session.probe_pre_main_click(ui, "reponewsbutton") or ui.page != "client-tools" \
 			or not is_instance_valid(ui.client_tools) or not ui.client_tools.is_visible_in_tree():
 		_fail("Client Tools did not open from its CX control")
@@ -340,7 +347,8 @@ func _tools_trial(ui) -> bool:
 			or not ui.main.button_admitted("reponewsbutton") or ui.main.view <= current.view:
 		_fail("No fresh CX page after leaving Client Tools")
 		return false
-	result.clientTools = {"view":current.view,"returnView":ui.main.view,"control":button.button,"recipe":button.recipe}
+	result.clientTools = {"view":current.view,"returnView":ui.main.view,"control":button.button,"recipe":button.recipe,
+		"caption":button.visibleCaption,"viewport":[viewport.size.x,viewport.size.y],"scale":session.root.content_scale_factor}
 	return true
 
 func _advance(next: String, seconds := 75) -> void:
@@ -2125,6 +2133,9 @@ func _process(_delta: float) -> void:
 						return
 				result.visits[0].travel = current
 				if not await _check_map(current, ".travel.map.png"): return
+				if result.has("menuPointer"):
+					_advance("CX mouse overlay", 30)
+					if not await _pointer_trial(current): return
 				_capture_client(current, "travel")
 				if result.visits[0].has("flightDeparture"):
 					_advance("CX flight before disconnect", 15)
@@ -2183,6 +2194,9 @@ func _process(_delta: float) -> void:
 				_advance("walk setup", 30)
 			else:
 				if not await _check_map(current, ".rejoined.map.png"): return
+				if result.has("menuPointer"):
+					_advance("CX mouse overlay", 30)
+					if not await _pointer_trial(current): return
 				if OS.get_environment("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") == "1" \
 						and not current.get("spellbook", {}).get("actions", {}).has("restoredSlot"):
 					_fail("No server-confirmed Wizard cast and preparation round trip")

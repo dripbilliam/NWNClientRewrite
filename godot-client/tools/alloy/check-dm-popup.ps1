@@ -136,7 +136,8 @@ try {
         }
     }
     if ($Pointer) {
-        foreach ($scope in $live.menuPointer,$live.visits[0]) {
+        $areas = @($live.visits[0],$live.visits[0].travel,$live.visits[1])
+        foreach ($scope in (@($live.menuPointer) + $areas)) {
             $mouse = $scope.mouseViews
             if ($mouse.Count -ne 4 -or !$mouse[3].released -or
                 ($mouse[0..2].icon -join ',') -ne 'gui_mp_defaultu,gui_mp_pickupd,gui_mp_defaultd' -or
@@ -146,7 +147,7 @@ try {
                 $scope.hardwareMouse.width -ne 32 -or $scope.hardwareMouse.height -ne 32) {throw 'Missing CX cursor proof.'}
         }
         if ($live.menuPointer.mouseViews[0].owner -le 0 -or
-            $live.visits[0].mouseViews[0].owner -ne -1 - $live.visits[0].epoch -or $live.final.pointer) {
+            ($areas | Where-Object { $_.mouseViews[0].owner -ne -1 - $_.epoch }) -or $live.final.pointer) {
             throw 'Missing pointer catalog separation or retirement.'
         }
     }

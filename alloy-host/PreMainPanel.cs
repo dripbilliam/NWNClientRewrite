@@ -371,6 +371,7 @@ internal sealed partial class LiveArea
                             model = SceneDb.ObjModel[button.Index]?.Name, clip = DbAnim.CurrentAnimation(button),
                             enabled = (_enabled & (1 << slot)) != 0, recipe = Recipe(button),
                             labelRef = _refs[slot], text = text.Value, caption = doc == null ? "" : PanelTextString(EditSelect.Joined(doc)),
+                            visibleCaption = doc == null ? "" : CompassCaption(doc),
                             vertices = doc?.QuadVerts ?? 0
                         };
                     }).ToArray(),
