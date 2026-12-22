@@ -9,19 +9,48 @@ namespace NWNAnalog.AlloyHost;
 // These are synchronous facts for the current CX call only.
 internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput
 {
-    private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int> _lookRow;
+    private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, int> _lookRow;
     private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> _lookIcon;
+    private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
 
     public NuiItemIcons.LookRow Row(int baseItem)
     {
         const int capacity = 256;
         byte* resource = stackalloc byte[capacity];
-        int effects, cloaks;
-        int known = _lookRow(View, baseItem, resource, capacity, &effects, &cloaks);
-        if (known is not (0 or 1) || effects < -1 || cloaks < -1)
+        byte* itemClass = stackalloc byte[capacity];
+        int effects, cloaks, modelType;
+        int known = _lookRow(View, baseItem, resource, capacity, &effects, &cloaks, &modelType, itemClass);
+        if (known is not (0 or 1) || effects < -1 || cloaks < -1 || modelType is < -1 or > 255)
             throw new InvalidOperationException("Lost active NUI appearance tables.");
         string name = known == 0 ? "" : Marshal.PtrToStringUTF8((nint)resource)!;
-        return new(known != 0, name, effects, cloaks);
+        string prefix = known == 0 ? "" : Marshal.PtrToStringUTF8((nint)itemClass)!;
+        return new(known != 0, name, effects, cloaks, modelType, prefix);
+    }
+
+    public NuiModelView.IViewport? OpenItem(int baseItem, ReadOnlySpan<ushort> models,
+        ReadOnlySpan<byte> colors, ReadOnlySpan<string> names, int width, int height)
+    {
+        if (models.Length != 19 || colors.Length != 6 || names.Length > 3)
+            throw new ArgumentException("Incomplete NUI item model inputs.");
+        const int capacity = RadialIcons.ResRefLen + 1;
+        byte* special = stackalloc byte[capacity];
+        int* rows = stackalloc int[RadialIcons.PltRows];
+        int count, available;
+        fixed (ushort* m = models)
+        fixed (byte* c = colors)
+            available = _lookWorld(View, baseItem, m, c, names.IsEmpty ? 1 : 0, special, capacity,
+                rows, RadialIcons.PltRows, &count);
+        if (available == 0) return null;
+        if (available != 1 || (count != 0 && count != RadialIcons.PltRows))
+            throw new InvalidOperationException("Invalid NUI world item inputs.");
+        // CX has named the ordinary parts. Only a ground model without
+        // named parts needs the game's special armour or cloak resource.
+        if (names.IsEmpty)
+        {
+            if (special[0] == 0) return null;
+            names = new[] { Marshal.PtrToStringUTF8((nint)special)! };
+        }
+        return LiveArea.OpenNuiItemViewport(names, new ReadOnlySpan<int>(rows, count), width, height);
     }
 
     public RadialIcons.IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,

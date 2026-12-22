@@ -50,19 +50,20 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, byte*, int, int> nuiLabel,
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
         delegate* unmanaged<long, uint, byte*, int, int> label,
-        delegate* unmanaged<long, int, byte*, int, int*, int*, int> lookRow,
-        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon)
+        delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, int> lookRow,
+        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
+        delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld)
     {
         try
         {
             RequireOwner();
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
-                lookRow == null || lookIcon == null)
+                lookRow == null || lookIcon == null || lookWorld == null)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
-                _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon);
+                _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -326,13 +327,15 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
     internal ChatConnection(long view, delegate* unmanaged<long, uint, byte*, int, int> nuiLabel,
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
         delegate* unmanaged<long, uint, byte*, int, int> label,
-        delegate* unmanaged<long, int, byte*, int, int*, int*, int> lookRow,
-        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon)
+        delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, int> lookRow,
+        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
+        delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld)
     {
         View = view;
         _nuiLabel = nuiLabel;
         _lookRow = lookRow;
         _lookIcon = lookIcon;
+        _lookWorld = lookWorld;
         _area = area;
         _label = label;
     }

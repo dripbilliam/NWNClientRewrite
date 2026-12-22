@@ -101,6 +101,17 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('portraitImage', portraits?.length === 1 && portrait.type === 'image' &&
      portrait.value === '@model:portrait' && policy?.target === 'model:nwn_absent_56' &&
      policy.standin === 'po_crimprpht_h' && policy.standinrect === '0,0,256,400' && !Object.hasOwn(policy, 'size'));
+    const row = m.layout.root.children[0].children;
+    const itemModel = (key, target) => {
+     const images = row.filter(child => child.id === 'model_' + key);
+     const image = images[0], model = image?.cx?.model;
+     return images.length === 1 && image.type === 'image' && image.value === '@model:' + key &&
+      image.width === 24 && image.height === 32 && model?.target === target && model.size === '48x96' &&
+      !Object.hasOwn(model, 'standin');
+    };
+    requireStep('swordImage', p.lookImage && itemModel('sword', 'item:' + row.find(child => child.id === 'look_pic').value));
+    requireStep('missingSwordImage', itemModel('missing_sword',
+     'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101'));
    }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
@@ -142,8 +153,17 @@ function verify(report, value) {
   if (!p?.portraitImage || !portrait(model) || !portrait(seen) || !portrait(resumed) ||
       seen.portraitUses < model.portraitUses || resumed.portraitUses <= seen.portraitUses ||
       resumed.portraitTexture === seen.portraitTexture) return false;
-  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 3 || !positive(seen.jarTexture) ||
-      resumed?.modelSlots !== 3 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
+  const parts = ['wswls_b_061', 'wswls_m_011', 'wswls_t_011'];
+  const sword = image => positive(image?.swordUses) && positive(image.swordTexture) && positive(image.missingSwordVisits) &&
+   image.swordTexture !== image.jarTexture && image.swordTexture !== image.portraitTexture &&
+   Array.isArray(image.swordParts) && image.swordParts.length === parts.length &&
+   parts.every((part, i) => image.swordParts[i] === part);
+  if (!p.swordImage || !p.missingSwordImage || !sword(model) || !sword(seen) || !sword(resumed) ||
+      seen.swordUses < model.swordUses || seen.missingSwordVisits < model.missingSwordVisits ||
+      resumed.swordUses <= seen.swordUses || resumed.missingSwordVisits <= seen.missingSwordVisits ||
+      trial.hiddenSwordTexture !== 0 || resumed.swordTexture === seen.swordTexture) return false;
+  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 5 || !positive(seen.jarTexture) ||
+      resumed?.modelSlots !== 5 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
       resumed.modelWidth !== 64 || resumed.modelHeight !== 64 ||
       trial.resumed.windows !== 4 || !(resumed.modelUses > seen.modelUses)) return false;
   if (!report.serverNuiLookFixture || !p?.modelImage || !p.missingImage || !p.modelWindowBind ||

@@ -8,9 +8,7 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
-    // The named model is a GUI scene member, independent of the world object
-    // registry. NuiModelView owns its slot, target, framing and camera pose.
-    internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height)
+    private static unsafe IResourceSource NuiModelSource(int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
@@ -18,6 +16,14 @@ internal sealed partial class LiveArea
             !ReferenceEquals(source, ModelCache.Source))
             throw new InvalidOperationException("Missing CX NUI model factory or catalog.");
 
+        return source;
+    }
+
+    // Model images are GUI scene members, independent of world object identity.
+    // NuiModelView owns their slot, framing and camera pose.
+    internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height)
+    {
+        var source = NuiModelSource(width, height);
         nint shell = NuiModelTarget.NewModel(resref, (NewAurObjectFn)LiveClient.NewAurObject);
         if (shell == 0) return null;
         DbId model = Facade.ObjectId(shell);
@@ -32,22 +38,52 @@ internal sealed partial class LiveArea
         return new ServerNuiViewport(source, model, width, height);
     }
 
+    internal static NuiModelView.IViewport? OpenNuiItemViewport(ReadOnlySpan<string> names,
+        ReadOnlySpan<int> rows, int width, int height)
+    {
+        if (names.IsEmpty) return null;
+        if (names.Length is not (1 or 3) || (!rows.IsEmpty && rows.Length != PltColors.Layers))
+            throw new InvalidDataException("Invalid NUI item parts or palette.");
+        return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows);
+    }
+
     private sealed class ServerNuiViewport : NuiModelView.IViewport
     {
         private readonly IResourceSource _source;
         private readonly DbId _scene, _camera, _model;
+        private readonly Body? _item;
         private bool _disposed;
 
-        internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height)
+        internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
+            ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default)
         {
             _source = source;
             _model = model;
             try
             {
                 (_scene, _camera) = MapScene(NuiModelDoll.ViewName);
-                SceneDb.ObjFlags[_model.Index] |= ObjFlag.Gui;
-                ObjectSlots.JoinScene(_model, Facade.ObjectShell(_model), _scene, SceneDb.SceneFacade[_scene.Index]);
-                DbAnim.ComposeFor(_model);
+                if (pieces.IsEmpty)
+                {
+                    SceneDb.ObjFlags[_model.Index] |= ObjFlag.Gui;
+                    ObjectSlots.JoinScene(_model, Facade.ObjectShell(_model), _scene, SceneDb.SceneFacade[_scene.Index]);
+                    DbAnim.ComposeFor(_model);
+                }
+                else
+                {
+                    // Use the dropped-item assembly and its ownership order. Both
+                    // secondary model pieces attach to the first one's root.
+                    _item = new Body { IsItem = true };
+                    for (int i = 0; i < pieces.Length; i++)
+                    {
+                        AppendPiece(_item, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
+                            pieces[i], "", 1f, false, "", false, "", i == 0 ? -1 : 0, false);
+                        DbId piece = _item.Pieces[i];
+                        SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
+                        if (!rows.IsEmpty) SetDyeRows(piece, rows);
+                        DbAnim.ComposeFor(piece);
+                    }
+                    _model = _item.Root;
+                }
                 DbCamera.SetViewPort(_camera, 0, 0, width, height);
                 RequireLive();
             }
@@ -71,6 +107,15 @@ internal sealed partial class LiveArea
         public nint Camera { get { RequireLive(); return SceneDb.CamFacade[_camera.Index]; } }
         public nint Model { get { RequireLive(); return Facade.ObjectShell(_model); } }
 
+        public ReadOnlySpan<DbId> ItemPieces
+        {
+            get
+            {
+                RequireLive();
+                return _item == null ? default : System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_item.Pieces);
+            }
+        }
+
         public unsafe void Submit()
         {
             ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(Scene, FrameDelta.Delta(0));
@@ -81,7 +126,11 @@ internal sealed partial class LiveArea
         {
             if (_disposed) return;
             _disposed = true;
-            try { if (SceneDb.Objects.Valid(_model)) DestroyModelObject(_model); }
+            try
+            {
+                if (_item != null) FreePieces(_item);
+                else if (SceneDb.Objects.Valid(_model)) DestroyModelObject(_model);
+            }
             finally
             {
                 try { if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera); }

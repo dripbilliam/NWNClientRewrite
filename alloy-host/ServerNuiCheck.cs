@@ -38,12 +38,21 @@ internal sealed class ServerNuiProbe
     private bool _inspectChange;
     private bool? _modelOnPolicyChange;
     internal int ModelWheels;
+    private int _swordUses, _missingSwordVisits, _retiredSwordPieces;
+    private DbId[] _swordPieces = [];
     private int _portraitUses, _portraitWidth, _portraitHeight;
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
     internal void ObserveItem(string name, int width, int height)
     {
+        if (name == "@model:missing_sword") throw new InvalidOperationException("CX admitted an item with a missing model.");
+        if (name == "@model:sword")
+        {
+            if (width != 48 || height != 96) throw new InvalidOperationException("Unexpected item model dimensions.");
+            ++_swordUses;
+            return;
+        }
         if (name == "@model:absent") throw new InvalidOperationException("An absent asset supplied a model image.");
         if (width <= 1 || height <= 1) return;
         if (name == "@model:portrait")
@@ -88,6 +97,7 @@ internal sealed class ServerNuiProbe
             _modelOnPolicyChange = false;
         }
         if (id == "model_missing") ++_missingVisits;
+        if (id == "model_missing_sword") ++_missingSwordVisits;
         if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
@@ -114,12 +124,28 @@ internal sealed class ServerNuiProbe
     {
         bool hit = NuiHitTest.TryGet(out var h);
         int modelSlots = 0;
-        uint jarTexture = 0, portraitTexture = 0;
+        uint jarTexture = 0, portraitTexture = 0, swordTexture = 0;
+        string[] swordParts = [];
         bool jarSpot = false;
         float[]? jarEye = null;
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
+            if (slot.Rendered && slot.TargetW == 48 && slot.TargetH == 96 && slot.Doll.Standalone is { } sword)
+            {
+                if (swordTexture != 0) throw new InvalidOperationException("Unexpected second rendered sword.");
+                swordTexture = slot.TargetTex;
+                var pieces = sword.ItemPieces;
+                if (_swordPieces.Length == 0) _swordPieces = pieces.ToArray();
+                swordParts = new string[pieces.Length];
+                for (int i = 0; i < pieces.Length; i++)
+                {
+                    var part = pieces[i];
+                    if (!SceneDb.Objects.Valid(part) || (i > 0 && SceneDb.ObjAttachTo[part.Index] != pieces[0]))
+                        throw new InvalidOperationException("Lost native sword component.");
+                    swordParts[i] = SceneDb.ObjModel[part.Index]?.Name ?? throw new InvalidOperationException("Missing NUI mesh.");
+                }
+            }
             if (slot.Rendered && slot.TargetW == 64 && slot.TargetH == 64)
             {
                 jarTexture = slot.TargetTex;
@@ -132,7 +158,16 @@ internal sealed class ServerNuiProbe
             if (slot.Claimed && !slot.Rendered && slot.TargetW == 256 && slot.TargetH == 400 &&
                 GuiPassVk.HasStandin(slot.TargetTex)) portraitTexture = slot.TargetTex;
         }
+        if (modelSlots == 0 && _swordPieces.Length > 0)
+        {
+            foreach (var id in _swordPieces)
+                if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("Retired NUI item still owns a mesh.");
+            _retiredSwordPieces += _swordPieces.Length;
+            _swordPieces = [];
+        }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
+            retiredSwordPieces = _retiredSwordPieces,
+            swordTexture, swordParts, swordUses = _swordUses, missingSwordVisits = _missingSwordVisits,
             jarSpot, jarEye, modelWheels = ModelWheels,
             jarDrag = ServerPolicy.Str("model.jar.drag", ""), jarZoom = ServerPolicy.Str("model.jar.zoom", ""),
             portraitTexture, portraitUses = _portraitUses, portraitWidth = _portraitWidth, portraitHeight = _portraitHeight,

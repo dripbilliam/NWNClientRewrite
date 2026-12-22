@@ -11,6 +11,7 @@ const Codec = preload("res://systems/native_data/native_text_encoding.gd")
 const Binary = preload("res://systems/native_data/binary_data.gd")
 const KEYS := preload("res://tools/alloy/cx_note_input.gd").KEYS
 const Icons := preload("res://tools/alloy/quickbar_icons.gd")
+const ItemAppearance := preload("res://systems/native_data/item_appearance.gd")
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
@@ -178,12 +179,34 @@ func nui_look_row(base_item: int) -> Variant:
 	if not bases is Array: return null
 	var known: bool = base_item < bases.size()
 	var icon := ""
+	var model_type := -1
+	var item_class := ""
 	if known:
 		if not bases[base_item] is Dictionary: return null
 		icon = str(bases[base_item].get("DefaultIcon", ""))
+		model_type = ItemAppearance.model_type_of(bases[base_item])
+		item_class = str(bases[base_item].get("ItemClass", ""))
+		if item_class == "****": item_class = ""
 	var effects: Variant = tables.get("iprp_visualfx", {}).get("orderedRows")
 	var cloaks: Variant = tables.get("cloakmodel", {}).get("orderedRows")
-	return [known, icon, effects.size() if effects is Array else -1, cloaks.size() if cloaks is Array else -1]
+	return [known, icon, effects.size() if effects is Array else -1, cloaks.size() if cloaks is Array else -1,
+		model_type, item_class]
+
+# Ordinary model names have already been resolved by CX. The only remaining
+# game inputs are the ground item's palette and, when requested, special model.
+func nui_look_world(base_item: int, models: PackedInt32Array, colors: PackedInt32Array, need_name: int) -> Variant:
+	if not _attached() or not is_instance_valid(ui.catalog): return null
+	if base_item < 0 or base_item > 0xffff or models.size() != 19 or colors.size() != 6 or need_name not in [0, 1]:
+		return null
+	var tables: Dictionary = ui.text.tables
+	var producer := ItemAppearance.new()
+	var type := ItemAppearance.model_type_of(producer.row(tables, "baseitems", base_item))
+	if type < 0: return []
+	var special := ""
+	if need_name:
+		special = producer.special_ground_model(type, base_item, Array(models), tables, true)
+		if special.is_empty(): return []
+	return [special, PackedInt32Array(ItemAppearance.master_palette_rows(type, Array(colors)))]
 
 # CX has already parsed and validated the look. Keep the same appearance fields
 # as a network item, including the six channels per part in their original order.

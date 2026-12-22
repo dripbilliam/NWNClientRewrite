@@ -44,6 +44,11 @@ func _portrait(probe: Dictionary) -> bool:
 	return probe.portraitUses > 0 and probe.portraitTexture > 0 and probe.portraitTexture != probe.jarTexture \
 			and probe.portraitWidth == 256 and probe.portraitHeight == 400
 
+func _sword(probe: Dictionary) -> bool:
+	return probe.swordUses > 0 and probe.swordTexture > 0 and probe.missingSwordVisits > 0 \
+			and probe.swordTexture != probe.jarTexture and probe.swordTexture != probe.portraitTexture \
+			and probe.swordParts == ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
+
 func _interact(ui, native: Dictionary) -> void:
 	var probe: Dictionary = native.probe
 	var points: Dictionary = probe.points
@@ -58,11 +63,14 @@ func _interact(ui, native: Dictionary) -> void:
 		result.receipt = native
 		result.transport = ui.nui.snapshot()
 		if result.has("model"):
-			if probe.modelOnPolicyChange != true or probe.modelSlots != 3 or probe.jarTexture <= 0:
+			if probe.modelOnPolicyChange != true or probe.modelSlots != 5 or probe.jarTexture <= 0:
 				_fail("The jar lost its rendered image on the server background change")
 				return
 			if not _portrait(probe) or probe.portraitUses < result.model.portraitUses:
 				_fail("Lost the cropped server NUI portrait")
+				return
+			if not _sword(probe) or probe.swordUses < result.model.swordUses or probe.missingSwordVisits < result.model.missingSwordVisits:
+				_fail("Lost the server NUI sword or missing-part receipt")
 				return
 			session.open_game_options()
 			_advance("cover model", 20)
@@ -71,22 +79,30 @@ func _interact(ui, native: Dictionary) -> void:
 		return
 	if step == "cover model":
 		if not session.render_menu.modal_lease.active or probe.modelSlots != 0: return
-		if native.windows != 4 or probe.jarTexture != 0 or probe.portraitTexture != 0:
+		if native.windows != 4 or probe.jarTexture != 0 or probe.portraitTexture != 0 or probe.swordTexture != 0:
 			_fail("The suspended windows retained a model or lost their server owner")
 			return
+		if probe.retiredSwordPieces != 3:
+			_fail("CX did not release all three sword pieces with the model slots")
+			return
 		result.hiddenSlots = probe.modelSlots
+		result.hiddenSwordTexture = probe.swordTexture
 		session.render_menu.dismiss()
 		_advance("resume model", 20)
 		return
 	if step == "resume model":
 		var before: Dictionary = result.receipt.probe
 		if session.render_menu.modal_lease.active or probe.modelUses <= before.modelUses or probe.portraitUses <= before.portraitUses: return
-		if native.windows != 4 or probe.modelSlots != 3 or probe.jarTexture <= 0 or probe.jarTexture == before.jarTexture \
+		if probe.swordUses <= before.swordUses or probe.missingSwordVisits <= before.missingSwordVisits: return
+		if native.windows != 4 or probe.modelSlots != 5 or probe.jarTexture <= 0 or probe.jarTexture == before.jarTexture \
 				or probe.modelWidth != 64 or probe.modelHeight != 64:
 			_fail("NUI did not reacquire the original model through a fresh CX image")
 			return
 		if not _portrait(probe) or probe.portraitTexture == before.portraitTexture:
 			_fail("NUI did not reacquire the cropped portrait through a fresh CX image")
+			return
+		if not _sword(probe) or probe.swordTexture == before.swordTexture:
+			_fail("NUI did not reacquire the three-part sword through a fresh CX image")
 			return
 		result.resumed = native
 		_advance("disconnect")
@@ -203,13 +219,18 @@ func _interact(ui, native: Dictionary) -> void:
 			if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
 				result.model = {"uses":probe.modelUses, "width":probe.modelWidth, "height":probe.modelHeight,
 					"portraitUses":probe.portraitUses, "portraitTexture":probe.portraitTexture,
-					"portraitWidth":probe.portraitWidth, "portraitHeight":probe.portraitHeight}
-				if probe.modelUses <= 0 or probe.portraitUses <= 0: return
+					"portraitWidth":probe.portraitWidth, "portraitHeight":probe.portraitHeight,
+					"jarTexture":probe.jarTexture, "swordTexture":probe.swordTexture, "swordUses":probe.swordUses,
+					"swordParts":probe.swordParts, "missingSwordVisits":probe.missingSwordVisits}
+				if probe.modelUses <= 0 or probe.portraitUses <= 0 or probe.swordUses <= 0 or probe.missingSwordVisits <= 0: return
 				if probe.modelWidth != 64 or probe.modelHeight != 64:
 					_fail("Unexpected size for the server NUI jar model")
 					return
-				if not _portrait(probe) or probe.modelSlots != 3:
-					_fail("Expected the third server NUI slot with the original portrait crop")
+				if not _portrait(probe) or probe.modelSlots != 5:
+					_fail("Expected five server NUI model slots with the original portrait crop")
+					return
+				if not _sword(probe):
+					_fail("Expected the three installed sword parts and rejection of the missing part")
 					return
 				if not result.has("modelInput"):
 					if not points.has("model_pic"): return

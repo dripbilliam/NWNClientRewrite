@@ -53,9 +53,10 @@ using TabArea = int (*)(int64_t, uint32_t, TabObject* (*)(int), float*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
-using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*);
+using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*, int*, char*);
 using NuiLookIcon = int (*)(int64_t, int, int, int, const uint16_t*, const uint8_t*, const uint8_t*,
                             int*, int*, int*, char*, int, int32_t*, int, int*);
+using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int, char*, int, int32_t*, int, int*);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -267,7 +268,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1404,27 +1405,61 @@ struct PackedInput {
 };
 
 int nui_look_row(int64_t view, int base_item, char* default_icon, int capacity,
-                 int* visual_rows, int* cloak_rows) noexcept {
+                 int* visual_rows, int* cloak_rows, int* model_type, char* item_class) noexcept {
  try {
-  if (!current_chat(view) || !default_icon || capacity <= 0 || !visual_rows || !cloak_rows) return -1;
+  if (!current_chat(view) || !default_icon || capacity <= 0 || !visual_rows || !cloak_rows ||
+      !model_type || !item_class) return -1;
   Variant base(static_cast<int64_t>(base_item));
   GDExtensionConstVariantPtr args[] = {base.data};
   Variant result(*chat_owner, "nui_look_row", args, 1);
-  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(result, "size", nullptr, 0).integer() != 4)
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(result, "size", nullptr, 0).integer() != 6)
    return -1;
-  Variant known(result, 0), icon(result, 1);
+  Variant known(result, 0), icon(result, 1), prefix(result, 5);
   const auto visual = Variant(result, 2).integer(), cloaks = Variant(result, 3).integer();
+  const auto type = Variant(result, 4).integer();
   if (type_of(known.data) != GDEXTENSION_VARIANT_TYPE_BOOL || type_of(icon.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+      type_of(prefix.data) != GDEXTENSION_VARIANT_TYPE_STRING || type < -1 || type > 255 ||
       visual < -1 || visual > INT_MAX || cloaks < -1 || cloaks > INT_MAX) return -1;
   const bool found = booleanize(known.data);
   if (found) {
    const auto text = Text(icon.data).bytes();
-   if (text.size() >= static_cast<size_t>(capacity)) return -1;
+   const auto item = Text(prefix.data).bytes();
+   if (text.size() >= static_cast<size_t>(capacity) || item.size() >= static_cast<size_t>(capacity)) return -1;
    std::memcpy(default_icon, text.c_str(), text.size() + 1);
+   std::memcpy(item_class, item.c_str(), item.size() + 1);
   }
+  *model_type = static_cast<int>(type);
   *visual_rows = static_cast<int>(visual);
   *cloak_rows = static_cast<int>(cloaks);
   return found ? 1 : 0;
+ } catch (...) { return -1; }
+}
+
+int nui_look_world(int64_t view, int base_item, const uint16_t* models, const uint8_t* colors,
+                   int need_name, char* special, int capacity, int32_t* rows, int row_capacity, int* row_count) noexcept {
+ try {
+  if (!current_chat(view) || !models || !colors || (need_name != 0 && need_name != 1) ||
+      !special || capacity <= 0 || !rows || row_capacity <= 0 || !row_count) return -1;
+  Variant base(static_cast<int64_t>(base_item)), requested(static_cast<int64_t>(need_name));
+  Variant parts(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY), dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
+  for (int i = 0; i < 19; ++i) parts.append(Variant(static_cast<int64_t>(models[i])));
+  for (int i = 0; i < 6; ++i) dyes.append(Variant(static_cast<int64_t>(colors[i])));
+  GDExtensionConstVariantPtr args[] = {base.data, parts.data, dyes.data, requested.data};
+  Variant result(*chat_owner, "nui_look_world", args, 4);
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto count = Variant(result, "size", nullptr, 0).integer();
+  if (!count) return 0;
+  if (count != 2) return -1;
+  Variant name(result, 0), palette(result, 1);
+  if (type_of(name.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+      type_of(palette.data) != GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) return -1;
+  const auto bytes = Text(name.data).bytes();
+  PackedInput values(palette.data, as_indices);
+  if (bytes.size() >= static_cast<size_t>(capacity) || values.count > row_capacity) return -1;
+  std::memcpy(special, bytes.c_str(), bytes.size() + 1);
+  if (values.count) std::memcpy(rows, values.indices(), sizeof(int32_t) * values.count);
+  *row_count = values.count;
+  return 1;
  } catch (...) { return -1; }
 }
 
@@ -3626,7 +3661,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    PackedInput keys(args[3], as_indices);
    chat_owner.emplace(args[2]);
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
-                             nui_look_row, nui_look_icon);
+                             nui_look_row, nui_look_icon, nui_look_world);
    if (rc) chat_owner.reset();
    break;
   }

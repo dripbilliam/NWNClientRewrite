@@ -29,7 +29,7 @@ function assemble(source, steps, start, end, body, expectedGuards) {
   return code;
 }
 
-function chat(source, api, swordLook, withModel) {
+function chat(source, api, swordLook, missingSword) {
   const steps = [...parseNcs(source).instructions.values()];
   const root = steps.findIndex((step, i) => step.value === 'root' && steps[i - 1]?.value === 'godot_nui');
   assert.ok(root > 0);
@@ -46,7 +46,7 @@ function chat(source, api, swordLook, withModel) {
     row.height = size;
     row.children.push({ type: 'image', id: 'look_pic', value: swordLook,
       width: size, height: size, image_aspect: 5 });
-    if (withModel) {
+    if (missingSword) {
       // The server toggles this binding in response to the checkbox click.
       // The jar already has a rendered target when the reply arrives.
       window.cx = { ...window.cx, background: { bind: 'echo_check' } };
@@ -62,6 +62,12 @@ function chat(source, api, swordLook, withModel) {
       row.children.push({ type: 'image', id: 'model_portrait', value: '@model:portrait',
         width: 32, height: 32, image_aspect: 5,
         cx: { model: { target: 'model:nwn_absent_56', standin: 'po_crimprpht_h', standinrect: '0,0,256,400' } } });
+      row.children.push({ type: 'image', id: 'model_sword', value: '@model:sword',
+        width: 24, height: 32, image_aspect: 5,
+        cx: { model: { target: 'item:' + swordLook, size: '48x96' } } });
+      row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
+        width: 24, height: 32, image_aspect: 5,
+        cx: { model: { target: missingSword, size: '48x96' } } });
     }
   }
   const script = new OracleScript(api);
@@ -109,7 +115,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   assert.equal(typeof withLook, 'boolean');
   assert.equal(typeof withModel, 'boolean');
   assert.ok(!withModel || withLook, 'The model fixture requires the original look and item images');
-  let swordLook;
+  let swordLook, missingSword;
   if (withLook) {
     const ladder = new URL('../../../references/cx/tools/live/ladder/cxnui.nss', import.meta.url);
     const source = await readFile(ladder, 'utf8');
@@ -117,12 +123,18 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
     assert.ok(match && source.includes('JsonString("@look:" + SWORD_LOOK)'), 'Missing CX ladder sword image');
     swordLook = '@look:' + match[1];
   }
+  if (withModel) {
+    const hostile = new URL('../../../references/cx/tools/live/showcase/hostile.policy', import.meta.url);
+    const match = /^model\.miss\.target=(item:@look:[0-9a-f]{96})$/m.exec(await readFile(hostile, 'utf8'));
+    assert.ok(match && match[1] !== 'item:' + swordLook, 'Missing CX showcase unavailable item model');
+    missingSword = match[1];
+  }
   const install = fileURLToPath(new URL('../../../../FullDecomp/NwnRootInstall', import.meta.url));
   const catalog = await openServerResourceContext({ install });
   const header = decodeResourceText(await catalog.getResource('nwscript', 2009));
   const api = parseScriptApi(header);
   const { entries } = parseErf(original);
-  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
+  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, missingSword));
   entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header));
 
   // Preserve the module header, names and resource order.
