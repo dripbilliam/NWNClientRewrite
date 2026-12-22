@@ -25,6 +25,19 @@ static func wait_for(session, child, id: String) -> String:
 		await RenderingServer.frame_post_draw
 	return "Missing native Game Options input bounds for " + id
 
+# Godot can finish a draw while Alloy is waiting for textures or a
+# drawable window. Only a submitted world frame consumes the next input.
+static func _after_input(session, child, view: int, closing := false) -> String:
+	var renderer = session._alloy_renderer
+	var before: int = renderer.frame_count
+	for tick in 120:
+		await RenderingServer.frame_post_draw
+		if closing and is_instance_valid(child) and not child.visible and child.view == 0: return ""
+		var issue := _guard(session, child, view)
+		if not issue.is_empty(): return issue
+		if child._pre > 0 or renderer.frame_count > before: return ""
+	return "Game Options input never reached an Alloy world frame"
+
 static func click(session, child, id: String) -> String:
 	var issue := await wait_for(session, child, id)
 	if not issue.is_empty(): return issue
@@ -53,10 +66,8 @@ static func click(session, child, id: String) -> String:
 		return "Missing native press on %s at %s for view %d (flags %s)" % [id, point, view, held]
 	# One transition per button per native frame, then the owner drains events.
 	for frame in 3:
-		await RenderingServer.frame_post_draw
-		if id in ["@cancel", "@save"] and is_instance_valid(child) and not child.visible and child.view == 0: return ""
-		issue = _guard(session, child, view)
-		if not issue.is_empty(): return issue
+		issue = await _after_input(session, child, view, id in ["@cancel", "@save"])
+		if not issue.is_empty() or not child.visible: return issue
 	return ""
 
 static func _key(window: Window, key: Key, down: bool, codepoint: int = 0, shift: bool = false) -> void:
@@ -80,24 +91,21 @@ static func find(session, child, id: String, query: String = "") -> String:
 	var text := (id if query.is_empty() else query) + "x"
 	for index in text.length():
 		if index % 8 == 0:
-			if index > 0: await RenderingServer.frame_post_draw
-			issue = _guard(session, child, view)
+			issue = await _after_input(session, child, view) if index > 0 else _guard(session, child, view)
 			if not issue.is_empty(): return issue
 			if not child.captures_gameplay_input() or not child.bounds("@search").has_area():
-				return "Native Game Options search lost editing at offset %d, cached flags %d, live %s and bounds %s" % [index, child._flags, ClassDB.class_call_static(&"NwnAlloy", &"config_flags", view), child.bounds("@search")]
+				return "Native Game Options search for %s lost editing at offset %d, cached flags %d, live %s and bounds %s" % [id, index, child._flags, ClassDB.class_call_static(&"NwnAlloy", &"config_flags", view), child.bounds("@search")]
 		var letter := text.substr(index, 1)
 		var shift := letter == "_" or letter.to_lower() != letter
 		var key := KEY_MINUS if letter == "_" else letter.to_upper().unicode_at(0) as Key
 		_key(window, key, true, letter.unicode_at(0), shift)
 		_key(window, key, false, 0, shift)
-	await RenderingServer.frame_post_draw
-	issue = _guard(session, child, view)
+	issue = await _after_input(session, child, view)
 	if not issue.is_empty(): return issue
 	if child.bounds(id).has_area() or not child.captures_gameplay_input():
 		return "Native Game Options did not filter an unmatched search for " + id
 	_key(window, KEY_BACKSPACE, true)
-	await RenderingServer.frame_post_draw
-	issue = _guard(session, child, view)
+	issue = await _after_input(session, child, view)
 	if not issue.is_empty(): return issue
 	_key(window, KEY_BACKSPACE, false)
 	return await wait_for(session, child, id)

@@ -26,7 +26,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private int _lastElement;
     private int NextElement() => checked(++_lastElement);
     private bool _closed, _visible, _layoutChanged, _lent;
-    private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
+    private readonly Queue<PointerEvent> _edges = [];
     private int _mouseX, _mouseY;
     private bool _heldSession;
     private static bool _dragInstalled;
@@ -394,11 +394,11 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 }
                 NuiModelView.OnPress(ctx, ReadPointer);
             }
-            _edges.Enqueue((button, down, x, y));
+            _edges.Enqueue(new(x, y, button, down));
         }
         if (scroll != 0 && over)
         {
-            if (!NuiModelView.OnWheel(scroll)) nk_input_scroll(ctx, new Scroll { Y = scroll });
+            if (!NuiModelView.OnWheel(scroll)) _edges.Enqueue(new(x, y, Wheel: scroll));
             else if (Probe != null) ++Probe.ModelWheels;
         }
         return over;

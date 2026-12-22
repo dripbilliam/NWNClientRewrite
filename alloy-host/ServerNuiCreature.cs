@@ -31,6 +31,9 @@ internal sealed partial class LiveArea
 
         NuiModelVfx.SourceEffect[] NuiModelView.ICreature.Effects()
         {
+            // CX can reread VFX policy before it replaces its previous
+            // creature reference. A retired body has no effects to mirror.
+            if (!SceneDb.Objects.Valid(Root)) return [];
             var effects = CurrentSource?.NuiEffectSources(ActorId) ??
                 throw new InvalidOperationException("Retired NUI effect source.");
             // Physical attachment can change without a change to CX's row,
@@ -66,6 +69,7 @@ internal sealed partial class LiveArea
         if (LiveClient.FrameArea is not { } area || LiveClient.NuiAppearances() is not { } chat ||
             area.AdmittedNuiCreature(requested, chat) is not { } actor)
             return ([], -1, null);
+        if (!requested.HasValue) LiveClient.NuiTrialProbe?.ObservePlayerSource(chat, actor, actor.ActorId, actor.Root);
         return (actor.Pieces.ToArray(), actor.Motion.Appearance, chat.NuiCreatureIdle(actor.ActorId));
     }
 }

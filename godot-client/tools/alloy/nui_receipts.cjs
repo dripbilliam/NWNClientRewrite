@@ -1219,7 +1219,7 @@ function verify(report, value) {
       trial.actorRemoved.liveHead === 'helm_001' || !trial.actorRemoved.separateHead || trial.actorRemoved.rejectedWear ||
       trial.actorRemoved.headRows?.join() !== seen.helmRows?.join() || trial.actorBack.headModel !== trial.actorWorn.headModel ||
       !actor(trial.actorBack, 'Creature', trial.actorRemoved) || !trial.actorWorn.originalOutfit ||
-      trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
+      trial.actorRemoved.originalOutfit !== false || trial.actorRemoved.withdrawnSource !== true || !trial.actorBack.originalOutfit ||
       ![seen,resumed].every(v => v?.actor?.kind === 'Creature' && v.actor.equipmentTarget === true && !v.actor.rendered && v.actor.texture === 0 &&
        v.actor.pieces === 0 && v.actor.retired > trial.actorBack.retired) || resumed.actor.uses !== seen.actor.uses) return false;
   if (!p.daggerEquipped || !trial.daggerEquipped || !p.npcHelmet || !p.dollWearHelmet || !actor(trial.actorNpc, 'Creature', null, false, false, helmLook) ||

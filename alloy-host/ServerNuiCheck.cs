@@ -285,6 +285,29 @@ internal sealed class ServerNuiProbe
 
     private readonly ActorCheck _player = new(), _npc = new();
 
+    // Hold a real source across a same-ID equipment rebuild, as CX can do
+    // when reading a policy change before it refreshes the creature.
+    private (NuiModelView.ICreature Source, uint Id, DbId Root)? _priorSource;
+    private bool _withdrawnSource;
+
+    internal void ObservePlayerSource(ChatConnection chat, NuiModelView.ICreature source, uint id, DbId root)
+    {
+        if (_withdrawnSource) return;
+        if (_priorSource is not { } prior)
+        {
+            if (chat.NuiEffectSources(id).Length != 0) _priorSource = (source, id, root);
+            return;
+        }
+        if (ReferenceEquals(prior.Source, source)) return;
+        if (prior.Id != id || prior.Root == root || SceneDb.Objects.Valid(prior.Root))
+            throw new InvalidOperationException("Expected replacement of the same player's NUI source.");
+        if (chat.NuiEffectSources(id).Length == 0) return;
+        if (prior.Source.Effects().Length != 0 || prior.Source.Idle != null)
+            throw new InvalidOperationException("Stale NUI source read its replacement's live data.");
+        _priorSource = null;
+        _withdrawnSource = true;
+    }
+
     private bool IsEquipmentTarget(Target target) => target.Kind == TargetKind.Creature &&
         _boundItem != null && ImageNames.TryItem(_boundItem, out uint item) &&
         (target.Id | ImageNames.ServerIdBit) == (item | ImageNames.ServerIdBit);
@@ -605,6 +628,7 @@ internal sealed class ServerNuiProbe
             }
         }
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
+            withdrawnSource = _withdrawnSource,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
             effects, originalCreature, extras, effectPose, lightStates, effectRows = target.Kind == TargetKind.Player
@@ -1697,6 +1721,23 @@ internal static class ServerNuiCheck
             Event("click", "row", 13, root.Document.Serial, 0);
             Click(nextButton, "next");
             Event("click", "next", 13, root.Document.Serial);
+            // Queue a button click and a wheel over a different widget
+            // before the first draw. Only the list should take the scroll.
+            int listX = (int)(firstRow.X + firstRow.W / 2), listY = (int)(firstRow.Y + firstRow.H / 2);
+            if (!session.Pointer(x, y, Left, true, 0) || !session.Pointer(x, y, Left, false, 0) ||
+                !session.Pointer(listX, listY, -2, false, -3))
+                throw new InvalidOperationException("Missing queued click or list wheel.");
+            Step();
+            Step();
+            Event("click", "next", 13, root.Document.Serial);
+            Step();
+            Step();
+            using var scrolled = JsonDocument.Parse(session.Next() ??
+                throw new InvalidOperationException("Pending click displaced a subsequent server list wheel."));
+            var moved = scrolled.RootElement.GetProperty("events")[0];
+            if (moved.GetProperty("type").GetString() != "range" || moved.GetProperty("element").GetString() != "rows" ||
+                moved.GetProperty("payload").GetProperty("a").GetInt32() <= 0 || session.Next() != null)
+                throw new InvalidOperationException("Unexpected list range after queued wheel.");
             int resident = CX.Ui.TextRig.ResolveSized("is_light", out int iw, out int ih);
             Console.WriteLine($"NUI stage before replacement tid={resident} {iw}x{ih}");
             Receive(8);

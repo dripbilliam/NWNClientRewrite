@@ -20,7 +20,7 @@ internal sealed unsafe class ConfigWindow
         string Error = "", bool Covered = false, string Title = "Game Options", Notices? Licences = null, bool Auxiliary = false);
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Queue<string> _events = new();
-    private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = new();
+    private readonly Queue<PointerEvent> _edges = new();
     private readonly Dictionary<string, Bounds> _bounds = new();
     private string[] _pages = [];
     private Settings _settings = new([], false, false);
@@ -101,10 +101,10 @@ internal sealed unsafe class ConfigWindow
             {
                 if (down) _held |= 1 << button;
                 else _held &= ~(1 << button);
-                _edges.Enqueue((button, down, x, y));
+                _edges.Enqueue(new(x, y, button, down));
             }
         }
-        if (scroll != 0 && inside) nk_input_scroll(ctx, new Scroll { Y = scroll });
+        if (scroll != 0 && inside) _edges.Enqueue(new(x, y, Wheel: scroll));
         return consume;
     }
 

@@ -7,18 +7,26 @@ internal static unsafe class Nuklear
 {
     // Nuklear has one mouse position per input frame. nk_input_button
     // sets clicked_pos, but edits and other widgets also read mouse.pos.
-    // Keep distinct positions and successive edges of one button ordered.
+    // Keep wheel positions and successive edges of one button ordered.
     // A later hover takes effect when the earlier edges have drained.
-    internal static void DeliverPointer(nint ctx, Queue<(int Button, bool Down, int X, int Y)> edges, int x, int y)
+    internal readonly record struct PointerEvent(int X, int Y, int Button = -1, bool Down = false, int Wheel = 0);
+
+    internal static void DeliverPointer(nint ctx, Queue<PointerEvent> edges, int x, int y)
     {
         if (edges.TryPeek(out var first)) (x, y) = (first.X, first.Y);
         nk_input_motion(ctx, x, y);
         int delivered = 0;
-        while (edges.TryPeek(out var edge) && edge.X == x && edge.Y == y && (delivered & (1 << edge.Button)) == 0)
+        while (edges.TryPeek(out var edge) && edge.X == x && edge.Y == y)
         {
+            if (edge.Wheel != 0)
+                nk_input_scroll(ctx, new Scroll { Y = edge.Wheel });
+            else
+            {
+                if ((delivered & (1 << edge.Button)) != 0) break;
+                delivered |= 1 << edge.Button;
+                nk_input_button(ctx, edge.Button, x, y, edge.Down ? 1 : 0);
+            }
             edges.Dequeue();
-            delivered |= 1 << edge.Button;
-            nk_input_button(ctx, edge.Button, x, y, edge.Down ? 1 : 0);
         }
     }
 
