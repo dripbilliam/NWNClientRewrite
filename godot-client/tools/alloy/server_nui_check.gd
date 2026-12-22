@@ -97,7 +97,7 @@ func _interact(ui, native: Dictionary) -> void:
 			result.lastHit = {"expected":"model_pic", "actual":probe.hovered, "point":points.get("model_pic")}
 			return
 		result.modelInput = {"start":probe.jarEye, "hit":probe.hovered, "spot":probe.jarSpot, "drag":probe.jarDrag,
-				"zoom":probe.jarZoom, "mouseState":probe.mouseState, "mouseCapture":probe.mouseCapture}
+				"zoom":probe.jarZoom}
 		var pixel: Vector2i = ui.nui._pixel(_at)
 		if not ui.nui._pointer(pixel, -2, false, 1) or not ui.nui._pointer(pixel, 0, true):
 			_fail("Model image did not receive native input")
@@ -142,6 +142,26 @@ func _interact(ui, native: Dictionary) -> void:
 		if probe.hovered != "model_portrait" or probe.jarSpot or probe.modelWheels != 1:
 			_fail("CX routed a neighboring image to the jar")
 			return
+		var jar: Dictionary = points.model_pic
+		_at = session.root.get_final_transform().affine_inverse() * Vector2(jar.x, jar.y)
+		if not ui.nui._pointer(ui.nui._pixel(_at), 0, true):
+			_fail("Lost jar before second press")
+			return
+		ui.nui._pointer(ui.nui._pixel(_at) - Vector2i(15, 0), -2, false)
+		_submitted = native.submitted
+		_advance("cancel model", 15)
+		return
+	if step == "cancel model":
+		if native.submitted <= _submitted: return
+		result.modelInput.beforeCancel = probe.jarEye
+		ui.nui._pointer(ui.nui._pixel(_at), -3, false)
+		ui.nui._pointer(ui.nui._pixel(_at) - Vector2i(70, 0), -2, false)
+		_submitted = native.submitted
+		_advance("after cancel", 15)
+		return
+	if step == "after cancel":
+		if native.submitted <= _submitted: return
+		result.modelInput.afterCancel = probe.jarEye
 		_submitted = native.submitted
 		_advance("open root", 15)
 		return

@@ -22,6 +22,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private bool _closed, _visible, _layoutChanged;
     private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
     private int _mouseX, _mouseY;
+    private bool _leftDown;
+    private (int X, bool Down) ReadPointer() => (_mouseX, _leftDown);
     internal NuklearContext Owner => _owner;
     internal ServerNuiBody? Find(int token) => _windows.GetValueOrDefault(token);
     internal int Count => _windows.Count;
@@ -117,6 +119,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     {
         if (_layoutChanged) return;
         _layoutChanged = true;
+        _leftDown = false;
         NuiModelView.OnRelease();
         _edges.Clear();
         nwn_nui_cancel_pointer(_owner.Live.Context, _mouseX, _mouseY);
@@ -246,7 +249,11 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (button is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
         if (button == -1) return Covers(x, y);
         var ctx = _owner.Live.Context;
-        if (button == -3 || (button == Left && !down)) NuiModelView.OnRelease();
+        if (button == -3 || (button == Left && !down))
+        {
+            _leftDown = false;
+            NuiModelView.OnRelease();
+        }
         if (button == -3)
         {
             // On focus loss drop the transitions too. A synthetic mouse-up
@@ -263,7 +270,12 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (_layoutChanged) return over;
         if (button >= 0 && (over || !down) && _visible && _windows.Count > 0)
         {
-            if (button == Left && down) NuiModelView.OnPress();
+            if (button == Left && down)
+            {
+                // Nuklear may dequeue this edge a frame later. CX reads the current window state.
+                _leftDown = true;
+                NuiModelView.OnPress(ctx, ReadPointer);
+            }
             _edges.Enqueue((button, down, x, y));
         }
         if (scroll != 0 && over)

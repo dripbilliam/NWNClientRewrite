@@ -121,6 +121,14 @@ func _pointer(pixel: Vector2i, button: int, down: bool, scroll := 0) -> bool:
 func blocks_pointer(point: Vector2) -> bool:
 	return _interactive() and _pointer(_pixel(point), -1, false)
 
+func held_motion(event: InputEventMouseMotion) -> bool:
+	if not _buttons.get(0, false) or not _attached(): return false
+	if _lost or not _interactive() or not get_window().has_focus() or not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		_release_inputs()
+	else:
+		_pointer(_pixel(event.position), -2, false)
+	return true
+
 func pointer_release(event: InputEventMouseButton) -> bool:
 	if event.pressed or not _attached(): return false
 	var button: int = BUTTONS.get(event.button_index, -1)
@@ -137,6 +145,9 @@ func pointer_release(event: InputEventMouseButton) -> bool:
 
 func _input(event: InputEvent) -> void:
 	if not event is InputEventMouse or get_viewport().is_input_handled(): return
+	if event is InputEventMouseMotion and held_motion(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and not event.pressed:
 		if pointer_release(event): get_viewport().set_input_as_handled()
 		return

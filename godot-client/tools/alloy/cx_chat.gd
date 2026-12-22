@@ -330,6 +330,11 @@ func _input(event: InputEvent) -> void:
 		if is_instance_valid(ui) and is_instance_valid(ui.nui) and ui.nui.key_input(event):
 			get_viewport().set_input_as_handled()
 		return
+	# A captured NUI drag can cross a chat window before button up.
+	if event is InputEventMouseMotion and is_instance_valid(ui) \
+			and is_instance_valid(ui.nui) and ui.nui.held_motion(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and not event.pressed and is_instance_valid(ui) \
 			and is_instance_valid(ui.nui) and ui.nui.pointer_release(event):
 		get_viewport().set_input_as_handled()

@@ -129,6 +129,14 @@ function verify(report, value) {
   if (input?.hit !== 'model_pic' || input.spot !== true || input.wheels !== 1 ||
       input.neighbor !== 'model_portrait' || input.drag !== '1' || input.zoom !== '1,5' ||
       seen?.modelWheels !== 1 || resumed?.modelWheels !== 1) return false;
+  // The fixed jar starts at 3 m. One notch is 0.25 m, a pixel is one degree,
+  // and the server limits the drag to 45 degrees. Observe CX's actual camera.
+  const eye = (xyz, x, y) => Array.isArray(xyz) && xyz.length === 3 && xyz.every(Number.isFinite) &&
+   Math.abs(xyz[0] - x) < 0.001 && Math.abs(xyz[1] - y) < 0.001 && Math.abs(xyz[2] - input.start[2]) < 0.001;
+  if (!eye(input.start, 3, 0) || !eye(input.zoomed, 2.75, 0) || !eye(input.turned, 2.64347, -0.75800) ||
+      !eye(input.beyond, 1.94454, -1.94454) || !eye(input.released, 1.94454, -1.94454) ||
+      !eye(input.beforeCancel, 2.38157, -1.375) || !eye(input.afterCancel, 2.38157, -1.375) ||
+      !eye(resumed.jarEye, 3, 0)) return false;
   const portrait = image => positive(image?.portraitUses) && positive(image.portraitTexture) &&
    image.portraitWidth === 256 && image.portraitHeight === 400 && image.portraitTexture !== image.jarTexture;
   if (!p?.portraitImage || !portrait(model) || !portrait(seen) || !portrait(resumed) ||
