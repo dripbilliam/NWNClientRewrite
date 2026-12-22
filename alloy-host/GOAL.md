@@ -415,6 +415,10 @@ Self-approved #56 standalone NUI appearance images after verifying project check
 
 After a verified pre-change push, limit the exception to standalone @look image input, capability and retirement in NuiItemIcons. Feed the original parser, row checks and default icon lookup with actual base item, item visual effect and cloak table facts. Allow the same client item artwork producer used for real inventory to provide the icon layers, cell sizes and palette rows for the parsed appearance. Use the existing FromIcon and NUI image lifetime with no fabricated object or original executable address. Preserve original parsing, guards, composition, game behavior, shaders and the pinned checkout. No model or held-image changes.
 
+Proposed #56 standalone named NUI model views. In module-346922 the installed plc_x0_jar model was live in the CX scene database. CxWindows accepted the literal @model:jar, model:plc_x0_jar target and 64x64 size. NuiModelDoll.Init rejected the missing original object and CGuiViewport functions, NuiModelView.Show returned texture 0 and dimensions 0x0 and there was no modelview capability. Loaded requires a genuine game-owned shared image. Calling Claim and setting a target in the host would bypass CX's policy, fitting, orbit and lifetime decisions.
+
+After a verified pre-change push limit standalone access to the existing NuiModelView registration, actual window image lifetime, named catalog model, native scene and camera, view submission, retirement and associated bounds and pose access. Use normal CX scene and object identities and the window's native image ownership instead of game pointers. Keep CX's frame callback, target parsing, slot limits, fit, orbit, animation, shading, texture creation and GUI redirect. Refuse unsupported targets and leave the full modelview capability unadvertised. This scope excludes creature and item constructors, game startup, held images, pointer hooks, other services, the pinned checkout and shaders.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

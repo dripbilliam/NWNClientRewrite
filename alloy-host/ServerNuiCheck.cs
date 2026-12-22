@@ -100,6 +100,32 @@ internal static class ServerNuiCheck
         public int StorageKind(string name, ushort type) => throw new InvalidOperationException("Unexpected storage probe.");
     }
 
+    private static unsafe void CheckModelInput(ExtenderLog log, nint context, InstalledScene scene)
+    {
+        const string json = """{"root":{"type":"image","value":"@model:jar","cx":{"model":{"target":"model:plc_x0_jar","size":"64x64"}}}}""";
+        const nint owner = 8301;
+        int policy = CxWindows.OpenStandalone(context, owner, "modelview", json);
+        if (policy != 1) throw new InvalidOperationException($"Model window policy returned {policy}.");
+        try
+        {
+            string target = ServerPolicy.Str("model.jar.target", "");
+            string size = ServerPolicy.Str("model.jar.size", "");
+            var model = NuiModelTarget.Parse(target);
+            fixed (byte* name = "@model:jar\0"u8)
+                if (!NuiModelView.IsModelName(name) || model.Text != "plc_x0_jar" || size != "64x64" ||
+                    !ReferenceEquals(SceneDb.ObjModel[scene.ObjectId.Index], scene.Model) || scene.Model.Name != model.Text)
+                    throw new InvalidOperationException($"Missing installed model or policy {target} {size}.");
+            bool ready = NuiModelDoll.Init(log);
+            uint image = NuiModelView.Show("jar", out int width, out int height);
+            bool advertised = Capabilities.Collect("0").Any(p => p.Name == "cx_cap_modelview");
+            Console.WriteLine($"NUI model target={target} size={size} gameViewport={ready} image={image} dimensions={width}x{height} advertised={advertised}");
+            if (ready || image != 0 || width != 0 || height != 0 || advertised)
+                throw new InvalidOperationException("Unexpected native model view without a standalone scene owner.");
+        }
+        finally { CxWindows.CloseStandalone(context, owner); }
+        if (ServerPolicy.HasPrefix("model.jar.")) throw new InvalidOperationException("Retained model image policy.");
+    }
+
     private static void CheckItemInput(ExtenderLog log, nint context, HashSet<uint> disclosed)
     {
         // The same installed layered helm and palette rows as the inventory
@@ -308,6 +334,7 @@ internal static class ServerNuiCheck
         try
         {
             CheckItemInput(log, session.Owner.Live.Context, disclosed);
+            CheckModelInput(log, session.Owner.Live.Context, scene);
             Receive(6);
             Receive(7);
             session.Update(catalog);
