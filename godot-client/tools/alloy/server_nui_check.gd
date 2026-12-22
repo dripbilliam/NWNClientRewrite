@@ -254,7 +254,8 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 
 # Use real hit positions and wait for CX to publish each new hit before
 # releasing. No OS mouse movement or focus changes in this test.
-const MENU_IDS := {"clear effects":"inspect", "bad effect":"away", "release shield":"withdraw"}
+const MENU_IDS := {"clear effects":"inspect", "bad effect":"away", "release shield":"escape",
+	"mirror":"enter", "add shield":"keypad", "add glow":"withdraw"}
 
 func _menu_pointer(ui, point: Vector2i, button: int, down: bool, wheel := 0) -> bool:
 	var value: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_pointer", ui.chat.generation,
@@ -344,6 +345,30 @@ func _menu_trial(ui, native: Dictionary, id: String) -> bool:
 				_fail("Click-away did not reach CX")
 				return false
 			_menu_pointer(ui, outside, 1, false)
+		"escape", "enter", "keypad":
+			if not _menu_pointer(ui, first, 0, false):
+				_fail("Menu did not take hover before " + id)
+				return false
+			var index := ["escape", "enter", "keypad"].find(id)
+			var key: Key = [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER][index]
+			var event := InputEventKey.new()
+			event.physical_keycode = key
+			event.keycode = key
+			event.pressed = true
+			if menu.keys[index] != key or not ui.nui._menu_down(event, key):
+				_fail("CX did not take " + id)
+				return false
+			event.echo = true
+			if not ui.nui._menu_down(event, key):
+				_fail("Repeated menu key escaped capture")
+				return false
+			event.echo = false
+			event.pressed = false
+			if not ui.nui.key_input(event) or ui.nui.key_input(event) or ui.nui._menu_key(key, 0):
+				_fail("Closed popup kept a key or lost its release")
+				return false
+			if not result.has("menuKeys"): result.menuKeys = {}
+			result.menuKeys[id] = key
 		"withdraw":
 			if not _menu_pointer(ui, first, 0, false) or not _menu_pointer(ui, first, 1, true):
 				_fail("CX could not start a held menu press")
@@ -1018,7 +1043,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 	if step == "effects":
 		if native.windows != 2 or probe.drag.declarations != 0 or probe.drag.picks != 1: return
 		result.dragCleared = probe.drag.duplicate(true)
-	if step == "mirror":
+	if step == "drop shield":
 		if native.windows != 1 or probe.drag.declarations != 0: return
 		result.dragClosed = true
 	var point: Dictionary = points[id]

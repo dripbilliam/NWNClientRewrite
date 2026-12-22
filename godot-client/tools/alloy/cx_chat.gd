@@ -871,13 +871,17 @@ func _input(event: InputEvent) -> void:
 	var spells = null if voice_only or inventory_only or dialog_only else ui.desktop.alloy_spells
 	if event is InputEventKey:
 		if not event.pressed: return
+		var key := Bindings.physical(event)
+		# CX's modal server popup gets the real key before any editor or shortcut.
+		if not dialog_only and not inventory_only and is_instance_valid(ui.nui) and ui.nui.menu_input(event, key):
+			get_viewport().set_input_as_handled()
+			return
 		var focus := get_viewport().gui_get_focus_owner()
 		if not keyboard and (focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) \
 				and focus.get_meta(&"alloy_edit", false))): return
 		if not keyboard and not dialog_only and not inventory_only and is_instance_valid(ui.nui) and ui.nui.key_input(event):
 			get_viewport().set_input_as_handled()
 			return
-		var key := Bindings.physical(event)
 		if event.echo and key in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]: return
 		var paste := DisplayServer.clipboard_get() if keyboard and event.ctrl_pressed and key == KEY_V else ""
 		var entered := String.chr(event.unicode) if event.unicode >= 32 and event.unicode != 127 else ""

@@ -326,13 +326,14 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       });
     });
   }
+  const menuIds = ['inspect', 'away', 'escape', 'enter', 'keypad', 'withdraw'];
   function stage(previous, body) {
     script.whenEqual(call('GetLocalInt', module, watchKey), previous, 0x20, () => {
       body(() => {
         const step = previous + 1;
         script.statement(call('SetLocalInt', module, watchKey, step));
-        if (step >= 12 && step <= 14) openMenu(step);
-        if (step === 15) closeCarrier();
+        if (step >= 12 && step < 12 + menuIds.length) openMenu(step);
+        if (step === 12 + menuIds.length) closeCarrier();
       });
     });
   }
@@ -379,7 +380,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
   // Reuse the existing headless carrier. The server supplies whole PolicySet
   // strings so the rows precede the open and each change is a distinct bind.
   function openMenu(step) {
-    const id = ['inspect', 'away', 'withdraw'][step - 12];
+    const id = menuIds[step - 12];
     const lines = [`menu.row.1=${id};Inspect;is_light;1`, 'menu.row.2=disabled;Unavailable;;0;1', 'menu.open=pointer'];
     withCarrier(player, token => {
       script.ifThen(advertised('cx_cap_menu'), () => {

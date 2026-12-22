@@ -125,6 +125,7 @@ struct Client {
  int (*nui_window_pointer)(int64_t, int, int);
  int (*nui_cursor)(int64_t, int, int, int, int, int*);
  int (*nui_escape)(int64_t, int, int, int, int, int*);
+ int (*nui_menu_key)(int64_t, int, int, int*);
  int (*nui_key)(int64_t, int, int, int, int, int*);
  int (*check_server_nui)(const char*, const char*, const char*, const char*);
  int (*start_offscreen_check)(int);
@@ -639,6 +640,7 @@ void bind_client() {
  bind("NuiWindowPointer", api.nui_window_pointer);
  bind("NuiCursor", api.nui_cursor);
  bind("NuiEscape", api.nui_escape);
+ bind("NuiMenuKey", api.nui_menu_key);
  bind("NuiKey", api.nui_key);
  bind("CheckServerNui", api.check_server_nui);
  bind("StartOffscreenCheck", api.start_offscreen_check);
@@ -2456,7 +2458,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiKey, CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiMenuKey, NuiKey, CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
@@ -2524,6 +2526,7 @@ Method methods[] = {
  {Op::NuiWindowPointer, "nui_window_pointer", "lii", {"connection", "x", "y"}},
  {Op::NuiCursor, "nui_cursor", "liiii", {"connection", "x", "y", "requested", "target"}},
  {Op::NuiEscape, "nui_escape", "liiii", {"connection", "modifiers", "modal", "cutscene", "typing"}},
+ {Op::NuiMenuKey, "nui_menu_key", "lii", {"connection", "key", "modifiers"}},
  {Op::NuiKey, "nui_key", "liiii", {"connection", "key", "down", "unicode", "modifiers"}},
  {Op::CheckServerNui, "check_server_nui", "ssss", {"jui", "key", "child", "label"}},
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
@@ -3113,6 +3116,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int selected{};
    rc = client.nui_cursor(signed64, integers[1], integers[2], integers[3], integers[4], &selected);
    if (!rc) result.emplace(static_cast<int64_t>(selected));
+   break;
+  }
+  case Op::NuiMenuKey: {
+   int consumed{};
+   rc = client.nui_menu_key(signed64, integers[1], integers[2], &consumed);
+   if (!rc) result.emplace(static_cast<int64_t>(consumed));
    break;
   }
   case Op::NuiEscape: {

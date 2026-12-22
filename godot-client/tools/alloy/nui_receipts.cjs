@@ -6,8 +6,8 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
 const mirrorEvents = ['A147','A408','D147','D408','A153','D153'];
-const menuIds = ['inspect','away','withdraw'];
-const menuSends = ['menu;inspect','menu;'];
+const menuIds = ['inspect','away','escape','enter','keypad','withdraw'];
+const menuSends = ['menu;inspect','menu;','menu;','menu;enter','menu;keypad'];
 const mirrorClearStep = 16 + mirrorEvents.length;
 const missingSword = 'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101';
 
@@ -449,9 +449,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
       const n = p.menuBinds.length;
       if (!p.dragReleased || p.menuWithdrawn) reject();
       if (value === 'menu.row.1=changed;Changed;is_light;1') {
-       requireStep('menuChanged', p.checkValues.length === 14 && n === 3 && p.menuSends.length === 2);
+       requireStep('menuChanged', p.checkValues.length === 17 && n === menuIds.length && p.menuSends.length === menuSends.length);
       } else if (value === 'menu.*=') {
-       requireStep('menuWithdrawn', p.menuChanged && p.checkValues.length === 14 && n === 3 && p.menuSends.length === 2);
+       requireStep('menuWithdrawn', p.menuChanged && p.checkValues.length === 17 && n === menuIds.length && p.menuSends.length === menuSends.length);
       } else {
        const id = menuIds[n];
        if (!id || p.checkValues.length !== n + 12 || p.menuSends.length !== n ||
@@ -609,7 +609,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'echo_check' && value === true && p.check) p.echoCheck = true;
    }
   } else if (m.minor === 2 && m.kind === 'nui-destroy' && p.dragToken && m.token === p.dragToken) {
-   requireStep('dragDestroyed', p.dragReleased && p.menuWithdrawn && p.checkValues.length === 15 && !world.nui.windows.has(m.token));
+   requireStep('dragDestroyed', p.dragReleased && p.menuWithdrawn && p.checkValues.length === 18 && !world.nui.windows.has(m.token));
   } else if (m.minor === 5 && m.kind === 'nui-layout' && m.element === 'replace') {
    requireStep('replaced', p.row && owns('root', m.token) && m.layout?.id === 'replaced' &&
     m.layout.type === 'label' && m.layout.value === 'Native group replacement accepted');
@@ -788,6 +788,9 @@ function verifyCards(p, trial) {
 
 function verifyMenus(p, trial) {
  const menus = trial.menus;
+ if (!trial.menuKeys || Object.keys(trial.menuKeys).length !== 3 ||
+     !['escape','enter','keypad'].every((id,i) => positive(trial.menuKeys[id]) &&
+      trial.menuKeys[id] === menus?.[id]?.keys?.[i] && trial.menuKeys[id] === menus?.inspect?.keys?.[i])) return false;
  if (p.menuChanged !== true || trial.menuHeld !== true || trial.menuReplacement !== true ||
      trial.menuStaleRelease !== false || p.menuWithdrawn !== true || !Array.isArray(p.menuBinds) || !Array.isArray(p.menuSends) ||
      p.menuBinds.length !== menuIds.length || p.menuSends.length !== menuSends.length ||

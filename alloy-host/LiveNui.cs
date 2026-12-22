@@ -143,6 +143,20 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int NuiMenuKey(long connection, int key, int modifiers, int* consumed)
+    {
+        try
+        {
+            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
+            Nui(connection);
+            int mods = QuickbarService.StandaloneModifiers((modifiers & 1) != 0, (modifiers & 2) != 0, (modifiers & 4) != 0);
+            *consumed = ItemMenuService.IsOpen && UiHost.DispatchKeyPumpSwallow(checked((uint)key), mods) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int NuiKey(long connection, int key, int down, int unicode, int modifiers, int* consumed)
     {
         try

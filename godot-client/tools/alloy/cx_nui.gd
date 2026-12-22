@@ -37,6 +37,7 @@ var _received := 0
 var _sent := 0
 var _buttons := {}
 var _keys := {}
+var _menu_keys := {}
 var _lost := false
 var _input_active := false
 
@@ -210,6 +211,24 @@ func _escape(modifiers: int) -> bool:
 	_fail(result)
 	return true
 
+func _menu_key(key: int, modifiers: int) -> bool:
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"nui_menu_key", _connection, key, modifiers)
+	if result is int: return result != 0
+	_fail(result)
+	return true
+
+func menu_input(event: InputEventKey, key: int) -> bool:
+	if _lost or not _window_active() or _ui.modal_order.has_live_top(): return false
+	return _menu_down(event, key)
+
+func _menu_down(event: InputEventKey, key: int) -> bool:
+	if not event.pressed or key not in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER]: return false
+	if event.echo: return _menu_keys.has(key)
+	var mods := int(event.shift_pressed) | (int(event.ctrl_pressed) << 1) | (int(event.alt_pressed) << 2)
+	if not _menu_key(key, mods): return false
+	_menu_keys[key] = true
+	return true
+
 func drag_escape(event: InputEventKey) -> bool:
 	if event.echo or not event.pressed or _lost or not _interactive() or not get_window().has_focus(): return false
 	var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
@@ -221,7 +240,8 @@ func key_input(event: InputEventKey) -> bool:
 	var physical: int = event.physical_keycode if event.physical_keycode != 0 else code
 	var modifiers := int(event.shift_pressed) | (int(event.ctrl_pressed) << 1) | (int(event.alt_pressed) << 2)
 	if not event.pressed:
-		if not _keys.has(physical): return false
+		var captured := _menu_keys.erase(physical)
+		if not _keys.has(physical): return captured
 		var previous: int = _keys[physical]
 		_keys.erase(physical)
 		_key(previous, false, 0, modifiers)
@@ -246,6 +266,7 @@ func _release_inputs() -> void:
 	# Revoke the gesture without generating a user release or a click.
 	_pointer(_pixel(get_viewport().get_mouse_position()), -3, false)
 	_keys.clear()
+	_menu_keys.clear()
 	_buttons.clear()
 
 func snapshot() -> Dictionary:
@@ -258,6 +279,7 @@ func close() -> void:
 	_can_send = false
 	_before_device.clear()
 	_keys.clear()
+	_menu_keys.clear()
 	_buttons.clear()
 	if is_instance_valid(_ui) and is_instance_valid(_ui.mouse_cursor) and _ui.mouse_cursor.cx_cursor == _cursor:
 		_ui.mouse_cursor.cx_cursor = Callable()
