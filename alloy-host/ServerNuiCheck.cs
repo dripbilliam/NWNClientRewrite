@@ -35,11 +35,19 @@ internal sealed class ServerNuiProbe
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
     private string? _boundItem;
+    private int _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
     internal void ObserveItem(string name, int width, int height)
     {
         if (width <= 1 || height <= 1) return;
+        if (name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
+        {
+            ++_modelUses;
+            _modelWidth = width;
+            _modelHeight = height;
+            return;
+        }
         if (name.StartsWith(ImageNames.Look, StringComparison.Ordinal))
         {
             ++_lookUses;
@@ -82,6 +90,7 @@ internal sealed class ServerNuiProbe
     {
         bool hit = NuiHitTest.TryGet(out var h);
         return new { opened = _opened, watched = _watched, points = _points,
+            modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,
             lookUses = _lookUses, lookWidth = _lookWidth, lookHeight = _lookHeight,
             itemBound = _boundItem != null, itemUses = _itemUses, itemWidth = _itemWidth, itemHeight = _itemHeight,
             hovered = hit ? Encoding.UTF8.GetString(h.Token()) : "", index = hit ? h.Row : -1 };
@@ -115,12 +124,32 @@ internal static class ServerNuiCheck
                 if (!NuiModelView.IsModelName(name) || model.Text != "plc_x0_jar" || size != "64x64" ||
                     !ReferenceEquals(SceneDb.ObjModel[scene.ObjectId.Index], scene.Model) || scene.Model.Name != model.Text)
                     throw new InvalidOperationException($"Missing installed model or policy {target} {size}.");
-            bool ready = NuiModelDoll.Init(log);
-            uint image = NuiModelView.Show("jar", out int width, out int height);
+            // The game name is also the symbol replaced by the actual CX
+            // object factory. Check availability before any direct call.
+            bool declared = SymbolMap.Require(log, "NUI model factory", SymbolMap.NewAurObject);
+            bool bound = CX.Engine.EngineFn.NewAurObject != null;
+            if (declared || bound) throw new InvalidOperationException("Unexpected original executable model factory.");
+            Console.WriteLine($"NUI model originalFactory={bound} sameSymbol={SymbolMap.NewAurObject == SymbolMap.NewCAurObject}");
             bool advertised = Capabilities.Collect("0").Any(p => p.Name == "cx_cap_modelview");
-            Console.WriteLine($"NUI model target={target} size={size} gameViewport={ready} image={image} dimensions={width}x{height} advertised={advertised}");
-            if (ready || image != 0 || width != 0 || height != 0 || advertised)
-                throw new InvalidOperationException("Unexpected native model view without a standalone scene owner.");
+            if (advertised) throw new InvalidOperationException("Partial NUI model support must not advertise modelview.");
+            using var image = NuiModelView.StandaloneImage.Load(context, "@model:jar", null)
+                ?? throw new InvalidOperationException("Missing native model image.");
+            if (image.Resolve(out int width, out int height) != 0 || width != 64 || height != 64 ||
+                !ReferenceEquals(image, NuiModelView.StandaloneImage.Load(context, "@model:jar", image)))
+                throw new InvalidOperationException("Model image invalid or published before rendering.");
+            try
+            {
+                NuiModelView.StandaloneImage.Load(0, "@model:jar", image);
+                throw new InvalidDataException("A model was acquired without a window.");
+            }
+            catch (InvalidOperationException) { }
+            image.Dispose();
+            if (image.Resolve(out _, out _) != 0)
+                throw new InvalidOperationException("Released model image still published.");
+            foreach (var slot in NuiModelDoll.Slots)
+                if (slot.Claimed || slot.Rendered || slot.TargetTex != 0)
+                    throw new InvalidOperationException("Unrendered model view retained a slot.");
+            Console.WriteLine($"NUI model target={target} size={size} unrendered=released advertised={advertised}");
         }
         finally { CxWindows.CloseStandalone(context, owner); }
         if (ServerPolicy.HasPrefix("model.jar.")) throw new InvalidOperationException("Retained model image policy.");

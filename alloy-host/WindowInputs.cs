@@ -67,7 +67,29 @@ internal static unsafe partial class WindowInputs
         fixed (int* p = rect) GuiPass.InstallStandalone(log, p + 2, p + 3);
         if (!GuiPass.Capturing) throw new InvalidOperationException($"CX GUI startup refused. {GuiPass.Stats()}");
         fixed (int* p = rect) NuiFlush.InstallStandalone(log, p + 2, p + 3);
+        CX.Services.Nui.NuiModelView.InstallStandalone(log, LiveArea.OpenNuiViewport);
+        if (!CX.Framework.FrameRegistry.Global.Register(CX.Framework.FramePhase.PrePresent, 2,
+                RequestPanels, "NWNAnalog.panels", log))
+            throw new InvalidOperationException("Cannot attach the native HUD panels.");
         LiveClient.InstallUi(log);
+    }
+
+    // Model views request their offscreen scenes at priority 1. Queue the
+    // installed HUD after those views and before CX's GUI flush at 5. The
+    // final stock panel can then still verify its own DbGui.LastIssued.
+    private static void RequestPanels()
+    {
+        if (LiveClient.LoadingActive || LiveClient.FrameArea is not { } area) return;
+        var frame = RenderSnapshot.Building;
+        if (frame.ViewCount == 0 || !frame.Views[0].World) return;
+        if (frame.Views[0].Scene != area.Scene || frame.Views[0].Camera != area.Camera)
+            throw new InvalidOperationException("Stale world view for the native HUD.");
+        area.RequestPartyView();
+        area.RequestConversationView();
+        area.RequestOptionsView();
+        area.RequestKeysView();
+        area.RequestVideoView();
+        area.RequestOptionsTooltipView();
     }
 
     internal static void Publish(float guiScale, float delta, bool atMainMenu = false)
@@ -97,6 +119,7 @@ internal static unsafe partial class WindowInputs
     {
         if (_rect == null) return;
         LiveClient.ReleaseUi();
+        CX.Services.Nui.NuiModelView.ReleaseStandalone();
         NuiFlush.ReleaseStandalone();
         GuiPass.ReleaseStandalone();
         ReleaseCodepage();

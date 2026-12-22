@@ -471,15 +471,9 @@ internal sealed partial class LiveArea
             !SceneDb.Objects.Valid(_partyBacking) || SceneDb.ObjScene[_partyBacking.Index] != _partyScene ||
             !SceneDb.Objects.Valid(_partyPortrait) || !SceneDb.Objects.Valid(_partyHealth))
             throw new InvalidOperationException("Party panel lost a native owner.");
-        nint view = SceneDb.CamFacade[_partyCamera.Index];
-        if (view == 0 || Facade.CameraId(view) != _partyCamera)
-            throw new InvalidOperationException("Missing CX party camera.");
-        ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(view);
+        RequestGuiView(_partyScene, _partyCamera);
         var frame = RenderSnapshot.Building;
-        if (frame.ViewCount != 2 || DbFeed.ViewCount != 2 || frame.Views[1].World ||
-            frame.Views[1].Perspective || frame.Views[1].Scene != _partyScene || frame.Views[1].Camera != _partyCamera)
-            throw new InvalidOperationException("CX refused the party panel view.");
-        ref var gui = ref frame.Views[1];
+        ref var gui = ref frame.Views[frame.ViewCount - 1];
         int c = _partyCamera.Index;
         SeamFrame.Viewport(out float vx, out float vy, out float vw, out float vh);
         GuiUpscale.Ask(_partyCamera, vx, vy, vw, vh, SeamFrame.GuiScale, out var up);

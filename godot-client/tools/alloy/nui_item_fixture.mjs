@@ -29,7 +29,7 @@ function assemble(source, steps, start, end, body, expectedGuards) {
   return code;
 }
 
-function chat(source, api, swordLook) {
+function chat(source, api, swordLook, withModel) {
   const steps = [...parseNcs(source).instructions.values()];
   const root = steps.findIndex((step, i) => step.value === 'root' && steps[i - 1]?.value === 'godot_nui');
   assert.ok(root > 0);
@@ -46,6 +46,11 @@ function chat(source, api, swordLook) {
     row.height = size;
     row.children.push({ type: 'image', id: 'look_pic', value: swordLook,
       width: size, height: size, image_aspect: 5 });
+    if (withModel) {
+      row.children.push({ type: 'image', id: 'model_pic', value: '@model:jar',
+        width: size, height: size, image_aspect: 5,
+        cx: { model: { target: 'model:plc_x0_jar', size: '64x64' } } });
+    }
   }
   const script = new OracleScript(api);
   script.expr(JSON.stringify(window));
@@ -86,10 +91,12 @@ function events(source, api, header) {
   return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
 }
 
-export async function generateNuiItemFixture(bytes, withLook = false) {
+export async function generateNuiItemFixture(bytes, withLook = false, withModel = false) {
   const original = Buffer.from(bytes);
   assert.equal(createHash('sha256').update(original).digest('hex'), originalHash);
   assert.equal(typeof withLook, 'boolean');
+  assert.equal(typeof withModel, 'boolean');
+  assert.ok(!withModel || withLook, 'The model fixture requires the original look and item images');
   let swordLook;
   if (withLook) {
     const ladder = new URL('../../../references/cx/tools/live/ladder/cxnui.nss', import.meta.url);
@@ -103,7 +110,7 @@ export async function generateNuiItemFixture(bytes, withLook = false) {
   const header = decodeResourceText(await catalog.getResource('nwscript', 2009));
   const api = parseScriptApi(header);
   const { entries } = parseErf(original);
-  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook));
+  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
   entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header));
 
   // Preserve the module header, names and resource order.

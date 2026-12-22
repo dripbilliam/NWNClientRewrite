@@ -48,6 +48,9 @@ func _interact(ui, native: Dictionary) -> void:
 		if native.commands <= result.startCommands or native.widgets <= 0 or ui.nui.get_child_count() != 0:
 			_fail("Missing CX submissions or old NUI controls still mounted")
 			return
+		if result.has("model") and (probe.modelUses < result.model.uses or probe.modelWidth != 64 or probe.modelHeight != 64):
+			_fail("Lost the server NUI jar model receipt")
+			return
 		result.receipt = native
 		result.transport = ui.nui.snapshot()
 		_advance("disconnect")
@@ -87,6 +90,12 @@ func _interact(ui, native: Dictionary) -> void:
 			if OS.get_environment("NWNANALOG_ALLOY_NUI_LOOK_CHECK") == "1":
 				result.look = {"uses":probe.lookUses, "width":probe.lookWidth, "height":probe.lookHeight}
 				if probe.lookUses < 2: return
+			if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
+				result.model = {"uses":probe.modelUses, "width":probe.modelWidth, "height":probe.modelHeight}
+				if probe.modelUses <= 0: return
+				if probe.modelWidth != 64 or probe.modelHeight != 64:
+					_fail("Unexpected size for the server NUI jar model")
+					return
 		"watch":
 			if not probe.watched: return
 		"replacement":

@@ -158,6 +158,13 @@ public static unsafe partial class EngineLayout
         FollowYawImpulse = Member("yawImpulse", sizeof(float));
         FollowPitchImpulse = Member("pitchImpulse", sizeof(float));
 
+        // NuiModelView calls the primary CAurCamera interface on our CX facade.
+        record = "CAurCamera";
+        CameraSetPositionSlot = Value("vtbl.SetPosition");
+        CameraSetOrientationSlot = Value("vtbl.SetOrientation");
+        CameraSetViewAngleSlot = Value("vtbl.SetViewAngle");
+        CameraSetClipDistSlot = Value("vtbl.SetClipDist");
+
         record = "Camera";
         SeamCameraSizeof = Value("seamSizeof");
         SeamCameraGobSub = Value("seamGobSub");

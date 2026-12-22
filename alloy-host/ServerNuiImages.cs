@@ -17,7 +17,8 @@ internal sealed unsafe partial class ServerNuiBody
     private readonly HashSet<string> _frameImages = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _frameItems = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NuiItemIcons.StandaloneImage> _itemImages = new(StringComparer.Ordinal);
-    internal int HeldImages => _heldImages.Count + _itemImages.Count;
+    private readonly Dictionary<string, NuiModelView.StandaloneImage> _modelImages = new(StringComparer.Ordinal);
+    internal int HeldImages => _heldImages.Count + _itemImages.Count + _modelImages.Count;
     internal Action<string, int, int>? InspectItem;
 
     internal void SweepImages()
@@ -34,6 +35,12 @@ internal sealed unsafe partial class ServerNuiBody
             image.Dispose();
             _itemImages.Remove(name);
         }
+        foreach (var (name, image) in _modelImages)
+        {
+            if (_frameItems.Contains(name)) continue;
+            image.Dispose();
+            _modelImages.Remove(name);
+        }
         _frameImages.Clear();
         _frameItems.Clear();
     }
@@ -48,14 +55,27 @@ internal sealed unsafe partial class ServerNuiBody
     private NativeImage InstalledImage(string name, JsonElement region, int index)
     {
         if (name.StartsWith('@') && !name.StartsWith(ImageNames.Item, StringComparison.Ordinal) &&
-            !name.StartsWith(ImageNames.Look, StringComparison.Ordinal))
-            throw new NotSupportedException("Special NUI images require the CX model service.");
+            !name.StartsWith(ImageNames.Look, StringComparison.Ordinal) && !name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
+            throw new NotSupportedException("Unsupported server NUI image type.");
         if (!UiHostService.StandaloneActive || !RadialIcons.Standalone)
             throw new InvalidOperationException("Server NUI images require the active CX icon catalog.");
 
         float w = Dimension(region, "w", 0, index), h = Dimension(region, "h", 0, index);
         int tid, width, height;
-        if (name.StartsWith('@'))
+        if (name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
+        {
+            _modelImages.TryGetValue(name, out var held);
+            var image = NuiModelView.StandaloneImage.Load(_window.Context, name, held);
+            if (image == null) return default;
+            if (!ReferenceEquals(held, image))
+            {
+                _modelImages[name] = image;
+                held?.Dispose();
+            }
+            _frameItems.Add(name);
+            tid = image.Resolve(out width, out height);
+        }
+        else if (name.StartsWith('@'))
         {
             _itemImages.TryGetValue(name, out var held);
             var image = NuiItemIcons.LoadStandalone(_window.Context, name, held);
@@ -109,6 +129,9 @@ internal sealed unsafe partial class ServerNuiBody
                 nk_image(ctx, data);
                 if (InspectItem != null && (id is "item_pic" or "look_pic") && _itemImages.TryGetValue(image, out var item) &&
                     item.Known && item.Resolve(out int width, out int height) == data.Handle)
+                    InspectItem(image, width, height);
+                if (InspectItem != null && id == "model_pic" && _modelImages.TryGetValue(image, out var model) &&
+                    model.Resolve(out width, out height) == data.Handle)
                     InspectItem(image, width, height);
             }
             return;

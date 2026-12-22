@@ -84,6 +84,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('lookImage', pictures?.length === 1 && pictures[0].type === 'image' &&
      /^@look:[0-9a-f]{96}$/.test(pictures[0].value));
    }
+   if (report.serverNuiModelFixture && m.id === 'root') {
+    const pictures = m.layout.root.children[0]?.children?.filter(child => child.id === 'model_pic');
+    const pic = pictures?.[0];
+    requireStep('modelImage', pictures?.length === 1 && pic.type === 'image' && pic.value === '@model:jar' &&
+     pic.width === 64 && pic.height === 64 && pic.cx?.model?.target === 'model:plc_x0_jar' && pic.cx.model.size === '64x64');
+   }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
    for (const {token, bind, value} of m.updates) {
@@ -104,6 +110,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
 function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
+ if (report.serverNuiModelFixture) {
+  const model = trial?.model, seen = trial?.receipt?.probe;
+  if (!report.serverNuiLookFixture || !p?.modelImage || !positive(model?.uses) ||
+      model.width !== 64 || model.height !== 64 || !positive(seen?.modelUses) ||
+      seen.modelUses < model.uses || seen.modelWidth !== 64 || seen.modelHeight !== 64) return false;
+ }
  if (report.serverNuiLookFixture) {
   const look = trial?.look, seen = trial?.receipt?.probe;
   if (!report.serverNuiItemFixture || !p?.lookImage || !positive(look?.uses) || look.uses < 2 ||
