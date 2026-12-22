@@ -135,6 +135,34 @@ async function prepareSpeaker(entries, catalog, header) {
 // Same zero-local AssignCommand continuation as the authored server fixture.
 // The delayed action reads only the saved object, never a later NUI event.
 class EquipmentScript extends OracleScript {
+  // Hold the iterator's own effect on the stack, as in dpl_control.nss.
+  // Never remove another spell from the private trial character.
+  removeTagged(player, tag, advance) {
+    const current = { currentEffect: true };
+    this.expr(call('GetFirstEffect', player));
+    const loop = this.code.length;
+    let done;
+    this.ifThen(call('GetIsEffectValid', current), () => {
+      this.whenEqual(call('GetEffectTag', current), tag, 0x23, () => {
+        this.statement(call('RemoveEffect', player, current));
+        advance();
+        done = this.code.length;
+        this.byte(NCS_OP.JMP, 0); this.i32(0);
+      });
+      this.byte(NCS_OP.MOVSP, 0); this.i32(-4);
+      this.expr(call('GetNextEffect', player));
+      const repeat = this.code.length;
+      this.byte(NCS_OP.JMP, 0); this.i32(loop - repeat);
+    });
+    this.patchBranch(done, this.code.length);
+    this.byte(NCS_OP.MOVSP, 0); this.i32(-4);
+  }
+
+  expr(node) {
+    if (!node?.currentEffect) return super.expr(node);
+    this.byte(NCS_OP.CPTOPSP, 1); this.i32(-4); this.byte(0, 4);
+  }
+
   bindText(player, name, value, window = call('NuiGetEventWindow')) {
     this.statement(call('NuiSetBind', player, window, name, call('JsonString', value)));
   }
@@ -262,6 +290,12 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       body(() => script.statement(call('SetLocalInt', module, watchKey, previous + 1)));
     });
   }
+  const tag = row => 'godot_nui56_fx_' + row;
+  function apply(row) {
+    const zero = call('Vector', {float:0}, {float:0}, {float:0});
+    const effect = call('EffectVisualEffect', row, 0, {float:1}, zero, zero);
+    script.statement(call('ApplyEffectToObject', 1, call('TagEffect', effect, tag(row)), player, {float:120}));
+  }
   // The client checks actual receipt of the same NPC and weapon before
   // step three. Record the separate server AI perception result as well.
   function withSword(body) {
@@ -314,6 +348,15 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         script.bindText(player, 'doll_wear', '');
         advance();
       }));
+      stage(14, advance => equipped(() => {
+        script.bindText(player, 'actor_fx', 'all');
+        advance();
+      }));
+      stage(16, advance => equipped(() => {
+        apply(408);
+        advance();
+      }));
+      stage(18, advance => equipped(() => script.removeTagged(player, tag(408), advance)));
       stage(12, advance => equipped(() => {
         script.bindText(player, 'actor_fx', '147,65000');
         advance();
@@ -368,6 +411,15 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
             });
           });
         });
+      }));
+      stage(15, advance => equipped(() => {
+        apply(147);
+        advance();
+      }));
+      stage(17, advance => equipped(() => script.removeTagged(player, tag(147), advance)));
+      stage(19, advance => equipped(() => {
+        script.bindText(player, 'actor_fx', '');
+        advance();
       }));
       stage(13, advance => equipped(() => {
         script.bindText(player, 'actor_fx', '');
@@ -546,6 +598,9 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
     const rows = /^model\.me\.vfx=([\d,:]+)$/m.exec(await readFile(policy, 'utf8'));
     assert.ok(rows, 'Missing CX ladder effect list');
     effects = rows[1];
+    const mirror = new URL('../../../references/cx/tools/live/ladder/model-vfx-all.policy', import.meta.url);
+    assert.match(await readFile(mirror, 'utf8'), /^model\.me\.vfx=all$/m);
+    assert.equal(effects, '147,408');
   }
   const install = fileURLToPath(new URL('../../../../FullDecomp/NwnRootInstall', import.meta.url));
   const catalog = await openServerResourceContext({ install });

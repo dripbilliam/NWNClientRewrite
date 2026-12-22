@@ -14,8 +14,10 @@ var _row := -1
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
-		_controls = ["check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "row", "next", "third"]
-		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "replacement", "child", "grandchild"]
+		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "mirror", "add shield", "add glow", "drop shield", "drop glow", "clear mirror", "replacement", "child", "grandchild"]
+		_controls = []
+		for i in _responses.size() - 3: _controls.append("check")
+		_controls.append_array(["row", "next", "third"])
 	result.merge({"kind":"server-nui", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "hits":[]}, true)
 	super._ready()
 	if not is_processing(): return
@@ -89,6 +91,20 @@ func _item_models(probe: Dictionary) -> bool:
 			and probe.equippedBound and probe.equippedTexture > 0 and probe.equippedUses > 0 \
 			and probe.suppliedBase == 16 and probe.suppliedModels == 19 and probe.suppliedColors == 6 \
 			and probe.equippedParts == ["gi_armor01"] and probe.equippedTexture != probe.helmTexture
+
+func _mirror_source() -> Array:
+	var rows := []
+	var world = session.world
+	var effects = world.effects
+	for entry in effects._selection_entries(world.controlled_id, 0):
+		var data: Dictionary = entry.runtime.state
+		var raw: Variant = effects.records[entry.id].record.get("networkTransform")
+		var keys: Array = raw.get("keys", []) if raw is Dictionary else []
+		var map_count: int = raw.get("entries", []).size() if raw is Dictionary else 0
+		rows.append({"id":int(entry.id), "row":int(data.visualF8), "shown":int(data.updateProgramD8),
+			"lasting":int(data.durationFc), "source":int(data.source58), "node":str(data.sourceAnchor28),
+			"keys":keys, "count":map_count, "hasMap":raw != null})
+	return rows
 
 func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 	var probe: Dictionary = native.probe
@@ -498,9 +514,27 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			result.releaseShield = probe.actor
 			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
 					or probe.actor.uses <= result.badEffect.uses + 2: return
-			result.beforeMove = _item_state(probe)
-			result.beforeMove.houndVisits = probe.houndVisits
-			result.beforeMove.retiredHounds = probe.houndRetired
+		"mirror", "add shield", "add glow", "drop shield", "drop glow", "clear mirror":
+			var states := ["mirror", "add shield", "add glow", "drop shield", "drop glow", "clear mirror"]
+			var index := states.find(step)
+			if index == 0: result.mirror = []
+			var previous: Dictionary = result.releaseShield if index == 0 else result.mirror[index - 1].actor
+			var rows := _mirror_source()
+			result.mirrorProbe = {"actor":probe.actor, "rows":rows}
+			if probe.actor.effects != ("" if index == 5 else "all") or probe.actor.uses <= previous.uses + 3: return
+			# The private wizard already has two lights. Observe those before adding the test effects.
+			var wanted: Array = [[175,243], [175,243,147], [175,243,147,408], [175,243,408], [175,243], [175,243]][index]
+			if rows.map(func(v): return v.row) != wanted: return
+			if rows.any(func(v): return not v.shown or not v.lasting or v.source != 0x7f000000): return
+			var listed: Array = [] if probe.actor.listedRows == null else probe.actor.listedRows.map(func(v): return int(v))
+			if index > 0 and (listed != ([] if index == 5 else wanted) or probe.actor.mounted != wanted.has(147)):
+				if probe.actor.uses > previous.uses + 90: _fail("CX did not mirror the player's active effect rows")
+				return
+			result.mirror.append(result.mirrorProbe)
+			if index == 5:
+				result.beforeMove = _item_state(probe)
+				result.beforeMove.houndVisits = probe.houndVisits
+				result.beforeMove.retiredHounds = probe.houndRetired
 		"replacement":
 			if not points.has("replaced") or points.has("original"): return
 			if result.has("model"):
