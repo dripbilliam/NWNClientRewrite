@@ -35,11 +35,12 @@ internal sealed class ServerNuiProbe
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
     private string? _boundItem;
-    private int _modelUses, _modelWidth, _modelHeight;
+    private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
     internal void ObserveItem(string name, int width, int height)
     {
+        if (name == "@model:absent") throw new InvalidOperationException("An absent asset supplied a model image.");
         if (width <= 1 || height <= 1) return;
         if (name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
         {
@@ -64,6 +65,7 @@ internal sealed class ServerNuiProbe
     internal void Begin() => _points.Clear();
     internal void Observe(string id, int row, Bounds b)
     {
+        if (id == "model_missing") ++_missingVisits;
         if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
@@ -90,7 +92,7 @@ internal sealed class ServerNuiProbe
     {
         bool hit = NuiHitTest.TryGet(out var h);
         return new { opened = _opened, watched = _watched, points = _points,
-            modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,
+            missingVisits = _missingVisits, modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,
             lookUses = _lookUses, lookWidth = _lookWidth, lookHeight = _lookHeight,
             itemBound = _boundItem != null, itemUses = _itemUses, itemWidth = _itemWidth, itemHeight = _itemHeight,
             hovered = hit ? Encoding.UTF8.GetString(h.Token()) : "", index = hit ? h.Row : -1 };

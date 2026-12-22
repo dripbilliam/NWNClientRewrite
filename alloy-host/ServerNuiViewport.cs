@@ -12,16 +12,13 @@ internal sealed partial class LiveArea
     // registry. NuiModelView owns its slot, target, framing and camera pose.
     internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height)
     {
-        if (string.IsNullOrEmpty(resref) || !NuiModelTarget.ValidResRef(resref)) return null;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         if (LiveClient.NewAurObject == null || TexRegistry.SessionSource is not { } source ||
             !ReferenceEquals(source, ModelCache.Source))
             throw new InvalidOperationException("Missing CX NUI model factory or catalog.");
 
-        byte[] key = System.Text.Encoding.UTF8.GetBytes(resref + "\0");
-        nint shell;
-        fixed (byte* name = key) shell = LiveClient.NewAurObject((nint)name, 0, 0);
+        nint shell = NuiModelTarget.NewModel(resref, (NewAurObjectFn)LiveClient.NewAurObject);
         if (shell == 0) return null;
         DbId model = Facade.ObjectId(shell);
         if (!SceneDb.Objects.Valid(model)) throw new InvalidOperationException("Invalid CX NUI model shell.");

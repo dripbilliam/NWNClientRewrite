@@ -50,6 +50,9 @@ function chat(source, api, swordLook, withModel) {
       row.children.push({ type: 'image', id: 'model_pic', value: '@model:jar',
         width: size, height: size, image_aspect: 5,
         cx: { model: { target: 'model:plc_x0_jar', size: '64x64' } } });
+      row.children.push({ type: 'image', id: 'model_missing', value: '@model:absent',
+        width: 32, height: 32, image_aspect: 5,
+        cx: { model: { target: 'model:nwn_absent_56', size: '32x32' } } });
     }
   }
   const script = new OracleScript(api);
