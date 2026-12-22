@@ -181,9 +181,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  $activeHome=[regex]::Match($denseOwners[0].CommandLine,$profilePattern).Groups[1].Value
  if($dmPopupTrial -and ($denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)' -or
     $denseOwners[0].CommandLine -notmatch '(?:^|\s)-servervault\s+0(?:\s|$)' -or
-    $denseOwners[0].CommandLine -notmatch '(?:^|\s)-autosaveinterval\s+0(?:\s|$)' -or
-    (Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne
-    (Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash)){
+    $denseOwners[0].CommandLine -notmatch '(?:^|\s)-autosaveinterval\s+0(?:\s|$)')){
   throw 'Expected the isolated one-player DensePerf DM trial.'
  }
  if($levelClassTrial -and ($denseOwners[0].CommandLine -notmatch '(?:^|\s)-servervault\s+0(?:\s|$)' -or
@@ -242,9 +240,15 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
      -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern ('Loading Module: '+$trialModule+'(?:\s|$)') -Quiet)){
    throw "The isolated server did not load the expected $trialModule module."
   }
- }elseif((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash -or
-    -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: DensePerf(?:\s|$)' -Quiet)){
-  throw 'The local server did not load the expected DensePerf module.'
+ }else{
+  # Only the isolated one-player launcher may select the verified --stage grid.
+  $expectedDenseHash=if($dmPopupTrial -and $trialReceipt.stagedTerrain -is [bool] -and $trialReceipt.stagedTerrain){
+   'E344F3E6BD61F052B00744BC1F0443A2F22ABDF80B8DE8DF564B932E452F014E'
+  }else{(Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash}
+  if((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne $expectedDenseHash -or
+     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: DensePerf(?:\s|$)' -Quiet)){
+   throw 'The local server did not load the expected DensePerf module.'
+  }
  }
 }
 if($DirectHandoffCheck-or$LevelUpSourceCheck-or$ScriptFloatingCheck-or$ScriptFloatingVisual){

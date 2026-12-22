@@ -5,7 +5,8 @@ param([ValidatePattern('^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$')]
       [ValidateSet('Skip','On','Off')][string]$Streaming = 'Skip',
       [switch]$Pointer,
       [switch]$Transfer,
-      [switch]$Recovery)
+      [switch]$Recovery,
+      [switch]$StagedTerrain)
 if ($Recovery -and !$Transfer) { throw '-Recovery requires -Transfer.' }
 $ErrorActionPreference = 'Stop'
 $client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -20,8 +21,26 @@ if ($Run -cnotmatch '^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$' -or
 if ((Get-NetUDPEndpoint -LocalPort 5135 -ErrorAction SilentlyContinue) -or
     (Get-Process -Name nwmain,Godot* -ErrorAction SilentlyContinue)){throw 'Expected an idle private trial endpoint and client.'}
 if ((Get-FileHash -LiteralPath $exe).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6'){throw 'Unexpected local server build.'}
+$sourceModule = Join-Path $root 'runtime-logs/dense-performance-server/modules/DensePerf.mod'
+if ($StagedTerrain) {
+    # Prepare with node scripts/create-dense-server-fixture.mjs --stage.
+    # Require the same objects, scripts and route, plus matching MDL and WOK edges.
+    Push-Location -LiteralPath $root
+    try {
+        $terrain = node scripts/verify-dense-terrain.mjs
+        if ($LASTEXITCODE) { throw 'Staged DensePerf terrain verification failed.' }
+        $terrain = ($terrain -join "`n") | ConvertFrom-Json
+    } finally { Pop-Location }
+    $sourceModule = Join-Path $root '.cache/alloy-host/denseperf/modules/DensePerf.mod'
+}
 $null = New-Item -ItemType Directory -Path (Split-Path $modulePath),$profilePath
-Copy-Item -LiteralPath (Join-Path $root 'runtime-logs/dense-performance-server/modules/DensePerf.mod') -Destination $modulePath
+Copy-Item -LiteralPath $sourceModule -Destination $modulePath
+if ($StagedTerrain) {
+    if ((Get-FileHash -LiteralPath $modulePath).Hash -ne $terrain.staged) {
+        throw 'Trial copy differs from the verified terrain.'
+    }
+    $terrain | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $profilePath 'terrain-proof.json')
+}
 @"
 [server.identity]
 name = "Private DM Creator Trial"
@@ -87,7 +106,7 @@ try {
     }
     $owned = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $arguments -WindowStyle Hidden -PassThru
     $ticks = $owned.StartTime.ToUniversalTime().Ticks
-    @{processId=$owned.Id;startedUtcTicks=[string]$ticks} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $homePath 'launch.json') -Encoding utf8
+    @{processId=$owned.Id;startedUtcTicks=[string]$ticks;stagedTerrain=$StagedTerrain.IsPresent} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $homePath 'launch.json') -Encoding utf8
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     $logPath = Join-Path $homePath 'logs/nwengineLog.txt'
     do {
