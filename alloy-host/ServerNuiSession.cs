@@ -243,11 +243,23 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
     }
 
+    // A popup press belongs to the server declaration that received it.
+    // Either the NUI document or a CX device message can replace it between
+    // down and up. Retire the old CX window before the new rows are drawn.
+    internal void RetireMenuPress(int previous)
+    {
+        if (_heldSession && previous != ItemMenuPolicy.Menu.Gen &&
+            ItemMenuService.IsOpen && UiHost.HasPointerGrab)
+            ItemMenuService.HideStandalone(_owner.Live.Context);
+    }
+
     internal void Update(IResourceSource catalog)
     {
+        int previous = ItemMenuPolicy.Menu.Gen;
         Drain(catalog);
         foreach (var body in _windows.Values)
             body.Document.Tick();
+        RetireMenuPress(previous);
         Probe?.ReadBindings(_windows.Values);
     }
 

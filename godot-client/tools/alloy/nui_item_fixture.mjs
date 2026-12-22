@@ -359,14 +359,16 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       script.ifThen(advertised('cx_cap_menu'), () => {
         script.bindText(player, 'drag_policy', lines.join('\n'), token);
         if (id !== 'withdraw') return;
-        // A modal menu owns the pointer. Withdraw it on the server without
-        // another UI press. Never consult a later NUI event from this action.
-        script.assign(player, () => script.delay(3, () => {
-          const pc = { self: true };
-          script.whenEqual(call('GetLocalInt', module, watchKey), step, 0x20, () => {
-            withCarrier(pc, live => script.bindText(pc, 'drag_policy', 'menu.*=', live));
-          });
-        }));
+        // Change the action under a held press, then withdraw the menu.
+        // Never consult a later NUI event from either delayed command.
+        for (const [seconds, update] of [[2, 'menu.row.1=changed;Changed;is_light;1'], [4, 'menu.*=']]) {
+          script.assign(player, () => script.delay(seconds, () => {
+            const pc = { self: true };
+            script.whenEqual(call('GetLocalInt', module, watchKey), step, 0x20, () => {
+              withCarrier(pc, live => script.bindText(pc, 'drag_policy', update, live));
+            });
+          }));
+        }
       });
     });
   }

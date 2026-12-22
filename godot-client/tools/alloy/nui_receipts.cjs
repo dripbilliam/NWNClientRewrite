@@ -440,8 +440,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      if (typeof value === 'string') {
       const n = p.menuBinds.length;
       if (!p.dragReleased || p.menuWithdrawn) reject();
-      if (value === 'menu.*=') {
-       requireStep('menuWithdrawn', p.checkValues.length === 14 && n === 3 && p.menuSends.length === 2);
+      if (value === 'menu.row.1=changed;Changed;is_light;1') {
+       requireStep('menuChanged', p.checkValues.length === 14 && n === 3 && p.menuSends.length === 2);
+      } else if (value === 'menu.*=') {
+       requireStep('menuWithdrawn', p.menuChanged && p.checkValues.length === 14 && n === 3 && p.menuSends.length === 2);
       } else {
        const id = menuIds[n];
        if (!id || p.checkValues.length !== n + 12 || p.menuSends.length !== n ||
@@ -758,7 +760,8 @@ function verifyDrag(p,trial) {
 
 function verifyMenus(p, trial) {
  const menus = trial.menus;
- if (p.menuWithdrawn !== true || !Array.isArray(p.menuBinds) || !Array.isArray(p.menuSends) ||
+ if (p.menuChanged !== true || trial.menuHeld !== true || trial.menuReplacement !== true ||
+     trial.menuStaleRelease !== false || p.menuWithdrawn !== true || !Array.isArray(p.menuBinds) || !Array.isArray(p.menuSends) ||
      p.menuBinds.length !== menuIds.length || p.menuSends.length !== menuSends.length ||
      !p.menuBinds.every((id,i) => id === menuIds[i]) || !p.menuSends.every((v,i) => v === menuSends[i]) ||
      !Array.isArray(trial.menuReleases) || trial.menuReleases.length !== menuIds.length ||

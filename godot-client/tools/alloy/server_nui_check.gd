@@ -274,7 +274,28 @@ func _menu_trial(ui, native: Dictionary, id: String) -> bool:
 	if not result.has("menus"): result.menus = {}
 	result.menuLast = menu
 	if result.menus.has(id):
+		if id == "withdraw" and menu.open:
+			if menu.first == "withdraw" and menu.grabbed: result.menuHeld = true
+			if menu.first == "changed" and not result.has("menuReplacement"):
+				if menu.grabbed:
+					_fail("Replacement row inherited the original CX grab")
+					return false
+				if not result.get("menuHeld", false):
+					_fail("The replacement arrived before the menu press")
+					return false
+				# Use the replacement's actual position, even when CX has
+				# repositioned the popup since the original press.
+				var at := Vector2i(menu.x, roundi(lerpf(menu.top, menu.bottom, 0.25)))
+				if not _menu_pointer(ui, at, 0, false):
+					_fail("No motion on the replacement row")
+					return false
+				result.menuStaleRelease = _menu_pointer(ui, at, 1, false)
+				result.menuReplacement = true
+			return false
 		if menu.open or menu.count != 0 or menu.modal: return false
+		if id == "withdraw" and (not result.get("menuReplacement", false) or result.menuStaleRelease):
+			_fail("The replacement inherited a previous menu press")
+			return false
 		if menu.grabbed:
 			_fail("CX retained a pointer grab after closing " + id)
 			return false
@@ -324,7 +345,8 @@ func _menu_trial(ui, native: Dictionary, id: String) -> bool:
 				return false
 			_menu_pointer(ui, outside, 1, false)
 		"withdraw":
-			pass # The server withdraws the live menu without a client action.
+			if not _menu_pointer(ui, first, 0, false) or not _menu_pointer(ui, first, 1, true):
+				_fail("CX could not start a held menu press")
 	return false
 
 const GESTURES := ["click", "drop", "escape", "focus"]

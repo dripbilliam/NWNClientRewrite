@@ -90,8 +90,10 @@ public static unsafe partial class LiveClient
         try
         {
             RequireDevice(connection);
+            int previous = CX.Services.NuiItems.ItemMenuPolicy.Menu.Gen;
             if (bytes == null || size < 3 || !HotkeyServerLinkService.ReceiveStandalone(new(bytes, size)))
                 throw new InvalidOperationException("CX rejected the server device envelope.");
+            _nui?.RetireMenuPress(previous);
             ++_received;
             return 0;
         }
