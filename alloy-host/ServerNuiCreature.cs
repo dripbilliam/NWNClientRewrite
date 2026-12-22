@@ -1,9 +1,31 @@
 using CX.Alloy.Db;
+using CX.Services.Nui;
 
 namespace NWNAnalog.AlloyHost;
 
+internal sealed unsafe partial class ChatConnection
+{
+    public NuiModelView.ICreature? Creature(uint? id) =>
+        ReferenceEquals(LiveClient.NuiAppearances(), this) ? LiveClient.FrameArea?.NuiCreature(id, this) : null;
+}
+
 internal sealed partial class LiveArea
 {
+    internal NuiModelView.ICreature? NuiCreature(uint? requested, ChatConnection chat) =>
+        AdmittedNuiCreature(requested, chat);
+
+    private sealed partial class Body : NuiModelView.ICreature
+    {
+        private ChatConnection? CurrentSource =>
+            LiveClient.NuiAppearances() is { } chat &&
+            ReferenceEquals(this, LiveClient.FrameArea?.AdmittedNuiCreature(ActorId, chat)) ? chat : null;
+
+        int NuiModelView.ICreature.Appearance => Motion.Appearance;
+        string? NuiModelView.ICreature.Idle => CurrentSource?.NuiCreatureIdle(ActorId);
+        NuiModelView.IViewport? NuiModelView.ICreature.Open(int width, int height) =>
+            CurrentSource is { } chat ? OpenNuiCreatureViewport(chat, ActorId, width, height) : null;
+    }
+
     // The actor admission, not the reusable network number, owns this appearance.
     // A selected player and the corresponding object target share the same owner.
     private Body? AdmittedNuiCreature(uint? requested, ChatConnection chat)

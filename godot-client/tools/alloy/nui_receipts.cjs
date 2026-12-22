@@ -162,7 +162,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      else if (!p.row) requireStep('playerTarget', p.initialBadSword && value === 'player');
      else if (p.next && !p.third) requireStep('creatureTarget', p.playerTarget && typeof value === 'string' &&
       /^[0-9a-f]{1,8}$/i.test(value) && ((Number.parseInt(value, 16) | 0x80000000) >>> 0) === actor);
-     else requireStep('endBadSword', p.third && p.creatureTarget && value === missingSword);
+     else requireStep('equipmentTarget', p.third && p.creatureTarget && p.afterReturn?.worn &&
+      typeof value === 'string' && /^[0-9a-f]{1,8}$/i.test(value) && value === itemImage.slice(6) &&
+      ((Number.parseInt(value, 16) | 0x80000000) >>> 0) !== actor);
     }
     if (bind === 'doll_target') {
      if (!report.serverNuiModelFixture || !p.missingImage) reject();
@@ -242,10 +244,10 @@ function verify(report, value) {
   const actor = (v, kind, prior) => v?.kind === kind && v.live > 1 && v.pieces === v.live && v.matches &&
    v.moving && v.idle && v.clip === v.idle && v.rendered && positive(v.texture) &&
    v.retired > (prior?.retired ?? -1) && v.uses > (prior?.uses ?? 0);
-  if (!p.endBadSword || !actor(trial?.actorWorn, 'Player') || !actor(trial.actorRemoved, 'Player', trial.actorWorn) ||
+  if (!p.equipmentTarget || !actor(trial?.actorWorn, 'Player') || !actor(trial.actorRemoved, 'Player', trial.actorWorn) ||
       !actor(trial.actorBack, 'Creature', trial.actorRemoved) || !trial.actorWorn.originalOutfit ||
       trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
-      ![seen,resumed].every(v => v?.actor?.kind === 'Item' && !v.actor.rendered && v.actor.texture === 0 &&
+      ![seen,resumed].every(v => v?.actor?.kind === 'Creature' && v.actor.equipmentTarget === true && !v.actor.rendered && v.actor.texture === 0 &&
        v.actor.pieces === 0 && v.actor.retired > trial.actorBack.retired) || resumed.actor.uses !== seen.actor.uses) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||

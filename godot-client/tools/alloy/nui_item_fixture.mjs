@@ -233,7 +233,12 @@ function events(source, api, header, missingSword) {
   return handler(next, api, 'third', event => {
     event.whenEqual(eventWindow, call('NuiFindWindow', player, 'child'), 0x20, () => {
       event.ifThen({ ge: [rootWindow, 1] }, () => {
-        event.bindText(player, 'actor_target', missingSword, rootWindow);
+        // The bare equipped item ID must never resolve as a creature.
+        event.ifThen(call('GetIsObjectValid', item), () => {
+          event.whenEqual(call('GetItemPossessor', item, 1), player, 0x22, () => {
+            event.bindText(player, 'actor_target', call('ObjectToString', item), rootWindow);
+          });
+        });
       });
     });
   });

@@ -88,7 +88,7 @@ func _interact(ui, native: Dictionary) -> void:
 			_fail("Lost the server NUI jar model receipt")
 			return
 		if result.has("model"):
-			if probe.actor.kind != "Item" or probe.actor.pieces != 0 or probe.actor.retired <= result.actorBack.retired: return
+			if not probe.actor.equipmentTarget or probe.actor.pieces != 0 or probe.actor.retired <= result.actorBack.retired: return
 		result.receipt = native
 		result.transport = ui.nui.snapshot()
 		if result.has("model"):

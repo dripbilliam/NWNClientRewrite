@@ -62,6 +62,10 @@ internal sealed class ServerNuiProbe
     private bool _actorMoving;
     private float? _actorTime;
 
+    private bool IsEquipmentTarget(Target target) => target.Kind == TargetKind.Creature &&
+        _boundItem != null && ImageNames.TryItem(_boundItem, out uint item) &&
+        (target.Id | ImageNames.ServerIdBit) == (item | ImageNames.ServerIdBit);
+
     private object ActorReceipt()
     {
         var target = NuiModelTarget.Parse(ServerPolicy.Str("model.missing_sword.target", ""));
@@ -74,7 +78,10 @@ internal sealed class ServerNuiProbe
             _actorMoving = false;
             ++_actorRetired;
         }
-        var (live, appearance, idle) = target.FollowsCreature ? LiveArea.NuiTrialPlayer() : (Array.Empty<DbId>(), -1, null);
+        bool equipmentTarget = IsEquipmentTarget(target);
+        if (equipmentTarget && LiveClient.NuiAppearances()?.Creature(target.Id | ImageNames.ServerIdBit) != null)
+            throw new InvalidOperationException("CX received armor as a creature.");
+        var (live, appearance, idle) = target.FollowsCreature && !equipmentTarget ? LiveArea.NuiTrialPlayer() : (Array.Empty<DbId>(), -1, null);
         // Compare to the actual admitted outfit, without retaining a scene object
         // or assuming which race, equipment or models the test character wears.
         var names = live.Select(part => SceneDb.ObjModel[part.Index]?.Name
@@ -118,7 +125,7 @@ internal sealed class ServerNuiProbe
                 }
             }
         }
-        return new { kind = target.Kind.ToString(), appearance, idle, clip, moving = _actorMoving, originalOutfit,
+        return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = _actorMoving, originalOutfit,
             live = live.Length, pieces = _actorParts.Length, texture, rendered, matches,
             uses = _actorUses, retired = _actorRetired };
     }
@@ -145,9 +152,9 @@ internal sealed class ServerNuiProbe
         }
         if (name == "@model:missing_sword")
         {
-            if (!NuiModelTarget.Parse(ServerPolicy.Str("model.missing_sword.target", "")).FollowsCreature ||
-                width != 48 || height != 96)
-                throw new InvalidOperationException("CX admitted an item with a missing model.");
+            var target = NuiModelTarget.Parse(ServerPolicy.Str("model.missing_sword.target", ""));
+            if (!target.FollowsCreature || IsEquipmentTarget(target) || width != 48 || height != 96)
+                throw new InvalidOperationException("Invalid creature target supplied a preview image.");
             ++_actorUses;
             return;
         }
