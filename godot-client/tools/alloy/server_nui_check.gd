@@ -306,9 +306,11 @@ func _interact(ui, native: Dictionary) -> void:
 			if not points.has("replaced") or points.has("original"): return
 			if result.has("model"):
 				result.afterRemoval = _item_state(probe)
-				result.idle = {"pose":probe.houndAnim, "expected":probe.idleClip, "clip":probe.houndClip,
+				result.idle = {"target":probe.houndTarget, "mesh":probe.houndMesh,
+					"pose":probe.houndAnim, "expected":probe.idleClip, "clip":probe.houndClip,
 					"moved":probe.houndMoved, "texture":probe.houndTexture, "retired":probe.houndRetired}
-				if probe.houndAnim != "1" or probe.idleClip != "cpause1" or probe.houndClip != probe.idleClip \
+				if probe.houndTarget != "app:179" or probe.houndMesh != "c_hellhound" \
+						or probe.houndAnim != "1" or probe.idleClip != "cpause1" or probe.houndClip != probe.idleClip \
 						or not probe.houndMoved or probe.houndRetired <= result.beforeMove.retiredHounds or probe.houndTexture <= 0:
 					if probe.houndVisits > result.beforeMove.houndVisits + 80:
 						_fail("Missing CX preview idle after the server pose change")
