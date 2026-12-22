@@ -224,7 +224,7 @@ func _run() -> void:
 	_world.instance_removed.connect(_registry.forget_entity)
 	if await _load():
 		await _changes()
-		_world.receive_delta([], [WIZARD_ID], -1)
+		_world.receive_delta([], _world.instances.keys(), -1)
 		_check(_world.instances.is_empty() and _world.installed.is_empty() and _world.alloy_creature_models.is_empty()
 			and _world.combat.rigs.targets.is_empty() and _world.motion.objects.is_empty()
 			and _registry.native_owners.is_empty() and _registry.native_bodies.is_empty(), "equipment retirement")

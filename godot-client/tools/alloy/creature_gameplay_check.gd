@@ -114,6 +114,10 @@ func _load_population() -> bool:
 			rows.append(subject)
 	if "--crowd" in OS.get_cmdline_user_args():
 		for i in CROWD_COUNT: rows.append(_creature(CROWD_ID + i))
+	return await _admit_population(rows)
+
+func _admit_population(rows: Array) -> bool:
+	var expected := _world.instances.size() + rows.size()
 	_world.receive_delta(rows, [], WIZARD_ID)
 	var stream := Creatures.new()
 	var keys := {}
@@ -145,7 +149,7 @@ func _load_population() -> bool:
 	while not _world.batches.is_empty() and Time.get_ticks_msec() < deadline:
 		_world._profile_process(0.0)
 		if not _world.batches.is_empty(): await process_frame
-	if not _check(_world.instances.size() == rows.size() and _world.batches.is_empty()
+	if not _check(_world.instances.size() == expected and _world.batches.is_empty()
 			and _world.stats.errors.is_empty(), "admission " + str(_world.stats.errors.slice(0,3))): return false
 	_actor = _world.instances.get(WIZARD_ID) as Actor
 	for row in rows:

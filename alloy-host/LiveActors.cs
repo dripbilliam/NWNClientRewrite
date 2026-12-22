@@ -399,6 +399,12 @@ internal sealed partial class LiveArea
         if (body.Posed && !resized && SceneDb.ObjPos[i] == position && SceneDb.ObjRot[i] == rotation) return;
         if (body.Posed && !body.IsItem) ++ActorMoves;
         bool wasPosed = body.Posed;
+        // SetXform announces the root only. CX composes dynamic children
+        // without marking them. Announce the same movement for the attached
+        // models so CX can update their bounds before the visibility test.
+        if (wasPosed)
+            for (int j = 1; j < body.Pieces.Count; ++j)
+                SceneDb.Touch(body.Pieces[j], Dirty.Xform);
         PoseBody(body, position, rotation);
         if (!wasPosed && !body.AdmissionOpen) _incompleteActors.Remove(id);
     }

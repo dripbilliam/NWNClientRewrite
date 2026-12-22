@@ -29,9 +29,9 @@ internal sealed partial class LiveArea
     // No model or texture references. Observe the actor the presenter actually submitted.
     private DbId[] _outfitModels = [];
     private byte[]? _bowImage;
-    private Vector3 _initialLeftHand;
+    private Vector3 _initialLeftHand, _walkStart;
     private float _armMotion, _maxClockError;
-    private int _walkTicks;
+    private int _walkTicks, _outsideMeshes;
 
     internal void CheckOutfit(VkBackend vk, ExtenderLog log, uint id, string stage, string clip, float time, float delta)
     {
@@ -71,6 +71,58 @@ internal sealed partial class LiveArea
                 _armMotion = Math.Max(_armMotion, Vector3.Distance(_initialLeftHand, local));
                 _walkTicks++;
             }
+            return;
+        }
+        if (stage is "observer" or "outside" or "approach" or "arrived")
+        {
+            if (stage == "observer")
+            {
+                SetLighting(0, false, true, new(.68f), new(.75f), new(.5f, .45f, 1), new(1, 1, 2));
+                SetFog(Vector3.Zero, 0, 60, 85, .25f, 100);
+                PresentTarget.Ensure(640, 360);
+                PreparePresentation(id, 0);
+            }
+            Require(HasSubmittedCamera, "missing approach camera");
+            var frame = TilePixelCheck.ReadFrame(this, vk, DbCamera.PosOf(Camera), DbCamera.RotOf(Camera),
+                DbCamera.ViewAngleOf(Camera), delta);
+            if (stage is "observer" or "approach") return;
+
+            var subject = BodyOf(id);
+            Require(ActorCount == 2 && ControlledId != id && subject.Posed, "wrong remote owner");
+            bool arrived = stage == "arrived";
+            if (arrived)
+            {
+                Require(subject.Pieces.SequenceEqual(_outfitModels), "actor replaced during walk");
+                Require(Vector3.Distance(SceneDb.ObjPos[subject.Root.Index], _walkStart) > 16f, "walk never arrived");
+            }
+            else
+            {
+                _outfitModels = subject.Pieces.ToArray();
+                _walkStart = SceneDb.ObjPos[subject.Root.Index];
+            }
+            File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(typeof(LiveArea).Assembly.Location)!,
+                "host-data", $"outfit-{stage}.bgra"), frame);
+            int seated = 0, submitted = 0, stale = 0;
+            foreach (DbId piece in _outfitModels)
+            {
+                int o = piece.Index;
+                if (!DbAnim.Grafted(o)) continue;
+                int first = SceneDb.ObjPartFirst[o];
+                for (int p = first; p < first + SceneDb.ObjPartCount[o]; ++p)
+                {
+                    int slot = SceneDb.PartSlot[p];
+                    if (!AlloyRenderer.DbSlot(slot) || AlloyRenderer._oDbPart[slot] != p) continue;
+                    ++seated;
+                    ref var record = ref AlloyRenderer._dData[slot];
+                    if (!NearPose(record.Model, SceneDb.PartWorld[p])) ++stale;
+                    int draw = Array.IndexOf(AlloyRenderer._dSlot, slot, 0, AlloyRenderer._drawN);
+                    if (draw >= 0 && AlloyRenderer._dCount[draw] > 0 && record.Alpha > 0) ++submitted;
+                }
+            }
+            log.Info($"Remote equipment {stage} seated={seated} submitted={submitted} stale={stale}");
+            if (!arrived) _outsideMeshes = seated;
+            Require(seated >= 2 && seated == _outsideMeshes && stale == 0 && (arrived ? submitted == seated : submitted < seated),
+                $"remote body parts {submitted}/{seated}, stale transforms {stale}");
             return;
         }
         Require(stage is "shield" or "bow" or "dye" or "restored" or "removed", "unknown stage");

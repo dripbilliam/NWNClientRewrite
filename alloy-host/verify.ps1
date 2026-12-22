@@ -54,7 +54,7 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
     $log = Join-Path $out "$Name$LogSuffix.log"
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -in 'tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
+    if ($Name -in 'wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
         # The live CX scene checks also start the HUD and require its font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
         $exe = Join-Path $project $gui.relative
@@ -281,6 +281,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'playback_gameplay_check' 'Alloy bound actor gameplay playback verified' @('--', '--bound', '--churn') '-bound-churn'
             Invoke-AlloyClientCheck 'equipment_gameplay_check' 'Installed equipment gameplay verified' @() '-unbound'
             Invoke-AlloyClientCheck 'equipment_pixels_check' 'Alloy equipment pixels verified'
+            Invoke-AlloyClientCheck 'wardrobe_pixels_check' 'Alloy remote equipment arrival verified'
             Invoke-AlloyClientCheck 'pose_clock_check' 'Alloy pose clock verified'
             Invoke-AlloyClientCheck 'pose_gameplay_check' 'Installed Godot actor pose verified' @('--', '--godot') '-godot'
             Invoke-AlloyClientCheck 'pose_pixels_check' 'Alloy pose pixels verified'
@@ -336,7 +337,7 @@ if ($ModelLifetime) {
     foreach ($stage in 'initial','stationary','turning','turned','correction','corrected','teleport','scaled','recycled','stale','moved','transferred','targeted','removed','settled') {
         Save-AlloyCheckImage "pose-$stage"
     }
-    foreach ($stage in 'shield', 'bow', 'dye', 'restored') {
+    foreach ($stage in 'shield', 'bow', 'dye', 'restored', 'outside', 'arrived') {
         Save-AlloyCheckImage "outfit-$stage"
     }
     foreach ($stage in '0', '20', '40', 'empty', 'crowd', 'skins-0', 'skins-20', 'skins-40') {
