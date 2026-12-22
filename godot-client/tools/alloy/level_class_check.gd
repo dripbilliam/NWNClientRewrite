@@ -2,7 +2,7 @@ extends RefCounted
 ## Opt-in, first visit and a separate School visit. Use the regular sheet hotkey, CX hits and
 ## server begin/cancel. Never submit changes to the uploaded character.
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
-const PAGES := ["attributes", "skills", "feats", "spells", "domains", "school", "associate"]
+const PAGES := ["attributes", "skills", "feats", "spells", "domains", "school", "associate", "summary"]
 const Sheet = preload("res://tools/alloy/sheet_check.gd")
 const AttributeText = preload("res://systems/native_data/creation_attributes_text.gd")
 const SkillText = preload("res://systems/native_data/creation_skill_text.gd")
@@ -341,7 +341,8 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 	var captured: Dictionary = draft.snapshot()
 	if not captured.get("ready", false) or not skills._is_button(0):
 		return "The current Skills draft is incomplete"
-	var through_spells := stage == "associate"
+	var through_associate := stage == "summary"
+	var through_spells := stage == "associate" or through_associate
 	if through_spells: stage = "spells"
 	var previous = skills
 	var previous_stage := "skills"
@@ -386,7 +387,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 				or (stage == "feats" and draft.feats.private_ranks != ranks):
 			return "Level %s lost the accepted Class, Attributes, Skills or ticket" % stage
 		var pane = front.alloy_dialog()
-		if pane == null or (stage != "associate" and pane.busy) or draft.recommendation_pending: continue
+		if pane == null or (stage not in ["associate", "summary"] and pane.busy) or draft.recommendation_pending: continue
 		var draw: Dictionary = session._alloy_renderer.stats()
 		var panel: Variant = draw.get("levelPanel")
 		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
@@ -395,7 +396,9 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 				or not panel.get(stage) is Dictionary or draw.get("preBrowser") != null \
 				or (evidence.has("view") and pane.view != evidence.view):
 			return "Level %s lost its CX panel" % stage
-		if stage == "associate":
+		if stage == "summary":
+			if not probe.matches(draft, pane): return "Summary lost the accepted draft or changed submission state"
+		elif stage == "associate":
 			if not draft.associate_value.is_empty() or not probe.matches(draft):
 				return "Level Associate changed the accepted spellbook or familiar"
 		elif stage == "school":
@@ -410,42 +413,48 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 				or pane.model.selected != draft.feats.selected:
 			return "Level Feats eligibility or selection diverged from the accepted draft"
 		if front.alloy_notice() != null:
-			if stage in ["domains", "school"]: return "Unexpected Level %s notice" % stage
+			if stage in ["domains", "school", "summary"]: return "Unexpected Level %s notice" % stage
 			var issue: String = probe.modal(session, pane, draw, evidence)
 			if not issue.is_empty(): return issue
 			continue
 		if not pane.available() or panel.issued <= 0: continue
-		if stage != "feats":
+		if stage not in ["feats", "summary"]:
 			if pane.modal_lease.active or front.modal_order.has_live_top(): return "Level %s unexpectedly claimed a modal" % stage
-		elif not pane.modal_lease.admits(): return "Level Feats lost its modal"
+		elif not pane.modal_lease.admits(): return "Level %s lost its modal" % stage
 		if not draw.levelShown or draw.levelNotice != null \
 				or panel.pending or previous.view > 0 or previous.presented or previous.modal_lease.active:
 			return "A previous Level Up view retained %s input" % stage
 		var controls := {}
 		for control in panel.controls: controls[int(control.slot)] = control
-		if not controls[4].drawn or (stage not in ["domains", "school"] and not controls[5].drawn): continue
+		if not controls[4].drawn or (stage not in ["domains", "school", "summary"] and not controls[5].drawn): continue
 		if evidence.step == "opening":
 			if pane.view == proof[previous_stage].view or not _stale(proof[previous_stage].view):
 				return "%s did not retire under %s" % [previous_stage, stage]
-			var title_issue := _title(runtime, pane, panel, controls, evidence, title_ref)
-			if not title_issue.is_empty(): return title_issue
+			if stage != "summary":
+				var title_issue := _title(runtime, pane, panel, controls, evidence, title_ref)
+				if not title_issue.is_empty(): return title_issue
 			evidence.merge({"view":pane.view, "titleBytes":panel.titleBytes})
 			evidence[previous_stage + "Stale"] = true
 		evidence.presents = panel.presents
 		var problem: String = probe.advance(session, pane, draw, controls, evidence)
 		if not problem.is_empty(): return problem
-		if evidence.step == "accept":
-			if not through_spells or stage != "spells": return "Unexpected attempt to advance beyond the tested page"
-			var next := preload("res://tools/alloy/level_associate_check.gd").new()
-			var issue := next.begin(session, pane, draft, evidence)
-			if not issue.is_empty(): return issue
+		if evidence.step == "accept" or (evidence.step == "cancel" and stage == "associate" and through_associate):
 			previous = pane
 			previous_stage = stage
-			stage = "associate"
-			print("ALLOY live • Level Up • Associate")
-			role = 31
-			title_ref = 5607
-			probe = next
+			if stage == "spells" and through_spells:
+				stage = "associate"
+				role = 31
+				title_ref = 5607
+				probe = preload("res://tools/alloy/level_associate_check.gd").new()
+			elif stage == "associate" and through_associate:
+				stage = "summary"
+				role = 36
+				probe = preload("res://tools/alloy/level_summary_check.gd").new()
+			else:
+				return "Unexpected attempt to advance beyond the tested page"
+			var issue: String = probe.begin(session, pane, draft, evidence)
+			if not issue.is_empty(): return issue
+			print("ALLOY live • Level Up • ", stage.capitalize())
 			evidence = {"success":false, "step":"opening"}
 			proof[stage] = evidence
 			proof.step = stage
@@ -587,7 +596,7 @@ static func run(check, world, visit: Dictionary) -> String:
 				proof.chosen = pane.state.selected_class()
 				if "-attributes-" in route:
 					var stage := ""
-					for child in ["feats", "spells", "domains", "school", "associate"]:
+					for child in ["feats", "spells", "domains", "school", "associate", "summary"]:
 						if ("-attributes-skills-" + child + "-") in route: stage = child
 					var classes: Array = owner.snapshot.classes
 					var source_class := 4 if stage == "school" else 10

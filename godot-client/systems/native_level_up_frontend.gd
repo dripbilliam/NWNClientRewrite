@@ -26,7 +26,8 @@ const ALLOY_PAGES = {
 	"spells": preload("res://tools/alloy/cx_creation_spells.gd"),
 	"domains": preload("res://tools/alloy/cx_creation_domains.gd"),
 	"school": preload("res://tools/alloy/cx_creation_school.gd"),
-	"associate": preload("res://tools/alloy/cx_creation_associate.gd")
+	"associate": preload("res://tools/alloy/cx_creation_associate.gd"),
+	"summary": preload("res://tools/alloy/cx_level_summary.gd")
 }
 var alloy_owner
 var painter
@@ -50,6 +51,7 @@ func configure(frame,base_text,base_catalog,cache_path: String) -> void:
 	if surface!=null:return
 	painter=frame;text=base_text;catalog=base_catalog;cache_directory=cache_path;layer=45
 	surface=Control.new();add_child(surface);surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);surface.mouse_filter=Control.MOUSE_FILTER_IGNORE;surface.hide()
+	if alloy_owner != null: return
 	get_viewport().size_changed.connect(place)
 	if is_instance_valid(painter.fonts) and painter.fonts.has_signal("loaded"):painter.fonts.loaded.connect(source_title_font_loaded)
 func configure_title_reader(reader: Callable) -> void:
@@ -68,7 +70,7 @@ func level_caption(value: Array,caption: String) -> String:
 	return result.text if result.ready else caption
 
 func refresh_source_title(value: Array) -> void:
-	if alloy_owner != null and ALLOY_PAGES.has(stage): return
+	if alloy_owner != null: return
 	if not owns(value) or not SourceTitle.CALLERS.has(stage) or not panes.has(stage) or not source_title_reader.is_valid():return
 	var pane=panes[stage]
 	if not pane.layout_ready or pane.scope!=value:return
@@ -117,7 +119,10 @@ func alloy_notice():
 func ensure_pane(key: String):
 	if panes.has(key):return panes[key]
 	var pane
-	if alloy_owner != null and ALLOY_PAGES.has(key):
+	if alloy_owner != null:
+		if not ALLOY_PAGES.has(key):
+			unavailable.emit(key, "Unknown Alloy Level Up page: " + key, ticket.duplicate())
+			return null
 		pane = ALLOY_PAGES[key].new()
 		match key:
 			"class": pane.finished.connect(class_result)
@@ -127,6 +132,9 @@ func ensure_pane(key: String):
 			"skills","feats","spells":
 				pane.finished.connect(middle_result.bind(key))
 				pane.action_requested.connect(middle_action.bind(key))
+			"summary":
+				pane.submit_requested.connect(summary_submit)
+				pane.cancelled.connect(summary_cancel)
 			"associate":
 				pane.finished.connect(child_result.bind(key))
 				pane.action_requested.connect(associate_action)
@@ -205,7 +213,7 @@ func update_attributes(model: Dictionary,identity: Array) -> void:
 func recommendation_busy(key: String,value: bool,message: String="") -> void:
 	if closed or not wanted or stage!=key or key not in ["attributes","skills","feats","spells","domains","school"] or not panes.has(key):return
 	var pane=panes[key]
-	if alloy_owner != null and ALLOY_PAGES.has(key):
+	if alloy_owner != null:
 		pane.set_busy(value,message)
 		return
 	pane.set_busy(value)
@@ -216,7 +224,7 @@ func present_middle(key: String,model: Dictionary,recommended: bool,active_text,
 	if key not in ["skills","feats","spells"]:return
 	var pane=start_stage(key,identity)
 	if pane==null:return
-	if alloy_owner != null and ALLOY_PAGES.has(key):
+	if alloy_owner != null:
 		pane.set_context(model,recommended,active_text,ticket)
 		pane.open_choice()
 		return
@@ -237,7 +245,7 @@ func present_child(key: String,model: Dictionary,recommended: bool,active_text,a
 	if pane==null:return
 	#9c69a0 activates these post-feat children through CGuiPanel::Activate;
 	# they do not receive a fabricated modal-array registration here.
-	if alloy_owner != null and ALLOY_PAGES.has(key):
+	if alloy_owner != null:
 		if key == "associate": pane.set_context(model,active_text,ticket)
 		else: pane.set_context(model,recommended,active_text,ticket)
 		pane.open_choice()
@@ -267,7 +275,11 @@ func apply_post_recommendation(key: String,result: Dictionary,value: Array) -> D
 func present_summary(content: String,ready: bool,identity: Array) -> void:
 	var pane=start_stage("summary",identity)
 	if pane==null:return
-	pane.set_context(content,ticket,ready);pane.open();pane.start();place();check_preparation("summary",pane)
+	pane.set_context(content,ticket,ready)
+	if alloy_owner != null:
+		pane.open_choice()
+		return
+	pane.open();pane.start();place();check_preparation("summary",pane)
 func owns(value: Array) -> bool:return not closed and wanted and not ticket.is_empty() and ticket==value
 func class_result(allow: bool,id: int,value: Array) -> void:
 	if not owns(value) or stage!="class":return

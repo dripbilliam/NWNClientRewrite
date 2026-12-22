@@ -1053,6 +1053,8 @@ async function finish(reason){
     const e=report.levelClassTrial,owners=levelSchoolTrial?[first,check?.school_visit]:[first];
     const active=levelSchoolTrial?check?.school_visit:first,level=active?.levelClass;
     const attributes=level?.attributes,skills=level?.skills,feats=level?.feats,spells=level?.spells,domains=level?.domains,school=level?.school,associate=level?.associate;
+    const summary=level?.summary,throughSummary=run.includes('-attributes-skills-summary-');
+    const throughAssociate=throughSummary||run.includes('-attributes-skills-associate-');
     const shownChild=(parent,child,role)=>child?.view>parent.view&&child.role===role&&child.presents>0&&
       child.covered===true&&child.stale===true;
     report.levelClassVerified=!!(functionalOnly&&level?.success===true&&level.staleRejected===true&&
@@ -1079,7 +1081,16 @@ async function finish(reason){
       domains.fullBlocked===true&&domains.removed===true&&domains.baselineProtected===true&&
       (domains.canRecommend===false||domains.canRecommend===true&&domains.recommended?.length===2&&
        domains.recommended[0]!==domains.recommended[1]))&&
-     (!run.includes('-associate-')||level.sourceClass===10&&level.sourceLevel===15&&attributes?.recommended===3&&
+     (!throughSummary||associate?.accepted===true&&summary?.success===true&&summary.role===36&&
+      summary.view>associate.info.view&&summary.presents>0&&summary.titleRef===6373&&summary.titleBytes>0&&
+      summary.inputBytes>0&&summary.text>0&&summary.list>0&&
+      summary.associateStale===true&&summary.staleRejected===true&&summary.modal===true&&
+      summary.lines>0&&summary.vertices>0&&summary.baselineProtected===true&&summary.submitted===false&&
+      Number.isInteger(summary.hitDie)&&summary.hitDie>=1&&summary.hitDie<=255&&summary.covered===true&&
+      summary.familiar===associate.id&&summary.serverAcknowledged===false&&
+      summary.viewport>0&&summary.total>0&&summary.returnedTop===0&&
+      (summary.scrollable===false&&summary.total<=summary.viewport||summary.scrollable===true&&summary.top>0))&&
+     (!throughAssociate||level.sourceClass===10&&level.sourceLevel===15&&attributes?.recommended===3&&
       spells?.accepted===true&&spells.spent===2&&spells.added?.length===2&&spells.added[0]!==spells.added[1]&&
       associate?.success===true&&associate.spellsStale===true&&associate.classLevel===16&&
       associate.view>spells.view&&associate.staleRejected===true&&associate.presents>0&&associate.titleBytes>0&&
@@ -1091,7 +1102,7 @@ async function finish(reason){
       associate.pageCounts[0]>0&&associate.descriptions?.length>0&&associate.descriptions.every(n=>n>0)&&
       shownChild(associate,associate.info,32)&&associate.info.inputBytes>0&&associate.info.vertices>0&&
       associate.info.returnedView===associate.view)&&
-     (!(run.includes('-spells-')||run.includes('-associate-'))||skills?.success===true&&level.chosen===10&&level.recommended===level.chosen&&
+     (!(run.includes('-spells-')||throughAssociate)||skills?.success===true&&level.chosen===10&&level.recommended===level.chosen&&
       spells?.success===true&&spells.normal===0&&spells.bonus===0&&spells.skillsStale===true&&spells.staleRejected===true&&
       spells.view>skills.view&&spells.titleBytes>0&&spells.presents>0&&spells.available>0&&spells.known===0&&
       Number.isInteger(spells.level)&&spells.level>=0&&spells.level<10&&Number.isInteger(spells.id)&&spells.id>=0&&

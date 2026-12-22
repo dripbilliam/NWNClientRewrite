@@ -16,7 +16,7 @@ internal sealed partial class LiveArea
             ["OkButton", "CancelButton", null, null, "TGuiLabel", null, "FeatsList"];
 
         private bool IsFeatPopup => Role is FeatInfo or FeatGroup;
-        private bool IsScrollPopup => IsFeatPopup || Role == OkScroll;
+        private bool IsScrollPopup => IsFeatPopup || Role is OkScroll or LevelSummary;
         private int _featGroupCount = -1, _featGroupSelected = -1;
         private DbId FeatText => _labels[CreationHelp];
 

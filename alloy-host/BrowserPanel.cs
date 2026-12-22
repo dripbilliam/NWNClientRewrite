@@ -48,7 +48,10 @@ internal sealed partial class LiveArea
 
         internal int View { get; }
         internal int Role { get; }
-        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes or Skills or Feats or Spells or Domains or School or Associate;
+        private const int LevelSummary = 36;
+        private static readonly string?[] SummaryTags =
+            ["OkButton", "CancelButton", null, null, "Title", null, "EditBox"];
+        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes or Skills or Feats or Spells or Domains or School or Associate or LevelSummary;
         internal bool CanOpenLevelNotice(int role) => _levelUp &&
             (Role, role) is (Feats, FeatInfo or FeatGroup) or (Spells, FeatInfo) or (Associate, OkScroll);
         private bool PendingCancel => _levelUp && Role is Skills or Feats or Spells;
@@ -56,9 +59,9 @@ internal sealed partial class LiveArea
         internal BrowserPanel(SessionCatalog catalog, int view, int role, bool levelUp = false)
         {
             ArgumentNullException.ThrowIfNull(catalog);
-            if (levelUp && !IsLevelRole(role)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (levelUp ? !IsLevelRole(role) : role == LevelSummary) throw new ArgumentOutOfRangeException(nameof(role));
             _levelUp = levelUp;
-            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains or School or Associate or OkScroll or Appearance or Information)) throw new ArgumentOutOfRangeException(nameof(role));
+            if (role is not (Direct or Profile or Notice or PlayerPassword or Details or Filters or Internet or History or Favorites or Login or Connect or Chooser or Confirm or Creation or Gender or Race or Subrace or Portrait or ClassChoice or Alignment or Attributes or PackageChoice or Skills or Feats or FeatInfo or FeatGroup or Spells or Domains or School or Associate or OkScroll or Appearance or Information or LevelSummary)) throw new ArgumentOutOfRangeException(nameof(role));
             if (view < 0 || !GuiPass.Capturing || !ReferenceEquals(TexRegistry.SessionSource, catalog))
                 throw new InvalidOperationException("Missing CX browser view, GUI pass or catalog.");
             Role = role;
@@ -95,7 +98,7 @@ internal sealed partial class LiveArea
             IsAttributes ? slot is >= 0 and < 3 or >= AttributeDown and < AttributeCost :
             HasRadioChoices ? slot is >= 0 and < 3 or >= FirstRadio and <= LastRadio :
             IsSpells ? slot is >= 0 and < 4 || SpellLevelButton(slot) :
-            IsScrollPopup ? slot == 0 || Role == FeatGroup && slot == 1 :
+            IsScrollPopup ? slot == 0 || Role is (FeatGroup or LevelSummary) && slot == 1 :
             IsClassChoice || IsSkillChoice || IsDomains || IsAssociate ? slot is >= 0 and < 3 :
             Role is Details or Gender or Race or PackageChoice or Feats ? slot is >= 0 and < 4 :
             Role == Login ? slot is 0 or 1 or 2 or 6 or 7 or 9 :
@@ -131,6 +134,7 @@ internal sealed partial class LiveArea
                 Associate => ("cg_familiar", AssociateTags),
                 Information => ("cg_char_info", InformationTags),
                 OkScroll => ("okscrollpanel", OkScrollTags),
+                LevelSummary => ("cg_lvlup_summary", SummaryTags),
                 Attributes => (_levelUp ? "cg_levup_attrib" : "cg_attributes", AttributeTags),
                 Portrait => ("cg_portrait", PortraitTags),
                 Filters => ("serverlist_filt", FilterTags),
@@ -146,6 +150,7 @@ internal sealed partial class LiveArea
             string expected = Role switch
             {
                 Connect => "pnl_connectstat",
+                LevelSummary => "pnl_lvlup_sum",
                 Gender or Race or ClassChoice or PackageChoice or Skills or Feats or Spells or Domains or Alignment or School or Associate or Attributes or Information => "pnl_chr_genm",
                 Portrait => "pnl_chr_portrait",
                 FeatInfo or FeatGroup => "pnl_cg_spinfo",
@@ -386,7 +391,7 @@ internal sealed partial class LiveArea
                 SetDynamicField(_labels[slot], text, false);
                 return;
             }
-            if (HasCreationHelp && slot is CreationHelpTitle or CreationHelp || Role == OkScroll && slot == CreationHelp)
+            if (HasCreationHelp && slot is CreationHelpTitle or CreationHelp || Role is (OkScroll or LevelSummary) && slot == CreationHelp)
             { SetCreationHelp(slot, text); return; }
             if (HasRecord && !IsAssociate) { SetChooserLabel(slot, text); return; }
             if (IsList) { SetListLabel(slot, text); return; }
@@ -470,7 +475,7 @@ internal sealed partial class LiveArea
             (int First, int Second, int Available, int Chosen)? domains = null)
         {
             RequireActive();
-            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup => 3, Profile or FeatInfo or OkScroll => 1, Associate => AssociateMask, Information => InformationMask, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills or Domains => 7, Alignment or School => RadioButtons, Attributes => AttributeButtons, _ => 0 };
+            int allowed = Role switch { Filters or Gender or Portrait or FeatGroup or LevelSummary => 3, Profile or FeatInfo or OkScroll => 1, Associate => AssociateMask, Information => InformationMask, Race or PackageChoice or Feats => 15, Spells => SpellMask, ClassChoice or Skills or Domains => 7, Alignment or School => RadioButtons, Attributes => AttributeButtons, _ => 0 };
             bool Valid(int slot) => slot == -1 || IsButton(slot) || Role == Alignment && slot == 4 ||
                 IsAttributes && AttributeHelpHit(slot) || IsSkillChoice && !SkillChild(slot).IsNull || UsesFeatRows && IsFeatSlot(slot) ||
                 Role == FeatGroup && slot >= ChooserRowBase && slot - ChooserRowBase < _featGroupCount ||
@@ -802,7 +807,7 @@ internal sealed partial class LiveArea
                     classChoice = IsClassChoice ? ChooserStats : null,
                     packageChoice = IsPackageChoice ? ChooserStats : null,
                     skills = IsSkillChoice ? ChooserStats : null,
-                    titleBytes = _levelUp && Role is Skills or Feats or Spells or Domains or School or Associate && TextObjects.Of(_labels[4]) is { } title
+                    titleBytes = _levelUp && Role is Skills or Feats or Spells or Domains or School or Associate or LevelSummary && TextObjects.Of(_labels[4]) is { } title
                         ? EditSelect.Joined(title).Length : (int?)null,
                     domains = IsDomains ? ChooserStats : null,
                     feats = Role == Feats ? FeatStats() : null,
@@ -812,6 +817,7 @@ internal sealed partial class LiveArea
                     appearance = IsAppearance ? AppearanceStats : null,
                     information = IsInformation && _placed ? InformationStats() : null,
                     okScroll = Role == OkScroll ? DescriptionReceipt() : null,
+                    summary = Role == LevelSummary ? DescriptionReceipt() : null,
                     portrait = IsPortrait ? PortraitStats : null,
                     sort = _listSort, pages = _listPages, rows = IsList ? ListRowsStats : null,
                     controls = Enumerable.Range(0, _controls.Length).Where(HasSlot).Select(slot =>

@@ -280,7 +280,7 @@ internal sealed partial class LiveArea
             {
                 scene = _descriptionScene.Value, camera = _descriptionCamera.Value, text = _labels[DescriptionSlot].Value,
                 list = DescriptionBox.Value, model = SceneDb.ObjModel[DescriptionBox.Index]?.Name, font = doc.Font?.Name,
-                clipped = !_descriptionClip.IsEmpty, inputBytes = HasCreationHelp || Role == OkScroll ? EditSelect.Joined(doc).Length : (int?)null,
+                clipped = !_descriptionClip.IsEmpty, inputBytes = HasCreationHelp || Role is OkScroll or LevelSummary ? EditSelect.Joined(doc).Length : (int?)null,
                 lines = doc.LineCount, vertices = doc.QuadVerts, runs = doc.RunCount, top = metrics.Y, total = metrics.X,
                 step = metrics.Z, viewport = metrics.W, span = _descriptionSpan, rail = _descriptionRail.Stats
             };
