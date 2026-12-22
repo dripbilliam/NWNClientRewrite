@@ -42,3 +42,51 @@ test('keep earlier errors and leave missing or incomparable counters unknown', (
     assert.equal(host.localDisconnect.writeError, 12);
   }
 });
+
+// Run the production socket reader without starting the host or sending chat.
+function localReader() {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const {PassThrough} = require('node:stream');
+  const host = fs.readFileSync(require.resolve('../native-session-host.cjs'), 'utf8');
+  const start = host.indexOf('let buffered=', host.indexOf('server=net.createServer(client=>'));
+  const stop = host.indexOf('const socketEvent=', start);
+  assert.ok(start >= 0 && stop > start);
+  const install = vm.compileFunction(host.slice(start, stop) + '\nreturn () => buffered.length;',
+    ['client', 'socket', 'cxDevice', 'authenticated', 'isCxCommand', 'creationBridge',
+      'directHandoffCheck', 'commandPump', 'finish']);
+  const client = new PassThrough();
+  const commands = [], errors = [], sizes = [];
+  const remaining = install(client, client, undefined, true, () => false,
+    (_stage, _kind, size) => sizes.push(size), false, commands, reason => errors.push(reason));
+  return {client, commands, errors, sizes, remaining};
+}
+
+test('split UTF-8 in a HUD command reaches the command pump intact and in order', async () => {
+  const {once} = require('node:events');
+  const {client, commands, errors, sizes, remaining} = localReader();
+  const first = {kind:'chat', connection:7, channel:1, text:'Étoile, 雪, 🌙'};
+  const second = {kind:'chat', connection:7, channel:1, text:'second'};
+  const encode = value => Buffer.from(JSON.stringify(value) + '\n');
+  const one = encode(first), two = encode(second);
+  const end = once(client, 'end');
+  for (const byte of one.subarray(0, -1)) client.write(Buffer.from([byte]));
+  assert.equal(commands.length, 0);
+  client.end(Buffer.concat([one.subarray(-1), two]));
+  await end;
+  assert.deepEqual(errors, []);
+  assert.deepEqual(commands, [first, second]);
+  assert.deepEqual(sizes, [one.length, two.length]);
+  assert.equal(remaining(), 0);
+});
+
+test('a local close in a multibyte HUD command never submits the partial line', async () => {
+  const {once} = require('node:events');
+  const {client, commands, errors, remaining} = localReader();
+  const end = once(client, 'end');
+  client.end(Buffer.from('{"kind":"chat","text":"É').subarray(0, -1));
+  await end;
+  assert.ok(remaining() > 0);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(errors, []);
+});

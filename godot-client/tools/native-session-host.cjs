@@ -4056,8 +4056,10 @@ async function finish(reason){
   if(socket){client.destroy();return;}
   socket=client;report.nativeSocketConnected=true;let buffered='';
   client.once('close',()=>{if(client===socket)cxDevice?.retire(session);});
-  client.on('data',bytes=>{
-   buffered+=bytes.toString('utf8');
+  // A UTF-8 character can straddle two socket reads, even within one HUD command.
+  client.setEncoding('utf8');
+  client.on('data',text=>{
+   buffered+=text;
    if(buffered.length>1024*1024){void finish('Native command exceeds bound');return;}
    let at;
    while((at=buffered.indexOf('\n'))>=0){

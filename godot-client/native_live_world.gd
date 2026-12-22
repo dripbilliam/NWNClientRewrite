@@ -1526,6 +1526,48 @@ func frame_hitch_context() -> Dictionary:
 		"loading": is_instance_valid(loading_screen) and loading_screen.active,
 		"focused": root.has_focus(),
 	}
+func _protocol_disconnected(poll_error: int, reason: String) -> void:
+	# Snapshot the live queue before finish attempts to enqueue its own message.
+	report.protocol_disconnect={"poll_error":poll_error,"status":peer.get_status(),"ticks_ms":Time.get_ticks_msec(),
+		"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
+	creation_runtime.event("protocol:disconnect",report.protocol_disconnect)
+	fail(reason)
+
+func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
+	# Availability is only a snapshot. A failed get_data can still return a
+	# request-sized buffer. Decode only the bytes a nonblocking read confirms.
+	var requested := mini(available, 1048576)
+	var began := FrameProfile.begin()
+	var chunk := peer.get_partial_data(requested)
+	if chunk[0] != OK:
+		FrameProfile.finish("protocol_read_decode", began)
+		if not report.has("protocol_read_error"):
+			report.protocol_read_error = {"error":int(chunk[0]), "expected":requested, "bytes":0,
+				"ticks_ms":Time.get_ticks_msec(), "status":peer.get_status(), "closing":closing}
+			creation_runtime.event("protocol:read-error", report.protocol_read_error)
+		if not closing: _protocol_disconnected(poll_error, "Local protocol read failed")
+		return false
+	var messages := frames.feed(chunk[1])
+	FrameProfile.finish("protocol_read_decode", began)
+	if not frames.failure.is_empty():
+		if not closing: fail(frames.failure)
+		return false
+	if closing:
+		# The finish acknowledgement must bypass the session's snapshot backlog.
+		for message in messages: receive(message)
+	else:
+		began = FrameProfile.begin()
+		dispatch_protocol_messages(messages, frames.last_frame_sizes)
+		FrameProfile.finish("protocol_apply", began)
+	return true
+
+func _poll_protocol_finish() -> bool:
+	if peer.poll() != OK or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
+	flush_protocol_output()
+	if protocol_output.failure != OK or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
+	var available := peer.get_available_bytes()
+	return available <= 0 or _receive_protocol_input(available)
+
 func _profile_tick() -> void:
 	if closing: return
 	var phase_began := FrameProfile.begin()
@@ -1539,24 +1581,10 @@ func _profile_tick() -> void:
 	if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
 		if not authenticated: authenticated=true; send({"kind":"hello","token":ticket.token,"runtimeFeatures":runtime_features_snapshot()}); ticket.clear()
 		var count:=peer.get_available_bytes()
-		if count>0:
-			var decode_began:=FrameProfile.begin()
-			var chunk:=peer.get_data(mini(count,1048576))
-			if int(chunk[0])!=OK:
-				report.protocol_read_error={"error":int(chunk[0]),"expected":count,"bytes":chunk[1].size(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
-				creation_runtime.event("protocol:read-error",report.protocol_read_error)
-			var messages:=frames.feed(chunk[1])
-			FrameProfile.finish("protocol_read_decode",decode_began)
-			decode_began=FrameProfile.begin()
-			dispatch_protocol_messages(messages,frames.last_frame_sizes)
-			FrameProfile.finish("protocol_apply",decode_began)
-			if not frames.failure.is_empty(): fail(frames.failure); return
+		if count > 0 and not _receive_protocol_input(count, poll_error): return
 	elif authenticated:
-		# Snapshot the live queue before finish attempts to enqueue its own message.
-		report.protocol_disconnect={"poll_error":poll_error,"status":peer.get_status(),"ticks_ms":Time.get_ticks_msec(),
-			"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
-		creation_runtime.event("protocol:disconnect",report.protocol_disconnect)
-		fail("Local protocol session disconnected"); return
+		_protocol_disconnected(poll_error, "Local protocol session disconnected")
+		return
 	# Complete one admitted OS-key burst after protocol changes and before output.
 	if is_instance_valid(keyboard) and keyboard.frame_input_admission and keyboard.can_process():keyboard.flush_input_frame()
 	flush_protocol_output()
@@ -2422,9 +2450,7 @@ func shutdown() -> void:
 	if creation_runtime.enabled:creation_runtime.event("finish:finished-enqueue-after",creation_runtime_values())
 	var finish_deadline:=Time.get_ticks_msec()+2000
 	while not finish_acknowledged and peer.get_status()==StreamPeerTCP.STATUS_CONNECTED and Time.get_ticks_msec()<finish_deadline:
-		peer.poll(); flush_protocol_output(); var available:=peer.get_available_bytes()
-		if available>0:
-			for message in frames.feed(peer.get_data(mini(available,1048576))[1]): receive(message)
+		if not _poll_protocol_finish(): break
 		if not finish_acknowledged: await process_frame
 	report.protocol_finish_ack=finish_acknowledged
 	report.protocol_output=protocol_output.snapshot()

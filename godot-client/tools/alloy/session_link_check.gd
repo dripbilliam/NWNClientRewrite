@@ -1,0 +1,140 @@
+extends "res://native_session_world.gd"
+
+# Exercise the regular local stream without initializing a game, HUD, or renderer.
+# Only this test owns the two ends of the loopback connection.
+var _errors: Array[String] = []
+var _deliveries: Array[String] = []
+var _writer: StreamPeerTCP
+
+func _initialize() -> void:
+	call_deferred("_check_link")
+
+func fail(reason: String) -> void:
+	report.failure = reason
+	closing = true
+
+func receive_ui_protocol(message: Dictionary) -> void:
+	_deliveries.append(message.message.text)
+
+func _expect(value: bool, context: String) -> void:
+	if not value: _errors.append(context)
+
+func _pair() -> bool:
+	if _writer != null: _writer.disconnect_from_host()
+	peer.disconnect_from_host()
+	var server := TCPServer.new()
+	if server.listen(0, "127.0.0.1") != OK: return false
+	peer = StreamPeerTCP.new()
+	if peer.connect_to_host("127.0.0.1", server.get_local_port()) != OK: return false
+	for attempt in 1000:
+		peer.poll()
+		if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED and server.is_connection_available():
+			_writer = server.take_connection()
+			server.stop()
+			frames = Frames.new()
+			protocol_output = preload("res://systems/native_protocol_output.gd").new()
+			report = {}
+			closing = false
+			finish_acknowledged = false
+			session_connection = 7
+			authenticated = true
+			return _writer != null
+		OS.delay_msec(1)
+	return false
+
+func _transfer(bytes: PackedByteArray) -> bool:
+	if _writer.put_data(bytes) != OK: return false
+	for attempt in 1000:
+		peer.poll()
+		if peer.get_available_bytes() >= bytes.size(): return true
+		OS.delay_msec(1)
+	return false
+
+func _check_link() -> void:
+	if not _pair():
+		_errors.append("Cannot create the private stream")
+	else:
+		_test_live()
+		_test_read_boundary()
+		_test_finish()
+	if _writer != null: _writer.disconnect_from_host()
+	peer.disconnect_from_host()
+	for message in _errors: push_error(message)
+	if _errors.is_empty(): print("Local HUD stream checks passed")
+	quit(0 if _errors.is_empty() else 1)
+
+func _test_live() -> void:
+	var line := (JSON.stringify({"connection":session_connection, "kind":"ui-protocol", "message":{"kind":"chat", "text":"Étoile"}}) + "\n").to_utf8_buffer()
+	var cut := line.find(0xc3) + 1
+	_expect(cut > 1 and _transfer(line.slice(0, cut)), "First part of UTF-8 message")
+	_profile_tick()
+	_expect(_deliveries.is_empty() and frames.pending.size() == cut, "Delivered an incomplete UI message")
+	_expect(_transfer(line.slice(cut) + line + line.slice(0, cut)), "Complete and partial messages")
+	_profile_tick()
+	_expect(_deliveries == ["Étoile", "Étoile"] and frames.pending.size() == cut, "Fragmented UI message lost or duplicated")
+	_writer.disconnect_from_host()
+	for attempt in 1000:
+		peer.poll()
+		if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: break
+		OS.delay_msec(1)
+	_expect(protocol_output.enqueue(line) == OK, "Cannot queue test output")
+	_profile_tick()
+	var loss: Dictionary = report.get("protocol_disconnect", {})
+	_expect(closing and loss.get("incomplete_frame_bytes") == cut, "Missing partial frame at disconnect")
+	_expect(loss.get("output", {}).get("queued_bytes") == line.size(), "Missing queued output at disconnect")
+	_expect(_deliveries.size() == 2 and not finish_acknowledged, "Closed peer delivered stale data")
+	print("LOOPBACK_DROP ", JSON.stringify(loss))
+
+func _closed_read() -> bool:
+	_writer.disconnect_from_host()
+	# Read without a preceding poll to exercise a close between availability
+	# and read. A nonblocking socket may have no new data before FIN arrives.
+	for attempt in 1000:
+		if not _receive_protocol_input(1): return true
+		OS.delay_msec(1)
+	return false
+
+func _test_read_boundary() -> void:
+	if not _pair():
+		_errors.append("Cannot reconnect for read check")
+		return
+	var line := (JSON.stringify({"connection":session_connection, "kind":"ui-protocol", "message":{"kind":"chat", "text":"Rivière"}}) + "\n").to_utf8_buffer()
+	var partial := line.slice(0, line.size() - 1)
+	var before := _deliveries.size()
+	_expect(_transfer(partial) and _receive_protocol_input(line.size()), "Read short of the availability estimate")
+	_expect(frames.pending == partial and _deliveries.size() == before, "Short read changed or dispatched the prefix")
+	_expect(_transfer("\n".to_utf8_buffer()) and _receive_protocol_input(2), "Cannot complete the partial line")
+	_expect(frames.pending.is_empty() and _deliveries.size() == before + 1 and _deliveries.back() == "Rivière", "Short read lost or padded valid bytes")
+	_expect(_transfer(partial) and _receive_protocol_input(line.size()), "Cannot prime interrupted line")
+	_expect(_closed_read(), "No read failure on live EOF")
+	var detail: Dictionary = report.get("protocol_read_error", {})
+	_expect(closing and detail.get("error") == ERR_FILE_EOF and detail.get("closing") == false and detail.get("bytes") == 0, "Missing live EOF failure")
+	_expect(report.get("protocol_disconnect", {}).get("incomplete_frame_bytes") == partial.size(), "Read failure lost partial size")
+	_expect(frames.pending == partial and _deliveries.size() == before + 1, "Failed read reached the frame decoder")
+
+func _test_finish() -> void:
+	if not _pair():
+		_errors.append("Cannot reconnect for incomplete finish")
+		return
+	var ack := (JSON.stringify({"connection":session_connection, "kind":"finish-ack"}) + "\n").to_utf8_buffer()
+	var prefix := ack.slice(0, ack.size() - 1)
+	var before := _deliveries.size()
+	closing = true
+	report.failure = "Original failure"
+	_expect(_transfer(prefix) and _poll_protocol_finish(), "Cannot read partial finish")
+	_expect(_closed_read(), "No read failure on shutdown EOF")
+	_expect(not finish_acknowledged and frames.pending == prefix, "Shutdown accepted a truncated acknowledgement")
+	_expect(report.get("protocol_read_error", {}).get("closing") == true and not report.has("protocol_disconnect"), "Shutdown EOF misclassified as live loss")
+	_expect(report.failure == "Original failure", "Shutdown read error overwrote original failure")
+	if not _pair():
+		_errors.append("Cannot reconnect for full finish")
+		return
+	closing = true
+	var stale := (JSON.stringify({"connection":session_connection - 1, "kind":"finish-ack"}) + "\n").to_utf8_buffer()
+	_expect(_transfer(stale) and _poll_protocol_finish(), "Cannot check prior session acknowledgement")
+	_expect(not finish_acknowledged and report.get("stale_session_messages") == 1, "Old connection acknowledged the new session")
+	var late := (JSON.stringify({"connection":session_connection, "kind":"ui-protocol", "message":{"kind":"chat", "text":"late"}}) + "\n").to_utf8_buffer()
+	_expect(_transfer(late + prefix) and _poll_protocol_finish(), "Cannot read mixed shutdown batch")
+	_expect(not finish_acknowledged and _deliveries.size() == before and frames.pending == prefix, "Shutdown routed late HUD data")
+	_expect(_transfer("\n".to_utf8_buffer()) and _poll_protocol_finish(), "Cannot receive final delimiter")
+	_expect(finish_acknowledged and frames.pending.is_empty() and report == {"stale_session_messages":1}, "Complete acknowledgement missing on a new connection")
