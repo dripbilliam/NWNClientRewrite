@@ -14,8 +14,8 @@ var _row := -1
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
-		_controls = ["check", "check", "check", "check", "check", "row", "next", "third"]
-		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "replacement", "child", "grandchild"]
+		_controls = ["check", "check", "check", "check", "check", "check", "check", "row", "next", "third"]
+		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "replacement", "child", "grandchild"]
 	result.merge({"kind":"server-nui", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "hits":[]}, true)
 	super._ready()
 	if not is_processing(): return
@@ -434,6 +434,18 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _actor_image(probe.actor, "Player", result.returnPlayer) or probe.actor.forearmParts != 1 \
 					or probe.actor.wear != result.actorWorn.wear or probe.actor.forearmModel != "ashto_011": return
 			if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
+		"borrow armor":
+			result.armorNpc = probe.npc
+			if not probe.npc.requested or probe.npc.baseItem != 16 or not probe.npc.held: return
+			if probe.npc.rejectedWear:
+				if probe.npc.uses > result.clearNpc.uses + 8: _fail("CX refused disclosed chest equipment: " + str(probe.npc.reason))
+				return
+			if not probe.npc.dressed or probe.npc.pieces == 0 or not probe.npc.rendered or probe.npc.usesSinceBuild < 2: return
+			if not probe.npc.sameBody or not probe.npc.moving or not probe.itemWorn: return
+		"clear armor":
+			result.clearArmor = probe.npc
+			if not _redressed(probe.npc, "Creature", result.armorNpc) or probe.npc.wear != "" \
+					or probe.npc.dressed or probe.npc.rejectedWear or probe.npc.waiting or not probe.itemWorn: return
 			result.beforeMove = _item_state(probe)
 			result.beforeMove.houndVisits = probe.houndVisits
 			result.beforeMove.retiredHounds = probe.houndRetired

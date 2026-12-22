@@ -221,7 +221,7 @@ function equipDagger(script, player, right, header, itemType) {
 
 // Each real root check watch can advance at most one stage. Keep the dagger
 // bind unchanged through both server actions so CX sees the same object ID.
-function wearWatch(script, player, right, creatureType, itemType, longsword, shieldLook, swordLook) {
+function wearWatch(script, player, right, chest, creatureType, itemType, longsword, shieldLook, swordLook) {
   const module = call('GetModule');
   const item = call('GetLocalObject', module, daggerKey);
   const ground = call('GetLocalObject', module, groundKey);
@@ -291,6 +291,10 @@ function wearWatch(script, player, right, creatureType, itemType, longsword, shi
         script.bindText(player, 'actor_wear', shieldLook);
         advance();
       }));
+      stage(6, advance => equipped(() => {
+        script.bindText(player, 'doll_wear', '');
+        advance();
+      }));
     }, () => {
       stage(1, advance => equipped(() => withGroundSword(() => {
         // Leave both ground bindings intact through withdrawal. Only destroy
@@ -308,6 +312,17 @@ function wearWatch(script, player, right, creatureType, itemType, longsword, shi
       stage(3, advance => script.whenEqual(call('GetIsObjectValid', hand), 0, 0x20, () => {
         script.assign(player, () => script.statement(call('ActionEquipItem', item, right)));
         advance();
+      }));
+      stage(5, advance => equipped(() => {
+        // Borrow the actual chest piece for the NPC preview only. Neither
+        // inventory may change until the later scripted equipment test.
+        const armor = call('GetLocalObject', module, chestKey);
+        withOwnedItem(script, player, armor, () => {
+          script.whenEqual(call('GetItemInSlot', chest, player), armor, 0x22, () => {
+            script.bindText(player, 'doll_wear', call('ObjectToString', armor));
+            advance();
+          });
+        });
       }));
     });
   });
@@ -423,7 +438,7 @@ function events(source, api, header, missingSword, shieldLook, swordLook) {
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
-        wearWatch(event, player, right, Number(creature[1]), itemType, longsword, shieldLook, swordLook);
+        wearWatch(event, player, right, chest, Number(creature[1]), itemType, longsword, shieldLook, swordLook);
       });
     });
   });

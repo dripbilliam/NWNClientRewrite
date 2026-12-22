@@ -123,6 +123,7 @@ internal sealed class ServerNuiProbe
         bool held = requested && LiveClient.NuiTrialWorn(sourceId);
         bool freshOwner = false, bound = false, waiting = false, handEmpty = false;
         int viewIndex = -1;
+        bool dressed = false;
         var rightModels = new List<string>();
         var liveRight = new List<string>();
         // CX part indices are absolute in the scene database. Each root
@@ -163,6 +164,7 @@ internal sealed class ServerNuiProbe
             texture = slot.TargetTex;
             rendered = slot.Rendered;
             waiting = slot.Gear.Waiting;
+            dressed = slot.Gear.Dress.Armor;
             var hand = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.RightHand);
             handEmpty = hand.Selected == null && hand.Equipped == null;
             bound = source != null && hand.Text == wear && ReferenceEquals(hand.Equipped?.Owner, source);
@@ -249,7 +251,7 @@ internal sealed class ServerNuiProbe
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
-            rightModels, liveRight, sameBody, requested, held, bound, waiting, handEmpty, disclosed = source != null,
+            rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,
             headModel, liveHead, headRows, separateHead, rejectedWear = refusal != null, reason = refusal?.Reason,
             baseItem = source?.BaseItem, freshOwner };
     }

@@ -2066,7 +2066,7 @@ async function finish(reason){
  let associateReader;
  if(hudFixture){
   const fixture=serverNuiFixture?'GodotNui6':combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=serverNuiModelFixture?'97170fb30f4de37268d5a2a83cd2ad982608edae6bba4ead806e063875cfcafb':
+  const hash=serverNuiModelFixture?'b7bdbc1a0dec4d46b5953ca457aeefa747886d6e44eaa3509a1023aa5988b33c':
    serverNuiLookFixture?'43526dc8bce8bff07e62fc42ee0e8753f762419f48e47516953eb95e8d2c0b1d':
    serverNuiItemFixture?'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa':
    serverNuiFixture?'71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70bd869b':
