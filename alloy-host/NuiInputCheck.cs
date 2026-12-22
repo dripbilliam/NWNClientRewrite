@@ -414,6 +414,8 @@ internal static class NuiInputCheck
             ServerNuiCheck.Run(vk, scene, log, juiPath, Path.Combine(Path.GetDirectoryName(childPath)!, "session.json"), installedLabel);
             if (Capabilities.Collect("0").Any(p => p.Name is "cx_cap_itemicon" or "cx_cap_lookicon"))
                 throw new InvalidOperationException("Retired NUI session retained an item capability.");
+            // Only the native module run attaches the actual UI host.
+            if (installedLabel != null) CheckHeldAnnouncements(log);
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
         }
         finally { AlloyRenderer.ClosePreview(); }
@@ -421,6 +423,45 @@ internal static class NuiInputCheck
             NuiFlush.StandaloneLive || FrameDelta.Ready)
             throw new InvalidOperationException("The NUI preview retained its device or window.");
         return "NUI verified for two native owners with CX window policy, widget hits, one native button press, a submitted resource label and an empty frame each.";
+    }
+
+    // Exercise two consecutive native connections, including CX's own
+    // change subscriptions. A temporary hold never writes player settings.
+    private static void CheckHeldAnnouncements(ExtenderLog log)
+    {
+        static bool Held(string name) => name is "cx_cap_heldimage" or "cx_cap_heldpick";
+        var knob = NuiKnobs.HeldImage;
+        if (!knob.V || knob.Enforced || Capabilities.Collect("0").Any(p => Held(p.Name)))
+            throw new InvalidOperationException("Expected a clean held-image service.");
+        for (int i = 0; i < 2; ++i)
+        {
+            using (var session = new ServerNuiSession(log,
+                _ => throw new InvalidOperationException("Unexpected text lookup."),
+                _ => throw new InvalidOperationException("Unexpected item lookup.")))
+            {
+                session.StartHeld(log);
+                List<(string, int)> sent = [];
+                try
+                {
+                    Capabilities.Advertise((name, value) => { if (Held(name)) sent.Add((name, value)); });
+                    if (!knob.Enforce("0")) throw new InvalidOperationException("Held-image hold rejected.");
+                    knob.Release();
+                    if (!sent.SequenceEqual(new[] {
+                        ("cx_cap_heldpick", 2), ("cx_cap_heldimage", 3),
+                        ("cx_cap_heldpick", 0), ("cx_cap_heldimage", 0),
+                        ("cx_cap_heldpick", 2), ("cx_cap_heldimage", 3) }))
+                        throw new InvalidOperationException($"Held-image announcements [{string.Join(", ", sent)}].");
+                }
+                finally
+                {
+                    Capabilities.DisconnectStandalone();
+                    if (knob.Enforced) knob.Release();
+                }
+            }
+            if (Capabilities.Collect("0").Any(p => Held(p.Name)))
+                throw new InvalidOperationException("Retired NUI session retained a held-image capability.");
+        }
+        Console.WriteLine("NUI heldpick/heldimage: two admissions, each 2/3, 0/0, 2/3, disconnected.");
     }
 
     private static void VerifyOwners(VkBackend vk, InstalledScene scene, JsonDocument jui, JsonDocument child,

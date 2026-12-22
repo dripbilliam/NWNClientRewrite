@@ -682,6 +682,10 @@ function verifyAudio(audio, mirror) {
 // Original CX draws the pickup before a server confirmation. Both model
 // cases use the same held key. Only the portrait's window binding changes.
 function verifyHeld(p, trial) {
+ const caps = p?.announcements;
+ if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 4 ||
+     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3]].every(
+      ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
  const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
   'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear','heldCloak','heldCloakClear','heldCover',
   'portraitInitial','portraitOff','portraitRestored'];
