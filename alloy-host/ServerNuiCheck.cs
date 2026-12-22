@@ -90,6 +90,7 @@ internal sealed class ServerNuiProbe
         public float[] First { get; } = first;
         public float[] Last { get; set; } = first;
         public int Samples { get; set; } = 1;
+        public float Opacity { get; set; }
     }
 
     private static float[]? HighlightOf(DbId scene, DbId owner)
@@ -122,13 +123,20 @@ internal sealed class ServerNuiProbe
     {
         var scene = PreviewScene(owner);
         var color = HighlightOf(scene, owner) ?? throw new InvalidOperationException("Missing CX preview highlight.");
-        if (!_colorPulse.TryGetValue(owner, out var read)) _colorPulse.Add(owner, new(scene, color));
+        // KeepShown can restore opaque white immediately after Submit.
+        // Read all three CX writes at publication, before that decision.
+        var tint = SceneDb.ObjTint[owner.Index];
+        var rgb = new System.Numerics.Vector3(color[0], color[1], color[2]);
+        if (SceneDb.ObjEmissive[owner.Index] != rgb || new System.Numerics.Vector3(tint.X, tint.Y, tint.Z) != rgb)
+            throw new InvalidOperationException("Preview highlight disagrees with illumination or tint.");
+        if (!_colorPulse.TryGetValue(owner, out var read)) _colorPulse.Add(owner, read = new(scene, color));
         else
         {
             if (scene != read.Scene) throw new InvalidOperationException("NUI highlight changed scenes.");
             read.Last = color;
             ++read.Samples;
         }
+        read.Opacity = tint.W;
     }
 
     // Listed lights have no physical world effect ID. Keep the actual CX
@@ -618,7 +626,7 @@ internal sealed class ServerNuiProbe
             pulse = check.Parts.Length > 0 && _pulse.TryGetValue(check.Parts[0], out var read)
                 ? new { first = read.First, lowest = read.Lowest, last = read.Last } : null,
             colorPulse = check.Parts.Length > 0 && _colorPulse.TryGetValue(check.Parts[0], out var color)
-                ? new { first = color.First, last = color.Last, samples = color.Samples } : null,
+                ? new { first = color.First, last = color.Last, samples = color.Samples, opacity = color.Opacity } : null,
             worldHighlight = live.Length > 0 && LiveClient.FrameArea is { } area ? HighlightOf(area.Scene, live[0]) : null,
             releasedEffect = !check.LastEffect.IsNull && !SceneDb.Objects.Valid(check.LastEffect),
             armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,
@@ -1014,7 +1022,22 @@ internal sealed class ServerNuiProbe
                 {
                     var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(_hound, 0));
                     houndClip = run.Clip?.Name;
+                    // A new model starts with the database gate on. The
+                    // shell byte is written by an explicit animation command.
+                    int enabled = 0, shellEnabled = 0;
+                    foreach (DbId piece in pieces)
+                    {
+                        var gob = new CX.Engine.Gob(CX.Alloy.Seam.Facade.ObjectShell(piece));
+                        if (gob.SeamAnimEnabled != 0) ++shellEnabled;
+                        if (DbAnim.IsAnimating(piece)) ++enabled;
+                    }
+                    var tint = SceneDb.ObjTint[_hound.Index];
+                    var emission = SceneDb.ObjEmissive[_hound.Index];
                     sampleRun = new { shell = _hound.Value, clip = houndClip, rate = run.Rate, time = run.Time,
+                        enabled, shellEnabled, pieces = pieces.Length, uses = _houndUses, rows = _effectWrites.GetValueOrDefault(_hound),
+                        highlight = HighlightOf(PreviewScene(_hound), _hound),
+                        tint = new float[] { tint.X, tint.Y, tint.Z, tint.W },
+                        emission = new float[] { emission.X, emission.Y, emission.Z },
                         loop = (run.Flags & RunFlags.Loop) != 0, retired = _houndRetired };
                     if (!string.IsNullOrEmpty(houndClip))
                     {

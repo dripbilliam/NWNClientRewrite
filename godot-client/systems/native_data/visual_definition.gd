@@ -218,7 +218,7 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 	var cessation := _program_id(programs[2])
 	var names: Array = chosen.names
 	var output := [str(names[0]).to_lower(), str(names[1]).to_lower(), str(names[2]).to_lower(),
-		0, 1.0, 0, 1.0, 1.0, 1.0, chosen.orient, ""]
+		0, 1.0, 0, 1.0, 1.0, 1.0, chosen.orient, "", 0, 0]
 	var duration := _program_id(programs[1])
 	if duration == 65535:
 		if cessation != 65535: return -1
@@ -250,6 +250,20 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 		if not program.string.param1.found or texture.strip_edges().is_empty() \
 				or "." in texture or "/" in texture or "\\" in texture: return -1
 		output[10] = texture
+		return output
+	# A static slot-3 submission has no pulse owner. The two final
+	# flags request scene highlight and the creature animation gate.
+	if kind == 13:
+		output[12] = 1
+		return output
+	if kind == 3:
+		if not color_targetable(tables.appearance, appearance): return -1
+		output[5] = 1
+		for i in 3:
+			var channel: Dictionary = program.float["param" + str(i + 1)]
+			if not channel.found or not is_finite(float(channel.value)): return -1
+			output[6 + i] = float(channel.value)
+		output[11] = 1
 		return output
 	if kind == 6:
 		if not color_targetable(tables.appearance, appearance): return -1

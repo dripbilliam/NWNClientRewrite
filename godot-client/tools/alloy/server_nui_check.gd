@@ -26,6 +26,7 @@ func _ready() -> void:
 		_focused_trial = OS.get_environment("NWNANALOG_NUI_TRIAL_FOCUS") == "1"
 		result.held = {}
 		result.poseForms = []
+		result.auraForms = []
 		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror", "replacement", "child", "grandchild"]
 		_controls = []
 		for i in _responses.size() - 3: _controls.append("check")
@@ -73,6 +74,36 @@ func _hound(probe: Dictionary) -> bool:
 	return probe.houndTarget == "app:179" and probe.houndAnim == "ctaunt" and probe.houndRows > 179 \
 			and probe.houndRace == "c_hellhound" and probe.houndMesh == probe.houndRace \
 			and probe.houndClip == "ctaunt" and probe.houndMoved and probe.houndTexture > 0 and probe.houndUses > 1
+
+const AURA_STEPS := ["effects", "clear effects", "bad effect", "release shield"]
+var _aura_start := {}
+
+func _aura(probe: Dictionary, index: int) -> bool:
+	var run: Variant = probe.get("sampleRun")
+	if not run is Dictionary or run.shell != result.poseForms[0].shell or run.retired != result.poseForms[0].retired \
+			or run.clip != "ctaunt" or run.rate != 1 or not run.loop or not is_finite(run.time): return false
+	var rgb: Array = [[0,1,0], [], [1,0,0], []][index]
+	if run.pieces != 4 or run.shellEnabled != run.enabled or run.enabled != (0 if index == 0 else 4): return false
+	if rgb.is_empty():
+		if run.rows != null or run.highlight != null or not _same_rows(run.emission, [0,0,0]) \
+				or not _same_rows(run.tint, [1,1,1,1]): return false
+	else:
+		if not _same_rows(run.rows, [549,352] if index == 0 else [548]) or not _same_rows(run.highlight, rgb) \
+				or not _same_rows(run.emission, rgb) or not _same_rows(run.tint, rgb + [1]): return false
+	if _aura_start.is_empty():
+		_aura_start = run.duplicate(true)
+		return false
+	if run.uses < _aura_start.uses + 3: return false
+	if index == 0 and run.time != _aura_start.time:
+		_fail("Disabled CX pose advanced during a preview freeze")
+		return false
+	if index != 0 and run.time == _aura_start.time: return false
+	run = run.duplicate(true)
+	run.start = _aura_start.time
+	run.firstUse = _aura_start.uses
+	result.auraForms.append(run)
+	_aura_start = {}
+	return true
 
 const POSE_STEPS := ["clear dagger", "borrow armor", "clear armor", "borrow cloak"]
 var _pose_start := {}
@@ -1269,7 +1300,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 					or probe.actor.dollTint != [1.0, 1.0, 1.0, 1.0] or probe.actor.worldTint != result.beforeEffects.worldTint:
 				_fail("Incorrect player preview or live tint after CX effect bind")
 				return
-			if not _color_pulse(probe.actor, 0): return
+			if not _color_pulse(probe.actor, 0) or probe.actor.colorPulse.opacity != 0.5: return
 			if not _listed_lights(probe.actor, [175,243,153], 0, result.beforeEffects): return
 			if not _shield_clips(probe.actor, 0, true): return
 			if not _preview_audio(ui, 0, false): return
@@ -1297,7 +1328,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _shield_clips(probe.actor, 1, true): return
 			# The installed quick pulse reaches its authored minimum before rising again.
 			var pulse: Variant = probe.actor.pulse
-			if pulse == null or not is_equal_approx(pulse.lowest, 0.3) or pulse.last <= 0.4: return
+			if pulse == null or not is_equal_approx(pulse.lowest, 0.3) or pulse.last <= 0.4 or probe.actor.colorPulse.opacity != pulse.last: return
 			if not _preview_audio(ui, 1, true): return
 		"release shield":
 			result.releaseShield = probe.actor
@@ -1420,6 +1451,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			_fail("Unexpected trial step")
 			return
 	if result.has("held") and HELD_STEPS.has(step) and not result.held.has(step) and not _held_ready(ui, probe, step): return
+	if result.has("auraForms") and step in AURA_STEPS and not _aura(probe, AURA_STEPS.find(step)): return
 	if result.has("poseForms") and step in POSE_STEPS and not _pose_form(probe, POSE_STEPS.find(step)): return
 	if step == "clear cloak" and not result.has("drag"):
 		result.drag = []

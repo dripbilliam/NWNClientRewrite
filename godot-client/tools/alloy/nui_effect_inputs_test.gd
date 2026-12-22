@@ -100,12 +100,12 @@ func _check_audio() -> void:
 func _check_pulses(input, tables: Dictionary, settings: Dictionary) -> void:
 	var first = input.preview(0, 4, false, tables, settings)
 	var second = input.preview(0, 4, true, tables, settings)
-	if not first is Array or not second is Array or first.size() != 12 or second.size() != 12:
+	if not first is Array or not second is Array or first.size() != 14 or second.size() != 14:
 		_check(false, "Missing Type 5 preview pulse")
 		return
-	_check(first.slice(0,11) == ["","","",0,1.0,1,0.25,0.5,1.0,0,""], "Timed attach did not preserve the vector")
-	var pulse = first[11]
-	var other = second[11]
+	_check(first.slice(0,13) == ["","","",0,1.0,1,0.25,0.5,1.0,0,"",0,0], "Timed attach did not preserve the vector")
+	var pulse = first[13]
+	var other = second[13]
 	_check(pulse is RefCounted and other is RefCounted and pulse != other, "Shared pulse owner")
 	_check(not pulse.published() and pulse.advance(-1) == null and pulse.advance(INF) == null \
 		and pulse.advance(NAN) == null and not pulse.published(), "Invalid pulse input advanced the clock")
@@ -136,6 +136,17 @@ func _check_colors() -> void:
 		visuals[512 + i] = {"ProgFX_Duration":str(500 + i)}
 		programs[500 + i] = {"Type":"6", "param1":str(1 - i % 2), "param2":"0", "param3":str(i % 2),
 			"param4":"1", "param5":"1", "param6":"1", "param7":"1000"}
+	visuals[1] = {"ProgFX_Duration":"1"}
+	visuals[2] = {"ProgFX_Duration":"2"}
+	programs[1] = {"Type":"3","param1":"0.125","param2":"0.5","param3":"1.0"}
+	programs[2] = {"Type":"13"}
+	_check(input.preview(0, 1, true, tables, settings) == ["","","",0,1.0,1,0.125,0.5,1.0,0,"",1,0], "Static aura color")
+	_check(input.preview(0, 2, false, tables, settings) == ["","","",0,1.0,0,1.0,1.0,1.0,0,"",0,1], "Animation gate")
+	for appearance in [1, 2]:
+		_check(input.preview(appearance, 1, false, tables, settings) == -1, "Untargetable aura admitted")
+	visuals[3] = {"ProgFX_Duration":"3"}
+	programs[3] = {"Type":"3","param1":"1","param2":"0"}
+	_check(input.preview(0, 3, true, tables, settings) == -1, "Incomplete aura color")
 	programs[502].param7 = "0"
 	programs[503].erase("param1")
 	for appearance in [1, 2]:
@@ -144,11 +155,11 @@ func _check_colors() -> void:
 		_check(input.preview(0, row, true, tables, settings) == -1, "Invalid Type 6 program admitted")
 	var first: Variant = input.preview(0, 512, true, tables, settings)
 	var other: Variant = input.preview(0, 513, false, tables, settings)
-	if not first is Array or not other is Array or first.size() != 12 or other.size() != 12:
+	if not first is Array or not other is Array or first.size() != 14 or other.size() != 14:
 		_check(false, "Missing Type 6 preview color")
 		return
-	var red = first[11]
-	var blue = other[11]
+	var red = first[13]
+	var blue = other[13]
 	_check(red is RefCounted and blue is RefCounted and red != blue, "Shared color owner")
 	_check(not red.published() and red.advance(-1) == null and red.advance(INF) == null \
 		and red.advance(NAN) == null and not red.published(), "Invalid color update accepted")
@@ -163,7 +174,7 @@ func _check_colors() -> void:
 	red = null
 	_check(old.get_ref() == null and blue.advance(0.0) == Vector3(0.5, 0.5, 1) and blue.published(),
 		"Clearing a preview retained or disturbed a color")
-	var fresh = input.preview(0, 512, true, tables, settings)[11]
+	var fresh = input.preview(0, 512, true, tables, settings)[13]
 	_check(fresh.advance(0.25) == Vector3.RIGHT and fresh.published(), "Reused color retained old phase")
 	_check(fresh.advance(4294967.296) == Vector3(1, 0.25, 0.25) and fresh.published() \
 		and fresh.advance(0.0) == Vector3(1, 0.25, 0.25) and fresh.published(), "Color step did not wrap at 32 bits")
@@ -225,11 +236,11 @@ func _check_listed_lights() -> void:
 	for i in 3:
 		var row: int = [175,243,153][i]
 		var result: Variant = input.preview(0, row, true, tables, settings, prior)
-		if not result is Array or result.size() != 12 or not result[11] is Array or result[11].size() != 9:
+		if not result is Array or result.size() != 14 or not result[13] is Array or result[13].size() != 9:
 			_check(false, "Missing listed light " + str(row))
 			return
-		var light: Array = result[11]
-		_check(result.slice(0,11) == ["","","",0,1.0,0,1.0,1.0,1.0,0,""], "Light changed unrelated inputs")
+		var light: Array = result[13]
+		_check(result.slice(0,13) == ["","","",0,1.0,0,1.0,1.0,1.0,0,"",0,0], "Light changed unrelated inputs")
 		_check(light == ["fx_light_clr", ["White_15m","Low_Light_Vision","Blue_5m"][i], 1.0,
 			"root", "headconjure", 0.75, 0.5, [20,52,20][i], expected[i]], "Wrong listed light state")
 		_check(prior.size() == i * 2, "Light publication mutated the viewport's admission")
@@ -237,8 +248,8 @@ func _check_listed_lights() -> void:
 		prior.append(light[7])
 	# CX clears the old set on rewear. No ordering state may survive the prior array.
 	prior.clear()
-	_check(input.preview(0, 175, false, tables, settings, prior)[11][8] == expected[0], "Cleared light retained a competitor")
-	_check(input.preview(0, 243, true, tables, settings)[11][8] == PackedByteArray([0]), "Preview gained controlled light")
+	_check(input.preview(0, 175, false, tables, settings, prior)[13][8] == expected[0], "Cleared light retained a competitor")
+	_check(input.preview(0, 243, true, tables, settings)[13][8] == PackedByteArray([0]), "Preview gained controlled light")
 	for pair in [[175],[-1,20],[244,20],[175,-1],[175,256]]:
 		_check(input.preview(0, 175, true, tables, settings, PackedInt32Array(pair)) == null, "Invalid prior light accepted")
 	programs[0] = {"Type":"5"}
@@ -255,7 +266,7 @@ func _check_listed_lights() -> void:
 		_check(input.preview(0, 0, true, tables, settings) == -1, "Unsupported light accepted")
 	visuals[0] = {"ProgFX_Duration":"302", "Imp_Impact_Node":"Hit"}
 	var mixed: Variant = input.preview(0, 0, true, tables, settings)
-	_check(mixed is Array and mixed[1] == "hit" and mixed.size() == 12, "Light displaced its impact model")
+	_check(mixed is Array and mixed[1] == "hit" and mixed.size() == 14, "Light displaced its impact model")
 
 func _init() -> void:
 	var chat := Chat.new()
@@ -289,15 +300,15 @@ func _init() -> void:
 	var settings := {"quality64":1, "violence40":2}
 	for appearance in 3:
 		var models: Variant = input.preview(appearance, 0, true, tables, settings)
-		_check(models == [["medium","large","huge"][appearance], "impact", "head", 0, 1.0, 0, 1.0, 1.0, 1.0, 1, ""], "Model slots or orientation changed")
+		_check(models == [["medium","large","huge"][appearance], "impact", "head", 0, 1.0, 0, 1.0, 1.0, 1.0, 1, "", 0, 0], "Model slots or orientation changed")
 	_check(input.preview(0, 0, false, tables, settings) == input.preview(0, 0, true, tables, settings), "Sound changed the model selection")
 	var sounds := Definition.start_sounds(tables.visualeffects, 0)
 	_check(not sounds.SoundImpact.found and sounds.SoundDuration.found and sounds.SoundDuration.value == "loop", "Duration name lost")
 	_check(input.preview(0, 0, true, tables, {"quality64":0,"violence40":2}).slice(0,3) == ["reduced","reduced","reduced"], "Low quality selection")
 	# The ordinary medium-root lookup only fills an empty root slot on its second pass.
 	_check(input.preview(0, 0, true, tables, {"quality64":1,"violence40":1}).slice(0,3) == ["medium","soft","cap"], "Low violence selection")
-	_check(input.preview(0, 2, false, tables, settings) == ["","","",1,0.5,1,0.25,0.5,1.0,0,""], "Constant alpha and vector")
-	_check(input.preview(0, 3, false, tables, settings) == ["","","",1,1.0,0,1.0,1.0,1.0,0,""], "Absent vector")
+	_check(input.preview(0, 2, false, tables, settings) == ["","","",1,0.5,1,0.25,0.5,1.0,0,"",0,0], "Constant alpha and vector")
+	_check(input.preview(0, 3, false, tables, settings) == ["","","",1,1.0,0,1.0,1.0,1.0,0,"",0,0], "Absent vector")
 	_check_pulses(input, tables, settings)
 	_check_colors()
 	for row in [5,6,7,8]:
@@ -306,13 +317,13 @@ func _init() -> void:
 	for column in ["SoundImpact", "SoundDuration"]:
 		tables.visualeffects.orderedRows[8] = {column:"sound"}
 		for muted in [false, true]:
-			_check(input.preview(0, 8, muted, tables, settings) == ["","","",0,1.0,0,1.0,1.0,1.0,0,""], "Sound-only admission")
+			_check(input.preview(0, 8, muted, tables, settings) == ["","","",0,1.0,0,1.0,1.0,1.0,0,"",0,0], "Sound-only admission")
 	tables.visualeffects.orderedRows[8] = {"SoundImpact":"****", "SoundDuration":"", "SoundCessation":"end"}
 	_check(input.preview(0, 8, false, tables, settings) == -1, "Cessation started a preview")
 	tables.visualeffects.orderedRows.append({"ProgFX_Duration":"5"})
 	tables.progfx.orderedRows.append({"Type":"1", "param1":"vdu_tex_stone"})
 	var stone: Variant = input.preview(0, 9, true, tables, settings)
-	_check(stone == ["","","",0,1.0,0,1.0,1.0,1.0,0,"vdu_tex_stone"], "Texture-only program needs its authored resource")
+	_check(stone == ["","","",0,1.0,0,1.0,1.0,1.0,0,"vdu_tex_stone",0,0], "Texture-only program needs its authored resource")
 	tables.visualeffects.orderedRows.append({"ProgFX_Duration":"6"})
 	tables.progfx.orderedRows.append({"Type":"1"})
 	_check(input.preview(0, 10, true, tables, settings) == -1, "A texture program without a texture was admitted")

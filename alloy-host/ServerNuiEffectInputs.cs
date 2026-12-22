@@ -7,13 +7,14 @@ namespace NWNAnalog.AlloyHost;
 // The caller lends these buffers only for this invocation. The ordered
 // (visual row, scope) pairs belong to this preview, not the world actor.
 [StructLayout(LayoutKind.Sequential)]
-public unsafe struct NuiListedLightInput
+public unsafe struct NuiProgramInput
 {
     internal byte* Model, Clip, Anchor, Head;
     internal int* Prior;
     internal byte* Attached;
     internal int Count, Scope;
     internal float Speed, Forward, Up;
+    internal byte Highlight, Freeze;
 }
 
 // One physical effect per synchronous callback. A null Model denotes no light.
@@ -251,7 +252,7 @@ internal sealed unsafe partial class ChatConnection
     private readonly delegate* unmanaged<nint, float, float*, int, int> _pulseAdvance;
     private readonly delegate* unmanaged<nint, int> _pulsePublished;
     private readonly delegate* unmanaged<long, int> _effectRows;
-    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiListedLightInput*, int> _effect;
+    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiProgramInput*, int> _effect;
 
     private readonly delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> _effectSources;
 
@@ -323,7 +324,8 @@ internal sealed unsafe partial class ChatConnection
 
     internal bool TryNuiEffect(int appearance, ushort row, byte part, bool mute,
         ReadOnlySpan<int> prior, Span<byte> attached, out NuiModelVfx.SourceLight? listed, out int scope,
-        out string root, out string impact, out string head, out string texture, out float? alpha, out Vector3? tint, out bool orient, out NuiPulseOwner? pulse)
+        out string root, out string impact, out string head, out string texture, out float? alpha, out Vector3? tint,
+        out bool highlight, out bool freeze, out bool orient, out NuiPulseOwner? pulse)
     {
         if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
             throw new InvalidOperationException("Retired NUI effect owner.");
@@ -344,7 +346,7 @@ internal sealed unsafe partial class ChatConnection
         byte* clip = stackalloc byte[capacity];
         byte* anchor = stackalloc byte[capacity];
         byte* socket = stackalloc byte[capacity];
-        NuiListedLightInput light = new()
+        NuiProgramInput light = new()
         {
             Model = model, Clip = clip, Anchor = anchor, Head = socket, Count = count, Scope = -1
         };
@@ -359,6 +361,8 @@ internal sealed unsafe partial class ChatConnection
         }
         listed = null;
         scope = light.Scope;
+        highlight = light.Highlight != 0;
+        freeze = light.Freeze != 0;
         if (status == 0)
         {
             root = impact = head = texture = "";

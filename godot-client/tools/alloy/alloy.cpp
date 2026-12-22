@@ -102,15 +102,16 @@ using NuiPulseAdvance = int (*)(void*, float, float*, int);
 using NuiPulsePublished = int (*)(void*);
 using NuiModelPhase = int (*)(int64_t, int, float, void**);
 using NuiModelStep = int (*)(void*, float);
-struct NuiListedLightInput {
+struct NuiProgramInput {
  char *model, *clip, *anchor, *head;
  const int32_t* prior;
  uint8_t* attached;
  int count, scope;
  float speed, forward, up;
+ uint8_t highlight, freeze;
 };
-static_assert(sizeof(NuiListedLightInput) == 72);
-using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, char*, int, int*, float*, int*, float*, int*, void**, NuiListedLightInput*);
+static_assert(sizeof(NuiProgramInput) == 72);
+using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, char*, int, int*, float*, int*, float*, int*, void**, NuiProgramInput*);
 using NuiArmor = int (*)(int64_t, const uint32_t*, int, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, const uint32_t*, const void*, int, char*, char*, float*, int*, char*, int*, char*,
                                  int*, int*, char*, int, int32_t*, int*, int*, int*, int*, int*);
@@ -1491,7 +1492,7 @@ int nui_effect_rows(int64_t view) noexcept {
 
 int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mute,
                char* root, char* impact, char* head, char* texture, int capacity, int* has_alpha, float* alpha,
-               int* has_vector, float* tint, int* orient, void** pulse, NuiListedLightInput* light) noexcept {
+               int* has_vector, float* tint, int* orient, void** pulse, NuiProgramInput* light) noexcept {
  try {
   if (!current_chat(view) || appearance < 0 || appearance > UINT16_MAX || (mute != 0 && mute != 1) ||
       !root || !impact || !head || !texture || capacity <= 0 || !has_alpha || !alpha || !has_vector || !tint || !orient || !pulse || *pulse ||
@@ -1506,7 +1507,7 @@ int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mut
   if (type_of(result.data) == GDEXTENSION_VARIANT_TYPE_INT && result.integer() == -1) return 0;
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
   const auto fields = Variant(result, "size", nullptr, 0).integer();
-  if (fields != 11 && fields != 12) return -1;
+  if (fields != 13 && fields != 14) return -1;
   auto resource = [&](const Variant& source, int field, char* dst) {
    Variant name(source, field);
    dst[0] = 0;
@@ -1531,8 +1532,12 @@ int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mut
   if (!resource(result, 0, root) || !resource(result, 1, impact) || !resource(result, 2, head) || !resource(result, 10, texture) ||
       !flag(3, has_alpha) || !scalar(result, 4, alpha) ||
       !flag(5, has_vector) || !scalar(result, 6, tint) || !scalar(result, 7, tint + 1) || !scalar(result, 8, tint + 2) || !flag(9, orient)) return -1;
-  if (fields == 12) {
-   auto owner = std::make_unique<Variant>(result, 11);
+  int highlight, freeze;
+  if (!flag(11, &highlight) || !flag(12, &freeze) || (highlight && !*has_vector)) return -1;
+  light->highlight = static_cast<uint8_t>(highlight);
+  light->freeze = static_cast<uint8_t>(freeze);
+  if (fields == 14) {
+   auto owner = std::make_unique<Variant>(result, 13);
    if (type_of(owner->data) == GDEXTENSION_VARIANT_TYPE_ARRAY) {
     if (Variant(*owner, "size", nullptr, 0).integer() != 9 ||
         !resource(*owner, 0, light->model) || !*light->model || !resource(*owner, 1, light->clip) || !*light->clip ||

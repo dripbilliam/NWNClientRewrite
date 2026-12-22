@@ -106,7 +106,7 @@ function chat(source, api, swordLook, withModel, header) {
       row.children.push({ type: 'image', id: 'model_hound', value: '@model:hound',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: { bind: 'sample_target' }, size: '280x300', wear: swordLook, pitch: 8, yaw: 290, anim: { bind: 'hound_pose' },
-          animspeed: { bind: 'hound_speed' }, animloop: { bind: 'hound_loop' }, fit: 1.3 } } });
+          animspeed: { bind: 'hound_speed' }, animloop: { bind: 'hound_loop' }, vfx: { bind: 'hound_fx' }, fit: 1.3 } } });
     }
   }
   const script = new OracleScript(api);
@@ -523,12 +523,14 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       stage(20, advance => equipped(() => script.removeTagged(player, tag(153), advance)));
       stage(12, advance => equipped(() => {
         materials(2);
+        script.bindText(player, 'hound_fx', '548');
         script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'actor_mute', call('JsonInt', 0)));
         script.bindText(player, 'actor_fx', '147,295,465,175,513,65000');
         advance();
       }));
       stage(10, advance => equipped(() => {
         materials(0);
+        script.bindText(player, 'hound_fx', '549,352');
         withCarrier(player, () => dragPolicy(false));
         script.bindText(player, 'actor_fx', effects + ',351,175,243,153,512');
         advance();
@@ -608,11 +610,13 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(13, advance => equipped(() => {
+        script.bindText(player, 'hound_fx', '');
         script.bindText(player, 'actor_fx', '');
         advance();
       }));
       stage(11, advance => equipped(() => {
         materials(1);
+        script.bindText(player, 'hound_fx', '');
         script.bindText(player, 'actor_fx', '');
         advance();
       }));

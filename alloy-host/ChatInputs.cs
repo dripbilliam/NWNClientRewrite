@@ -90,7 +90,7 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, uint, int, byte*, int, int> materialParams,
         delegate* unmanaged<long, int> effectRows,
-        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiListedLightInput*, int> effect,
+        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiProgramInput*, int> effect,
         delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources,
         delegate* unmanaged<long, int, nint> effectCurves,
         delegate* unmanaged<nint, int, float*, int> curveSample,
@@ -113,7 +113,7 @@ public static unsafe partial class LiveClient
                 effectCurves == null || curveSample == null || curveRelease == null ||
                 effectAudio == null || audioMove == null || audioRelease == null ||
                 pulseAdvance == null || pulsePublished == null || modelPhase == null || modelStep == null ||
-                sizeof(NuiWorldItemInput) != 104 || sizeof(NuiEffectSourceInput) != 88 || sizeof(NuiListedLightInput) != 72)
+                sizeof(NuiWorldItemInput) != 104 || sizeof(NuiEffectSourceInput) != 88 || sizeof(NuiProgramInput) != 72)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
@@ -418,7 +418,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, uint, int, byte*, int, int> materialParams,
         delegate* unmanaged<long, int> effectRows,
-        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiListedLightInput*, int> effect,
+        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiProgramInput*, int> effect,
         delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources,
         delegate* unmanaged<long, int, nint> effectCurves,
         delegate* unmanaged<nint, int, float*, int> curveSample,

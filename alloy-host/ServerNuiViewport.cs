@@ -106,6 +106,9 @@ internal sealed partial class LiveArea
         private readonly List<NuiPulseOwner> _pulses = [];
         private Vector4? _unshifted;
         private bool _highlighted;
+        private Vector3? _unlit;
+        private float? _effectAlpha;
+        private bool _frozen;
         private bool _disposed;
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
@@ -353,7 +356,7 @@ internal sealed partial class LiveArea
                 }
                 if (!chat.TryNuiEffect(appearance, row, part, mute, priorLights, attached, out var listed, out int scope,
                     out string root, out string impact, out string head, out string texture, out float? alpha,
-                    out Vector3? tint, out orient, out pulse)) return false;
+                    out Vector3? tint, out bool highlight, out bool freeze, out orient, out pulse)) return false;
                 if (listed.HasValue && source != null) return false;
                 if (!Mount(root, "root") || !Mount(impact, "impact") || !Mount(head, "head")) return false;
                 if (texture.Length != 0)
@@ -369,12 +372,8 @@ internal sealed partial class LiveArea
                     listedRider = StartLight(input);
                     if (listedRider.IsNull) return false;
                 }
-                if (alpha.HasValue || tint.HasValue)
-                {
-                    Vector4 prior = SceneDb.ObjTint[_model.Index];
-                    _unshifted ??= prior;
-                    Shift(tint ?? new Vector3(prior.X, prior.Y, prior.Z), alpha ?? prior.W);
-                }
+                if (freeze && !_frozen) SetFrozen(true);
+                if (alpha.HasValue || tint.HasValue) PublishColor(tint, alpha, highlight);
                 if (!mute) sound = chat.NuiEffectAudio(row, SceneDb.ObjPos[_model.Index]);
                 if (listed is { } admitted)
                 {
@@ -485,6 +484,49 @@ internal sealed partial class LiveArea
         private void SyncLight(DbId rider, NuiModelVfx.SourceLight light, bool attached) =>
             SyncViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), attached);
 
+        // A freeze gates only the creature's own animation owners, never
+        // the scene, the attached effects, or the actor being previewed.
+        private unsafe void SetFrozen(bool frozen)
+        {
+            var pieces = CreaturePieces;
+            if (pieces.IsEmpty) throw new InvalidOperationException("Missing NUI animation owner.");
+            foreach (var piece in pieces)
+            {
+                nint shell = Facade.ObjectShell(piece);
+                if (!SceneDb.Objects.Valid(piece) || Facade.ObjectId(shell) != piece)
+                    throw new InvalidOperationException("Retired NUI animation owner.");
+                ((delegate* unmanaged<nint, void>)GobSlot(shell, frozen ? 60 : 59))(shell);
+            }
+            _frozen = frozen;
+        }
+
+        // The game's animation-base color slot supplies the same RGB to
+        // illumination and tint. Its opacity is independent of the fade
+        // CX applies to the doll when it orbits the model.
+        private void PublishColor(Vector3? tint, float? alpha, bool highlight)
+        {
+            Vector4 prior = SceneDb.ObjTint[_model.Index];
+            _unshifted ??= prior;
+            if (alpha.HasValue) _effectAlpha = alpha;
+            if (tint is { } rgb)
+            {
+                _unlit ??= SceneDb.ObjEmissive[_model.Index];
+                Illuminate(rgb);
+                if (highlight)
+                {
+                    DbScene.AddHighlight(_scene, _model, rgb);
+                    _highlighted = true;
+                }
+            }
+            Shift(tint ?? new Vector3(prior.X, prior.Y, prior.Z), _effectAlpha ?? prior.W);
+        }
+
+        private void Illuminate(Vector3 rgb)
+        {
+            nint shell = Facade.ObjectShell(_model);
+            ObjectSlots.Shift(_model, shell, shell, rgb, 0f, true, true, 0);
+        }
+
         private void Shift(Vector3 tint, float alpha)
         {
             nint shell = Facade.ObjectShell(_model);
@@ -547,6 +589,13 @@ internal sealed partial class LiveArea
                 }
                 _textureProgram = false;
             }
+            if (_frozen) SetFrozen(false);
+            _effectAlpha = null;
+            if (_unlit is { } emission)
+            {
+                Illuminate(emission);
+                _unlit = null;
+            }
             if (_highlighted)
             {
                 DbScene.RemoveHighlight(_scene, _model);
@@ -580,15 +629,12 @@ internal sealed partial class LiveArea
                 var color = pulse.Advance(delta, out float alpha);
                 if (color is { } rgb)
                 {
-                    DbScene.AddHighlight(_scene, _model, rgb);
-                    _highlighted = true;
+                    PublishColor(rgb, null, true);
                     LiveClient.NuiTrialProbe?.ObservedPreviewHighlight(_model);
                 }
                 else
                 {
-                    Vector4 current = SceneDb.ObjTint[_model.Index];
-                    _unshifted ??= current;
-                    Shift(new(current.X, current.Y, current.Z), alpha);
+                    PublishColor(null, alpha, false);
                     LiveClient.NuiTrialProbe?.ObservedPulse(_model);
                 }
                 pulse.Published();
