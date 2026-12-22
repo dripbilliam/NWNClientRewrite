@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <list>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -70,8 +71,9 @@ using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int,
 using NuiAppearance = int (*)(int64_t, int, const char*, char*, int);
 using NuiAppearanceResource = int (*)(int64_t, int, int, char*, int);
 using NuiCreatureCount = int (*)(int64_t, uint32_t);
-using NuiCreaturePiece = int (*)(int64_t, uint32_t, int, char*, char*, float*, int*, char*, int*, char*,
-                                 int*, int*, char*, int, int32_t*, int*, int*, int*);
+using NuiArmor = int (*)(int64_t, uint32_t, const uint16_t*, const uint8_t*, const uint8_t*, void**);
+using NuiCreaturePiece = int (*)(int64_t, uint32_t, const void*, int, char*, char*, float*, int*, char*, int*, char*,
+                                 int*, int*, char*, int, int32_t*, int*, int*, int*, int*);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -283,7 +285,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*));
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1425,17 +1427,44 @@ int nui_creature_idle(int64_t view, uint32_t id, char* buffer, int capacity) noe
  } catch (...) { return -2; }
 }
 
-int nui_creature_piece(int64_t view, uint32_t id, int index, char* model, char* anchor, float* scale,
+// The caller releases this exact array immediately after the synchronous
+// viewport build. No preview state is stored on the actor or chat session.
+int nui_armor(int64_t view, uint32_t id, const uint16_t* models, const uint8_t* colors,
+              const uint8_t* part_colors, void** output) noexcept {
+ try {
+  if (!current_chat(view) || !models || !colors || !part_colors || !output || *output) return -1;
+  Variant oid(static_cast<int64_t>(id)), parts(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY),
+          dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY), part_dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
+  for (int i = 0; i < 19; ++i) parts.append(Variant(static_cast<int64_t>(models[i])));
+  for (int i = 0; i < 6; ++i) dyes.append(Variant(static_cast<int64_t>(colors[i])));
+  for (int i = 0; i < 114; ++i) part_dyes.append(Variant(static_cast<int64_t>(part_colors[i])));
+  GDExtensionConstVariantPtr args[] = {oid.data, parts.data, dyes.data, part_dyes.data};
+  auto result = std::make_unique<Variant>(*chat_owner, "nui_armored_models", args, 4);
+  if (type_of(result->data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto count = Variant(*result, "size", nullptr, 0).integer();
+  if (count == 0) return 0;
+  if (count < 0 || count > INT32_MAX) return -1;
+  *output = result.release();
+  return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
+
+void release_nui_armor(void* rows) noexcept { delete static_cast<Variant*>(rows); }
+
+int nui_creature_piece(int64_t view, uint32_t id, const void* dressed, int index, char* model, char* anchor, float* scale,
                        int* follow, char* bitmap, int* is_plt, char* envmap, int* parent, int* graft,
-                       char* item_palette, int capacity, int32_t* rows, int* row_count, int* scope, int* equipment_slot) noexcept {
+                       char* item_palette, int capacity, int32_t* rows, int* row_count, int* scope, int* equipment_slot, int* optional_anchor) noexcept {
  try {
   if (!current_chat(view) || index < 0 || !model || !anchor || !scale || !follow || !bitmap || !is_plt ||
-      !envmap || !parent || !graft || !item_palette || capacity <= 0 || !rows || !row_count || !scope || !equipment_slot) return -1;
+      !envmap || !parent || !graft || !item_palette || capacity <= 0 || !rows || !row_count || !scope || !equipment_slot || !optional_anchor) return -1;
   Variant oid(static_cast<int64_t>(id)), part(static_cast<int64_t>(index));
-  GDExtensionConstVariantPtr args[] = {oid.data, part.data};
-  Variant result(*chat_owner, "nui_creature_piece", args, 2);
+  GDExtensionConstVariantPtr args[] = {oid.data, part.data, dressed ? static_cast<const Variant*>(dressed)->data : nullptr};
+  Variant result(*chat_owner, "nui_creature_piece", args, dressed ? 3 : 2);
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
-      Variant(result, "size", nullptr, 0).integer() != 13) return -1;
+      Variant(result, "size", nullptr, 0).integer() != 14) return -1;
+  const auto optional = Variant(result, 13).integer();
+  if (optional < 0 || optional > 1) return -1;
+  *optional_anchor = static_cast<int>(optional);
   auto text = [&](int field, char* output) {
    Variant value(result, field);
    output[0] = 0;
@@ -3868,7 +3897,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    chat_owner.emplace(args[2]);
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
                              nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource,
-                             nui_creature_count, nui_creature_idle, nui_creature_piece, nui_hand, nui_world_item);
+                             nui_creature_count, nui_creature_idle, nui_creature_piece, nui_hand, nui_world_item,
+                             nui_armor, release_nui_armor);
    if (rc) chat_owner.reset();
    break;
   }

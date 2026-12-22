@@ -49,13 +49,23 @@ internal sealed partial class LiveArea
     }
 
     internal static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, uint id, int width, int height,
-        int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet)
+        int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
+        NuiModelGear.Dressing? armor)
     {
-        int count = chat.NuiCreatureCount(id);
-        if (count == 0) return null;
-        if (count < 0) throw new InvalidDataException("Invalid NUI creature piece count.");
-        return new ServerNuiViewport(NuiModelSource(width, height), default, width, height,
-            creature: (chat, id, count, appearance), right: right, left: left, helmet: helmet);
+        nint dressed = 0;
+        try
+        {
+            int count = armor == null ? chat.NuiCreatureCount(id) : chat.NuiArmor(id, armor, out dressed);
+            if (count == 0) return null;
+            if (count < 0 || (armor != null && dressed == 0))
+                throw new InvalidDataException("Invalid NUI creature piece source.");
+            return new ServerNuiViewport(NuiModelSource(width, height), default, width, height,
+                creature: (chat, id, count, appearance, dressed), right: right, left: left, helmet: helmet);
+        }
+        finally
+        {
+            if (dressed != 0) chat.ReleaseNuiArmor(dressed);
+        }
     }
 
     internal static ReadOnlySpan<DbId> NuiCreaturePieces(NuiModelView.IViewport viewport) =>
@@ -70,7 +80,7 @@ internal sealed partial class LiveArea
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
             ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false,
-            (ChatConnection Chat, uint Id, int Count, int Appearance)? creature = null,
+            (ChatConnection Chat, uint Id, int Count, int Appearance, nint Dressed)? creature = null,
             NuiItemIcons.WearModel? right = null, NuiItemIcons.WearModel? left = null, NuiItemIcons.WearModel? helmet = null)
         {
             _source = source;
@@ -81,7 +91,7 @@ internal sealed partial class LiveArea
                 if (creature is { } actor)
                 {
                     _body = new Body();
-                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count, actor.Appearance, right, left, helmet);
+                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count, actor.Appearance, actor.Dressed, right, left, helmet);
                     _model = _body.Root;
                 }
                 else if (pieces.IsEmpty)
@@ -113,7 +123,7 @@ internal sealed partial class LiveArea
             catch { Dispose(); throw; }
         }
 
-        private DbId AddCreature(Body body, ChatConnection chat, uint id, int count, int appearance,
+        private DbId AddCreature(Body body, ChatConnection chat, uint id, int count, int appearance, nint dressed,
             NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet)
         {
             DbId head = default;
@@ -125,12 +135,12 @@ internal sealed partial class LiveArea
                 helmet.BaseItem, helmet.Models, helmet.Colors);
             // CX selected the overrides. Keep the indices of unaffected parts
             // valid even if the displaced equipment used several models.
-            int[]? indices = right == null && left == null && helmet == null ? null : new int[count];
+            int[]? indices = dressed == 0 && right == null && left == null && helmet == null ? null : new int[count];
             int source = 0;
             // The live appearance owns the piece order, attachment indices and palettes.
             // Only this viewport owns the newly admitted objects.
             void Write(string model, string anchor, float scale, bool follow, string bitmap, bool isPlt,
-                string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope, int equipmentSlot)
+                string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope, int equipmentSlot, bool optionalAnchor)
             {
                 if (indices != null)
                 {
@@ -150,8 +160,13 @@ internal sealed partial class LiveArea
                     }
                     indices[source] = body.Pieces.Count;
                 }
-                AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
-                    bitmap, isPlt, envmap, parentIndex, graft);
+                if (!AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
+                        bitmap, isPlt, envmap, parentIndex, graft, dressed != 0 && optionalAnchor))
+                {
+                    // The optional tail or wing's parent can lose its socket when redressed.
+                    indices![source] = -1;
+                    return;
+                }
                 DbId piece = body.Pieces[^1];
                 SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
                 if (itemPalette.Length != 0) ItemPaletteSlots(piece, itemPalette);
@@ -166,7 +181,7 @@ internal sealed partial class LiveArea
             }
 
             for (; source < count; ++source)
-                chat.NuiCreaturePiece(id, source, Write);
+                chat.NuiCreaturePiece(id, dressed, source, Write);
 
             DbId Attach(NuiItemIcons.WearModel item,
                 (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) hand)

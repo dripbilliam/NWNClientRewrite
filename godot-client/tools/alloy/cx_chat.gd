@@ -290,16 +290,32 @@ func nui_creature_idle(id: int) -> Variant:
 	if clip in ["", "null"]: return -1
 	return clip
 
-func nui_creature_piece(id: int, index: int) -> Variant:
+# CX selected the chest and filled its appearance record. Use the live
+# wearer's rules for this one viewport without touching world equipment.
+func nui_armored_models(id: int, parts: PackedInt32Array, colors: PackedInt32Array,
+		part_colors: PackedInt32Array) -> Variant:
+	var world = _nui_actor_world(id)
+	if world == null: return []
+	var tables: Variant = _appearance_tables(true)
+	if tables == null or tables.is_empty(): return []
+	var producer := CreatureStream.Appearance.new()
+	var models := producer.armored_models(world.desired[id].object, tables, ui.catalog,
+		world.alloy_creature_models[id], parts, colors, part_colors)
+	for warning in producer.warnings: push_warning(warning)
+	if models.is_empty() and not producer.failure.is_empty(): push_error(producer.failure)
+	return models
+
+func nui_creature_piece(id: int, index: int, dressed: Array = []) -> Variant:
 	var world = _nui_actor_world(id)
 	if world == null: return null
-	var pieces: Array = world.alloy_creature_models[id]
+	var pieces: Array = world.alloy_creature_models[id] if dressed.is_empty() else dressed
 	if index < 0 or index >= pieces.size(): return null
 	var piece: Dictionary = pieces[index]
 	return [piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
 		piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")), piece.parent_model,
 		int(piece.get("graft", false)), piece.get("itemPalette", ""), piece.get("plt_rows", []),
-		int(piece.get("nativeVisualScope", -1)), int(piece.get("equipmentSlot", 0))]
+		int(piece.get("nativeVisualScope", -1)), int(piece.get("equipmentSlot", 0)),
+		int(piece.get("optional_appearance_anchor", false))]
 
 func nui_look_row(base_item: int) -> Variant:
 	if not _attached() or base_item < 0 or base_item > 0xffff: return null

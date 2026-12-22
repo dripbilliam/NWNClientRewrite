@@ -23,9 +23,10 @@ internal sealed partial class LiveArea
         int NuiModelView.ICreature.Appearance => Motion.Appearance;
         string? NuiModelView.ICreature.Idle => CurrentSource?.NuiCreatureIdle(ActorId);
         NuiModelView.IViewport? NuiModelView.ICreature.Open(int width, int height,
-            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet) =>
+            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
+            NuiModelGear.Dressing? armor) =>
             CurrentSource is { } chat ? OpenNuiCreatureViewport(chat, ActorId, width, height,
-                Motion.Appearance, right, left, helmet) : null;
+                Motion.Appearance, right, left, helmet, armor) : null;
     }
 
     // The actor admission, not the reusable network number, owns this appearance.

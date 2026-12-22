@@ -7,7 +7,7 @@ namespace NWNAnalog.AlloyHost;
 
 internal delegate void NuiPieceWriter(string model, string anchor, float scale, bool follow,
     string bitmap, bool isPlt, string envmap, int parentIndex, bool graft, string itemPalette,
-    ReadOnlySpan<int> rows, int scope, int equipmentSlot);
+    ReadOnlySpan<int> rows, int scope, int equipmentSlot, bool optionalAnchor);
 
 // The view already owns the active talk table, catalog and item rules.
 // These are synchronous facts for the current CX call only.
@@ -21,8 +21,27 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     private readonly delegate* unmanaged<long, int, int, byte*, int, int> _appearanceResource;
     private readonly delegate* unmanaged<long, uint, int> _creatureCount;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _creatureIdle;
-    private readonly delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
-        int*, int*, byte*, int, int*, int*, int*, int*, int> _creaturePiece;
+    private readonly delegate* unmanaged<long, uint, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
+        int*, int*, byte*, int, int*, int*, int*, int*, int*, int> _creaturePiece;
+
+    private readonly delegate* unmanaged<long, uint, ushort*, byte*, byte*, nint*, int> _armor;
+    private readonly delegate* unmanaged<nint, void> _releaseArmor;
+
+    internal int NuiArmor(uint id, NuiModelGear.Dressing dress, out nint pieces)
+    {
+        if (!dress.Armor || dress.ArmorParts.Length != 19 || dress.ArmorColors.Length != 6 ||
+            dress.ArmorPartColors.Length != 114)
+            throw new InvalidDataException("Invalid CX armor fields.");
+        nint value = 0;
+        int count;
+        fixed (ushort* words = dress.ArmorParts)
+        fixed (byte* colors = dress.ArmorColors, partColors = dress.ArmorPartColors)
+            count = _armor(View, id, words, colors, partColors, &value);
+        pieces = value;
+        return count;
+    }
+
+    internal void ReleaseNuiArmor(nint pieces) => _releaseArmor(pieces);
 
     internal int NuiCreatureCount(uint id)
     {
@@ -42,7 +61,7 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         return Encoding.UTF8.GetString(name, length);
     }
 
-    internal void NuiCreaturePiece(uint id, int index, NuiPieceWriter write)
+    internal void NuiCreaturePiece(uint id, nint dressed, int index, NuiPieceWriter write)
     {
         ArgumentNullException.ThrowIfNull(write);
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -54,16 +73,16 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         byte* palette = stackalloc byte[capacity];
         int* rows = stackalloc int[RadialIcons.PltRows];
         float scale;
-        int follow, isPlt, parent, graft, count, scope, slot;
-        if (_creaturePiece(View, id, index, model, anchor, &scale, &follow, bitmap, &isPlt, envmap,
-                &parent, &graft, palette, capacity, rows, &count, &scope, &slot) != 1 ||
+        int follow, isPlt, parent, graft, count, scope, slot, optionalAnchor;
+        if (_creaturePiece(View, id, dressed, index, model, anchor, &scale, &follow, bitmap, &isPlt, envmap,
+                &parent, &graft, palette, capacity, rows, &count, &scope, &slot, &optionalAnchor) != 1 ||
             (count != 0 && count != RadialIcons.PltRows))
             throw new InvalidOperationException("Invalid or retired NUI creature piece.");
         // The read has returned before the viewport consumes any fields.
         write(Marshal.PtrToStringUTF8((nint)model)!, Marshal.PtrToStringUTF8((nint)anchor)!, scale,
             follow != 0, Marshal.PtrToStringUTF8((nint)bitmap)!, isPlt != 0,
             Marshal.PtrToStringUTF8((nint)envmap)!, parent, graft != 0,
-            Marshal.PtrToStringUTF8((nint)palette)!, new ReadOnlySpan<int>(rows, count), scope, slot);
+            Marshal.PtrToStringUTF8((nint)palette)!, new ReadOnlySpan<int>(rows, count), scope, slot, optionalAnchor != 0);
     }
 
     public string? AppearanceIdle(int row) => AppearanceResource(row, body: false);

@@ -524,6 +524,18 @@ function verify(report, value) {
       !npc(returnNpc,withdrawNpc,dagger,true) || !returnNpc.freshOwner || returnNpc.wear !== borrowNpc.wear ||
       !npc(clearNpc,returnNpc,npcSword,false) || clearNpc.waiting || clearNpc.wear !== '' ||
       trial.actorRemoved.retired <= clearPlayer.retired || seen.npc.retired <= clearNpc.retired) return false;
+  const armor = trial.armorNpc, cleared = trial.clearArmor;
+  if (armor?.kind !== 'Creature' || !armor.requested || !armor.held || !armor.disclosed || !armor.dressed ||
+      armor.rejectedWear || armor.waiting || !armor.armorBound || armor.baseItem !== 16 ||
+      !armor.sameBody || !armor.originalOutfit || armor.live !== clearNpc.live || armor.retired <= clearNpc.retired ||
+      armor.texture !== clearNpc.texture || armor.viewIndex !== clearNpc.viewIndex || armor.usesSinceBuild < 2 ||
+      !armor.rendered || !armor.moving || !armor.clip || armor.clip !== armor.idle ||
+      !armor.headBound || armor.headModel !== clearNpc.liveHead || armor.rightModels?.join() !== npcSword ||
+      !Array.isArray(armor.armorModels) || !Array.isArray(armor.wearerModels) ||
+      armor.armorModels.length !== armor.pieces || armor.wearerModels.length !== armor.live || armor.pieces < 2 ||
+      armor.armorModels[0] !== armor.wearerModels[0] || armor.armorModels.join() === armor.wearerModels.join() ||
+      !npc(cleared,armor,npcSword,false) || cleared.wear !== '' || cleared.dressed || cleared.armorBound ||
+      seen.npc.retired <= cleared.retired) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||

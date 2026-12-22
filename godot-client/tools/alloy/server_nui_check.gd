@@ -440,7 +440,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if probe.npc.rejectedWear:
 				if probe.npc.uses > result.clearNpc.uses + 8: _fail("CX refused disclosed chest equipment: " + str(probe.npc.reason))
 				return
-			if not probe.npc.dressed or probe.npc.pieces == 0 or not probe.npc.rendered or probe.npc.usesSinceBuild < 2: return
+			if not probe.npc.dressed or not probe.npc.armorBound or probe.npc.pieces <= 1 \
+					or not probe.npc.rendered or probe.npc.usesSinceBuild < 2: return
+			if probe.npc.armorModels == probe.npc.wearerModels or probe.npc.rightModels != LONGSWORD \
+					or probe.npc.headModel != probe.npc.liveHead or not probe.npc.headBound: return
 			if not probe.npc.sameBody or not probe.npc.moving or not probe.itemWorn: return
 		"clear armor":
 			result.clearArmor = probe.npc

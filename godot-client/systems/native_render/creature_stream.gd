@@ -395,7 +395,7 @@ func _plan_object(object: Dictionary) -> void:
 		if name.is_empty():
 			if covered_by_cloak: continue
 			var part_index:=int(piece.get("partIndex",-1))
-			if kind==5 and part_index>=0 and part_index<18:
+			if kind==5 and Appearance.optional_body_part(piece):
 				# A missing modular mesh does not invalidate the body rig or its other parts.
 				stats.warnings.append({"id":object.id,"model":str(piece.model),"partIndex":part_index,"reason":"Original creature body part and fallback are absent"})
 				continue

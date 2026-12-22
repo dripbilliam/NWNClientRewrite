@@ -120,9 +120,9 @@ internal sealed partial class LiveArea
                        bitmap, isPlt, envmap, parentIndex, graft);
 
     // The in-panel creation model has its own scene and body, with no world object.
-    private static unsafe void AppendPiece(Body body, long id, DbId scene, nint sceneShell,
+    private static unsafe bool AppendPiece(Body body, long id, DbId scene, nint sceneShell,
                         string model, string anchor, float scale, bool follow,
-                        string bitmap, bool isPlt, string envmap, int parentIndex, bool graft)
+                        string bitmap, bool isPlt, string envmap, int parentIndex, bool graft, bool optionalAnchor = false)
     {
         DbId root = body.Root;
         if (body.Posed || (root.IsNull && anchor.Length != 0) || !float.IsFinite(scale) || scale <= 0 ||
@@ -147,6 +147,7 @@ internal sealed partial class LiveArea
             at = anchor.Length == 0 || anchor.Equals("root", StringComparison.OrdinalIgnoreCase)
                 ? (SceneDb.ObjPartCount[owner] == 0 ? -1 : SceneDb.ObjPartFirst[owner])
                 : DbAnim.PartByName(parent, anchor);
+            if (at < 0 && optionalAnchor) return false;
             if (at < 0 || !SceneDb.Parts.LiveAt(at) || SceneDb.PartObj[at] != parent)
                 throw new InvalidDataException($"Actor {id} model {parentIndex} has no '{anchor}' anchor for {model}.mdl.");
             if (graft) RequireChildSlot(root);
@@ -199,6 +200,7 @@ internal sealed partial class LiveArea
         body.Pieces.Add(obj);
         body.Dyed = false;
         for (int p = at; p >= 0; p = SceneDb.PartParent[p]) SceneDb.PartEnabled[p] = true;
+        return true;
     }
 
     // Inspect the factory result before attaching it. A CX Gob can be

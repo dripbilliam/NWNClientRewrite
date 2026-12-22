@@ -20,6 +20,12 @@ func equipped(object: Dictionary, slot: int) -> Dictionary:
 		if int(entry.get("slot",-1))==slot: return entry
 	return {}
 func appearance(object: Dictionary) -> Dictionary:
+	var armor: Dictionary=equipped(object,2).get("item",{})
+	if int(armor.get("modelType",-1))==3:
+		return _appearance(object, armor.get("parts",[]), armor.get("colors",[]))
+	return _appearance(object, [], [])
+
+func _appearance(object: Dictionary, parts: Array, colors: Array) -> Dictionary:
 	var a: Dictionary=object.get("appearance",{})
 	if not a.has("appearance"): return {}
 	var stats: Dictionary=object.get("replicated",{}).get("stats",{})
@@ -27,10 +33,8 @@ func appearance(object: Dictionary) -> Dictionary:
 	for part in a.get("bodyParts",[]):
 		var index:=int(part.get("index",-1))
 		if index>=0 and index<BODY.size(): data[BODY[index]]=int(part.value)
-	var armor: Dictionary=equipped(object,2).get("item",{})
-	if int(armor.get("modelType",-1))==3:
-		for index in mini(BODY.size(),armor.get("parts",[]).size()): data[BODY[index]]=int(armor.parts[index])
-		for index in mini(MATERIALS.size(),armor.get("colors",[]).size()): data["Color_"+MATERIALS[index]]=int(armor.colors[index])
+	for index in mini(BODY.size(),parts.size()): data[BODY[index]]=int(parts[index])
+	for index in mini(MATERIALS.size(),colors.size()): data["Color_"+MATERIALS[index]]=int(colors[index])
 	return data
 func number(value: Variant, fallback: float=1.0) -> float:
 	var text:=str(value)
@@ -45,8 +49,12 @@ func append_tail_wings(result: Dictionary, a: Dictionary, original: Dictionary, 
 		if name in ["","****"]: continue
 		result.attachments.append({"model":name,"node":pair[2],"optional_appearance_anchor":true,"nativeVisualScope":pair[3],palette_field:colors.duplicate(),"scale":number(original.get("WING_TAIL_SCALE","1")),"pltCandidates":[name]})
 func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, master_rows: bool=false) -> Dictionary:
+	var armor: Dictionary=equipped(object,2).get("item",{})
+	return _plan(object, tables, render_cloaks, master_rows, appearance(object), armor.get("partColors",[]))
+
+func _plan(object: Dictionary, tables: Dictionary, render_cloaks: bool, master_rows: bool,
+		data: Dictionary, per_part: Array, body_only := false) -> Dictionary:
 	failure=""; warnings=[]
-	var data:=appearance(object)
 	if data.is_empty(): failure="Raw creature appearance is unavailable"; return {}
 	var original:=row(tables,"appearance",int(data.Appearance_Type)); var race:=str(original.get("RACE","")).to_lower()
 	if original.is_empty() or race.is_empty() or race=="****": failure="Original creature appearance row is unavailable"; return {}
@@ -65,7 +73,7 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, mast
 	if object.has("id"): result.sourceIndex = int(object.id)
 	var a: Dictionary=object.appearance
 	if str(original.get("MODELTYPE",""))!="P":
-		append_tail_wings(result,a,original,tables,colors,palette_field)
+		if not body_only: append_tail_wings(result,a,original,tables,colors,palette_field)
 		return result
 	var gender:=str(row(tables,"gender",int(data.Gender)).get("GENDER","")).to_lower()
 	if gender.is_empty() or gender=="****" or row(tables,"racialtypes",int(data.Race)).is_empty(): failure="Original creature race/gender rules are unavailable"; return {}
@@ -78,7 +86,7 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, mast
 		for name in [result.model+suffix,result.fallbackModel+suffix,"p"+gender+"h"+str(data.Phenotype)+suffix,"p"+gender+"h"+pheno+suffix]:
 			if not head_palettes.has(name): head_palettes.append(name)
 		result.parts.append({"model":result.model+suffix,"fallbackModel":result.fallbackModel+suffix,"pltCandidates":head_palettes,"node":"head_g","nativeVisualScope":254,palette_field:colors.duplicate()})
-	var armor: Dictionary=equipped(object,2).get("item",{}); var robe:=int(data.get("BodyPart_Robe",0))
+	var robe:=int(data.get("BodyPart_Robe",0))
 	# CreateBodyParts applies appearance.2da ENVMAP to the modular body before loading its parts.
 	var body_environment:=str(original.get("ENVMAP","")).strip_edges().to_lower().left(16)
 	for index in BODY.size():
@@ -93,7 +101,6 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, mast
 		var capart:=row(tables,"capart",index); var name:=str(capart.get("MDLNAME","")); var anchor:=str(capart.get("NODENAME",""))
 		if name in ["","****"] or anchor in ["","****"]: failure="Original CAPart model/anchor is unavailable: "+str(index); return {}
 		var suffix:="_"+name.to_lower()+str(id).pad_zeros(3); var palette:=worn.duplicate()
-		var per_part: Array=armor.get("partColors",[])
 		if index<per_part.size() and per_part[index] is Array:
 			for channel in mini(CHANNELS.size(),per_part[index].size()):
 				var value:=int(per_part[index][channel])
@@ -110,6 +117,7 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, mast
 			part.reflectionAlpha=true
 			part.reflectionMap=body_environment
 		result.parts.append(part)
+	if body_only: return result
 	var cloak: Dictionary=equipped(object,64).get("item",{}) if render_cloaks else {}
 	var cloak_parts: Array=cloak.get("parts",[]); var cloak_row:=row(tables,"cloakmodel",int(cloak_parts[0])) if not cloak_parts.is_empty() else {}
 	var cloak_model:=int(cloak_row.get("MODEL",0))
@@ -158,6 +166,84 @@ static func body_pieces(body: Dictionary, native_materials: bool) -> Array:
 		pieces.append(piece)
 	return pieces
 
+# CX has already chosen and dressed the armor. Use the live wearer's other
+# appearance fields, without creating an item or changing its equipment.
+func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: Array,
+		armor_parts: PackedInt32Array, armor_colors: PackedInt32Array, part_colors: PackedInt32Array) -> Array:
+	failure = ""
+	warnings = []
+	if armor_parts.size() != BODY.size() or armor_colors.size() != MATERIALS.size() \
+			or part_colors.size() != BODY.size() * CHANNELS.size() or admitted.is_empty() \
+			or not object.has("id") or not is_instance_valid(catalog):
+		failure = "Incomplete native armor inputs"
+		return []
+	for value in armor_parts:
+		if value < 0 or value > 0xffff:
+			failure = "Invalid armor part number"
+			return []
+	for value in part_colors:
+		if value < 0 or value > 0xff:
+			failure = "Invalid armor part color"
+			return []
+	var per_part: Array = []
+	for index in BODY.size():
+		var offset := index * CHANNELS.size()
+		per_part.append(Array(part_colors.slice(offset, offset + CHANNELS.size())))
+	var data := _appearance(object, Array(armor_parts), Array(armor_colors))
+	var body := _plan(object, tables, false, true, data, per_part, true)
+	if body.is_empty(): return []
+
+	# Only an admitted cloak has successfully hidden parts. The stream
+	# already excluded covered wings and tails from the real attachments.
+	var hidden: Array = []
+	for piece: Dictionary in admitted:
+		if piece.has("hiddenScopes"): hidden = piece.hiddenScopes
+	var pieces: Array = []
+	var by_part := {}
+	var parents := {}
+	for piece: Dictionary in body_pieces(body, true):
+		if piece.get("partIndex", -1) in hidden: continue
+		var model := available_model(piece, catalog, true)
+		if model.is_empty():
+			if optional_body_part(piece):
+				warnings.append("Original creature body part and fallback are absent: " + str(piece.model))
+				continue
+			failure = "Unavailable worn model " + str(piece.model)
+			return []
+		var index := pieces.size()
+		if piece.has("partIndex"):
+			by_part[piece.partIndex] = index
+		else:
+			# Root and any bare head precede all modular parts. Both use
+			# the new master palette but must match the current wearer.
+			if index >= admitted.size() or admitted[index].model != model or admitted[index].anchor != piece.anchor:
+				failure = "Changed armor wearer"
+				return []
+			parents[index] = index
+		piece.model = model
+		select_bitmap(piece, catalog)
+		piece.parent_model = -1 if index == 0 else 0
+		pieces.append(piece)
+
+	# The actor already resolved physical attachment ownership, including
+	# nested wings/tail anchors and the secondary models of a held bow.
+	for index in admitted.size():
+		if parents.has(index): continue
+		var source: Dictionary = admitted[index]
+		if source.has("partIndex"):
+			if by_part.has(source.partIndex): parents[index] = by_part[source.partIndex]
+			continue
+		var parent: int = source.get("parent_model", -1)
+		if not parents.has(parent):
+			if source.get("optional_appearance_anchor", false): continue
+			failure = "Missing attachment parent after armor change"
+			return []
+		var kept := source.duplicate()
+		kept.parent_model = parents[parent]
+		parents[index] = pieces.size()
+		pieces.append(kept)
+	return pieces
+
 # A blank appearance has only its row. The normal planner supplies the
 # zero-valued fields. The caller can own exactly one model and no attachments.
 func blank_body(appearance_id: int, tables: Dictionary, catalog) -> String:
@@ -168,6 +254,12 @@ func blank_body(appearance_id: int, tables: Dictionary, catalog) -> String:
 		failure = "Blank appearance requires additional pieces"
 		return ""
 	return available_model(pieces[0], catalog, true, false)
+
+# Missing modular meshes leave the rest of a wearable body usable.
+# The robe, skeleton, head and other attachments have their own rules.
+static func optional_body_part(piece: Dictionary) -> bool:
+	var index := int(piece.get("partIndex", -1))
+	return index >= 0 and index < 18
 
 static func available_model(piece: Dictionary, catalog, native_materials: bool, allow_fallback := true) -> String:
 	var name := str(piece.model)

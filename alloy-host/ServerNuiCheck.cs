@@ -123,7 +123,8 @@ internal sealed class ServerNuiProbe
         bool held = requested && LiveClient.NuiTrialWorn(sourceId);
         bool freshOwner = false, bound = false, waiting = false, handEmpty = false;
         int viewIndex = -1;
-        bool dressed = false;
+        bool dressed = false, armorBound = false;
+        string[]? armorModels = null, wearerModels = null;
         var rightModels = new List<string>();
         var liveRight = new List<string>();
         // CX part indices are absolute in the scene database. Each root
@@ -164,7 +165,17 @@ internal sealed class ServerNuiProbe
             texture = slot.TargetTex;
             rendered = slot.Rendered;
             waiting = slot.Gear.Waiting;
-            dressed = slot.Gear.Dress.Armor;
+            var dress = slot.Gear.Dress;
+            dressed = dress.Armor;
+            if (dressed)
+            {
+                armorBound = source != null && ReferenceEquals(dress.ArmorOwner, source) &&
+                    dress.ArmorText == wear && source.Models.AsSpan().SequenceEqual(dress.ArmorParts) &&
+                    source.Colors.AsSpan().SequenceEqual(dress.ArmorColors) &&
+                    dress.ArmorPartColors.Length == 114 && dress.ArmorPartColors.All(value => value == 0xff);
+                wearerModels = names;
+                armorModels = new string[pieces.Length];
+            }
             var hand = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.RightHand);
             handEmpty = hand.Selected == null && hand.Equipped == null;
             bound = source != null && hand.Text == wear && ReferenceEquals(hand.Equipped?.Owner, source);
@@ -203,6 +214,12 @@ internal sealed class ServerNuiProbe
                 DbId copy = pieces[i];
                 if (!SceneDb.Objects.Valid(copy) || live.Contains(copy))
                     throw new InvalidOperationException("The preview borrowed an actor part or kept a retired one.");
+                if (armorModels != null)
+                {
+                    if (live.Length == 0 || SceneDb.ObjScene[copy.Index] == SceneDb.ObjScene[live[0].Index])
+                        throw new InvalidOperationException("Armor preview changed the live scene.");
+                    armorModels[i] = SceneDb.ObjModel[copy.Index]?.Name ?? throw new InvalidOperationException("Missing armor preview mesh.");
+                }
                 if (headAnchor >= 0 && copy == head && SceneDb.ObjAttachTo[copy.Index] == pieces[0] &&
                     SceneDb.ObjAttachPart[copy.Index] == headAnchor)
                 {
@@ -251,6 +268,7 @@ internal sealed class ServerNuiProbe
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
+            armorBound, armorModels, wearerModels,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,
             headModel, liveHead, headRows, separateHead, rejectedWear = refusal != null, reason = refusal?.Reason,
             baseItem = source?.BaseItem, freshOwner };
@@ -473,7 +491,8 @@ internal sealed class ServerNuiProbe
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
-            else if (slot.Gear.Standalone || slot.Gear.Waiting || slot.Gear.Hands.Any(hand =>
+            else if (slot.Gear.Standalone || slot.Gear.Waiting || slot.Gear.Dress.Armor ||
+                slot.Gear.Dress.ArmorOwner != null || slot.Gear.Hands.Any(hand =>
                 hand.Selected != null || hand.Equipped != null))
                 throw new InvalidOperationException("A free model slot retained preview hand inputs.");
             if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body &&

@@ -81,10 +81,12 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource,
         delegate* unmanaged<long, uint, int> creatureCount,
         delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
-        delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
-            int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
+        delegate* unmanaged<long, uint, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
+            int*, int*, byte*, int, int*, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
-        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem)
+        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem,
+        delegate* unmanaged<long, uint, ushort*, byte*, byte*, nint*, int> armor,
+        delegate* unmanaged<nint, void> releaseArmor)
     {
         try
         {
@@ -92,13 +94,13 @@ public static unsafe partial class LiveClient
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
                 lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null ||
                 creatureCount == null || creatureIdle == null || creaturePiece == null || hand == null || worldItem == null ||
-                sizeof(NuiWorldItemInput) != 104)
+                armor == null || releaseArmor == null || sizeof(NuiWorldItemInput) != 104)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
-                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem);
+                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem, armor, releaseArmor);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -370,10 +372,12 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource,
         delegate* unmanaged<long, uint, int> creatureCount,
         delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
-        delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
-            int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
+        delegate* unmanaged<long, uint, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
+            int*, int*, byte*, int, int*, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
-        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem)
+        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem,
+        delegate* unmanaged<long, uint, ushort*, byte*, byte*, nint*, int> armor,
+        delegate* unmanaged<nint, void> releaseArmor)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -387,6 +391,8 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _creaturePiece = creaturePiece;
         _hand = hand;
         _worldItem = worldItem;
+        _armor = armor;
+        _releaseArmor = releaseArmor;
         _area = area;
         _label = label;
     }
