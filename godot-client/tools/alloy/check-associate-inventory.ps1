@@ -132,7 +132,7 @@ if($ConversationStock -or $ConversationOverflow -or $ConversationEnd){
 $null=New-Item -ItemType Directory -Path (Join-Path $trial 'modules'),(Join-Path $trial 'client/nwm')
 if($ServerNuiItem){
  $itemVariant=if($ServerNuiModel){'model'}elseif($ServerNuiLook){'look'}else{'item'}
- $nuiItemHash=if($ServerNuiModel){'83e332dced7b44ddf80deb7d131fc414e7da548c0b9c6a8f3efdf2f612079042'}
+ $nuiItemHash=if($ServerNuiModel){'78af972547f2161a123f0fd70b528ebdf353efd6d943d1472e8abeff4ed18a4d'}
               elseif($ServerNuiLook){'43526dc8bce8bff07e62fc42ee0e8753f762419f48e47516953eb95e8d2c0b1d'}
               else{'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa'}
  @'

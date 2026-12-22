@@ -641,8 +641,15 @@ function equipmentClick(script, player, chest, element, shieldLook) {
   script.whenEqual(call('NuiGetEventWindow'), call('NuiFindWindow', player, 'root'), 0x20, () => {
     script.bindText(player, 'actor_wear', element === 'row' ? helmLook : '');
     script.bindText(player, 'hound_pose', element === 'row' ? '1' : 'ctaunt');
-    script.bindText(player, 'doll_target', element === 'row' ? 'app:6' : 'model:nwn_absent_56');
-    script.bindText(player, 'doll_wear', element === 'row' ? shieldLook : '');
+    // Each bind can reach a separate CX frame. Wear requires a creature
+    // even during the transition back to the absent model.
+    if (element === 'row') {
+      script.bindText(player, 'doll_target', 'app:6');
+      script.bindText(player, 'doll_wear', shieldLook);
+    } else {
+      script.bindText(player, 'doll_wear', '');
+      script.bindText(player, 'doll_target', 'model:nwn_absent_56');
+    }
     script.ifThen(call('GetIsObjectValid', saved), () => {
       script.whenEqual(call('GetItemPossessor', saved, 1), player, 0x22, () => {
         if (element === 'row') {

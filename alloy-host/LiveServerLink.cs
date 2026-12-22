@@ -31,6 +31,13 @@ public static unsafe partial class LiveClient
             throw new InvalidOperationException("CX device message outside the admitted session.");
     }
 
+    internal static ServerNuiSession CreateServerNui(ExtenderLog log, ServerNuiProbe? probe = null) =>
+        new(log, id => _chat?.NuiLabel(id)
+            ?? throw new InvalidOperationException("No active NUI talk table."), static item =>
+            _area?.NuiItemDisclosed(item, _chat) == true,
+            static () => _chat ?? throw new InvalidOperationException("No active NUI item view."))
+        { Probe = probe };
+
     [UnmanagedCallersOnly]
     public static int OpenDevice(long connection, byte* minors, int count)
     {
@@ -55,14 +62,9 @@ public static unsafe partial class LiveClient
             _deviceConnection = connection;
             try
             {
-                _nui = new ServerNuiSession(_log!, id => _chat?.NuiLabel(id)
-                    ?? throw new InvalidOperationException("No active NUI talk table."), static item =>
-                    _area?.NuiItemDisclosed(item, _chat) == true,
-                    static () => _chat ?? throw new InvalidOperationException("No active NUI item view."))
-                {
-                    Probe = LiveArea.IsPrivateMenuTrial() && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_NUI_CHECK") == "1"
-                        ? new ServerNuiProbe() : null
-                };
+                var probe = LiveArea.IsPrivateMenuTrial() && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_NUI_CHECK") == "1"
+                    ? new ServerNuiProbe() : null;
+                _nui = CreateServerNui(_log!, probe);
                 _nui.StartHeld(_log!);
                 HotkeyHandshakeService.AcceptStandalone((name, value) =>
                 {

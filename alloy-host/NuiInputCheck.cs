@@ -419,6 +419,7 @@ internal static class NuiInputCheck
             ServerNuiCheck.Run(vk, scene, log, juiPath, Path.Combine(Path.GetDirectoryName(childPath)!, "session.json"), installedLabel);
             if (Capabilities.Collect("0").Any(p => p.Name is "cx_cap_itemicon" or "cx_cap_lookicon"))
                 throw new InvalidOperationException("Retired NUI session retained an item capability.");
+            CheckModelAnnouncements(log);
             // Only the native module run attaches the actual UI host.
             if (installedLabel != null)
             {
@@ -518,6 +519,51 @@ internal static class NuiInputCheck
         if (ItemMenuPolicy.Menu.Look.RowHeight != 0 || Capabilities.Collect("0").Any(p => p.Name == "cx_cap_menu"))
             throw new InvalidOperationException("The retired menu kept its style or availability.");
         Console.WriteLine("NUI menu after removal attached=False retained=False advertised=False");
+    }
+
+    private static void CheckModelAnnouncements(ExtenderLog log)
+    {
+        const string name = "cx_cap_modelview";
+        static void Expect(bool available)
+        {
+            var values = Capabilities.Collect("0").Where(p => p.Name == name).Select(p => p.Value);
+            if (!values.SequenceEqual(available ? [9] : Array.Empty<int>()))
+                throw new InvalidOperationException($"Unexpected modelview availability [{string.Join(",", values)}].");
+        }
+
+        static void Hold(Knob<bool> gate, bool available)
+        {
+            if (!gate.V || gate.Enforced) throw new InvalidOperationException("Model gate already held.");
+            try
+            {
+                if (!gate.Enforce("0")) throw new InvalidOperationException("Model hold rejected.");
+                Expect(available);
+            }
+            finally { if (gate.Enforced) gate.Release(); }
+            Expect(true);
+        }
+
+        Expect(false);
+        for (int i = 0; i < 2; i++)
+        {
+            using (var session = LiveClient.CreateServerNui(log))
+            {
+                Expect(true);
+                List<int> sent = [];
+                try
+                {
+                    Capabilities.Advertise((key, version) => { if (key == name) sent.Add(version); });
+                    Hold(NuiKnobs.ModelView, false);
+                    Hold(NuiKnobs.Enabled, false);
+                    if (!sent.SequenceEqual(new[] { 9, 0, 9, 0, 9 }))
+                        throw new InvalidOperationException($"NUI model announcements [{string.Join(",", sent)}].");
+                }
+                finally { Capabilities.DisconnectStandalone(); }
+                Hold(NuiKnobs.ItemIcons, true);
+            }
+            Expect(false);
+        }
+        Console.WriteLine("NUI modelview: two admissions, each 9,0,9,0,9, disconnected.");
     }
 
     private static void CheckImageGates()

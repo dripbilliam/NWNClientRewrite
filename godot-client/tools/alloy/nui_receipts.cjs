@@ -6,7 +6,7 @@ const {isDeepStrictEqual} = require('node:util');
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
-const loginProperties = [['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_lookicon',1],['cx_cap_nuirender',1],
+const loginProperties = [['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_lookicon',1],['cx_cap_nuirender',1],['cx_cap_modelview',9],
  ['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_card',9],['cx_cap_policy',1]];
 const mirrorEvents = ['A147','A408','D147','D408','A153','D153'];
 const menuIds = ['inspect','away','escape','enter','keypad','withdraw'];
@@ -312,7 +312,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
  // The device announces before the area and the first fixture request. Keep
  // only successful sends from this admission, including zero withdrawals.
- const properties = [...loginProperties.map(([name]) => name), 'cx_cap_modelview'];
+ const properties = loginProperties.map(([name]) => name);
  if (report.serverNuiTravel) properties.push('cx_version');
  p.announcements = [];
  const send = session.peer.sendGameMessage.bind(session.peer);
@@ -707,7 +707,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'doll_wear' && report.serverNuiModelFixture) {
      if (!p.dollWearBound) reject();
      if (p.row && !p.next) requireStep('blankWear', p.blankRow && value === shieldLook);
-     else if (p.next) requireStep('blankUndressed', p.restoredAbsent && p.blankWear && value === '');
+     else if (p.next) requireStep('blankUndressed', !p.restoredAbsent && p.blankWear && value === '');
      else if (!p.check) requireStep('dollWearEmpty', value === '');
      else if (p.checkValues.length === 1) requireStep('dollWearHelmet', p.npcTarget && value === helmLook);
      else if (p.checkValues.length === 2) requireStep('dollWearDagger', p.npcHelmet && p.actorWearRemoved &&
@@ -741,7 +741,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
        id !== actor && currentSource(speaker) && speaker.item.objectType === 5 && speaker.item.areaId === world.areaId);
      }
      else if (!p.next) requireStep('blankRow', p.npcTarget && value === 'app:6');
-     else requireStep('restoredAbsent', p.blankRow && value === 'model:nwn_absent_56');
+     else requireStep('restoredAbsent', p.blankRow && p.blankUndressed && value === 'model:nwn_absent_56');
     }
     if (bind === 'hound_fx') {
      const write = [p.checkValues.length, value];
@@ -1019,7 +1019,7 @@ function verifyMenus(p, trial) {
 
 function verifyLogin(p) {
  const caps = p?.announcements;
- if (!Array.isArray(caps) || p.announcementsOverflow || caps.some(entry => entry?.name === 'cx_cap_modelview') ||
+ if (!Array.isArray(caps) || p.announcementsOverflow ||
      caps.length !== loginProperties.length || !loginProperties.every(
       ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
  return true;
