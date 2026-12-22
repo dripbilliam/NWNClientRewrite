@@ -851,6 +851,9 @@ internal sealed class ServerNuiProbe
             blankTarget = ServerPolicy.Str("model.absent.target", ""), blankType = _blankType,
             blankBody = _blankBody, blankIdle = _blankIdle, blankMesh, blankClip, blankTexture,
             blankNodes, blankMeshes, blankRendered,
+            blankWear = ServerPolicy.Str("model.absent.wear", ""),
+            blankRefused = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
+                e.Key == "model.absent.wear")?.Reason,
             blankMoved = _blankMoved, blankUses = _blankUses, blankRetired = _blankRetired,
             houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
             houndVisits = _houndVisits, houndUses = _houndUses, houndRows = _houndRows, houndRace = _houndRace,

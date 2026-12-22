@@ -994,6 +994,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				result.blank = {"target":probe.blankTarget, "type":probe.blankType, "body":probe.blankBody,
 					"mesh":probe.blankMesh, "expected":probe.blankIdle, "clip":probe.blankClip, "moved":probe.blankMoved,
 					"nodes":probe.blankNodes, "meshes":probe.blankMeshes, "rendered":probe.blankRendered,
+					"wear":probe.blankWear, "refused":probe.blankRefused,
 					"texture":probe.blankTexture, "uses":probe.blankUses, "retired":probe.blankRetired}
 				# The installed blank human root is a skeleton. Its server row has no body
 				# selections. DbGui can only mark the slot rendered after an actual draw.

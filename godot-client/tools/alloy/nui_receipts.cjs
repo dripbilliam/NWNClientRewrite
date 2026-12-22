@@ -304,6 +304,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
         payload[0] === 'model' && payload[1] === 'model.absent.wear') {
      if (payload[2] === itemImage.slice(6) && payload[3] === 'no standalone hand model') p.chestRefused = true;
      else if (p.cloakId && payload[2] === p.cloakId) p.cloakRefused = true;
+     else if (p.blankWear && shieldLook.startsWith(payload[2]) && payload[2].length >= 64) p.blankRefused = payload[3];
      else reject();
     }
     if (type === 'open' && live.id === 'root') requireStep('open', element === '_window_' && index === -1);
@@ -561,8 +562,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      else requireStep('actorWearRestored', p.checkValues.length === 5 && p.actorWearSword && p.dollWearCleared && value === shieldLook);
     }
     if (bind === 'doll_wear' && report.serverNuiModelFixture) {
-     if (!p.dollWearBound || p.row) reject();
-     if (!p.check) requireStep('dollWearEmpty', value === '');
+     if (!p.dollWearBound) reject();
+     if (p.row && !p.next) requireStep('blankWear', p.blankRow && value === shieldLook);
+     else if (p.next) requireStep('blankUndressed', p.restoredAbsent && p.blankWear && value === '');
+     else if (!p.check) requireStep('dollWearEmpty', value === '');
      else if (p.checkValues.length === 1) requireStep('dollWearHelmet', p.npcTarget && value === helmLook);
      else if (p.checkValues.length === 2) requireStep('dollWearDagger', p.npcHelmet && p.actorWearRemoved &&
       typeof value === 'string' && /^[0-9a-f]{1,8}$/i.test(value) &&
@@ -1052,7 +1055,7 @@ function verify(report, value) {
   if (!verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror) ||
       !trial.mirror.every(s => s.actor.pulse === null)) return false;
   const blank = trial?.blank;
-  if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
+  if (!p.restoredAbsent || !p.blankWear || !p.blankUndressed || p.blankRefused || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||
       blank.nodes !== 56 || blank.meshes !== 0 || blank.rendered !== false ||
       blank.moved !== true || !positive(blank.texture) || blank.uses !== 0 || blank.retired !== 0 ||

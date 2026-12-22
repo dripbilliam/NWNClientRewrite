@@ -521,6 +521,10 @@ The same run reported AurTex.Ready false. DrawResref and DrawCropped return imme
 
 After a verified pre-change push, connect only this service and its card artwork to the bound NUI context, active catalog, disclosed item names, stacks and existing CX item and appearance image sources. Supply the context to the stock model lookup. Share stock startup, release the card popup, presenter, appearance, art and listeners at the owning lifetime, retain one capability entry and keep declarations scoped to the server. Permit read-only draw observations for the private checks. Preserve CardPresenter, CardRegistry, PanelLayout, matching, hover timing, placement, the original executable path and pinned checkout. No keyboard or unrelated panel changes.
 
+Proposed #56 standalone appearance-row wardrobe input. In private model-af1 the server used its existing doll_wear binding to send the same valid shield used by the player preview to app:6. The client and server recorded “wear requires a creature” for model.absent.wear. CX built and advanced pmh0 but the slot never rendered a piece. Pinned NuiModelView.BuildDoll and NuiModelDoll.BuildFromInfo dress a blank creature through CX gear. Standalone NuiModelView.Read clears this wear before Plan, Serve skips its Sync and the only opening callback takes a model name and dimensions. Supplying the actor instead would replace the server target and require an invented world identity.
+
+After a verified push, admit appearance rows to the existing standalone gear plan, sync and lifetime checks. Give the standalone appearance interface a row-owned viewport input with the existing model, dimensions and CX-selected hands, helmet and dressing. NWNAnalog will use the row, active catalog and existing body and attachment inputs with no world ID. Keep live creature disclosure, gameplay, mirror ownership, other target kinds, gear rules, capability reporting, shaders, the original game path and pinned checkout unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

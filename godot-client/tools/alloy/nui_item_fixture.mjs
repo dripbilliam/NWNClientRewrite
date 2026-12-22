@@ -591,7 +591,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
 }
 
 const chestKey = 'godot_nui56_chest';
-function equipmentClick(script, player, chest, element) {
+function equipmentClick(script, player, chest, element, shieldLook) {
   const module = call('GetModule');
   const saved = call('GetLocalObject', module, chestKey);
   const worn = call('GetItemInSlot', chest, player);
@@ -599,6 +599,7 @@ function equipmentClick(script, player, chest, element) {
     script.bindText(player, 'actor_wear', element === 'row' ? helmLook : '');
     script.bindText(player, 'hound_pose', element === 'row' ? '1' : 'ctaunt');
     script.bindText(player, 'doll_target', element === 'row' ? 'app:6' : 'model:nwn_absent_56');
+    script.bindText(player, 'doll_wear', element === 'row' ? shieldLook : '');
     script.ifThen(call('GetIsObjectValid', saved), () => {
       script.whenEqual(call('GetItemPossessor', saved, 1), player, 0x22, () => {
         if (element === 'row') {
@@ -709,8 +710,8 @@ function events(source, api, header, missingSword, shieldLook, swordLook, effect
       });
     });
   });
-  const row = handler(watched, api, 'row', event => equipmentClick(event, player, chest, 'row'));
-  const next = handler(row, api, 'next', event => equipmentClick(event, player, chest, 'next'));
+  const row = handler(watched, api, 'row', event => equipmentClick(event, player, chest, 'row', shieldLook));
+  const next = handler(row, api, 'next', event => equipmentClick(event, player, chest, 'next', shieldLook));
   return handler(next, api, 'third', event => {
     event.whenEqual(eventWindow, call('NuiFindWindow', player, 'child'), 0x20, () => {
       event.ifThen({ ge: [rootWindow, 1] }, () => {
