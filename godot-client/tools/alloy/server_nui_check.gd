@@ -49,6 +49,11 @@ func _sword(probe: Dictionary) -> bool:
 			and probe.swordTexture != probe.jarTexture and probe.swordTexture != probe.portraitTexture \
 			and probe.swordParts == ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
 
+func _hound(probe: Dictionary) -> bool:
+	return probe.houndTarget == "app:179" and probe.houndAnim == "ctaunt" and probe.houndRows > 179 \
+			and probe.houndRace == "c_hellhound" and probe.houndMesh == probe.houndRace \
+			and probe.houndClip == "ctaunt" and probe.houndMoved and probe.houndTexture > 0 and probe.houndUses > 1
+
 func _item_state(probe: Dictionary) -> Dictionary:
 	return {"worn":probe.itemWorn, "disclosed":probe.itemDisclosed, "bound":probe.equippedBound,
 		"texture":probe.equippedTexture, "retired":probe.retiredEquippedPieces,
@@ -79,7 +84,7 @@ func _interact(ui, native: Dictionary) -> void:
 		result.receipt = native
 		result.transport = ui.nui.snapshot()
 		if result.has("model"):
-			if probe.modelOnPolicyChange != true or probe.modelSlots != 7 or probe.jarTexture <= 0:
+			if probe.modelOnPolicyChange != true or probe.modelSlots != 8 or probe.jarTexture <= 0:
 				_fail("The jar lost its rendered image on the server background change")
 				return
 			if not _portrait(probe) or probe.portraitUses < result.model.portraitUses:
@@ -87,6 +92,9 @@ func _interact(ui, native: Dictionary) -> void:
 				return
 			if not _sword(probe) or probe.swordUses < result.model.swordUses or probe.missingSwordVisits < result.model.missingSwordVisits:
 				_fail("Lost the server NUI sword or missing-part receipt")
+				return
+			if not _hound(probe):
+				_fail("Lost the server's animated creature model")
 				return
 			if not _item_models(probe):
 				_fail("Lost the helmet or equipped preview on a server change")
@@ -104,6 +112,9 @@ func _interact(ui, native: Dictionary) -> void:
 		if probe.retiredEquippedPieces != result.receipt.probe.retiredEquippedPieces + 1 or probe.helmTexture != 0 or probe.equippedTexture != 0:
 			_fail("An item view outlived its NUI window")
 			return
+		if probe.houndRetired != 1 or probe.houndTexture != 0:
+			_fail("The hound outlived the NUI view")
+			return
 		if probe.retiredSwordPieces != 3:
 			_fail("CX did not release all three sword pieces with the model slots")
 			return
@@ -116,7 +127,7 @@ func _interact(ui, native: Dictionary) -> void:
 		var before: Dictionary = result.receipt.probe
 		if session.render_menu.modal_lease.active or probe.modelUses <= before.modelUses or probe.portraitUses <= before.portraitUses: return
 		if probe.swordUses <= before.swordUses or probe.missingSwordVisits <= before.missingSwordVisits: return
-		if native.windows != 4 or probe.modelSlots != 7 or probe.jarTexture <= 0 or probe.jarTexture == before.jarTexture \
+		if native.windows != 4 or probe.modelSlots != 8 or probe.jarTexture <= 0 or probe.jarTexture == before.jarTexture \
 				or probe.modelWidth != 64 or probe.modelHeight != 64:
 			_fail("NUI did not reacquire the original model through a fresh CX image")
 			return
@@ -130,6 +141,7 @@ func _interact(ui, native: Dictionary) -> void:
 		if not _item_models(probe) or probe.helmTexture == before.helmTexture or probe.equippedTexture == before.equippedTexture:
 			_fail("Expected fresh helmet and equipped previews")
 			return
+		if not _hound(probe) or probe.houndUses <= before.houndUses or probe.houndTexture == before.houndTexture: return
 		result.resumed = native
 		_advance("disconnect")
 		return
@@ -256,8 +268,8 @@ func _interact(ui, native: Dictionary) -> void:
 				if probe.modelWidth != 64 or probe.modelHeight != 64:
 					_fail("Unexpected size for the server NUI jar model")
 					return
-				if not _portrait(probe) or probe.modelSlots != 7:
-					_fail("Expected seven server NUI model slots with the original portrait crop")
+				if not _portrait(probe) or probe.modelSlots != 8:
+					_fail("Expected eight server NUI model slots with the original portrait crop")
 					return
 				if not _sword(probe):
 					_fail("Expected the three installed sword parts and rejection of the missing part")
@@ -265,6 +277,13 @@ func _interact(ui, native: Dictionary) -> void:
 				if not _item_models(probe):
 					if probe.equippedVisits < 20: return
 					_fail("Missing server NUI helmet palette or equipped item preview")
+					return
+				result.appearance = {"visits":probe.houndVisits, "uses":probe.houndUses, "rows":probe.houndRows,
+					"target":probe.houndTarget, "anim":probe.houndAnim, "race":probe.houndRace, "mesh":probe.houndMesh,
+					"clip":probe.houndClip, "moved":probe.houndMoved, "texture":probe.houndTexture}
+				if not _hound(probe):
+					if probe.houndVisits < 40: return
+					_fail("Missing CX appearance or named pose for app:179")
 					return
 				if not result.has("modelInput"):
 					if not points.has("model_pic"): return

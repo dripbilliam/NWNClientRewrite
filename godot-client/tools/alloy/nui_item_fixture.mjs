@@ -75,6 +75,10 @@ function chat(source, api, swordLook, missingSword) {
       row.children.push({ type: 'image', id: 'model_equipped', value: '@model:equipped',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: { bind: 'equipped_model' }, size: '72x88' } } });
+      // Appearance, pose and framing from CX tools/live/showcase/creatures.policy.
+      row.children.push({ type: 'image', id: 'model_hound', value: '@model:hound',
+        width: 24, height: 32, image_aspect: 5,
+        cx: { model: { target: 'app:179', size: '280x300', pitch: 8, yaw: 290, anim: 'ctaunt', fit: 1.3 } } });
     }
   }
   const script = new OracleScript(api);

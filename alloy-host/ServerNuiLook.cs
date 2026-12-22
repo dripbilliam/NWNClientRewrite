@@ -12,6 +12,32 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput
     private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, int> _lookRow;
     private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> _lookIcon;
     private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
+    private readonly delegate* unmanaged<long, int, byte*, byte*, int, int> _appearance;
+
+    public int AppearanceRows()
+    {
+        int count = _appearance(View, -1, null, null, 0);
+        if (count < -1) throw new InvalidOperationException("Lost active NUI appearance table owner.");
+        return count;
+    }
+
+    public string? AppearanceCell(int row, string column)
+    {
+        if (row < 0 || string.IsNullOrEmpty(column) || column.Contains('\0')) return null;
+        byte* local = stackalloc byte[128];
+        fixed (byte* name = Encoding.UTF8.GetBytes(column + '\0'))
+        {
+            int length = _appearance(View, row, name, local, 128);
+            if (length == -1) return null;
+            if (length < 0) throw new InvalidOperationException("Lost active NUI appearance table owner.");
+            if (length <= 128) return Encoding.UTF8.GetString(local, length);
+            byte[] data = new byte[length];
+            fixed (byte* p = data)
+                if (_appearance(View, row, name, p, length) != length)
+                    throw new InvalidOperationException("Appearance cell changed during read.");
+            return Encoding.UTF8.GetString(data);
+        }
+    }
 
     public NuiItemIcons.IKnownItem? Item(uint clientId) => LiveClient.NuiItemAppearance(clientId);
 

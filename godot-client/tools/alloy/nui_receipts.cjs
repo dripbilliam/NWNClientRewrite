@@ -125,6 +125,11 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
       image.width === 24 && image.height === 32 && model?.target === target && model.size === '48x96' &&
       !Object.hasOwn(model, 'standin');
     };
+    const hounds = row.filter(child => child.id === 'model_hound');
+    const pet = hounds[0]?.cx?.model;
+    requireStep('houndImage', hounds.length === 1 && hounds[0].value === '@model:hound' &&
+     pet?.target === 'app:179' && pet.size === '280x300' && pet.anim === 'ctaunt' &&
+     pet.yaw === 290 && pet.pitch === 8 && Math.abs(pet.fit - 1.3) < 0.000001 && !Object.hasOwn(pet, 'standin'));
     const helm = row.filter(child => child.id === 'model_helm');
     const equipped = row.filter(child => child.id === 'model_equipped');
     requireStep('helmImage', helm.length === 1 && helm[0].value === '@model:helm' &&
@@ -205,8 +210,13 @@ function verify(report, value) {
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
-  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 7 || !positive(seen.jarTexture) ||
-      resumed?.modelSlots !== 7 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
+  const hound = v => v?.houndTarget === 'app:179' && v.houndAnim === 'ctaunt' && v.houndRows > 179 &&
+   v.houndRace === 'c_hellhound' && v.houndMesh === v.houndRace && v.houndClip === 'ctaunt' &&
+   v.houndMoved === true && positive(v.houndTexture) && positive(v.houndUses);
+  if (!p.houndImage || !hound(seen) || !hound(resumed) || resumed.houndRetired !== 1 ||
+      resumed.houndTexture === seen.houndTexture || resumed.houndUses <= seen.houndUses) return false;
+  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 8 || !positive(seen.jarTexture) ||
+      resumed?.modelSlots !== 8 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
       resumed.modelWidth !== 64 || resumed.modelHeight !== 64 ||
       trial.resumed.windows !== 4 || !(resumed.modelUses > seen.modelUses)) return false;
   if (!report.serverNuiLookFixture || !p?.modelImage || !p.missingImage || !p.modelWindowBind ||

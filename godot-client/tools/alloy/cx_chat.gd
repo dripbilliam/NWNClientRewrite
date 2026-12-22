@@ -12,6 +12,7 @@ const Binary = preload("res://systems/native_data/binary_data.gd")
 const KEYS := preload("res://tools/alloy/cx_note_input.gd").KEYS
 const Icons := preload("res://tools/alloy/quickbar_icons.gd")
 const ItemAppearance := preload("res://systems/native_data/item_appearance.gd")
+const Rules := preload("res://systems/native_data/game_ui_rules.gd")
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
@@ -171,6 +172,23 @@ func nui_label(strref: int) -> Variant:
 	if not _attached(): return null
 	var entry: Dictionary = ui.text.fetch_reference(strref)
 	return str(entry.text) if entry.get("found", false) else ""
+
+# Borrow the active area's installed table. A missing table or cell (-1)
+# is distinct from a retired connection (null).
+func nui_appearance(row: int, column: String) -> Variant:
+	if not _attached() or not is_inside_tree(): return null
+	var world = get_tree().get("world")
+	if not is_instance_valid(world) or world.closed or world.retiring or world.generation != generation \
+			or world.area_id != ui.area_id: return null
+	if not is_instance_valid(world.effects) or world.effects.world != world: return -1
+	var rows: Variant = world.effects.tables.get("appearance", {}).get("orderedRows")
+	if not rows is Array: return -1
+	if row == -1 and column.is_empty(): return rows.size()
+	if row < 0 or row >= rows.size() or column.is_empty(): return -1
+	if not rows[row] is Dictionary: return null
+	var value: Variant = Rules.cell(rows[row], column)
+	if value == null or value in ["", "****"]: return -1
+	return value
 
 func nui_look_row(base_item: int) -> Variant:
 	if not _attached() or base_item < 0 or base_item > 0xffff: return null

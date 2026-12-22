@@ -57,6 +57,7 @@ using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*, int*, char*);
 using NuiLookIcon = int (*)(int64_t, int, int, int, const uint16_t*, const uint8_t*, const uint8_t*,
                             int*, int*, int*, char*, int, int32_t*, int, int*);
 using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int, char*, int, int32_t*, int, int*);
+using NuiAppearance = int (*)(int64_t, int, const char*, char*, int);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -268,7 +269,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1368,6 +1369,29 @@ int chat_label(int64_t view, uint32_t ref, char* buffer, int capacity) noexcept 
 
 int nui_label(int64_t view, uint32_t ref, char* buffer, int capacity) noexcept {
  return read_ui_label(view, ref, buffer, capacity, "nui_label");
+}
+
+// A null column asks for the physical row count. For a cell return its
+// UTF-8 byte count, -1 for unavailable, or -2 on owner / callback failure.
+int nui_appearance(int64_t view, int row, const char* column, char* buffer, int capacity) noexcept {
+ try {
+  if (!current_chat(view)) return -2;
+  if (column ? (row < 0 || !*column || !buffer || capacity <= 0) : (row != -1 || buffer || capacity != 0))
+   return -2;
+  Variant index(static_cast<int64_t>(row)), name(column ? column : "");
+  GDExtensionConstVariantPtr args[] = {index.data, name.data};
+  Variant result(*chat_owner, "nui_appearance", args, 2);
+  if (type_of(result.data) == GDEXTENSION_VARIANT_TYPE_INT) {
+   const auto count = result.integer();
+   if (count == -1) return -1;
+   return !column && count >= 0 && count <= INT32_MAX ? static_cast<int>(count) : -2;
+  }
+  if (!column || type_of(result.data) != GDEXTENSION_VARIANT_TYPE_STRING) return -2;
+  const auto bytes = Text(result.data).bytes();
+  if (bytes.size() > INT32_MAX) return -2;
+  if (bytes.size() <= static_cast<size_t>(capacity)) std::memcpy(buffer, bytes.data(), bytes.size());
+  return static_cast<int>(bytes.size());
+ } catch (...) { return -2; }
 }
 
 // A Node Variant does not keep a freed Node alive. Check the instance ID
@@ -3662,7 +3686,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    PackedInput keys(args[3], as_indices);
    chat_owner.emplace(args[2]);
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
-                             nui_look_row, nui_look_icon, nui_look_world);
+                             nui_look_row, nui_look_icon, nui_look_world, nui_appearance);
    if (rc) chat_owner.reset();
    break;
   }
