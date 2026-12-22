@@ -122,7 +122,7 @@ public static unsafe partial class LiveClient
                 desktopNotices = area?.DesktopNoticeStats,
                 partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, actionQueue = area?.ActionQueueStats,
                 effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, optionsPanel = area?.OptionsStats, keysPanel = area?.KeysStats, videoPanel = area?.VideoStats, optionsTooltip = area?.OptionsTooltipStats,
-                invitation = area?.InviteStats, store = area?.StoreStats, barter = area?.BarterStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats, dmCreator = area?.DmCreatorStats,
+                invitation = area?.InviteStats, store = area?.StoreStats, barter = area?.BarterStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats, dmCreator = area?.DmCreatorStats, dmChooser = area?.DmChooserStats,
                 cxBar = area?.CustomBar?.Stats(), chat = _chat?.Stats(), spells = _spells?.Stats(), interact = InteractStats(), interactSession = _interact != null,
                 conversation = ConversationStats(),
                 combatTextActive = CX.Services.CombatText.CombatTextService.StandaloneActive,

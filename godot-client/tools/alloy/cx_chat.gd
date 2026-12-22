@@ -817,10 +817,10 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 		var stock_slot: int = merchant.pick(point)
 		if stock_slot >= 0 and (not wheel or stock_slot == 9 or stock_slot >= 32): return true
 	var desktop = ui.desktop
-	var creator = desktop.dm_creator
-	if is_instance_valid(creator) and creator.alloy != null:
-		var creator_slot: int = creator.alloy.pick(point)
-		if creator_slot >= 0 and (not wheel or creator_slot >= 16): return true
+	for dm_panel in [desktop.dm_creator, desktop.dm_chooser]:
+		if is_instance_valid(dm_panel) and dm_panel.alloy != null:
+			var dm_slot: int = dm_panel.alloy.pick(point)
+			if dm_slot >= 0 and (not wheel or dm_slot >= 16): return true
 	var players = desktop.players_frame
 	if is_instance_valid(players) and players.alloy_header != null:
 		if players.popup.alloy.pick(point) >= 0: return not wheel

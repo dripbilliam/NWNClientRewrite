@@ -434,7 +434,10 @@ func toggle_dm_chooser() -> bool:
 	if not is_instance_valid(dm_chooser):
 		dm_chooser = preload("res://systems/native_dm_chooser_panel.gd").new()
 		owner_ui.controls.add_child(dm_chooser)
-		dm_chooser.setup(dm_creator_scope, dm_creator_input_allowed, dm_creator_layout)
+		if owner_ui.alloy_party:
+			dm_chooser.setup(dm_creator_scope, dm_creator_input_allowed, dm_creator_layout, owner_ui)
+		else:
+			dm_chooser.setup(dm_creator_scope, dm_creator_input_allowed, dm_creator_layout)
 		owner_ui.modal_order.changed.connect(dm_chooser.observe_scope)
 		dm_chooser.areas_requested.connect(func(request_id: int):
 			command({"kind": "native-dm-chooser-areas", "requestId": request_id})

@@ -1,5 +1,5 @@
 extends RefCounted
-## The DM grant and palette request live on the desktop. CX owns the installed
+## The DM grant, area list and palette request live on the desktop. CX owns the installed
 ## panel, row document, rail, selection, and hit testing for this publication.
 const BACKEND := &"NwnAlloy"
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
@@ -32,13 +32,13 @@ class ResizeBar extends HudButton:
 
 class Rows extends "res://tools/alloy/cx_character_details.gd":
 	func _begin_scroll(time: float) -> Variant:
-		return ClassDB.class_call_static(BACKEND, &"dm_creator_span", _generation, _view, time)
+		return ClassDB.class_call_static(BACKEND, &"dm_tree_span", _generation, _view, time)
 
 	func _publish_scroll(time: float, offset: float, up: String, down: String) -> String:
-		return ClassDB.class_call_static(BACKEND, &"dm_creator_scroll", _generation, _view, time, offset, up, down)
+		return ClassDB.class_call_static(BACKEND, &"dm_tree_scroll", _generation, _view, time, offset, up, down)
 
 	func _metrics(top: int) -> Variant:
-		return ClassDB.class_call_static(BACKEND, &"dm_creator_metrics", _generation, _view, top)
+		return ClassDB.class_call_static(BACKEND, &"dm_tree_metrics", _generation, _view, top)
 
 var panel
 var view := -1
@@ -55,7 +55,8 @@ var _changed := true
 var _row_hover := -1
 var _selection := Vector2i(-1, -1)
 var _generation := -1
-var _publication := 0
+static var _publication := 0
+var _chooser := false
 var _request := -1
 var _buttons: Array[HudButton] = []
 var _resize := ResizeBar.new()
@@ -66,10 +67,11 @@ var _hover := -1
 var _pixel: Callable
 var _failure := ""
 
-func _init(frame, owner_ui) -> void:
+func _init(frame, owner_ui, chooser := false) -> void:
+	_chooser = chooser
 	panel = frame
 	_ui = owner_ui
-	for slot in 3:
+	for slot in (2 if _chooser else 3):
 		var button := HudButton.new()
 		button.slot = slot
 		button.hit = pick
@@ -119,6 +121,11 @@ func reset(message := "") -> void:
 	_status = message
 	_changed = true
 
+func accept_areas(areas: Array) -> void:
+	reset()
+	entries.assign(areas)
+	if entries.is_empty(): reset("No areas available.")
+
 func accept(palette: Array) -> void:
 	reset()
 	_roots = palette
@@ -138,13 +145,14 @@ func _append(items: Array, path: String) -> void:
 func _caption(index: int) -> String:
 	if not _status.is_empty(): return _status
 	var item := entries[index]
+	if _chooser: return item.name.replace("\r", " ").replace("\n", " ")
 	var key := _paths[index]
 	var prefix := "  ".repeat(key.count("/") - 1)
 	if item.kind == "folder": prefix += "- " if _expanded.has(key) else "+ "
 	return prefix + item.label.replace("\r", " ").replace("\n", " ")
 
 func placement() -> Variant:
-	if selected < 0 or selected >= entries.size(): return null
+	if _chooser or selected < 0 or selected >= entries.size(): return null
 	var item := entries[selected]
 	if item.kind != "entry": return null
 	return {"type":int(item.type), "resref":item.resref}
@@ -192,7 +200,7 @@ func _row_input(event: InputEvent) -> void:
 	if _row_hover == -1 or not event is InputEventMouseButton \
 			or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed: return
 	selected = index
-	if entries[index].kind == "folder":
+	if not _chooser and entries[index].kind == "folder":
 		var key := _paths[index]
 		if not _expanded.erase(key): _expanded[key] = true
 		entries.clear()
@@ -205,13 +213,13 @@ func pick(point: Vector2) -> int:
 	if not _pixel.is_valid() or not _current(): return -1
 	var at: Vector2i = _pixel.call(point)
 	if at.x < 0: return -1
-	var hit: Variant = ClassDB.class_call_static(BACKEND, &"dm_creator_pick", _generation, view, at.x, at.y)
+	var hit: Variant = ClassDB.class_call_static(BACKEND, &"dm_tree_pick", _generation, view, at.x, at.y)
 	if hit is int: return hit
 	_failure = str(hit)
 	return -1
 
 func _bounds(slot: int) -> Variant:
-	return ClassDB.class_call_static(BACKEND, &"dm_creator_bounds", _generation, view, slot)
+	return ClassDB.class_call_static(BACKEND, &"dm_tree_bounds", _generation, view, slot)
 
 func _publish() -> String:
 	var selection := Vector2i(selected, _row_hover)
@@ -220,9 +228,9 @@ func _publish() -> String:
 	var issue: String
 	if _changed:
 		for i in count:
-			issue = ClassDB.class_call_static(BACKEND, &"dm_creator_line", _generation, view, i, _caption(i))
+			issue = ClassDB.class_call_static(BACKEND, &"dm_tree_line", _generation, view, i, _caption(i))
 			if not issue.is_empty(): return issue
-	issue = ClassDB.class_call_static(BACKEND, &"dm_creator_select", _generation, view, count, selected, _row_hover)
+	issue = ClassDB.class_call_static(BACKEND, &"dm_tree_select", _generation, view, count, selected, _row_hover)
 	if issue.is_empty():
 		_changed = false
 		_selection = selection
@@ -230,18 +238,18 @@ func _publish() -> String:
 
 func _open(generation: int) -> String:
 	_publication += 1
-	var issue: String = ClassDB.class_call_static(BACKEND, &"dm_creator_open", generation, _publication, panel.scope[2])
+	var issue: String = ClassDB.class_call_static(BACKEND, &"dm_tree_open", generation, _publication, panel.scope[2], int(_chooser))
 	if not issue.is_empty(): return issue
 	view = _publication
 	panel.view_id = view
 	_generation = generation
 	_request = panel.serial
 	_changed = true
-	for slot in [1, 2]:
-		var reference: Variant = ClassDB.class_call_static(BACKEND, &"dm_creator_ref", generation, view, slot)
+	for slot in range(1, _buttons.size()):
+		var reference: Variant = ClassDB.class_call_static(BACKEND, &"dm_tree_ref", generation, view, slot)
 		if not reference is int: return str(reference)
 		var caption: String = _ui.text.raw({"strRef":reference})
-		issue = ClassDB.class_call_static(BACKEND, &"dm_creator_label", generation, view, slot, caption)
+		issue = ClassDB.class_call_static(BACKEND, &"dm_tree_label", generation, view, slot, caption)
 		if not issue.is_empty(): return issue
 		if slot == 1: panel.set_caption(caption)
 	issue = _publish()
@@ -251,7 +259,7 @@ func _open(generation: int) -> String:
 	if not authored is Rect2: return str(authored)
 	if not minimum is Rect2: return str(minimum)
 	if not authored.is_finite() or not authored.has_area() or not minimum.is_finite() or not minimum.has_area() \
-			or minimum.size.y > authored.size.y: return "Invalid CX Creator resize bounds"
+			or minimum.size.y > authored.size.y: return "Invalid CX DM tree resize bounds"
 	panel.custom_minimum_size = Vector2(authored.size.x, minimum.size.y)
 	if _height < 0: _height = roundi(authored.size.y)
 	_placed_height = -1
@@ -262,10 +270,10 @@ func _open(generation: int) -> String:
 	return ""
 
 func _layout(height: int) -> String:
-	for button: HudButton in [_buttons[0], _buttons[1], _buttons[2], _resize]:
+	for button: HudButton in _buttons + [_resize]:
 		var rect: Variant = _bounds(button.slot)
 		if not rect is Rect2: return str(rect)
-		if not rect.is_finite() or not rect.has_area(): return "Invalid CX Creator bounds " + str(button.slot)
+		if not rect.is_finite() or not rect.has_area(): return "Invalid CX DM tree bounds " + str(button.slot)
 		button.position = rect.position
 		button.size = rect.size
 	_placed_height = height
@@ -285,10 +293,10 @@ func sync(generation: int, pixel: Callable) -> String:
 		if not issue.is_empty(): return issue
 	issue = _publish()
 	if not issue.is_empty(): return issue
-	var enabled: bool = not panel.selected_placement().is_empty()
+	var enabled: bool = not _chooser and not panel.selected_placement().is_empty()
 	_buttons[0].disabled = false
 	_buttons[1].disabled = false
-	_buttons[2].disabled = not enabled
+	if not _chooser: _buttons[2].disabled = not enabled
 	_resize.disabled = false
 	var viewport := roundi(panel.get_viewport_rect().size.y)
 	var height := maxi(roundi(panel.custom_minimum_size.y), mini(_height, viewport))
@@ -297,8 +305,8 @@ func sync(generation: int, pixel: Callable) -> String:
 		panel._clamp()
 	var origin: Vector2 = panel.get_global_transform_with_canvas().origin
 	var bottom := viewport - roundi(origin.y) - height
-	issue = ClassDB.class_call_static(BACKEND, &"dm_creator_window", generation, view,
-			roundi(origin.x), bottom, _pressed, _hover, int(enabled), height)
+	issue = ClassDB.class_call_static(BACKEND, &"dm_tree_window", generation, view,
+			roundi(origin.x), bottom, _pressed, _hover, int(enabled), height, panel.get_index())
 	if issue.is_empty() and height != _placed_height: issue = _layout(height)
 	if issue.is_empty(): issue = rows.sync()
 	if issue.is_empty(): _pixel = pixel
@@ -306,13 +314,13 @@ func sync(generation: int, pixel: Callable) -> String:
 
 func release(generation: int) -> String:
 	if view < 0: return ""
-	if generation != _generation: return "Stale CX Creator generation"
+	if generation != _generation: return "Stale CX DM tree generation"
 	_pixel = Callable()
 	cancel_input()
 	if rows != null:
 		rows.close()
 		rows = null
-	var issue: String = ClassDB.class_call_static(BACKEND, &"dm_creator_close", generation, view)
+	var issue: String = ClassDB.class_call_static(BACKEND, &"dm_tree_close", generation, view)
 	if not issue.is_empty(): return issue
 	if is_instance_valid(panel): panel.view_id = -1
 	view = -1

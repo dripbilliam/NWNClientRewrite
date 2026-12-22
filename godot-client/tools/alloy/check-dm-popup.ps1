@@ -57,6 +57,13 @@ try {
     $hostReport = Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
     $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
     $trial = $live.visits[0].dmPrompt
+    $chooser = $trial.chooser
+    if ($chooser.areaRequests -ne 2 -or !$chooser.success -or !$chooser.closed -or !$chooser.retired -or !$chooser.staleRejected -or !$chooser.highlight -or
+        !$chooser.creatorUnchanged -or $chooser.lines -lt 1 -or $chooser.row -lt 0 -or $chooser.row -ge $chooser.lines -or
+        $chooser.vertices -le 0 -or $chooser.recipe -lt 0 -or $chooser.titleRef -ne 6580 -or $chooser.view -le 0 -or
+        $chooser.creatorView -eq $chooser.view -or $chooser.reopenedView -le $chooser.view){
+        throw 'Missing native DM Chooser selection, simultaneous views or retirement.'
+    }
     $tree = $trial.creator
     $resize = $tree.resize
     if (!$resize.success -or !$resize.staleRejected -or $resize.recipe -lt 0 -or $resize.smallerHeight -ge $resize.height -or

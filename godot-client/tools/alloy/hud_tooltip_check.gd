@@ -467,6 +467,9 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				var id := int(result.hits.Cell.item)
 				var hit := _cell(inv, id)
 				var source: Dictionary = ui.inventory._action_cell(id)
+				result.menuCell = {"presented":not hit.is_empty(), "rows":inv.rows, "icons":inv.icons.size(),
+					"channel":source.get("channel",""), "owned":source.get("ownerId") == inv.owner,
+					"admission":source.get("inventoryAdmission",0), "receipt":inv.receipt}
 				if hit.is_empty() or source.get("channel") != "R" or source.get("ownerId") != inv.owner \
 						or int(source.get("inventoryAdmission", 0)) <= 0:
 					return "CX item menu lost its current player backpack cell"

@@ -14,15 +14,34 @@ var _waiting := false
 var _fragments := PackedStringArray()
 var _status: Label
 var tree: Tree
+var alloy
+var alloy_inputs: Control
+var view_id := -1
+var input_admitted := false
+var scope: Array:
+	get: return _scope
+var serial: int:
+	get: return _serial
+var waiting: bool:
+	get: return _waiting
 
-func setup(scope_query: Callable, input_query: Callable, storage: String = "user://native-menu-layout.cfg") -> void:
+func setup(scope_query: Callable, input_query: Callable, storage: String = "user://native-menu-layout.cfg", owner_ui = null) -> void:
 	_scope_query = scope_query
 	_input_query = input_query
+	close_hides = false
+	close_requested.connect(dismiss)
+	if owner_ui != null:
+		configure_placement("DM Chooser", "dm_chooser", Vector2(128, 90), storage)
+		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		alloy_inputs = Control.new()
+		alloy_inputs.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(alloy_inputs)
+		alloy = preload("res://tools/alloy/cx_dm_tree.gd").new(self, owner_ui, true)
+		dismiss()
+		return
 	configure("DM Chooser", "dm_chooser", Vector2(128, 90), storage)
 	custom_minimum_size = Vector2(340, 365)
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	close_hides = false
-	close_requested.connect(dismiss)
 	_status = Label.new()
 	content.add_child(_status)
 	tree = Tree.new()
@@ -45,11 +64,10 @@ func toggle() -> bool:
 	_serial += 1
 	_scope = current.duplicate()
 	_waiting = true
-	_status.text = "Loading areas…"
-	_status.show()
-	tree.hide()
+	_message("Loading areas…")
 	show()
 	move_to_front()
+	set_process(alloy != null)
 	observe_scope()
 	areas_requested.emit(_serial)
 	return true
@@ -57,8 +75,14 @@ func toggle() -> bool:
 func input_allowed() -> bool:
 	return _input_query.is_valid() and bool(_input_query.call())
 
+func can_interact() -> bool:
+	return input_allowed()
+
 func same_owner() -> bool:
 	return not _scope.is_empty() and _scope_query.is_valid() and _scope_query.call() == _scope
+
+func _process(_delta: float) -> void:
+	observe_scope()
 
 func observe_scope() -> void:
 	if _scope.is_empty():
@@ -67,21 +91,29 @@ func observe_scope() -> void:
 		dismiss()
 		return
 	var admitted := input_allowed()
+	if admitted == input_admitted:
+		return
+	input_admitted = admitted
 	if not admitted:
 		dragging = false
+		if alloy != null: alloy.cancel_input()
 	set_process_input(admitted)
 	mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED if admitted else Control.MOUSE_BEHAVIOR_DISABLED
 	focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED if admitted else Control.FOCUS_BEHAVIOR_DISABLED
-	close_button.disabled = not admitted
+	if alloy == null: close_button.disabled = not admitted
 
 func dismiss() -> void:
 	_scope.clear()
 	_waiting = false
+	input_admitted = false
 	_fragments.clear()
 	dragging = false
 	hide()
+	set_process(false)
 	set_process_input(false)
-	if is_instance_valid(tree):
+	if alloy != null:
+		alloy.reset()
+	elif is_instance_valid(tree):
 		tree.clear()
 
 func _title_input(event: InputEvent) -> void:
@@ -111,8 +143,11 @@ func receive(reply: Dictionary) -> void:
 		_finish_unavailable()
 		return
 	_waiting = false
+	if alloy != null:
+		alloy.accept_areas(rows)
+		return
 	if rows.is_empty():
-		_status.text = "No areas available."
+		_message("No areas available.")
 		return
 	var root := tree.create_item()
 	for row: Dictionary in rows:
@@ -125,7 +160,15 @@ func receive(reply: Dictionary) -> void:
 func _finish_unavailable() -> void:
 	_waiting = false
 	_fragments.clear()
-	_status.text = "Area list unavailable."
+	_message("Area list unavailable.")
+
+func _message(text: String) -> void:
+	if alloy != null:
+		alloy.reset(text)
+	else:
+		_status.text = text
+		_status.show()
+		tree.hide()
 
 static func _valid_area(value: Variant) -> bool:
 	return value is Dictionary and Identity.integer(value.get("id"), MAX_OBJECT_ID) \

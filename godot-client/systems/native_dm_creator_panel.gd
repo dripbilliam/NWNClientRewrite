@@ -34,7 +34,7 @@ func setup(owned_scope: Callable, accept_input: Callable, storage: String, owner
 		alloy_inputs=Control.new()
 		alloy_inputs.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		add_child(alloy_inputs)
-		alloy=preload("res://tools/alloy/cx_dm_creator.gd").new(self,owner_ui)
+		alloy=preload("res://tools/alloy/cx_dm_tree.gd").new(self,owner_ui)
 		return
 	configure("DM Creator", "dm_creator", Vector2(128,90), storage)
 	custom_minimum_size=Vector2(420,440)

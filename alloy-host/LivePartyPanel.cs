@@ -122,7 +122,7 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !_creatorPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && _effectScene.IsNull && !_queuePublished ? _lastPartyIssued : null,
+        actionIcons = _actionArt.Length, capture = GuiPass.Capturing, issued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !DmTreePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull && _effectScene.IsNull && !_queuePublished ? _lastPartyIssued : null,
         tooltip = PartyTipStats(), vk = GuiPassVk.Stats(), members = MemberStats(), leader = _leaderEntry,
         memberScene = _memberScene.Value, scroll = PartyScrollStats,
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
@@ -278,56 +278,57 @@ internal sealed partial class LiveArea
         if (!_effectScene.IsNull)
         {
             ++_effectPresents;
-            _effectIssued = !_queuePublished && !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !_creatorPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _effectIssued = !_queuePublished && !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !DmTreePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? _lastPartyIssued : null;
         }
         if (_queuePublished)
         {
             ++_queuePresents;
             // LastIssued belongs only to the last stock GUI view in this presentation.
-            _queueIssued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !_creatorPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _queueIssued = !_sheetPlaced && !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !DmTreePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? _lastPartyIssued : null;
         }
         if (_sheetPlaced)
         {
             CheckStatisticsImages(requireRecipe: true);
             ++_sheetPresents;
-            _sheetIssued = !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !_creatorPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _sheetIssued = !_journalPlaced && !_pvpPlaced && !_storePlaced && !_barterPlaced && !DmTreePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? _lastPartyIssued : null;
         }
         if (_journalPlaced)
         {
             ++_journalPresents;
-            _journalIssued = !_pvpPlaced && !_storePlaced && !_barterPlaced && !_creatorPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _journalIssued = !_pvpPlaced && !_storePlaced && !_barterPlaced && !DmTreePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? _lastPartyIssued : null;
         }
         if (_pvpPlaced)
         {
             ++_pvpPresents;
-            _pvpIssued = !_storePlaced && !_barterPlaced && !_creatorPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+            _pvpIssued = !_storePlaced && !_barterPlaced && !DmTreePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && !_compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                 ? _lastPartyIssued : null;
         }
         if (_invitePlaced)
         {
             ++_invitePresents;
-            _inviteIssued = !_creatorPlaced && !_popupPlaced && !_examPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
+            _inviteIssued = !DmTreePlaced && !_popupPlaced && !_examPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
         }
         if (_storePlaced)
         {
             ++_storePresents;
-            _storeIssued = !_barterPlaced && !_invitePlaced && !_examPlaced && !_creatorPlaced && !_popupPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
+            _storeIssued = !_barterPlaced && !_invitePlaced && !_examPlaced && !DmTreePlaced && !_popupPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
         }
         if (_barterPlaced)
         {
             ++_barterPresents;
-            _barterIssued = !_invitePlaced && !_examPlaced && !_creatorPlaced && !_popupPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
+            _barterIssued = !_invitePlaced && !_examPlaced && !DmTreePlaced && !_popupPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
         }
         if (_examPlaced)
         {
             ++_examPresents;
-            _examIssued = !_creatorPlaced && !_popupPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
+            _examIssued = !DmTreePlaced && !_popupPlaced && _tipScene.IsNull ? _lastPartyIssued : null;
         }
-        if (_creatorPlaced) ++_creatorPresents;
+        _dmCreator?.Presented();
+        _dmChooser?.Presented();
         if (_popupPlaced)
         {
             ++_popupPresents;
@@ -437,7 +438,8 @@ internal sealed partial class LiveArea
         ReleaseCompass();
         ReleaseMapPanel();
         ReleaseEditPopup();
-        ReleaseDmCreator();
+        _dmCreator?.Release();
+        _dmChooser?.Release();
         ReleaseExamine();
         ReleaseInvite();
         ReleaseBarter();
@@ -500,7 +502,7 @@ internal sealed partial class LiveArea
         RequestBarterView();
         RequestInviteView();
         RequestExamineView();
-        RequestDmCreator();
+        RequestDmTrees();
         RequestEditPopupView();
         RequestPartyTipView();
     }
