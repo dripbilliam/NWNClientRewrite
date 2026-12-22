@@ -200,9 +200,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
 
     internal void QueueWindows(int width, int height, bool visible = true)
     {
-        if (!visible && _visible) Pointer(_mouseX, _mouseY, -3, false, 0);
-        _visible = visible;
-        if (!visible) return;
+        if (!visible) { Suspend(); return; }
+        _visible = true;
         var ctx = _owner.Live.Context;
         // The native button reads down && clicked. Deliver rapid down/up edges
         // on distinct input passes, including when both arrived during a load.
@@ -278,10 +277,19 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         return editing;
     }
 
+    // End model views with the visible window. A loading screen may also
+    // present without a world tick, so it explicitly suspends the same owner.
+    internal void Suspend()
+    {
+        if (!_visible) return;
+        Pointer(_mouseX, _mouseY, -3, false, 0);
+        _visible = false;
+        foreach (var body in _windows.Values) body.ReleaseModels();
+    }
+
     internal void ReleaseArea()
     {
-        if (_visible) Pointer(_mouseX, _mouseY, -3, false, 0);
-        _visible = false;
+        Suspend();
         foreach (var body in _windows.Values) body.ReleaseImages();
     }
 

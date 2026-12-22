@@ -53,6 +53,30 @@ func _interact(ui, native: Dictionary) -> void:
 			return
 		result.receipt = native
 		result.transport = ui.nui.snapshot()
+		if result.has("model"):
+			if probe.modelOnPolicyChange != true or probe.modelSlots != 2 or probe.jarTexture <= 0:
+				_fail("The jar lost its rendered image on the server background change")
+				return
+			session.open_game_options()
+			_advance("cover model", 20)
+			return
+		_advance("disconnect")
+		return
+	if step == "cover model":
+		if not session.render_menu.modal_lease.active or probe.modelSlots != 0: return
+		if native.windows != 4 or probe.jarTexture != 0:
+			_fail("The suspended windows retained a model or lost their server owner")
+			return
+		result.hiddenSlots = probe.modelSlots
+		session.render_menu.dismiss()
+		_advance("resume model", 20)
+		return
+	if step == "resume model":
+		if session.render_menu.modal_lease.active or probe.modelUses <= result.receipt.probe.modelUses: return
+		if native.windows != 4 or probe.modelSlots != 2 or probe.jarTexture <= 0 or probe.jarTexture == result.receipt.probe.jarTexture:
+			_fail("NUI did not reacquire the original model through a fresh CX image")
+			return
+		result.resumed = native
 		_advance("disconnect")
 		return
 	var id: String = CONTROLS[_action]

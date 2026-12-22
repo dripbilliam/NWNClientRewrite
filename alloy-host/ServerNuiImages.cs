@@ -45,6 +45,12 @@ internal sealed unsafe partial class ServerNuiBody
         _frameItems.Clear();
     }
 
+    internal void ReleaseModels()
+    {
+        foreach (var image in _modelImages.Values) image.Dispose();
+        _modelImages.Clear();
+    }
+
     internal void ReleaseImages()
     {
         _frameImages.Clear();

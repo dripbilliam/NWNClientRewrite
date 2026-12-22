@@ -116,6 +116,10 @@ function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
  if (report.serverNuiModelFixture) {
   const model = trial?.model, seen = trial?.receipt?.probe;
+  const resumed = trial?.resumed?.probe;
+  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 2 || !positive(seen.jarTexture) ||
+      resumed?.modelSlots !== 2 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
+      trial.resumed.windows !== 4 || !(resumed.modelUses > seen.modelUses)) return false;
   if (!report.serverNuiLookFixture || !p?.modelImage || !p.missingImage || !p.modelWindowBind ||
       seen?.modelOnPolicyChange !== true || !positive(seen?.missingVisits) || !positive(model?.uses) ||
       model.width !== 64 || model.height !== 64 || !positive(seen?.modelUses) ||

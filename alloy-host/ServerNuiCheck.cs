@@ -104,7 +104,14 @@ internal sealed class ServerNuiProbe
     internal object Receipt()
     {
         bool hit = NuiHitTest.TryGet(out var h);
-        return new { opened = _opened, watched = _watched, points = _points,
+        int modelSlots = 0;
+        uint jarTexture = 0;
+        foreach (var slot in NuiModelDoll.Slots)
+        {
+            if (slot.Claimed) ++modelSlots;
+            if (slot.Rendered && slot.TargetW == 64 && slot.TargetH == 64) jarTexture = slot.TargetTex;
+        }
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
             modelOnPolicyChange = _modelOnPolicyChange,
             missingVisits = _missingVisits, modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,
             lookUses = _lookUses, lookWidth = _lookWidth, lookHeight = _lookHeight,

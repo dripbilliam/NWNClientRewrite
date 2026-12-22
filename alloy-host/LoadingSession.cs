@@ -50,6 +50,7 @@ public static unsafe partial class LiveClient
                 _loading != null && (_loadingOwner != owner || _loadingEpoch != epoch))
                 throw new InvalidOperationException("Invalid loading panel update.");
             bool small = InputBit(compact), over = InputBit(hover), down = InputBit(pressed);
+            if (_loading == null) _nui?.Suspend();
             var panel = _loading ?? new LiveArea.LoadingPanel(source);
             try { panel.Update(Text(art), Text(title), Text(description), Text(tip), (float)percent, small, over, down); }
             catch
