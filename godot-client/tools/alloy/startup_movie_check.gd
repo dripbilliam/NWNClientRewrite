@@ -49,7 +49,12 @@ func _changed(event: Dictionary) -> void:
 				return
 			_clip.width = int(event.width)
 			_clip.height = int(event.height)
+			if _movie._movie_display != Vector2i(_clip.width, _clip.height):
+				failure = "Missing movie display metadata for " + CLIPS[index]
 		"clip-ended":
+			if _movie._movie_display != Vector2i.ZERO:
+				failure = "Display metadata survived withdrawal of " + CLIPS[index]
+				return
 			var expected := "ended" if index == 0 else "skipped"
 			if event.get("outcome") != expected or _skipping != (index != 0) or _clip.get("drawn", 0) < 2:
 				failure = "Missing CX draws or unexpected completion for " + CLIPS[index]
@@ -143,7 +148,7 @@ func menu_ready(ui) -> bool:
 	if not state.get("preMain") is Dictionary or state.preMain.issued <= 0: return false
 	var movie: Variant = state.get("movie")
 	if _worker <= 0 or not is_instance_valid(_movie) or ui.startup_movies != _movie or not _legacy_idle() or not _enabled() \
-			or _movie.active or _movie.is_processing() or _movie.task >= 0 or _movie.presented_frames != _frames \
+			or _movie._movie_display != Vector2i.ZERO or _movie.active or _movie.is_processing() or _movie.task >= 0 or _movie.presented_frames != _frames \
 			or not _clip.is_empty() or data.clips.size() != CLIPS.size() or _sizes.size() < 2 or not state.mainGate \
 			or not movie is Dictionary or movie.active or movie.onscreen or movie.staged or movie.width != 0 or movie.height != 0 \
 			or movie.retired != CLIPS.size() or movie.drawn != data.drawn:

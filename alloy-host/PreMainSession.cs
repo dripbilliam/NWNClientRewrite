@@ -29,7 +29,8 @@ public static unsafe partial class LiveClient
     };
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int MovieDraw(int width, int height, double delta, double scale, int w, int h, byte* rgba, int bytes)
+    public static int MovieDraw(int width, int height, double delta, double scale, int w, int h,
+                                int displayWidth, int displayHeight, byte* rgba, int bytes)
     {
         try
         {
@@ -40,7 +41,7 @@ public static unsafe partial class LiveClient
             int status = BeginPanelFrame(vk, ref width, ref height, delta, scale, false, movie: true);
             if (status != 0) return status;
             int before = MovieService.StandaloneDraws;
-            MovieService.ShowStandalone(new ReadOnlySpan<byte>(rgba, bytes), w, h);
+            MovieService.ShowStandalone(new ReadOnlySpan<byte>(rgba, bytes), w, h, displayWidth, displayHeight);
             int frames = PresentPanelFrame(vk, false, false, before);
             EndPanelFrame(vk, frames);
             return _window!.TryPlaceBelow(ref width, ref height, true) ? 0 : 3;

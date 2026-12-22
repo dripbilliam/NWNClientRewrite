@@ -508,7 +508,7 @@ func release_chooser(chooser, gameplay) -> void:
 
 # The decoder's clock drives startup, even before a menu catalog exists.
 # An unavailable surface consumes no CX frame. The next decode can try again.
-func movie_frame(rows: PackedByteArray, width: int, height: int, delta: float) -> bool:
+func movie_frame(rows: PackedByteArray, width: int, height: int, display: Vector2i, delta: float) -> bool:
 	if not _fault.is_empty() or not _ensure_started(): return false
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
@@ -518,7 +518,7 @@ func movie_frame(rows: PackedByteArray, width: int, height: int, delta: float) -
 		_root.transparent = true
 		if not _root.transparent: return _accept("The movie window refused transparency")
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"movie_draw", size.x, size.y,
-		delta, _root.content_scale_factor, width, height, rows)
+		delta, _root.content_scale_factor, width, height, display.x, display.y, rows)
 	if reply in ["textures_pending", "window_pending"]:
 		_root.transparent_bg = false
 		return false

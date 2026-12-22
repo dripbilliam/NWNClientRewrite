@@ -171,7 +171,7 @@ struct Client {
  int (*loading_art_ready)(int, int, int*);
  int (*loading_pick)(int, int, int, int, int*);
  int (*loading_close)(int, int);
- int (*movie_draw)(int, int, double, double, int, int, const uint8_t*, int);
+ int (*movie_draw)(int, int, double, double, int, int, int, int, const uint8_t*, int);
  int (*movie_close)();
  int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, int);
  int (*pre_main_select)(int, int, int);
@@ -2729,7 +2729,7 @@ Method methods[] = {
  {Op::LoadingArtReady, "loading_art_ready", "ii", {"owner", "epoch"}},
  {Op::LoadingPick, "loading_pick", "iiii", {"owner", "epoch", "x", "y"}},
  {Op::LoadingClose, "loading_close", "ii", {"owner", "epoch"}},
- {Op::MovieDraw, "movie_draw", "iiffiiB", {"width", "height", "delta", "gui_scale", "frame_width", "frame_height", "rgba"}},
+ {Op::MovieDraw, "movie_draw", "iiffiiiiB", {"width", "height", "delta", "gui_scale", "frame_width", "frame_height", "display_width", "display_height", "rgba"}},
  {Op::MovieClose, "movie_close", "", {}},
  {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "role"}},
  {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
@@ -3470,12 +3470,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.loading_close(integers[0], integers[1]);
    break;
   case Op::MovieDraw: {
-   Variant data(args[6]);
+   Variant data(args[8]);
    const auto length = Variant(data, "size", nullptr, 0).integer();
    if (length <= 0 || length > INT32_MAX) return "Invalid CX movie rows";
    PackedBytes storage(data);
    rc = client.movie_draw(integers[0], integers[1], numbers[2], numbers[3], integers[4], integers[5],
-                          byte_at(storage.data, 0), static_cast<int>(length));
+                          integers[6], integers[7], byte_at(storage.data, 0), static_cast<int>(length));
    break;
   }
   case Op::MovieClose:

@@ -26,6 +26,7 @@ var ended := false
 var alloy := false
 var _renderer
 var _rows := PackedByteArray()
+var _movie_display := Vector2i.ZERO
 var _complete := false
 var _movie_check := false
 var pending_frame: Image
@@ -265,6 +266,11 @@ func _process(delta: float) -> void:
 	for event in events:
 		if event.get("event") in ["loading","clip-ended"]: skip_waiting = false
 		if alloy:
+			if event.get("event") in ["loading", "clip-ended"]:
+				_movie_display = Vector2i.ZERO
+			elif event.get("event") == "playing":
+				# The clip's intended display size can differ from the RGBA plane.
+				_movie_display = Vector2i(int(event.get("width", 0)), int(event.get("height", 0)))
 			if event.get("event") == "clip-ended": _renderer.movie_close()
 			if event.get("event") == "worker-error" or event.get("outcome") == "failed":
 				close()
@@ -276,7 +282,7 @@ func _process(delta: float) -> void:
 		clip_changed.emit(event)
 		if not active: return
 	if alloy and not rows.is_empty():
-		if not skip_waiting and _renderer.movie_frame(rows.slice(FRAME_HEADER),rows.decode_u16(0),rows.decode_u16(2),delta):
+		if not skip_waiting and _renderer.movie_frame(rows.slice(FRAME_HEADER),rows.decode_u16(0),rows.decode_u16(2),_movie_display,delta):
 			first_frame = true
 			presented_frames += 1
 		mailbox.lock()
@@ -308,6 +314,7 @@ func close() -> void:
 	child_pid = -1
 	if alloy:
 		_rows = PackedByteArray()
+		_movie_display = Vector2i.ZERO
 		if is_instance_valid(_renderer): _renderer.movie_close()
 	else:
 		surface.texture = null
