@@ -1941,6 +1941,18 @@ func _process(_delta: float) -> void:
 				if not await _check_grass_changes(current): return
 				if renderer.functional_check and result.endpoint == "127.0.0.1:5135":
 					if not await _check_water_changes(current): return
+				if OS.get_environment("NWNANALOG_ALLOY_LEVEL_SUBMIT") == "1":
+					if _character != CHARACTER or not renderer.functional_check or result.visits.size() != 2 \
+							or current.connection == result.visits[0].connection or current.retired != 2 \
+							or not result.visits[0].get("levelClass", {}).get("success", false):
+						_fail("Expected a fresh Wizard after the cancelled trial")
+						return
+					_advance("level review rejoin", 60)
+					var issue: String = await preload("res://tools/alloy/level_class_check.gd").run(self, session.world, current, true)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				_advance("disconnect")
 		"walk setup":
 			var initial: Dictionary = session.keyboard_context()

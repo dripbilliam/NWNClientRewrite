@@ -53,6 +53,10 @@ if($AlloyRenderer -and ($CustomRenderer -or $Headless -or $DenseRendererCheck)){
 }
 if($AlloyLiveCheck -and -not $AlloyRenderer){throw 'AlloyLiveCheck requires -AlloyRenderer.'}
 $levelClassTrial = $env:NWNANALOG_ALLOY_LEVEL_CHECK -ceq '1'
+$levelSubmitTrial = $env:NWNANALOG_ALLOY_LEVEL_SUBMIT -ceq '1'
+if ($levelSubmitTrial -and (-not $levelClassTrial -or $Run -cnotmatch '^alloy-join-functional-gui39level-attributes-skills-summary-stock-submit-[a-z0-9]+$')) {
+    throw 'The isolated Wizard rejoin submission requires its own stock Level Up trial.'
+}
 if($levelClassTrial -and (-not $AlloyLiveCheck -or -not $LocalOnly -or $Server -cne '127.0.0.1:5135' -or
    $Run -cnotmatch '^alloy-join-functional-gui39level-[a-z0-9][a-z0-9-]{0,41}$' -or
    $env:NWNANALOG_ALLOY_PLAYERS_PEER -ceq '1' -or $env:NWNANALOG_ALLOY_SELF_PROFILE -or
@@ -60,7 +64,7 @@ if($levelClassTrial -and (-not $AlloyLiveCheck -or -not $LocalOnly -or $Server -
    $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or
    (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
     $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_LEVEL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'
-   }))){throw 'Level Class and Cancel require the isolated solo, untimed DensePerf renderer trial.'}
+   }))){throw 'Level Up requires the isolated solo, untimed DensePerf renderer trial.'}
 $serverNuiTrial = $env:NWNANALOG_ALLOY_NUI_CHECK -ceq '1'
 $serverNuiItemTrial = $env:NWNANALOG_ALLOY_NUI_ITEM_CHECK -ceq '1'
 $serverNuiLookTrial = $env:NWNANALOG_ALLOY_NUI_LOOK_CHECK -ceq '1'

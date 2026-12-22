@@ -18,7 +18,7 @@ var alloy := false
 var pending_open: Array=[]
 var requesting_ticket: Array=[]
 var protocol_features: Dictionary={}
-var class_publication=preload("res://systems/native_data/level_up_class_publication.gd").new()
+var class_publication
 const ReplyScope=preload("res://systems/native_data/level_up_reply_scope.gd")
 var reply_scope:=ReplyScope.new()
 const ABILITIES=["Str","Dex","Con","Int","Wis","Cha"]
@@ -28,6 +28,7 @@ const NativeRandom=preload("res://systems/native_data/native_client_random.gd")
 func configure(owner,view) -> void:
 	desktop=owner; ui=view; rules=desktop.rules
 	alloy = ui.get("alloy") == true
+	if not alloy:class_publication=preload("res://systems/native_data/level_up_class_publication.gd").new()
 	NativeRandom.acquire()
 	ui.presentation_reset.connect(retire_source);ui.source_reopen.connect(reopen_source)
 func source_identity() -> Array:return [desktop.generation,desktop.area_id,desktop.actor_id]
@@ -131,7 +132,8 @@ func retire_source() -> void:
 	retire_requesting()
 	if is_instance_valid(source_runtime):source_runtime.retire()
 	reply_scope.retire()
-	snapshot={};available=[];draft={};token=-1;pending_open=[];submitting=false;protocol_features={};class_publication.reset()
+	snapshot={};available=[];draft={};token=-1;pending_open=[];submitting=false;protocol_features={}
+	if class_publication!=null:class_publication.reset()
 func reopen_source() -> void:
 	if requesting_current(requesting_ticket):source_runtime.frontend.surface.show();return
 	if is_instance_valid(source_runtime):source_runtime.reopen()
@@ -177,8 +179,11 @@ func class_row(key: String,level: int) -> Dictionary:
 func begin(result: Dictionary) -> void:
 	if not result.get("snapshot") is Dictionary or result.snapshot.get("actorId")!=desktop.actor_id:return
 	retire_requesting()
-	if is_instance_valid(source_runtime):source_runtime.retire()
-	snapshot=result.snapshot.duplicate(true); available=result.available.duplicate(); token=int(result.token);protocol_features=result.get("protocolFeatures",{}).duplicate();class_publication.reset(); step=0; status=""; submitting=false
+	token=int(result.token); status=""; submitting=false
+	if not alloy:
+		if is_instance_valid(source_runtime):source_runtime.retire()
+		snapshot=result.snapshot.duplicate(true); available=result.available.duplicate()
+		protocol_features=result.get("protocolFeatures",{}).duplicate();class_publication.reset(); step=0
 	# The native Class pane owns its own asynchronous dependencies. Building
 	# the older editor first delays this pane and exposes a visible UI swap.
 	if source_configured:

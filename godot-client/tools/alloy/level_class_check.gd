@@ -1,6 +1,7 @@
 extends RefCounted
-## Opt-in, first visit and a separate School visit. Use the regular sheet hotkey, CX hits and
-## server begin/cancel. Never submit changes to the uploaded character.
+## Exercise Level Up through the regular sheet hotkey and CX hits. Only the isolated
+## second Wizard visit can request Summary OK. Every other route must Cancel.
+const Summary = preload("res://tools/alloy/level_summary_check.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 const PAGES := ["attributes", "skills", "feats", "spells", "domains", "school", "associate", "summary"]
 const Sheet = preload("res://tools/alloy/sheet_check.gd")
@@ -449,7 +450,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 			elif stage == "associate" and through_associate:
 				stage = "summary"
 				role = 36
-				probe = preload("res://tools/alloy/level_summary_check.gd").new()
+				probe = Summary.new()
 			else:
 				return "Unexpected attempt to advance beyond the tested page"
 			var issue: String = probe.begin(session, pane, draft, evidence)
@@ -462,7 +463,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 			return ""
 	return "Level %s interrupted" % stage
 
-static func run(check, world, visit: Dictionary) -> String:
+static func run(check, world, visit: Dictionary, submit := false) -> String:
 	if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
 			or OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") != "1" or not check._same_visit(world, visit):
 		return "Level Up requires the private DensePerf trial"
@@ -472,7 +473,9 @@ static func run(check, world, visit: Dictionary) -> String:
 	var renderer = session._alloy_renderer
 	var owner = desktop.level_owner
 	var ui = desktop.level_up
-	var proof := {"success":false, "actor":world.controlled_id, "step":"sheet", "pending":false}
+	if submit and (visit.has("levelClass") or not Summary.submit_visit(check, world, visit)):
+		return "Summary OK is restricted to a fresh isolated Wizard rejoin after Cancel"
+	var proof := {"success":false, "actor":world.controlled_id, "step":"sheet", "pending":false, "cancelled":false}
 	visit.levelClass = proof
 	print("ALLOY live • Level Up • sheet")
 	if not owner.source_configured or not ui.alloy or ui.wanted or ui.body != null or ui.status != null \
@@ -535,6 +538,9 @@ static func run(check, world, visit: Dictionary) -> String:
 					continue
 				if owner.token < 0 or not owner.source_runtime.owns() or not owner.source_runtime.source_owner.current(front.ticket):
 					return "Level Up failed to bind the active server token"
+				if owner.class_publication != null or not owner.snapshot.is_empty() or not owner.available.is_empty() \
+						or not owner.protocol_features.is_empty() or not owner.draft.is_empty():
+					return "Alloy started the legacy Level Up editor"
 				var rows: Array = pane.state.entries
 				var native: Dictionary = panel.classChoice
 				if rows.is_empty() or native.count != rows.size() or native.rows.size() != rows.size() \
@@ -546,8 +552,8 @@ static func run(check, world, visit: Dictionary) -> String:
 					var row: Dictionary = rows[index]
 					var live: Dictionary = native.rows[index]
 					if live.enabled != row.enabled or live.index != index or live.button <= 0 or live.nameText <= 0 \
-							or live.icon.to_lower() != row.icon.to_lower() or row.id >= owner.available.size() \
-							or row.enabled != owner.available[row.id]:
+							or live.icon.to_lower() != row.icon.to_lower() or row.id >= owner.source_runtime.result.available.size() \
+							or row.enabled != owner.source_runtime.result.available[row.id]:
 						return "Class does not match the live catalog and server bitmap at " + str(index)
 					if row.enabled and eligible < 0 and index != pane.state.selected: eligible = index
 					if not row.enabled and refused < 0: refused = index
@@ -569,7 +575,7 @@ static func run(check, world, visit: Dictionary) -> String:
 				# The player record first gains spellbooks on a spell update. A pure
 				# Fighter may have none. Keep the absent fact in the equality check.
 				if before.slice(0, 6).has(null) and not ("-attributes-skills-school-" in route and not before.slice(0, 5).has(null) \
-						and before[5] == null and owner.snapshot.get("spellbooks") == {}):
+						and before[5] == null and owner.source_runtime.result.snapshot.get("spellbooks") == {}):
 					return "Incomplete server facts at Class begin"
 				proof.step = "eligible"
 				var issue := await _select(session, pane, eligible)
@@ -598,7 +604,7 @@ static func run(check, world, visit: Dictionary) -> String:
 					var stage := ""
 					for child in ["feats", "spells", "domains", "school", "associate", "summary"]:
 						if ("-attributes-skills-" + child + "-") in route: stage = child
-					var classes: Array = owner.snapshot.classes
+					var classes: Array = owner.source_runtime.result.snapshot.classes
 					var source_class := 4 if stage == "school" else 10
 					if classes.size() != 1 or classes[0].level != 15 or classes[0].id != source_class \
 							or proof.recommended != source_class or not pane.state.can_accept() or pane.view != proof.view:
@@ -643,15 +649,22 @@ static func run(check, world, visit: Dictionary) -> String:
 							if not issue.is_empty(): return issue
 							pane = front.alloy_dialog()
 							if pane == null or not pane.available() or pane.view != proof[proof.step].view:
-								return "Level %s did not retain its current view for Cancel" % proof.step
+								return "Level %s did not retain its current view" % proof.step
 						else:
 							proof.skills.step = "cancel"
 					else:
 						proof.attributes.step = "cancel"
+				if submit:
+					if before != _facts(desktop): return "The actor changed before Summary OK"
+					issue = await Summary.submit_once(check, world, visit, owner, pane)
+					if not issue.is_empty(): return issue
+					proof.step = "retired"
+					continue
 				if not session.probe_browser_click(pane, "cancelbutton", 1): return "Level Up Cancel missed"
 				if pane.is_current() or front.wanted or ui.wanted or ui.visible or owner.submitting or owner.token >= 0 \
 						or before != _facts(desktop) or pane.modal_lease.active:
 					return "Cancel failed to clear the Level Up ticket or changed the actor"
+				proof.cancelled = true
 				proof.step = "retired"
 			"retired":
 				if panel != null: continue
@@ -669,6 +682,11 @@ static func run(check, world, visit: Dictionary) -> String:
 				proof.step = "closed"
 			"closed":
 				if sheet.wanted or draw.get("characterSheet") != null: continue
+				if submit:
+					if ui.wanted or ui.visible or front.wanted or panel != null or draw.levelNotice != null \
+							or owner.reply_scope.is_open() or owner.submitting or owner.token >= 0:
+						return "The submitted Wizard retained Level Up after sheet closure"
+					proof.submit.editorClosed = true
 				for page in PAGES:
 					if proof.has(page): proof[page].success = true
 				proof.success = true

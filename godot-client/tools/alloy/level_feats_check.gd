@@ -86,11 +86,19 @@ func _row(session, pane, lists: Dictionary, index: int, evidence: Dictionary) ->
 		var motion := InputEventMouseMotion.new()
 		motion.position = row.get_center()
 		motion.global_position = motion.position
+		evidence.hoverFrame = session._alloy_renderer.frame_count
 		session.root.push_input(motion, true)
+		if pane._hint != slot: return "Level %s row missed the motion event" % pane.level_stage
 		evidence.step = "hovered"
 		return ""
 	var info: bool = evidence.step == "hovered"
-	if info and not live.infoVisible: return "Level Feats hover did not expose Info"
+	if info:
+		# Godot can finish a draw while CX is still on the pre-motion frame.
+		if session._alloy_renderer.frame_count <= evidence.hoverFrame:
+			evidence.samePresentation = true
+			return ""
+		evidence.hoverPresented = session._alloy_renderer.frame_count
+		if not live.infoVisible: return "Level %s hover did not expose Info (slot %d, hit %d)" % [pane.level_stage, slot, pane._hint]
 	var tag := kind + ":" + str(index) + (":info" if info else ":arrow")
 	var point: Vector2 = pane.bounds(tag).get_center()
 	_pixel = session._alloy_renderer._pointer_pixel(point, session.root.get_final_transform(), session.root.size)

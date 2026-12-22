@@ -1,5 +1,5 @@
 extends RefCounted
-## Verify the game's completed review without creating or sending a proposal.
+## Verify the game's completed review and the separately guarded Wizard rejoin.
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Review = preload("res://systems/native_data/level_up_summary_model.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
@@ -8,6 +8,89 @@ var _ticket: Array
 var _familiar: Dictionary
 var _choices: Dictionary
 var _review: Dictionary
+
+# The launcher and wire owner independently admit only the disposable Wizard.
+# The in-game probe must also see its own completed Cancel and a fresh connection.
+static func submit_visit(check, world, visit: Dictionary) -> bool:
+	var path := str(check.session.args.report).get_file()
+	var visits: Array = check.result.visits
+	if OS.get_environment("NWNANALOG_ALLOY_LEVEL_SUBMIT") != "1" \
+			or OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") != "1" \
+			or not path.begins_with("alloy-join-functional-gui39level-attributes-skills-summary-stock-submit-") \
+			or not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
+			or check._character != "installed:wizard.bic" or not check._same_visit(world, visit) \
+			or visits.size() != 2 or not is_same(visit, visits[1]) or visit.retired != 2:
+		return false
+	var first: Dictionary = visits[0]
+	var prior: Dictionary = first.get("levelClass", {})
+	var review: Dictionary = prior.get("summary", {})
+	# Each new session can begin at generation 1, including on rejoin.
+	return first.connection < visit.connection and first.epoch == first.generation and visit.epoch == visit.generation \
+			and prior.get("success", false) and prior.get("cancelled", false) and prior.staleRejected \
+			and prior.actor == first.controlled.id and prior.token > 0 and not prior.has("submit") \
+			and prior.sourceClass == 10 and prior.sourceLevel == 15 and prior.chosen == 10 \
+			and review.get("success", false) and review.staleRejected and not review.submitted
+
+static func _wizard_level(desktop) -> int:
+	var classes: Variant = desktop.actor().get("replicated", {}).get("stats", {}).get("classes")
+	if not classes is Array or classes.size() != 1 or classes[0].id != 10: return -1
+	return int(classes[0].level)
+
+static func submit_once(check, world, visit: Dictionary, owner, pane) -> String:
+	var proof: Dictionary = visit.levelClass
+	var runtime = owner.source_runtime
+	var draft = runtime.source_owner
+	var scope: Dictionary = owner.reply_context()
+	if not submit_visit(check, world, visit) or proof.has("submit") or proof.step != "summary" \
+			or proof.summary.step != "cancel" or not proof.summary.baselineProtected or proof.summary.submitted \
+			or pane.view != proof.summary.view or not pane.available() or not pane.modal_lease.admits() \
+			or not pane._is_button(0) or not runtime.owns() or not draft.current(pane.scope) \
+			or owner.token != proof.token or owner.submitting or owner.reply_scope.pending_count() != 0 \
+			or not owner.reply_scope.current(scope, owner.ui.request_serial) or scope.actorId != proof.actor \
+			or owner.desktop.party.rows.is_empty() or owner.desktop.party.rows[0].id != proof.actor \
+			or proof.actor != world.controlled_id or proof.sourceClass != 10 or proof.sourceLevel != 15 \
+			or _wizard_level(owner.desktop) != 15:
+		return "Summary OK requires a fresh, unsubmitted Wizard review after Cancel"
+	var proposed: Dictionary = draft.proposal()
+	var choice: Dictionary = proposed.get("proposal", {})
+	if not proposed.ready or choice.classId != 10 or choice.ability != 3 or choice.hitDie != proof.summary.hitDie \
+			or choice.fieldE34 != proof.summary.familiar or choice.fieldE48 != draft.associate_value.name \
+			or choice.known[proof.spells.level] != proof.spells.added or choice.removed != draft.removed_delta:
+		return "Wizard proposal no longer matches the reviewed choices"
+	var evidence := {"classId":choice.classId, "before":_wizard_level(owner.desktop), "after":-1,
+			"proposalReady":true, "clicked":false, "pending":false, "advanced":false,
+			"replyRetired":false, "editorClosed":false}
+	proof.submit = evidence
+	proof.step = "submit"
+	if not check.session.probe_browser_click(pane, "okbutton", 0): return "Summary OK missed, no retry"
+	evidence.clicked = true
+	proof.summary.submitted = pane.submitted
+	if not pane.submitted or pane._is_button(0) or not draft.navigation.submitted or not owner.submitting \
+			or owner.reply_scope.pending_count() != 1 or owner.reply_context() != scope:
+		return "Summary OK did not issue one scoped pending request"
+	evidence.pending = true
+	var deadline := Time.get_ticks_msec() + 30000
+	while Time.get_ticks_msec() < deadline:
+		await RenderingServer.frame_post_draw
+		if check.session.closing or not check._same_visit(world, visit) or owner.reply_context() != scope:
+			return "Wizard ownership changed while waiting for advancement"
+		evidence.after = _wizard_level(owner.desktop)
+		if evidence.after not in [15,16]: return "Unexpected server class while waiting for Wizard 16"
+		if owner.ui.wanted:
+			if draft.navigation.result_received: return "Server rejected the Summary proposal"
+			if not owner.submitting or not runtime.owns() or owner.token != proof.token or not pane.submitted \
+					or owner.reply_scope.pending_count() != 1:
+				return "Summary submission refused or no longer pending"
+			continue
+		if owner.ui.source_active or owner.ui.visible or runtime.frontend.wanted or runtime.owns() \
+				or owner.submitting or owner.token >= 0 or owner.reply_scope.is_open() \
+				or owner.reply_scope.pending_count() != 0 or pane.modal_lease.active:
+			return "Level request survived the server reply"
+		evidence.replyRetired = true
+		if evidence.after == 16:
+			evidence.advanced = true
+			return ""
+	return "No replicated Wizard 16 after retirement" if evidence.replyRetired else "Summary reply timeout, no retry"
 
 func begin(session, associate, draft, evidence: Dictionary) -> String:
 	_familiar = associate.state.commit()

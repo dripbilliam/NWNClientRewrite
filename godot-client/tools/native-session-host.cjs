@@ -274,6 +274,12 @@ if(levelClassTrial&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_PLAYERS_PEER==
     !['NWNANALOG_ALLOY_LEVEL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key))))
  throw Error('Level Class and Cancel require a private, untimed DensePerf HUD trial on 5135');
 const levelStockTrial=levelClassTrial&&run.includes('-stock-');
+// The normal isolated check only cancels. A separate explicit stock
+// run may finish the second disposable Wizard's review exactly once.
+const levelSubmitTrial=process.env.NWNANALOG_ALLOY_LEVEL_SUBMIT==='1';
+if(levelSubmitTrial&&(!levelStockTrial||!/^alloy-join-functional-gui39level-attributes-skills-summary-stock-submit-[a-z0-9]+$/.test(run)))
+ throw Error('Level submission trial needs its own isolated stock Wizard run');
+let reviewOwner=null,reviewWire=null;
 const levelClassFile='../../FullDecomp/NwnRootInstall/data/lcv/wizard.bic';
 const levelSchoolFile='../../FullDecomp/NwnRootInstall/data/lcv/fighter.bic';
 const levelSchoolTrial=levelClassTrial&&run.includes('-attributes-skills-school-');
@@ -1050,7 +1056,7 @@ async function finish(reason){
     movement.joint_poses>=2&&Array.isArray(movement.clips)&&movement.clips.some(c=>typeof c==='string'&&c.length>0);
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
    if(report.levelClassTrial){
-    const e=report.levelClassTrial,owners=levelSchoolTrial?[first,check?.school_visit]:[first];
+    const e=report.levelClassTrial,owners=levelSchoolTrial?[first,check?.school_visit]:levelSubmitTrial?[first,visits?.[1]]:[first];
     const active=levelSchoolTrial?check?.school_visit:first,level=active?.levelClass;
     const attributes=level?.attributes,skills=level?.skills,feats=level?.feats,spells=level?.spells,domains=level?.domains,school=level?.school,associate=level?.associate;
     const summary=level?.summary,throughSummary=run.includes('-attributes-skills-summary-');
@@ -1135,15 +1141,24 @@ async function finish(reason){
       attributes.allocated===attributes.before+1&&attributes.refunded===attributes.before)&&
      report.endpoint==='127.0.0.1:5135'&&e.uploads.length===2+Number(levelSchoolTrial)&&e.uploads.every((c,i)=>c===(i===2?active:visits?.[i])?.connection)&&
      e.fixture?.originalInputUnchanged&&e.fixture.originalSha256===report.sourceSha256[levelClassFile]&&
-     e.begins===owners.length&&e.submits===0&&e.exports===0&&e.operations.length===2*owners.length&&
+     e.begins===owners.length&&e.submits===Number(levelSubmitTrial)&&e.exports===0&&!report.nativeExportRequests&&
+     e.operations.length===2*owners.length&&
      owners.every((owner,i)=>{
-      const begin=e.operations[2*i],cancel=e.operations[2*i+1];
-      return owner?.levelClass?.success===true&&owner.levelClass.staleRejected===true&&owner.levelClass.actor===owner.controlled.id&&
-       begin.operation==='begin'&&cancel.operation==='cancel'&&begin.connection===owner.connection&&
-       begin.generation===owner.generation&&begin.connection===cancel.connection&&begin.generation===cancel.generation&&
-       begin.token===owner.levelClass.token&&begin.token===cancel.token&&begin.token>0&&cancel.sent===true;
+      const begin=e.operations[2*i],last=e.operations[2*i+1],proof=owner?.levelClass;
+      if(!proof?.success||!proof.staleRejected||proof.actor!==owner.controlled.id||
+         begin.operation!=='begin'||begin.connection!==owner.connection||begin.generation!==owner.generation||
+         begin.connection!==last.connection||begin.generation!==last.generation||
+         begin.token!==proof.token||begin.token!==last.token||!(begin.token>0))return false;
+      if(!levelSubmitTrial||i===0)return last.operation==='cancel'&&last.sent===true&&proof.cancelled===true;
+      const sent=proof.submit,review=proof.summary;
+      return last.operation==='submit'&&last.accepted===true&&owner.connection>first.connection&&
+       proof.cancelled===false&&proof.sourceLevel===15&&proof.sourceClass===10&&proof.chosen===10&&
+       proof.associate?.accepted===true&&review?.success===true&&review.submitted===true&&review.modal===true&&
+       review.serverAcknowledged===false&&review.staleRejected===true&&review.role===36&&review.vertices>0&&
+       sent?.classId===10&&sent.before===15&&sent.after===16&&sent.proposalReady===true&&sent.clicked===true&&
+       sent.pending===true&&sent.advanced===true&&sent.replyRetired===true&&sent.editorClosed===true;
      }));
-    if(!report.levelClassVerified)report.failure??='Incomplete isolated Level Up and Cancel proof';
+    if(!report.levelClassVerified)report.failure??='Incomplete isolated Level Up transaction proof';
    }
    const npc=first?.actor_pick;
    const pickedActor=npc?.same_owner===true&&Number.isSafeInteger(npc.id)&&npc.id>0&&
@@ -2564,7 +2579,13 @@ async function finish(reason){
    const sendGame=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=async(bytes,...options)=>{
     if(bytes[0]===112){
-     if(bytes[1]===29&&bytes[2]===0){evidence.submits++;throw Error('Level submission forbidden during Class and Cancel');}
+     if(bytes[1]===29&&bytes[2]===0){
+      evidence.submits++;
+      if(!levelSubmitTrial||reviewWire!==current||current!==session||current!==lobby.session||connection!==lobby.connection||
+         evidence.submits!==1||evidence.uploads[1]!==connection||current.world.players.size!==1||ending)
+       throw Error('Level submission forbidden outside the second Wizard review');
+      reviewWire=null;
+     }
      if(bytes[1]===6&&bytes[2]===31){evidence.exports++;throw Error('Character export forbidden during Class and Cancel');}
     }
     const sent=await sendGame(bytes,...options);
@@ -2988,7 +3009,8 @@ async function finish(reason){
  if(directHandoffCheck)directHandoffHarness=new NativeDirectHandoffHostCheck({canonicalCharacterContinuity:true,compareCharacterChain:handoffCharacterProof.compareHandoffCharacterChain,compareRetryCharacter:handoffCharacterProof.compareHandoffCharacters,progressDiagnostics:true,fixture:directHandoffFixture,scenario:directHandoffMode.scenario,send,finish:reason=>void finish(reason),getScope:()=>({session,lobby,catalogReady,rawSerial,portalState:directPortal.snapshot(),rawPending:Boolean(rawPending),rawPendingSerial:rawPending?.serial,rawPendingGeneration:rawPending?.generation,pendingCommands:commandPump.tasks.size,lastCommandKind:report.lastCommandKind,socketBytesWritten:socket?.bytesWritten,socketWritableLength:socket?.writableLength,socketBytesRead:socket?.bytesRead,socketDestroyed:socket?.destroyed,...(directRawWire??{})}),rawCombat,characterDigest:bytes=>handoffCharacterProof.readHandoffCharacter(bytes)});
  const queryLegacyServer=options=>queryNetworkServer({...options,legacyCodepage,runGeneralWork:generalWork.available()?generalWork.run:null,onDebugNetwork:networkApplicationJournal.observeServerQuery(lobby.connection)});
  lobby.inspectServer=async({endpoint,signal})=>{const target=policy.require(endpoint);return queryLegacyServer({...target,signal,extended:true});};
- const browserPath=path.join(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory,'native-server-browser.json');
+ const levelHome=levelClassTrial?(levelStockTrial?startup.settingsDirectory:await fs.mkdtemp(path.join(project,'reports',run+'.level-'))):null;
+ const browserPath=path.join(levelHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
   try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}
   catch(e){if(e.code!=='ENOENT')throw e;}
@@ -3319,6 +3341,8 @@ async function finish(reason){
     throw Error('Unexpected Level Class character');
    await lobby.play(message);return;
   }
+  if(levelClassTrial&&(message.kind==='lobby-export'||message.kind==='lobby-disconnect'&&message.saveCharacter!==false))
+   throw Error('Private Level Up must leave without saving');
   if(message.kind==='lobby-disconnect'){lobby.requireOwner(message);if(lobby.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');rememberVaultId(lobby.session);const cleanup=directPortal.cancel(lobby.session,message.connection),leaving=lobby.leave(message);await Promise.all([cleanup,leaving]);return;}
   if(message.kind==='lobby-export'&&connectTrial)throw Error('Export is forbidden during the isolated chooser trial');
   if(message.kind==='lobby-export'){report.nativeExportRequests=(report.nativeExportRequests??0)+1;if(actionQuickbarCheck&&session?.world.quickbar[35]?.type===18)report.quickbarMacroExportRequested={at:Date.now(),index:35};await lobby.export(message);return;}
@@ -3715,12 +3739,25 @@ async function finish(reason){
     if(message.kind==='native-panel'&&message.panel==='effect'&&alloyRenderer&&message.effectSerial===undefined)
      throw Error('Missing native effect icon serial');
     if(levelClassTrial&&message.kind==='native-level-up'){
-     if(!['begin','cancel'].includes(input.operation)){
-      report.levelClassTrial.submits++;
-      throw Error('Only Level Class and Cancel are authorized');
-     }
+     const e=report.levelClassTrial;
      if(session.world.players.size!==1||report.endpoint!=='127.0.0.1:5135')
       throw Error('Level Class requires the isolated solo server');
+     if(input.operation==='submit'){
+      const target=levelReply.levelRequest,begin=e.operations[2],draft=session.levelUpDraft;
+      if(!levelSubmitTrial||!target||!reviewOwner?.request||reviewOwner.session!==session||session!==lobby.session||
+         message.connection!==lobby.connection||message.connection!==e.uploads[1]||e.uploads.length!==2||
+         e.uploads[0]===e.uploads[1]||e.begins!==2||e.submits||e.exports||e.operations.length!==3||
+         e.operations[0].operation!=='begin'||e.operations[1].operation!=='cancel'||!e.operations[1].sent||
+         begin.operation!=='begin'||begin.connection!==message.connection||begin.token!==input.token||
+         !['owner','entry','generation','areaId','actorId','nativeLifetime','knownLifetime'].every(k=>target[k]===reviewOwner.request[k])||
+         target.token!==input.token||target.actorId!==input.actorId||target.request<=reviewOwner.request.request||
+         session.controlledActor(scope.areaId,scope.areaGeneration)!==reviewOwner.actor||
+         draft?.snapshot?.classes?.length!==1||draft.snapshot.classes[0].id!==10||draft.snapshot.classes[0].level!==15||
+         input.proposal?.classId!==10||input.proposal.ability!==3||e.fixture?.installedFile!=='wizard.bic'||
+         !e.fixture.originalInputUnchanged||e.fixture.onlyFieldChanged!=='Experience'||e.fixture.originalSha256!==report.sourceSha256[levelClassFile])
+       throw Error('Expected the current second Wizard review on the solo trial');
+      reviewOwner=null;
+     }else if(!['begin','cancel'].includes(input.operation))throw Error('Unexpected Level Up operation');
     }
     if(levelSourceCheck&&message.kind==='native-level-up')levelSourceObservation=levelSourceHarness.request(session,lobby.connection,input);
     const handlers={'native-barter':'barterInput','native-script-target':'selectScriptTarget','native-nui-input':'nuiInput','native-cancel-action':'cancelAction','native-rest':'rest','native-pause-toggle':'togglePause','native-quick-save':'quickSave','native-disengage':'disengage','native-cancel-polymorph':'cancelPolymorph','native-panel':'hudPanel','native-cast':'castSpell','native-spell-like':'castSpellLike','native-feat':'useFeat','native-mode':'changeMode','native-quickbar-assign':'assignQuickbar','native-quickbar-activate':'activateQuickbar','native-prepare':'prepareSpell','native-player-attitude':'playerAttitude','native-associate':'associateCommand','native-quickchat':'quickChat','native-level-up':'levelUp','native-store':'storeInput','native-item-ability':'useItem','native-possess':'possessFamiliar'};
@@ -3730,6 +3767,10 @@ async function finish(reason){
      const action=invitationFixture?report.playersActions.at(-1):null;
      result=await session.partyInput(input);
      if(action&&action.requestId===message.requestId)action.sent=result?.sent===true;
+    }
+    else if(levelSubmitTrial&&message.kind==='native-level-up'&&input.operation==='submit'){
+     reviewWire=session;
+     try{result=await session.levelUp(input);}finally{reviewWire=null;}
     }
     else if(message.kind==='native-chat-party')result=await session.partyChatInput(input);
     else if(message.kind==='native-players')result=await session.playerListInput(input);
@@ -3773,8 +3814,11 @@ async function finish(reason){
       subjectLifetime:input.recordTargetLifetime,open:input.open,panel:input.panel,definition:input.panel==='skill'?input.skillId:input.featId,sent:true});
     if(levelClassTrial&&message.kind==='native-level-up'){
      const begin=input.operation==='begin';
+     if(levelSubmitTrial&&begin&&message.connection===report.levelClassTrial.uploads[1])
+      reviewOwner={session,actor:session.controlledActor(scope.areaId,scope.areaGeneration),request:levelReply.levelRequest};
      report.levelClassTrial.operations.push({operation:input.operation,connection:message.connection,generation:message.generation,
-      token:begin?result.token:input.token,...(begin?{}:{sent:result.sent===true&&result.cancelled===true})});
+      token:begin?result.token:input.token,...(begin?{}:input.operation==='submit'?{accepted:result.accepted===true}:
+       {sent:result.sent===true&&result.cancelled===true})});
     }
     if(levelSourceObservation)levelSourceHarness.result(levelSourceObservation,session,lobby.connection,result,levelReply);
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
@@ -4060,6 +4104,13 @@ async function finish(reason){
   const splash=['click','full'].includes(process.env.NWNANALOG_ALLOY_SPLASH_CHECK);
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled='+splash+'\n[graphics.movies.intro]\nenabled=false\n[game.character-generation]\nshow-pregenerated=false\n',{flag:'wx'});
   nativeArgs.push('--render-preferences='+prefs);
+ }
+ if(levelClassTrial){
+  // The chooser saves its preview setting on entry. Isolate the whole
+  // Level Up trial, including ordinary runs with the active archives.
+  const prefs=path.join(levelHome,'level-options.cfg');
+  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});
+  nativeArgs.push('--render-preferences='+prefs,'--menu-layout='+path.join(levelHome,'level-layout.cfg'));
  }
  if(journalModule||playersFixture||serverNuiFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
  if(invitationFixture||serverNuiFixture){
