@@ -235,12 +235,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    requireStep('fxRequested', p.cloakCleared && p.fxEmpty && live.bindings.get('actor_fx') === '' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 12) {
-   requireStep('fxRetained', p.fxApplied && p.muted && live.bindings.get('actor_mute') === 1 && live.bindings.get('actor_fx') === '147,408,351' &&
+   requireStep('fxRetained', p.fxApplied && p.muted && live.bindings.get('actor_mute') === 1 && live.bindings.get('actor_fx') === '147,408,351,175,243,153' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 13) {
    requireStep('badFxRequested', p.fxCleared && live.bindings.get('actor_fx') === '' && chestHeld() && swordHeld());
   } else if (step === 14) {
-   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,295,465,65000' &&
+   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,295,465,175,65000' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 15) {
    mirrorOwner = witness(world.registry.get(actor));
@@ -331,7 +331,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
         payload[1] === 'model.missing_sword.vfx') {
      requireStep('badFxRefused', live.id === 'root' && element === 'cx' && index === -1 && payload.length === 4 &&
-      payload[0] === 'model' && payload[2] === '147,295,465,65000' && p.checkValues.length === 13 && p.badFxReceived &&
+      payload[0] === 'model' && payload[2] === '147,295,465,175,65000' && p.checkValues.length === 13 && p.badFxReceived &&
       payload[3] === "65000: past the 10100 rows of the client's visualeffects.2da");
     }
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
@@ -610,9 +610,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'actor_fx') {
      if (!report.serverNuiModelFixture || !p.fxBound || p.row) reject();
      if (!p.check) requireStep('fxEmpty', value === '');
-     else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408,351');
+     else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408,351,175,243,153');
      else if (p.checkValues.length === 12) requireStep('fxCleared', p.fxRetained && value === '');
-     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,295,465,65000');
+     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,295,465,175,65000');
      else if (p.checkValues.length === 14) requireStep('badFxCleared', p.badFxRetained && value === '');
      else if (p.checkValues.length === 15) requireStep('mirrorBound', p.mirrorRequested && value === 'all');
      else requireStep('mirrorCleared', p.checkValues.length === mirrorClearStep && p.mirrorBound && p.mirrorEvents.length === mirrorEvents.length && value === '');
@@ -686,12 +686,33 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  });
 }
 
+const lightClips = new Map([[175,'white_15m'], [243,'low_light_vision'], [153,'blue_5m']]);
+
+// A never-attached world light may lack a shell. All existing world shells must survive.
+function verifyListedLights(base, fx, reset, bad, done) {
+ const world = base?.worldLightShells;
+ if (!Array.isArray(world) || world.length === 0 || !world.every(positive) || new Set(world).size !== world.length) return false;
+ const shells = new Set(world);
+ for (const [actor, rows, retired] of [[base,[],0], [fx,[175,243,153],0], [reset,[],3], [bad,[175],3], [done,[],4]]) {
+  if (actor?.retiredListedLights !== retired || !isDeepStrictEqual(actor.worldLightShells, world) ||
+      !Array.isArray(actor.listedLights) || actor.listedLights.length !== rows.length) return false;
+  for (const [i,row] of rows.entries()) {
+   const light = actor.listedLights[i], attached = i === rows.length - 1;
+   if (light?.row !== row || light.model !== 'fx_light_clr' || light.clip !== lightClips.get(row) ||
+       light.attached !== attached || light.detached !== !attached || !positive(light.lightParts) ||
+       !positive(light.shell) || shells.has(light.shell)) return false;
+   shells.add(light.shell);
+  }
+ }
+ return true;
+}
+
 // Check the private wizard's actual physical effects against CX's ordered
 // preview writes, scene objects and releases across each server change.
 function verifyMirror(stages, initial) {
  const order = [[175,243], [175,243,147], [175,243,147,408], [175,243,408],
                 [175,243], [175,243,153], [175,243], [175,243]];
- const lights = new Map([[175,'white_15m'], [243,'low_light_vision'], [153,'blue_5m']]);
+ const lights = lightClips;
  if (!Array.isArray(stages) || stages.length !== order.length || initial.mirrored !== null ||
      initial.retiredMirrorObjects !== 0) return false;
  const owners = new Map(), shells = new Set();
@@ -1137,15 +1158,15 @@ function verify(report, value) {
        v.effectRows === 10100 && Array.isArray(v.extras) && rgba(v.dollTint) && rgba(v.worldTint) &&
        v.worldTint.join() === base.worldTint.join()) ||
       base.effects !== '' || base.extras.length || base.releasedEffect !== false || base.mounted !== false ||
-      fx.effects !== '147,408,351' || fx.mounted !== true || fx.extras.length !== 1 || fx.extras[0] !== 'vdr_eleshield' ||
-      !rgba(fx.shiftWrite) || fx.shiftWrite.join() !== '0.25,0.25,1,0.5' || fx.listedRows?.join() !== '147,408,351' ||
+      fx.effects !== '147,408,351,175,243,153' || fx.mounted !== true || fx.extras.length !== 1 || fx.extras[0] !== 'vdr_eleshield' ||
+      !rgba(fx.shiftWrite) || fx.shiftWrite.join() !== '0.25,0.25,1,0.5' || fx.listedRows?.join() !== '147,408,351,175,243,153' ||
       fx.dollTint.join() !== '1,1,1,1' || base.shiftWrite !== null || base.listedRows !== null ||
       reset.shiftWrite !== null || reset.listedRows !== null ||
       fx.releasedEffect !== false || !(fx.uses > base.uses + 3) ||
       reset.effects !== '' || reset.extras.length || reset.mounted !== false || reset.releasedEffect !== true ||
       reset.dollTint.join() !== base.dollTint.join() || !(reset.uses > fx.uses + 2)) return false;
-  if (bad.effects !== '147,295,465,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
-      bad.listedRows?.join() !== '147,295,465' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
+  if (bad.effects !== '147,295,465,175,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
+      bad.listedRows?.join() !== '147,295,465,175' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
       bad.dollTint.join() !== base.dollTint.join() || bad.releasedEffect !== false || !(bad.uses > reset.uses + 3) ||
       done.effects !== '' || done.extras.length || done.mounted !== false || done.releasedEffect !== true ||
       done.dollTint.join() !== base.dollTint.join() || !(done.uses > bad.uses + 2)) return false;
@@ -1154,7 +1175,8 @@ function verify(report, value) {
       ![pulse.first, pulse.lowest, pulse.last].every(Number.isFinite) ||
       Math.abs(pulse.first - 0.8) > 1e-6 || Math.abs(pulse.lowest - 0.3) > 1e-6 ||
       pulse.last <= 0.4 || pulse.last > 0.800001) return false;
-  if (!verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror) ||
+  if (!verifyListedLights(base, fx, reset, bad, done) ||
+      !verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror) ||
       !trial.mirror.every(s => s.actor.pulse === null)) return false;
   const blank = trial?.blank, released = trial?.blankReturn;
   if (!p.blankRow || !p.restoredAbsent || !p.blankWear || !p.blankUndressed || Object.hasOwn(p, 'blankRefused') ||

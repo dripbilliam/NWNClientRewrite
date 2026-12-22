@@ -34,6 +34,10 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    internal long[] NuiTrialWorldLightShells() => _viewLights.OrderBy(entry => entry.Key)
+        .Select(entry => SceneDb.Objects.Valid(entry.Value.Object) ? (long)entry.Value.Object.Value
+            : throw new InvalidOperationException("Retired world light still registered.")).ToArray();
+
     internal bool NuiTrialGroundSource(uint item) =>
         _nuiWorldItems.TryGetValue(item, out var source) && source.Slot == 0 &&
         source.SourceBody.IsItem && ReferenceEquals(_actors.GetValueOrDefault(item), source.SourceBody) &&
@@ -79,6 +83,24 @@ internal sealed class ServerNuiProbe
         }
     }
 
+    // Listed lights have no physical world effect ID. Keep the actual CX
+    // identity even while the rider is detached from the preview scene.
+    private readonly Dictionary<DbId, List<(ushort Row, DbId Rider, string? Clip)>> _listedLights = new();
+    private int _retiredListedLights;
+
+    internal void ObservedListedLight(DbId owner, ushort row, DbId rider)
+    {
+        if (!SceneDb.Objects.Valid(owner) || !SceneDb.Objects.Valid(rider) || owner == rider)
+            throw new InvalidOperationException("Invalid listed NUI light admission.");
+        if (!_listedLights.TryGetValue(owner, out var lights)) _listedLights.Add(owner, lights = []);
+        if (lights.Any(item => item.Rider == rider))
+            throw new InvalidOperationException("Duplicate listed NUI light admission.");
+        // Observe the actual run at admission, before a one-shot can finish.
+        string? clip = DbAnim.RunCount(rider) > 0
+            ? new CX.Services.Anim.RunRef(DbAnim.RunSlot(rider, 0)).Clip?.Name : null;
+        lights.Add((row, rider, clip));
+    }
+
     private readonly Dictionary<DbId, List<(DbId Object, int LightId, object Receipt)>> _mirrored = new();
     private int _retiredMirrorObjects;
     internal void ObservedEffect(DbId owner, ushort row, bool shifted, NuiModelVfx.SourceEffect? source, DbId obj)
@@ -122,6 +144,12 @@ internal sealed class ServerNuiProbe
 
     internal void EffectsCleared(DbId owner)
     {
+        if (_listedLights.Remove(owner, out var lights))
+            foreach (var (_, rider, _) in lights)
+            {
+                if (SceneDb.Objects.Valid(rider)) throw new InvalidOperationException("A cleared listed NUI light remained live.");
+                ++_retiredListedLights;
+            }
         if (_mirrored.Remove(owner, out var items))
             foreach (var (obj, _, _) in items)
             {
@@ -241,6 +269,7 @@ internal sealed class ServerNuiProbe
         var extras = new List<string>();
         float[]? effectPose = null;
         var lightStates = new List<object>();
+        var listedLights = new List<object>();
         bool originalCreature = false, mounted = false;
         float[]? dollTint = null, worldTint = null;
         string[]? previewDiffuse = null, worldDiffuse = null;
@@ -303,6 +332,25 @@ internal sealed class ServerNuiProbe
                 check.UsesAtBuild = check.Uses;
             }
             originalCreature = slot.Doll.Creature != 0;
+            if (_listedLights.TryGetValue(pieces[0], out var listed))
+            {
+                var parent = pieces[0];
+                var scene = SceneDb.ObjScene[parent.Index];
+                int root = CX.Alloy.Seam.ObjectSlots.PartByName(parent, "root");
+                foreach (var (row, rider, admittedClip) in listed)
+                {
+                    if (!SceneDb.Objects.Valid(rider)) throw new InvalidOperationException("Retired light on a current NUI preview.");
+                    int index = rider.Index, lightParts = 0;
+                    int first = SceneDb.ObjPartFirst[index], end = first + SceneDb.ObjPartCount[index];
+                    for (int p = first; p < end; p++)
+                        if (SceneDb.Parts.LiveAt(p) && SceneDb.PartKindOf[p] == PartKind.Light) ++lightParts;
+                    listedLights.Add(new { row, shell = rider.Value, model = SceneDb.ObjModel[index]?.Name,
+                        clip = admittedClip, lightParts,
+                        attached = root >= 0 && SceneDb.ObjAttachTo[index] == parent && SceneDb.ObjAttachPart[index] == root &&
+                            SceneDb.Scenes.Valid(scene) && !SceneDb.SceneIsWorld[scene.Index] && SceneDb.ObjScene[index] == scene,
+                        detached = SceneDb.ObjAttachTo[index].IsNull && SceneDb.ObjScene[index].IsNull });
+                }
+            }
             if (target.Kind == TargetKind.Player)
             {
                 dollTint = Color(pieces[0]);
@@ -334,6 +382,7 @@ internal sealed class ServerNuiProbe
                     {
                         if (_mirrored.TryGetValue(pieces[0], out var effectsOnBody) &&
                             effectsOnBody.Any(e => e.Object == obj && e.LightId != 0)) continue;
+                        if (listed != null && listed.Any(e => e.Rider == obj)) continue;
                         extras.Add(extra.Name);
                         mounted = SceneDb.ObjAttachTo[i] == pieces[0] && SceneDb.ObjPartCount[i] > 0 &&
                             SceneDb.ObjAttachPart[i] == CX.Alloy.Seam.ObjectSlots.PartByName(pieces[0], "root");
@@ -470,6 +519,8 @@ internal sealed class ServerNuiProbe
             effects, originalCreature, extras, effectPose, lightStates, effectRows = target.Kind == TargetKind.Player
                 ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
             previewDiffuse, worldDiffuse,
+            listedLights, retiredListedLights = _retiredListedLights,
+            worldLightShells = LiveClient.FrameArea?.NuiTrialWorldLightShells(),
             listedRows = check.Parts.Length > 0 ? _effectWrites.GetValueOrDefault(check.Parts[0]) : null,
             mirrored = check.Parts.Length > 0 ? _mirrored.GetValueOrDefault(check.Parts[0])?.Select(e =>
                 e.Object.IsNull || SceneDb.Objects.Valid(e.Object) ? e.Receipt :

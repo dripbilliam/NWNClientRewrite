@@ -117,6 +117,29 @@ static func _same_rows(actual: Variant, expected: Array) -> bool:
 		if not (actual[i] is int or actual[i] is float) or actual[i] != expected[i]: return false
 	return true
 
+# Listed effects have no live-source id. Check the ordered preview objects
+# separately from the live Wizard's existing shells.
+static func _listed_lights(actor: Dictionary, rows: Array, retired: int, initial: Dictionary = {}, prior: Dictionary = {}) -> bool:
+	var world_shells: Variant = actor.get("worldLightShells")
+	var lights: Variant = actor.get("listedLights")
+	if not world_shells is Array or world_shells.is_empty(): return false
+	var shells: Array = []
+	for shell: Variant in world_shells:
+		if not (shell is float or shell is int) or shell <= 0 or shell in shells: return false
+		shells.append(shell)
+	if not initial.is_empty() and not _same_rows(world_shells, initial.worldLightShells): return false
+	if actor.get("retiredListedLights") != retired or not lights is Array or lights.size() != rows.size(): return false
+	for released: Dictionary in prior.get("listedLights", []): shells.append(released.shell)
+	var clips := {175:"white_15m", 243:"low_light_vision", 153:"blue_5m"}
+	for i in rows.size():
+		var light: Dictionary = lights[i]
+		var attached := i == rows.size() - 1
+		if light.row != rows[i] or light.model != "fx_light_clr" or light.clip != clips[rows[i]] \
+				or light.attached != attached or light.detached != (not attached) or light.lightParts <= 0 \
+				or light.shell <= 0 or light.shell in shells: return false
+		shells.append(light.shell)
+	return true
+
 # Observe the actual mixer. A preview can be outside the listener's range,
 # so a decoded positional loop may be parked until the listener approaches.
 func _preview_audio(ui, count: int, active: bool) -> bool:
@@ -1174,23 +1197,26 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _redressed(probe.npc, "Creature", result.cloakNpc) or probe.npc.wear != "" \
 					or probe.npc.dressed or probe.npc.waiting or probe.npc.rejectedWear or not probe.itemWorn: return
 			if not probe.actor.previewDiffuse is Array or probe.actor.previewDiffuse.is_empty() or not probe.actor.worldDiffuse is Array or probe.actor.worldDiffuse.is_empty(): return
+			if not _listed_lights(probe.actor, [], 0): return
 			result.beforeEffects = probe.actor
 		"effects":
 			result.firstParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.effects = probe.actor
-			if probe.actor.effects != "147,408,351" or probe.actor.uses <= result.beforeEffects.uses + 3: return
+			if probe.actor.effects != "147,408,351,175,243,153" or probe.actor.uses <= result.beforeEffects.uses + 3: return
 			if not probe.actor.previewDiffuse is Array or not probe.actor.previewDiffuse.has("vdu_tex_stone"): return
 			if not probe.actor.mounted or probe.actor.extras != ["vdr_eleshield"]:
 				_fail("CX received the effect list without the elemental shield on the player preview")
 				return
-			if probe.actor.shiftWrite != [0.25, 0.25, 1.0, 0.5] or probe.actor.listedRows != [147.0, 408.0, 351.0] \
+			if probe.actor.shiftWrite != [0.25, 0.25, 1.0, 0.5] or probe.actor.listedRows != [147.0, 408.0, 351.0, 175.0, 243.0, 153.0] \
 					or probe.actor.dollTint != [1.0, 1.0, 1.0, 1.0] or probe.actor.worldTint != result.beforeEffects.worldTint:
 				_fail("Incorrect player preview or live tint after CX effect bind")
 				return
+			if not _listed_lights(probe.actor, [175,243,153], 0, result.beforeEffects): return
 			if not _preview_audio(ui, 0, false): return
 		"clear effects":
 			result.nextParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.clearEffects = probe.actor
+			if not _listed_lights(probe.actor, [], 3, result.beforeEffects): return
 			if probe.actor.previewDiffuse != result.beforeEffects.previewDiffuse: return
 			if probe.actor.effects != "" or probe.actor.extras != result.beforeEffects.extras \
 					or not probe.actor.releasedEffect or probe.actor.dollTint != result.beforeEffects.dollTint \
@@ -1198,17 +1224,20 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		"bad effect":
 			result.resetParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.badEffect = probe.actor
-			if probe.actor.effects != "147,295,465,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
+			if probe.actor.effects != "147,295,465,175,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
 			if probe.actor.extras != ["vdr_eleshield"] or probe.actor.dollTint != result.beforeEffects.dollTint:
 				_fail("Invalid effect row interfered with the valid shield")
 				return
 			if not probe.actor.previewDiffuse is Array or not probe.actor.previewDiffuse.has("vdu_tex_ice"): return
+			if not _same_rows(probe.actor.listedRows, [147,295,465,175]) \
+					or not _listed_lights(probe.actor, [175], 3, result.beforeEffects, result.effects): return
 			# The installed quick pulse reaches its authored minimum before rising again.
 			var pulse: Variant = probe.actor.pulse
 			if pulse == null or not is_equal_approx(pulse.lowest, 0.3) or pulse.last <= 0.4: return
 			if not _preview_audio(ui, 1, true): return
 		"release shield":
 			result.releaseShield = probe.actor
+			if not _listed_lights(probe.actor, [], 4, result.beforeEffects): return
 			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
 					or probe.actor.uses <= result.badEffect.uses + 2: return
 			if probe.actor.previewDiffuse != result.beforeEffects.previewDiffuse: return

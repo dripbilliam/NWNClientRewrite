@@ -7,6 +7,10 @@ const Numbers=preload("res://systems/native_data/combat_actor.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const EffectTransform=preload("res://systems/native_data/effect_transform.gd")
 const ActorProgram := preload("res://systems/native_data/actor_gore_program.gd")
+const Selection := preload("res://systems/visual_selection.gd")
+const CREATURE_ANCHORS := ["root", "impact", "head"]
+const CREATURE_LIGHT_HEAD := "headconjure"
+const CREATURE_LIGHT_OFFSET := Vector2(0.75, 0.5)
 const AlphaProgram := preload("res://systems/native_render/visibility/alpha_program.gd")
 var failure:=""
 # Scoped to the world's decoded ProgFX table. Only parsed table cells are
@@ -145,20 +149,47 @@ class PreviewPulse extends RefCounted:
 		_pending_step = -1
 		return true
 
+static func light_fields(state: Dictionary, program: Dictionary) -> void:
+	var params: Dictionary = program.get("integer", {})
+	state.field110 = int(params.get("param5", {}).get("value", 0))
+	state.scope10c = int(params.get("param4", {}).get("value", 0)) & 255
+	state.shadow108 = int(int(params.get("param3", {}).get("value", 0)) != 0)
+
+static func _listed_light(program: Dictionary, visual: int, prior: PackedInt32Array) -> Array:
+	var model: String = program.resource
+	var speed := float(program.float.param2.value)
+	if not program.string.param7.found or model.strip_edges().is_empty() or not is_finite(speed) \
+			or not program.string.param1.found or str(program.string.param1.value).strip_edges().is_empty() \
+			or "." in model or "/" in model or "\\" in model: return []
+	var light := {}
+	light_fields(light, program)
+	# The world camera and controlled actor are not the preview's view.
+	# Selected-only lights are discarded by the selector before the gate.
+	if int(program.integer.param6.value) != 0 or (light.field110 and not Selection.selected_only(visual)): return []
+	var attached := Selection.listed_lights(prior, visual, light.scope10c)
+	return [model, program.string.param1.value, speed, CREATURE_ANCHORS[0], CREATURE_LIGHT_HEAD,
+		CREATURE_LIGHT_OFFSET.x, CREATURE_LIGHT_OFFSET.y, light.scope10c, attached]
+
 # CX controls whether the preview starts its sounds when the effect is worn.
-# Duration programs supply the actor texture or the native alpha inputs.
-func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, settings: Dictionary) -> Variant:
+func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, settings: Dictionary,
+		prior: PackedInt32Array = PackedInt32Array()) -> Variant:
 	var table: Dictionary = tables.get("visualeffects", {})
 	if visual < 0 or visual >= table.get("orderedRows", []).size() or appearance < 0 \
 			or appearance >= tables.get("appearance", {}).get("orderedRows", []).size(): return null
+	if prior.size() % 2: return null
+	for i in range(0, prior.size(), 2):
+		if prior[i] < 0 or prior[i] > 65535 or prior[i] >= table.orderedRows.size() \
+				or prior[i + 1] < 0 or prior[i + 1] > 255: return null
 	var chosen := _select(appearance, visual, tables, settings)
 	var programs: Array = chosen.programs
-	if _program_id(programs[0]) != 65535 or _program_id(programs[2]) != 65535: return -1
+	if _program_id(programs[0]) != 65535: return -1
+	var cessation := _program_id(programs[2])
 	var names: Array = chosen.names
 	var output := [str(names[0]).to_lower(), str(names[1]).to_lower(), str(names[2]).to_lower(),
 		0, 1.0, 0, 1.0, 1.0, 1.0, chosen.orient, ""]
 	var duration := _program_id(programs[1])
 	if duration == 65535:
+		if cessation != 65535: return -1
 		if names == ["", "", ""]:
 			var sounds := start_sounds(table, visual)
 			if not sounds.SoundImpact.found and not sounds.SoundDuration.found: return -1
@@ -168,6 +199,18 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 	var program := _program(program_table, duration)
 	if not program.type.found: return -1
 	var kind := int(program.type.value) & 255
+	if kind == 4:
+		# The stock Type 4 stop phase keeps the duration model. CX kills
+		# the entire preview set immediately, without playing a stop clip.
+		if cessation != 65535:
+			if cessation >= program_table.orderedRows.size(): return -1
+			var ending := _program(program_table, cessation)
+			if not ending.type.found or (int(ending.type.value) & 255) != 4: return -1
+		var light := _listed_light(program, visual, prior)
+		if light.is_empty(): return -1
+		output.append(light)
+		return output
+	if cessation != 65535: return -1
 	if kind == 1:
 		var state := ActorProgram.empty()
 		ActorProgram.activate(state, program, true)

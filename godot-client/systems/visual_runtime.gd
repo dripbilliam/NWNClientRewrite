@@ -1,6 +1,7 @@
 extends Node
 
 const Phases = preload("res://systems/visual_phases.gd")
+const Definition = preload("res://systems/native_data/visual_definition.gd")
 const Clock = preload("res://systems/visual_clock.gd")
 const NativeEffectAudio = preload("res://systems/native_render/effect_audio.gd")
 const Beam = preload("res://systems/visual_beam.gd")
@@ -180,7 +181,7 @@ func _slot_anchor(view: Dictionary, index: int) -> String:
 		return view.prefix + ["_ground", "_impact", "_head_hit"][index]
 	if view.type == 10:
 		return view.prefix + ["grnd", "impc", "hhit"][index]
-	return ["root", "impact", "head"][index]
+	return Definition.CREATURE_ANCHORS[index]
 
 # The player can retain its identity while the rig replaces individual Parts.
 # Invalidate only the affected slot. The next ordinary effect walk re-resolves
@@ -453,10 +454,10 @@ func _play(model, name: String, speed: float, flags: int, time: float) -> int:
 	return 1 if result else 0
 
 func type4_head(view: Dictionary) -> String:
-	return "headconjure" if view.type == 5 else (view.prefix + "_head_hit" if view.type == 9 else (view.prefix + "hhit" if view.type == 10 else ""))
+	return Definition.CREATURE_LIGHT_HEAD if view.type == 5 else (view.prefix + "_head_hit" if view.type == 9 else (view.prefix + "hhit" if view.type == 10 else ""))
 
 func type4_offset(view: Dictionary) -> Vector2:
-	return Vector2(0.75, 0.5) if view.type == 5 else Vector2(0.375, 0.25)
+	return Definition.CREATURE_LIGHT_OFFSET if view.type == 5 else Vector2(0.375, 0.25)
 
 func _attach_type4(view: Dictionary) -> void:
 	var model = state.proceduralB8
@@ -488,9 +489,7 @@ func _start_program(_effect: Dictionary, id: int) -> void:
 			return
 		if _ordinary_phase_host_read:
 			manager.phase_admissions.erase(_target_id)
-		state.field110 = int(_query(id, "integer", "param5"))
-		state.scope10c = int(_query(id, "integer", "param4")) & 255
-		state.shadow108 = 1 if int(_query(id, "integer", "param3")) != 0 else 0
+		Definition.light_fields(state, _program(id))
 		if view_light:
 			_release_view_light()
 			manager.alloy_view_lights[effect_id] = self

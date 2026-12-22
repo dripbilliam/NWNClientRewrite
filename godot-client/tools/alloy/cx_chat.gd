@@ -205,7 +205,7 @@ func nui_effect_rows() -> int:
 	var rows: Variant = tables.get("visualeffects", {}).get("orderedRows")
 	return rows.size() if rows is Array else -1
 
-func nui_effect(appearance: int, row: int, part: int, mute: bool) -> Variant:
+func nui_effect(appearance: int, row: int, part: int, mute: bool, prior: PackedInt32Array = PackedInt32Array()) -> Variant:
 	if row < 0 or row > 65535 or part < 0 or part > 255 or appearance < 0 or appearance > 65535: return null
 	var tables: Variant = _appearance_tables()
 	if tables == null: return null
@@ -216,7 +216,7 @@ func nui_effect(appearance: int, row: int, part: int, mute: bool) -> Variant:
 	# Part identifies the source node. The three body mounts are fixed by
 	# the effect model slots. Source-dependent programs remain unsupported.
 	return VisualDefinition.new().preview(appearance, row, mute, tables,
-		{"quality64":int(effects.high_quality_visuals), "violence40":effects.blood.gore()})
+		{"quality64":int(effects.high_quality_visuals), "violence40":effects.blood.gore()}, prior)
 
 # The effect's one-shot completes independently. Only its duration source
 # follows the preview and is retired by CX's ClearEffects.

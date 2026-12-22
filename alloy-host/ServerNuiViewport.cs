@@ -98,6 +98,7 @@ internal sealed partial class LiveArea
         private List<DbId>? _materialRiders;
         private byte[] _bodyValues = [], _helmetValues = [];
         private readonly Dictionary<int, DbId> _lights = new();
+        private readonly List<(ushort Row, int Scope, DbId Rider, NuiModelVfx.SourceLight Input)> _listedLights = [];
         private readonly List<DbId> _effects = [];
         private readonly Dictionary<DbId, NuiCurveOwner> _curves = new();
         private readonly List<NuiAudioOwner> _sounds = new();
@@ -332,11 +333,8 @@ internal sealed partial class LiveArea
                 if (source is { Light: { } light } physical)
                 {
                     if (_owner == null) throw new InvalidOperationException("Missing NUI light owner.");
-                    var rider = Create(light.Model);
+                    var rider = StartLight(light);
                     if (rider.IsNull) return false;
-                    if (light.Attached)
-                        AttachViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up));
-                    PlayAnimation(rider, light.Clip, light.Speed, 3, 0);
                     if (!mute) sound = chat.NuiEffectAudio(row, SceneDb.ObjPos[_model.Index]);
                     LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, false, source, rider);
                     _lights.Add(physical.Id, rider);
@@ -344,8 +342,17 @@ internal sealed partial class LiveArea
                     complete = true;
                     return true;
                 }
-                if (!chat.TryNuiEffect(appearance, row, part, mute, out string root, out string impact,
-                    out string head, out string texture, out float? alpha, out Vector3? tint, out orient, out pulse)) return false;
+                Span<int> priorLights = stackalloc int[2 * _listedLights.Count];
+                Span<byte> attached = stackalloc byte[_listedLights.Count + 1];
+                for (int i = 0; i < _listedLights.Count; i++)
+                {
+                    priorLights[2 * i] = _listedLights[i].Row;
+                    priorLights[2 * i + 1] = _listedLights[i].Scope;
+                }
+                if (!chat.TryNuiEffect(appearance, row, part, mute, priorLights, attached, out var listed, out int scope,
+                    out string root, out string impact, out string head, out string texture, out float? alpha,
+                    out Vector3? tint, out orient, out pulse)) return false;
+                if (listed.HasValue && source != null) return false;
                 if (!Mount(root, "root") || !Mount(impact, "impact") || !Mount(head, "head")) return false;
                 if (texture.Length != 0)
                 {
@@ -353,6 +360,12 @@ internal sealed partial class LiveArea
                     _textureProgram = true;
                     if (_primary.Count == 0) area.ReplaceActorTexture(_model, texture);
                     else foreach (var target in _primary) area.ReplaceActorTexture(target.Piece, texture);
+                }
+                DbId listedRider = default;
+                if (listed is { } input)
+                {
+                    listedRider = StartLight(input);
+                    if (listedRider.IsNull) return false;
                 }
                 // A timed program can publish its first alpha only at the first step.
                 if (pulse != null) _unshifted ??= SceneDb.ObjTint[_model.Index];
@@ -363,6 +376,18 @@ internal sealed partial class LiveArea
                     Shift(tint ?? new Vector3(prior.X, prior.Y, prior.Z), alpha ?? prior.W);
                 }
                 if (!mute) sound = chat.NuiEffectAudio(row, SceneDb.ObjPos[_model.Index]);
+                if (listed is { } admitted)
+                {
+                    // The game selected this doll's own effects in CX admission order.
+                    // Apply earlier attachment changes only after the new rider loaded.
+                    for (int i = 0; i < _listedLights.Count; i++)
+                    {
+                        var item = _listedLights[i];
+                        SyncLight(item.Rider, item.Input, attached[i] != 0);
+                    }
+                    _listedLights.Add((row, scope, listedRider, admitted));
+                    LiveClient.NuiTrialProbe?.ObservedListedLight(_model, row, listedRider);
+                }
                 LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, alpha.HasValue || tint.HasValue, source,
                     _effects.Count > start ? _effects[start] : default);
                 complete = true;
@@ -384,6 +409,15 @@ internal sealed partial class LiveArea
                     if (sound != null) _sounds.Add(sound);
                     if (pulse != null) _pulses.Add(pulse);
                 }
+            }
+
+            DbId StartLight(NuiModelVfx.SourceLight program)
+            {
+                var rider = Create(program.Model);
+                if (rider.IsNull) return default;
+                SyncLight(rider, program, program.Attached);
+                PlayAnimation(rider, program.Clip, program.Speed, 3, 0);
+                return rider;
             }
 
             unsafe DbId Create(string resource)
@@ -425,8 +459,11 @@ internal sealed partial class LiveArea
         private void OnLightState(int id, NuiModelVfx.SourceLight light)
         {
             if (!_lights.TryGetValue(id, out var rider)) return;
-            SyncViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), light.Attached);
+            SyncLight(rider, light, light.Attached);
         }
+
+        private void SyncLight(DbId rider, NuiModelVfx.SourceLight light, bool attached) =>
+            SyncViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), attached);
 
         private void Shift(Vector3 tint, float alpha)
         {
@@ -468,6 +505,7 @@ internal sealed partial class LiveArea
             _sounds.Clear();
             foreach (var pulse in _pulses) Release(pulse);
             _pulses.Clear();
+            _listedLights.Clear();
             RemoveEffects(0);
             if (releaseError != null) throw new InvalidOperationException("NUI effect release failed.", releaseError);
             if (_curves.Count != 0) throw new InvalidOperationException("Retired NUI preview retained effect curves.");

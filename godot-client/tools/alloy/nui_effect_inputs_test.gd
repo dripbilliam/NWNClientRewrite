@@ -123,6 +123,61 @@ func _check_pulses(input, tables: Dictionary, settings: Dictionary) -> void:
 	_check(old.get_ref() == null and other.advance(0.0) == Definition.Phases.f32(0.999) and other.published(),
 		"Retirement retained a pulse or disturbed its sibling")
 
+func _check_listed_lights() -> void:
+	var input := Definition.new()
+	var settings := {"quality64":1, "violence40":2}
+	var visuals := []
+	var programs := []
+	visuals.resize(244)
+	programs.resize(381)
+	var tables := {"appearance":{"orderedRows":[{}]}, "visualeffects":{"orderedRows":visuals},
+		"progfx":{"orderedRows":programs}}
+	for fields in [[175,302,"White_15m",20,0,1], [243,330,"Low_Light_Vision",52,1,0],
+			[153,304,"Blue_5m",20,0,0]]:
+		var row: int = fields[0]
+		var duration: int = fields[1]
+		visuals[row] = {"ProgFX_Duration":str(duration), "ProgFX_Cessation":str(duration + 50)}
+		programs[duration] = {"Type":"4", "param1":fields[2], "param2":"1", "param3":str(fields[5]),
+			"param4":str(fields[3]), "param5":str(fields[4]), "param6":"0", "param7":"FX_LIGHT_CLR"}
+		programs[duration + 50] = programs[duration].duplicate()
+		programs[duration + 50].param2 = "-0.31"
+	var prior := PackedInt32Array()
+	var expected := [PackedByteArray([1]), PackedByteArray([1,0]), PackedByteArray([0,0,1])]
+	for i in 3:
+		var row: int = [175,243,153][i]
+		var result: Variant = input.preview(0, row, true, tables, settings, prior)
+		if not result is Array or result.size() != 12 or not result[11] is Array or result[11].size() != 9:
+			_check(false, "Missing listed light " + str(row))
+			return
+		var light: Array = result[11]
+		_check(result.slice(0,11) == ["","","",0,1.0,0,1.0,1.0,1.0,0,""], "Light changed unrelated inputs")
+		_check(light == ["fx_light_clr", ["White_15m","Low_Light_Vision","Blue_5m"][i], 1.0,
+			"root", "headconjure", 0.75, 0.5, [20,52,20][i], expected[i]], "Wrong listed light state")
+		_check(prior.size() == i * 2, "Light publication mutated the viewport's admission")
+		prior.append(row)
+		prior.append(light[7])
+	# CX clears the old set on rewear. No ordering state may survive the prior array.
+	prior.clear()
+	_check(input.preview(0, 175, false, tables, settings, prior)[11][8] == expected[0], "Cleared light retained a competitor")
+	_check(input.preview(0, 243, true, tables, settings)[11][8] == PackedByteArray([0]), "Preview gained controlled light")
+	for pair in [[175],[-1,20],[244,20],[175,-1],[175,256]]:
+		_check(input.preview(0, 175, true, tables, settings, PackedInt32Array(pair)) == null, "Invalid prior light accepted")
+	programs[0] = {"Type":"5"}
+	programs[1] = programs[302].duplicate()
+	programs[1].param7 = "****"
+	programs[2] = programs[302].duplicate()
+	programs[2].param6 = "1"
+	programs[3] = programs[302].duplicate()
+	programs[3].param1 = "****"
+	for unsupported in [{"ProgFX_Duration":"3"}, {"ProgFX_Duration":"1"}, {"ProgFX_Duration":"2"}, {"ProgFX_Duration":"330"},
+			{"ProgFX_Duration":"302","ProgFX_Impact":"302"}, {"ProgFX_Duration":"302","ProgFX_Cessation":"0"},
+			{"ProgFX_Duration":"302","ProgFX_Cessation":"381"}]:
+		visuals[0] = unsupported
+		_check(input.preview(0, 0, true, tables, settings) == -1, "Unsupported light accepted")
+	visuals[0] = {"ProgFX_Duration":"302", "Imp_Impact_Node":"Hit"}
+	var mixed: Variant = input.preview(0, 0, true, tables, settings)
+	_check(mixed is Array and mixed[1] == "hit" and mixed.size() == 12, "Light displaced its impact model")
+
 func _init() -> void:
 	var chat := Chat.new()
 	_check(chat.nui_effect_rows() == -2 and chat.nui_effect(0, 0, 0, true) == null, "Stale chat accepted a preview")
@@ -133,6 +188,7 @@ func _init() -> void:
 	_check_transforms()
 	_check_curves()
 	_check_audio()
+	_check_listed_lights()
 	var tables := {
 		"appearance":{"orderedRows":[{"SIZECATEGORY":"3"},{"SIZECATEGORY":"4"},{"SIZECATEGORY":"5"}]},
 		"visualeffects":{"orderedRows":[

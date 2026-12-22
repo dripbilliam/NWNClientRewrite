@@ -100,7 +100,15 @@ using NuiAudioMove = int (*)(void*, float, float, float);
 using NuiAudioRelease = int (*)(void*);
 using NuiPulseAdvance = int (*)(void*, float, float*);
 using NuiPulsePublished = int (*)(void*);
-using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, char*, int, int*, float*, int*, float*, int*, void**);
+struct NuiListedLightInput {
+ char *model, *clip, *anchor, *head;
+ const int32_t* prior;
+ uint8_t* attached;
+ int count, scope;
+ float speed, forward, up;
+};
+static_assert(sizeof(NuiListedLightInput) == 72);
+using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, char*, int, int*, float*, int*, float*, int*, void**, NuiListedLightInput*);
 using NuiArmor = int (*)(int64_t, const uint32_t*, int, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, const uint32_t*, const void*, int, char*, char*, float*, int*, char*, int*, char*,
                                  int*, int*, char*, int, int32_t*, int*, int*, int*, int*, int*);
@@ -1481,20 +1489,24 @@ int nui_effect_rows(int64_t view) noexcept {
 
 int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mute,
                char* root, char* impact, char* head, char* texture, int capacity, int* has_alpha, float* alpha,
-               int* has_vector, float* tint, int* orient, void** pulse) noexcept {
+               int* has_vector, float* tint, int* orient, void** pulse, NuiListedLightInput* light) noexcept {
  try {
   if (!current_chat(view) || appearance < 0 || appearance > UINT16_MAX || (mute != 0 && mute != 1) ||
-      !root || !impact || !head || !texture || capacity <= 0 || !has_alpha || !alpha || !has_vector || !tint || !orient || !pulse || *pulse) return -1;
+      !root || !impact || !head || !texture || capacity <= 0 || !has_alpha || !alpha || !has_vector || !tint || !orient || !pulse || *pulse ||
+      !light || light->count < 0 || light->count > INT32_MAX / 2 || (light->count && !light->prior) ||
+      !light->attached || !light->model || !light->clip || !light->anchor || !light->head) return -1;
+  Variant prior(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
+  for (int i = 0; i < light->count * 2; ++i) prior.append(Variant(static_cast<int64_t>(light->prior[i])));
   Variant actor(static_cast<int64_t>(appearance)), index(static_cast<int64_t>(row)),
           slot(static_cast<int64_t>(part)), muted(mute != 0);
-  GDExtensionConstVariantPtr args[] = {actor.data, index.data, slot.data, muted.data};
-  Variant result(*chat_owner, "nui_effect", args, 4);
+  GDExtensionConstVariantPtr args[] = {actor.data, index.data, slot.data, muted.data, prior.data};
+  Variant result(*chat_owner, "nui_effect", args, 5);
   if (type_of(result.data) == GDEXTENSION_VARIANT_TYPE_INT && result.integer() == -1) return 0;
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
   const auto fields = Variant(result, "size", nullptr, 0).integer();
   if (fields != 11 && fields != 12) return -1;
-  auto resource = [&](int field, char* dst) {
-   Variant name(result, field);
+  auto resource = [&](const Variant& source, int field, char* dst) {
+   Variant name(source, field);
    dst[0] = 0;
    const int length = window_text(name, dst, capacity);
    return length >= 0 && length <= capacity;
@@ -1505,8 +1517,8 @@ int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mut
    *dst = static_cast<int>(value);
    return true;
   };
-  auto scalar = [&](int field, float* dst) {
-   Variant value(result, field);
+  auto scalar = [&](const Variant& source, int field, float* dst) {
+   Variant value(source, field);
    if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_FLOAT) return false;
    double n;
    as_double(&n, value.data);
@@ -1514,11 +1526,28 @@ int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mut
    *dst = static_cast<float>(n);
    return true;
   };
-  if (!resource(0, root) || !resource(1, impact) || !resource(2, head) || !resource(10, texture) ||
-      !flag(3, has_alpha) || !scalar(4, alpha) ||
-      !flag(5, has_vector) || !scalar(6, tint) || !scalar(7, tint + 1) || !scalar(8, tint + 2) || !flag(9, orient)) return -1;
+  if (!resource(result, 0, root) || !resource(result, 1, impact) || !resource(result, 2, head) || !resource(result, 10, texture) ||
+      !flag(3, has_alpha) || !scalar(result, 4, alpha) ||
+      !flag(5, has_vector) || !scalar(result, 6, tint) || !scalar(result, 7, tint + 1) || !scalar(result, 8, tint + 2) || !flag(9, orient)) return -1;
   if (fields == 12) {
    auto owner = std::make_unique<Variant>(result, 11);
+   if (type_of(owner->data) == GDEXTENSION_VARIANT_TYPE_ARRAY) {
+    if (Variant(*owner, "size", nullptr, 0).integer() != 9 ||
+        !resource(*owner, 0, light->model) || !*light->model || !resource(*owner, 1, light->clip) || !*light->clip ||
+        !scalar(*owner, 2, &light->speed) || !resource(*owner, 3, light->anchor) || !*light->anchor ||
+        !resource(*owner, 4, light->head) || !scalar(*owner, 5, &light->forward) || !scalar(*owner, 6, &light->up)) return -1;
+    const auto scope = Variant(*owner, 7).integer();
+    Variant states(*owner, 8);
+    if (scope < 0 || scope > UINT8_MAX || type_of(states.data) != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY ||
+        Variant(states, "size", nullptr, 0).integer() != light->count + 1) return -1;
+    for (int i = 0; i <= light->count; ++i) {
+     const auto attached = Variant(states, i).integer();
+     if (attached != 0 && attached != 1) return -1;
+     light->attached[i] = static_cast<uint8_t>(attached);
+    }
+    light->scope = static_cast<int>(scope);
+    return 1;
+   }
    if (type_of(owner->data) != GDEXTENSION_VARIANT_TYPE_OBJECT) return -1;
    auto object = object_from_id(object_id(owner->data));
    if (!object || !cast_object(object, class_tag(Name("RefCounted").data))) return -1;

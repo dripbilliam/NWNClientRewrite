@@ -4,6 +4,18 @@ using System.Runtime.InteropServices;
 
 namespace NWNAnalog.AlloyHost;
 
+// The caller lends these buffers only for this invocation. The ordered
+// (visual row, scope) pairs belong to this preview, not the world actor.
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NuiListedLightInput
+{
+    internal byte* Model, Clip, Anchor, Head;
+    internal int* Prior;
+    internal byte* Attached;
+    internal int Count, Scope;
+    internal float Speed, Forward, Up;
+}
+
 // One physical effect per synchronous callback. A null Model denotes no light.
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NuiEffectSourceInput
@@ -190,7 +202,7 @@ internal sealed unsafe partial class ChatConnection
     private readonly delegate* unmanaged<nint, float, float*, int> _pulseAdvance;
     private readonly delegate* unmanaged<nint, int> _pulsePublished;
     private readonly delegate* unmanaged<long, int> _effectRows;
-    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> _effect;
+    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiListedLightInput*, int> _effect;
 
     private readonly delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> _effectSources;
 
@@ -261,6 +273,7 @@ internal sealed unsafe partial class ChatConnection
     }
 
     internal bool TryNuiEffect(int appearance, ushort row, byte part, bool mute,
+        ReadOnlySpan<int> prior, Span<byte> attached, out NuiModelVfx.SourceLight? listed, out int scope,
         out string root, out string impact, out string head, out string texture, out float? alpha, out Vector3? tint, out bool orient, out NuiPulseOwner? pulse)
     {
         if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
@@ -275,8 +288,28 @@ internal sealed unsafe partial class ChatConnection
         float opacity;
         int hasAlpha, hasVector, oriented;
         nint owner = 0;
-        int status = _effect(View, appearance, row, part, mute ? 1 : 0, rootModel, impactModel, headModel,
-            programTexture, capacity, &hasAlpha, &opacity, &hasVector, color, &oriented, &owner);
+        int count = prior.Length / 2;
+        if (prior.Length % 2 != 0 || count >= NuiModelVfx.MaxRows || attached.Length <= count)
+            throw new ArgumentException("Invalid NUI light list.");
+        byte* model = stackalloc byte[capacity];
+        byte* clip = stackalloc byte[capacity];
+        byte* anchor = stackalloc byte[capacity];
+        byte* socket = stackalloc byte[capacity];
+        NuiListedLightInput light = new()
+        {
+            Model = model, Clip = clip, Anchor = anchor, Head = socket, Count = count, Scope = -1
+        };
+        int status;
+        fixed (int* pairs = prior)
+        fixed (byte* states = attached)
+        {
+            light.Prior = pairs;
+            light.Attached = states;
+            status = _effect(View, appearance, row, part, mute ? 1 : 0, rootModel, impactModel, headModel,
+                programTexture, capacity, &hasAlpha, &opacity, &hasVector, color, &oriented, &owner, &light);
+        }
+        listed = null;
+        scope = light.Scope;
         if (status == 0)
         {
             root = impact = head = texture = "";
@@ -293,6 +326,15 @@ internal sealed unsafe partial class ChatConnection
             impact = Marshal.PtrToStringUTF8((nint)impactModel)!;
             head = Marshal.PtrToStringUTF8((nint)headModel)!;
             texture = Marshal.PtrToStringUTF8((nint)programTexture)!;
+            if (scope >= 0)
+            {
+                if (scope > byte.MaxValue || owner != 0 || !float.IsFinite(light.Speed) ||
+                    !float.IsFinite(light.Forward) || !float.IsFinite(light.Up))
+                    throw new InvalidDataException("Invalid listed NUI light.");
+                listed = new NuiModelVfx.SourceLight(Marshal.PtrToStringUTF8((nint)model)!,
+                    Marshal.PtrToStringUTF8((nint)clip)!, light.Speed, Marshal.PtrToStringUTF8((nint)anchor)!,
+                    Marshal.PtrToStringUTF8((nint)socket)!, light.Forward, light.Up, attached[count] != 0);
+            }
             alpha = hasAlpha != 0 ? opacity : null;
             tint = hasVector != 0 ? new Vector3(color[0], color[1], color[2]) : null;
             orient = oriented != 0;
