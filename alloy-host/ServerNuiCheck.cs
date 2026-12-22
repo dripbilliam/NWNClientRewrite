@@ -37,6 +37,7 @@ internal sealed class ServerNuiProbe
     private string? _boundItem;
     private bool _inspectChange;
     private bool? _modelOnPolicyChange;
+    private int _portraitUses, _portraitWidth, _portraitHeight;
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
@@ -44,7 +45,14 @@ internal sealed class ServerNuiProbe
     {
         if (name == "@model:absent") throw new InvalidOperationException("An absent asset supplied a model image.");
         if (width <= 1 || height <= 1) return;
-        if (name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
+        if (name == "@model:portrait")
+        {
+            ++_portraitUses;
+            _portraitWidth = width;
+            _portraitHeight = height;
+            return;
+        }
+        if (name == "@model:jar")
         {
             if (_inspectChange) _modelOnPolicyChange = true;
             ++_modelUses;
@@ -105,13 +113,16 @@ internal sealed class ServerNuiProbe
     {
         bool hit = NuiHitTest.TryGet(out var h);
         int modelSlots = 0;
-        uint jarTexture = 0;
+        uint jarTexture = 0, portraitTexture = 0;
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
             if (slot.Rendered && slot.TargetW == 64 && slot.TargetH == 64) jarTexture = slot.TargetTex;
+            if (slot.Claimed && !slot.Rendered && slot.TargetW == 256 && slot.TargetH == 400 &&
+                GuiPassVk.HasStandin(slot.TargetTex)) portraitTexture = slot.TargetTex;
         }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
+            portraitTexture, portraitUses = _portraitUses, portraitWidth = _portraitWidth, portraitHeight = _portraitHeight,
             modelOnPolicyChange = _modelOnPolicyChange,
             missingVisits = _missingVisits, modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,
             lookUses = _lookUses, lookWidth = _lookWidth, lookHeight = _lookHeight,
@@ -154,13 +165,60 @@ internal static class ServerNuiCheck
             fixed (byte* name = "@model:art\0"u8) prepared = NuiModelView.Prepare(name);
             using var view = NuiModelView.StandaloneImage.Load(context, "@model:art", null)
                 ?? throw new InvalidOperationException("Missing model image for the portrait.");
+            if (view.Resolve(out _, out _) != 0) throw new InvalidOperationException("Published before stand-in upload.");
+            var pending = view.PendingStandin;
+            if (pending.Length != 256 * 400 || !pending.ContainsAnyExcept(pending[0]))
+                throw new InvalidOperationException("Missing portrait content before CX upload.");
+            int visible = 0;
+            foreach (uint pixel in pending) if (pixel >> 24 != 0) ++visible;
+            if (visible == 0) throw new InvalidOperationException("Empty portrait.");
             draw();
             draw();
             draw();
             int image = view.Resolve(out int width, out int height);
             Console.WriteLine($"NUI standin portrait={portrait.W}x{portrait.H} type={bytes[2]} crop={region} " +
                 $"rasterSymbols={symbols} prepared={prepared} image={image} size={width}x{height}");
-            if (symbols || prepared || image != 0) throw new InvalidOperationException("Unexpected engine stand-in.");
+            if (symbols || prepared || image == 0 || width != 256 || height != 400 ||
+                NuiModelDoll.OfTexture((uint)image) is not { Claimed: true, Rendered: false } ||
+                !GuiPassVk.HasStandin((uint)image)) throw new InvalidOperationException("Missing cropped CX stand-in.");
+            if (!view.PendingStandin.IsEmpty) throw new InvalidOperationException("Uploaded pixels retained.");
+            const nint replace = 8303;
+            const string next = """{"root":{"type":"image","value":"@model:art","cx":{"model":{"standin":"ir_attack","size":"256x384"}}}}""";
+            if (CxWindows.OpenStandalone(context, replace, "other", next) != 1)
+                throw new InvalidOperationException("Missing replacement artwork policy.");
+            try
+            {
+                if (view.Resolve(out _, out _) != 0) throw new InvalidOperationException("Stale portrait after replacement.");
+                using var icon = NuiModelView.StandaloneImage.Load(context, "@model:art", null)
+                    ?? throw new InvalidOperationException("Missing second model slot.");
+                if (icon.PendingStandin.Length != 256 * 384 || !icon.PendingStandin.ContainsAnyExcept(0u))
+                    throw new InvalidOperationException("Missing scaled CX icon.");
+                draw();
+                draw();
+                int other = icon.Resolve(out int w, out int h);
+                if (other == 0 || other == image || w != 256 || h != 384 ||
+                    view.Resolve(out int oldW, out int oldH) != image || oldW != width || oldH != height)
+                    throw new InvalidOperationException("Stand-in replacement lost image ownership or size.");
+                Console.WriteLine($"NUI standin pixels={visible} replacement={other} size={w}x{h} original={image}");
+            }
+            finally { CxWindows.CloseStandalone(context, replace); }
+            if (view.Resolve(out _, out _) != 0) throw new InvalidOperationException("Replacement survived withdrawal.");
+            draw();
+            // CX releases the last writer's key. It does not restore an earlier declaration.
+            if (ServerPolicy.TryGet("model.art.standin", out _) || view.Resolve(out _, out _) != 0)
+                throw new InvalidOperationException("Withdrawn stand-in remained active.");
+            const nint reopen = 8304;
+            if (CxWindows.OpenStandalone(context, reopen, "again", json) != 1)
+                throw new InvalidOperationException("Could not resupply portrait.");
+            try
+            {
+                draw();
+                if (view.Resolve(out _, out _) != image) throw new InvalidOperationException("Resupplied portrait did not resume.");
+            }
+            finally { CxWindows.CloseStandalone(context, reopen); }
+            view.Dispose();
+            if (view.Resolve(out _, out _) != 0 || NuiModelDoll.OfTexture((uint)image) != null || GuiPassVk.HasStandin((uint)image))
+                throw new InvalidOperationException("Released portrait still published.");
         }
         finally { CxWindows.CloseStandalone(context, document); }
         if (ServerPolicy.HasPrefix("model.art.")) throw new InvalidOperationException("Retained portrait policy.");

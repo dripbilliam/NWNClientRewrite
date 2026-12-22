@@ -136,7 +136,7 @@ internal sealed unsafe partial class ServerNuiBody
                 if (InspectItem != null && (id is "item_pic" or "look_pic") && _itemImages.TryGetValue(image, out var item) &&
                     item.Known && item.Resolve(out int width, out int height) == data.Handle)
                     InspectItem(image, width, height);
-                if (InspectItem != null && (id is "model_pic" or "model_missing") && _modelImages.TryGetValue(image, out var model) &&
+                if (InspectItem != null && (id is "model_pic" or "model_missing" or "model_portrait") && _modelImages.TryGetValue(image, out var model) &&
                     model.Resolve(out width, out height) == data.Handle)
                     InspectItem(image, width, height);
             }

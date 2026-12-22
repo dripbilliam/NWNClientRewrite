@@ -92,7 +92,13 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const missing = m.layout.root.children[0]?.children?.find(child => child.id === 'model_missing');
     requireStep('modelWindowBind', m.layout.cx?.background?.bind === 'echo_check');
     requireStep('missingImage', missing?.value === '@model:absent' &&
-     missing.cx?.model?.target === 'model:nwn_absent_56' && missing.cx.model.size === '32x32');
+     missing.cx?.model?.target === 'model:nwn_absent_56' && missing.cx.model.size === '32x32' &&
+     !Object.hasOwn(missing.cx.model, 'standin'));
+    const portraits = m.layout.root.children[0]?.children?.filter(child => child.id === 'model_portrait');
+    const portrait = portraits?.[0], policy = portrait?.cx?.model;
+    requireStep('portraitImage', portraits?.length === 1 && portrait.type === 'image' &&
+     portrait.value === '@model:portrait' && policy?.target === 'model:nwn_absent_56' &&
+     policy.standin === 'po_crimprpht_h' && policy.standinrect === '0,0,256,400' && !Object.hasOwn(policy, 'size'));
    }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
@@ -117,8 +123,14 @@ function verify(report, value) {
  if (report.serverNuiModelFixture) {
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
-  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 2 || !positive(seen.jarTexture) ||
-      resumed?.modelSlots !== 2 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
+  const portrait = image => positive(image?.portraitUses) && positive(image.portraitTexture) &&
+   image.portraitWidth === 256 && image.portraitHeight === 400 && image.portraitTexture !== image.jarTexture;
+  if (!p?.portraitImage || !portrait(model) || !portrait(seen) || !portrait(resumed) ||
+      seen.portraitUses < model.portraitUses || resumed.portraitUses <= seen.portraitUses ||
+      resumed.portraitTexture === seen.portraitTexture) return false;
+  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 3 || !positive(seen.jarTexture) ||
+      resumed?.modelSlots !== 3 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
+      resumed.modelWidth !== 64 || resumed.modelHeight !== 64 ||
       trial.resumed.windows !== 4 || !(resumed.modelUses > seen.modelUses)) return false;
   if (!report.serverNuiLookFixture || !p?.modelImage || !p.missingImage || !p.modelWindowBind ||
       seen?.modelOnPolicyChange !== true || !positive(seen?.missingVisits) || !positive(model?.uses) ||

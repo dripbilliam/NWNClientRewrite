@@ -40,6 +40,10 @@ func _enter(world, ui, state: Dictionary) -> void:
 	ui.desktop.command({"kind":"chat", "channel":1, "text":"-native-nui"})
 	_advance("open root", 35)
 
+func _portrait(probe: Dictionary) -> bool:
+	return probe.portraitUses > 0 and probe.portraitTexture > 0 and probe.portraitTexture != probe.jarTexture \
+			and probe.portraitWidth == 256 and probe.portraitHeight == 400
+
 func _interact(ui, native: Dictionary) -> void:
 	var probe: Dictionary = native.probe
 	var points: Dictionary = probe.points
@@ -54,8 +58,11 @@ func _interact(ui, native: Dictionary) -> void:
 		result.receipt = native
 		result.transport = ui.nui.snapshot()
 		if result.has("model"):
-			if probe.modelOnPolicyChange != true or probe.modelSlots != 2 or probe.jarTexture <= 0:
+			if probe.modelOnPolicyChange != true or probe.modelSlots != 3 or probe.jarTexture <= 0:
 				_fail("The jar lost its rendered image on the server background change")
+				return
+			if not _portrait(probe) or probe.portraitUses < result.model.portraitUses:
+				_fail("Lost the cropped server NUI portrait")
 				return
 			session.open_game_options()
 			_advance("cover model", 20)
@@ -64,7 +71,7 @@ func _interact(ui, native: Dictionary) -> void:
 		return
 	if step == "cover model":
 		if not session.render_menu.modal_lease.active or probe.modelSlots != 0: return
-		if native.windows != 4 or probe.jarTexture != 0:
+		if native.windows != 4 or probe.jarTexture != 0 or probe.portraitTexture != 0:
 			_fail("The suspended windows retained a model or lost their server owner")
 			return
 		result.hiddenSlots = probe.modelSlots
@@ -72,9 +79,14 @@ func _interact(ui, native: Dictionary) -> void:
 		_advance("resume model", 20)
 		return
 	if step == "resume model":
-		if session.render_menu.modal_lease.active or probe.modelUses <= result.receipt.probe.modelUses: return
-		if native.windows != 4 or probe.modelSlots != 2 or probe.jarTexture <= 0 or probe.jarTexture == result.receipt.probe.jarTexture:
+		var before: Dictionary = result.receipt.probe
+		if session.render_menu.modal_lease.active or probe.modelUses <= before.modelUses or probe.portraitUses <= before.portraitUses: return
+		if native.windows != 4 or probe.modelSlots != 3 or probe.jarTexture <= 0 or probe.jarTexture == before.jarTexture \
+				or probe.modelWidth != 64 or probe.modelHeight != 64:
 			_fail("NUI did not reacquire the original model through a fresh CX image")
+			return
+		if not _portrait(probe) or probe.portraitTexture == before.portraitTexture:
+			_fail("NUI did not reacquire the cropped portrait through a fresh CX image")
 			return
 		result.resumed = native
 		_advance("disconnect")
@@ -115,10 +127,15 @@ func _interact(ui, native: Dictionary) -> void:
 				result.look = {"uses":probe.lookUses, "width":probe.lookWidth, "height":probe.lookHeight}
 				if probe.lookUses < 2: return
 			if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
-				result.model = {"uses":probe.modelUses, "width":probe.modelWidth, "height":probe.modelHeight}
-				if probe.modelUses <= 0: return
+				result.model = {"uses":probe.modelUses, "width":probe.modelWidth, "height":probe.modelHeight,
+					"portraitUses":probe.portraitUses, "portraitTexture":probe.portraitTexture,
+					"portraitWidth":probe.portraitWidth, "portraitHeight":probe.portraitHeight}
+				if probe.modelUses <= 0 or probe.portraitUses <= 0: return
 				if probe.modelWidth != 64 or probe.modelHeight != 64:
 					_fail("Unexpected size for the server NUI jar model")
+					return
+				if not _portrait(probe) or probe.modelSlots != 3:
+					_fail("Expected the third server NUI slot with the original portrait crop")
 					return
 		"watch":
 			if not probe.watched: return

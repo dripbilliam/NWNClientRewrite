@@ -56,6 +56,11 @@ function chat(source, api, swordLook, withModel) {
       row.children.push({ type: 'image', id: 'model_missing', value: '@model:absent',
         width: 32, height: 32, image_aspect: 5,
         cx: { model: { target: 'model:nwn_absent_56', size: '32x32' } } });
+      // Same unavailable target, separate key. With no model size override,
+      // CX's model-standin-crop.policy supplies the native image dimensions.
+      row.children.push({ type: 'image', id: 'model_portrait', value: '@model:portrait',
+        width: 32, height: 32, image_aspect: 5,
+        cx: { model: { target: 'model:nwn_absent_56', standin: 'po_crimprpht_h', standinrect: '0,0,256,400' } } });
     }
   }
   const script = new OracleScript(api);
