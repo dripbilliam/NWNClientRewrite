@@ -134,8 +134,8 @@ internal sealed class ServerNuiProbe
     }
     private int _swordUses, _missingSwordVisits, _retiredSwordPieces;
     private DbId[] _swordPieces = [], _equippedPieces = [];
-    private DbId _helm, _hound, _blank;
-    private int _blankUses, _blankRetired;
+    private DbId _helm, _hound, _blank, _blankShield, _blankScene;
+    private int _blankUses, _blankRetired, _blankRetiredParts;
     private string? _blankType, _blankBody, _blankIdle;
     private float? _blankTime;
     private bool _blankMoved;
@@ -248,7 +248,8 @@ internal sealed class ServerNuiProbe
         {
             if (!slot.Claimed || slot.TargetW != width || slot.Doll.Standalone is not { } view) continue;
             var pieces = LiveArea.NuiCreaturePieces(view);
-            if (pieces.IsEmpty) continue;
+            // The same slot also hosts the subsequent appearance-only body.
+            if (pieces.IsEmpty || pieces[0] == _blank) continue;
             if (texture != 0 || check.Parts.Length > 0 && !pieces.SequenceEqual(check.Parts))
                 throw new InvalidOperationException("Overlapping player preview admissions.");
             if (check.Parts.Length == 0)
@@ -487,7 +488,7 @@ internal sealed class ServerNuiProbe
             var target = NuiModelTarget.Parse(ServerPolicy.Str("model.absent.target", ""));
             if (width != 32 || height != 32) throw new InvalidOperationException("Unexpected NPC image dimensions.");
             if (target.Kind == TargetKind.Creature) ++_npc.Uses;
-            else if (target.Kind == TargetKind.Appearance) ++_blankUses;
+            else if (target.Kind == TargetKind.Appearance && target.Row == 6) ++_blankUses;
             else throw new InvalidOperationException("An absent asset supplied a model image.");
             return;
         }
@@ -653,11 +654,24 @@ internal sealed class ServerNuiProbe
         uint houndTexture = 0, blankTexture = 0;
         string? blankMesh = null, blankClip = null;
         int blankNodes = 0, blankMeshes = 0;
-        bool blankRendered = false;
+        string blankTarget = ServerPolicy.Str("model.absent.target", "");
+        string blankWear = ServerPolicy.Str("model.absent.wear", "");
+        bool blankRendered = false, blankEquipped = false, blankAttached = false;
+        string? blankShield = null;
+        ushort[]? blankRows = null, blankRootRows = null;
+        int blankParts = 0;
         if (!_blank.IsNull && !SceneDb.Objects.Valid(_blank))
         {
-            ++_blankRetired;
-            _blank = default;
+            if (SceneDb.Scenes.Valid(_blankScene) || SceneDb.Objects.Valid(_blankShield))
+                throw new InvalidOperationException("A retired appearance retained its viewport or shield.");
+            // The target and wear binds may land in separate frames. A bare
+            // skeleton must retire too, but is not the dressed admission.
+            if (!_blankShield.IsNull)
+            {
+                ++_blankRetired;
+                _blankRetiredParts += 2;
+            }
+            _blank = _blankShield = _blankScene = default;
             _blankTime = null;
             _blankMoved = false;
         }
@@ -703,13 +717,45 @@ internal sealed class ServerNuiProbe
                 slot.Gear.Dress.ArmorOwner != null || slot.Gear.Dress.CloakOwner != null || slot.Gear.Hands.Any(hand =>
                 hand.Selected != null || hand.Equipped != null))
                 throw new InvalidOperationException("A free model slot retained preview equipment.");
-            if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body &&
-                LiveArea.NuiCreaturePieces(body).IsEmpty)
+            if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body)
             {
                 DbId root = CX.Alloy.Seam.Facade.ObjectId(body.Model);
-                if (!SceneDb.Objects.Valid(root) || (!_blank.IsNull && _blank != root))
+                // The old NPC can still be owned until the target is serviced.
+                if (root != _blank && (blankTarget != "app:6" || _npc.Parts.Contains(root))) continue;
+                var pieces = LiveArea.NuiCreaturePieces(body);
+                DbId scene = CX.Alloy.Seam.Facade.SceneId(body.Scene);
+                if (!SceneDb.Objects.Valid(root) || (!_blank.IsNull && _blank != root) ||
+                    !SceneDb.Scenes.Valid(scene) || SceneDb.SceneIsWorld[scene.Index] ||
+                    SceneDb.ObjScene[root.Index] != scene || (!_blankScene.IsNull && scene != _blankScene) ||
+                    !pieces.IsEmpty && pieces[0] != root || blankParts != 0)
                     throw new InvalidOperationException("Invalid or overlapping modular NUI preview.");
                 _blank = root;
+                _blankScene = scene;
+                blankParts = pieces.Length;
+                if (pieces.Length == 2)
+                {
+                    DbId shield = pieces[1];
+                    if (root == shield || !SceneDb.Objects.Valid(shield) || SceneDb.ObjScene[shield.Index] != scene ||
+                        (!_blankShield.IsNull && shield != _blankShield) || _player.Parts.Contains(shield) ||
+                        _player.Parts.Contains(root) || _npc.Parts.Contains(shield))
+                        throw new InvalidOperationException("The appearance borrowed or replaced a live shield.");
+                    _blankShield = shield;
+                    blankShield = SceneDb.ObjModel[shield.Index]?.Name;
+                    int anchor = DbAnim.PartByName(root, "lforearm");
+                    blankAttached = anchor >= 0 && SceneDb.ObjAttachTo[shield.Index] == root &&
+                        SceneDb.ObjAttachPart[shield.Index] == anchor;
+                    // The installed shield is ModelType 0. CX inherits its own root's
+                    // rows, which can differ from the admitted player's dyes.
+                    blankRootRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(root, layer)).ToArray();
+                    blankRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(shield, layer)).ToArray();
+                    var left = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.LeftHand);
+                    blankEquipped = slot.Gear.Standalone && !slot.Gear.Waiting && slot.Gear.PreviewText == blankWear &&
+                        left.Text == blankWear && left.Equipped is { Owner: null, BaseItem: 57 } gear &&
+                        ReferenceEquals(left.Selected, gear) && gear.Names.Length == 1 && gear.Names[0] == blankShield &&
+                        gear.Models[0] == 11 && gear.Colors.Length == 6 && gear.Colors.All(c => c == 1);
+                }
+                else if (!_blankShield.IsNull)
+                    throw new InvalidOperationException("The modular preview lost its equipped shield.");
                 blankTexture = slot.TargetTex;
                 blankRendered = slot.Rendered;
                 var model = SceneDb.ObjModel[root.Index] ?? throw new InvalidDataException("Missing modular definition.");
@@ -848,10 +894,10 @@ internal sealed class ServerNuiProbe
                 parts = swordParts, texture = swordTexture, retired = _retiredSwordPieces },
             actor = ActorReceipt(_player, "missing_sword", 48), npc = ActorReceipt(_npc, "absent", 32),
             retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems, createdEquippedPieces = _createdItemPieces,
-            blankTarget = ServerPolicy.Str("model.absent.target", ""), blankType = _blankType,
+            blankTarget, blankType = _blankType,
             blankBody = _blankBody, blankIdle = _blankIdle, blankMesh, blankClip, blankTexture,
             blankNodes, blankMeshes, blankRendered,
-            blankWear = ServerPolicy.Str("model.absent.wear", ""),
+            blankWear, blankParts, blankEquipped, blankAttached, blankShield, blankRows, blankRootRows, blankRetiredParts = _blankRetiredParts,
             blankRefused = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
                 e.Key == "model.absent.wear")?.Reason,
             blankMoved = _blankMoved, blankUses = _blankUses, blankRetired = _blankRetired,

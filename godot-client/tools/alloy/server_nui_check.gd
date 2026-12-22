@@ -76,6 +76,12 @@ func _item_state(probe: Dictionary) -> Dictionary:
 		"texture":probe.equippedTexture, "retired":probe.retiredEquippedPieces,
 		"admissions":probe.itemAdmissions, "created":probe.createdEquippedPieces, "uses":probe.currentUses}
 
+func _blank_release(probe: Dictionary) -> Dictionary:
+	return {"target":probe.blankTarget, "wear":probe.blankWear, "pieces":probe.blankParts,
+		"rendered":probe.blankRendered, "texture":probe.blankTexture, "uses":probe.blankUses,
+		"retired":probe.blankRetired, "retiredParts":probe.blankRetiredParts, "refused":probe.blankRefused,
+		"npcUses":probe.npc.uses}
+
 func _actor_image(actor: Dictionary, kind: String, previous: Dictionary = {}) -> bool:
 	return actor.kind == kind and actor.live > 1 and actor.pieces == actor.live + actor.forearmParts + (3 - actor.liveRight.size() if actor.bound else 0) and actor.matches \
 			and actor.moving and actor.clip and actor.clip == actor.idle and actor.rendered and actor.texture > 0 \
@@ -497,6 +503,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if probe.houndRetired != result.receipt.probe.houndRetired + 1 or probe.houndTexture != 0:
 			_fail("The hound outlived the NUI view")
 			return
+		result.blankCovered = _blank_release(probe)
+		if result.blankCovered != result.blankReturn:
+			_fail("The dismissed appearance changed while the NUI was covered")
+			return
 		if probe.retiredSwordPieces != result.receipt.probe.retiredSwordPieces + 3:
 			_fail("CX did not release all three sword pieces with the model slots")
 			return
@@ -536,6 +546,9 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			_fail("Expected fresh helmet and equipped previews")
 			return
 		if not _hound(probe) or probe.houndUses <= before.houndUses or probe.houndTexture == before.houndTexture: return
+		if _blank_release(probe) != result.blankReturn:
+			_fail("An old appearance or NPC image returned on resume")
+			return
 		if not _held_ready(ui, probe, "after cover"): return
 		if not probe.skin is Dictionary or not probe.menu.attached: return
 		if not probe.cards.attached or probe.cards.looks != 1: return
@@ -994,15 +1007,22 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				result.blank = {"target":probe.blankTarget, "type":probe.blankType, "body":probe.blankBody,
 					"mesh":probe.blankMesh, "expected":probe.blankIdle, "clip":probe.blankClip, "moved":probe.blankMoved,
 					"nodes":probe.blankNodes, "meshes":probe.blankMeshes, "rendered":probe.blankRendered,
-					"wear":probe.blankWear, "refused":probe.blankRefused,
+					"wear":probe.blankWear, "refused":probe.blankRefused, "equipped":probe.blankEquipped,
+					"attached":probe.blankAttached, "shield":probe.blankShield, "rows":probe.blankRows, "rootRows":probe.blankRootRows,
+					"pieces":probe.blankParts, "npcUses":probe.npc.uses, "retiredParts":probe.blankRetiredParts,
 					"texture":probe.blankTexture, "uses":probe.blankUses, "retired":probe.blankRetired}
-				# The installed blank human root is a skeleton. Its server row has no body
-				# selections. DbGui can only mark the slot rendered after an actual draw.
+				# The installed root is a skeleton. Only the equipped shield supplies a mesh.
 				if probe.blankTarget != "app:6" or probe.blankType != "P" or probe.blankBody != "pmh0" or probe.blankMesh != probe.blankBody \
 						or not probe.blankMoved or probe.blankIdle != "pause1" or probe.blankClip != probe.blankIdle or probe.blankTexture <= 0 \
-						or probe.blankNodes != 56 or probe.blankMeshes != 0 or probe.blankRendered or probe.blankUses != 0:
-					if probe.houndVisits > result.beforeMove.houndVisits + 80:
-						_fail("Invalid blank modular appearance or premature image")
+						or probe.blankNodes != 56 or probe.blankMeshes != 0 or not probe.blankRendered or probe.blankUses < 2 \
+						or probe.blankParts != 2 or not probe.blankEquipped or not probe.blankAttached or probe.blankShield != "ashto_011" \
+						or probe.blankWear != result.actorWorn.wear or probe.blankRows != probe.blankRootRows \
+						or probe.blankRefused != null or probe.blankRetired != 0 or probe.blankRetiredParts != 0 \
+						or probe.blankTexture == probe.actor.texture or probe.npc.texture != 0:
+					# The row can arrive after many draws of the other widget.
+					# Count this image only. The response deadline also covers zero uses.
+					if probe.blankUses > 80:
+						_fail("Missing live left-forearm shield on the blank modular appearance")
 					return
 				if probe.npc.pieces != 0 or probe.npc.retired <= result.clearNpc.retired: return
 				result.actorRemoved = probe.actor
@@ -1024,7 +1044,12 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if not _actor_image(probe.actor, "Creature", result.actorRemoved) or not probe.actor.originalOutfit: return
 				if probe.actor.wear != "" or probe.actor.headModel != result.actorWorn.headModel: return
 				result.afterReturn = _item_state(probe)
-				if probe.blankTarget != "model:nwn_absent_56" or probe.blankTexture != 0 or probe.blankRetired <= result.blank.retired: return
+				if probe.blankTarget != "model:nwn_absent_56" or probe.blankWear != "" or probe.blankTexture != 0 \
+						or probe.blankRendered or probe.blankParts != 0 or probe.blankRetired != 1 or probe.blankRetiredParts != 2: return
+				result.blankReturn = _blank_release(probe)
+				if probe.blankRefused != null or probe.blankUses < result.blank.uses or probe.npc.uses != result.blank.npcUses:
+					_fail("Unexpected shield refusal or stale NPC image on appearance retirement")
+					return
 				if not _hound(probe) or probe.houndRetired <= result.idle.retired: return
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				if probe.currentUses < 2 or probe.itemAdmissions < result.afterRemoval.admissions: return

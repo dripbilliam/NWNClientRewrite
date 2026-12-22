@@ -5,6 +5,12 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed unsafe partial class ChatConnection
 {
+    public NuiModelView.IViewport? OpenBlank(int row, string model, int width, int height,
+        NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
+        NuiModelGear.Dressing? armor) =>
+        ReferenceEquals(LiveClient.NuiAppearances(), this)
+            ? LiveArea.OpenNuiBlank(this, row, model, width, height, right, left, helmet, armor) : null;
+
     public NuiModelView.ICreature? Creature(uint? id) =>
         ReferenceEquals(LiveClient.NuiAppearances(), this) ? LiveClient.FrameArea?.NuiCreature(id, this) : null;
 }

@@ -14,33 +14,35 @@ internal delegate void NuiPieceWriter(string model, string anchor, float scale, 
 internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, NuiModelTarget.IAppearanceTable
 {
     private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, uint*, int> _lookRow;
-    private readonly delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> _hand;
+    private readonly delegate* unmanaged<long, uint*, int, uint, int, byte*, int, float*, int*, int> _hand;
     private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, uint, int*, int> _lookIcon;
     private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
     private readonly delegate* unmanaged<long, int, byte*, byte*, int, int> _appearance;
     private readonly delegate* unmanaged<long, int, int, byte*, int, int> _appearanceResource;
     private readonly delegate* unmanaged<long, uint, int> _creatureCount;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _creatureIdle;
-    private readonly delegate* unmanaged<long, uint, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
+    private readonly delegate* unmanaged<long, uint*, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
         int*, int*, byte*, int, int*, int*, int*, int*, int*, int> _creaturePiece;
 
-    private readonly delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> _armor;
+    private readonly delegate* unmanaged<long, uint*, int, ushort*, byte*, byte*, int, ushort*, nint*, int> _armor;
     private readonly delegate* unmanaged<nint, void> _releaseArmor;
 
-    internal int NuiArmor(uint id, NuiModelGear.Dressing dress, out nint pieces)
+    internal int NuiArmor(uint? id, int appearance, NuiModelGear.Dressing? dress, out nint pieces)
     {
-        if ((!dress.Armor && !dress.Cloak) ||
-            (dress.Armor && (dress.ArmorParts.Length != 19 || dress.ArmorColors.Length != 6 ||
-                             dress.ArmorPartColors.Length != 114)) ||
-            (dress.Cloak && dress.CloakColors.Length != 6))
+        uint actor = id.GetValueOrDefault();
+        bool armor = dress?.Armor == true, cloak = dress?.Cloak == true;
+        if ((id.HasValue && !armor && !cloak) ||
+            (armor && (dress!.ArmorParts.Length != 19 || dress.ArmorColors.Length != 6 ||
+                       dress.ArmorPartColors.Length != 114)) ||
+            (cloak && dress!.CloakColors.Length != 6))
             throw new InvalidDataException("Invalid CX armor or cloak fields.");
         nint value = 0;
         int count;
-        fixed (ushort* words = dress.Armor ? dress.ArmorParts : null)
-        fixed (byte* colors = dress.Armor ? dress.ArmorColors : null)
-        fixed (byte* partColors = dress.Armor ? dress.ArmorPartColors : null)
-        fixed (ushort* cloakColors = dress.Cloak ? dress.CloakColors : null)
-            count = _armor(View, id, words, colors, partColors, dress.Cloak ? dress.CloakModel : -1, cloakColors, &value);
+        fixed (ushort* words = armor ? dress!.ArmorParts : null)
+        fixed (byte* colors = armor ? dress!.ArmorColors : null)
+        fixed (byte* partColors = armor ? dress!.ArmorPartColors : null)
+        fixed (ushort* cloakColors = cloak ? dress!.CloakColors : null)
+            count = _armor(View, id.HasValue ? &actor : null, appearance, words, colors, partColors, cloak ? dress!.CloakModel : -1, cloakColors, &value);
         pieces = value;
         return count;
     }
@@ -65,7 +67,7 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         return Encoding.UTF8.GetString(name, length);
     }
 
-    internal void NuiCreaturePiece(uint id, nint dressed, int index, NuiPieceWriter write)
+    internal void NuiCreaturePiece(uint? id, nint dressed, int index, NuiPieceWriter write)
     {
         ArgumentNullException.ThrowIfNull(write);
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -78,7 +80,8 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         int* rows = stackalloc int[RadialIcons.PltRows];
         float scale;
         int follow, isPlt, parent, graft, count, scope, slot, optionalAnchor;
-        if (_creaturePiece(View, id, dressed, index, model, anchor, &scale, &follow, bitmap, &isPlt, envmap,
+        uint actor = id.GetValueOrDefault();
+        if (_creaturePiece(View, id.HasValue ? &actor : null, dressed, index, model, anchor, &scale, &follow, bitmap, &isPlt, envmap,
                 &parent, &graft, palette, capacity, rows, &count, &scope, &slot, &optionalAnchor) != 1 ||
             (count != 0 && count != RadialIcons.PltRows))
             throw new InvalidOperationException("Invalid or retired NUI creature piece.");
@@ -170,13 +173,14 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     }
 
     internal (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) NuiHand(
-        uint actorId, int appearance, uint slot, int baseItem, ReadOnlySpan<ushort> models, ReadOnlySpan<byte> colors)
+        uint? actorId, int appearance, uint slot, int baseItem, ReadOnlySpan<ushort> models, ReadOnlySpan<byte> colors)
     {
         const int capacity = 128;
         byte* anchor = stackalloc byte[capacity];
         float scale;
         int both;
-        if (_hand(View, actorId, appearance, slot, baseItem, anchor, capacity, &scale, &both) != 1 ||
+        uint actor = actorId.GetValueOrDefault();
+        if (_hand(View, actorId.HasValue ? &actor : null, appearance, slot, baseItem, anchor, capacity, &scale, &both) != 1 ||
             both is not (0 or 1) || scale <= 0 || !float.IsFinite(scale))
             throw new InvalidOperationException("Invalid NUI creature equipment inputs.");
         Span<int> rows = stackalloc int[RadialIcons.PltRows];

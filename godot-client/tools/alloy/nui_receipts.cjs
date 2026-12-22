@@ -1054,13 +1054,25 @@ function verify(report, value) {
       pulse.last <= 0.4 || pulse.last > 0.800001) return false;
   if (!verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror) ||
       !trial.mirror.every(s => s.actor.pulse === null)) return false;
-  const blank = trial?.blank;
-  if (!p.restoredAbsent || !p.blankWear || !p.blankUndressed || p.blankRefused || blank?.target !== 'app:6' || blank.type !== 'P' ||
+  const blank = trial?.blank, released = trial?.blankReturn;
+  if (!p.blankRow || !p.restoredAbsent || !p.blankWear || !p.blankUndressed || Object.hasOwn(p, 'blankRefused') ||
+      blank?.target !== 'app:6' || blank.type !== 'P' || blank.wear !== shieldLook || blank.refused !== null ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||
-      blank.nodes !== 56 || blank.meshes !== 0 || blank.rendered !== false ||
-      blank.moved !== true || !positive(blank.texture) || blank.uses !== 0 || blank.retired !== 0 ||
-      ![seen, resumed].every(v => v?.blankTarget === 'model:nwn_absent_56' && v.blankTexture === 0 &&
-       v.blankRetired === 1 && v.blankUses === 0)) return false;
+      blank.nodes !== 56 || blank.meshes !== 0 || blank.rendered !== true || blank.pieces !== 2 ||
+      blank.equipped !== true || blank.attached !== true || blank.shield !== 'ashto_011' ||
+      !Array.isArray(blank.rows) || blank.rows.length !== 10 || !Array.isArray(blank.rootRows) ||
+      blank.rootRows.length !== 10 || !blank.rows.every((v,i) => Number.isSafeInteger(v) && v === blank.rootRows[i]) ||
+      !blank.rows.some(v => v > 0) ||
+      blank.moved !== true || !positive(blank.texture) || blank.texture === trial.actorRemoved.texture ||
+      !positive(blank.uses) || blank.uses < 2 || blank.retired !== 0 || blank.retiredParts !== 0 ||
+      !positive(blank.npcUses) || !positive(released?.uses) || released.uses < blank.uses ||
+      ![released, trial.blankCovered].every(v => v?.target === 'model:nwn_absent_56' && v.wear === '' &&
+       v.pieces === 0 && v.texture === 0 && v.rendered === false && v.refused === null &&
+       v.retired === 1 && v.retiredParts === 2 && v.uses === released.uses && v.npcUses === blank.npcUses) ||
+      ![seen, resumed].every(v => v?.blankTarget === 'model:nwn_absent_56' && v.blankWear === '' &&
+       v.blankTexture === 0 && v.blankParts === 0 && v.blankRendered === false && v.blankRefused === null &&
+       v.blankEquipped === false && v.blankAttached === false && v.blankShield === null && v.blankRows === null && v.blankRootRows === null &&
+       v.blankRetired === 1 && v.blankRetiredParts === 2 && v.blankUses === released.uses && v.npc.uses === blank.npcUses)) return false;
   const ogre = trial.ogre;
   if (!p.sampleInitial || !p.sampleOgre || !p.sampleRestored || ogre?.target !== 'app:127' ||
       ogre.mesh !== 'c_ogrea' || typeof ogre.race !== 'string' || ogre.race.toLowerCase() !== 'c_ogrea' ||

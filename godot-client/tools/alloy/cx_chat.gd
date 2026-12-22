@@ -556,24 +556,32 @@ func nui_creature_idle(id: int) -> Variant:
 	return clip
 
 # CX supplies only the chest and cloak fields it chose for this viewport.
-func nui_armored_models(id: int, parts: PackedInt32Array, colors: PackedInt32Array,
-		part_colors: PackedInt32Array, cloak_row: int, cloak_colors: PackedInt32Array) -> Variant:
-	var world = _nui_actor_world(id)
-	if world == null: return []
+func nui_armored_models(id: Variant, parts: PackedInt32Array, colors: PackedInt32Array,
+		part_colors: PackedInt32Array, cloak_row: int, cloak_colors: PackedInt32Array, appearance: int) -> Variant:
+	if appearance < 0 or appearance > 0xffff or (id != null and not id is int): return []
 	var tables: Variant = _appearance_tables(true)
 	if tables == null or tables.is_empty(): return []
+	var world = get_tree().get("world") if id == null else _nui_actor_world(id)
+	if world == null: return []
 	var producer := CreatureStream.Appearance.new()
 	var render_cloaks: bool = not world.render_cloaks_query.is_valid() or world.render_cloaks_query.call()
-	var models := producer.armored_models(world.desired[id].object, tables, ui.catalog,
-		world.alloy_creature_models[id], parts, colors, part_colors, cloak_row, cloak_colors, render_cloaks)
+	var models := producer.armored_models(null if id == null else world.desired[id].object, tables, ui.catalog,
+		[] if id == null else world.alloy_creature_models[id], parts, colors, part_colors, cloak_row, cloak_colors,
+		render_cloaks, appearance)
 	for warning in producer.warnings: push_warning(warning)
 	if models.is_empty() and not producer.failure.is_empty(): push_error(producer.failure)
 	return models
 
-func nui_creature_piece(id: int, index: int, dressed: Array = []) -> Variant:
-	var world = _nui_actor_world(id)
-	if world == null: return null
-	var pieces: Array = world.alloy_creature_models[id] if dressed.is_empty() else dressed
+func nui_creature_piece(id: Variant, index: int, dressed: Array = []) -> Variant:
+	var pieces: Array = dressed
+	if id == null:
+		var tables: Variant = _appearance_tables(true)
+		if pieces.is_empty() or tables == null or tables.is_empty(): return null
+	else:
+		if not id is int: return null
+		var world = _nui_actor_world(id)
+		if world == null: return null
+		if pieces.is_empty(): pieces = world.alloy_creature_models[id]
 	if index < 0 or index >= pieces.size(): return null
 	var piece: Dictionary = pieces[index]
 	return [piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
@@ -604,7 +612,8 @@ func nui_look_row(base_item: int) -> Variant:
 	return [known, icon, effects.size() if effects is Array else -1, cloaks.size() if cloaks is Array else -1,
 		model_type, item_class, equip_slots]
 
-func nui_hand(actor_id: int, appearance: int, slot: int, base_item: int) -> Variant:
+func nui_hand(actor_id: Variant, appearance: int, slot: int, base_item: int) -> Variant:
+	if actor_id != null and not actor_id is int: return null
 	var tables: Variant = _appearance_tables(true)
 	if not tables is Dictionary or base_item < 0 or base_item > 0xffff: return null
 	var planner := CreatureStream.Appearance.new()
@@ -612,10 +621,14 @@ func nui_hand(actor_id: int, appearance: int, slot: int, base_item: int) -> Vari
 	if row.is_empty(): return null
 	var attachment: Dictionary
 	if slot == 1:
-		var world = _nui_actor_world(actor_id)
-		if world == null: return null
-		var actor: Dictionary = world.desired[actor_id].object
-		if actor.get("appearance", {}).get("appearance") != appearance: return null
+		var actor: Dictionary
+		if actor_id == null:
+			actor = CreatureStream.Appearance.blank_appearance(appearance)
+		else:
+			var world = _nui_actor_world(actor_id)
+			if world == null: return null
+			actor = world.desired[actor_id].object
+			if actor.get("appearance", {}).get("appearance") != appearance: return null
 		attachment = CreatureStream.helmet_attachment(actor, row, planner)
 	else:
 		attachment = CreatureStream.hand_attachment(row, planner, slot, base_item)

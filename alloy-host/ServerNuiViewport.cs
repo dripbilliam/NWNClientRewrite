@@ -54,20 +54,28 @@ internal sealed partial class LiveArea
         return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows, layered);
     }
 
-    private static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, Body owner, int width, int height,
+    internal static NuiModelView.IViewport? OpenNuiBlank(ChatConnection chat, int row, string model, int width, int height,
+        NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
+        NuiModelGear.Dressing? armor) =>
+        right == null && left == null && helmet == null && armor == null
+            ? OpenNuiViewport(model, width, height)
+            : OpenNuiCreatureViewport(chat, null, width, height, row, right, left, helmet, armor, model);
+
+    private static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, Body? owner, int width, int height,
         int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
-        NuiModelGear.Dressing? armor)
+        NuiModelGear.Dressing? armor, string? rowModel = null)
     {
-        uint id = owner.ActorId;
+        if ((owner == null) != (rowModel != null)) throw new ArgumentException("Missing or ambiguous NUI preview source.");
+        uint? id = owner?.ActorId;
         nint dressed = 0;
         try
         {
-            int count = armor == null ? chat.NuiCreatureCount(id) : chat.NuiArmor(id, armor, out dressed);
+            int count = id.HasValue && armor == null ? chat.NuiCreatureCount(id.Value) : chat.NuiArmor(id, appearance, armor, out dressed);
             if (count == 0) return null;
-            if (count < 0 || (armor != null && dressed == 0))
+            if (count < 0 || ((owner == null || armor != null) && dressed == 0))
                 throw new InvalidDataException("Invalid NUI creature piece source.");
             return new ServerNuiViewport(NuiModelSource(width, height), default, width, height,
-                creature: (chat, owner, count, appearance, dressed), right: right, left: left, helmet: helmet);
+                creature: (chat, owner, count, appearance, dressed, rowModel), right: right, left: left, helmet: helmet);
         }
         finally
         {
@@ -93,7 +101,7 @@ internal sealed partial class LiveArea
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
             ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false,
-            (ChatConnection Chat, Body Owner, int Count, int Appearance, nint Dressed)? creature = null,
+            (ChatConnection Chat, Body? Owner, int Count, int Appearance, nint Dressed, string? RowModel)? creature = null,
             NuiItemIcons.WearModel? right = null, NuiItemIcons.WearModel? left = null, NuiItemIcons.WearModel? helmet = null)
         {
             _source = source;
@@ -105,7 +113,7 @@ internal sealed partial class LiveArea
                 {
                     _body = new Body();
                     _owner = actor.Owner;
-                    _head = AddCreature(_body, actor.Chat, actor.Owner.ActorId, actor.Count, actor.Appearance, actor.Dressed, right, left, helmet);
+                    _head = AddCreature(_body, actor.Chat, actor.Owner?.ActorId, actor.Count, actor.Appearance, actor.Dressed, right, left, helmet, actor.RowModel);
                     _model = _body.Root;
                 }
                 else if (pieces.IsEmpty)
@@ -137,9 +145,11 @@ internal sealed partial class LiveArea
             catch { Dispose(); throw; }
         }
 
-        private DbId AddCreature(Body body, ChatConnection chat, uint id, int count, int appearance, nint dressed,
-            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet)
+        private DbId AddCreature(Body body, ChatConnection chat, uint? id, int count, int appearance, nint dressed,
+            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet, string? rowModel)
         {
+            // A row-only preview has a private scene and no world actor.
+            long owner = id.HasValue ? id.Value : _scene.Value;
             DbId head = default;
             var main = right == null ? default : chat.NuiHand(id, appearance, NuiModelGear.RightHand,
                 right.BaseItem, right.Models, right.Colors);
@@ -156,6 +166,8 @@ internal sealed partial class LiveArea
             void Write(string model, string anchor, float scale, bool follow, string bitmap, bool isPlt,
                 string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope, int equipmentSlot, bool optionalAnchor)
             {
+                if (source == 0 && rowModel != null && !string.Equals(model, rowModel, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("NUI dressing changed the appearance root.");
                 if (indices != null)
                 {
                     // A live helmet or bare modular head already occupies this anchor.
@@ -185,7 +197,7 @@ internal sealed partial class LiveArea
                     indices[source] = body.Pieces.Count;
                     if (equipmentSlot == 0 && scope == 18) robe = indices[source];
                 }
-                if (!AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
+                if (!AppendPiece(body, owner, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
                         bitmap, isPlt, envmap, parentIndex, graft, dressed != 0 && optionalAnchor))
                 {
                     // The optional tail or wing's parent can lose its socket when redressed.
@@ -218,7 +230,7 @@ internal sealed partial class LiveArea
                 foreach (string model in item.Names)
                 {
                     bool secondary = hand.OccupiesBoth && body.Pieces.Count > first;
-                    AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model,
+                    AppendPiece(body, owner, _scene, SceneDb.SceneFacade[_scene.Index], model,
                         secondary ? "root" : hand.Anchor, hand.Scale, false, "", false, "",
                         secondary ? first : 0, false);
                     DbId piece = body.Pieces[^1];

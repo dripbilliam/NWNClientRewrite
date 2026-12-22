@@ -55,7 +55,7 @@ using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
 using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*, int*, char*, uint32_t*);
-using NuiHand = int (*)(int64_t, uint32_t, int, uint32_t, int, char*, int, float*, int*);
+using NuiHand = int (*)(int64_t, const uint32_t*, int, uint32_t, int, char*, int, float*, int*);
 struct NuiWorldItemInput {
  int64_t owner_native, owner_known, item_native, item_known;
  uint32_t owner, slot;
@@ -100,8 +100,8 @@ using NuiAudioRelease = int (*)(void*);
 using NuiPulseAdvance = int (*)(void*, float, float*);
 using NuiPulsePublished = int (*)(void*);
 using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, int, int*, float*, int*, float*, int*, void**);
-using NuiArmor = int (*)(int64_t, uint32_t, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
-using NuiCreaturePiece = int (*)(int64_t, uint32_t, const void*, int, char*, char*, float*, int*, char*, int*, char*,
+using NuiArmor = int (*)(int64_t, const uint32_t*, int, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
+using NuiCreaturePiece = int (*)(int64_t, const uint32_t*, const void*, int, char*, char*, float*, int*, char*, int*, char*,
                                  int*, int*, char*, int, int32_t*, int*, int*, int*, int*);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
@@ -1114,6 +1114,7 @@ GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes
 GDExtensionTypeFromVariantConstructorFunc as_vertices, as_indices, as_scalars;
 GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_bool, from_double, from_vector2, from_vector3, from_rect2;
 GDExtensionInterfaceVariantNewCopy copy_variant;
+GDExtensionInterfaceVariantNewNil nil_variant;
 GDExtensionInterfaceVariantConstruct construct_variant;
 GDExtensionInterfaceVariantDestroy destroy_variant;
 GDExtensionInterfaceVariantCall variant_call;
@@ -1162,6 +1163,12 @@ struct Text {
 // RefCounted alive from pregame or area admission through final managed disposal.
 struct Variant {
  alignas(8) uint8_t data[24];
+ // A preview of an appearance row has no associated world object.
+ explicit Variant(const uint32_t* id) {
+  if (!id) { nil_variant(data); return; }
+  int64_t value = *id;
+  from_int(data, &value);
+ }
  explicit Variant(GDExtensionConstVariantPtr value) { copy_variant(data, value); }
  explicit Variant(const char* value) { from_string(data, Text(value).data); }
  explicit Variant(int64_t value) { from_int(data, &value); }
@@ -1523,14 +1530,15 @@ int nui_creature_idle(int64_t view, uint32_t id, char* buffer, int capacity) noe
 
 // The caller releases this exact array immediately after the synchronous
 // viewport build. No preview state is stored on the actor or chat session.
-int nui_armor(int64_t view, uint32_t id, const uint16_t* models, const uint8_t* colors,
+int nui_armor(int64_t view, const uint32_t* id, int appearance, const uint16_t* models, const uint8_t* colors,
               const uint8_t* part_colors, int cloak_row, const uint16_t* cloak_colors, void** output) noexcept {
  try {
   const bool armor = models != nullptr;
   if (!current_chat(view) || !output || *output || armor != (colors != nullptr) || armor != (part_colors != nullptr) ||
       cloak_row < -1 || cloak_row > UINT16_MAX || (cloak_row >= 0) != (cloak_colors != nullptr) ||
-      (!armor && !cloak_colors)) return -1;
-  Variant oid(static_cast<int64_t>(id)), parts(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY),
+      (id && !armor && !cloak_colors)) return -1;
+  Variant oid(id);
+  Variant row(static_cast<int64_t>(appearance)), parts(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY),
           dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY), part_dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY),
           cloak(static_cast<int64_t>(cloak_row)), cloak_dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
   if (armor) {
@@ -1540,8 +1548,8 @@ int nui_armor(int64_t view, uint32_t id, const uint16_t* models, const uint8_t* 
   }
   if (cloak_colors)
    for (int i = 0; i < 6; ++i) cloak_dyes.append(Variant(static_cast<int64_t>(cloak_colors[i])));
-  GDExtensionConstVariantPtr args[] = {oid.data, parts.data, dyes.data, part_dyes.data, cloak.data, cloak_dyes.data};
-  auto result = std::make_unique<Variant>(*chat_owner, "nui_armored_models", args, 6);
+  GDExtensionConstVariantPtr args[] = {oid.data, parts.data, dyes.data, part_dyes.data, cloak.data, cloak_dyes.data, row.data};
+  auto result = std::make_unique<Variant>(*chat_owner, "nui_armored_models", args, 7);
   if (type_of(result->data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
   const auto count = Variant(*result, "size", nullptr, 0).integer();
   if (count == 0) return 0;
@@ -1553,13 +1561,14 @@ int nui_armor(int64_t view, uint32_t id, const uint16_t* models, const uint8_t* 
 
 void release_nui_armor(void* rows) noexcept { delete static_cast<Variant*>(rows); }
 
-int nui_creature_piece(int64_t view, uint32_t id, const void* dressed, int index, char* model, char* anchor, float* scale,
+int nui_creature_piece(int64_t view, const uint32_t* id, const void* dressed, int index, char* model, char* anchor, float* scale,
                        int* follow, char* bitmap, int* is_plt, char* envmap, int* parent, int* graft,
                        char* item_palette, int capacity, int32_t* rows, int* row_count, int* scope, int* equipment_slot, int* optional_anchor) noexcept {
  try {
   if (!current_chat(view) || index < 0 || !model || !anchor || !scale || !follow || !bitmap || !is_plt ||
       !envmap || !parent || !graft || !item_palette || capacity <= 0 || !rows || !row_count || !scope || !equipment_slot || !optional_anchor) return -1;
-  Variant oid(static_cast<int64_t>(id)), part(static_cast<int64_t>(index));
+  Variant oid(id);
+  Variant part(static_cast<int64_t>(index));
   GDExtensionConstVariantPtr args[] = {oid.data, part.data, dressed ? static_cast<const Variant*>(dressed)->data : nullptr};
   Variant result(*chat_owner, "nui_creature_piece", args, dressed ? 3 : 2);
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
@@ -1713,11 +1722,12 @@ int nui_world_item(int64_t view, uint32_t item, NuiWorldItemInput* out,
  } catch (...) { return -1; }
 }
 
-int nui_hand(int64_t view, uint32_t actor_id, int appearance, uint32_t slot, int base_item, char* anchor, int capacity,
+int nui_hand(int64_t view, const uint32_t* actor_id, int appearance, uint32_t slot, int base_item, char* anchor, int capacity,
              float* scale, int* occupies_both) noexcept {
  try {
   if (!current_chat(view) || !anchor || capacity <= 0 || !scale || !occupies_both) return -1;
-  Variant actor(static_cast<int64_t>(actor_id)), row(static_cast<int64_t>(appearance)),
+  Variant actor(actor_id);
+  Variant row(static_cast<int64_t>(appearance)),
           hand(static_cast<int64_t>(slot)), base(static_cast<int64_t>(base_item));
   GDExtensionConstVariantPtr args[] = {actor.data, row.data, hand.data, base.data};
   Variant result(*chat_owner, "nui_hand", args, 4);
@@ -5398,6 +5408,7 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(unregister_class, "classdb_unregister_extension_class");
  LOAD(type_of, "variant_get_type");
  LOAD(copy_variant, "variant_new_copy");
+ LOAD(nil_variant, "variant_new_nil");
  LOAD(construct_variant, "variant_construct");
  LOAD(destroy_variant, "variant_destroy");
  LOAD(variant_call, "variant_call");

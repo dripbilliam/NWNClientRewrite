@@ -187,15 +187,30 @@ func append_attachments(body: Dictionary, pieces: Array, catalog, native_materia
 		pieces.append(piece)
 	return hidden
 
-# CX chose the overrides. Keep the actual wearer's remaining appearance fields.
-func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: Array,
+# NuiModelTarget.Blank supplies only an appearance row. No creature, equipment
+# or body parts are implied. _appearance reads the other fields as zero.
+static func blank_appearance(appearance_id: int) -> Dictionary:
+	return {"appearance":{"appearance":appearance_id}}
+
+# CX chose the overrides. Only a live wearer has an existing admission.
+func armored_models(wearer: Variant, tables: Dictionary, catalog, admitted: Array,
 		armor_parts: PackedInt32Array, armor_colors: PackedInt32Array, part_colors: PackedInt32Array,
-		cloak_row := -1, cloak_colors := PackedInt32Array(), render_cloaks := true) -> Array:
+		cloak_row := -1, cloak_colors := PackedInt32Array(), render_cloaks := true, appearance_id := -1) -> Array:
 	failure = ""
 	warnings = []
 	var chest := not armor_parts.is_empty()
 	var cloak := cloak_row >= 0
-	if (not chest and not cloak) or admitted.is_empty() or not object.has("id") or not is_instance_valid(catalog) \
+	var blank: bool = wearer == null
+	if blank:
+		if appearance_id < 0 or appearance_id > 0xffff or not admitted.is_empty():
+			failure = "Invalid blank appearance source"
+			return []
+	elif not wearer is Dictionary or not wearer.has("id") or admitted.is_empty() or (not chest and not cloak) \
+			or (appearance_id >= 0 and wearer.get("appearance", {}).get("appearance") != appearance_id):
+		failure = "Invalid armor wearer"
+		return []
+	var object: Dictionary = blank_appearance(appearance_id) if blank else wearer
+	if not is_instance_valid(catalog) \
 			or armor_parts.size() != (BODY.size() if chest else 0) or armor_colors.size() != (MATERIALS.size() if chest else 0) \
 			or part_colors.size() != (BODY.size() * CHANNELS.size() if chest else 0) \
 			or cloak_row < -1 or cloak_row > 0xffff or cloak_colors.size() != (MATERIALS.size() if cloak else 0):
@@ -235,7 +250,8 @@ func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: A
 	var parents := {}
 	for piece: Dictionary in inputs:
 		if int(piece.get("partIndex", piece.get("nativeVisualScope", -1))) in hidden: continue
-		var model := available_model(piece, catalog, true)
+		# The blank root must be the authored model, as in blank_body.
+		var model := available_model(piece, catalog, true, not blank or not pieces.is_empty())
 		if model.is_empty():
 			if optional_body_part(piece):
 				warnings.append("Original creature body part and fallback are absent: " + str(piece.model))
@@ -245,7 +261,7 @@ func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: A
 		var index := pieces.size()
 		if piece.has("partIndex"):
 			by_part[piece.partIndex] = index
-		elif not piece.has("hiddenScopes") and not piece.get("optional_appearance_anchor", false):
+		elif not blank and not piece.has("hiddenScopes") and not piece.get("optional_appearance_anchor", false):
 			# Root and any bare head precede all modular parts. Both use
 			# the new master palette but must match the current wearer.
 			if index >= admitted.size() or admitted[index].model != model or admitted[index].anchor != piece.anchor:
@@ -280,7 +296,7 @@ func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: A
 # A blank appearance has only its row. The normal planner supplies the
 # zero-valued fields. The caller can own exactly one model and no attachments.
 func blank_body(appearance_id: int, tables: Dictionary, catalog) -> String:
-	var body := plan({"appearance":{"appearance":appearance_id}}, tables, false, true)
+	var body := plan(blank_appearance(appearance_id), tables, false, true)
 	if body.is_empty(): return ""
 	var pieces := body_pieces(body, true)
 	if pieces.size() != 1 or not body.attachments.is_empty() or not warnings.is_empty():
