@@ -14,8 +14,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
  const {world} = session;
- let actor, itemImage, backpack, dagger, speaker, sword, swordIcon, swordLook, ground, chest;
+ let actor, itemImage, backpack, dagger, speaker, sword, swordIcon, swordLook, ground, chest, cloak;
  const groundCreates = new Set();
+ const cloakCreates = new Set();
  if (report.serverNuiModelFixture) p.checkValues = [];
  const armorState = () => {
   if (!itemImage) return null;
@@ -93,7 +94,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  const modelCheck = (live, value) => {
   const step = p.checkValues.length + 1;
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
-  if (p.row || step > 7 || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
+  if (p.row || step > 10 || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
       checks[0].value?.bind !== 'check' || live.bindings.get('check') !== value) reject();
   if (step === 1) {
    requireStep('check', p.actorWearEmpty && p.dollWearEmpty && p.initialBadSword && p.initialAbsent &&
@@ -147,8 +148,27 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    chest = witness(world.registry.get(world.registry.get(actor)?.clientEquipmentSlots?.[2]));
    requireStep('chestHeld', p.equippedBound && p.actorWearRestored && p.dollWearCleared &&
     live.bindings.get('doll_wear') === '' && chestHeld());
-  } else {
+  } else if (step === 7) {
    requireStep('chestRetained', p.dollWearChest && live.bindings.get('doll_wear') === itemImage.slice(6) && chestHeld());
+  } else if (step === 8) {
+   requireStep('cloakRequested', p.dollWearRestored && live.bindings.get('doll_wear') === '' && chestHeld() && swordHeld());
+  } else if (step === 9) {
+   // Join the real area create and the independent server bind before destruction.
+   if (!p.cloakId || live.bindings.get('doll_wear') !== p.cloakId) reject();
+   const id = (Number.parseInt(p.cloakId, 16) | 0x80000000) >>> 0;
+   const item = world.registry.get(id);
+   if (!item || !cloakCreates.has(id)) reject();
+   cloak = witness(item);
+   requireStep('cloakDisclosed', currentSource(cloak) && positive(cloak.known) &&
+    item.id === id && item.objectType === 6 && item.areaId === world.areaId && !item.destroyed &&
+    item.item?.baseItem === 80 && Array.isArray(item.item.parts) && item.item.parts[0] === 3 &&
+    item.equipmentOwnerId == null && item.inventoryLocation == null && cloak.admission == null && chestHeld() && swordHeld());
+   cloakCreates.clear();
+  } else {
+   const previous = world.registry.get(cloak.item.id);
+   requireStep('cloakWithdrawn', p.cloakDisclosed && p.cloakDeleted && live.bindings.get('doll_wear') === p.cloakId &&
+    (!previous || (previous === cloak.item && previous.replicationRemoved)) &&
+    world.entityDisclosures.existingToken(cloak.item) == null && chestHeld() && swordHeld());
   }
   p.checkValues.push(value);
  };
@@ -191,14 +211,17 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     // controlled client can still restore the NPC and retire the session.
     if (type === 'refused' && report.serverNuiModelFixture && p.dollWearChest && live.id === 'root' &&
         element === 'cx' && index === -1 && Array.isArray(payload) && payload.length === 4 &&
-        payload[0] === 'model' && payload[1] === 'model.absent.wear' && payload[2] === itemImage.slice(6) &&
-        payload[3] === 'no standalone hand model') p.chestRefused = true;
+        payload[0] === 'model' && payload[1] === 'model.absent.wear') {
+     if (payload[2] === itemImage.slice(6) && payload[3] === 'no standalone hand model') p.chestRefused = true;
+     else if (p.cloakId && payload[2] === p.cloakId) p.cloakRefused = true;
+     else reject();
+    }
     if (type === 'open' && live.id === 'root') requireStep('open', element === '_window_' && index === -1);
     if (type === 'range' && live.id === 'root' && element === 'rows') p.rangeEvents++;
     if (type === 'click') {
      if (element === 'row') {
       if (report.serverNuiModelFixture && (!p.actorWearRestored || !p.sampleRestored || !p.dollWearRestored ||
-          live.bindings.get('doll_wear') !== '' || !chestHeld())) reject();
+          p.checkValues.length !== 10 || !p.cloakCleared || live.bindings.get('doll_wear') !== '' || !chestHeld() || !swordHeld())) reject();
       requireStep('row', live.id === 'root' && p.echoCheck && index >= 0 && index < p.count);
       p.rowIndex = index;
       if (report.serverNuiModelFixture) p.beforeMove = armorState();
@@ -230,6 +253,11 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      if (row.action === 'delete') groundCreates.delete(row.id);
     } else if (p.checkValues.length === 2 && row.id === ground.item.id && row.action === 'delete') {
      p.groundDeleted = true;
+    } else if (p.checkValues.length === 8) {
+     if (row.action === 'create' && row.state?.item?.baseItem === 80 && row.state.item.parts?.[0] === 3) cloakCreates.add(row.id);
+     if (row.action === 'delete') cloakCreates.delete(row.id);
+    } else if (p.checkValues.length === 9 && row.id === cloak.item.id && row.action === 'delete') {
+     requireStep('cloakDeleted', p.cloakDisclosed);
     }
    }
   }
@@ -357,7 +385,11 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
       ((Number.parseInt(value, 16) | 0x80000000) >>> 0) === dagger && daggerHeld());
      else if (p.checkValues.length === 5) requireStep('dollWearCleared', p.daggerRestored && value === '');
      else if (p.checkValues.length === 6) requireStep('dollWearChest', p.chestHeld && value === itemImage.slice(6) && chestHeld());
-     else requireStep('dollWearRestored', p.checkValues.length === 7 && p.chestRetained && value === '' && chestHeld());
+     else if (p.checkValues.length === 7) requireStep('dollWearRestored', p.chestRetained && value === '' && chestHeld());
+     else if (p.checkValues.length === 8) {
+      if (!p.cloakRequested || p.cloakId || typeof value !== 'string' || !/^[0-9a-f]{1,8}$/i.test(value)) reject();
+      p.cloakId = value;
+     } else requireStep('cloakCleared', p.checkValues.length === 10 && p.cloakWithdrawn && value === '' && chestHeld() && swordHeld());
     }
     if (bind === 'actor_target') {
      if (!report.serverNuiModelFixture || !p.missingSwordImage) reject();
@@ -504,7 +536,7 @@ function verify(report, value) {
    image.matches && image.moving && image.clip && image.clip === image.idle && image.rendered &&
    image.liveRight?.join() === npcSword && image.rightModels?.join() === right &&
    image.bound === hasItem && image.handEmpty === !hasItem && image.held === hasItem && image.disclosed === hasItem;
-  if (p.checkValues?.join() !== 'true,false,true,false,true,false,true' || !p.dollWearBound || !p.dollWearEmpty ||
+  if (p.checkValues?.join() !== 'true,false,true,false,true,false,true,false,true,false' || !p.dollWearBound || !p.dollWearEmpty ||
       !p.chestHeld || !p.dollWearChest || !p.chestRetained || !p.dollWearRestored || p.chestRefused ||
       !p.actorWearRemoved || !p.dollWearDagger || !p.daggerHeld || !p.daggerWithdrawn || !p.daggerRestored ||
       !p.dollWearCleared || !p.actorWearRestored || !actor(borrowPlayer,'Player',trial.actorWorn,false,false,'zz') ||
@@ -536,6 +568,27 @@ function verify(report, value) {
       armor.armorModels[0] !== armor.wearerModels[0] || armor.armorModels.join() === armor.wearerModels.join() ||
       !npc(cleared,armor,npcSword,false) || cleared.wear !== '' || cleared.dressed || cleared.armorBound ||
       seen.npc.retired <= cleared.retired) return false;
+  const {cloakNpc, withdrawCloak, clearCloak} = trial;
+  if (!p.cloakRequested || typeof p.cloakId !== 'string' || !/^[0-9a-f]{1,8}$/i.test(p.cloakId) ||
+      !p.cloakDisclosed || !p.cloakDeleted || !p.cloakWithdrawn || !p.cloakCleared || p.cloakRefused ||
+      cloakNpc?.kind !== 'Creature' || cloakNpc.wear !== p.cloakId || cloakNpc.requested !== true ||
+      cloakNpc.baseItem !== 80 || cloakNpc.disclosed !== true || cloakNpc.held !== false ||
+      cloakNpc.dressed !== true || cloakNpc.cloakBound !== true || cloakNpc.cloakSlot !== 3 ||
+      typeof cloakNpc.cloakModel !== 'string' || !cloakNpc.cloakModel.endsWith('_cloak_002') ||
+      cloakNpc.waiting !== false || cloakNpc.rejectedWear !== false || cloakNpc.sameBody !== true ||
+      !cloakNpc.originalOutfit || cloakNpc.live !== cleared.live || cloakNpc.viewIndex !== cleared.viewIndex ||
+      cloakNpc.texture !== cleared.texture || !(cloakNpc.retired > cleared.retired) ||
+      !(cloakNpc.uses > cleared.uses) || !(cloakNpc.usesSinceBuild >= 2) || !cloakNpc.rendered ||
+      !cloakNpc.moving || !cloakNpc.clip || cloakNpc.clip !== cloakNpc.idle ||
+      !cloakNpc.headBound || !cloakNpc.separateHead || cloakNpc.headModel !== cleared.liveHead ||
+      cloakNpc.liveHead !== cleared.liveHead || cloakNpc.liveRight?.join() !== npcSword ||
+      cloakNpc.rightModels?.join() !== npcSword) return false;
+  // Clearing an unresolved selection can leave the already restored body in place.
+  if (![withdrawCloak,clearCloak].every(v => npc(v,cloakNpc,npcSword,false) &&
+      v.originalOutfit === true && v.dressed === false && v.cloakBound === false && v.rejectedWear === false) ||
+      withdrawCloak.wear !== p.cloakId || withdrawCloak.requested !== true || withdrawCloak.waiting !== true ||
+      clearCloak.wear !== '' || clearCloak.requested !== false || clearCloak.waiting !== false ||
+      !(clearCloak.uses > withdrawCloak.uses) || !(seen.npc.retired > clearCloak.retired)) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||

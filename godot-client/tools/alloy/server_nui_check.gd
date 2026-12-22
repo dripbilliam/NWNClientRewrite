@@ -14,8 +14,8 @@ var _row := -1
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
-		_controls = ["check", "check", "check", "check", "check", "check", "check", "row", "next", "third"]
-		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "replacement", "child", "grandchild"]
+		_controls = ["check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "row", "next", "third"]
+		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "replacement", "child", "grandchild"]
 	result.merge({"kind":"server-nui", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "hits":[]}, true)
 	super._ready()
 	if not is_processing(): return
@@ -449,6 +449,26 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			result.clearArmor = probe.npc
 			if not _redressed(probe.npc, "Creature", result.armorNpc) or probe.npc.wear != "" \
 					or probe.npc.dressed or probe.npc.rejectedWear or probe.npc.waiting or not probe.itemWorn: return
+		"borrow cloak":
+			result.cloakNpc = probe.npc
+			if not probe.npc.requested or probe.npc.baseItem != 80 or not probe.npc.disclosed or probe.npc.held: return
+			if probe.npc.rejectedWear:
+				if probe.npc.uses > result.clearArmor.uses + 8: _fail("CX refused disclosed cloak: " + str(probe.npc.reason))
+				return
+			if not probe.npc.dressed or not probe.npc.cloakBound or probe.npc.cloakSlot != 3 \
+					or not str(probe.npc.cloakModel).ends_with("_cloak_002") or not probe.npc.sameBody \
+					or not probe.npc.rendered or probe.npc.usesSinceBuild < 2 or not probe.npc.moving \
+					or probe.npc.headModel != probe.npc.liveHead or not probe.npc.headBound \
+					or probe.npc.rightModels != LONGSWORD or not probe.itemWorn: return
+		"withdraw cloak":
+			result.withdrawCloak = probe.npc
+			if not _redressed(probe.npc, "Creature", result.cloakNpc) or probe.npc.wear != result.cloakNpc.wear \
+					or not probe.npc.waiting or probe.npc.disclosed or probe.npc.dressed or probe.npc.cloakBound \
+					or probe.npc.rightModels != LONGSWORD or not probe.itemWorn: return
+		"clear cloak":
+			result.clearCloak = probe.npc
+			if not _redressed(probe.npc, "Creature", result.cloakNpc) or probe.npc.wear != "" \
+					or probe.npc.dressed or probe.npc.waiting or probe.npc.rejectedWear or not probe.itemWorn: return
 			result.beforeMove = _item_state(probe)
 			result.beforeMove.houndVisits = probe.houndVisits
 			result.beforeMove.retiredHounds = probe.houndRetired

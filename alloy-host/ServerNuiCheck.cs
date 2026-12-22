@@ -123,7 +123,9 @@ internal sealed class ServerNuiProbe
         bool held = requested && LiveClient.NuiTrialWorn(sourceId);
         bool freshOwner = false, bound = false, waiting = false, handEmpty = false;
         int viewIndex = -1;
-        bool dressed = false, armorBound = false;
+        bool dressed = false, armorBound = false, cloakBound = false;
+        string? cloakModel = null;
+        int cloakSlot = -1;
         string[]? armorModels = null, wearerModels = null;
         var rightModels = new List<string>();
         var liveRight = new List<string>();
@@ -166,7 +168,13 @@ internal sealed class ServerNuiProbe
             rendered = slot.Rendered;
             waiting = slot.Gear.Waiting;
             var dress = slot.Gear.Dress;
-            dressed = dress.Armor;
+            dressed = dress.Armor || dress.Cloak;
+            if (dress.Cloak)
+            {
+                cloakSlot = dress.CloakModel;
+                cloakBound = source != null && source.Models[0] == cloakSlot &&
+                    source.Colors.Select(color => (ushort)color).SequenceEqual(dress.CloakColors);
+            }
             if (dressed)
             {
                 armorBound = source != null && ReferenceEquals(dress.ArmorOwner, source) &&
@@ -220,6 +228,11 @@ internal sealed class ServerNuiProbe
                         throw new InvalidOperationException("Armor preview changed the live scene.");
                     armorModels[i] = SceneDb.ObjModel[copy.Index]?.Name ?? throw new InvalidOperationException("Missing armor preview mesh.");
                 }
+                if (dress.Cloak && armorModels != null && armorModels[i].Contains("_cloak_", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (cloakModel != null) throw new InvalidOperationException("Overlapping preview cloaks.");
+                    cloakModel = armorModels[i];
+                }
                 if (headAnchor >= 0 && copy == head && SceneDb.ObjAttachTo[copy.Index] == pieces[0] &&
                     SceneDb.ObjAttachPart[copy.Index] == headAnchor)
                 {
@@ -268,7 +281,7 @@ internal sealed class ServerNuiProbe
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
-            armorBound, armorModels, wearerModels,
+            armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,
             headModel, liveHead, headRows, separateHead, rejectedWear = refusal != null, reason = refusal?.Reason,
             baseItem = source?.BaseItem, freshOwner };
@@ -491,7 +504,7 @@ internal sealed class ServerNuiProbe
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
-            else if (slot.Gear.Standalone || slot.Gear.Waiting || slot.Gear.Dress.Armor ||
+            else if (slot.Gear.Standalone || slot.Gear.Waiting || slot.Gear.Dress.Armor || slot.Gear.Dress.Cloak ||
                 slot.Gear.Dress.ArmorOwner != null || slot.Gear.Hands.Any(hand =>
                 hand.Selected != null || hand.Equipped != null))
                 throw new InvalidOperationException("A free model slot retained preview hand inputs.");

@@ -102,7 +102,17 @@ function chat(source, api, swordLook, withModel) {
 // creature in the in-memory model trial needs the native-parry sword.
 const sword = 'nw_wswls001';
 const npcHelmet = 'db_orcishhelm';
+const cloakTemplate = 'x2_it_mcloak001';
+const cloakBase = 80;
 async function prepareSpeaker(entries, catalog, header) {
+  const cloak = parseGff(await catalog.getResource(cloakTemplate, 2025)).root;
+  assert.equal(Number(/^int\s+BASE_ITEM_CLOAK\s*=\s*(\d+);/m.exec(header)?.[1]), cloakBase);
+  assert.equal(cloak.BaseItem, cloakBase);
+  assert.equal(cloak.ModelPart1, 3);
+  const cloaks = parse2da(decodeResourceText(await catalog.getResource('cloakmodel', 2017))).orderedRows;
+  const great = cloaks[cloak.ModelPart1];
+  assert.deepEqual([great.MODEL, great.TEXTURE, great.HIDESHOR, great.HIDESHOL, great.HIDEWING, great.HIDETAIL],
+    ['2', '2', '1', '1', '1', '0']);
   const helm = parseGff(await catalog.getResource(npcHelmet, 2025)).root;
   assert.equal(helm.BaseItem, 17);
   assert.equal(helm.ModelPart1, 3);
@@ -190,6 +200,7 @@ const daggerKey = 'godot_nui56_dagger';
 const watchKey = 'godot_nui56_watch';
 const speakerKey = 'godot_nui56_speaker';
 const groundKey = 'godot_nui56_ground';
+const cloakKey = 'godot_nui56_cloak';
 const daggerTag = 'NW_WSWMDG009';
 
 function withOwnedItem(script, owner, item, body) {
@@ -225,16 +236,24 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
   const module = call('GetModule');
   const item = call('GetLocalObject', module, daggerKey);
   const ground = call('GetLocalObject', module, groundKey);
+  const cloak = call('GetLocalObject', module, cloakKey);
   const hand = call('GetItemInSlot', right, player);
   const equipped = body => script.whenEqual(hand, item, 0x22, body);
-  function withGroundSword(body) {
-    script.ifThen(call('GetIsObjectValid', ground), () => {
-      script.whenEqual(call('GetObjectType', ground), itemType, 0x20, () => {
-        script.whenEqual(call('GetBaseItemType', ground), longsword, 0x20, () => {
-          script.whenEqual(call('GetArea', ground), call('GetArea', player), 0x22, () => {
-            script.whenEqual(call('GetIsObjectValid', call('GetItemPossessor', ground, 1)), 0, 0x20, body);
+  function withGround(target, base, body) {
+    script.ifThen(call('GetIsObjectValid', target), () => {
+      script.whenEqual(call('GetObjectType', target), itemType, 0x20, () => {
+        script.whenEqual(call('GetBaseItemType', target), base, 0x20, () => {
+          script.whenEqual(call('GetArea', target), call('GetArea', player), 0x22, () => {
+            script.whenEqual(call('GetIsObjectValid', call('GetItemPossessor', target, 1)), 0, 0x20, body);
           });
         });
+      });
+    });
+  }
+  function withMarkedCloak(body) {
+    script.ifThen(call('GetIsObjectValid', call('GetArea', player)), () => {
+      withGround(cloak, cloakBase, () => {
+        script.whenEqual(call('GetLocalObject', cloak, cloakKey), player, 0x22, body);
       });
     });
   }
@@ -270,7 +289,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         script.bindText(player, 'doll_wear', helmLook);
         script.statement(call('SetLocalObject', module, groundKey,
           call('CreateObject', itemType, sword, call('GetLocation', player), 0, groundKey)));
-        withGroundSword(() => {
+        withGround(ground, longsword, () => {
           script.statement(call('SetLocalInt', ground, groundKey, 1));
           const id = call('ObjectToString', ground);
           script.bindText(player, 'sword_target', { concat: ['item:', id] });
@@ -295,8 +314,13 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         script.bindText(player, 'doll_wear', '');
         advance();
       }));
+      stage(8, advance => equipped(() => withMarkedCloak(() => {
+        // No bind change. The preview must lose the actual withdrawn source.
+        script.statement(call('DestroyObject', cloak, { float: 0 }));
+        advance();
+      })));
     }, () => {
-      stage(1, advance => equipped(() => withGroundSword(() => {
+      stage(1, advance => equipped(() => withGround(ground, longsword, () => {
         // Leave both ground bindings intact through withdrawal. Only destroy
         // this fixture's marked object, never a picked-up or recycled item.
         script.whenEqual(call('GetLocalInt', ground, groundKey), 1, 0x20, () => {
@@ -322,6 +346,26 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
             script.bindText(player, 'doll_wear', call('ObjectToString', armor));
             advance();
           });
+        });
+      }));
+      stage(7, advance => equipped(() => {
+        script.whenEqual(call('GetIsObjectValid', cloak), 0, 0x20, () => {
+          script.statement(call('SetLocalObject', module, cloakKey,
+            call('CreateObject', itemType, cloakTemplate, call('GetLocation', player), 0, cloakKey)));
+          withGround(cloak, cloakBase, () => {
+            script.statement(call('SetLocalObject', cloak, cloakKey, player));
+            withMarkedCloak(() => {
+              script.bindText(player, 'doll_wear', call('ObjectToString', cloak));
+              advance();
+            });
+          });
+        });
+      }));
+      stage(9, advance => equipped(() => {
+        script.whenEqual(call('GetIsObjectValid', cloak), 0, 0x20, () => {
+          script.statement(call('DeleteLocalObject', module, cloakKey));
+          script.bindText(player, 'doll_wear', '');
+          advance();
         });
       }));
     });
