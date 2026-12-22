@@ -59,6 +59,9 @@ internal sealed class ServerNuiProbe
     private sealed class ActorCheck
     {
         internal DbId[] Parts = [];
+        internal DbId[]? FirstBody;
+        internal WeakReference<InventoryAppearance>? FirstHand;
+        internal int UsesAtBuild;
         internal string[]? WornModels;
         internal int Uses, Retired;
         internal bool Moving;
@@ -99,6 +102,22 @@ internal sealed class ServerNuiProbe
         bool matches = false, rendered = false, headBound = false;
         int rightHandParts = 0;
         string wear = ServerPolicy.Str("model." + key + ".wear", "");
+        bool requested = NuiModelGear.TryItemId(wear, out uint sourceId);
+        var source = requested ? LiveClient.NuiItemAppearance(sourceId) : null;
+        bool held = requested && LiveClient.NuiTrialWorn(sourceId);
+        bool freshOwner = false, bound = false, waiting = false, handEmpty = false;
+        int viewIndex = -1;
+        var rightModels = new List<string>();
+        var liveRight = new List<string>();
+        if (live.Length != 0)
+        {
+            int anchor = DbAnim.PartByName(live[0], "rhand");
+            for (int i = 1; anchor >= 0 && i < live.Length; i++)
+                if (SceneDb.ObjAttachTo[live[i].Index] == live[0] && SceneDb.ObjAttachPart[live[i].Index] == anchor)
+                    liveRight.Add(names[i]);
+            if (liveRight.Count == 3) check.FirstBody ??= live;
+        }
+        bool sameBody = check.FirstBody != null && live.SequenceEqual(check.FirstBody);
         string? forearmModel = null;
         int forearmParts = 0;
         ushort[]? forearmRows = null;
@@ -109,10 +128,24 @@ internal sealed class ServerNuiProbe
             if (pieces.IsEmpty) continue;
             if (texture != 0 || check.Parts.Length > 0 && !pieces.SequenceEqual(check.Parts))
                 throw new InvalidOperationException("Overlapping player preview admissions.");
-            if (check.Parts.Length == 0) check.Parts = pieces.ToArray();
+            if (check.Parts.Length == 0)
+            {
+                check.Parts = pieces.ToArray();
+                check.UsesAtBuild = check.Uses;
+            }
+            viewIndex = slot.Index;
             texture = slot.TargetTex;
             rendered = slot.Rendered;
-            matches = pieces.Length == live.Length + (wear.Length == 0 ? 0 : 1);
+            waiting = slot.Gear.Waiting;
+            var hand = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.RightHand);
+            handEmpty = hand.Selected == null && hand.Equipped == null;
+            bound = source != null && hand.Text == wear && ReferenceEquals(hand.Equipped?.Owner, source);
+            if (bound)
+            {
+                check.FirstHand ??= new(source!);
+                freshOwner = !check.FirstHand.TryGetTarget(out var first) || !ReferenceEquals(first, source);
+            }
+            matches = pieces.Length == live.Length + (wear.StartsWith("@look:", StringComparison.Ordinal) ? 1 : 0);
             var head = view.Head == 0 ? default : CX.Alloy.Seam.Facade.ObjectId(view.Head);
             int headAnchor = DbAnim.PartByName(pieces[0], "head_g");
             int rightAnchor = DbAnim.PartByName(pieces[0], "rhand");
@@ -124,10 +157,15 @@ internal sealed class ServerNuiProbe
                     throw new InvalidOperationException("The preview borrowed an actor part or kept a retired one.");
                 if (headAnchor >= 0 && copy == head && SceneDb.ObjAttachPart[copy.Index] == headAnchor)
                     headBound = true;
-                if (rightAnchor >= 0 && SceneDb.ObjAttachPart[copy.Index] == rightAnchor)
+                if (rightAnchor >= 0 && SceneDb.ObjAttachTo[copy.Index] == pieces[0] &&
+                    SceneDb.ObjAttachPart[copy.Index] == rightAnchor)
                 {
                     if (copy == head) throw new InvalidOperationException("The player head resolved to a weapon part.");
                     ++rightHandParts;
+                    rightModels.Add(SceneDb.ObjModel[copy.Index]?.Name ?? throw new InvalidDataException("Missing preview weapon."));
+                    // The NPC and preview each have a three-part weapon. The test
+                    // checks the two sets separately when CX replaces that hand.
+                    if (bound) continue;
                 }
                 if (forearm >= 0 && SceneDb.ObjAttachTo[copy.Index] == pieces[0] && SceneDb.ObjAttachPart[copy.Index] == forearm)
                 {
@@ -155,7 +193,9 @@ internal sealed class ServerNuiProbe
         }
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
-            uses = check.Uses, retired = check.Retired };
+            uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
+            rightModels, liveRight, sameBody, requested, held, bound, waiting, handEmpty, disclosed = source != null,
+            baseItem = source?.BaseItem, freshOwner };
     }
 
     internal void ObserveItem(string name, int width, int height)
@@ -322,6 +362,9 @@ internal sealed class ServerNuiProbe
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
+            else if (slot.Gear.Standalone || slot.Gear.Waiting || slot.Gear.Hands.Any(hand =>
+                hand.Selected != null || hand.Equipped != null))
+                throw new InvalidOperationException("A free model slot retained preview hand inputs.");
             if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body &&
                 LiveArea.NuiCreaturePieces(body).IsEmpty)
             {

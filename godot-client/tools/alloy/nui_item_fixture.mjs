@@ -1,4 +1,4 @@
-// In-memory GodotNui6 trial. Only the model variant moves the private actor’s own chest armour.
+// In-memory GodotNui6 trial. Only the model variant moves the private actor’s own dagger and chest armour.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -59,7 +59,7 @@ function chat(source, api, swordLook, withModel) {
           drag: 1, dragrange: '-45,45', dist: 3, zoom: '1,5', zoomstep: 0.25 } } });
       row.children.push({ type: 'image', id: 'model_missing', value: '@model:absent',
         width: 32, height: 32, image_aspect: 5,
-        cx: { model: { target: { bind: 'doll_target' }, size: '32x32' } } });
+        cx: { model: { target: { bind: 'doll_target' }, wear: { bind: 'doll_wear' }, size: '32x32' } } });
       // Same unavailable target, separate key. With no model size override,
       // CX's model-standin-crop.policy supplies the native image dimensions.
       row.children.push({ type: 'image', id: 'model_portrait', value: '@model:portrait',
@@ -174,6 +174,82 @@ function handler(source, api, element, write) {
   return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), watch ? 1 : 2);
 }
 
+const daggerKey = 'godot_nui56_dagger';
+const watchKey = 'godot_nui56_watch';
+const daggerTag = 'NW_WSWMDG009';
+
+function withDagger(script, player, item, body) {
+  script.ifThen(call('GetIsObjectValid', item), () => {
+    script.whenEqual(call('GetItemPossessor', item, 1), player, 0x22, body);
+  });
+}
+
+function equipDagger(script, player, right, header) {
+  const module = call('GetModule');
+  const item = call('GetItemPossessedBy', player, daggerTag);
+  const type = /^int\s+OBJECT_TYPE_ITEM\s*=\s*(\d+);/m.exec(header);
+  const dagger = /^int\s+BASE_ITEM_DAGGER\s*=\s*(\d+);/m.exec(header);
+  assert.ok(type && dagger);
+  script.statement(call('DeleteLocalObject', module, daggerKey));
+  script.statement(call('SetLocalInt', module, watchKey, 0));
+  withDagger(script, player, item, () => {
+    script.whenEqual(call('GetObjectType', item), Number(type[1]), 0x20, () => {
+      script.whenEqual(call('GetBaseItemType', item), Number(dagger[1]), 0x20, () => {
+        script.whenEqual(call('GetIsObjectValid', call('GetItemInSlot', right, player)), 0, 0x20, () => {
+          script.statement(call('SetLocalObject', module, daggerKey, item));
+          script.assign(player, () => {
+            script.statement(call('ActionEquipItem', call('GetLocalObject', module, daggerKey), right));
+          });
+        });
+      });
+    });
+  });
+}
+
+// Each real root check watch can advance at most one stage. Keep the dagger
+// bind unchanged through both server actions so CX sees the same object ID.
+function wearWatch(script, player, right, creatureType, shieldLook) {
+  const module = call('GetModule');
+  const item = call('GetLocalObject', module, daggerKey);
+  const hand = call('GetItemInSlot', right, player);
+  const equipped = body => script.whenEqual(hand, item, 0x22, body);
+  function stage(previous, body) {
+    script.whenEqual(call('GetLocalInt', module, watchKey), previous, 0x20, () => {
+      body(() => script.statement(call('SetLocalInt', module, watchKey, previous + 1)));
+    });
+  }
+  withDagger(script, player, item, () => {
+    const check = call('NuiGetBind', player, call('NuiGetEventWindow'), 'check');
+    script.ifThen(call('JsonGetInt', check), () => {
+      stage(0, advance => script.withSpeaker(player, creatureType, speaker => {
+        script.bindText(player, 'actor_target', 'player');
+        script.bindText(player, 'actor_wear', shieldLook);
+        script.bindText(player, 'doll_target', call('ObjectToString', speaker));
+        advance();
+      }));
+      stage(2, advance => equipped(() => {
+        script.assign(player, () => script.statement(call('ActionUnequipItem', item)));
+        advance();
+      }));
+      stage(4, advance => equipped(() => {
+        script.bindText(player, 'doll_wear', '');
+        script.bindText(player, 'actor_wear', shieldLook);
+        advance();
+      }));
+    }, () => {
+      stage(1, advance => equipped(() => {
+        script.bindText(player, 'actor_wear', '');
+        script.bindText(player, 'doll_wear', call('ObjectToString', item));
+        advance();
+      }));
+      stage(3, advance => script.whenEqual(call('GetIsObjectValid', hand), 0, 0x20, () => {
+        script.assign(player, () => script.statement(call('ActionEquipItem', item, right)));
+        advance();
+      }));
+    });
+  });
+}
+
 const chestKey = 'godot_nui56_chest';
 function equipmentClick(script, player, chest, element) {
   const module = call('GetModule');
@@ -240,6 +316,7 @@ function events(source, api, header, missingSword, shieldLook) {
   }
   script.bindText(player, 'hound_pose', 'ctaunt');
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
+  script.bindText(player, 'doll_wear', '');
   script.bindText(player, 'actor_target', missingSword);
   script.bindText(player, 'actor_wear', '');
   const index = slots.findIndex(([, name]) => name === 'CHEST');
@@ -259,6 +336,7 @@ function events(source, api, header, missingSword, shieldLook) {
   const creature = /^int\s+OBJECT_TYPE_CREATURE\s*=\s*(\d+);/m.exec(header);
   const right = Number(slots.find(([, name]) => name === 'RIGHTHAND')?.[2]);
   assert.ok(creature && Number.isInteger(right));
+  equipDagger(script, player, right, header);
   script.withSpeaker(player, Number(creature[1]), speaker => {
     script.assign(speaker, () => {
       // Check the assigned NPC's hand before creating anything. Never displace an item.
@@ -274,13 +352,7 @@ function events(source, api, header, missingSword, shieldLook) {
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
-        event.ifThen(call('JsonGetInt', call('NuiGetBind', player, eventWindow, 'check')), () => {
-          event.bindText(player, 'actor_target', 'player');
-          event.bindText(player, 'actor_wear', shieldLook);
-          event.withSpeaker(player, Number(creature[1]), speaker => {
-            event.bindText(player, 'doll_target', call('ObjectToString', speaker));
-          });
-        });
+        wearWatch(event, player, right, Number(creature[1]), shieldLook);
       });
     });
   });

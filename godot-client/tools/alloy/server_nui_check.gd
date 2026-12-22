@@ -2,7 +2,10 @@ extends "res://tools/alloy/live_check.gd"
 ## One private GodotNui6 session. Send test inputs at the native pointer
 ## boundary without activating a background window or moving the desktop mouse.
 ## Server responses and CX widget hits gate each successive action.
-const CONTROLS := ["check", "row", "next", "third"]
+var _controls := ["check", "row", "next", "third"]
+var _responses := ["watch", "replacement", "child", "grandchild"]
+const DAGGER := ["wswdg_b_012", "wswdg_m_032", "wswdg_t_042"]
+const LONGSWORD := ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
 var _visit := {}
 var _action := 0
 var _at := Vector2.ZERO
@@ -10,6 +13,9 @@ var _submitted := 0
 var _row := -1
 
 func _ready() -> void:
+	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
+		_controls = ["check", "check", "check", "check", "check", "row", "next", "third"]
+		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "replacement", "child", "grandchild"]
 	result.merge({"kind":"server-nui", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "hits":[]}, true)
 	super._ready()
 	if not is_processing(): return
@@ -63,6 +69,15 @@ func _actor_image(actor: Dictionary, kind: String, previous: Dictionary = {}) ->
 	return actor.kind == kind and actor.live > 1 and actor.pieces == actor.live + actor.forearmParts and actor.matches \
 			and actor.moving and actor.clip and actor.clip == actor.idle and actor.rendered and actor.texture > 0 \
 			and actor.retired > previous.get("retired", -1) and actor.uses > previous.get("uses", 0)
+
+func _redressed(actor: Dictionary, kind: String, prior: Dictionary) -> bool:
+	return _actor_image(actor, kind, prior) and actor.headBound and actor.sameBody \
+			and actor.usesSinceBuild >= 2 and actor.viewIndex == prior.viewIndex and actor.texture == prior.texture
+
+func _dagger(npc: Dictionary, prior: Dictionary, returning: bool) -> bool:
+	return _redressed(npc, "Creature", prior) and npc.requested and npc.held and npc.disclosed \
+			and npc.baseItem == 22 and npc.bound and not npc.waiting and not npc.handEmpty \
+			and npc.freshOwner == returning and npc.rightModels == DAGGER and npc.liveRight == LONGSWORD
 
 func _item_models(probe: Dictionary) -> bool:
 	# JSON transports numbers as floats. Compare each exact numeric value.
@@ -227,7 +242,7 @@ func _interact(ui, native: Dictionary) -> void:
 		_submitted = native.submitted
 		_advance("open root", 15)
 		return
-	var id: String = CONTROLS[_action]
+	var id: String = _controls[_action]
 	if step == "hover " + id:
 		if native.submitted <= _submitted: return
 		if probe.hovered != id or int(probe.index) != _row:
@@ -250,7 +265,7 @@ func _interact(ui, native: Dictionary) -> void:
 			return
 		_submitted = native.submitted
 		_action += 1
-		_advance(["watch", "replacement", "child", "grandchild"][_action - 1], 30)
+		_advance(_responses[_action - 1], 30)
 		return
 	if native.submitted <= _submitted or not points.has(id): return
 	match step:
@@ -311,22 +326,50 @@ func _interact(ui, native: Dictionary) -> void:
 			if result.has("model"):
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				result.actorNpc = probe.npc
-				if not _actor_image(probe.npc, "Creature") or not probe.npc.headBound or probe.npc.rightHandParts != 3:
+				if not _actor_image(probe.npc, "Creature") or not probe.npc.headBound or probe.npc.rightHandParts != 3 \
+						or probe.npc.liveRight != LONGSWORD or probe.npc.rightModels != LONGSWORD:
 					if probe.houndVisits > result.appearance.visits + 100:
 						_fail("Missing NPC preview, distinct head or three weapon parts")
 					return
 				result.actorWorn = probe.actor
 				if not _actor_image(probe.actor, "Player") or not probe.actor.wear.begins_with("@look:") \
-						or probe.actor.forearmParts != 1 or not probe.actor.forearmModel:
+						or probe.actor.forearmParts != 1 or probe.actor.forearmModel != "ashto_011" \
+						or probe.actor.liveRight != DAGGER or probe.actor.rightModels != DAGGER:
 					if probe.houndVisits > result.appearance.visits + 100:
 						_fail("Missing preview-only shield on the equipped player")
 					return
-				result.beforeMove = _item_state(probe)
 				if probe.actor.texture == probe.npc.texture or probe.actor.appearance == probe.npc.appearance:
 					_fail("Actor previews shared the same target")
 					return
-				result.beforeMove.houndVisits = probe.houndVisits
-				result.beforeMove.retiredHounds = probe.houndRetired
+		"borrow":
+			result.borrowPlayer = probe.actor
+			result.borrowNpc = probe.npc
+			if not _redressed(probe.actor, "Player", result.actorWorn) or probe.actor.wear != "" \
+					or probe.actor.forearmParts != 0 or probe.actor.rightModels != DAGGER: return
+			if not _dagger(probe.npc, result.actorNpc, false): return
+		"withdraw":
+			result.withdrawPlayer = probe.actor
+			result.withdrawNpc = probe.npc
+			if probe.actor.liveRight.size() or probe.actor.rightModels.size() or not _actor_image(probe.actor, "Player", result.borrowPlayer): return
+			if not _redressed(probe.npc, "Creature", result.borrowNpc) or probe.npc.wear != result.borrowNpc.wear \
+					or probe.npc.held or probe.npc.disclosed or probe.npc.bound or not probe.npc.waiting \
+					or not probe.npc.handEmpty or probe.npc.rightModels != LONGSWORD or probe.npc.liveRight != LONGSWORD: return
+		"return dagger":
+			result.returnPlayer = probe.actor
+			result.returnNpc = probe.npc
+			if not _actor_image(probe.actor, "Player", result.withdrawPlayer) or probe.actor.liveRight != DAGGER: return
+			if not _dagger(probe.npc, result.withdrawNpc, true) or probe.npc.wear != result.borrowNpc.wear: return
+		"clear dagger":
+			result.clearPlayer = probe.actor
+			result.clearNpc = probe.npc
+			if not _redressed(probe.npc, "Creature", result.returnNpc) or probe.npc.wear != "" \
+					or not probe.npc.handEmpty or probe.npc.waiting or probe.npc.rightModels != LONGSWORD: return
+			if not _actor_image(probe.actor, "Player", result.returnPlayer) or probe.actor.forearmParts != 1 \
+					or probe.actor.wear != result.actorWorn.wear or probe.actor.forearmModel != "ashto_011": return
+			if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
+			result.beforeMove = _item_state(probe)
+			result.beforeMove.houndVisits = probe.houndVisits
+			result.beforeMove.retiredHounds = probe.houndRetired
 		"replacement":
 			if not points.has("replaced") or points.has("original"): return
 			if result.has("model"):
@@ -352,10 +395,10 @@ func _interact(ui, native: Dictionary) -> void:
 					if probe.houndVisits > result.beforeMove.houndVisits + 80:
 						_fail("Invalid blank modular appearance or premature image")
 					return
-				if probe.npc.pieces != 0 or probe.npc.retired <= result.actorNpc.retired: return
+				if probe.npc.pieces != 0 or probe.npc.retired <= result.clearNpc.retired: return
 				result.actorRemoved = probe.actor
 				if probe.itemWorn or not probe.equippedBound: return
-				if not _actor_image(probe.actor, "Player", result.actorWorn) or probe.actor.originalOutfit: return
+				if not _actor_image(probe.actor, "Player", result.clearPlayer) or probe.actor.originalOutfit: return
 				if probe.actor.wear != "" or probe.actor.forearmParts != 0: return
 				if probe.retiredEquippedPieces <= result.beforeMove.retired: return
 				if probe.itemDisclosed:
