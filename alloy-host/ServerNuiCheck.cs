@@ -42,6 +42,8 @@ internal sealed class ServerNuiProbe
     private DbId[] _swordPieces = [], _equippedPieces = [];
     private DbId _helm;
     private int _helmUses, _equippedUses, _equippedVisits, _retiredItems;
+    private WeakReference<InventoryAppearance>? _shownItem;
+    private int _admissions, _lastAdmissionUses;
     private int _portraitUses, _portraitWidth, _portraitHeight;
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
@@ -146,8 +148,22 @@ internal sealed class ServerNuiProbe
         bool helmPlt = false;
         bool equippedBound = _boundItem?.StartsWith(ImageNames.Item, StringComparison.Ordinal) == true &&
             ServerPolicy.Str("model.equipped.target", "") == "item:" + _boundItem[ImageNames.Item.Length..];
-        var actual = equippedBound && ImageNames.TryItem(_boundItem, out uint serverId)
-            ? LiveClient.NuiItemAppearance(serverId | ImageNames.ServerIdBit) : null;
+        uint itemId = equippedBound && ImageNames.TryItem(_boundItem, out uint serverId)
+            ? serverId | ImageNames.ServerIdBit : NuiModelDoll.InvalidId;
+        var actual = LiveClient.NuiItemAppearance(itemId);
+        if (actual != null && (_shownItem == null || !_shownItem.TryGetTarget(out var prior) || !ReferenceEquals(prior, actual)))
+        {
+            _shownItem = new(actual);
+            ++_admissions;
+            _lastAdmissionUses = _equippedUses;
+        }
+        if (_equippedPieces.Length != 0 && !SceneDb.Objects.Valid(_equippedPieces[0]))
+        {
+            foreach (var id in _equippedPieces)
+                if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("A former equipment admission retained a mesh.");
+            _retiredItems += _equippedPieces.Length;
+            _equippedPieces = [];
+        }
         bool jarSpot = false;
         float[]? jarEye = null;
         foreach (var slot in NuiModelDoll.Slots)
@@ -177,6 +193,7 @@ internal sealed class ServerNuiProbe
                 equippedTexture = slot.TargetTex;
                 var parts = current.ItemPieces;
                 if (_equippedPieces.Length == 0) _equippedPieces = parts.ToArray();
+                else if (!parts.SequenceEqual(_equippedPieces)) throw new InvalidOperationException("Replaced a live equipped copy.");
                 equippedParts = new string[parts.Length];
                 for (int i = 0; i < parts.Length; i++)
                 {
@@ -219,15 +236,14 @@ internal sealed class ServerNuiProbe
             _retiredSwordPieces += _swordPieces.Length;
             _swordPieces = [];
             if (SceneDb.Objects.Valid(_helm)) throw new InvalidOperationException("A withdrawn helm still has a scene.");
-            foreach (var id in _equippedPieces)
-                if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("An equipped image retained a mesh.");
-            _retiredItems += _equippedPieces.Length;
-            _equippedPieces = [];
+            if (_equippedPieces.Length != 0) throw new InvalidOperationException("An equipped image retained a mesh.");
         }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
             retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems,
             helmTexture, helmPlt, helmRows, helmUses = _helmUses, equippedTexture, equippedParts, equippedBound,
             equippedUses = _equippedUses, equippedVisits = _equippedVisits, suppliedModels = actual?.Models.Length,
+            itemAdmissions = _admissions, itemDisclosed = actual != null, itemWorn = LiveClient.NuiTrialWorn(itemId),
+            currentUses = _equippedUses - _lastAdmissionUses,
             suppliedColors = actual?.Colors.Length, suppliedBase = actual?.BaseItem,
             swordTexture, swordParts, swordUses = _swordUses, missingSwordVisits = _missingSwordVisits,
             jarSpot, jarEye, modelWheels = ModelWheels,

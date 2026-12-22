@@ -1,4 +1,4 @@
-// In-memory variant of the locally authored GodotNui6 trial. No inventory changes.
+// In-memory GodotNui6 trial. Only the model variant moves the private actor’s own chest armour.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -12,7 +12,7 @@ const originalHash = '71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70
 const call = (call, ...args) => ({ call, args });
 
 // Keep the rest of the authored scripts intact, including the underlying chat
-// handler. Only the enclosing forward conditionals cross either edited block.
+// handler. Only the enclosing forward conditionals cross an edited block.
 function assemble(source, steps, start, end, body, expectedGuards) {
   const code = Buffer.concat([source.subarray(0, start), body, source.subarray(end)]);
   const delta = code.length - source.length;
@@ -84,9 +84,75 @@ function chat(source, api, swordLook, missingSword) {
   return code;
 }
 
+// Same zero-local AssignCommand continuation as the authored server fixture.
+// The delayed action reads only the saved object, never a later NUI event.
+class EquipmentScript extends OracleScript {
+  whenEqual(left, right, type, body) {
+    this.expr(left);
+    this.expr(right);
+    this.byte(NCS_OP.EQUAL, type);
+    const branch = this.code.length;
+    this.byte(NCS_OP.JZ, 0);
+    this.i32(0);
+    body();
+    this.patchBranch(branch, this.code.length);
+  }
+
+  assign(player, body) {
+    this.byte(NCS_OP.STORESTATE, 16);
+    this.i32(0);
+    this.i32(0);
+    const skip = this.code.length;
+    this.byte(NCS_OP.JMP, 0);
+    this.i32(0);
+    body();
+    this.byte(NCS_OP.RETN, 0);
+    this.patchBranch(skip, this.code.length);
+    this.expr(player);
+    const action = this.api.get('AssignCommand');
+    assert.deepEqual(action.args.map(arg => arg.type), ['object', 'action']);
+    this.byte(NCS_OP.ACTION, 0, action.id >>> 8, action.id & 255, 2);
+  }
+}
+
+const chestKey = 'godot_nui56_chest';
+function equipmentClick(source, api, player, chest, element) {
+  const steps = [...parseNcs(source).instructions.values()];
+  const i = steps.findIndex(s => s.value === element);
+  assert.ok(i > 0 && api[steps[i + 1].command].name === 'NuiGetEventElement');
+  assert.equal(steps[i + 2].op, NCS_OP.EQUAL);
+  const guard = steps[i + 3];
+  assert.equal(guard.op, NCS_OP.JZ);
+  const script = new EquipmentScript(api);
+  const module = call('GetModule');
+  const saved = call('GetLocalObject', module, chestKey);
+  const worn = call('GetItemInSlot', chest, player);
+  script.whenEqual(call('NuiGetEventWindow'), call('NuiFindWindow', player, 'root'), 0x20, () => {
+    script.ifThen(call('GetIsObjectValid', saved), () => {
+      script.whenEqual(call('GetItemPossessor', saved, 1), player, 0x22, () => {
+        if (element === 'row') {
+          script.whenEqual(worn, saved, 0x22, () => {
+            script.assign(player, () => script.statement(call('ActionUnequipItem', saved)));
+          });
+        } else {
+          assert.equal(element, 'next');
+          // Never displace another item if the player changed equipment.
+          script.whenEqual(call('GetIsObjectValid', worn), 0, 0x20, () => {
+            script.assign(player, () => {
+              script.statement(call('ActionEquipItem', saved, chest));
+              script.statement(call('DeleteLocalObject', module, chestKey));
+            });
+          });
+        }
+      });
+    });
+  });
+  return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
+}
+
 function events(source, api, header, withModel) {
   const steps = [...parseNcs(source).instructions.values()];
-  // Insert only inside the original "open" and root window checks.
+  // The two image binds belong only to the original root open event.
   const root = steps.findIndex(step => step.value === 'root');
   assert.equal(steps[0].value, 'open');
   assert.equal(api[steps[1].command].name, 'NuiGetEventType');
@@ -97,27 +163,43 @@ function events(source, api, header, withModel) {
   assert.equal(guard.op, NCS_OP.JZ);
   assert.equal(guard.target, steps[3].target);
 
-  // The server chooses the first occupied ordinary slot on the event player.
+  // The model trial requires the actual chest slot. Other variants keep the first occupied ordinary slot.
   // No valid item means no bind, so the trial cannot pass on a synthetic ID.
   const slots = [...header.matchAll(/^int\s+INVENTORY_SLOT_([A-Z_]+)\s*=\s*(\d+);/gm)];
   const last = slots.findIndex(([, name]) => name === 'BOLTS');
   assert.equal(slots[0][1], 'HEAD');
   assert.ok(last > 0);
-  const script = new OracleScript(api);
+  const script = new EquipmentScript(api);
   const player = call('NuiGetEventPlayer');
+  function bindIcon(item) {
+    const token = { concat: ['@item:', call('ObjectToString', item)] };
+    script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'real_icon', call('JsonString', token)));
+  }
   function bindFirst(index) {
     const item = call('GetItemInSlot', Number(slots[index][2]), player);
-    script.ifThen(call('GetIsObjectValid', item), () => {
-      const token = { concat: ['@item:', call('ObjectToString', item)] };
-      script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'real_icon', call('JsonString', token)));
-      if (withModel) {
+    script.ifThen(call('GetIsObjectValid', item), () => bindIcon(item), index < last ? () => bindFirst(index + 1) : null);
+  }
+  if (!withModel) {
+    bindFirst(0);
+    return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
+  }
+  const index = slots.findIndex(([, name]) => name === 'CHEST');
+  const armor = /^int\s+BASE_ITEM_ARMOR\s*=\s*(\d+);/m.exec(header);
+  assert.ok(index >= 0 && armor);
+  const chest = Number(slots[index][2]), item = call('GetItemInSlot', chest, player);
+  script.ifThen(call('GetIsObjectValid', item), () => {
+    script.whenEqual(call('GetBaseItemType', item), Number(armor[1]), 0x20, () => {
+      script.whenEqual(call('GetItemPossessor', item, 1), player, 0x22, () => {
+        script.statement(call('SetLocalObject', call('GetModule'), chestKey, item));
+        bindIcon(item);
         const target = { concat: ['item:', call('ObjectToString', item)] };
         script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'equipped_model', call('JsonString', target)));
-      }
-    }, index < last ? () => bindFirst(index + 1) : null);
-  }
-  bindFirst(0);
-  return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
+      });
+    });
+  });
+  const opened = assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
+  const row = equipmentClick(opened, api, player, chest, 'row');
+  return equipmentClick(row, api, player, chest, 'next');
 }
 
 export async function generateNuiItemFixture(bytes, withLook = false, withModel = false) {

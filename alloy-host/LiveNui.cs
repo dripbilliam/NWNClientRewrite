@@ -27,6 +27,9 @@ public static unsafe partial class LiveClient
     internal static bool NuiCovers(float x, float y) =>
         _nui != null && _nui.Covers((int)x, (int)y);
 
+    internal static bool NuiTrialWorn(uint item) => item != NuiModelDoll.InvalidId &&
+        _area?.Inventory?.Input.Worn.Contains(item) == true;
+
     private static object? NuiReceipt() => !LiveArea.IsPrivateMenuTrial() || _nui == null ? null : new
     {
         windows = _nui.Count, messages = _nui.Applied, pending = _nui.Pending, jui = _nui.Resources,

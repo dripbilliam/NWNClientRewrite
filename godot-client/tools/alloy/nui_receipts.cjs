@@ -11,6 +11,16 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
  const {world} = session;
  let actor, itemImage;
+ const armorState = () => {
+  if (!itemImage) return null;
+  const id = (Number.parseInt(itemImage.slice(6), 16) | 0x80000000) >>> 0;
+  const item = world.registry.get(id);
+  const worn = world.registry.get(actor)?.clientEquipmentSlots?.[2] === id;
+  const attached = item?.equipmentOwnerId === actor;
+  const stored = item?.inventoryLocationStatus === 'current' && item.inventoryLocation?.channel === 'R' &&
+   item.inventoryLocation.ownerId === actor;
+  return {worn, attached, stored};
+ };
  const scoped = () => current() && !session.closed && world === session.world && world.players.size === 1 &&
   report.fixtureRequests === 1 && p.generation === session.areaGeneration && p.areaId === world.areaId &&
   actor === world.localObjectId;
@@ -56,8 +66,14 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      if (element === 'row') {
       requireStep('row', live.id === 'root' && p.echoCheck && index >= 0 && index < p.count);
       p.rowIndex = index;
-     } else if (element === 'next') requireStep('next', live.id === 'root' && p.replaced && index === -1);
-     else if (element === 'third') requireStep('third', live.id === 'child' && p.toolbar && index === -1);
+      if (report.serverNuiModelFixture) p.beforeMove = armorState();
+     } else if (element === 'next') {
+      requireStep('next', live.id === 'root' && p.replaced && index === -1);
+      if (report.serverNuiModelFixture) p.afterRemoval = armorState();
+     } else if (element === 'third') {
+      requireStep('third', live.id === 'child' && p.toolbar && index === -1);
+      if (report.serverNuiModelFixture) p.afterReturn = armorState();
+     }
     }
    }
   }
@@ -178,8 +194,15 @@ function verify(report, value) {
    positive(image.equippedTexture) && positive(image.equippedUses) && image.equippedBound === true &&
    image.suppliedBase === 16 && image.suppliedModels === 19 && image.suppliedColors === 6 &&
    image.equippedParts?.length === 1 && image.equippedParts[0] === 'gi_armor01' && image.equippedTexture !== image.helmTexture;
+  const before = trial.beforeMove, removed = trial.afterRemoval, back = trial.afterReturn;
+  if (!p.beforeMove?.worn || !p.beforeMove.attached || p.afterRemoval?.worn !== false || p.afterRemoval.attached ||
+      !p.afterReturn?.worn || !p.afterReturn.attached || !before?.worn || !before.bound || !before.disclosed ||
+      removed?.worn !== false || !removed.bound || !(removed.retired > before.retired) ||
+      (removed.disclosed ? !positive(removed.texture) || removed.uses < 2 || !p.afterRemoval.stored : removed.texture !== 0) ||
+      !back?.worn || !back.disclosed || !back.bound || !(back.admissions > removed.admissions) ||
+      back.uses < 2 || back.retired < back.admissions - 1 || !positive(back.texture)) return false;
   if (!p.helmImage || !p.equippedImage || !p.equippedBound || !items(model) || !items(seen) || !items(resumed) ||
-      resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.equippedParts.length ||
+      resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
   if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 7 || !positive(seen.jarTexture) ||

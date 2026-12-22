@@ -49,6 +49,11 @@ func _sword(probe: Dictionary) -> bool:
 			and probe.swordTexture != probe.jarTexture and probe.swordTexture != probe.portraitTexture \
 			and probe.swordParts == ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
 
+func _item_state(probe: Dictionary) -> Dictionary:
+	return {"worn":probe.itemWorn, "disclosed":probe.itemDisclosed, "bound":probe.equippedBound,
+		"texture":probe.equippedTexture, "retired":probe.retiredEquippedPieces,
+		"admissions":probe.itemAdmissions, "uses":probe.currentUses}
+
 func _item_models(probe: Dictionary) -> bool:
 	# JSON transports numbers as floats. Compare each exact numeric value.
 	var expected := [0, 256, 517, 774, 1027, 1028, 1281, 1282, 1536, 1536]
@@ -96,7 +101,7 @@ func _interact(ui, native: Dictionary) -> void:
 		if native.windows != 4 or probe.jarTexture != 0 or probe.portraitTexture != 0 or probe.swordTexture != 0:
 			_fail("The suspended windows retained a model or lost their server owner")
 			return
-		if probe.retiredEquippedPieces != result.model.equippedParts.size() or probe.helmTexture != 0 or probe.equippedTexture != 0:
+		if probe.retiredEquippedPieces != result.receipt.probe.retiredEquippedPieces + 1 or probe.helmTexture != 0 or probe.equippedTexture != 0:
 			_fail("An item view outlived its NUI window")
 			return
 		if probe.retiredSwordPieces != 3:
@@ -273,10 +278,25 @@ func _interact(ui, native: Dictionary) -> void:
 					return
 		"watch":
 			if not probe.watched: return
+			if result.has("model"):
+				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
+				result.beforeMove = _item_state(probe)
 		"replacement":
 			if not points.has("replaced") or points.has("original"): return
+			if result.has("model"):
+				result.afterRemoval = _item_state(probe)
+				if probe.itemWorn or not probe.equippedBound: return
+				if probe.retiredEquippedPieces <= result.beforeMove.retired: return
+				if probe.itemDisclosed:
+					if probe.itemAdmissions <= result.beforeMove.admissions or probe.currentUses < 2 or not _item_models(probe): return
+				elif probe.equippedTexture != 0: return
 		"child":
 			if native.windows != 3 or not points.has("toolbar_0"): return
+			if result.has("model"):
+				result.afterReturn = _item_state(probe)
+				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
+				if probe.itemAdmissions <= result.afterRemoval.admissions or probe.currentUses < 2: return
+				if probe.retiredEquippedPieces < probe.itemAdmissions - 1: return
 		_:
 			_fail("Unexpected trial step")
 			return
