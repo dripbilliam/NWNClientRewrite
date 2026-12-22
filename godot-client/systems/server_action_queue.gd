@@ -89,13 +89,15 @@ func refresh_visibility() -> void:
 	artwork_failure=str(cohort.failures[0]) if not cohort.failures.is_empty() else ""
 	if not artwork_failure.is_empty():
 		var message:="Queued action art unavailable: "+artwork_failure
-		if artwork_notice!=message and is_instance_valid(owner_ui) and is_instance_valid(owner_ui.target_prompt):
-			artwork_notice=message;owner_ui.target_prompt.text=message;owner_ui.target_prompt.show()
+		if artwork_notice!=message and is_instance_valid(owner_ui):
+			artwork_notice=message
+			owner_ui.show_notice(message)
 	elif not artwork_notice.is_empty():clear_artwork_notice()
 	visible=bool(cohort.ready)
 	if cohort.ready or not artwork_failure.is_empty():set_process(false)
 func clear_artwork_notice() -> void:
-	if not artwork_notice.is_empty() and is_instance_valid(owner_ui) and is_instance_valid(owner_ui.target_prompt) and owner_ui.target_prompt.text==artwork_notice:owner_ui.target_prompt.hide()
+	if not artwork_notice.is_empty() and is_instance_valid(owner_ui):
+		owner_ui.clear_notice(artwork_notice)
 	artwork_notice=""
 func retire(serial: int) -> void:
 	if not buttons.has(serial): return

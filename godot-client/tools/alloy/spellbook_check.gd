@@ -225,12 +225,19 @@ static func _examine_and_target(run, world, visit: Dictionary, cx) -> String:
 	var clicked := _click(cx, row, MOUSE_BUTTON_LEFT)
 	var target: Dictionary = desktop.target
 	var aimed: bool = clicked and is_same(cx._cursor, target) and target.get("type") == 2 and target.get("intParam") == 181 \
-			and target.classIndex == 0 and target.metamagic == 0 and target.domainLevel == 0 and desktop.target_prompt.is_visible_in_tree()
-	if aimed: Keyboard._key(root, KEY_ESCAPE)
-	desktop.target_changed.disconnect(target_change)
-	desktop.request.disconnect(observe)
-	if not aimed or not desktop.target.is_empty() or desktop.target_prompt.visible or changes != [true, false] or not casts.is_empty():
+			and target.classIndex == 0 and target.metamagic == 0 and target.domainLevel == 0 and not desktop.target_notice.is_empty()
+	if aimed:
+		issue = await Pointer.target_notice(run, world, visit, desktop, proof, desktop.target_notice)
+		if issue.is_empty() and _current(run, world, visit, cx, int(proof.view)) and is_same(desktop.target, target):
+			Keyboard._key(root, KEY_ESCAPE)
+	if is_instance_valid(desktop):
+		desktop.target_changed.disconnect(target_change)
+		desktop.request.disconnect(observe)
+	if not issue.is_empty(): return issue
+	if not aimed or not desktop.target.is_empty() or not desktop.target_notice.is_empty() or changes != [true, false] or not casts.is_empty():
 		return "CX aim and Escape failed, changes %s requests %d" % [changes, casts.size()]
+	issue = await Pointer.target_notice(run, world, visit, desktop, proof, "")
+	if not issue.is_empty(): return issue
 	issue = await _sample(run, world, visit, cx, "cursorCancelled", QUICKCAST, 1)
 	if not issue.is_empty(): return issue
 	if desktop.actor().playerState.spellbooks["0"].memorized["7"] != memory: return "Cursor cancellation changed the prepared spell"

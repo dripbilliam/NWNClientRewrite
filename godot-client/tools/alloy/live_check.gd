@@ -65,6 +65,8 @@ var _examines := 0
 var _glow_frames := 0
 var _pointer_block: Callable
 var _checking_glow := false
+var _glow_input: WeakRef
+var _glow_block := func(_point): return true
 var _traveling := false
 var _phases: Phases
 var _walk_started := false
@@ -144,10 +146,12 @@ func _record() -> void:
 func _restore_input() -> void:
 	if not _checking_glow: return
 	_checking_glow = false
-	if is_instance_valid(session.world_input):
-		if is_instance_valid(session.world_input.key_bindings):
-			session.world_input.key_bindings.clear_highlight()
-		session.world_input.extra_pointer_block = _pointer_block
+	var input: Variant = _glow_input.get_ref()
+	_glow_input = null
+	if is_instance_valid(input):
+		if is_instance_valid(input.key_bindings): input.key_bindings.clear_highlight()
+		if input.extra_pointer_block == _glow_block: input.extra_pointer_block = _pointer_block
+	_pointer_block = Callable()
 
 func _fail(reason: String) -> void:
 	_restore_input()
@@ -1396,6 +1400,21 @@ func _process(_delta: float) -> void:
 			var world = session.world
 			if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.epoch: return
 			if _traveling and (session.epoch <= result.visits[0].generation or world.area_id == result.visits[0].area_id): return
+			# Some catalogs finish before this notice is needed. Check it only
+			# when the live desktop actually requests it during entry.
+			if result.functional_only and OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") == "1" \
+					and is_instance_valid(session.gameplay_ui) and is_instance_valid(session.gameplay_ui.desktop) \
+					and renderer._generation == session.epoch and renderer.frame_count > 0:
+				var desktop = session.gameplay_ui.desktop
+				var panel: Variant = renderer.stats().get("desktopNotices")
+				if panel is Dictionary and panel.preparing is Dictionary and panel.presents > 0:
+					var label: Dictionary = panel.preparing
+					if desktop.startup_notice != null or panel.owner != world.controlled_id \
+							or label.value != desktop.PREPARING_NOTICE or label.bytes <= 0 or label.text <= 0 \
+							or label.atlas == 0 or label.vertices <= 0:
+						_fail("Invalid native preparation notice")
+						return
+					result.preparingNotice = label
 			var loading = session.loading_screen
 			if not is_instance_valid(loading) or loading.blocks_input(): return
 			# The release milestone freezes when the loading screen closes. Streaming
@@ -1997,6 +2016,7 @@ func _process(_delta: float) -> void:
 				_phases.begin()
 				_walk_started = true
 			else:
+				if _phases.waiting_for_present(): return
 				_phases.sample(moving)
 				if not _phases.failure.is_empty():
 					_fail(_phases.failure)
@@ -2165,13 +2185,18 @@ func _process(_delta: float) -> void:
 					return
 				_pointer_block = input.extra_pointer_block
 				_checking_glow = true
-				input.extra_pointer_block = func(_point): return true
+				_glow_input = weakref(input)
+				input.extra_pointer_block = _glow_block
 				result.visits[0].highlights = {"picked": _target}
 				_glow_frames = 0
 				_ready_at = Time.get_ticks_msec()
 				_advance("hover", 10)
 				return
 			if _checking_glow:
+				if not is_instance_valid(session.world_input) or _glow_input.get_ref() != session.world_input \
+						or session.world_input.extra_pointer_block != _glow_block:
+					_fail("Lost exclusive pointer ownership during the highlight check")
+					return
 				var registry = session.registry
 				var selection = registry.native_highlight
 				var state: Dictionary = renderer.stats()
@@ -2194,6 +2219,12 @@ func _process(_delta: float) -> void:
 					if tab:
 						valid = valid and glow.roots >= 2 and renderer.matches_tab(selection.tab_members, int(glow.roots)) \
 								and keys.highlight_policy.refresh > 0 and selection.hovered == -1
+						if not valid:
+							evidence.tabPending = {"roots":glow.roots, "quads":glow.quads, "members":selection.tab_members.size(),
+									"hovered":selection.hovered, "refresh":keys.highlight_policy.refresh, "held":session.world_input.tab,
+									"focused":session.root.has_focus(), "blocked":keys.blocked(),
+									"matched":renderer.matches_tab(selection.tab_members, int(glow.roots))}
+						else: evidence.erase("tabPending")
 					else:
 						valid = valid and glow.roots == 1 and renderer.owns_glow(_target) and selection.hovered == _target \
 								and is_finite(glow.axis) and glow.axis > 0

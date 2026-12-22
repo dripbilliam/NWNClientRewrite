@@ -170,8 +170,9 @@ func reset_view() -> void:
 	pending.clear(); overlays.clear(); claimed_adds.clear(); context=[]; close_editor(); auto_center=true; shape_signature=[]
 func report_failure(reason: String) -> void:
 	if not failure.is_empty(): return
-	failure=reason; panel.note.text=reason
-	if is_instance_valid(desktop.target_prompt): desktop.target_prompt.text=reason; desktop.target_prompt.show()
+	failure=reason
+	if not panel.board.alloy_view: panel.note.text=reason
+	desktop.show_notice(reason)
 func set_zoom(pixels: int) -> void:
 	var desired:=Plan.PIXELS.find(pixels)
 	if desired>=0: set_level(desired)
@@ -220,7 +221,7 @@ func receive(message: Dictionary) -> void:
 	if not message.get("accepted",false):
 		pending.erase(id)
 		if is_instance_valid(editor) and int(operation.get("editorSerial",-1))==editor.serial: editor.reject(str(message.get("text","Map note could not be sent.")))
-		else: desktop.target_prompt.text=str(message.get("text","Map action could not be sent.")); desktop.target_prompt.show()
+		else: desktop.show_notice(str(message.get("text","Map action could not be sent.")))
 		return
 	operation.sent=true
 	if operation.operation=="add": return # Only received Added is confirmation.

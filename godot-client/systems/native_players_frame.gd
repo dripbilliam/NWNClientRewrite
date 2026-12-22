@@ -94,7 +94,7 @@ func prepared(id: int,result: Dictionary) -> void:
 	activate(); popup.activate(layouts.party_invitation,models); call_deferred("try_admit")
 func fail(message: String) -> void:
 	failure=message
-	if is_instance_valid(desktop.target_prompt): desktop.target_prompt.text=message; desktop.target_prompt.show()
+	desktop.show_notice(message)
 func picture(parent: Control,resource: String,rect: Rect2) -> TextureRect:
 	var image:=TextureRect.new(); parent.add_child(image); image.position=rect.position; image.size=rect.size; image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; image.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var key: String=frame.art.request_model(resource,""); images[image.get_instance_id()]={"target":weakref(image),"key":key}; image.visible=frame.art.textures.has(key)

@@ -160,7 +160,7 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 	# Under ordinary mouse control the same target prompt must stay up until
 	# Escape, even if there's already a hovered object.
 	desktop.activate(binding)
-	if desktop.target.get("type") != 40 or not desktop.target_prompt.is_visible_in_tree():
+	if desktop.target.get("type") != 40 or desktop.target_notice.is_empty():
 		return "No real Examine prompt before crosshair activation"
 	var kinds: PackedInt32Array = desktop.target_allowed_types()
 	if kinds != PackedInt32Array([5, 6, 7, 9, 10]): return "Wrong Examine target classes"
@@ -177,6 +177,9 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 		proof.manual = state
 		break
 	if not proof.has("manual"): return "CX did not admit ordinary Examine"
+	var notice := await Pointer.target_notice(check, world, visit, desktop, proof, desktop.target_notice)
+	if not notice.is_empty(): return notice
+	if not _current(check, world, visit, owner): return "Lost target owner after Examine prompt"
 	# A real prompt survives a loss of window focus. An accepted press
 	# must still belong to it if Escape lands before the next physics step.
 	var old := int(owner.mouse.target_serial)
@@ -202,8 +205,11 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 			or int(session.report.get("pointer_commands", 0)) != prior_commands:
 		return "Released Examine press escaped to the world"
 	proof.resumedPrompt.noCommand = true
-	if not desktop.target.is_empty() or desktop.target_prompt.visible or proof.changes != [true, false] \
+	if not desktop.target.is_empty() or not desktop.target_notice.is_empty() or proof.changes != [true, false] \
 			or not proof.requests.is_empty(): return "Escape did not cancel the ordinary target"
+	notice = await Pointer.target_notice(check, world, visit, desktop, proof, "")
+	if not notice.is_empty(): return notice
+	if not _current(check, world, visit, owner): return "Lost target owner after Escape"
 	proof.cancelled = true
 	# Cancel in the same dispatch turn, before another CX call is safe.
 	desktop.activate(binding)
@@ -284,7 +290,7 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 			if state.targetAdmissions != proof.manual.targetAdmissions + 1 or state.targetSerial <= proof.manual.targetSerial \
 					or state.targetKinds != kinds.size() or state.targetHover != target or state.targetFires != before.targetFires + 1 \
 					or proof.changes != [true, false, true, false, true, false] or not desktop.target.is_empty() \
-					or desktop.target_prompt.visible or proof.requests.size() != 1:
+					or not desktop.target_notice.is_empty() or proof.requests.size() != 1:
 				return "Crosshair Examine did not fire once at the admitted hover"
 			var sent: Dictionary = proof.requests[0]
 			if sent.get("targetId") != target or sent.get("actorId") != world.controlled_id \

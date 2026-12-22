@@ -3,10 +3,8 @@ const Catalog=preload("res://systems/native_data/resource_catalog.gd")
 const Art=preload("res://systems/native_ui_art.gd")
 const Queue=preload("res://systems/server_action_queue.gd")
 const Table=preload("res://systems/native_data/two_da.gd")
-class FakeDesktop extends Node:
-	var art
-	var owner_ui
-	var target_prompt
+# Exercise the real notice owner without booting the gameplay desktop.
+const Desktop=preload("res://systems/native_game_desktop.gd")
 func _initialize() -> void:call_deferred("run")
 func run() -> void:
 	var install:="";var graphical:=false;var report:="";var cold_replacement_only:=false
@@ -41,7 +39,7 @@ func run() -> void:
 	if icons.size()<2:quit(4);return
 	var icon: String=icons[0]
 	var art:=Art.new();root.add_child(art);art.configure(catalog,"")
-	var owner:=FakeDesktop.new();root.add_child(owner);owner.art=art;owner.target_prompt=Label.new();owner.add_child(owner.target_prompt);owner.target_prompt.hide()
+	var owner:=Desktop.new();owner.art=art;owner.target_prompt=Label.new();root.add_child(owner.target_prompt);owner.target_prompt.hide()
 	var queue:=Queue.new();root.add_child(queue);queue.setup(owner)
 	queue.present([{"widgetSerial":1,"type":1,"group":1,"special":false,"icon":icon,"label":"Installed action"}])
 	var shown_before_ready: bool=queue.visible and not queue.cohort_snapshot().ready
@@ -60,15 +58,20 @@ func run() -> void:
 	deadline=Time.get_ticks_msec()+3000
 	while Time.get_ticks_msec()<deadline and queue.artwork_failure.is_empty():await process_frame
 	var missing_gated: bool=not queue.visible and not queue.artwork_failure.is_empty() and owner.target_prompt.visible and owner.target_prompt.text.contains("nwn84_absent_action_icon")
-	success=success and missing_gated
-	queue.reset();success=success and not queue.visible and queue.rows.is_empty()
-	print(JSON.stringify({"success":success,"icons":icons,"cohort":cohort,"shown_before_ready":shown_before_ready,"rebind_gated":rebind_gated,"missing_gated":missing_gated,"shared_raster":not shared.is_empty() and not second_shared.is_empty(),"failure":queue.failure}))
-	queue.close();queue.free();art.close();art.free();owner.free()
+	missing_gated=missing_gated and owner.target_notice==owner.target_prompt.text and queue.artwork_notice==owner.target_notice
+	owner.show_notice("Newer notice")
+	queue.reset()
+	var retained: bool=owner.target_prompt.visible and owner.target_prompt.text=="Newer notice" and owner.target_notice=="Newer notice"
+	owner.clear_notice("Newer notice")
+	success=success and missing_gated and retained and not owner.target_prompt.visible and owner.target_notice.is_empty() \
+			and not queue.visible and queue.rows.is_empty() and queue.artwork_notice.is_empty()
+	print(JSON.stringify({"success":success,"icons":icons,"cohort":cohort,"shown_before_ready":shown_before_ready,"rebind_gated":rebind_gated,"missing_gated":missing_gated,"newer_notice_retained":retained,"shared_raster":not shared.is_empty() and not second_shared.is_empty(),"failure":queue.failure}))
+	queue.close();queue.free();art.close();art.free();owner.target_prompt.free();owner.free()
 	quit(0 if success else 1)
 
 func check_cold_replacement(catalog,report: String) -> void:
 	var art:=Art.new();root.add_child(art);art.configure(catalog,"")
-	var owner:=FakeDesktop.new();root.add_child(owner);owner.art=art
+	var owner:=Desktop.new();owner.art=art
 	var queue:=Queue.new();root.add_child(queue);queue.setup(owner)
 	var initially_cold:=not queue.requested and not queue.layout_ready and queue.is_processing()
 	queue.reset();queue.present([])

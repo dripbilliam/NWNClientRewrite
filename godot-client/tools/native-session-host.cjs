@@ -3009,8 +3009,11 @@ async function finish(reason){
  if(directHandoffCheck)directHandoffHarness=new NativeDirectHandoffHostCheck({canonicalCharacterContinuity:true,compareCharacterChain:handoffCharacterProof.compareHandoffCharacterChain,compareRetryCharacter:handoffCharacterProof.compareHandoffCharacters,progressDiagnostics:true,fixture:directHandoffFixture,scenario:directHandoffMode.scenario,send,finish:reason=>void finish(reason),getScope:()=>({session,lobby,catalogReady,rawSerial,portalState:directPortal.snapshot(),rawPending:Boolean(rawPending),rawPendingSerial:rawPending?.serial,rawPendingGeneration:rawPending?.generation,pendingCommands:commandPump.tasks.size,lastCommandKind:report.lastCommandKind,socketBytesWritten:socket?.bytesWritten,socketWritableLength:socket?.writableLength,socketBytesRead:socket?.bytesRead,socketDestroyed:socket?.destroyed,...(directRawWire??{})}),rawCombat,characterDigest:bytes=>handoffCharacterProof.readHandoffCharacter(bytes)});
  const queryLegacyServer=options=>queryNetworkServer({...options,legacyCodepage,runGeneralWork:generalWork.available()?generalWork.run:null,onDebugNetwork:networkApplicationJournal.observeServerQuery(lobby.connection)});
  lobby.inspectServer=async({endpoint,signal})=>{const target=policy.require(endpoint);return queryLegacyServer({...target,signal,extended:true});};
- const levelHome=levelClassTrial?(levelStockTrial?startup.settingsDirectory:await fs.mkdtemp(path.join(project,'reports',run+'.level-'))):null;
- const browserPath=path.join(levelHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
+ const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
+  run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
+ const hudHome=levelStockTrial?startup.settingsDirectory:
+  levelClassTrial||noticeTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
+ const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
   try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}
   catch(e){if(e.code!=='ENOENT')throw e;}
@@ -4105,12 +4108,11 @@ async function finish(reason){
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled='+splash+'\n[graphics.movies.intro]\nenabled=false\n[game.character-generation]\nshow-pregenerated=false\n',{flag:'wx'});
   nativeArgs.push('--render-preferences='+prefs);
  }
- if(levelClassTrial){
-  // The chooser saves its preview setting on entry. Isolate the whole
-  // Level Up trial, including ordinary runs with the active archives.
-  const prefs=path.join(levelHome,'level-options.cfg');
+ if(hudHome){
+  // Isolate chooser preferences and layout even with the active archives.
+  const prefs=path.join(hudHome,'hud-options.cfg');
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});
-  nativeArgs.push('--render-preferences='+prefs,'--menu-layout='+path.join(levelHome,'level-layout.cfg'));
+  nativeArgs.push('--render-preferences='+prefs,'--menu-layout='+path.join(hudHome,'hud-layout.cfg'));
  }
  if(journalModule||playersFixture||serverNuiFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));
  if(invitationFixture||serverNuiFixture){

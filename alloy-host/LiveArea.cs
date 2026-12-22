@@ -298,6 +298,7 @@ internal sealed partial class LiveArea : IDisposable
         ReleaseVideo();
         ReleaseKeys();
         ReleaseOptions();
+        ReleaseDesktopNotices();
         RetirePartyPanel();
         ClearProps();
         if (SceneDb.Cameras.Valid(Camera))

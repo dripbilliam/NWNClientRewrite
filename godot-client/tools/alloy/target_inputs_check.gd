@@ -52,8 +52,9 @@ func _run() -> bool:
 	ui.modal_order = Modal.new()
 	desktop.owner_ui = ui
 	desktop.rules.text = ui.text
-	desktop.target_prompt = Label.new()
-	desktop.add_child(desktop.target_prompt)
+	if not ui.alloy_party:
+		desktop.target_prompt = Label.new()
+		desktop.add_child(desktop.target_prompt)
 	pointer.focused = true
 	pointer.target_preview_owner = desktop.get_instance_id()
 	var source := {"id":ID, "areaId":AREA, "objectType":5, "clientKnownLifetime":1, "nativeLifetime":1}
@@ -64,10 +65,12 @@ func _run() -> bool:
 		source.replicated = {"position":[4, 8, 0]}
 	desktop.set_world(1, AREA, ID, {ID:source}, {})
 	if not _begin(): return false
+	if not _check(not desktop.target_notice.is_empty() and (desktop.target_prompt == null if ui.alloy_party else
+			desktop.target_prompt.visible and desktop.target_prompt.text == desktop.target_notice), "target notice owner"): return false
 	if not ui.alloy_party:
 		if not _check(Target.current.get("player") == Vector3(4, 8, 0), "Godot player origin"): return false
 		desktop.cancel_target()
-		return _check(Target.loaded() and Target.registered and not Target.current.enabled, "Godot profile or cancellation")
+		return _check(Target.loaded() and Target.registered and not Target.current.enabled and not desktop.target_prompt.visible and desktop.target_notice.is_empty(), "Godot profile or cancellation")
 	if not _check(not Target.loaded() and not Target.registered and not Target.current.has("player"),
 			"Godot shader or player lookup active"): return false
 	var previous := Target.current
@@ -104,7 +107,7 @@ func _run() -> bool:
 		if not _begin(): return false
 	desktop.set_world(2, AREA, ID, {ID:source}, {})
 	return _check(not Target.current.enabled and not Target.has_activation(desktop.get_instance_id())
-			and not ui.modal_order.has_pointer_capture() and desktop.target.is_empty(), "generation retirement")
+			and not ui.modal_order.has_pointer_capture() and desktop.target.is_empty() and desktop.target_notice.is_empty(), "generation retirement")
 
 func _initialize() -> void:
 	var passed := _run()

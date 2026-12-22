@@ -89,6 +89,9 @@ var _menu_waits_for_classes:=false
 var _self_request: Dictionary={}
 var target: Dictionary={}
 var _preview_caster: Dictionary={}
+var target_notice := ""
+var preparing_notice := ""
+const PREPARING_NOTICE := "Preparing spell and feat menus…"
 var target_prompt: Label
 var script_pointer:=RefCounted.new()
 var script_pointer_version:=-1
@@ -258,9 +261,27 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	owner_ui.inventory.item_context.ability_selected.connect(item_menu_ability)
 	owner_ui.inventory.item_context.spell_entries=func():return spell_branches(8)
 	owner_ui.inventory.item_context.spell_menu=func(menu):return spell_entries(menu,8)
-	target_prompt=Label.new(); target_prompt.add_theme_color_override("font_shadow_color",Color.BLACK); target_prompt.add_theme_constant_override("shadow_offset_x",2); target_prompt.add_theme_constant_override("shadow_offset_y",2); target_prompt.position=Vector2(20,65); target_prompt.hide(); ui.controls.add_child(target_prompt)
-	startup_notice=Label.new(); startup_notice.text="Preparing spell and feat menus…"; startup_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE; startup_notice.position=Vector2(12,40); startup_notice.hide(); ui.controls.add_child(startup_notice)
-	ui.inventory.frame_skin.font_style(startup_notice,{"AurString_Font":"fnt_dialog16x16"}); startup_notice.add_theme_color_override("font_color",Color(1,0.85,0.5)); startup_notice.add_theme_color_override("font_shadow_color",Color.BLACK); startup_notice.add_theme_constant_override("shadow_offset_x",2); startup_notice.add_theme_constant_override("shadow_offset_y",2)
+	if not ui.alloy_party:
+		target_prompt=Label.new(); target_prompt.add_theme_color_override("font_shadow_color",Color.BLACK); target_prompt.add_theme_constant_override("shadow_offset_x",2); target_prompt.add_theme_constant_override("shadow_offset_y",2); target_prompt.position=Vector2(20,65); target_prompt.hide(); ui.controls.add_child(target_prompt)
+		startup_notice=Label.new(); startup_notice.text=PREPARING_NOTICE; startup_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE; startup_notice.position=Vector2(12,40); startup_notice.hide(); ui.controls.add_child(startup_notice)
+		ui.inventory.frame_skin.font_style(startup_notice,{"AurString_Font":"fnt_dialog16x16"}); startup_notice.add_theme_color_override("font_color",Color(1,0.85,0.5)); startup_notice.add_theme_color_override("font_shadow_color",Color.BLACK); startup_notice.add_theme_constant_override("shadow_offset_x",2); startup_notice.add_theme_constant_override("shadow_offset_y",2)
+
+func show_notice(message: String) -> void:
+	if closed: return
+	target_notice = message
+	if is_instance_valid(target_prompt):
+		target_prompt.text = message
+		target_prompt.show()
+
+func clear_notice(expected := "") -> void:
+	if not expected.is_empty() and target_notice != expected: return
+	target_notice = ""
+	if is_instance_valid(target_prompt): target_prompt.hide()
+
+func _set_preparing(active: bool) -> void:
+	preparing_notice = PREPARING_NOTICE if active else ""
+	if is_instance_valid(startup_notice): startup_notice.visible = active
+
 func command(value: Dictionary) -> void:
 	if closed or not objects.has(actor_id): return
 	# Original8055c0 handles Keen Senses locally: GUI message0xc3 resolves
@@ -325,6 +346,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	retain_replaced_raw_state(raw_objects)
 	Timing.finish("snapshot_ui_desktop_retain_ms",began); began=Timing.begin()
 	if epoch!=generation or area!=area_id or controlled!=actor_id:
+		_set_preparing(false)
 		clear_self_action()
 		if is_instance_valid(book_frame): book_frame.retire_entry_icons()
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
@@ -528,8 +550,8 @@ func _process(_delta: float) -> void:
 		quickbar_retry_at=Time.get_ticks_msec()+100;quickbar_frame.try_admit()
 	if text_revision!=int(rules.text.revision): text_revision=int(rules.text.revision); dirty=true
 	if dirty: ensure_ability_tables()
+	_set_preparing(not owner_ui.tables_ready)
 	if not owner_ui.tables_ready:
-		startup_notice.show()
 		if dirty:
 			dirty=false; sync_party()
 		if quickbar.quickbar_id < 0 or (not quickbar.visible and not quickbar.quickbar_hidden):
@@ -538,7 +560,6 @@ func _process(_delta: float) -> void:
 			for index in 36: rows.append({"empty":true,"label":"Loading shortcut rules…","enabled":false,"uses":null,"icon":"","itemIcon":false})
 			serial+=1; quickbar.receive({"kind":"quickbar-view","quickbarId":serial,"rows":rows})
 		return
-	startup_notice.hide()
 	if level_rules_waiting and not level_owner.draft.is_empty() and class_tables_ready(int(level_owner.draft.classId)):
 		level_rules_waiting=false; level_owner.render()
 	if is_instance_valid(radial) and not theme_ready and owner_ui.skin_owner.announced:
@@ -1024,7 +1045,7 @@ func bind_retained_quickbar_art() -> void:
 	quickbar_frame.try_admit()
 func item_icon_prepared(key: String,_bundle: Dictionary,error: String) -> void:
 	if closed:return
-	if not error.is_empty() and (quickbar_item_keys.values().has(key) or quickbar_secondary_keys.values().has(key)) and is_instance_valid(target_prompt):target_prompt.text="Shortcut icon unavailable: "+error;target_prompt.show()
+	if not error.is_empty() and (quickbar_item_keys.values().has(key) or quickbar_secondary_keys.values().has(key)): show_notice("Shortcut icon unavailable: "+error)
 	if item_art.has(key):call_deferred("bind_retained_quickbar_art")
 func shortcut_row(binding: Dictionary) -> Dictionary:
 	var type:=int(binding.get("type",0)); var id:=int(binding.get("intParam",0)); var table:="spells" if type in [2,44] else "feat" if type==4 else "skills" if type==3 else ""
@@ -1240,8 +1261,7 @@ func show_target_prompt(prompt: String) -> void:
 		else:
 			preview={}
 	SpellTargetVisual.begin(preview,get_instance_id())
-	target_prompt.text=prompt
-	target_prompt.show()
+	show_notice(prompt)
 	target_changed.emit(true)
 func action_pointer_order() -> Object:
 	return owner_ui.get("modal_order") if is_instance_valid(owner_ui) else null
@@ -1306,7 +1326,7 @@ func cancel_target(notify_script: bool=false) -> void:
 	target.clear()
 	if is_instance_valid(quickcast) and not quickcast.aiming.is_empty(): quickcast.retire_target()
 	_retire_target_preview()
-	if is_instance_valid(target_prompt): target_prompt.hide()
+	clear_notice()
 	target_changed.emit(false)
 	if version>=0:report_script_target_cancel(version)
 func _dm_hit_types(family: int) -> PackedInt32Array:
@@ -1359,9 +1379,9 @@ func cast_target(id: int,point: Vector3) -> void:
 		cancel_target(); command({"kind":"native-activity","activityId":int(binding.intParam),"targetId":id}); return
 	if type==45:
 		var kind:=int(objects.get(id,{}).get("objectType",2))
-		if not target_allowed_types().has(kind): target_prompt.text="Choose a valid target for the server action."; return
+		if not target_allowed_types().has(kind): show_notice("Choose a valid target for the server action."); return
 		cancel_target(false); command({"kind":"native-script-target","version":int(binding.version),"targetId":INVALID if id<0 else id,"position":[point.x,-point.z,point.y]}); return
-	if type==3 and (not objects.has(id) or not target_allowed_types().has(int(objects[id].get("objectType",0)))): target_prompt.text="Choose a valid target for this skill."; return
+	if type==3 and (not objects.has(id) or not target_allowed_types().has(int(objects[id].get("objectType",0)))): show_notice("Choose a valid target for this skill."); return
 	var quickcast_request := quickcast.cast_receipt(binding) if type==2 and binding.has("quickcastId") and is_instance_valid(quickcast) else -1
 	cancel_target()
 	if quickcast_request == -2: return
@@ -1376,7 +1396,7 @@ func world_click(hit: Dictionary) -> bool:
 	if target.is_empty(): return false
 	if int(target.get("type",0))==DM_CREATOR_TARGET:return dm_placement_world_click(hit)
 	var cursor:=target_cursor(int(hit.get("id",-1)),not hit.is_empty())
-	if not cursor.get("valid",false): target_prompt.text="Choose a valid target for this action."; return true
+	if not cursor.get("valid",false): show_notice("Choose a valid target for this action."); return true
 	cast_target(int(hit.get("id",-1)),hit.get("position",Vector3.ZERO)); return true
 func input_request(message: Dictionary) -> void:
 	var kind:=str(message.kind)
@@ -1993,7 +2013,7 @@ func item_menu_ability(binding: Dictionary) -> void:
 	else: begin_target(item_binding(binding))
 func item_icon_ready(key: String,texture: Texture2D,error: String) -> void:
 	if closed: return
-	if not error.is_empty() and quickbar_item_keys.values().has(key) and is_instance_valid(target_prompt): target_prompt.text="Shortcut icon unavailable: "+error; target_prompt.show()
+	if not error.is_empty() and quickbar_item_keys.values().has(key): show_notice("Shortcut icon unavailable: "+error)
 	if texture!=null and error.is_empty():
 		for job in item_art.get(key,[]):
 			if int(job.view)==quickbar.quickbar_id and quickbar.buttons.has(int(job.index)): quickbar.buttons[int(job.index)].image.texture=texture
@@ -2440,7 +2460,7 @@ func receive(message: Dictionary) -> void:
 	if message.action=="native-level-up":level_owner.receive_result(message);return
 	if not message.accepted:
 		if message.action=="native-cancel-action" and message.has("requestId") and not action_queue.rejected(int(message.requestId)): return
-		target_prompt.text=str(message.get("text","The action was not accepted.")); target_prompt.show()
+		show_notice(str(message.get("text","The action was not accepted.")))
 		return
 func radial_diagnostic() -> Dictionary:
 	var current:=actor(); var tables: Array=[]
@@ -2467,7 +2487,7 @@ func close() -> void:
 	if level_owner!=null:level_owner.close()
 	if is_instance_valid(alloy_menu): cancel()
 	if is_instance_valid(alloy_spells): alloy_spells.close()
-	closed=true; cancel_target(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear(); _self_sheet.clear()
+	closed=true; cancel_target(false); _set_preparing(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear(); _self_sheet.clear()
 	rules.party_indicators.reset()
 	party_details.reset()
 	if preparation!=null: preparation.reset()

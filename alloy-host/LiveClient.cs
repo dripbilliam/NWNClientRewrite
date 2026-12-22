@@ -119,6 +119,7 @@ public static unsafe partial class LiveClient
                 preMainRetired = _preMainRetired, preMainGrab = _preMain != null && CX.Ui.UiHost.HasPointerGrab,
                 preMainGear = _preMain == null ? null : SpellbookCheck.OptionsGear(),
                 preMainSettings = _preMain == null ? null : SpellbookCheck.SettingsPanel(),
+                desktopNotices = area?.DesktopNoticeStats,
                 partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, actionQueue = area?.ActionQueueStats,
                 effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, optionsPanel = area?.OptionsStats, keysPanel = area?.KeysStats, videoPanel = area?.VideoStats, optionsTooltip = area?.OptionsTooltipStats,
                 invitation = area?.InviteStats, store = area?.StoreStats, barter = area?.BarterStats, examine = area?.ExamineStats, editPopup = area?.EditPopupStats,
@@ -485,6 +486,7 @@ public static unsafe partial class LiveClient
                 if (_loading != null) _loading.Presented();
                 else
                 {
+                    area.DesktopNoticesPresented();
                     area.PartyPresented();
                     area.ConversationPresented();
                     if (LevelActive)

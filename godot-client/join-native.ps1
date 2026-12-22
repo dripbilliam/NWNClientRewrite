@@ -295,7 +295,6 @@ if(-not$Headless){
   $nativeStart.ArgumentList.Add('--dense-renderer-trial')
  }
  if($AlloyLiveCheck){
-  if($levelClassTrial -and $nativeSecondaryScreen -lt 0){throw 'Level Class requires a secondary display.'}
   $nativeStart.ArgumentList.Add('--alloy-live-trial')
  }
  if($nativeSecondaryScreen-ge0){$nativeStart.ArgumentList.Add('--native-screen='+$nativeSecondaryScreen)}

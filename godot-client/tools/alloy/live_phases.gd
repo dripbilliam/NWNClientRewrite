@@ -24,6 +24,7 @@ var _max_instances := 0
 var _profile_rows: Array[Dictionary] = []
 var _profile_frame := -1
 var _intervals := 0
+var _pending_polls := 0
 var _included := 0
 var _started := 0
 var failure := ""
@@ -91,6 +92,7 @@ func begin(walk_deadline := true) -> void:
 	_min_instances = world.instances.size()
 	_max_instances = _min_instances
 	_intervals = 0
+	_pending_polls = 0
 	_included = 0
 	_max_position_error = 0.0
 	_max_angle_error = 0.0
@@ -104,11 +106,30 @@ func begin(walk_deadline := true) -> void:
 	_started = Time.get_ticks_usec() if not _functional or walk_deadline else 0
 	_prior = 0 if _functional else _started
 
+# A client callback can run before the next CX presentation. In functional
+# checks, advance only on a new submission, retaining the same deadline.
+func waiting_for_present() -> bool:
+	if not _functional or not failure.is_empty() or not _same() or renderer.frame_count != _frame \
+			or _actor_id != world.controlled_id or _actor_id != renderer.checked_player:
+		return false
+	var current: Dictionary = renderer.stats()
+	if current.faults or current.skipped or current.frames != _baseline.frames + _intervals \
+			or current.presents != _baseline.presents + _intervals:
+		return false
+	_pending_polls += 1
+	return true
+
 func sample(include: bool) -> void:
 	if not failure.is_empty(): return
 	var tick := 0 if _functional else Time.get_ticks_usec()
-	if not _same() or renderer.frame_count != _frame + 1:
-		failure = "Missed an Alloy present or changed worlds during the phase"
+	if not _same():
+		failure = "Lost the world, camera or session owner during the phase"
+		return
+	if renderer.frame_count != _frame + 1:
+		var state: Dictionary = renderer.stats()
+		failure = "Expected Alloy frame %d, got %d (snapshot waiting %s, skipped %s, faults %s, focused %s)" % [
+				_frame + 1, renderer.frame_count, session.snapshot_transition_waiting(), state.get("skipped"),
+				state.get("faults"), session.root.has_focus()]
 		return
 	_frame += 1
 	_intervals += 1
@@ -194,6 +215,7 @@ func finish() -> Dictionary:
 		"shadow_min": budget, "grass_frames": grass, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}
 	if _functional:
 		report.functional_only = true
+		report.pendingPolls = _pending_polls
 		return report
 	var totals := {}
 	for key in end.timing:
@@ -208,6 +230,7 @@ func idle() -> Dictionary:
 	begin(false)
 	for i in 120:
 		await session.process_frame
+		while waiting_for_present(): await session.process_frame
 		sample(true)
 		if not failure.is_empty(): return {}
 	return finish()
@@ -220,6 +243,7 @@ func orbit() -> Dictionary:
 	for i in 120:
 		session.controller.orbit(Vector2(4.0 if i < 60 else -4.0, 0.0))
 		await session.process_frame
+		while waiting_for_present(): await session.process_frame
 		sample(true)
 		if not failure.is_empty(): return {}
 		peak = maxf(peak, axis.angle_to(camera.get_camera_transform().basis.x))
@@ -261,6 +285,7 @@ func busy() -> Dictionary:
 		if not _same():
 			failure = "The world changed during the busy phase"
 			return {}
+		if waiting_for_present(): continue
 		var current: Dictionary = session.keyboard_context()
 		if current.get("identity") != initial.identity or not world.instances.has(initial.id):
 			failure = "The player changed during the busy phase"

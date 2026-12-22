@@ -6,9 +6,42 @@ const Tips := preload("res://tools/alloy/party_tooltip_check.gd")
 const MapLayout := preload("res://systems/native_data/area_map_layout.gd")
 const Caption := preload("res://systems/native_data/popup_caption_state.gd")
 
+static func target_notice(check, world, visit: Dictionary, desktop, proof: Dictionary, expected: String) -> String:
+	var renderer = check.session._alloy_renderer
+	var before: int = renderer.frame_count
+	while check.is_processing() and not check.session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or not is_instance_valid(desktop) or desktop.closed \
+				or desktop != check.session.gameplay_ui.desktop or desktop.actor_id != world.controlled_id \
+				or desktop.generation != visit.epoch or renderer != check.session._alloy_renderer:
+			return "Lost the desktop during targeting"
+		if desktop.target_prompt != null or desktop.startup_notice != null or desktop.target_notice != expected:
+			return "Target notice changed or retained a Godot label"
+		if renderer.frame_count <= before: continue
+		var state: Dictionary = renderer.stats()
+		if not state.has("desktopNotices") or state.generation != visit.epoch or state.faults != 0:
+			return "Missing desktop notice evidence"
+		var panel: Variant = state.desktopNotices
+		if expected.is_empty():
+			if not proof.has("notice") or (panel != null and (panel.target != null or desktop.preparing_notice.is_empty())):
+				return "CX retained the cancelled target or its empty scene"
+			proof.notice.retired = true
+			return ""
+		if not panel is Dictionary or panel.owner != world.controlled_id or panel.scene <= 0 or panel.camera <= 0 \
+				or panel.presents <= 0 or not panel.target is Dictionary or panel.target.text <= 0 \
+				or panel.target.bytes <= 0 or panel.target.value != expected or panel.target.vertices <= 0 or panel.target.atlas == 0:
+			return "CX did not present the current target text " + str(panel)
+		proof.notice = panel.target.duplicate()
+		proof.notice.scene = panel.scene
+		proof.notice.camera = panel.camera
+		return ""
+	return "Cancelled while checking CX targeting"
+
 static func run(check, world, visit: Dictionary) -> String:
 	if OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1": return ""
 	var ui = check.session.gameplay_ui
+	if ui.desktop.target_prompt != null or ui.desktop.startup_notice != null:
+		return "Godot desktop labels are still installed"
 	var skin = ui.desktop.map_frame
 	var button: Button = skin.buttons.get("upbutton")
 	if not check._same_visit(world, visit) or not is_instance_valid(button) \

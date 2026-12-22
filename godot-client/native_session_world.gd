@@ -3598,11 +3598,13 @@ func configure_world_input() -> void:
 		world_input.mouse_hide = gameplay_ui.alloy_interact.hide_pick
 	if is_instance_valid(development_assets) and development_assets.catalog == catalog:
 		development_assets.set_world(world)
-	world_input.extra_pointer_block = native_pointer_blocked
 	if is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio) and is_instance_valid(controller):
 		world.effects.world_audio.listener_view = controller.listener_view_transform
 	if not world_input.has_meta("enhancement_input_configured"):
 		world_input.set_meta("enhancement_input_configured", true)
+		# The callback reads the live HUD. Reinstalling it on every snapshot
+		# replaces any temporary pointer capture on this same input owner.
+		world_input.extra_pointer_block = native_pointer_blocked
 		if not gameplay_ui.alloy_party:
 			world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
 			apply_nearby_interaction_preferences()

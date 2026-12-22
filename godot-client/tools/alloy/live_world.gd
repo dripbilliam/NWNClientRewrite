@@ -92,7 +92,7 @@ func configure(viewport: Window) -> String:
 			&"pre_list_place", &"pre_list_begin", &"pre_list_row", &"pre_list_window", &"pre_list_rail",
 			&"pre_browser_open", &"pre_browser_ref", &"pre_browser_label", &"pre_browser_place", &"pre_details_place", &"pre_details_rail", &"pre_browser_bounds",
 			&"pre_browser_pick", &"pre_browser_input", &"pre_browser_pointer", &"pre_browser_text", &"pre_browser_close",
-			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
+			&"party_panel", &"desktop_notices", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
@@ -1547,9 +1547,7 @@ func _clear_party_panel(ui, world) -> bool:
 	_party_tip_input = {}
 	return _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, -1, 0, 0, 0, 0, "", "", 0.0))
 
-# Use the current gameplay party view, including its disclosure and art gates.
-# The original layout and resource keys are independent of the button geometry.
-func _current_party(ui, world, preparing := false):
+func _current_desktop(ui, world):
 	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or _root.size.x <= 0 or _root.size.y <= 0 \
 			or not is_instance_valid(ui) or ui.closed or not ui.presentation_enabled or not world.desired.has(world.controlled_id):
 		return null
@@ -1557,6 +1555,24 @@ func _current_party(ui, world, preparing := false):
 	if not is_instance_valid(desktop) or desktop.closed or desktop.generation != _generation \
 			or desktop.area_id != world.area_id or desktop.actor_id != world.controlled_id:
 		return null
+	return desktop
+
+# The two notices belong to the game desktop. They may precede party art.
+func _sync_desktop_notices(ui, world) -> bool:
+	var desktop = _current_desktop(ui, world)
+	if desktop == null or not ui.controls.is_visible_in_tree() \
+			or (desktop.target_notice.is_empty() and desktop.preparing_notice.is_empty()):
+		return _accept(ClassDB.class_call_static(BACKEND, &"desktop_notices", _generation, -1, 0, 0, "", "", ""))
+	var size := _root.get_visible_rect().size
+	return _accept(ClassDB.class_call_static(BACKEND, &"desktop_notices", _generation, desktop.actor_id,
+			roundi(size.x), roundi(size.y), desktop.target_notice, desktop.preparing_notice,
+			desktop.quickbar_frame.dialog_font))
+
+# Use the current gameplay party view, including its disclosure and art gates.
+# The original layout and resource keys are independent of the button geometry.
+func _current_party(ui, world, preparing := false):
+	var desktop = _current_desktop(ui, world)
+	if desktop == null: return null
 	var party = desktop.party
 	if not is_instance_valid(party) or party.actor_id != world.controlled_id or party.view_id < 0 \
 			or party.rows.is_empty() or not party.art_error.is_empty():
@@ -2178,6 +2194,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	# A client-area event can detach the previous clock or advance its scope
 	# before snapshot preparation starts. Publish nothing from a mixed pair.
 	if session.snapshot_transition_waiting(): return
+	if not _sync_desktop_notices(session.gameplay_ui, world): return
 	if not _sync_party_panel(session.gameplay_ui, world): return
 	var atmosphere = session.environment
 	if is_instance_valid(atmosphere) and not atmosphere.source.is_empty():

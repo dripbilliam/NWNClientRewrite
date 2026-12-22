@@ -55,6 +55,7 @@ static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> 
 		return "Missing CX quickbar window or retained Godot owner " + str(native)
 	var hits := []
 	var blocked := []
+	var spell_hits := []
 	for index in bar.buttons:
 		var button = bar.buttons[index]
 		if is_instance_valid(button.image) or is_instance_valid(button.secondary_image) or is_instance_valid(button.caption) \
@@ -63,7 +64,11 @@ static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> 
 		if button.is_visible_in_tree():
 			var center: Vector2 = button.get_global_transform_with_canvas() * (button.size * 0.5)
 			var nui = desktop.owner_ui.nui
-			var covered: bool = (is_instance_valid(nui) and nui.blocks_pointer(center)) or desktop.quickbar_covered(center) \
+			# The book stays open during a spell drag. Query the front CX window
+			# at the button center, independently of the bar's slot test.
+			var spell_hit: bool = is_instance_valid(desktop.alloy_spells) and desktop.alloy_spells.blocks_pointer(center)
+			if spell_hit: spell_hits.append(index)
+			var covered: bool = spell_hit or (is_instance_valid(nui) and nui.blocks_pointer(center)) or desktop.quickbar_covered(center) \
 					or desktop.owner_ui.chat.blocks_pointer(center)
 			var accepted: bool = button.call(&"_has_point", button.size * 0.5)
 			if accepted == covered:
@@ -72,7 +77,7 @@ static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> 
 			else: hits.append(index)
 	if hits.is_empty() or hits.size() + blocked.size() != native.slots:
 		return "Wrong number of live CX buttons " + str([hits, blocked])
-	visit.get_or_add("cxQuickbar", []).append({"hud":native, "hits":hits, "blocked":blocked, "legacy":false})
+	visit.get_or_add("cxQuickbar", []).append({"hud":native, "hits":hits, "blocked":blocked, "spellHits":spell_hits, "legacy":false})
 	return ""
 
 # The desk still owns gameplay input, but only CX selects a strip and its
