@@ -2971,7 +2971,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
-	if native_config and key in ["show_server_ping", "nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
+	if native_config and key in ["show_server_ping", "show_asset_streaming", "nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
 	if alloy_nameplates and key == "overhead_enhancements_enabled": return true
 	if alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]: return true
 	return alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES

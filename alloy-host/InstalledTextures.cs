@@ -41,6 +41,7 @@ internal static unsafe partial class TexRegistry
     }
 
     private static int _noProgressTicks, _loadingTicks;
+    private static int _previousPending;
     private static int? _verifiedSerial;
     private static long _initialUploads, _initialFailed, _initialAcquires, _initialHits;
 
@@ -84,7 +85,9 @@ internal static unsafe partial class TexRegistry
 
     // CX files arrivals at frame start. Once a view enters PrePresent the
     // native pass finishes it. Newly discovered atlases stream into the next view.
-    internal static bool TexturesReady()
+    internal static bool TexturesReady() => PrepareTextureFrame(null);
+
+    internal static bool PrepareTextureFrame(NWNAnalog.AlloyHost.LiveArea? streaming)
     {
         int pending = InFlight;
         long before = _uploads;
@@ -92,34 +95,52 @@ internal static unsafe partial class TexRegistry
             NWNAnalog.AlloyHost.LiveClient.IsPreMainSource(SessionSource)))
             throw new InvalidOperationException("No active area or pregame catalog for this frame.");
         CX.Framework.FrameRegistry.Global.Run(CX.Framework.FramePhase.Start);
-        if (OwnersReady())
+        if (OwnersReady(streaming != null))
         {
             _noProgressTicks = 0;
             return true;
         }
-        CX.Graphics.FramePump.RunDeferred();
-        ++_loadingTicks;
+        // CX runs the deferred pump inside a presented frame. Invoke it here
+        // only when the client must wait without submitting a frame.
+        bool present = streaming != null && InFlight > 0 && SamplersReady() && streaming.CanStreamTextures();
+        if (!present)
+        {
+            CX.Graphics.FramePump.RunDeferred();
+            ++_loadingTicks;
+        }
         int remaining = InFlight;
-        if (remaining != pending || before != _uploads) _noProgressTicks = 0;
+        // A submitted frame drains queued jobs after this check, including
+        // stale or failed requests that will never increment the upload count.
+        bool drained = _noProgressTicks != 0 && pending < _previousPending;
+        _previousPending = remaining;
+        if (drained || remaining != pending || before != _uploads) _noProgressTicks = 0;
         else if (++_noProgressTicks > 1800)
             throw new TimeoutException($"CX texture queue stalled with {remaining} jobs.");
-        return false;
+        return present;
     }
 
-    internal static bool OwnersReady()
+    internal static bool SamplersReady()
     {
         CheckCatalogAccess();
-        if (InFlight != 0 || FastInFlight != 0) return false;
+        lock (_lock) return _samplerQ.Count == 0;
+    }
+
+    internal static bool OwnersReady(bool streaming = false)
+    {
+        if (!SamplersReady()) return false;
+        bool settled = InFlight == 0 && FastInFlight == 0;
+        if (!settled && !streaming) return false;
         lock (_lock)
         {
-            if (_samplerQ.Count != 0) return false;
             foreach (var (id, expected) in _checkKind)
             {
-                if (Valid(id) && cxrs_tex_slot_refs(_tbl, id.Index) != 0 && KindOf(id) != expected)
+                if (!Valid(id) || cxrs_tex_slot_refs(_tbl, id.Index) == 0) continue;
+                if (!settled && StateOf(id) == TexState.Loading && KindOf(id) == TexKind.Auto) continue;
+                if (KindOf(id) != expected)
                     throw new InvalidDataException($"Unexpected texture kind for {ResrefOf(id)}. Expected {expected}.");
             }
-            _checkKind.Clear();
-            if (_verifiedSerial == TableSerial) return true;
+            if (settled) _checkKind.Clear();
+            if (_verifiedSerial == TableSerial) return settled;
             // Look at the native owners only when CX changes the registry.
             // Idle cached images deliberately have no live bindless handle.
             for (int i = 1; i < _highCache; ++i)
@@ -127,13 +148,14 @@ internal static unsafe partial class TexRegistry
                 // CX logs failed loads and exposes Final to their owning pass.
                 // A settled failure cannot become resident by waiting here.
                 if (_state[i] is TexState.Free or TexState.Idle or TexState.Failed) continue;
+                if (!settled && _state[i] == TexState.Loading) continue;
                 if (_state[i] == TexState.Resident && !_preview[i] && _handle[i] != 0 &&
                     _name[i] != 0 && VkTextures.Resident(_name[i])) continue;
                 if (cxrs_tex_slot_refs(_tbl, i) != 0 && cxrs_tex_slot_detached(_tbl, i) == 0)
                     throw new InvalidOperationException($"Alloy texture {_resref[i]} did not reach Vulkan.");
             }
-            _verifiedSerial = TableSerial;
-            return true;
+            if (settled) _verifiedSerial = TableSerial;
+            return settled;
         }
     }
 

@@ -45,9 +45,8 @@ func _ready() -> void:
 
 func _readout_ready(state: Dictionary) -> bool:
 	if is_instance_valid(session.graphics_statistics) or is_instance_valid(session.hud.metrics) \
-			or is_instance_valid(session.session_telemetry._ping_label) or session.session_telemetry._ping_requested \
-			or session.session_telemetry._send_message.is_valid() or not is_instance_valid(session.session_telemetry._stream_label):
-		_fail("Unexpected legacy statistics owner or missing streaming status")
+			or session.session_telemetry != null:
+		_fail("Unexpected Godot statistics or telemetry owner")
 		return false
 	if not _readout_trial: return true
 	var readout: Variant = state.device.readout

@@ -451,7 +451,9 @@ public static unsafe partial class LiveClient
             if (area.OptionsShown && !area.OptionsActive) throw new InvalidDataException("Options panel outside its menu.");
             area.CustomBar?.Publish();
             _nui?.Update(_resources!);
-            bool ready = TexRegistry.TexturesReady();
+            // The first uncovered view establishes this area's HUD.
+            var streaming = _loading == null && GameGate.InGame && area.WorldShown ? area : null;
+            bool ready = TexRegistry.PrepareTextureFrame(streaming);
             if (_timing != null) _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (!ready)
             {
@@ -511,6 +513,7 @@ public static unsafe partial class LiveClient
             timing?.Window();
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
             area.CameraPresented = aligned;
+            area.WorldShown = aligned && _loading == null;
             _loadingShown = aligned && _loading != null;
             _loginShown = aligned && _loading == null && _loginPanel != null;
             _levelShown = aligned && LevelActive && !LevelCovered;

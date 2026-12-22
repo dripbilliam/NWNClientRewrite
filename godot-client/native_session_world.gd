@@ -1960,13 +1960,15 @@ func run() -> void:
 		graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
 		graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
 		render_settings.graphics_statistics_changed.connect(graphics_statistics.set_enabled)
-	session_telemetry = SessionTelemetry.new()
-	session_telemetry.configure(func(): return world, send if godot_statistics else Callable())
-	host.add_child(session_telemetry)
-	session_telemetry.set_preferences(render_settings.show_server_ping, render_settings.show_asset_streaming)
-	render_settings.performance_indicators_changed.connect(session_telemetry.set_preferences)
-	loading_screen.area_loading_started.connect(func(generation: int):
-		session_telemetry.set_scope(session_connection, generation))
+	# CX samples its renderer's actual texture, geometry and chart queues.
+	if godot_statistics:
+		session_telemetry = SessionTelemetry.new()
+		session_telemetry.configure(func(): return world, send)
+		host.add_child(session_telemetry)
+		session_telemetry.set_preferences(render_settings.show_server_ping, render_settings.show_asset_streaming)
+		render_settings.performance_indicators_changed.connect(session_telemetry.set_preferences)
+		loading_screen.area_loading_started.connect(func(generation: int):
+			session_telemetry.set_scope(session_connection, generation))
 	render_settings.creature_wind_available = ParticleKernel.available() and ClassDB.class_exists("NwnWindManager")
 	render_settings.flexible_mesh_wind_available = (render_settings.creature_wind_available
 		and RenderingServer.get_rendering_device() != null and RenderingServer.get_current_rendering_method() == "forward_plus"

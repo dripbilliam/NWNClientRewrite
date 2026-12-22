@@ -253,6 +253,36 @@ internal sealed partial class LiveArea : IDisposable
     private bool _cameraReady;
     internal bool HasSubmittedCamera => _cameraReady;
     internal bool CameraPresented { get; set; }
+    internal bool WorldShown { get; set; }
+
+    // Only a pending load can postpone admission. Failed and invalid textures
+    // must still reach the panel's normal checks. CX resolves overrides and
+    // recipes, including the current portrait and quickbar image.
+    private readonly struct WaitingForImage : IPartSlots
+    {
+        public int At(int part, int slot)
+        {
+            var id = SceneDb.PartTex(part, slot);
+            return !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading ? 1 : 0;
+        }
+
+        public void Done(DbId obj, int changed) { }
+    }
+
+    internal bool CanStreamTextures()
+    {
+        var pending = default(WaitingForImage);
+        foreach (var obj in _pendingProgramTextures)
+            if (PartSlots.ForEach(obj, 0, grafts: true, ref pending) != 0) return false;
+        for (int s = 1; s < SceneDb.Scenes.High; ++s)
+        {
+            if (!SceneDb.Scenes.LiveAt(s) || SceneDb.SceneIsWorld[s] || SceneDb.SceneObjects[s] is not { } members)
+                continue;
+            for (int k = 0; k < members.Count; ++k)
+                if (PartSlots.ForEach(members[k], 0, grafts: false, ref pending) != 0) return false;
+        }
+        return true;
+    }
 
     internal void SetCamera(Vector3 eye, Quaternion orientation, float fovy)
     {
@@ -282,6 +312,7 @@ internal sealed partial class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
+        _streamCheck?.Release();
         ReleaseCameraFollow();
         ReleaseShinyWater();
         GrassField.HostEnd(Scene);

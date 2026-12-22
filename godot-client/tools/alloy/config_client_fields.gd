@@ -165,8 +165,6 @@ func _debug(f: Fields, p: Options) -> void:
 	f.add("show_blockers_enabled", "Show invisible blockers (diagnostic)", "check", p.show_blockers_enabled)
 	f.add("entity_inspector", "Entity inspector…", "action", null)
 	f.add("status", "Diagnostics", "status", status, true)
-	f.section = "Status overlays"
-	f.toggle(p, "show_asset_streaming")
 	f.section = "Interface"
 	f.add("hide_host_and_single_player_options", "Hide host-only and single-player options", "check", p.hide_host_and_single_player_options)
 	var scales := p.client_scale_choices()

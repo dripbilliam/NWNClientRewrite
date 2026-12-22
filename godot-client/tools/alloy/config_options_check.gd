@@ -24,6 +24,7 @@ func _run() -> void:
 	seed.set_value("graphics.water", "shiny", false)
 	seed.set_value("graphics.stats", "enabled", true)
 	seed.set_value("presentation", "show_server_ping", true)
+	seed.set_value("presentation", "show_asset_streaming", true)
 	seed.set_value("enhancements", "block_gameplay_input_in_options", true)
 	if seed.save(path) != OK:
 		quit(1)
@@ -67,17 +68,20 @@ func _run() -> void:
 	_expect(not fields.has("graphics_statistics") and not fields.has("client/show_server_ping")
 			and not draft.defaults.has("graphics_statistics") and not draft.setters.has("graphics_statistics")
 			and not draft.values().has("graphics_statistics") and not owner.stock_edit_originals.has("graphics_statistics")
-			and not panel._client._actions.has("show_server_ping") and not fields["client/show_asset_streaming"].disabled,
+			and not panel._client._actions.has("show_server_ping") and not fields.has("client/show_asset_streaming")
+			and not panel._client._actions.has("show_asset_streaming"),
 			"Wrong owner for FPS, ping or streaming controls")
 	var notifications := []
 	owner.graphics_statistics_changed.connect(func(enabled): notifications.append(enabled))
 	owner.performance_indicators_changed.connect(func(ping, _streaming): notifications.append(ping))
-	_expect(not owner.graphics_statistics_enabled and not owner.show_server_ping, "Alloy loaded Godot HUD readouts")
+	_expect(not owner.graphics_statistics_enabled and not owner.show_server_ping and not owner.show_asset_streaming, "Alloy loaded Godot HUD readouts")
 	owner.set_graphics_statistics(true)
 	owner._set_client_feature_toggle(true, "show_server_ping")
 	owner._set_client_feature_toggle(false, "show_server_ping")
-	_expect(not owner.graphics_statistics_enabled and not owner.show_server_ping and notifications.is_empty(),
-			"Alloy accepted a retired FPS or ping callback")
+	owner._set_client_feature_toggle(true, "show_asset_streaming")
+	owner._set_client_feature_toggle(false, "show_asset_streaming")
+	_expect(not owner.graphics_statistics_enabled and not owner.show_server_ping and not owner.show_asset_streaming and notifications.is_empty(),
+			"Alloy accepted a retired HUD readout callback")
 	var before: Dictionary = owner.window_appearance.duplicate(true)
 	panel._action("client/window_appearance", true)
 	_expect(JSON.parse_string(panel._data()).auxiliary, "Window preset is missing")
@@ -123,8 +127,9 @@ func _run() -> void:
 	root.add_child(options)
 	options.setup(godot, layout)
 	options.open()
-	_expect(options.controls.graphics_statistics.button_pressed and godot.client_option_nodes.show_server_ping_toggle.button_pressed,
-			"Alloy changed the separate Godot FPS or ping preference")
+	_expect(options.controls.graphics_statistics.button_pressed and godot.client_option_nodes.show_server_ping_toggle.button_pressed
+			and godot.client_option_nodes.show_asset_streaming_toggle.button_pressed,
+			"Alloy changed an independent Godot status preference")
 	options.request_cancel()
 	options.free()
 	godot.free()

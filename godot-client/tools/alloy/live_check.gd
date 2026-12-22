@@ -129,6 +129,39 @@ func _ready() -> void:
 	result.screen = session.root.current_screen
 	_advance("main menu")
 
+# The normal DensePerf catalog can settle before CX's display threshold.
+# Request installed, small portraits without injecting counters or changing CX timing.
+func _stream_portraits(current: Dictionary, enabled: bool) -> bool:
+	var catalog = session.world.catalog
+	var names := PackedStringArray()
+	for name in catalog.resource_names(3):
+		var key := str(name).to_lower()
+		if not key.begins_with("po_") or not key.ends_with("s") or key.contains(","): continue
+		if not catalog.has_installed_archive_binding(key, catalog.raster_type(key)): continue
+		names.append(key)
+		if names.size() == 1024: break
+	if names.size() < 128:
+		_fail("No installed portrait list for the CX streaming trial")
+		return false
+	OS.set_environment("NWNANALOG_STREAM_PORTRAITS", ",".join(names))
+	var deadline := Time.get_ticks_msec() + 20000
+	var proof := {}
+	while Time.get_ticks_msec() < deadline and is_processing() and not session.closing:
+		await get_tree().process_frame
+		if session.closing or not is_processing(): break
+		proof = session._alloy_renderer.stats().streamingBar
+		if proof.requested == names.size() and proof.resident == names.size() and proof.held == 0 and (not enabled or proof.cleared):
+			break
+	OS.unset_environment("NWNANALOG_STREAM_PORTRAITS")
+	if session.closing or not is_processing(): return false
+	current.streamingResult = proof
+	if proof.is_empty() or proof.enabled != enabled or not proof.admitted or proof.textures < 1 \
+			or proof.requested != names.size() or proof.resident != names.size() or proof.held != 0 \
+			or (proof.busyVertices > 0) != enabled or (proof.completeVertices > 0) != enabled or proof.cleared != enabled:
+		_fail("Incomplete CX streaming trial " + str(proof))
+		return false
+	return true
+
 func _advance(next: String, seconds := 75) -> void:
 	step = next
 	result.step = step
@@ -1295,8 +1328,8 @@ func _check_chooser(lobby, renderer) -> String:
 
 func _process(_delta: float) -> void:
 	if session.closing: return
-	if session.label != null:
-		_fail("Godot status label attached during Alloy presentation")
+	if session.label != null or session.session_telemetry != null:
+		_fail("Godot status label or telemetry attached during Alloy presentation")
 		return
 	if _startup_probe != null and not _startup_probe.failure.is_empty():
 		_fail(_startup_probe.failure)
@@ -1857,6 +1890,10 @@ func _process(_delta: float) -> void:
 						_fail(issue)
 						return
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1":
+					var bar_trial := OS.get_environment("NWNANALOG_STREAM_TRIAL")
+					if bar_trial in ["on", "off"]:
+						_advance("streaming portraits", 45)
+						if not await _stream_portraits(current, bar_trial == "on"): return
 					_advance("DM name editor", 90)
 					var issue: String = await preload("res://tools/alloy/dm_popup_check.gd").new().run(self, current)
 					if session.closing or not is_processing(): return

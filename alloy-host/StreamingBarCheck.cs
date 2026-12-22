@@ -27,6 +27,53 @@ internal sealed partial class LiveArea
         public int completeVertices { get; private set; }
         public bool cleared { get; private set; }
 
+        public int requested { get; private set; }
+        public int resident { get; private set; }
+        public int held => _images.Count;
+        private readonly bool _trial = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_DM_CHECK") == "1";
+        private string[]? _names;
+        private readonly List<TexId> _images = new();
+
+        // Only the private DM trial supplies these installed portrait resrefs.
+        // Keep a bounded set of real jobs. CX still controls all clocks, worker
+        // scheduling, uploads, the decision to show the bar and its draw.
+        private void Portraits()
+        {
+            if (!_trial) return;
+            if (_names == null)
+            {
+                var names = Environment.GetEnvironmentVariable("NWNANALOG_STREAM_PORTRAITS");
+                if (string.IsNullOrEmpty(names)) return;
+                _names = names.Split(',');
+                if (_names.Length > 1024 || _names.Any(n => n.Length > 16 || !n.StartsWith("po_", StringComparison.Ordinal)))
+                    throw new InvalidDataException("Invalid streaming trial portrait list.");
+            }
+            for (int i = _images.Count - 1; i >= 0; --i)
+            {
+                var id = _images[i];
+                if (!TexRegistry.Valid(id) || TexRegistry.Final(id))
+                    throw new InvalidDataException($"Streaming trial lost {TexRegistry.ResrefOf(id)}.");
+                if (!TexRegistry.Resident(id)) continue;
+                TexRegistry.Release(id);
+                _images.RemoveAt(i);
+                ++resident;
+            }
+            while (_images.Count < 128 && requested < _names.Length)
+            {
+                var id = TexRegistry.Acquire(_names[requested], TexKind.Plain, priority: false);
+                if (id.IsNull) throw new InvalidDataException($"No slot for {_names[requested]}.");
+                _images.Add(id);
+                ++requested;
+                TexRegistry.CheckCatalogAccess();
+            }
+        }
+
+        internal void Release()
+        {
+            foreach (var image in _images) TexRegistry.Release(image);
+            _images.Clear();
+        }
+
         // Read the actual baked batch after submission. UiHost may coalesce
         // adjacent text draws. A layer or command count alone is ambiguous.
         private static FieldInfo Field(string name) => typeof(StreamingBarService)
@@ -43,6 +90,7 @@ internal sealed partial class LiveArea
             if (!GameGate.InGame) return;
             admitted = true;
             textures = Math.Max(textures, TexRegistry.InFlight);
+            Portraits();
             meshes = Math.Max(meshes, DbFeed.Retrying);
             charts = Math.Max(charts, MeshChart.InFlight);
             ReadOnlySpan<float> batch = ((VertexBatch)_batch.GetValue(null)!).AsSpan();

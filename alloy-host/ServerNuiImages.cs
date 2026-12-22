@@ -105,9 +105,9 @@ internal sealed unsafe partial class ServerNuiBody
             tid = TextRig.ResolveSized(name, out width, out height);
         }
         // Reacquiring an idle catalog slot can expose the old name while
-        // CX queues a replacement sampler. Keep the hold, but submit only
-        // after the same registry check that admits a world frame.
-        if (tid == 0 || !TexRegistry.OwnersReady()) return default;
+        // CX queues a replacement sampler. Wait for the remint, but let
+        // unrelated area textures load while this CX image is in use.
+        if (tid == 0 || !TexRegistry.SamplersReady()) return default;
         if (w <= 0 || h <= 0) return nk_image_id(tid);
 
         // The server supplies pixel coordinates. Keep the native uint16 fields

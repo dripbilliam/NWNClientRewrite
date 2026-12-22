@@ -1,7 +1,8 @@
 # Exercise the installed Creator text controls against a disposable one-player
 # DensePerf instance. No placement clicks, saves or public listing.
 param([ValidatePattern('^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$')]
-      [string]$Run = ('alloy-join-functional-gui39notice-dm-' + [guid]::NewGuid().ToString('N').Substring(0,10)))
+      [string]$Run = ('alloy-join-functional-gui39notice-dm-' + [guid]::NewGuid().ToString('N').Substring(0,10)),
+      [ValidateSet('Skip','On','Off')][string]$Streaming = 'Skip')
 $ErrorActionPreference = 'Stop'
 $client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Split-Path $client -Parent
@@ -28,11 +29,15 @@ enabled = true
 "@ | Set-Content -LiteralPath (Join-Path $homePath 'settings.tml') -Encoding utf8
 $previous = @{}
 foreach ($key in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK',
-                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL') {
+                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL','NWNANALOG_STREAM_TRIAL') {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $owned = $null
 try {
+    $env:NWNANALOG_STREAM_TRIAL = $Streaming.ToLowerInvariant()
+    if ($Streaming -eq 'Off') {
+        $null = New-Item -ItemType File -Path (Join-Path $profilePath 'cx.cfg') -Value "ui.streaming=0`n"
+    }
     $env:NWN_DO_NOT_NAT_PUNCH = '1'
     $temporary = [guid]::NewGuid().ToString('N').Substring(0,24)
     $arguments = @('-userdirectory', ('"'+$homePath+'"'), '-port', '5135', '-publicserver', '0',
@@ -56,6 +61,13 @@ try {
     if ($LASTEXITCODE){throw "DM popup client failed for $Run."}
     $hostReport = Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
     $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
+    if ($Streaming -ne 'Skip') {
+        $proof = $live.visits[0].streamingResult
+        if (!$proof.admitted -or $proof.enabled -ne ($Streaming -eq 'On') -or $proof.requested -lt 128 -or
+            $proof.resident -ne $proof.requested -or $proof.held -ne 0 -or $proof.textures -lt 1 -or
+            ($proof.busyVertices -gt 0) -ne $proof.enabled -or ($proof.completeVertices -gt 0) -ne $proof.enabled -or
+            $proof.cleared -ne $proof.enabled) {throw 'Incomplete CX resident texture or streaming bar evidence.'}
+    }
     $trial = $live.visits[0].dmPrompt
     if (!$trial.notice.success -or $trial.notice.label -or $trial.notice.rejected -ne 1 -or
         $trial.notice.delivered -lt 1 -or $trial.notice.lines -lt 1){throw 'Missing local CX notice evidence.'}
