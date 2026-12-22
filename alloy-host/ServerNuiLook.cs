@@ -7,7 +7,7 @@ namespace NWNAnalog.AlloyHost;
 
 // The view already owns the active talk table, catalog and item rules.
 // These are synchronous facts for the current CX call only.
-internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput
+internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, NuiModelTarget.IAppearanceTable
 {
     private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, int> _lookRow;
     private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> _lookIcon;

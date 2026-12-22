@@ -67,7 +67,7 @@ internal static unsafe partial class WindowInputs
         fixed (int* p = rect) GuiPass.InstallStandalone(log, p + 2, p + 3);
         if (!GuiPass.Capturing) throw new InvalidOperationException($"CX GUI startup refused. {GuiPass.Stats()}");
         fixed (int* p = rect) NuiFlush.InstallStandalone(log, p + 2, p + 3);
-        CX.Services.Nui.NuiModelView.InstallStandalone(log, LiveArea.OpenNuiViewport);
+        CX.Services.Nui.NuiModelView.InstallStandalone(log, LiveArea.OpenNuiViewport, LiveClient.NuiAppearances);
         if (!CX.Framework.FrameRegistry.Global.Register(CX.Framework.FramePhase.PrePresent, 2,
                 RequestPanels, "NWNAnalog.panels", log))
             throw new InvalidOperationException("Cannot attach the native HUD panels.");

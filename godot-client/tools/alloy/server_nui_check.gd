@@ -314,7 +314,9 @@ func _interact(ui, native: Dictionary) -> void:
 			if result.has("model"):
 				result.afterReturn = _item_state(probe)
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
-				if probe.itemAdmissions <= result.afterRemoval.admissions or probe.currentUses < 2: return
+				if probe.currentUses < 2 or probe.itemAdmissions < result.afterRemoval.admissions: return
+				if probe.itemAdmissions == result.afterRemoval.admissions:
+					if not result.afterRemoval.disclosed or probe.currentUses <= result.afterRemoval.uses: return
 				if probe.retiredEquippedPieces < probe.itemAdmissions - 1: return
 		_:
 			_fail("Unexpected trial step")

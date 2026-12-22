@@ -10,7 +10,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
  const {world} = session;
- let actor, itemImage;
+ let actor, itemImage, backpack;
  const armorState = () => {
   if (!itemImage) return null;
   const id = (Number.parseInt(itemImage.slice(6), 16) | 0x80000000) >>> 0;
@@ -19,7 +19,11 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   const attached = item?.equipmentOwnerId === actor;
   const stored = item?.inventoryLocationStatus === 'current' && item.inventoryLocation?.channel === 'R' &&
    item.inventoryLocation.ownerId === actor;
-  return {worn, attached, stored};
+  const identity = [item?.nativeLifetime, item?.clientKnownLifetime, item?.inventoryAdmission];
+  const sameAdmission = !!backpack && positive(identity[2]) &&
+   identity.every((field,i) => field === backpack[i]);
+  if (!worn && stored) backpack = identity;
+  return {worn, attached, stored, sameAdmission};
  };
  const scoped = () => current() && !session.closed && world === session.world && world.players.size === 1 &&
   report.fixtureRequests === 1 && p.generation === session.areaGeneration && p.areaId === world.areaId &&
@@ -204,8 +208,12 @@ function verify(report, value) {
       !p.afterReturn?.worn || !p.afterReturn.attached || !before?.worn || !before.bound || !before.disclosed ||
       removed?.worn !== false || !removed.bound || !(removed.retired > before.retired) ||
       (removed.disclosed ? !positive(removed.texture) || removed.uses < 2 || !p.afterRemoval.stored : removed.texture !== 0) ||
-      !back?.worn || !back.disclosed || !back.bound || !(back.admissions > removed.admissions) ||
+      !back?.worn || !back.disclosed || !back.bound || back.admissions < removed.admissions ||
       back.uses < 2 || back.retired < back.admissions - 1 || !positive(back.texture)) return false;
+  // A closed inventory can keep the same disclosed backpack record across
+  // the equipment acknowledgement. Require the exact server identity.
+  if (back.admissions === removed.admissions && (!removed.disclosed || !p.afterReturn.sameAdmission ||
+      back.texture !== removed.texture || back.retired !== removed.retired || back.uses <= removed.uses)) return false;
   if (!p.helmImage || !p.equippedImage || !p.equippedBound || !items(model) || !items(seen) || !items(resumed) ||
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
