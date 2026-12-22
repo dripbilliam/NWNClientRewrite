@@ -160,6 +160,11 @@ func _ready() -> void:
 			and OS.get_environment("NWNANALOG_MOUSE_TRIAL") == "1":
 		result.rootCanvas = {}
 		RenderingServer.frame_post_draw.connect(_inspect_canvas)
+	if result.functional_only and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1":
+		result.transfer = {}
+		if OS.get_environment("NWNANALOG_TRANSFER_TRIAL") == "1" and OS.get_environment("NWNANALOG_TRANSFER_RECOVERY") == "1":
+			result.transferRecovery = []
+		RenderingServer.frame_post_draw.connect(_observe_transfer)
 	_advance("main menu")
 
 # The normal DensePerf catalog can settle before CX's display threshold.
@@ -1082,6 +1087,81 @@ func _entry_state(world, renderer, current: Dictionary) -> void:
 		result.entry_wait = state
 		_record()
 
+# Observe real lobby facts and the matching CX flush, without holding a
+# connection for an extra frame or inferring completion from a cache hit.
+func _observe_transfer() -> void:
+	if session.closing or not is_processing() or step != "character chooser": return
+	var lobby = session.character_lobby
+	var phase: String = lobby.state.get("phase","")
+	var unavailable := phase == "resources-unavailable"
+	if phase != "resources" and not unavailable: return
+	var status = lobby.connect_status
+	if is_instance_valid(lobby.native_wait) or is_instance_valid(lobby.panel):
+		_fail("Godot still owns resource transfer")
+		return
+	if not status.is_visible_in_tree(): return
+	if status.scope != [lobby.connection, phase, -1] or lobby.connection != session.session_connection:
+		_fail("Stale CX transfer owner")
+		return
+	var frame: Dictionary = session._alloy_renderer.stats()
+	var panel = frame.preBrowser
+	if panel == null or panel.role != 12 or panel.view != status.view or panel.pending != status.pending \
+			or not frame.surfaceAligned or not frame.surfaceVisible or frame.faults or frame.inModule or frame.mainGate:
+		_fail("No CX transfer dialog for admitted connection")
+		return
+	if panel.issued <= 0 or panel.controls.size() != 2 or not panel.controls.all(func(c): return c.drawn and c.visible): return
+	var data: Variant = null if unavailable else lobby.state.get("resourceProgress")
+	var counted: bool = data is Dictionary and data.phase == "server-content" and data.total > 0
+	var progress = panel.progress
+	# The lobby can publish another receipt after the native submission but
+	# before post_draw. Compare only the counts consumed by status.sync().
+	if status._update_message:
+		result.transferAwaitingSync = {"next":data.completed if counted else null, "issued":progress}
+		return
+	if counted:
+		if progress == null or not progress.active or progress.commands <= 0 or progress.layers <= 0 or progress.queued \
+				or progress.completed != data.completed or progress.total != data.total:
+			_fail("Invalid CX transfer submission " + str(progress))
+			return
+	elif progress != null:
+		_fail("Numeric resource progress without a total")
+		return
+	var hit: int = status.pick(status.bounds("cancelbutton").get_center())
+	if hit != (-1 if status.pending else 1):
+		_fail("CX Cancel does not match the lobby")
+		return
+	var kind: String = "failed" if unavailable else "checking" if data == null else "manifest" if data.phase == "server-manifest" else "download" if data.downloadedBytes > 0 else "cache"
+	var receipts: Dictionary = result.transfer
+	var key := str(lobby.connection) + "-" + kind
+	if receipts.has(key) and receipts[key].pick == hit and (not counted or receipts[key].completed == data.completed): return
+	receipts[key] = {"view":status.view,"connection":lobby.connection,"kind":kind,"pick":hit,
+		"completed":data.completed if counted else 0,"total":data.total if counted else 0,
+		"bytes":data.downloadedBytes if counted else 0,"progress":progress,"retired":false}
+
+	if not result.has("transferRecovery") or hit != 1: return
+	var prior: int = result.transferRecovery.size()
+	if prior == 0 and kind == "manifest" or prior == 1 and unavailable:
+		if unavailable and (status._message.is_empty() or status._message != lobby.state.get("error")):
+			_fail("The failed resource attempt lost its error")
+			return
+		var view: int = status.view
+		var connection: int = lobby.connection
+		if not cancel_connect(session, unavailable):
+			_fail("CX failed to cancel the " + kind + " transfer")
+			return
+		result.transferRecovery.append({"connection":connection,"view":view,"kind":kind,
+				"method":"escape" if unavailable else "button","outsideIgnored":true})
+		_advance("cancelled transfer")
+
+func _retire_transfer(lobby, cancelled := false) -> bool:
+	for entry in result.transfer.values():
+		if entry.retired: continue
+		if entry.connection + int(cancelled) != lobby.connection or lobby.connect_status.visible or lobby.connect_status.view > 0: return false
+		var old: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_resource_progress", entry.view, 0, 1)
+		if not old is String or not "Stale" in old: return false
+		entry.retired = true
+	return true
+
 # Observe the ordinary join after CX presents. Never hold the network or
 # chooser for an extra frame. Two explicit cancellations precede both joins.
 func _observe_connect_status() -> void:
@@ -1089,7 +1169,7 @@ func _observe_connect_status() -> void:
 	var lobby = session.character_lobby
 	var status = lobby.connect_status
 	if not status.visible: return
-	if status is Control or lobby.panel.visible or (is_instance_valid(lobby.native_wait) and lobby.native_wait.visible):
+	if status is Control or is_instance_valid(lobby.panel) or is_instance_valid(lobby.native_wait):
 		_fail("Godot wait controls active during SERVER_CONNECT")
 		return
 	# The provisional handoff before the lobby publishes the new connection
@@ -1371,13 +1451,14 @@ func _check_chooser(lobby, renderer) -> String:
 		return ""
 	if lobby.connection != session.session_connection or not lobby.can_select() \
 			or not is_instance_valid(chooser) or not chooser.is_visible_in_tree(): return ""
-	if chooser is Control or lobby.panel.visible or is_instance_valid(lobby.window_column) \
+	if chooser is Control or is_instance_valid(lobby.panel) or is_instance_valid(lobby.window_column) \
 			or is_instance_valid(lobby.choices) or is_instance_valid(lobby.preview) \
 			or is_instance_valid(lobby.play_button) or is_instance_valid(lobby.create_button) \
-			or (is_instance_valid(lobby.native_wait) and lobby.native_wait.visible):
+			or is_instance_valid(lobby.native_wait):
 		return "Legacy Godot character chooser still active"
 	if lobby.connection == previous_connection: return "Reused the previous connection"
 	if _chooser_sample.is_empty():
+		if result.has("transfer") and not _retire_transfer(lobby): return "CX transfer input survived the chooser"
 		if result.has("connectStatus") and not _finish_connect_status(lobby, renderer):
 			var status = lobby.connect_status
 			var native: Dictionary = renderer.stats()
@@ -1591,17 +1672,17 @@ func _process(_delta: float) -> void:
 				var source: int = browser.view_id
 				preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ESCAPE)
 				if not status.is_current() or not status.pending or not browser.join_handoff_pending \
-						or status.scope[2] != source or lobby.panel.visible:
+						or status.scope[2] != source or is_instance_valid(lobby.panel):
 					_fail("New join lost its provisional CX dialog before the lobby receipt")
 					return
 				result.connectPending.append(lobby.connection)
-		"cancelled join":
+		"cancelled join", "cancelled transfer":
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", true) or not browser.wanted \
 					or browser.state.get("busy", true) or not is_instance_valid(browser.native_browser) \
 					or not browser.native_browser.is_visible_in_tree(): return
 			if lobby.connection != session.session_connection or lobby.state.get("connected", true) or is_instance_valid(session.world) \
 					or not browser.state.get("localOnly", false) or browser.state.get("canDiscover", true) \
-					or not _finish_connect_status(lobby, renderer):
+					or not (_retire_transfer(lobby,true) if step == "cancelled transfer" else _finish_connect_status(lobby, renderer)):
 				_fail("Cancel did not retire the CX connection and restore the local server list")
 				return
 			_advance("direct connect")
@@ -2700,6 +2781,15 @@ func _process(_delta: float) -> void:
 				if not stages.get("local tools",false) or stages.get("menu mouse overlay",true) \
 						or stages.get("walk",true) or stages.get("DM name editor",true) or stages.get("orbit",true):
 					_fail("Unexpected or unobserved Godot canvas ownership " + str(stages))
+					return
+			if result.has("transfer"):
+				RenderingServer.frame_post_draw.disconnect(_observe_transfer)
+				if result.has("transferRecovery") and result.transferRecovery.size() != 2:
+					_fail("Missing manifest cancel or failed download cancellation")
+					return
+				if OS.get_environment("NWNANALOG_TRANSFER_TRIAL") == "1" and not result.transfer.values().any(
+						func(item): return item.kind == "download" and item.retired and item.total == 13 and item.bytes > 0 and item.pick == 1):
+					_fail("No admitted CX transfer with live server counts")
 					return
 			result.final = current
 			result.success = true

@@ -3,7 +3,10 @@
 param([ValidatePattern('^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$')]
       [string]$Run = ('alloy-join-functional-gui39notice-dm-' + [guid]::NewGuid().ToString('N').Substring(0,10)),
       [ValidateSet('Skip','On','Off')][string]$Streaming = 'Skip',
-      [switch]$Pointer)
+      [switch]$Pointer,
+      [switch]$Transfer,
+      [switch]$Recovery)
+if ($Recovery -and !$Transfer) { throw '-Recovery requires -Transfer.' }
 $ErrorActionPreference = 'Stop'
 $client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Split-Path $client -Parent
@@ -30,21 +33,58 @@ enabled = true
 "@ | Set-Content -LiteralPath (Join-Path $homePath 'settings.tml') -Encoding utf8
 $previous = @{}
 foreach ($key in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK',
-                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL','NWNANALOG_STREAM_TRIAL','NWNANALOG_MOUSE_TRIAL') {
+                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL','NWNANALOG_STREAM_TRIAL','NWNANALOG_MOUSE_TRIAL','NWNANALOG_TRANSFER_TRIAL','NWNANALOG_TRANSFER_RECOVERY') {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $owned = $null
+$repository = $null
 try {
     $env:NWNANALOG_MOUSE_TRIAL = if ($Pointer) { '1' } else { '0' }
     $env:NWNANALOG_STREAM_TRIAL = $Streaming.ToLowerInvariant()
     if ($Streaming -eq 'Off') {
         $null = New-Item -ItemType File -Path (Join-Path $profilePath 'cx.cfg') -Value "ui.streaming=0`n"
     }
+    $env:NWNANALOG_TRANSFER_RECOVERY = if ($Recovery) { '1' } else { '0' }
+    $env:NWNANALOG_TRANSFER_TRIAL = if ($Transfer) { '1' } else { '0' }
+    if ($Transfer) {
+        # Keep the repository alive through both admissions. Closing our private
+        # pipe also stops the helper when the server or client fails to start.
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+        $start.WorkingDirectory = $profilePath
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+        $start.ArgumentList.Add((Join-Path $PSScriptRoot 'transfer-fixture.mjs'))
+        $start.Environment.Clear()
+        $start.Environment['SystemRoot'] = $env:SystemRoot
+        $start.Environment['TEMP'] = $profilePath
+        $start.Environment['TMP'] = $profilePath
+        $start.Environment['NWNANALOG_TRANSFER_TRIAL'] = '1'
+        $start.Environment['NWNANALOG_TRANSFER_RECOVERY'] = $env:NWNANALOG_TRANSFER_RECOVERY
+        $repository = [Diagnostics.Process]::Start($start)
+        $ready = $repository.StandardOutput.ReadLineAsync()
+        if (!$ready.Wait(15000) -or $ready.Result -cne 'ready' -or $repository.HasExited) {
+            throw 'Private transfer repository did not start.'
+        }
+        $transferInfo = Get-Content -LiteralPath (Join-Path $profilePath 'transfer.json') -Raw | ConvertFrom-Json
+        if ($transferInfo.url -cnotmatch '^http://127\.0\.0\.1:[0-9]{1,5}/$' -or
+            $transferInfo.hash -cne 'f0d2810094a755f78d8032139b82c0c63eb71890' -or
+            $transferInfo.entries -ne 13 -or $transferInfo.cacheDirectory -ne (Join-Path $profilePath 'server-content')) {
+            throw 'Unexpected private transfer descriptor.'
+        }
+    }
     $env:NWN_DO_NOT_NAT_PUNCH = '1'
     $temporary = [guid]::NewGuid().ToString('N').Substring(0,24)
     $arguments = @('-userdirectory', ('"'+$homePath+'"'), '-port', '5135', '-publicserver', '0',
         '-servername', '"Private DM Creator Trial"', '-maxclients', '1', '-dmpassword', $temporary,
         '-servervault', '0', '-autosaveinterval', '0', '-module', 'DensePerf')
+    if ($Transfer) {
+        $arguments += @('-nwsyncurl', $transferInfo.url, '-nwsynchash', $transferInfo.hash, '-reloadwhenempty', '0')
+    }
     $owned = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $arguments -WindowStyle Hidden -PassThru
     $ticks = $owned.StartTime.ToUniversalTime().Ticks
     @{processId=$owned.Id;startedUtcTicks=[string]$ticks} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $homePath 'launch.json') -Encoding utf8
@@ -63,6 +103,38 @@ try {
     if ($LASTEXITCODE){throw "DM popup client failed for $Run."}
     $hostReport = Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
     $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
+    if ($Transfer) {
+        if ($Recovery) {
+            $replies = $hostReport.connectCancellations
+            $requests = $live.transferRecovery
+            if ($replies.Count -ne 2 -or $requests.Count -ne 2 -or
+                ($requests.method -join ',') -ne 'button,escape' -or ($requests.kind -join ',') -ne 'manifest,failed') {
+                throw 'Missing independent transfer cancellations.'
+            }
+            for ($i=0; $i -lt 2; $i++) {
+                $reply = $replies[$i]
+                if (!$reply.peerReleased -or !$reply.cleared -or $reply.connection -ne $requests[$i].connection -or
+                    $reply.returned -ne $reply.connection + 1) { throw 'Cancelled resource owner survived.' }
+            }
+        }
+        if ($live.visits.Count -ne 2 -or $live.visits[1].connection -le $live.visits[0].connection -or $repository.HasExited) {
+            throw 'Expected two private transfer visits.'
+        }
+        $repository.StandardInput.WriteLine('verify')
+        $repository.StandardInput.Close()
+        if (!$repository.WaitForExit(15000) -or $repository.ExitCode -ne 0 -or
+            !(Test-Path -LiteralPath (Join-Path $profilePath 'transfer-proof.json') -PathType Leaf)) {
+            throw 'Expected a complete private transfer without duplicate downloads.'
+        }
+        if ($Recovery) {
+            $transferProof = Get-Content -LiteralPath (Join-Path $profilePath 'transfer-proof.json') -Raw | ConvertFrom-Json
+            if ($transferProof.abortedManifests -ne 1 -or $transferProof.rejectedData -ne 1 -or
+                $transferProof.manifests -ne 1 -or $transferProof.downloads -ne 13 -or
+                $transferProof.cached -ne 13 -or $transferProof.repeated -ne 0) {
+                throw 'Expected one aborted manifest, one rejected file and complete recovery.'
+            }
+        }
+    }
     if ($Pointer) {
         foreach ($scope in $live.menuPointer,$live.visits[0]) {
             $mouse = $scope.mouseViews
@@ -113,13 +185,29 @@ try {
         ($trial.edits | Where-Object {!$_.staleRejected -or $_.vertices -le 0 -or $_.recipe -lt 0})){throw 'Missing native DM popup evidence.'}
 } finally {
     foreach ($key in $previous.Keys){[Environment]::SetEnvironmentVariable($key,$previous[$key],'Process')}
-    if ($null -ne $owned) {
-        if (!$owned.HasExited) {
-            if ($owned.Path -ne $exe -or $ticks -ne (Get-Process -Id $owned.Id).StartTime.ToUniversalTime().Ticks){throw 'Private server identity changed.'}
-            $owned.Kill()
-            if (!$owned.WaitForExit(10000)){throw 'Private server is still running.'}
+    try {
+        if ($null -ne $repository) {
+            try {
+                if (!$repository.HasExited) {
+                    try { $repository.StandardInput.Close() }
+                    finally {
+                        if (!$repository.WaitForExit(5000)) {
+                            $repository.Kill()
+                            if (!$repository.WaitForExit(5000)){throw 'Private transfer repository is still running.'}
+                        }
+                    }
+                }
+            } finally { $repository.Dispose() }
         }
-        $owned.Dispose()
+    } finally {
+        if ($null -ne $owned) {
+            if (!$owned.HasExited) {
+                if ($owned.Path -ne $exe -or $ticks -ne (Get-Process -Id $owned.Id).StartTime.ToUniversalTime().Ticks){throw 'Private server identity changed.'}
+                $owned.Kill()
+                if (!$owned.WaitForExit(10000)){throw 'Private server is still running.'}
+            }
+            $owned.Dispose()
+        }
     }
 }
 Write-Output "Verified CX Creator editor and closed private trial for $Run."

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import http from 'node:http';import {createHash} from 'node:crypto';import {deflateSync,zstdCompressSync} from 'node:zlib';
 const sha=b=>createHash('sha1').update(b).digest('hex');
 function blob(data,algorithm){const n=algorithm===0?16:algorithm===1?20:24,b=Buffer.alloc(n);b.write('NSYC');b.writeUInt32LE(3,4);b.writeUInt32LE(algorithm,8);b.writeUInt32LE(data.length,12);if(algorithm)b.writeUInt32LE(1,16);return Buffer.concat([b,algorithm===0?data:algorithm===1?deflateSync(data):zstdCompressSync(data)]);}
-export async function nwsyncFixture({label='',extra=[]}={}){
+export async function nwsyncFixture({label='',extra=[],manifestDelay=30,recovery=false}={}){
  if(!['','A','B'].includes(label))throw Error('Invalid authored NWSync variant');
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'nwn-godot-nwsync-')),cacheDirectory=path.join(directory,'cache'),files=new Map(),requests=[],entries=[];
  for(let i=0;i<12;i++){const data=Buffer.from('2DA V2.0\n\nVALUE\n0 GODOT_NWSYNC_'+(label?label+'_':'')+i+'\n'+'\n'.repeat(1024+i)),name='gd_sync_'+i;entries.push({name,type:2017,data,hash:sha(data),algorithm:i%3});}
@@ -12,8 +12,23 @@ export async function nwsyncFixture({label='',extra=[]}={}){
  const manifest=Buffer.alloc(16+entries.length*42);manifest.write('NSYM');manifest.writeUInt32LE(3,4);manifest.writeUInt32LE(entries.length,8);
  for(const [i,e]of entries.entries()){const offset=16+i*42;Buffer.from(e.hash,'hex').copy(manifest,offset);manifest.writeUInt32LE(e.data.length,offset+20);manifest.write(e.name,offset+24,16,'ascii');manifest.writeUInt16LE(e.type,offset+40);files.set('/data/sha1/'+e.hash.slice(0,2)+'/'+e.hash.slice(2,4)+'/'+e.hash,blob(e.data,e.algorithm));}
  const hash=sha(manifest);files.set('/manifests/'+hash,manifest);files.set('/latest',Buffer.from(hash));
- let delay=180,failData=false;
- const server=http.createServer((req,res)=>{const bytes=files.get(req.url),status=bytes&&!(failData&&req.url.startsWith('/data/'))?200:404,row={at:Date.now(),url:req.url,status,complete:false};requests.push(row);res.on('finish',()=>{row.complete=true;row.completedAt=Date.now();});if(status!==200){res.writeHead(status);res.end();return;}const timer=setTimeout(()=>{res.writeHead(200,{'content-length':bytes.length});res.end(bytes);},req.url.startsWith('/data/')?delay:30);res.on('close',()=>{clearTimeout(timer);if(!row.complete)row.aborted=true;});});
+ let delay=180,failData=false,delayFirstManifest=recovery,rejectFirstData=recovery;
+ const server=http.createServer((req,res)=>{
+  const bytes=files.get(req.url),data=req.url.startsWith('/data/');
+  const manifest=req.method==='GET'&&req.url==='/manifests/'+hash;
+  const pause=manifest&&delayFirstManifest?8000:data?delay:manifestDelay;
+  if(manifest)delayFirstManifest=false;
+  const reject=rejectFirstData&&req.method==='GET'&&data&&!!bytes;
+  if(reject)rejectFirstData=false;
+  const status=bytes&&!reject&&!(failData&&data)?200:404;
+  const row={at:Date.now(),url:req.url,status,complete:false};
+  if(recovery)row.method=req.method;
+  requests.push(row);
+  res.on('finish',()=>{row.complete=true;row.completedAt=Date.now();});
+  if(status!==200){res.writeHead(status);res.end();return;}
+  const timer=setTimeout(()=>{res.writeHead(200,{'content-length':bytes.length});res.end(bytes);},pause);
+  res.on('close',()=>{clearTimeout(timer);if(!row.complete)row.aborted=true;});
+ });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  const descriptor={version:1,label,pixel,url:'http://127.0.0.1:'+server.address().port+'/',hash,cacheDirectory,reuseInstalledNWSync:false,entries:entries.map(({data,...e})=>({...e,size:data.length})),scope:'Authored data only; raw/zlib/Zstandard loopback NWSync fixture'};
  const descriptorPath=path.join(directory,'fixture.json');await fs.writeFile(descriptorPath,JSON.stringify(descriptor,null,2)+'\n',{flag:'wx'});

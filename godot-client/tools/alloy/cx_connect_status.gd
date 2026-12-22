@@ -32,7 +32,7 @@ func _attempt() -> Array:
 			or not is_instance_valid(_pregame) or _pregame.closed or is_instance_valid(_session.world) \
 			or _lobby.connection != _session.session_connection: return []
 	var phase := str(_lobby.state.get("phase", "menu"))
-	if phase in ["connecting", "resources-unavailable"] or (_lobby.selecting_character() and _lobby.native_catalog == null):
+	if phase in ["connecting", "resources", "resources-unavailable"] or (_lobby.selecting_character() and _lobby.native_catalog == null):
 		if _session.session_connection == _session.cancelled_connection: return []
 		return [_lobby.connection, phase, -1]
 	# The browser sends Join before the first new connection snapshot.
@@ -55,6 +55,12 @@ func show_status() -> void:
 	if attempt.is_empty():
 		dismiss()
 		return
+	# Socket admission and server file checks share one connection and one
+	# SERVER_CONNECT. A press from the preceding phase cannot carry over.
+	if visible and scope[0] == attempt[0] and scope[1] == "connecting" and attempt[1] == "resources":
+		cancel_input()
+		presented = false
+		scope = attempt
 	if not visible or scope != attempt:
 		dismiss()
 		_begin(attempt)
@@ -66,6 +72,7 @@ func show_status() -> void:
 		set_pending(waiting)
 		_cancel_join = cancel_join
 	var line := "Connecting to server…"
+	if scope[1] == "resources": line = _lobby.resource_status_text()
 	if scope[1] in ["character-selection", "character-rejected"]: line = "Preparing character selection…"
 	if scope[1] == "resources-unavailable":
 		line = str(_lobby.state.get("error", ""))
@@ -101,6 +108,12 @@ func sync() -> String:
 		if view <= 0 or admitted_revision != revision or not is_current(): return "Stale CX connection update"
 		if not _label(MESSAGE, _message).is_empty(): return "Cannot update CX connection status"
 		_update_message = false
+	if scope[1] == "resources":
+		var progress: Variant = _lobby.state.get("resourceProgress")
+		var counted: bool = progress is Dictionary and progress.get("phase") == "server-content"
+		var error: String = ClassDB.class_call_static(BACKEND, &"pre_resource_progress", view,
+				int(progress.completed) if counted else 0, int(progress.total) if counted else 0)
+		if not error.is_empty(): return error
 	return super.sync()
 
 func bounds(tag: String) -> Rect2:

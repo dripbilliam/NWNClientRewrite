@@ -56,6 +56,7 @@ internal static unsafe class Nuklear
     [DllImport(Lib)] internal static extern Bounds nk_widget_bounds(nint context);
     [DllImport(Lib)] internal static extern void nk_label(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, uint alignment);
     [DllImport(Lib)] internal static extern int nk_button_label(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string label);
+    [DllImport(Lib)] internal static extern int nk_progress(nint ctx, nuint* value, nuint max, int modifiable);
     [DllImport(Lib)] internal static extern void nk_end(nint context);
 
     internal const uint NoScrollbar = 32, NoInput = 1024;

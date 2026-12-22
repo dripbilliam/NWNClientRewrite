@@ -73,6 +73,11 @@ func _ready() -> void:
 		if is_instance_valid(native_chooser): native_chooser.preview_signature=""; native_chooser.sync()
 		if is_instance_valid(picker): picker.sync())
 	layer = 20
+	if alloy:
+		native_frontend = true
+		native_base_only = true
+		state = {"phase":"menu", "canJoin":false}
+		return
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -86,14 +91,6 @@ func _ready() -> void:
 	style.set_content_margin_all(18)
 	panel.add_theme_stylebox_override("panel", style)
 	root.add_child(panel)
-	if alloy:
-		# Only the separate NWSync downloader uses this container.
-		panel.hide()
-		native_frontend = true
-		native_base_only = true
-		get_viewport().size_changed.connect(_place)
-		state = {"phase":"menu", "canJoin":false}
-		return
 	var column := VBoxContainer.new(); window_column=column
 	panel.add_child(column)
 	var heading := Label.new()
@@ -178,6 +175,13 @@ func _play() -> void:
 			picker.stage.arm_preview_handoff(connection,str(selected))
 		_send({"kind": "lobby-play", "key": str(selected)})
 
+func hide_panel() -> void:
+	if is_instance_valid(panel): panel.hide()
+
+func lobby_visible() -> bool:
+	if not alloy: return panel.visible
+	return (is_instance_valid(connect_status) and connect_status.visible) or (is_instance_valid(native_chooser) and native_chooser.visible)
+
 func resume_lobby() -> void:
 	if alloy: _apply_alloy_state({}, str(state.get("phase", "")))
 	else: panel.show()
@@ -229,8 +233,6 @@ func _apply_alloy_state(value: Dictionary, phase: String) -> void:
 				"downloadedBytes":int(progress.get("downloadedBytes", 0)),
 				"canCancel":state.get("canCancelJoin", false), "canPlay":state.get("canSelect", false)})
 		return
-	if is_instance_valid(native_wait): native_wait.hide()
-	panel.hide()
 	if phase in ["connecting", "resources-unavailable"] or (selecting and native_catalog == null):
 		connect_status.show_status()
 		return
@@ -403,17 +405,26 @@ func show_native_wait() -> void:
 	native_sync_bar.hide()
 	_place()
 
+func resource_status_text() -> String:
+	var progress: Variant = state.get("resourceProgress")
+	if progress is Dictionary:
+		if progress.get("phase") == "server-manifest": return "Reading server content manifest…"
+		var total := int(progress.get("total", 0))
+		if total > 0:
+			var bytes := int(progress.get("downloadedBytes", 0))
+			var activity := "Downloading server content" if bytes > 0 else "Checking cached server content"
+			var message := "%s\n%d / %d resources" % [activity, int(progress.get("completed", 0)), total]
+			if bytes > 0: message += " · %.1f MiB received" % (bytes / 1048576.0)
+			return message
+	return "Checking required server content…"
+
 func show_sync_wait() -> void:
-	if is_instance_valid(connect_status) and state.get("phase") != "resources":
+	if alloy:
 		# This includes the interval between browser submit and the first
 		# authoritative lobby receipt. Only that receipt can enable Cancel.
-		if is_instance_valid(native_wait): native_wait.hide()
 		if is_instance_valid(native_chooser) and native_chooser.visible: native_chooser.dismiss()
-		if is_instance_valid(picker): picker.hide()
-		panel.hide()
 		connect_status.show_status()
 		return
-	if alloy and connect_status.visible: connect_status.dismiss()
 	panel.show()
 	_open_native_wait("Joining server")
 	var phase := str(state.get("phase",""))
@@ -422,26 +433,15 @@ func show_sync_wait() -> void:
 		native_wait_text.text = str(state.get("error",""))
 		if native_wait_text.text.is_empty(): native_wait_text.text = "Required server content could not be loaded."
 	elif phase == "resources":
+		native_wait_text.text = resource_status_text()
 		var progress: Variant = state.get("resourceProgress")
 		if progress is Dictionary:
 			var total := int(progress.get("total",0))
-			var completed := int(progress.get("completed",0))
-			var bytes := int(progress.get("downloadedBytes",0))
-			var manifest: bool = progress.get("phase") == "server-manifest"
-			native_sync_bar.indeterminate = manifest or total <= 0
+			native_sync_bar.indeterminate = progress.get("phase") == "server-manifest" or total <= 0
 			native_sync_bar.max_value = maxi(1,total)
-			native_sync_bar.value = completed
-			if manifest:
-				native_wait_text.text = "Reading server content manifest…"
-			elif total > 0:
-				var activity := "Downloading server content" if bytes > 0 else "Checking cached server content"
-				native_wait_text.text = "%s\n%d / %d resources" % [activity, completed, total]
-				if bytes > 0: native_wait_text.text += " · %.1f MiB received" % (bytes / 1048576.0)
-			else:
-				native_wait_text.text = "Checking required server content…"
+			native_sync_bar.value = int(progress.get("completed",0))
 		else:
 			native_sync_bar.indeterminate = true
-			native_wait_text.text = "Checking required server content…"
 	else:
 		native_wait_text.text = "Connecting to server…"
 	_place()
@@ -578,8 +578,6 @@ func close_native() -> void:
 		native_catalog = null
 		native_base_only = true
 		keys.clear()
-		if is_instance_valid(native_wait): native_wait.hide()
-		panel.hide()
 		return
 	if is_instance_valid(picker): picker.clear_source(not is_instance_valid(native_chooser))
 	if is_instance_valid(native_chooser):
@@ -669,6 +667,5 @@ func _preview(value: Variant) -> String:
 	return "\n".join(lines)
 
 func blocks_pointer(point: Vector2) -> bool:
-	if is_instance_valid(connect_status) and connect_status.visible: return true
-	if alloy and is_instance_valid(native_chooser) and native_chooser.visible: return true
+	if alloy: return lobby_visible()
 	return (is_instance_valid(picker) and picker.visible) or (panel.visible and panel.get_global_rect().has_point(point))

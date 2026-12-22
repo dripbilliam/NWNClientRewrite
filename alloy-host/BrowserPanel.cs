@@ -780,6 +780,7 @@ internal sealed partial class LiveArea
             // LastIssued belongs to the final scene, e.g. the covering OK panel.
             _issued = covered ? 0 : DbGui.LastIssued;
             if (IsAppearance) PresentedAppearancePreview(covered || _appearanceBoard >= 0);
+            if (!covered) ProgressPresented();
             ++_presents;
         }
 
@@ -792,6 +793,7 @@ internal sealed partial class LiveArea
                 {
                     view = View, role = Role, scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
                     model = SceneDb.ObjModel[_panel.Index]?.Name, presents = _presents, issued = _issued,
+                    progress = ProgressReceipt(),
                     focus = _focus, masked = Masked, checkedState = _checked, pending = _pending,
                     blankOnOpen = _blankOnOpen, enabled = _enabled, checks = _checks, description = DescriptionStats(),
                     page = _listPage.Value, pageModel = IsList ? SceneDb.ObjModel[_listPage.Index]?.Name : null,
@@ -852,6 +854,7 @@ internal sealed partial class LiveArea
         {
             if (_disposed) return;
             _placed = _requested = false;
+            ReleaseProgress();
             foreach (var editor in _editors) editor?.Close();
             if (Role == Login)
             {

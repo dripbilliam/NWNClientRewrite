@@ -227,6 +227,7 @@ public static unsafe partial class LiveClient
             else if (keysView > 0) menu!.RequestKeys(keysView);
             else if (videoView > 0) menu!.RequestVideo(videoView);
             dialog?.RequestView();
+            dialog?.QueueProgress(width, height);
             notice?.RequestView();
             bool profiles = RequestLoginView(null);
             _config?.Queue(width, height, blocked || profiles);

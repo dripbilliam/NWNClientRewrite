@@ -2414,7 +2414,7 @@ func open_login_profiles() -> void:
 func server_browser_closed() -> void:
 	# A retired connection has no character-selection surface to return to.
 	if server_browser.return_to_main or not character_lobby.state.get("connected",false) and not character_lobby.state.get("canCancelJoin",false):
-		character_lobby.panel.hide(); _diagnostic_status(""); render_menu.open(false)
+		character_lobby.hide_panel(); _diagnostic_status(""); render_menu.open(false)
 	else: character_lobby.resume_lobby()
 func browser_request(message: Dictionary) -> void:
 	if message.get("kind")=="browser-input" and message.get("operation")=="join": character_lobby.show_sync_wait()
@@ -2422,7 +2422,7 @@ func browser_request(message: Dictionary) -> void:
 func open_startup_menu() -> void:
 	if is_instance_valid(world): return
 	if server_browser.wanted: server_browser.close()
-	character_lobby.panel.hide(); render_menu.open(false); _diagnostic_status("")
+	character_lobby.hide_panel(); render_menu.open(false); _diagnostic_status("")
 	var ui=render_menu.pregame
 	if is_instance_valid(ui) and ui.sources.get("movieCheck",false):
 		var probe = preload("res://tools/alloy/startup_movie_check.gd").new()
@@ -2444,7 +2444,7 @@ func open_startup_menu() -> void:
 	if closing: return
 	if is_instance_valid(ui): ui.refresh()
 	var ready: bool=is_instance_valid(ui) and ui.failure.is_empty() and is_instance_valid(ui.main) and ui.main.layout_ready and (not graphical or (ui.main.art_ready() and ui.main.is_visible_in_tree()))
-	report.startup_menu={"ready":ready,"mainVisible":ready and ui.main.is_visible_in_tree(),"browserHidden":not server_browser.wanted,"lobbyHidden":not character_lobby.panel.visible}
+	report.startup_menu={"ready":ready,"mainVisible":ready and ui.main.is_visible_in_tree(),"browserHidden":not server_browser.wanted,"lobbyHidden":not character_lobby.lobby_visible()}
 	send({"kind":"main-menu-observed","ready":ready,"mainVisible":report.startup_menu.mainVisible,"browserHidden":report.startup_menu.browserHidden,"lobbyHidden":report.startup_menu.lobbyHidden,"runtimeFeatures":runtime_features_snapshot()})
 	if ready: print("NATIVE_STARTUP_MAIN_MENU_READY")
 func open_render_settings() -> void:
@@ -2931,7 +2931,7 @@ func receive_profiled(message: Dictionary) -> void:
 				if metadata.is_empty():pending_prepared_snapshot=snapshot;return
 			commit_raw_snapshot(snapshot,metadata)
 		"browser-open":
-			character_lobby.panel.hide(); server_browser.open()
+			character_lobby.hide_panel(); server_browser.open()
 		"main-menu-open":
 			if not development_assets_started:
 				development_assets_started = true
@@ -2957,9 +2957,9 @@ func receive_profiled(message: Dictionary) -> void:
 			if session_connection!=cancelled_connection and phase in ["connecting","resources","resources-unavailable"] and character_lobby.state.get("canCancelJoin",false):
 				server_browser.begin_join_handoff(); character_lobby.show_sync_wait()
 			elif not server_browser.join_handoff_pending:
-				if is_instance_valid(character_lobby.connect_status) and phase not in ["connecting","resources-unavailable"]:
+				if is_instance_valid(character_lobby.connect_status) and phase not in ["connecting","resources","resources-unavailable"]:
 					character_lobby.connect_status.dismiss()
-				if message.kind=="browser-view": character_lobby.panel.hide()
+				if message.kind=="browser-view": character_lobby.hide_panel()
 			if message.kind=="browser-view":
 				send({"kind":"browser-observed","viewId":int(message.viewId),"native_rendering":true})
 		"lobby":
@@ -2986,11 +2986,11 @@ func receive_profiled(message: Dictionary) -> void:
 			if phase in ["menu","closed"] and return_to_main_menu and not message.state.get("busy",false):
 				return_to_main_menu=false; return_to_browser=false
 				if server_browser.wanted: server_browser.close()
-				character_lobby.panel.hide(); _diagnostic_status(""); render_menu.open(false)
+				character_lobby.hide_panel(); _diagnostic_status(""); render_menu.open(false)
 			elif phase in ["menu","closed"] and return_to_browser and not message.state.get("busy",false):
-				return_to_browser=false; character_lobby.panel.hide(); _diagnostic_status("")
+				return_to_browser=false; character_lobby.hide_panel(); _diagnostic_status("")
 				server_browser.open_list()
-			elif server_browser.wanted and not server_browser.join_handoff_pending: character_lobby.panel.hide()
+			elif server_browser.wanted and not server_browser.join_handoff_pending: character_lobby.hide_panel()
 			elif not character_lobby.alloy and phase in ["connecting","resources","resources-unavailable"]:
 				character_lobby.show_sync_wait()
 			if str(message.state.get("phase",""))=="area-loading" and not loading_announced:
@@ -3154,7 +3154,7 @@ func await_pregame_page(ui, frame, page: String) -> bool:
 func probe_pregame_entry() -> bool:
 	if initialized or not is_instance_valid(render_menu.pregame): report.pregame_entry={"success":false,"reason":"Pregame owner requires an unconnected entry"}; return false
 	if server_browser.wanted: server_browser.close()
-	character_lobby.panel.hide(); render_menu.open(false)
+	character_lobby.hide_panel(); render_menu.open(false)
 	var ui=render_menu.pregame; var deadline:=Time.get_ticks_msec()+10000; var require_art:=DisplayServer.get_name()!="headless"
 	var cx:=is_instance_valid(_alloy_renderer)
 	# Alloy admits only the requested page, so unopened Options has no art yet.
@@ -3770,7 +3770,7 @@ func request_disconnect(save_character: bool) -> void:
 	if not cancel and not character_lobby.state.get("connected",false): return
 	cancelled_connection=session_connection; return_to_browser=true
 	reset_session()
-	character_lobby.panel.hide(); _diagnostic_status("Disconnecting…")
+	character_lobby.hide_panel(); _diagnostic_status("Disconnecting…")
 	send({"kind":"lobby-cancel-join" if cancel else "lobby-disconnect","saveCharacter":save_character})
 
 func commit_raw_snapshot(snapshot: Dictionary,metadata: Dictionary={}) -> void:
@@ -3921,7 +3921,7 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			accept_raw_snapshot_base(snapshot,state.message.data)
 			entry_snapshot_tail_next(state,tail,"offline_lobby")
 		"offline_lobby":
-			if args.get("offline-replay","")=="true" and is_instance_valid(character_lobby):character_lobby.panel.hide()
+			if args.get("offline-replay","")=="true" and is_instance_valid(character_lobby):character_lobby.hide_panel()
 			entry_snapshot_tail_next(state,tail,"options")
 		"options":
 			tail.needs_options=is_instance_valid(gameplay_ui) and not gameplay_ui.options_requested.is_connected(open_game_options)
@@ -4096,7 +4096,7 @@ func accept_raw_snapshot_base(snapshot: Dictionary,presentation: Dictionary) -> 
 func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentation: Dictionary) -> void:
 	var entry_began:=FrameProfile.begin()
 	accept_raw_snapshot_base(snapshot,presentation)
-	if args.get("offline-replay","")=="true" and is_instance_valid(character_lobby): character_lobby.panel.hide()
+	if args.get("offline-replay","")=="true" and is_instance_valid(character_lobby): character_lobby.hide_panel()
 	if is_instance_valid(gameplay_ui) and not gameplay_ui.options_requested.is_connected(open_game_options):
 		entry_began=FrameProfile.begin()
 		render_menu.key_bindings=gameplay_ui.key_bindings;render_menu.alloy_renderer=_alloy_renderer

@@ -4,6 +4,8 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+**22 December 2026.** Phase 2 is active. The [function inventory](CX-FUNCTIONS.txt) records the native integration evidence for all 59 entries. The following historical snapshots predate the final handoffs. The inventory statuses cover native execution and removal of the matching old paths. Functional and visual parity, reliability under repeated use and matched performance comparisons remain to be established. See [deferred visual issues](#deferred-visual-issues). Keep performance collection off through Phase 2.
+
 **Do not edit Alloy.** Adapt NWNAnalog's backend to the pinned renderer. This includes keeping generated code and private CX state out of new work. The user approved two standalone startup exceptions. 15A sets raster ownership in the host assembly. 20 reads the stock skinning startup setting into Alloy’s internal flag and fails if disabled. For 23 the user also approved setting `RunRef.Time`, `Blend` and `BlendTime` once per matching active gameplay run during initial native actor admission in `ActorRunAdmission.cs`. This excludes later host clock and blend corrections. For 23A the user approved a standalone pose-service entry on a separate CX source branch. This covers startup, teardown and native access to the scene, actor facts and CX ground hits. The user separately approved the standalone dependency that lets the existing CX frame guard step a garment’s wearer first. The original startup, solver, shaders and pinned checkout stay unchanged. Ask first and wait for explicit approval before any other Alloy-side exception, even when it appears unavoidable. No synthetic engine hooks, re-encoding layers or alternate renderers. Existing build substitutions remain open findings. Work with subagents on one topic at a time. Disconnect the corresponding Godot world code in Alloy mode, then verify again. Keep UI, gameplay and the independent startup-selected Godot renderer.
 
 Use the [source inventory](CAPABILITY-INVENTORY.md) as the original snapshot, including the lettered entries. This ledger records subsequent evidence. The user reports an open game and has explicitly stopped frame-time collection. Leave measurements and timing comparisons off while that remains true. Do not infer that other games are closed from the absence of a particular process. The full DensePerf probes collect timings automatically, so defer those runs as well. Prefer a secondary display for graphical checks.
@@ -520,6 +522,8 @@ Each label is the original audit classification. A status is a work state. The f
 | 74 | Performance attribution | Verify | Open |
 
 ## Deferred visual issues
+
+- **#39, pregame.** Check the Client Tools caption in the previously unused News slot, progress placement on small windows and scaled displays, uncounted manifest status, and the software pointer across page and area changes. The private transfer runs verified native controls, presentations, input and cleanup. They did not judge placement or appearance.
 
 - **#58, anamorphic startup media.** The installed wotclogo.wbm carries a 720×480 plane and separate 4:3 display metadata. Chromium reports a display size of 720×540. CX receives the complete 720×480 decoded plane. Verify the displayed aspect in Phase 2. No visual tuning or custom scaling performed.
 

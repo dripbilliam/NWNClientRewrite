@@ -190,6 +190,7 @@ struct Client {
  int (*pre_browser_open)(int, int, int);
  decltype(pre_main_ref) pre_browser_ref;
  decltype(pre_main_label) pre_browser_label;
+ int (*pre_resource_progress)(int, int, int);
  int (*pre_browser_place)(int, int, int, int, int, int, int, int);
  decltype(pre_main_bounds) pre_browser_bounds;
  decltype(pre_main_pick) pre_browser_pick;
@@ -735,6 +736,7 @@ void bind_client() {
  bind("PreBrowserOpen", api.pre_browser_open);
  bind("PreBrowserRef", api.pre_browser_ref);
  bind("PreBrowserLabel", api.pre_browser_label);
+ bind("PreResourceProgress", api.pre_resource_progress);
  bind("PreBrowserPlace", api.pre_browser_place);
  bind("PreDetailsPlace", api.pre_details_place);
  bind("PreDetailsRail", api.pre_details_rail);
@@ -2654,7 +2656,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
                 MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
-                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, LevelOpen, LevelPresented, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
+                PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreResourceProgress, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, LevelOpen, LevelPresented, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
@@ -2747,6 +2749,7 @@ Method methods[] = {
  {Op::PreBrowserOpen, "pre_browser_open", "iii", {"parent_view", "view", "role"}},
  {Op::PreBrowserRef, "pre_browser_ref", "ii", {"view", "slot"}},
  {Op::PreBrowserLabel, "pre_browser_label", "iis", {"view", "slot", "text"}},
+ {Op::PreResourceProgress, "pre_resource_progress", "iii", {"view", "completed", "total"}},
  {Op::PreBrowserPlace, "pre_browser_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "checked_state", "pending"}},
  {Op::PreDetailsPlace, "pre_details_place", "iiiiiiiif", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "scroll", "size_time"}},
  {Op::PreDetailsRail, "pre_details_rail", "iffss", {"view", "time", "offset", "up", "down"}},
@@ -3664,6 +3667,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreListPlace:
    rc = client.pre_list_place(integers[0], integers[1], integers[2], integers[3], integers[4],
                               integers[5], integers[6], integers[7], integers[8]);
+   break;
+  case Op::PreResourceProgress:
+   rc = client.pre_resource_progress(integers[0], integers[1], integers[2]);
    break;
   case Op::PreBrowserPlace:
    rc = client.pre_browser_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], integers[7]);

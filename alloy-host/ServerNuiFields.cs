@@ -19,7 +19,6 @@ internal sealed unsafe partial class ServerNuiBody
     [DllImport(NuklearContext.Library)] private static extern int nk_option_label(nint ctx,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string label, int active);
     [DllImport(NuklearContext.Library)] private static extern int nk_slider_int(nint ctx, int min, int* value, int max, int step);
-    [DllImport(NuklearContext.Library)] private static extern int nk_progress(nint ctx, nuint* value, nuint max, int modifiable);
     [DllImport(NuklearContext.Library)] private static extern int nk_combo_begin_color(nint ctx, FieldColor color, Scroll size);
     [DllImport(NuklearContext.Library)] private static extern int nk_color_pick(nint ctx, FieldColorF* color, int format);
     [DllImport(NuklearContext.Library)] private static extern FieldColorF nk_color_cf(FieldColor color);

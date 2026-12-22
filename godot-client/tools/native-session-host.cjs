@@ -265,6 +265,13 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
+const transferTrial=process.env.NWNANALOG_TRANSFER_TRIAL==='1';
+if(transferTrial&&(!alloyLiveTrial||arg('server')!=='127.0.0.1:5135'||arg('detailed-profiling')!=='off'||arg('native-shadow-lights')!=='4'||
+   !/^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$/.test(run)||process.env.NWNANALOG_ALLOY_DM_CHECK!=='1'||
+   !/^[a-f0-9]{24}$/.test(process.env.NWNANALOG_ALLOY_DM_TRIAL??'')||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
+   process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&
+    process.env[key]==='1'&&!['NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key))))
+ throw Error('NWSync transfer requires the isolated functional DM trial on 127.0.0.1:5135');
 const levelClassTrial=process.env.NWNANALOG_ALLOY_LEVEL_CHECK==='1';
 if(levelClassTrial&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_PLAYERS_PEER==='1'||process.env.NWNANALOG_ALLOY_SELF_PROFILE||
    !/^alloy-join-functional-gui39level-[a-z0-9][a-z0-9-]{0,41}$/.test(run)||
@@ -2459,7 +2466,21 @@ async function finish(reason){
   :localOnly&&selectedServer?.host==='127.0.0.1'?selectedServer:undefined;
  const policy=nativeSessionEndpointPolicy({isolated:localOnly||localCheck||menuCheck||startupFeatureCheck,loopbackEndpoint});
  const developmentData=process.env.NWN_DEVELOPMENT_DATA;
- const cacheDirectory=portableData?path.join(portableData,'cache','nwsync'):developmentData&&path.isAbsolute(developmentData)?path.join(developmentData,'server-content'):path.join(userDirectory,'replacement-client/server-content');
+ const trialProfile=path.join(root,'.cache','alloy-host','trial-profiles',run);
+ const cacheDirectory=transferTrial?path.join(trialProfile,'server-content'):portableData?path.join(portableData,'cache','nwsync'):developmentData&&path.isAbsolute(developmentData)?path.join(developmentData,'server-content'):path.join(userDirectory,'replacement-client/server-content');
+ const nativeDirectory=transferTrial?'':path.join(userDirectory,'nwsync');
+ let transfer=null;
+ if(transferTrial){
+  // Require the launcher-owned cold cache once. Rejoining reuses only this trial's downloads.
+  const file=path.join(trialProfile,'transfer.json');
+  if(await fs.realpath(file)!==file||await fs.realpath(cacheDirectory)!==cacheDirectory||
+     (await fs.readdir(cacheDirectory)).length)throw Error('NWSync transfer requires a fresh private cache');
+  transfer=JSON.parse((await fs.readFile(file,'utf8')).replace(/^\uFEFF/,''));
+  if(transfer?.hash!=='f0d2810094a755f78d8032139b82c0c63eb71890'||transfer.entries!==13||
+     typeof transfer.cacheDirectory!=='string'||!path.isAbsolute(transfer.cacheDirectory)||path.resolve(transfer.cacheDirectory)!==cacheDirectory||
+     typeof transfer.url!=='string'||!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/.test(transfer.url)||
+     new URL(transfer.url).href!==transfer.url)throw Error('Unexpected private NWSync transfer fixture');
+ }
  const {NWSyncReader}=await import('../../electron/nwsync_reader.mjs');
  const {ModProfiles}=await import('../../electron/mod_profiles.mjs');
  const modProfiles=preferences=>new ModProfiles({settingsDirectory:startup.settingsDirectory,userDirectory,
@@ -2481,15 +2502,18 @@ async function finish(reason){
  const sourceDescriptor=current=>{
   const archives=[],nwsync=[],seen=new Set(),groups=new Map();
   for(const entry of [...current.resourceResult.resolved].reverse()){
-   if(entry.kind==='nwsync'){nwsync.unshift({hash:entry.name,cacheDirectory,nativeDirectory:path.join(userDirectory,'nwsync'),helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe')});continue;}
+   if(entry.kind==='nwsync'){nwsync.unshift({hash:entry.name,cacheDirectory,nativeDirectory,helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe')});continue;}
    if(!['nwm','hak'].includes(entry.kind))continue;
    if(typeof entry.resource!=='string')throw Error('This server archive has no native file-backed resource location');
    const key=path.resolve(entry.resource).toLowerCase();if(seen.has(key))continue;seen.add(key);
    const base=entry.kind==='nwm'?23000000:path.dirname(entry.resource).toLowerCase()===path.join(userDirectory,'hak').toLowerCase()?31000000:30000000,order=groups.get(base)??0;groups.set(base,order+1);
    archives.push({path:path.resolve(entry.resource),priority:base+order});
   }
+  if(transferTrial&&(nwsync.length!==1||nwsync[0].hash!==transfer.hash))throw Error('Missing private NWSync transfer manifest');
   const tlk=current.resourceResult.resolved.find(entry=>entry.kind==='tlk');
-  const config=sessionConfigs.get(current),descriptor={install,language:activeLanguage,archives,nwsync,customTlk:tlk?{name:tlk.name,path:typeof tlk.resource==='string'?tlk.resource:null}:null,profileDirectory:config?.userDirectory??userDirectory,modsDirectory:config?.modsDirectory??startup.settings.modsDirectory,disabledMods:config?.disabledMods??startup.settings.disabledMods};if(config?.modProfilePlan)descriptor.modProfilePlan=config.modProfilePlan;if(creationCheck)report.creationResourceSources=structuredClone(descriptor);return descriptor;
+  const config=sessionConfigs.get(current),descriptor={install,language:activeLanguage,archives,nwsync,customTlk:tlk?{name:tlk.name,path:typeof tlk.resource==='string'?tlk.resource:null}:null,profileDirectory:config?.userDirectory??userDirectory,modsDirectory:config?.modsDirectory??startup.settings.modsDirectory,disabledMods:config?.disabledMods??startup.settings.disabledMods};
+  if(transferTrial)descriptor.rawCacheDirectory=''; // Avoid the shared decoded NWSync byte cache as well.
+  if(config?.modProfilePlan)descriptor.modProfilePlan=config.modProfilePlan;if(creationCheck)report.creationResourceSources=structuredClone(descriptor);return descriptor;
  };
  const creationSelectionCodec=creationCheck?await import('../../src/network_character_selection.js'):null;
  const SheetReader=sheetTrial?(await import('../../src/native_message.js')).NativeMessageReader:associateReader;
@@ -2917,6 +2941,11 @@ async function finish(reason){
  };
  const createSession=async(request,connection,{signal,owned=()=>!ending&&connection===lobby.connection}={})=>{
   const {nativeVaultId=null,...options}=request,state={connection,vaultId:nativeVaultId};
+  if(transferTrial){
+   if(options.host!=='127.0.0.1'||options.port!==5135||options.cacheDirectory!==cacheDirectory)
+    throw Error('NWSync transfer escaped the private DM session');
+   options.reuseInstalledNWSync=false;
+  }
    const created=await createInstalledNetworkSession({...options,language:activeLanguage,legacyCodepage,gameObjectCacheBits,stockMovementSequence:true,signal,runGeneralWork:generalWork.available()?generalWork.run:null,onServerQueryDebugNetwork:networkApplicationJournal.observeServerQuery(connection,owned),onDiagnostic:d=>{if(report.diagnostics.length<128)report.diagnostics.push(d);sessionFailureJournal.record(d,connection);},persistCharacter:async message=>{
     if(levelClassTrial){report.levelClassTrial.exports++;throw Error('Private Level Class cannot save character data');}
     // Trial exports never enter the vault. Only the two owned Wizard replies are admitted.
@@ -2934,6 +2963,24 @@ async function finish(reason){
     return{id:'native-local-actions',name:'Local actions fixture'};
    }});
   if(signal?.aborted||!owned()){await created.session.disconnect();throw Error('Cancelled native session preparation');}
+  if(transferTrial){
+   const {resources,serverInfo}=created.session;
+   if(serverInfo?.serverName!=='Private DM Creator Trial'||serverInfo.playerCount!==0||
+      resources.sourcePolicy?.reuseInstalledNWSync!==false){
+    await created.session.disconnect();
+    throw Error('NWSync transfer requires the isolated DM server and cache');
+   }
+   // Validate the actual advertisement before the ordinary resource owner can fetch anything.
+   const findManifest=resources.findManifest;
+   resources.findManifest=async(hash,context)=>{
+    const ad=context?.advertisement;
+    if(hash!==transfer.hash||ad?.hash!==hash||ad.manifests.length||
+       (ad.url!==transfer.url&&ad.url!==transfer.url.slice(0,-1)))throw Error('Unexpected NWSync transfer advertisement');
+    const manifest=await findManifest(hash,context);
+    if(manifest.entries.length!==transfer.entries)throw Error('Unexpected NWSync transfer contents');
+    return manifest;
+   };
+  }
   // Only resource/login metadata crosses handoffs. Identity is cloned by the
   // policy-checked coordinator; private credentials and source pins are absent.
   const config={};for(const key of ['install','name','userDirectory','cacheDirectory','modsDirectory','disabledMods','reuseInstalledNWSync','modProfilePlan'])if(options[key]!==undefined)config[key]=structuredClone(options[key]);
@@ -3047,6 +3094,9 @@ async function finish(reason){
   send({kind:'nearby-interaction-result',connection,generation,areaId,actorId,targetId,requestId,sent,text});
  }
  let lastTellNotice = -Infinity;
+ // The command captures the dispatching session for the life of its await.
+ // Inspect the host's current owner separately after a cancellation.
+ const joinCleared=()=>!lobby.session&&!session&&!lobby.joinWork&&lobby.phase==='menu'&&!lobby.busy;
  async function command(message,sessionAtDispatch=session,sendAtDispatch=send,scanSignal){
   if(isCxCommand(message.kind))return cxDevice.dispatch(sessionAtDispatch,message);
   if(message.kind==='native-player-dm-login'||message.kind==='native-player-dm-logout'){
@@ -3351,8 +3401,8 @@ async function finish(reason){
   if(message.kind==='lobby-export'){report.nativeExportRequests=(report.nativeExportRequests??0)+1;if(actionQuickbarCheck&&session?.world.quickbar[35]?.type===18)report.quickbarMacroExportRequested={at:Date.now(),index:35};await lobby.export(message);return;}
   if(message.kind==='lobby-cancel-join'){
    lobby.requireOwner(message);if(!lobby.snapshot().canCancelJoin)throw Error('No connection attempt to cancel');const retiring=session,connection=lobby.connection,cleanup=directPortal.cancel(lobby.session,connection),leaving=lobby.cancelJoin(message);await Promise.all([cleanup,leaving]);
-   if(connectTrial)(report.connectCancellations??=[]).push({connection,returned:lobby.connection,
-    cleared:!lobby.session&&!session&&!lobby.joinWork&&lobby.phase==='menu'&&!lobby.busy,
+   if(connectTrial||transferTrial)(report.connectCancellations??=[]).push({connection,returned:lobby.connection,
+    cleared:joinCleared(),
     peerReleased:!retiring||retiring.peer.closed===true});
    if(localCancelCheck&&lobby.connection===connection+1&&cancellationStage===1){report.cancelCheck={elapsedMs:performance.now()-cancellationSentAt,peerClosed:retiring?.peer.closed===true};cancellationStage=2;cancellationSink.close();cancellationSink=null;}
    return;
@@ -4034,7 +4084,8 @@ async function finish(reason){
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  const movieExecutable = portableData ? path.join(root,'movie','electron.exe') : process.env.NWN_CLIENT_MOVIE_RUNTIME ?? path.join(root,'node_modules','electron','dist','electron.exe');
- const preworkSources={install,profileDirectory:userDirectory,modsDirectory:startup.settings.modsDirectory,disabledMods:startup.settings.disabledMods??[],cacheDirectory,nativeDirectory:path.join(userDirectory,'nwsync'),helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe'),movieExecutable,movieScript:path.join(project,'tools','native-movie-worker.cjs')};
+ const preworkSources={install,profileDirectory:userDirectory,modsDirectory:startup.settings.modsDirectory,disabledMods:startup.settings.disabledMods??[],cacheDirectory,nativeDirectory,helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe'),movieExecutable,movieScript:path.join(project,'tools','native-movie-worker.cjs')};
+ if(transferTrial)preworkSources.rawCacheDirectory='';
  if(!localCheck&&!menuCheck&&!startupFeatureCheck&&!levelStockTrial){
   const activePlan=await activeModPlan(startup.settings);
   if(activePlan)preworkSources.modProfilePlan=activePlan;
@@ -4172,7 +4223,7 @@ async function finish(reason){
  if(alloyRenderer){
   // CX owns both files. Each isolated trial gets a separate empty profile.
   nativeEnvironment.NWNANALOG_ALLOY_PROFILE=loginTrial?path.join(startup.settingsDirectory,'alloy'):alloyLiveTrial||preMainTrial||movieTrial
-   ?path.join(root,'.cache','alloy-host','trial-profiles',run)
+   ?trialProfile
    :path.join(startup.settingsDirectory,'alloy');
  }
  // Managed profiles never inherit the private rendering oracles from their parent shell.
