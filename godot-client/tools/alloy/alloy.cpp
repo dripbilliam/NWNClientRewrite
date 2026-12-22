@@ -53,7 +53,8 @@ using TabArea = int (*)(int64_t, uint32_t, TabObject* (*)(int), float*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
-using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*, int*, char*);
+using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*, int*, char*, uint32_t*);
+using NuiHand = int (*)(int64_t, int, uint32_t, int, char*, int, float*, int*);
 using NuiLookIcon = int (*)(int64_t, int, int, int, const uint16_t*, const uint8_t*, const uint8_t*,
                             int*, int*, int*, char*, int, int32_t*, int, int*);
 using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int, char*, int, int32_t*, int, int*);
@@ -273,7 +274,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1513,19 +1514,41 @@ struct PackedInput {
  PackedInput(const PackedInput&) = delete;
 };
 
+int nui_hand(int64_t view, int appearance, uint32_t slot, int base_item, char* anchor, int capacity,
+             float* scale, int* occupies_both) noexcept {
+ try {
+  if (!current_chat(view) || !anchor || capacity <= 0 || !scale || !occupies_both) return -1;
+  Variant row(static_cast<int64_t>(appearance)), hand(static_cast<int64_t>(slot)), base(static_cast<int64_t>(base_item));
+  GDExtensionConstVariantPtr args[] = {row.data, hand.data, base.data};
+  Variant result(*chat_owner, "nui_hand", args, 3);
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
+      Variant(result, "size", nullptr, 0).integer() != 3) return -1;
+  Variant name(result, 0), size(result, 1), both(result, 2);
+  const int length = window_text(name, anchor, capacity);
+  if (length <= 0 || length > capacity || type_of(size.data) != GDEXTENSION_VARIANT_TYPE_FLOAT ||
+      type_of(both.data) != GDEXTENSION_VARIANT_TYPE_BOOL) return -1;
+  double value;
+  as_double(&value, size.data);
+  *scale = static_cast<float>(value);
+  *occupies_both = booleanize(both.data) ? 1 : 0;
+  return std::isfinite(*scale) ? 1 : -1;
+ } catch (...) { return -1; }
+}
+
 int nui_look_row(int64_t view, int base_item, char* default_icon, int capacity,
-                 int* visual_rows, int* cloak_rows, int* model_type, char* item_class) noexcept {
+                 int* visual_rows, int* cloak_rows, int* model_type, char* item_class, uint32_t* equip_slots) noexcept {
  try {
   if (!current_chat(view) || !default_icon || capacity <= 0 || !visual_rows || !cloak_rows ||
-      !model_type || !item_class) return -1;
+      !model_type || !item_class || !equip_slots) return -1;
   Variant base(static_cast<int64_t>(base_item));
   GDExtensionConstVariantPtr args[] = {base.data};
   Variant result(*chat_owner, "nui_look_row", args, 1);
-  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(result, "size", nullptr, 0).integer() != 6)
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(result, "size", nullptr, 0).integer() != 7)
    return -1;
   Variant known(result, 0), icon(result, 1), prefix(result, 5);
   const auto visual = Variant(result, 2).integer(), cloaks = Variant(result, 3).integer();
-  const auto type = Variant(result, 4).integer();
+  const auto type = Variant(result, 4).integer(), slots = Variant(result, 6).integer();
+  if (slots < 0 || slots > UINT32_MAX) return -1;
   if (type_of(known.data) != GDEXTENSION_VARIANT_TYPE_BOOL || type_of(icon.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
       type_of(prefix.data) != GDEXTENSION_VARIANT_TYPE_STRING || type < -1 || type > 255 ||
       visual < -1 || visual > INT_MAX || cloaks < -1 || cloaks > INT_MAX) return -1;
@@ -1538,6 +1561,7 @@ int nui_look_row(int64_t view, int base_item, char* default_icon, int capacity,
    std::memcpy(item_class, item.c_str(), item.size() + 1);
   }
   *model_type = static_cast<int>(type);
+  *equip_slots = static_cast<uint32_t>(slots);
   *visual_rows = static_cast<int>(visual);
   *cloak_rows = static_cast<int>(cloaks);
   return found ? 1 : 0;
@@ -3771,7 +3795,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    chat_owner.emplace(args[2]);
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
                              nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource,
-                             nui_creature_count, nui_creature_idle, nui_creature_piece);
+                             nui_creature_count, nui_creature_idle, nui_creature_piece, nui_hand);
    if (rc) chat_owner.reset();
    break;
   }

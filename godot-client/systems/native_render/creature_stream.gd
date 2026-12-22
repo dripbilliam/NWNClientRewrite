@@ -312,13 +312,28 @@ func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,
 		if plan.modelType==1 and catalog.has_resource(selection.name,6): piece.itemPalette=selection.name
 		output.append(piece)
 	return output
+# The caller already owns the choice of item and hand. Both the actor and a
+# server preview use the same attachment, scale and two-handed bow rule.
+static func hand_attachment(appearance_row: Dictionary, planner, slot: int, base_item: int) -> Dictionary:
+	var anchor: String
+	var both := false
+	if slot == 16:
+		both = base_item in [8, 11]
+		anchor = "lhand" if both else "rhand"
+	elif slot == 32:
+		anchor = "lforearm" if base_item in [14, 56, 57] else "lhand"
+	else:
+		return {}
+	return {"anchor":anchor, "scale":planner.number(appearance_row.get("WEAPONSCALE", "1")), "both":both}
+
 func equipment(object: Dictionary,appearance_row: Dictionary,planner) -> Array:
-	var output: Array=[]; var right: Dictionary=planner.equipped(object,16); var left: Dictionary=planner.equipped(object,32); var scale_value: float=planner.number(appearance_row.get("WEAPONSCALE","1"))
-	if not right.is_empty():
-		var special: bool=int(right.item.baseItem) in [8,11]
-		output.append_array(item_descriptors(right.item,"lhand" if special else "rhand",scale_value,16,int(object.id)))
-		if special: left={}
-	if not left.is_empty(): output.append_array(item_descriptors(left.item,"lforearm" if int(left.item.baseItem) in [14,56,57] else "lhand",scale_value,32,int(object.id)))
+	var output: Array=[]
+	for slot: int in [16, 32]:
+		var equipped: Dictionary = planner.equipped(object, slot)
+		if equipped.is_empty(): continue
+		var hand := hand_attachment(appearance_row, planner, slot, int(equipped.item.baseItem))
+		output.append_array(item_descriptors(equipped.item, hand.anchor, hand.scale, slot, int(object.id)))
+		if hand.both: break
 	var helmet: Dictionary=planner.equipped(object,1)
 	if not helmet.is_empty():
 		var field:="HELMET_SCALE_F" if int(object.appearance.get("gender",0))==1 else "HELMET_SCALE_M"

@@ -257,19 +257,31 @@ func nui_look_row(base_item: int) -> Variant:
 	var icon := ""
 	var model_type := -1
 	var item_class := ""
+	var equip_slots := 0
 	if known:
 		if not bases[base_item] is Dictionary: return null
 		icon = str(bases[base_item].get("DefaultIcon", ""))
 		model_type = ItemAppearance.model_type_of(bases[base_item])
 		item_class = str(bases[base_item].get("ItemClass", ""))
 		if item_class == "****": item_class = ""
+		equip_slots = Icons.ItemIcon.number(bases[base_item].get("EquipableSlots")) & 0xffffffff
 	var effects: Variant = tables.get("iprp_visualfx", {}).get("orderedRows")
 	var cloaks: Variant = tables.get("cloakmodel", {}).get("orderedRows")
 	return [known, icon, effects.size() if effects is Array else -1, cloaks.size() if cloaks is Array else -1,
-		model_type, item_class]
+		model_type, item_class, equip_slots]
 
-# Ordinary model names have already been resolved by CX. The only remaining
-# game inputs are the ground item's palette and, when requested, special model.
+func nui_hand(appearance: int, slot: int, base_item: int) -> Variant:
+	var tables: Variant = _appearance_tables(true)
+	if not tables is Dictionary or base_item < 0 or base_item > 0xffff: return null
+	var planner := CreatureStream.Appearance.new()
+	var row := planner.row(tables, "appearance", appearance)
+	if row.is_empty(): return null
+	var hand := CreatureStream.hand_attachment(row, planner, slot, base_item)
+	if hand.is_empty(): return null
+	return [hand.anchor, hand.scale, hand.both]
+
+# CX already resolved ordinary model names. Worn and ground items use
+# the same palette. Only a ground item can request a special model.
 func nui_look_world(base_item: int, models: PackedInt32Array, colors: PackedInt32Array, need_name: int) -> Variant:
 	if not _attached() or not is_instance_valid(ui.catalog): return null
 	if base_item < 0 or base_item > 0xffff or models.size() != 19 or colors.size() != 6 or need_name not in [0, 1]:

@@ -48,13 +48,14 @@ internal sealed partial class LiveArea
         return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows, layered);
     }
 
-    internal static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, uint id, int width, int height)
+    internal static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, uint id, int width, int height,
+        int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left)
     {
         int count = chat.NuiCreatureCount(id);
         if (count == 0) return null;
         if (count < 0) throw new InvalidDataException("Invalid NUI creature piece count.");
         return new ServerNuiViewport(NuiModelSource(width, height), default, width, height,
-            creature: (chat, id, count));
+            creature: (chat, id, count, appearance), right: right, left: left);
     }
 
     internal static ReadOnlySpan<DbId> NuiCreaturePieces(NuiModelView.IViewport viewport) =>
@@ -69,7 +70,8 @@ internal sealed partial class LiveArea
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
             ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false,
-            (ChatConnection Chat, uint Id, int Count)? creature = null)
+            (ChatConnection Chat, uint Id, int Count, int Appearance)? creature = null,
+            NuiItemIcons.WearModel? right = null, NuiItemIcons.WearModel? left = null)
         {
             _source = source;
             _model = model;
@@ -79,7 +81,7 @@ internal sealed partial class LiveArea
                 if (creature is { } actor)
                 {
                     _body = new Body();
-                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count);
+                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count, actor.Appearance, right, left);
                     _model = _body.Root;
                 }
                 else if (pieces.IsEmpty)
@@ -111,14 +113,39 @@ internal sealed partial class LiveArea
             catch { Dispose(); throw; }
         }
 
-        private DbId AddCreature(Body body, ChatConnection chat, uint id, int count)
+        private DbId AddCreature(Body body, ChatConnection chat, uint id, int count, int appearance,
+            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left)
         {
             DbId head = default;
+            var main = right == null ? default : chat.NuiHand(appearance, NuiModelGear.RightHand,
+                right.BaseItem, right.Models, right.Colors);
+            var off = left == null || main.OccupiesBoth ? default : chat.NuiHand(appearance, NuiModelGear.LeftHand,
+                left.BaseItem, left.Models, left.Colors);
+            // CX has already selected the hands. Preserve indices into the
+            // original admission even if an overridden hand has multiple parts.
+            int[]? indices = right == null && left == null ? null : new int[count];
+            int source = 0;
             // The live appearance owns the piece order, attachment indices and palettes.
             // Only this viewport owns the newly admitted objects.
             void Write(string model, string anchor, float scale, bool follow, string bitmap, bool isPlt,
                 string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope, int equipmentSlot)
             {
+                if (indices != null)
+                {
+                    if (equipmentSlot == NuiModelGear.RightHand && right != null ||
+                        equipmentSlot == NuiModelGear.LeftHand && (left != null || main.OccupiesBoth))
+                    {
+                        indices[source] = -1;
+                        return;
+                    }
+                    if (parentIndex >= 0)
+                    {
+                        if (parentIndex >= source || indices[parentIndex] < 0)
+                            throw new InvalidDataException("Invalid NUI equipment parent.");
+                        parentIndex = indices[parentIndex];
+                    }
+                    indices[source] = body.Pieces.Count;
+                }
                 AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
                     bitmap, isPlt, envmap, parentIndex, graft);
                 DbId piece = body.Pieces[^1];
@@ -133,12 +160,31 @@ internal sealed partial class LiveArea
                 }
             }
 
-            for (int i = 0; i < count; ++i)
+            for (; source < count; ++source)
+                chat.NuiCreaturePiece(id, source, Write);
+
+            void Attach(NuiItemIcons.WearModel item,
+                (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) hand)
             {
-                chat.NuiCreaturePiece(id, i, Write);
-                if (body.Pieces.Count != i + 1)
-                    throw new InvalidDataException("Incomplete NUI creature appearance.");
+                // As on the live actor, a skeleton without this attachment
+                // cannot hold the item. Never bind it at the scene origin.
+                if (DbAnim.PartByName(body.Root, hand.Anchor) < 0) return;
+                int first = body.Pieces.Count;
+                foreach (string model in item.Names)
+                {
+                    bool secondary = hand.OccupiesBoth && body.Pieces.Count > first;
+                    AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model,
+                        secondary ? "root" : hand.Anchor, hand.Scale, false, "", false, "",
+                        secondary ? first : 0, false);
+                    DbId piece = body.Pieces[^1];
+                    SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
+                    if (hand.Layered && _source.StorageKind(model, 6) != 0) ItemPaletteSlots(piece, model);
+                    if (hand.Rows.Length > 0) SetDyeRows(piece, hand.Rows);
+                }
             }
+
+            if (right != null) Attach(right, main);
+            if (left != null && !main.OccupiesBoth) Attach(left, off);
             PoseBody(body, Vector3.Zero, Quaternion.Identity);
             return head;
         }
