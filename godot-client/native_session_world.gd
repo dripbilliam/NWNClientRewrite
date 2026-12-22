@@ -3114,7 +3114,7 @@ func probe_profile_name(value: String) -> bool:
 func probe_browser_click(dialog, tag: String, expected: int) -> bool:
 	if closing or not is_instance_valid(_alloy_renderer): return false
 	if is_instance_valid(world) and (OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") != "1" \
-			or _alloy_renderer._level_panel != dialog): return false
+			or (_alloy_renderer._level_notice if is_instance_valid(_alloy_renderer._level_notice) else _alloy_renderer._level_panel) != dialog): return false
 	if not is_instance_valid(dialog) or not dialog.is_visible_in_tree(): return false
 	var box: Rect2=dialog.bounds(tag)
 	if not box.has_area() or not box.is_finite(): return false

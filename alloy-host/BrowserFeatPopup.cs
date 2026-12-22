@@ -80,8 +80,9 @@ internal sealed partial class LiveArea
 
         private void AddFeatGroupRow(int index, string name)
         {
-            if (_requested || index < 0 || index >= _featGroupCount || index != DescriptionDoc.LineCount ||
-                string.IsNullOrWhiteSpace(name))
+            // A custom feat may have an empty localized name. Keep its actual
+            // line in CX so later picks still refer to the same feat IDs.
+            if (_requested || index < 0 || index >= _featGroupCount || index != DescriptionDoc.LineCount)
                 throw new InvalidDataException("Invalid or out-of-order feat group entry.");
             var bytes = WindowInputs.EncodeChat(name);
             TextSlots.AddLine(FeatText, bytes);

@@ -44,7 +44,9 @@ static func _select(session, pane, index: int) -> String:
 			if pane.state.selected != index: return "Class row did not receive the pick"
 			return ""
 		var before: int = pane._lists[0].top
-		for down in [true, false]: Pointer._button(session.root, viewport.get_center(), down, MOUSE_BUTTON_WHEEL_DOWN)
+		var shown: Dictionary = session._alloy_renderer.stats().levelPanel.classChoice
+		var wheel := MOUSE_BUTTON_WHEEL_UP if index * int(shown.step) < before else MOUSE_BUTTON_WHEEL_DOWN
+		for down in [true, false]: Pointer._button(session.root, viewport.get_center(), down, wheel)
 		if before == pane._lists[0].top: return "Class would not scroll to the requested row"
 		await RenderingServer.frame_post_draw
 	return "Class row outside the installed list"
@@ -53,6 +55,29 @@ static func _stale(view: int) -> bool:
 	var pick: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
 	var key: Variant = ClassDB.class_call_static(&"NwnAlloy", &"level_presented", view)
 	return pick is String and "Stale" in pick and key is String and "Stale" in key
+
+static func _title(runtime, pane, panel: Dictionary, controls: Dictionary, evidence: Dictionary, expected_ref: int) -> String:
+	var front = runtime.frontend
+	var ref: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_ref", pane.view, 4)
+	if ref != expected_ref: return "Missing installed Level Up title"
+	var base: String = pane.text_owner.raw({"strRef":ref})
+	var payload: Dictionary = runtime.source_title_payload(front.ticket)
+	var title := base
+	if payload.ready:
+		var composed := preload("res://systems/native_data/level_up_title_context.gd").compose(
+				payload.parts, payload.classes, base, payload.tables, payload.text)
+		if not composed.ready or composed.text == base: return "Could not compose disclosed Level Up title"
+		title = composed.text
+	elif runtime.source_title_context.captured_name != null or payload.reason != "Received name branch was not supplied.":
+		return "Unexpected Level Up title context"
+	var encoded := Encoding.encode(title, 0, true, true)
+	evidence.title = {"context":payload.ready, "reason":payload.get("reason", ""),
+			"base":base.length(), "prefixed":title != base, "expected":encoded.bytes.size() if encoded.ready else -1,
+			"actual":panel.titleBytes, "text":controls[4].text}
+	if base.is_empty() or title != front.level_caption(front.ticket, base) or not encoded.ready or controls[4].text <= 0 \
+			or panel.titleBytes != encoded.bytes.size():
+		return "Level Up did not publish the current contextual title"
+	return ""
 
 static func _attributes(check, world, visit: Dictionary, owner, before: Array) -> String:
 	var session = check.session
@@ -71,8 +96,8 @@ static func _attributes(check, world, visit: Dictionary, owner, before: Array) -
 				or owner.submitting or before != _facts(owner.desktop):
 			return "Level Up lost the original request or changed the actor before Cancel"
 		if draft.class_preparing: continue
-		if front.stage != "attributes" or draft.class_id != proof.recommended:
-			return "Recommended Class did not advance to Attributes"
+		if front.stage != "attributes" or draft.class_id != proof.chosen:
+			return "Chosen Class did not advance to Attributes"
 		var pane = front.alloy_dialog()
 		if pane == null or not pane.available() or pane.recommendation_busy or draft.recommendation_pending: continue
 		var draw: Dictionary = session._alloy_renderer.stats()
@@ -144,7 +169,7 @@ static func _attributes(check, world, visit: Dictionary, owner, before: Array) -
 			"recommend":
 				var selected: int = model.selectedAbility
 				if model.points != 0 or selected < 0 or selected >= 6 or model.scores[selected] != initial[selected] + 1:
-					return "The current Wizard's recommendation did not spend its one point"
+					return "The active class recommendation did not spend its one point"
 				evidence.recommended = selected
 				return ""
 	return "Level Attributes interrupted"
@@ -190,7 +215,7 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 				or not runtime.owns() or not owner.ui.wanted or owner.ui.visible or owner.ui.body != null \
 				or owner.submitting or before != _facts(owner.desktop):
 			return "Level Skills lost the original request or changed the actor"
-		if front.stage != "skills" or draft.class_id != proof.recommended \
+		if front.stage != "skills" or draft.class_id != proof.chosen \
 				or draft.attributes.selected != proof.attributes.recommended or not draft.current(front.ticket):
 			return "Level Skills lost the accepted class, ability or ticket"
 		var pane = front.alloy_dialog()
@@ -217,25 +242,8 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 			if pane.view == proof.attributes.view or not _stale(proof.attributes.view) or pane.selected != -1 \
 					or native.cost != "" or draft.skills.ranks != draft.skills.baseline or model.points != draft.skills.initial_points:
 				return "Attributes did not retire into a fresh Skills draft"
-			var ref: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_ref", pane.view, 4)
-			if ref != 396: return "Missing installed Skills title"
-			var base: String = pane.text_owner.raw({"strRef":ref})
-			var payload: Dictionary = runtime.source_title_payload(front.ticket)
-			var title := base
-			if payload.ready:
-				var composed := preload("res://systems/native_data/level_up_title_context.gd").compose(
-						payload.parts, payload.classes, base, payload.tables, payload.text)
-				if not composed.ready or composed.text == base: return "Could not compose disclosed Skills title"
-				title = composed.text
-			elif runtime.source_title_context.captured_name != null or payload.reason != "Received name branch was not supplied.":
-				return "Unexpected Level Skills title context"
-			var encoded := Encoding.encode(title, 0, true, true)
-			evidence.title = {"context":payload.ready, "reason":payload.get("reason", ""),
-					"base":base.length(), "prefixed":title != base, "expected":encoded.bytes.size() if encoded.ready else -1,
-					"actual":panel.titleBytes, "text":controls[4].text}
-			if base.is_empty() or title != front.level_caption(front.ticket, base) or not encoded.ready or controls[4].text <= 0 \
-					or panel.titleBytes != encoded.bytes.size():
-				return "Level Skills did not publish the current contextual title"
+			var issue := _title(runtime, pane, panel, controls, evidence, 396)
+			if not issue.is_empty(): return issue
 			var choice := _skill_index(model)
 			if choice < 0: return "No affordable skill below maximum rank"
 			var id: int = model.entries[choice].id
@@ -312,6 +320,66 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 					if not session.probe_browser_click(pane, "recommendbutton", 2): return "Level Skills Recommend missed"
 					evidence.step = "recommend"
 	return "Level Skills interrupted"
+
+static func _feats(check, world, visit: Dictionary, owner, before: Array, skills) -> String:
+	var session = check.session
+	var runtime = owner.source_runtime
+	var draft = runtime.source_owner
+	var front = runtime.frontend
+	var proof: Dictionary = visit.levelClass
+	var captured: Dictionary = draft.snapshot()
+	if not captured.get("ready", false) or captured.source.bonus < 1 or not skills._is_button(0):
+		return "The current Fighter draft has no usable bonus feat"
+	var evidence := {"success":false, "step":"opening", "normal":captured.source.normal, "bonus":captured.source.bonus}
+	proof.feats = evidence
+	proof.skills.step = "accepted"
+	proof.step = "feats"
+	if not session.probe_browser_click(skills, "okbutton", 0): return "Level Skills OK missed"
+	var probe := preload("res://tools/alloy/level_feats_check.gd").new()
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or session.closing or owner.token != proof.token \
+				or not runtime.owns() or not owner.ui.wanted or owner.ui.visible or owner.ui.body != null \
+				or owner.submitting or before != _facts(owner.desktop):
+			return "Level Feats lost the original request or changed the actor"
+		if front.stage != "feats" or not draft.current(front.ticket) or draft.class_id != proof.chosen \
+				or draft.attributes.selected != proof.attributes.recommended or draft.feats.private_ranks != draft.skills.ranks:
+			return "Level Feats lost the accepted Class, Attributes, Skills or ticket"
+		var pane = front.alloy_dialog()
+		if pane == null or pane.busy or draft.recommendation_pending: continue
+		var draw: Dictionary = session._alloy_renderer.stats()
+		var panel: Variant = draw.get("levelPanel")
+		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
+		if pane is Control or pane.level_stage != "feats" or "assets" in pane or "icons" in pane \
+				or panel.role != 25 or panel.scene <= 0 or panel.panel <= 0 or panel.camera <= 0 \
+				or not panel.get("feats") is Dictionary or draw.get("preBrowser") != null \
+				or (evidence.has("view") and pane.view != evidence.view):
+			return "Level Feats lost its CX panel"
+		if not pane.model.get("ready", false) or pane.model != draft.feats.model(draft.tables, draft.text) \
+				or pane.model.selected != draft.feats.selected:
+			return "Level Feats eligibility or selection diverged from the accepted draft"
+		if front.alloy_notice() != null:
+			var issue := probe.modal(session, pane, draw, evidence)
+			if not issue.is_empty(): return issue
+			continue
+		if not pane.available() or panel.issued <= 0: continue
+		if not pane.modal_lease.admits() or not draw.levelShown or draw.levelNotice != null \
+				or panel.pending or skills.view > 0 or skills.presented or skills.modal_lease.active:
+			return "Skills or a child retained Level Feats input"
+		var controls := {}
+		for control in panel.controls: controls[int(control.slot)] = control
+		if not controls[4].drawn or not controls[5].drawn: continue
+		if evidence.step == "opening":
+			if pane.view == proof.skills.view or not _stale(proof.skills.view):
+				return "Skills did not retire under Feats"
+			var title_issue := _title(runtime, pane, panel, controls, evidence, 397)
+			if not title_issue.is_empty(): return title_issue
+			evidence.merge({"view":pane.view, "skillsStale":true, "titleBytes":panel.titleBytes})
+		evidence.presents = panel.presents
+		var problem := probe.advance(session, pane, draw, controls, evidence)
+		if not problem.is_empty(): return problem
+		if evidence.step == "cancel": return ""
+	return "Level Feats interrupted"
 
 static func run(check, world, visit: Dictionary) -> String:
 	if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
@@ -432,19 +500,35 @@ static func run(check, world, visit: Dictionary) -> String:
 				while check.is_processing() and not session.closing and pane.is_current() and not pane.available():
 					await RenderingServer.frame_post_draw
 				if not pane.available(): return "Class did not present the recommended choice"
-				if "-attributes-" in str(session.args.report).get_file():
+				var route := str(session.args.report).get_file()
+				proof.chosen = pane.state.selected_class()
+				if "-attributes-" in route:
 					var classes: Array = owner.snapshot.classes
 					if classes.size() != 1 or classes[0].level != 15 or classes[0].id != proof.recommended \
 							or not pane.state.can_accept() or pane.view != proof.view:
 						return "The Class recommendation does not match the installed Wizard"
+					if "-attributes-skills-feats-" in route:
+						var fighter := -1
+						for index in rows.size():
+							if rows[index].id == 4 and rows[index].enabled: fighter = index
+						if fighter < 0: return "No server-approved Fighter choice"
+						issue = await _select(session, pane, fighter)
+						if not issue.is_empty(): return issue
+						await RenderingServer.frame_post_draw
+						while check.is_processing() and not session.closing and pane.is_current() and not pane.available():
+							await RenderingServer.frame_post_draw
+						if not pane.available() or pane.view != proof.view or not pane.state.can_accept() \
+								or pane.state.selected_class() != 4 or renderer.stats().levelPanel.classChoice.selected != fighter:
+							return "CX did not select the approved Fighter for a bonus feat"
+						proof.chosen = pane.state.selected_class()
 					proof.step = "attributes"
-					if not session.probe_browser_click(pane, "okbutton", 0): return "Wizard Class OK missed"
+					if not session.probe_browser_click(pane, "okbutton", 0): return "Level Class OK missed"
 					issue = await _attributes(check, world, visit, owner, before)
 					if not issue.is_empty(): return issue
 					pane = front.alloy_dialog()
 					if pane == null or not pane.available() or pane.view != proof.attributes.view:
 						return "Attributes did not retain its current view"
-					if "-skills-" in str(session.args.report).get_file():
+					if "-skills-" in route:
 						if proof.attributes.recommended < 0 or not pane._is_button(0):
 							return "Skills requires a spent Attributes recommendation"
 						proof.attributes.step = "accepted"
@@ -454,8 +538,15 @@ static func run(check, world, visit: Dictionary) -> String:
 						if not issue.is_empty(): return issue
 						pane = front.alloy_dialog()
 						if pane == null or not pane.available() or pane.view != proof.skills.view:
-							return "Skills did not retain its current view for Cancel"
-						proof.skills.step = "cancel"
+							return "Skills did not retain its current view"
+						if "-attributes-skills-feats-" in route:
+							issue = await _feats(check, world, visit, owner, before, pane)
+							if not issue.is_empty(): return issue
+							pane = front.alloy_dialog()
+							if pane == null or not pane.available() or pane.view != proof.feats.view:
+								return "Feats did not retain its current view for Cancel"
+						else:
+							proof.skills.step = "cancel"
 					else:
 						proof.attributes.step = "cancel"
 				if not session.probe_browser_click(pane, "cancelbutton", 1): return "Level Up Cancel missed"
@@ -467,7 +558,8 @@ static func run(check, world, visit: Dictionary) -> String:
 				if panel != null: continue
 				var retired: int = proof.attributes.view if proof.has("attributes") else proof.view
 				if proof.has("skills"): retired = proof.skills.view
-				if draw.levelRetired != retired or draw.levelShown or not _stale(retired):
+				if proof.has("feats"): retired = proof.feats.view
+				if draw.levelRetired != retired or draw.levelShown or draw.get("levelNotice") != null or not _stale(retired):
 					return "Expected retired Level Up view %s, got %s" % [retired, draw.levelRetired]
 				if proof.has("attributes"):
 					proof.attributes.staleRejected = true
@@ -475,6 +567,9 @@ static func run(check, world, visit: Dictionary) -> String:
 				if proof.has("skills"):
 					proof.skills.staleRejected = true
 					proof.skills.step = "retired"
+				if proof.has("feats"):
+					proof.feats.staleRejected = true
+					proof.feats.step = "retired"
 				proof.staleRejected = true
 				if sheet.wanted and not _record_key(desktop, window): return "Character sheet lost key binding"
 				proof.step = "closed"
@@ -482,6 +577,7 @@ static func run(check, world, visit: Dictionary) -> String:
 				if sheet.wanted or draw.get("characterSheet") != null: continue
 				if proof.has("attributes"): proof.attributes.success = true
 				if proof.has("skills"): proof.skills.success = true
+				if proof.has("feats"): proof.feats.success = true
 				proof.success = true
 				return ""
 	return "Level Up interrupted"

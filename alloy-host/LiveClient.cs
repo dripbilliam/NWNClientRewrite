@@ -111,7 +111,8 @@ public static unsafe partial class LiveClient
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 loginProfiles = _loginPanel?.Stats, loginRetired = _loginRetired,
-                levelPanel = _levelPanel?.Stats, levelRetired = _levelRetired, levelShown = _levelShown,
+                levelPanel = _levelPanel?.Stats, levelRetired = _levelRetired, levelShown = _levelShown && _levelNotice == null,
+                levelNotice = _levelNotice?.Stats, levelNoticeRetired = _levelNoticeRetired, levelNoticeShown = _levelShown && _levelNotice != null,
                 preBrowser = _preBrowser?.Stats, preBrowserRetired = _preBrowserRetired,
                 preNotice = _preNotice?.Stats, preNoticeRetired = _preNoticeRetired,
                 movie = MovieStats, startupSplash = _startupSplash?.Stats, preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
@@ -486,7 +487,11 @@ public static unsafe partial class LiveClient
                 {
                     area.PartyPresented();
                     area.ConversationPresented();
-                    if (LevelActive) _levelPanel!.Presented();
+                    if (LevelActive)
+                    {
+                        _levelPanel!.Presented(_levelNotice != null);
+                        _levelNotice?.Presented();
+                    }
                     area.OptionsPresented();
                     area.KeysPresented();
                     area.VideoPresented();

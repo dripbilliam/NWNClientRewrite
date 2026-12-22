@@ -21,7 +21,8 @@ const SourceTitle=preload("res://systems/native_data/level_up_title_presentation
 const ALLOY_PAGES = {
 	"class": preload("res://tools/alloy/cx_level_class.gd"),
 	"attributes": preload("res://tools/alloy/cx_creation_attributes.gd"),
-	"skills": preload("res://tools/alloy/cx_creation_skills.gd")
+	"skills": preload("res://tools/alloy/cx_creation_skills.gd"),
+	"feats": preload("res://tools/alloy/cx_creation_feats.gd")
 }
 var alloy_owner
 var painter
@@ -85,12 +86,19 @@ func bind_modal(key: String,pane) -> void:
 	pane.set_modal_owner(modal_order,"other")
 	if is_instance_valid(modal_surfaces):modal_surfaces.bind_layer(pane,self)
 	if key=="feats":
+		if alloy_owner != null:
+			if is_instance_valid(modal_surfaces): modal_surfaces.bind_layer(pane.popup,self)
+			return
 		pane.info_popup.set_modal_order(modal_order);pane.group_popup.set_modal_order(modal_order)
 		if is_instance_valid(modal_surfaces):modal_surfaces.bind_layer(pane.info_popup,self);modal_surfaces.bind_layer(pane.group_popup,self)
 func alloy_dialog():
 	if closed or alloy_owner == null or not wanted or not ALLOY_PAGES.has(stage) or not surface.visible: return null
 	var pane = panes.get(stage)
 	return pane if is_instance_valid(pane) and pane.is_current() else null
+
+func alloy_notice():
+	var pane = alloy_dialog()
+	return pane.level_notice() if pane != null and stage == "feats" else null
 
 func ensure_pane(key: String):
 	if panes.has(key):return panes[key]
@@ -102,7 +110,7 @@ func ensure_pane(key: String):
 			"attributes":
 				pane.finished.connect(attributes_result)
 				pane.action_requested.connect(attributes_action)
-			"skills":
+			"skills","feats":
 				pane.finished.connect(middle_result.bind(key))
 				pane.action_requested.connect(middle_action.bind(key))
 		surface.add_child(pane)

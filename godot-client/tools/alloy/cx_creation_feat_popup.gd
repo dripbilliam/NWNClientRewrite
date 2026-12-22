@@ -39,7 +39,11 @@ func _catalog_current() -> bool:
 	return is_instance_valid(_chooser) and is_instance_valid(catalog) and catalog == _chooser.catalog
 
 func _owns_ticket() -> bool:
-	if not art_ready() or scope.is_empty(): return false
+	if not is_instance_valid(_chooser) or not art_ready() or scope.is_empty(): return false
+	# The parent owns the level-up request. The modal has a narrower ticket
+	# for that exact row, retained only while the parent's model is current.
+	if not level_stage.is_empty() and (_chooser.level_stage != level_stage or catalog != _chooser.catalog \
+			or role not in [INFO, GROUP]): return false
 	return _chooser.popup == self and _chooser.is_current() and (role == OK_SCROLL or not _chooser.busy) \
 			and _chooser.popup_identity == scope and data_text == _chooser.data_text
 
@@ -91,7 +95,7 @@ func _publish_group() -> String:
 	for index in children.size():
 		issue = ClassDB.class_call_static(BACKEND, &"pre_list_row", view, 0, index, 1,
 				children[index].name, "", "", "", "", "")
-		if not issue.is_empty(): return issue
+		if not issue.is_empty(): return "Feat %d in group %d: %s" % [children[index].id, entry.id, issue]
 	_rows_dirty = false
 	return ""
 

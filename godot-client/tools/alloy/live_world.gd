@@ -295,8 +295,24 @@ var _login_revision := -1
 var _level_panel
 var _level_view := -1
 var _level_revision := -1
+var _level_notice
+var _level_child_view := -1
+var _level_child_revision := -1
+
+func _release_level_notice() -> bool:
+	if _level_child_view <= 0: return true
+	if is_instance_valid(_level_notice):
+		_level_notice.cancel_input()
+		_level_notice.presented = false
+		_level_notice.view = -1
+	var view := _level_child_view
+	_level_child_view = -1
+	_level_child_revision = -1
+	_level_notice = null
+	return _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_close", view))
 
 func _release_level() -> bool:
+	if not _release_level_notice(): return false
 	if _level_view <= 0: return true
 	if is_instance_valid(_level_panel):
 		_level_panel.cancel_input()
@@ -311,10 +327,14 @@ func _release_level() -> bool:
 func _sync_level(epoch: int, controlled: int) -> bool:
 	var ui = get_tree().gameplay_ui
 	var panel = null
+	var notice = null
 	if is_instance_valid(ui) and not ui.closed and ui.presentation_admitted and is_instance_valid(ui.desktop):
 		var level = ui.desktop.level_owner
 		if is_instance_valid(level) and level.ui.wanted and is_instance_valid(level.source_runtime):
 			panel = level.source_runtime.frontend.alloy_dialog()
+			notice = level.source_runtime.frontend.alloy_notice()
+	if _level_child_view > 0 and (notice == null or notice != _level_notice or notice.revision != _level_child_revision):
+		if not _release_level_notice(): return false
 	if _level_view > 0 and (panel == null or panel != _level_panel or panel.revision != _level_revision):
 		if not _release_level(): return false
 	if panel == null: return true
@@ -326,12 +346,26 @@ func _sync_level(epoch: int, controlled: int) -> bool:
 		_level_revision = panel.revision
 		panel.view = _level_view
 		if not _accept(panel.admit()): return false
-	return _accept(panel.sync())
+	if not _accept(panel.sync()): return false
+	if notice == null: return true
+	if _level_child_view <= 0:
+		_main_serial += 1
+		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_open", _level_view, _main_serial, notice.role)): return false
+		_level_panel.presented = false
+		_level_notice = notice
+		_level_child_view = _main_serial
+		_level_child_revision = notice.revision
+		notice.view = _level_child_view
+		if not _accept(notice.admit()): return false
+	return _accept(notice.sync())
 
 func _level_presented(visible: bool) -> void:
+	if is_instance_valid(_level_notice):
+		_level_notice.presented = visible and _level_child_view == _level_notice.view \
+			and _level_child_revision == _level_notice.revision and _level_notice.is_current()
 	if is_instance_valid(_level_panel):
-		_level_panel.presented = visible and _level_view == _level_panel.view and _level_revision == _level_panel.revision \
-			and _level_panel.is_current()
+		_level_panel.presented = visible and _level_child_view <= 0 and _level_view == _level_panel.view \
+			and _level_revision == _level_panel.revision and _level_panel.is_current()
 
 
 func _release_profiles(retiring := false) -> bool:
@@ -2404,7 +2438,8 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		return false
 	_profiles_presented(not _loading_owner)
 	if _level_view > 0:
-		var shown: Variant = ClassDB.class_call_static(BACKEND, &"level_presented", _level_view)
+		var top := _level_child_view if _level_child_view > 0 else _level_view
+		var shown: Variant = ClassDB.class_call_static(BACKEND, &"level_presented", top)
 		if not shown is int:
 			_level_presented(false)
 			return _accept(shown)

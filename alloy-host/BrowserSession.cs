@@ -25,7 +25,7 @@ public static unsafe partial class LiveClient
 
     private static LiveArea.BrowserPanel RequireBrowser(int view, bool presented = false, bool allowLevel = false)
     {
-        if (allowLevel && _levelPanel?.View == view) return RequireLevel(view);
+        if (allowLevel && (_levelPanel?.View == view || _levelNotice?.View == view)) return RequireLevel(view);
         if (_loginPanel?.View == view) return RequireLogin(view, presented);
         RequirePregame(_preMain?.View ?? _preBrowser?.View ?? -1);
         var panel = _preNotice?.View == view ? _preNotice : _preBrowser;
@@ -36,7 +36,7 @@ public static unsafe partial class LiveClient
 
     private static bool BrowserPresented(LiveArea.BrowserPanel panel) =>
         _window?.Aligned == true && (_loginPanel != null ? panel == _loginPanel && _loginShown :
-                                     panel == _levelPanel ? LevelCanPick :
+                                     panel == _levelPanel || panel == _levelNotice ? panel == (_levelNotice ?? _levelPanel) && LevelCanPick :
                                      panel == _preNotice ? _preNoticeShown : _preBrowserShown);
 
     private static void DropNotice()
@@ -66,6 +66,11 @@ public static unsafe partial class LiveClient
         {
             if (view <= parentView || view <= Math.Max(_preBrowserRetired, _preNoticeRetired) || role is not (>= 2 and <= 4 or 14 or 18 or 26 or 27 or 32))
                 throw new InvalidOperationException("Stale browser dialog admission.");
+            if (_levelPanel?.View == parentView)
+            {
+                OpenLevelNotice(parentView, view, role);
+                return 0;
+            }
             if (_preBrowser != null)
             {
                 // Each nested dialog belongs to its own admitted parent.
@@ -195,7 +200,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, InputBit(busy), feats: (availableSelected, knownSelected));
+            RequireBrowser(view, allowLevel: true).Place(x, y, pressed, hover, -1, enabled, InputBit(busy), feats: (availableSelected, knownSelected));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -449,6 +454,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
+            if (_levelNotice?.View == view) { RequireOwner(); DropLevelNotice(); return 0; }
             if (_levelPanel?.View == view) { RequireOwner(); DropLevel(); return 0; }
             var panel = RequireBrowser(view);
             if (panel == _loginPanel) { DropLogin(); return 0; }

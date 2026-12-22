@@ -35,6 +35,13 @@ func setup_lists(creator, frontend, text, base_catalog, panel_role: int, owner_n
 	popup.setup(creator, frontend, text, base_catalog, self)
 	popup.finished.connect(popup_result)
 
+func configure_level(stage: String) -> void:
+	super.configure_level(stage)
+	popup.configure_level(stage)
+
+func level_notice():
+	return popup if not level_stage.is_empty() and is_instance_valid(popup) and popup.is_current() else null
+
 func set_modal_owner(order, kind: String = "") -> void:
 	super.set_modal_owner(order, kind)
 	if is_instance_valid(popup): popup.set_modal_owner(order, "other")
@@ -46,7 +53,7 @@ func set_context(value: Dictionary, recommended: bool, active_text, ticket: Arra
 	model = value
 	can_recommend = recommended
 	data_text = active_text
-	catalog = _creator.ui.catalog
+	if level_stage.is_empty(): catalog = _creator.ui.catalog
 	selected = {"available":-1, "known":-1}
 
 func _catalog_current() -> bool:
@@ -76,10 +83,11 @@ func close() -> void:
 	if is_instance_valid(popup): popup.close()
 	model = {}
 
-func set_busy(value: bool) -> void:
+func set_busy(value: bool, _message: String = "") -> void:
 	if not is_current() or value == busy: return
 	retire_input()
 	busy = value
+	if not level_stage.is_empty(): presented = false
 
 func _blocked() -> bool:
 	return (busy and not _is_button(1)) or super._blocked()
@@ -191,6 +199,8 @@ func _is_row_hit(slot: int) -> bool:
 			and slot % ROW_STRIDE < model[KINDS[_list_index(slot)]].size()
 
 func _is_button(slot: int) -> bool:
+	# In Level Up only the child dialog can cover Cancel during a recommendation.
+	if level_stage == "feats" and slot == 1: return not popup.wanted
 	if busy or popup.wanted or not model.get("ready", false): return false
 	match slot:
 		0: return model.get("canAccept", false)

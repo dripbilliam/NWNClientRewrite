@@ -897,7 +897,9 @@ func _input(event: InputEvent) -> void:
 	if is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.level_owner):
 		var owner = ui.desktop.level_owner
 		if owner.ui.wanted and is_instance_valid(owner.source_runtime):
-			var pane = owner.source_runtime.frontend.alloy_dialog()
+			var front = owner.source_runtime.frontend
+			var pane = front.alloy_notice()
+			if pane == null: pane = front.alloy_dialog()
 			if pane != null and pane.level_input(event):
 				get_viewport().set_input_as_handled()
 				return

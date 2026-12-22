@@ -10,20 +10,21 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    // Each in-game level-up stage borrows the current area catalog. It has
-    // no pregame owner and cannot admit a second browser or notice.
-    private static LiveArea.BrowserPanel? _levelPanel;
+    // The level-up stage and its optional modal share the active area catalog
+    // and controlled actor. Only the topmost presented view owns input.
+    private static LiveArea.BrowserPanel? _levelPanel, _levelNotice;
     private static LiveArea? _levelArea;
     private static uint _levelActor;
     private static DbId _levelRoot;
-    private static int _levelRetired;
+    private static int _levelRetired, _levelNoticeRetired;
     private static bool _levelShown;
     private static bool LevelCovered => LoadingActive || _loginPanel != null || _area?.OptionsActive == true;
 
     private static LiveArea.BrowserPanel RequireLevel(int view)
     {
         RequireOwner();
-        if (_levelPanel is not { } panel || panel.View != view || _area == null || _area != _levelArea ||
+        var panel = _levelNotice?.View == view ? _levelNotice : _levelPanel;
+        if (_levelPanel == null || panel == null || panel.View != view || _area == null || _area != _levelArea ||
             !_area.Ready || !GameGate.InModule || _resources == null || _ui == 0 ||
             !ReferenceEquals(_resources, TexRegistry.SessionSource) || !GuiPass.Capturing)
             throw new InvalidOperationException("Stale level-up window.");
@@ -38,7 +39,7 @@ public static unsafe partial class LiveClient
             var area = CurrentArea(generation, actor);
             if (_ui == 0 || !GameGate.InModule || _resources == null || !GuiPass.Capturing ||
                 !ReferenceEquals(_resources, TexRegistry.SessionSource) || !LiveArea.BrowserPanel.IsLevelRole(role) ||
-                _levelPanel != null || view <= _levelRetired || view <= (_loginPanel?.View ?? _loginRetired) ||
+                _levelPanel != null || view <= Math.Max(_levelRetired, _levelNoticeRetired) || view <= (_loginPanel?.View ?? _loginRetired) ||
                 view <= _preMainRetired || view <= _preBrowserRetired || view <= _preNoticeRetired)
                 throw new InvalidOperationException("Invalid level-up admission.");
             if (area.LevelRoot((uint)actor).IsNull) throw new InvalidOperationException("Missing controlled level-up actor.");
@@ -61,6 +62,15 @@ public static unsafe partial class LiveClient
             return 0;
         }
         catch (Exception error) { return Fail(error); }
+    }
+
+    private static void OpenLevelNotice(int parentView, int view, int role)
+    {
+        if (!RequireLevel(parentView).CanOpenLevelNotice(role) || _levelNotice != null ||
+            view <= _levelNoticeRetired || view <= (_loginPanel?.View ?? _loginRetired))
+            throw new InvalidOperationException("Invalid level-up notice admission.");
+        _levelNotice = new LiveArea.BrowserPanel(_resources!, view, role);
+        _levelShown = false;
     }
 
     internal static bool LevelActive => _levelPanel != null && !_levelRoot.IsNull;
@@ -90,7 +100,18 @@ public static unsafe partial class LiveClient
         DbId root = area.LevelRoot(_levelActor);
         if (root.IsNull) return;
         RequireLevel(_levelPanel.View).RequestView();
+        _levelNotice?.RequestView();
         _levelRoot = root;
+    }
+
+    private static void DropLevelNotice()
+    {
+        if (_levelNotice == null) return;
+        var notice = _levelNotice;
+        _levelNotice = null;
+        _levelShown = false;
+        _levelNoticeRetired = notice.View;
+        notice.Dispose();
     }
 
     private static void DropLevel()
@@ -103,7 +124,8 @@ public static unsafe partial class LiveClient
         _levelRoot = default;
         _levelShown = false;
         _levelRetired = panel.View;
-        panel.Dispose();
+        try { DropLevelNotice(); }
+        finally { panel.Dispose(); }
     }
 }
 

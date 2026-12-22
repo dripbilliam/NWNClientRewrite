@@ -183,7 +183,9 @@ func _labels(first := false) -> String:
 			var issue := _label(slot, caption)
 			if not issue.is_empty(): return issue
 	_text_revision = text_owner.revision
-	if not _has_help: return ""
+	if not _has_help:
+		if not level_stage.is_empty(): _help_revision = data_text.revision
+		return ""
 	var changed: bool = _help_revision != data_text.revision or _shown_help != help_refs
 	if changed:
 		_help_changed()

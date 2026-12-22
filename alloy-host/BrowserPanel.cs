@@ -48,8 +48,9 @@ internal sealed partial class LiveArea
 
         internal int View { get; }
         internal int Role { get; }
-        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes or Skills;
-        private bool PendingCancel => _levelUp && IsSkillChoice;
+        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes or Skills or Feats;
+        internal bool CanOpenLevelNotice(int role) => _levelUp && Role == Feats && role is FeatInfo or FeatGroup;
+        private bool PendingCancel => _levelUp && Role is Skills or Feats;
 
         internal BrowserPanel(SessionCatalog catalog, int view, int role, bool levelUp = false)
         {
@@ -800,7 +801,7 @@ internal sealed partial class LiveArea
                     classChoice = IsClassChoice ? ChooserStats : null,
                     packageChoice = IsPackageChoice ? ChooserStats : null,
                     skills = IsSkillChoice ? ChooserStats : null,
-                    titleBytes = _levelUp && IsSkillChoice && TextObjects.Of(_labels[4]) is { } title
+                    titleBytes = _levelUp && Role is Skills or Feats && TextObjects.Of(_labels[4]) is { } title
                         ? EditSelect.Joined(title).Length : (int?)null,
                     domains = IsDomains ? ChooserStats : null,
                     feats = Role == Feats ? FeatStats() : null,

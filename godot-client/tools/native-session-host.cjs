@@ -273,6 +273,7 @@ if(levelClassTrial&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_PLAYERS_PEER==
    Object.entries(process.env).some(([key,value])=>value==='1'&&/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&
     !['NWNANALOG_ALLOY_LEVEL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key))))
  throw Error('Level Class and Cancel require a private, untimed DensePerf HUD trial on 5135');
+const levelStockTrial=levelClassTrial&&run.includes('-stock-');
 const levelClassFile='../../FullDecomp/NwnRootInstall/data/lcv/wizard.bic';
 let levelClassAccount;
 const macroTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_MACRO_CHECK==='1';
@@ -1047,8 +1048,21 @@ async function finish(reason){
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
    if(report.levelClassTrial){
     const e=report.levelClassTrial,begin=e.operations[0],cancel=e.operations[1];
-    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills;
+    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills,feats=level?.feats;
+    const shownChild=(child,role)=>child?.view>feats.view&&child.role===role&&child.presents>0&&
+      child.covered===true&&child.stale===true;
     report.levelClassVerified=!!(functionalOnly&&level?.success===true&&level.staleRejected===true&&
+     (!levelStockTrial||e.stock===true&&(!run.includes('-feats-')||feats?.groupAvailable===true&&feats.emptyGroup===false&&feats.featLayer==='key'))&&
+     (!run.includes('-feats-')||skills?.success===true&&level.chosen===4&&feats?.success===true&&
+      feats.view>skills.view&&feats.skillsStale===true&&feats.staleRejected===true&&
+      feats.presents>0&&feats.titleBytes>0&&feats.bonus>0&&feats.available>0&&feats.known>0&&
+      Number.isInteger(feats.id)&&feats.id>=0&&feats.granted===true&&feats.removed===true&&feats.baselineProtected===true&&
+      shownChild(feats.info,26)&&feats.info.inputBytes>0&&feats.info.vertices>0&&
+      (feats.groupAvailable===false||feats.groupAvailable===true&&shownChild(feats.group,27)&&
+       feats.group.view>feats.info.view&&feats.group.count>0&&feats.group.lines===feats.group.count&&
+       (feats.emptyGroup?feats.blankRows?.length===feats.group.count&&feats.group.cancelled===true&&
+        feats.group.inputBytes===0&&feats.group.vertices===0&&!feats.group.clipped:
+        feats.group.clipped&&feats.group.inputBytes>0&&feats.group.vertices>0&&feats.group.selected>=0&&feats.group.selected<feats.group.count)))&&
      (!run.includes('-skills-')||attributes?.success===true&&skills?.success===true&&
       skills.view>attributes.view&&skills.attributesStale===true&&skills.staleRejected===true&&
       skills.titleBytes>0&&skills.title?.context===skills.title?.prefixed&&
@@ -2189,6 +2203,18 @@ async function finish(reason){
  if(directHandoffCheck){directHandoffFixture=await(await import('./native-direct-handoff-fixture.mjs')).read(directHandoffMode.directory);startup.userDirectory=directHandoffFixture.clientDirectory;startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};}
  if(creationDirectory){report.creationVaultFixture=await require('./native-creation-vault-fixture.cjs').read(creationDirectory);startup.userDirectory=path.join(report.creationVaultFixture.directory,'client');startup.settingsDirectory=startup.userDirectory;startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};await fs.mkdir(startup.userDirectory,{recursive:true});}
  if(creationReconnectFrom){const file=await fs.realpath(creationReconnectFrom),reports=await fs.realpath(path.join(project,'reports'));if(!file.startsWith(reports+path.sep)||!/^native-creation-[a-z0-9-]+\.json$/.test(path.basename(file))||(await fs.stat(file)).size>16*1024*1024)throw Error('Creation reconnect reference escapes its explicit accepted report');const bytes=await fs.readFile(file),previous=JSON.parse(bytes);if(!previous.success||!previous.creationProof?.success||!previous.creationTailExportProof?.success||!previous.creationPostAdmissionExportComplete||previous.endpoint!=='127.0.0.1:5129'||previous.creationVaultFixture?.descriptorSha256!==report.creationVaultFixture.descriptorSha256)throw Error('Creation reconnect reference is not accepted from this exact original vault');report.creationReconnectReference={file,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};}
+ if(levelStockTrial){
+  // Use only the installed game files when testing original feat choices.
+  // The normal trial still exercises enabled client archives against DensePerf.
+  const base=path.join(root,'.cache','alloy-host','level-resources');
+  await fs.mkdir(base,{recursive:true});
+  const client=path.join(base,run);
+  await fs.mkdir(client);
+  startup.userDirectory=client;
+  startup.settingsDirectory=client;
+  startup.settings={...startup.settings,modsDirectory:path.join(client,'workshop'),disabledMods:[]};
+  report.levelClassTrial.stock=true;
+ }
  if(levelSourceCheck){
   const fixture=await require('./native-level-up-source-server.cjs').read(levelSourceDirectory),client=path.join(fixture.directory,'client');await fs.mkdir(client,{recursive:true});startup.userDirectory=client;startup.settingsDirectory=client;startup.settings={...startup.settings,modsDirectory:path.join(client,'workshop'),disabledMods:[]};report.levelUpSourceServerFixture=fixture;
   const recipe=(await import('./native-level-up-source-fixture.mjs')).levelSourceCase(levelSourceName);levelSourceHarness=new(require('./native-level-up-source-check.cjs').SourceLevelUpCheck)(recipe);
@@ -2226,7 +2252,7 @@ async function finish(reason){
   }
  }
  settingsBroker=require('./settings-client.cjs').createSettingsClient({initial:startup.settings,onStatus:value=>{startup.settings=value;},fallbackKey:()=>savedKey});
- const settings=require('./settings-client.cjs').credentialSettings(settingsBroker,()=>startup.settings,()=>savedKey,{fixedResources:actionCheck||levelSourceCheck||scriptFloatingOwned||serverNuiFixture});
+ const settings=require('./settings-client.cjs').credentialSettings(settingsBroker,()=>startup.settings,()=>savedKey,{fixedResources:actionCheck||levelSourceCheck||scriptFloatingOwned||serverNuiFixture||levelStockTrial});
  if(playersPeer){
   // Two local clients must represent different players. Do not record
   // either account, identity or key in the trial report.
@@ -2855,11 +2881,11 @@ async function finish(reason){
    }
    if(actionCheck){if((!headlessPlayersCheck&&!report.nativeAdmission?.success)||details.name!=='GodotNativeLocalTest')throw Error('Owned action admission must pass through the native profile and Direct Connect controls');report.nativeAdmissionIdentity={name:details.name,...endpoint,admission:headlessPlayersCheck?'headless-protocol':'native-controls'};}
    const status=await settings.status();signal?.throwIfAborted();
-   // A settings refresh must not import ordinary Workshop overrides into the private NUI trial.
-   if(serverNuiFixture && (status.modsDirectory!==path.join(userDirectory,'workshop') ||
+   // Keep the same private catalog after settings refresh and rejoin.
+   if((serverNuiFixture||levelStockTrial) && (status.modsDirectory!==path.join(userDirectory,'workshop') ||
        !Array.isArray(status.disabledMods) || status.disabledMods.length))
-    throw Error('The isolated NUI resource selection changed at connection');
-   const modProfilePlan=localCheck?null:await activeModPlan(status);
+    throw Error('Isolated resource selection changed at connection');
+   const modProfilePlan=localCheck||levelStockTrial?null:await activeModPlan(status);
    signal?.throwIfAborted();
    const created=await createSession({install,...endpoint,name:details.name,credentials,userDirectory,cacheDirectory,modsDirectory:status.modsDirectory,disabledMods:status.disabledMods,modProfilePlan},connection,{signal});
    if(signal?.aborted||connection!==lobby.connection){await created.session.disconnect();throw Error('Cancelled native connection');}
@@ -3897,7 +3923,7 @@ async function finish(reason){
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  const movieExecutable = portableData ? path.join(root,'movie','electron.exe') : process.env.NWN_CLIENT_MOVIE_RUNTIME ?? path.join(root,'node_modules','electron','dist','electron.exe');
  const preworkSources={install,profileDirectory:userDirectory,modsDirectory:startup.settings.modsDirectory,disabledMods:startup.settings.disabledMods??[],cacheDirectory,nativeDirectory:path.join(userDirectory,'nwsync'),helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe'),movieExecutable,movieScript:path.join(project,'tools','native-movie-worker.cjs')};
- if(!localCheck&&!menuCheck&&!startupFeatureCheck){
+ if(!localCheck&&!menuCheck&&!startupFeatureCheck&&!levelStockTrial){
   const activePlan=await activeModPlan(startup.settings);
   if(activePlan)preworkSources.modProfilePlan=activePlan;
  }
