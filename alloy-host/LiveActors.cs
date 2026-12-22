@@ -128,9 +128,8 @@ internal sealed partial class LiveArea
         if (body.Posed || (root.IsNull && anchor.Length != 0) || !float.IsFinite(scale) || scale <= 0 ||
             (isPlt && string.IsNullOrWhiteSpace(bitmap)) || (body.IsItem && (follow || graft)))
             throw new InvalidDataException($"Invalid Alloy piece {id} ({model}, '{anchor}').");
-        // The producer selects an earlier model on this same actor. Never
-        // search sibling grafts for a similarly named anchor. A root rider
-        // (robe, cloak, bow component) keeps its own skeleton and bind map.
+        // A graft belongs to the wearer's composition. Independent riders
+        // (including weapon components) address one specific earlier model.
         DbId parent = default;
         int at = -1;
         if (root.IsNull)
@@ -143,25 +142,60 @@ internal sealed partial class LiveArea
             if ((uint)parentIndex >= (uint)body.Pieces.Count || !SceneDb.Objects.Valid(body.Pieces[parentIndex]))
                 throw new InvalidDataException($"Invalid actor {id} parent {parentIndex} for {model}.mdl.");
             parent = body.Pieces[parentIndex];
-            int owner = parent.Index;
-            at = anchor.Length == 0 || anchor.Equals("root", StringComparison.OrdinalIgnoreCase)
-                ? (SceneDb.ObjPartCount[owner] == 0 ? -1 : SceneDb.ObjPartFirst[owner])
-                : DbAnim.PartByName(parent, anchor);
-            if (at < 0 && optionalAnchor) return false;
-            if (at < 0 || !SceneDb.Parts.LiveAt(at) || SceneDb.PartObj[at] != parent)
-                throw new InvalidDataException($"Actor {id} model {parentIndex} has no '{anchor}' anchor for {model}.mdl.");
-            if (graft) RequireChildSlot(root);
+            if (graft)
+            {
+                if (follow || optionalAnchor || anchor.Length == 0)
+                    throw new InvalidDataException($"Invalid graft inputs for {model}.mdl.");
+                RequireChildSlot(root);
+            }
+            else
+            {
+                int owner = parent.Index;
+                at = anchor.Length == 0 || anchor.Equals("root", StringComparison.OrdinalIgnoreCase)
+                    ? (SceneDb.ObjPartCount[owner] == 0 ? -1 : SceneDb.ObjPartFirst[owner])
+                    : DbAnim.PartByName(parent, anchor);
+                if (at < 0 && optionalAnchor) return false;
+                if (at < 0 || !SceneDb.Parts.LiveAt(at) || SceneDb.PartObj[at] != parent)
+                    throw new InvalidDataException($"Actor {id} model {parentIndex} has no '{anchor}' anchor for {model}.mdl.");
+            }
         }
         body.Pieces.EnsureCapacity(body.Pieces.Count + 1);
-        nint shell;
         byte[] key = System.Text.Encoding.UTF8.GetBytes(model + "\0");
-        fixed (byte* name = key) shell = LiveClient.NewAurObject((nint)name, 0, 0);
-        if (shell == 0) throw new InvalidDataException($"Alloy refused {model}.mdl.");
-        DbId obj = Facade.ObjectId(shell);
-        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException($"Invalid CX object for {model}.mdl.");
+        DbId obj;
+        nint shell;
+        if (graft)
+        {
+            // Gob::Append owns the new tree. It returns success, and publishes
+            // the actual new object at the head of the wearer's owned pieces.
+            nint wearer = Facade.ObjectShell(root);
+            if (wearer == 0) throw new InvalidDataException($"Missing wearer for {model}.mdl.");
+            var append = (delegate* unmanaged<nint, nint, nint, int>)GobSlot(wearer, 45);
+            var before = SceneDb.Pieces(root);
+            DbId previousHead = before.MoveNext() ? before.Current : default;
+            fixed (byte* name = key, socket = System.Text.Encoding.UTF8.GetBytes(anchor + "\0"))
+                if (append(wearer, (nint)name, (nint)socket) != 1)
+                    throw new InvalidDataException($"CX refused actor {id} graft {model}.mdl on '{anchor}'.");
+            var pieces = SceneDb.Pieces(root);
+            if (!pieces.MoveNext() || pieces.Current == previousHead)
+                throw new InvalidOperationException($"CX did not publish actor {id} graft {model}.mdl.");
+            obj = pieces.Current;
+            at = SceneDb.ObjAttachPart[obj.Index];
+            shell = Facade.ObjectShell(obj);
+        }
+        else
+        {
+            fixed (byte* name = key) shell = LiveClient.NewAurObject((nint)name, 0, 0);
+            if (shell == 0) throw new InvalidDataException($"Alloy refused {model}.mdl.");
+            obj = Facade.ObjectId(shell);
+            if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException($"Invalid CX object for {model}.mdl.");
+        }
         try
         {
             int o = obj.Index;
+            if (graft && (shell == 0 || SceneDb.ObjSeamAppendOwner[o] != root ||
+                    at < 0 || !SceneDb.Parts.LiveAt(at) || SceneDb.PartObj[at] != parent ||
+                    SceneDb.ObjScene[o] != scene || !DbAnim.Grafted(o)))
+                throw new InvalidDataException($"Wrong CX graft owner for {model}.mdl.");
             var def = RequireActorModel(obj);
             // Resolve a .lod's primary before testing the physical graft.
             foreach (var previous in body.Pieces)
@@ -175,35 +209,33 @@ internal sealed partial class LiveArea
             if (ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
                 throw new InvalidDataException($"CX refused scale for {model}.mdl.");
             if (root.IsNull) ObjectSlots.JoinScene(obj, shell, scene, sceneShell);
-            else
+            else if (!graft)
             {
                 ObjectSlots.AttachAt(obj, shell, parent, at, ObjectSlots.Mode(0));
-                if (graft) ObjectSlots.Flag(obj, SeamFlag.Composed, true);
                 PltColors.Inherit(obj, root);
                 ObjectTex.InheritEnvMap(obj, root);
                 DbAnim.SetSynchronizeAnimations(obj, follow);
             }
             if (envmap.Length != 0) ObjectTex.SetEnvMap(obj, envmap);
             if (bitmap.Length != 0) ApplyBitmap(obj, bitmap, isPlt);
-            SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
-            // Publish the graft only after its tree and material overrides
-            // succeeded. The body owns even grafts anchored on earlier pieces.
-            if (graft && !SceneDb.PieceLink(root, obj))
-                throw new InvalidOperationException($"Alloy rejected actor {id} graft {model}.");
+            if (!graft) SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
         }
         catch
         {
+            // A rejected texture or .lod may have failed after Append linked
+            // the child. A dead head would truncate every subsequent walk.
+            if (graft && !SceneDb.PieceUnlink(root, obj))
+                throw new InvalidOperationException($"Failed to unlink rejected actor {id} graft {model}.");
             DestroyModelObject(obj);
             throw;
         }
         if (root.IsNull) body.BaseScale = scale;
         body.Pieces.Add(obj);
         body.Dyed = false;
-        for (int p = at; p >= 0; p = SceneDb.PartParent[p]) SceneDb.PartEnabled[p] = true;
         return true;
     }
 
-    // Inspect the factory result before attaching it. A CX Gob can be
+    // Validate both factory and append results. A CX Gob can be
     // valid even when a child model or one of its supers was unavailable.
     private static ModelDef RequireActorModel(DbId obj)
     {
@@ -412,11 +444,6 @@ internal sealed partial class LiveArea
     private static void PoseBody(Body body, Vector3 position, Quaternion rotation)
     {
         DbId root = body.Root;
-        if (!body.Posed)
-        {
-            PartGate.Reflow(root);
-            DbAnim.TreeChanged(root);
-        }
         Facade.SetXform(root, Facade.ObjectShell(root), position, rotation);
         DbAnim.ComposeFor(root);
         if (!body.Posed)

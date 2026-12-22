@@ -158,6 +158,7 @@ func _late_updates() -> bool:
 		ClassDB.class_call_static(BACKEND, &"remove", old, 103),
 		ClassDB.class_call_static(BACKEND, &"actor", old, WEARER),
 		ClassDB.class_call_static(BACKEND, &"piece", old, WEARER, "pmh0", "", 1, 0, "", 0, "", -1, 0),
+		ClassDB.class_call_static(BACKEND, &"piece", old, WEARER, "pmh0_footr001", "rfoot_g", 1, 0, "", 0, "", 0, 1),
 		ClassDB.class_call_static(BACKEND, &"item_palette", old, WEARER, "pmh0"),
 		ClassDB.class_call_static(BACKEND, &"dye", old, WEARER, 0, 1, 2, 3, 4, 5, 6, 7, 176, 1791),
 		ClassDB.class_call_static(BACKEND, &"actor_pose", old, WEARER, 1, 2, 3, 0, 1, 1),
@@ -184,12 +185,24 @@ func _exercise(actor: Actor, other: Actor, duplicate: Actor) -> bool:
 	if not _admit(other, {"position":Vector3(15, 5, 0), "render":Vector3(15, 5, 0), "orientation":Vector3(0, 1, 0)}, "", 1): return false
 	if not _single_clip(actor) or not _queue_rollback(actor): return false
 	var models: Array = actor.rigs.entities[WEARER].models
+	# Reject a bad socket and a late palette after a real Gob::Append. Reuse
+	# the actor immediately and leave the separately admitted neighbor live.
+	var grafts := _plan("wswls")
+	grafts[1] = {"model":"pmh0_footr001", "anchor":"rfoot_g", "parent_model":0, "graft":true,
+		"follow":false, "bitmap":"", "is_plt":false}
+	grafts[2] = grafts[1].duplicate()
+	grafts[2].model = "pmh0_footl001"
+	grafts[2].anchor = "audit_bad_ankle"
+	if not _admit(actor, REST, "audit_bad_ankle", 1, grafts): return false
+	grafts[2].anchor = "lfoot_g"
+	grafts[2].plt_rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 1792]
+	if not _admit(actor, REST, "PLT row 1792", 1, grafts): return false
 	for turn in SWAPS:
 		var weapon := "wswls" if turn % 2 == 0 else "wspsc"
 		var plan := _plan(weapon)
 		match turn % 4:
 			0:
-				# The root and two real grafts already belong to CX when the third fails.
+				# Two weapon sections already belong to CX when the third fails.
 				plan[3].model = "auditnone"
 				if not _admit(actor, REST, "Alloy refused auditnone.mdl", 1, plan): return false
 			1:

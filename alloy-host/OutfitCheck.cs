@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Graphics.Rhi;
 
@@ -99,6 +100,34 @@ internal sealed partial class LiveArea
             {
                 _outfitModels = subject.Pieces.ToArray();
                 _walkStart = SceneDb.ObjPos[subject.Root.Index];
+                // An appended body model belongs to the composition, never
+                // the 16-entry list of independent riders (cloak, weapons, etc.).
+                int grafts = 0, riders = 0;
+                foreach (DbId piece in _outfitModels)
+                {
+                    if (piece == subject.Root) continue;
+                    int o = piece.Index;
+                    DbId owner = SceneDb.ObjAttachTo[o];
+                    var list = new CX.Engine.Gob(Facade.ObjectShell(owner)).AttachArray;
+                    nint shell = Facade.ObjectShell(piece);
+                    int matches = 0;
+                    for (int k = 0; k < list.Count; ++k)
+                        if (list[k] == shell) ++matches;
+                    if (DbAnim.Grafted(o))
+                    {
+                        Require(matches == 0 && SceneDb.ObjSeamAppendOwner[o] == subject.Root,
+                            $"graft consumed a rider slot: {SceneDb.ObjModel[o]?.Name}");
+                        ++grafts;
+                    }
+                    else
+                    {
+                        Require(matches == 1 && SceneDb.ObjSeamAppendOwner[o].IsNull,
+                            $"missing or duplicate rider: {SceneDb.ObjModel[o]?.Name}");
+                        ++riders;
+                    }
+                }
+                Require(grafts > 0 && riders > 0, "missing body pieces or equipment");
+                log.Info($"Remote equipment grafts={grafts} riders={riders} {ObjectSlots.TreeStats()}");
             }
             File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(typeof(LiveArea).Assembly.Location)!,
                 "host-data", $"outfit-{stage}.bgra"), frame);

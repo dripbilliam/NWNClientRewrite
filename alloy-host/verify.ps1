@@ -54,7 +54,8 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
     $log = Join-Path $out "$Name$LogSuffix.log"
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -in 'wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
+    if ($Name -in 'wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check',
+            'foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
         # The live CX scene checks also start the HUD and require its font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
         $exe = Join-Path $project $gui.relative
