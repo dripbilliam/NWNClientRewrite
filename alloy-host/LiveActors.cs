@@ -205,8 +205,10 @@ internal sealed partial class LiveArea
             // Kind belongs to the game object. CX walks from an attached
             // mesh to that one receiver for lighting and shadow ownership.
             if (root.IsNull && !body.IsItem)
+            {
                 ((delegate* unmanaged<nint, int, void>)GobSlot(shell, 34))(shell, CX.Framework.EngineLayout.GobKindCreature);
-            if (!body.IsItem) ObjectSlots.Flag(obj, SeamFlag.Character, true);
+                ((delegate* unmanaged<nint, void>)GobSlot(shell, 67))(shell);
+            }
             if (ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
                 throw new InvalidDataException($"CX refused scale for {model}.mdl.");
             if (root.IsNull) ObjectSlots.JoinScene(obj, shell, scene, sceneShell);

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Services.Nui;
@@ -41,6 +42,7 @@ internal sealed partial class LiveArea
     internal bool NuiTrialGroundSource(uint item) =>
         _nuiWorldItems.TryGetValue(item, out var source) && source.Slot == 0 &&
         source.SourceBody.IsItem && ReferenceEquals(_actors.GetValueOrDefault(item), source.SourceBody) &&
+        source.SourceBody.Pieces.All(piece => !ObjectSlots.Has(piece, SeamFlag.Character)) &&
         ReferenceEquals(source.Appearance, LiveClient.NuiItemAppearance(item));
 }
 

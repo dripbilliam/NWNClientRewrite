@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Graphics.Rhi;
 
@@ -45,6 +46,8 @@ internal sealed partial class LiveArea
                 SceneDb.ObjModel[obj.Index]?.Name != "fx_light_clr" || (SceneDb.ObjScene[obj.Index].IsNull ? !SceneDb.ObjAttachTo[obj.Index].IsNull :
                 SceneDb.ObjScene[obj.Index] != Scene || SceneDb.ObjAttachTo[obj.Index] != parent))
                 throw new InvalidDataException($"Wrong installed blackout model for {obj.Value}.");
+            if (!ObjectSlots.Has(parent, SeamFlag.Character) || ObjectSlots.Has(obj, SeamFlag.Character))
+                throw new InvalidDataException($"Wrong character ownership of blackout {effect}.");
             // The program plays a one-shot. The selector must survive its end.
             if (_checkedBlackouts.TryAdd(effect, obj))
             {
@@ -89,7 +92,11 @@ internal sealed partial class LiveArea
         {
             if (!DbInputs.Light(i, out var light)) throw new InvalidDataException("Unpublished light.");
             sources.Add(light.Obj);
-            if (light.Obj == expected) allowed.Add(light.Id);
+            if (blind && light.Obj == expected)
+            {
+                if (light.Static) throw new InvalidDataException("CX classified the carried light as static.");
+                allowed.Add(light.Id);
+            }
         }
         int live = FrameInputs.LiveLightCount;
         log.Info($"Blackout {selected} owner={expected.Value} active={count} selectedLights={allowed.Count} live={live} " +

@@ -107,6 +107,8 @@ internal sealed partial class LiveArea
                     var gob = new CX.Engine.Gob(Facade.ObjectShell(piece));
                     bool kind = gob.ExternalType == CX.Framework.EngineLayout.GobKindCreature;
                     bool flagged = (SceneDb.ObjFlags[o] & ObjFlag.Creature) != 0;
+                    Require(ObjectSlots.Has(piece, SeamFlag.Character) == (piece == subject.Root),
+                        $"CX character designation on {SceneDb.ObjModel[o]?.Name} disagrees with wearer");
                     Require(kind == (piece == subject.Root) && flagged == kind,
                         $"CX creature kind on {SceneDb.ObjModel[o]?.Name}: external={kind}, flag={flagged}");
                     int first = SceneDb.ObjPartFirst[o];
