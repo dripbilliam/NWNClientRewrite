@@ -1143,7 +1143,10 @@ internal sealed class ServerNuiProbe
             ground = new { target = swordTarget, icon = _groundIcon,
                 bound = LiveClient.FrameArea?.NuiTrialGroundSource(groundId) == true,
                 iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,
-                registered = groundId != NuiModelDoll.InvalidId && RadialIcons.FindStandaloneItem(groundId) != null,
+                // A retained document outlives the first area's icon catalog.
+                // Only a live catalog can confirm a withdrawn item is absent.
+                registered = RadialIcons.Standalone ? groundId != NuiModelDoll.InvalidId &&
+                    RadialIcons.FindStandaloneItem(groundId) != null : (bool?)null,
                 empty = _groundEmpty,
                 uses = _groundUses, iconUses = _groundIconUses, width = _groundWidth, height = _groundHeight,
                 parts = swordParts, texture = swordTexture, retired = _retiredSwordPieces },
@@ -1547,6 +1550,17 @@ internal static class ServerNuiCheck
         Press(false);
         Event("click", "third", 11, before);
         if (session.Next() != null) throw new InvalidOperationException("Duplicated button event.");
+        // Move outside the child before a queued click reaches Nuklear.
+        // The next hover should follow the move, but the click belongs here.
+        session.Pointer(x, y, Left, true, 0);
+        session.Pointer(x, y, Left, false, 0);
+        session.Pointer(1, 1, -2, false, 0);
+        Step();
+        Step();
+        Step();
+        Event("click", "third", 11, before);
+        if (session.Next() != null || NuiHitTest.TryGet(out var stale) && stale.Token().SequenceEqual("third"u8))
+            throw new InvalidOperationException("Queued child press retained its earlier hover or clicked twice.");
         Receive(1);
         Step();
         var resource = session.Find(12) ?? throw new InvalidOperationException("The JUI window is missing.");

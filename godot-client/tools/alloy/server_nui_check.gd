@@ -20,10 +20,12 @@ var _at := Vector2.ZERO
 var _submitted := 0
 var _row := -1
 var _focused_trial := false
+var _travel_trial := false
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
 		_focused_trial = OS.get_environment("NWNANALOG_NUI_TRIAL_FOCUS") == "1"
+		_travel_trial = OS.get_environment("NWNANALOG_ALLOY_NUI_TRAVEL_CHECK") == "1"
 		result.held = {}
 		result.poseForms = []
 		result.auraForms = []
@@ -52,6 +54,14 @@ func _enter(world, ui, state: Dictionary) -> void:
 	if not state.get("nui") is Dictionary or not state.nui.live or state.nui.windows != 0 or state.nui.probe == null \
 			or ui.nui.get_script().resource_path != "res://tools/alloy/cx_nui.gd" or ui.nui.get_child_count() != 0:
 		_fail("Expected the native session without Godot NUI controls")
+		return
+	if _travel_trial and result.visits.size() == 2:
+		if state.generation != session.epoch or state.retired != 2 or state.faults != 0 \
+				or state.device.session == result.visits[0].device.session or state.nui.messages or state.nui.pending:
+			_fail("Rejoin inherited the old NUI connection")
+			return
+		result.visits.append(_visit_sample(world, state))
+		_advance("disconnect")
 		return
 	result.generation = session.epoch
 	result.pointerSource = "native"
@@ -907,6 +917,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if not probe.skin is Dictionary or not probe.menu.attached: return
 		if not probe.cards.attached or probe.cards.looks != 1: return
 		result.resumed = native
+		if _travel_trial:
+			result.visits.append(_visit_sample(session.world, session._alloy_renderer.stats()))
+			_advance("trigger", 20)
+			return
 		_advance("disconnect")
 		return
 	if step.begins_with("card "):
@@ -1478,6 +1492,47 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		return
 	_advance("hover " + id, 15)
 
+# Lifetime check on the same installed module and disposable player. Only
+# connection documents cross the area boundary. Never create them on rejoin.
+func _visit_sample(world, state: Dictionary) -> Dictionary:
+	var body: Dictionary = state.nui
+	var probe: Dictionary = body.probe
+	return {"generation":session.epoch, "area_id":world.area_id, "connection":session.session_connection,
+		"actor":world.controlled_id, "device":state.device, "retired":state.retired,
+		"windows":body.windows, "pending":body.pending, "documents":body.documents, "messages":body.messages,
+		"submitted":body.submitted, "jui":body.jui, "slots":probe.modelSlots, "jar":probe.jarTexture,
+		"creature":probe.houndTexture, "uses":probe.houndUses, "retiredModels":probe.houndRetired,
+		"run":probe.sampleRun, "transport":session.gameplay_ui.nui.snapshot()}
+
+func _travel_visit(world, ui, state: Dictionary) -> void:
+	var before: Dictionary = result.visits[0]
+	if session.session_connection != before.connection:
+		_fail("Lost the NUI connection during area change")
+		return
+	if session.epoch <= before.generation or not is_instance_valid(world) or world.area_id == before.area_id: return
+	if not world.ready_for_control() or not is_instance_valid(ui) or not ui.presentation_enabled: return
+	var loading = session.loading_screen
+	if not is_instance_valid(loading) or loading.blocks_input() or loading.epoch != session.epoch \
+			or not loading.milestones.get("presented", false) or not session._alloy_renderer.world_presented(world, session.epoch): return
+	var current := {"epoch":session.epoch, "connection":before.connection, "area_id":world.area_id, "controlled":{"id":before.actor}}
+	if not PartyMemberCheck._scope(self, session, world, current) or state.generation != session.epoch \
+			or state.retired != 1 or state.faults != 0 or state.device.session != before.device.session \
+			or not is_instance_valid(ui.nui) or ui.nui.get_child_count() or ui.nui.get_script().resource_path != "res://tools/alloy/cx_nui.gd" \
+			or not state.nui is Dictionary or not state.nui.live or state.nui.windows != 4 or state.nui.documents != before.documents:
+		_fail("Changed native NUI session, windows or actor on travel")
+		return
+	var body: Dictionary = state.nui
+	if body.pending != 0 or body.submitted <= before.submitted or not body.probe is Dictionary: return
+	var probe: Dictionary = body.probe
+	if not _hound(probe) or not probe.sampleRun is Dictionary or probe.jarTexture <= 0 or probe.houndUses <= before.uses + 1: return
+	if probe.houndRetired != before.retiredModels + 1 or probe.houndTexture == before.creature \
+			or probe.jarTexture == before.jar or probe.sampleRun.shell == before.run.shell:
+		_fail("NUI travel reused a retired model or texture")
+		return
+	result.visits.append(_visit_sample(world, state))
+	_traveling = false
+	_advance("disconnect")
+
 func _finish_nui() -> void:
 	var lobby = session.character_lobby
 	var menu = session.render_menu
@@ -1486,10 +1541,15 @@ func _finish_nui() -> void:
 			or not menu.pregame.main.is_visible_in_tree(): return
 	var state: Dictionary = session._alloy_renderer.retired_stats()
 	var current: Dictionary = session._alloy_renderer.stats()
-	if state.is_empty() or state.generation != -1 or state.retired != 1 or state.faults != 0 or state.get("catalog") != null \
+	var expected: int = result.visits.size() if _travel_trial else 1
+	if state.is_empty() or state.generation != -1 or state.retired != expected or state.faults != 0 or state.get("catalog") != null \
 			or state.textures != 0 or state.textureReferences != 0 or state.actors != 0 \
 			or current.is_empty() or current.nui != null or current.device == null or current.device.connection != -1 or current.faults != 0:
 		_fail("The live server NUI visit retained a session or area owner")
+		return
+	if _travel_trial and result.visits.size() == 2:
+		result.firstRelease = {"retired":state.retired, "faults":state.faults, "nui":current.nui, "connection":current.device.connection}
+		_advance("main menu")
 		return
 	result.retirement = state
 	result.final = {"generation":current.generation, "nui":current.nui, "faults":current.faults}
@@ -1516,7 +1576,7 @@ func _process(delta: float) -> void:
 			result.config = {}
 			_check_local(true)
 			return
-	if step in ["main menu", "multiplayer", "direct connect", "character chooser", "disconnect"]:
+	if step in ["main menu", "multiplayer", "direct connect", "character chooser", "trigger", "disconnect"]:
 		super._process(delta)
 		return
 	if Time.get_ticks_msec() >= deadline:
@@ -1528,6 +1588,9 @@ func _process(delta: float) -> void:
 	var world = session.world
 	var ui = session.gameplay_ui
 	var state: Dictionary = session._alloy_renderer.stats()
+	if step == "travel" and _travel_trial:
+		_travel_visit(world, ui, state)
+		return
 	if step == "enter world":
 		_enter(world, ui, state)
 		return

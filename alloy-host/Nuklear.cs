@@ -5,6 +5,23 @@ namespace NWNAnalog.AlloyHost;
 // Direct calls into our Nuklear input context. CX consumes the native queue.
 internal static unsafe class Nuklear
 {
+    // Nuklear has one mouse position per input frame. nk_input_button
+    // sets clicked_pos, but edits and other widgets also read mouse.pos.
+    // Keep distinct positions and successive edges of one button ordered.
+    // A later hover takes effect when the earlier edges have drained.
+    internal static void DeliverPointer(nint ctx, Queue<(int Button, bool Down, int X, int Y)> edges, int x, int y)
+    {
+        if (edges.TryPeek(out var first)) (x, y) = (first.X, first.Y);
+        nk_input_motion(ctx, x, y);
+        int delivered = 0;
+        while (edges.TryPeek(out var edge) && edge.X == x && edge.Y == y && (delivered & (1 << edge.Button)) == 0)
+        {
+            edges.Dequeue();
+            delivered |= 1 << edge.Button;
+            nk_input_button(ctx, edge.Button, x, y, edge.Down ? 1 : 0);
+        }
+    }
+
     private const string Lib = NuklearContext.Library;
     internal const uint Border = 1, Movable = 2, Scalable = 4, Closable = 8, Minimizable = 16, Title = 64;
     internal const uint TextLeft = 0x11;

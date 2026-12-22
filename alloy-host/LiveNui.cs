@@ -52,7 +52,8 @@ public static unsafe partial class LiveClient
 
     private static object? NuiReceipt() => !LiveArea.IsPrivateMenuTrial() || _nui == null ? null : new
     {
-        windows = _nui.Count, messages = _nui.Applied, pending = _nui.Pending, jui = _nui.Resources,
+        windows = _nui.Count, documents = _nui.Probe == null ? null : _nui.TrialDocuments(),
+        messages = _nui.Applied, pending = _nui.Pending, jui = _nui.Resources,
         submitted = _nui.Submitted, live = NuiFlush.StandaloneLive, widgets = NuiService.Activity.Drawn,
         commands = NuiFlush.StandaloneCommands, probe = _nui.Probe?.Receipt()
     };

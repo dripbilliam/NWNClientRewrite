@@ -27,8 +27,10 @@ param(
  [switch]$JournalOverflow,
  [switch]$ServerNuiItem,
  [switch]$ServerNuiLook,
- [switch]$ServerNuiModel
+ [switch]$ServerNuiModel,
+ [switch]$ServerNuiTravel
 )
+if($ServerNuiTravel){$ServerNuiModel=$true}
 if($ServerNuiModel){$ServerNuiLook=$true}
 if($ServerNuiLook){$ServerNuiItem=$true}
 if($ServerNuiItem){$ServerNui=$true}
@@ -44,7 +46,7 @@ if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
-if($ServerNui -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','ServerNui','ServerNuiItem','ServerNuiLook','ServerNuiModel'})){throw 'Run the solo server NUI fixture separately.'}
+if($ServerNui -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','ServerNui','ServerNuiItem','ServerNuiLook','ServerNuiModel','ServerNuiTravel'})){throw 'Run the solo server NUI fixture separately.'}
 if($CombatText -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','CombatText'})){throw 'Run the solo combat text fixture separately.'}
 if($Conversation -and ($Journal -or $EffectIcons -or $Players -or $PlayerPeer -or $Invitations -or $Barter -or $Identify -or $Store)){
  throw 'Use the isolated Conversation fixture by itself with one player.'
@@ -229,6 +231,7 @@ enabled = false
 
 $previous=@{}
 $previous.NWNANALOG_ALLOY_NUI_MODEL_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_MODEL_CHECK','Process')
+$previous.NWNANALOG_ALLOY_NUI_TRAVEL_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_TRAVEL_CHECK','Process')
 $previous.NWNANALOG_ALLOY_NUI_LOOK_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_LOOK_CHECK','Process')
 $previous.NWNANALOG_ALLOY_NUI_ITEM_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_ITEM_CHECK','Process')
 $previous.NWNANALOG_ALLOY_NUI_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_CHECK','Process')
@@ -259,6 +262,7 @@ try{
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_ITEM_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_LOOK_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_MODEL_CHECK',$null,'Process')
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_TRAVEL_CHECK',$null,'Process')
  if($ServerNui -or $CombatText -or $EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
@@ -303,6 +307,7 @@ try{
   if($ServerNuiItem){$env:NWNANALOG_ALLOY_NUI_ITEM_CHECK='1'}
   if($ServerNuiLook){$env:NWNANALOG_ALLOY_NUI_LOOK_CHECK='1'}
   if($ServerNuiModel){$env:NWNANALOG_ALLOY_NUI_MODEL_CHECK='1'}
+  if($ServerNuiTravel){$env:NWNANALOG_ALLOY_NUI_TRAVEL_CHECK='1'}
   $env:NWNANALOG_ALLOY_SELF_CHECK='1'
   $env:NWNANALOG_ALLOY_SELF_PROFILE=$trialProfile
  }
@@ -333,7 +338,8 @@ try{
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
  if($ServerNui){
   if($report.success -ne $true -or $report.serverNuiVerified -ne $true){throw 'Incomplete CX server NUI verification.'}
-  if([bool]$report.serverNuiModelFixture -ne [bool]$ServerNuiModel -or
+  if([bool]$report.serverNuiTravel -ne [bool]$ServerNuiTravel -or
+     [bool]$report.serverNuiModelFixture -ne [bool]$ServerNuiModel -or
      [bool]$report.serverNuiLookFixture -ne [bool]$ServerNuiLook -or
      [bool]$report.serverNuiItemFixture -ne [bool]$ServerNuiItem -or
      ($ServerNuiItem -and $report.serverNuiItemModuleSha256 -cne $nuiItemHash)){

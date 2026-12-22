@@ -167,12 +167,14 @@ const serverNuiFixture=process.env.NWNANALOG_ALLOY_NUI_CHECK==='1';
 const serverNuiItemFixture=process.env.NWNANALOG_ALLOY_NUI_ITEM_CHECK==='1';
 const serverNuiLookFixture=process.env.NWNANALOG_ALLOY_NUI_LOOK_CHECK==='1';
 const serverNuiModelFixture=process.env.NWNANALOG_ALLOY_NUI_MODEL_CHECK==='1';
+const serverNuiTravel=process.env.NWNANALOG_ALLOY_NUI_TRAVEL_CHECK==='1';
+if(serverNuiTravel&&!serverNuiModelFixture)throw Error('NUI travel requires the private model trial');
 if(serverNuiModelFixture&&!serverNuiLookFixture)throw Error('The NUI model check requires the isolated server NUI look trial');
 if(serverNuiLookFixture&&(!serverNuiFixture||!serverNuiItemFixture))throw Error('The NUI look check requires the isolated server NUI and item checks');
 if(serverNuiItemFixture&&!serverNuiFixture)throw Error('The NUI item check requires the isolated server NUI trial');
 if(serverNuiFixture&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||
    Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
-    !['NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_NUI_LOOK_CHECK','NWNANALOG_ALLOY_NUI_MODEL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(key))))
+    !['NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_NUI_LOOK_CHECK','NWNANALOG_ALLOY_NUI_MODEL_CHECK','NWNANALOG_ALLOY_NUI_TRAVEL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(key))))
  throw Error('Use the isolated server NUI fixture separately from other live checks');
 const serverNui=serverNuiFixture?require('./alloy/nui_receipts.cjs'):null;
 const combatTextFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_COMBAT_TEXT_CHECK==='1';
@@ -2093,6 +2095,7 @@ async function finish(reason){
   if(serverNuiItemFixture)Object.assign(report,{serverNuiItemFixture,serverNuiItemModuleSha256:hash});
   if(serverNuiLookFixture)report.serverNuiLookFixture=true;
   if(serverNuiModelFixture)report.serverNuiModelFixture=true;
+   if(serverNuiTravel)report.serverNuiTravel=true;
   if(serverNuiModelFixture && process.env.NWNANALOG_NUI_TRIAL_FOCUS==='1')report.serverNuiFocusTrial=true;
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');

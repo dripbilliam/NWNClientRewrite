@@ -34,8 +34,8 @@ const replace = (token, element, layout) => packet(5, w => {
 });
 
 function connection(alloy = true, observer = false) {
- const session = new NetworkGameSession({peer:new EventEmitter(), identity:{},
-  build:{build:{number:8193, revision:37, postfix:17}}, resources:{}, language:0});
+ const session = new NetworkGameSession({peer:new EventEmitter(), identity:{dispose(){}},
+  build:{dispose(){}, build:{number:8193, revision:37, postfix:17}}, resources:{}, language:0});
  session.deferNuiResources = true;
  session.captureNuiDestroySerial = alloy;
  if (observer) {
@@ -101,6 +101,22 @@ test('55/1 and 55/4 preserve server layout, signed 64-bit numbers and duplicate 
  assert.equal(message.updates.length, 5);
  assert.ok(message.updates.every(u => !Object.hasOwn(u, 'nativeSerial')));
  assert.equal(windows.get(-11).bindings.get('caption'), 'last');
+});
+
+test('Alloy closes its documents before reporting a closed connection without an observer', async () => {
+ const {session, windows, receive} = connection(true, false);
+ await receive(create(1, 'root', {root:{type:'col', children:[]}}));
+ await receive(resource(2, 'child', 'godot_nui_jui'));
+ assert.equal(windows.size, 2);
+ let retired = 0;
+ session.on('closed', () => {
+  assert.equal(session.closed, true);
+  assert.equal(windows.size, 0);
+  retired++;
+ });
+ session.finish();
+ session.finish();
+ assert.equal(retired, 1);
 });
 
 test('55/5 replacement, 55/2 removal and reused token retain the right window serial', async () => {

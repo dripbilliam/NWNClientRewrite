@@ -56,6 +56,7 @@ $serverNuiTrial = $env:NWNANALOG_ALLOY_NUI_CHECK -ceq '1'
 $serverNuiItemTrial = $env:NWNANALOG_ALLOY_NUI_ITEM_CHECK -ceq '1'
 $serverNuiLookTrial = $env:NWNANALOG_ALLOY_NUI_LOOK_CHECK -ceq '1'
 $serverNuiModelTrial = $env:NWNANALOG_ALLOY_NUI_MODEL_CHECK -ceq '1'
+if($env:NWNANALOG_ALLOY_NUI_TRAVEL_CHECK -ceq '1' -and -not $serverNuiModelTrial){throw 'NUI travel requires the private model trial.'}
 if($serverNuiModelTrial -and -not $serverNuiLookTrial){throw 'The NUI model check requires the isolated server NUI look trial.'}
 if($serverNuiLookTrial -and (-not $serverNuiTrial -or -not $serverNuiItemTrial)){throw 'The NUI look check requires the isolated server NUI and item checks.'}
 if($serverNuiItemTrial -and -not $serverNuiTrial){throw 'The NUI item check requires the isolated server NUI trial.'}
@@ -114,7 +115,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  if($serverNuiTrial -and ($env:NWNANALOG_ALLOY_SELF_CHECK -cne '1' -or
     $env:NWNANALOG_ALLOY_SELF_PROFILE -ne (Join-Path $nativeRoot ".cache/alloy-host/trial-profiles/$Run") -or
     (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
-      $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_NUI_LOOK_CHECK','NWNANALOG_ALLOY_NUI_MODEL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'
+      $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_NUI_LOOK_CHECK','NWNANALOG_ALLOY_NUI_MODEL_CHECK','NWNANALOG_ALLOY_NUI_TRAVEL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'
     }))){throw 'The server NUI check requires its own solo visit and private CX profile.'}
  $trialModule = if($serverNuiTrial){'GodotNui6'}elseif($combatTextTrial){'GodotFeedback1'}elseif($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
  if(($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial -or $serverNuiTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or

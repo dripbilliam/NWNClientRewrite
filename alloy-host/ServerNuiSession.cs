@@ -91,6 +91,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal NuklearContext Owner => _owner;
     internal ServerNuiBody? Find(int token) => _windows.GetValueOrDefault(token);
     internal int Count => _windows.Count;
+    internal object TrialDocuments() => _windows.Values.Select(body => body.Document)
+        .OrderBy(doc => doc.Token).Select(doc => new { token = doc.Token, id = doc.Id, serial = doc.Serial }).ToArray();
     internal int Pending => _incoming.Count;
     internal bool Editing => !_lent && _windows.Values.Any(body => body.Editing);
     internal int Submitted { get; private set; }
@@ -304,15 +306,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
         _visible = true;
         var ctx = _owner.Live.Context;
-        // The native button reads down && clicked. Deliver rapid down/up edges
-        // on distinct input passes, including when both arrived during a load.
-        int delivered = 0;
-        while (_edges.TryPeek(out var edge) && (delivered & (1 << edge.Button)) == 0)
-        {
-            _edges.Dequeue();
-            delivered |= 1 << edge.Button;
-            nk_input_button(ctx, edge.Button, edge.X, edge.Y, edge.Down ? 1 : 0);
-        }
+        DeliverPointer(ctx, _edges, _mouseX, _mouseY);
         nk_input_end(ctx);
         try
         {
@@ -332,6 +326,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         finally
         {
             nk_input_begin(ctx);
+            // Hit probes between submissions use the latest pointer location.
+            nk_input_motion(ctx, _mouseX, _mouseY);
             LiveClient.FrameArea?.SweepNuiEquipmentIcons();
         }
     }

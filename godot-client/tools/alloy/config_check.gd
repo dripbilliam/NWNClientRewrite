@@ -40,6 +40,15 @@ static func click(session, child, id: String) -> String:
 	Pointer._button(window, point, true)
 	var held: Variant = ClassDB.class_call_static(&"NwnAlloy", &"config_flags", view)
 	Pointer._button(window, point, false)
+	if id == "@search":
+		# Exercise motion arriving after the click but before the UI draw.
+		# The hover belongs on Clear and the pending press still owns Search.
+		var away := InputEventMouseMotion.new()
+		var clear: Rect2 = child.bounds("@clear")
+		if not clear.has_area(): return "Missing native Game Options Clear hit"
+		away.position = window.get_final_transform().affine_inverse() * clear.get_center()
+		away.global_position = away.position
+		window.push_input(away, true)
 	if not held is int or (held & 4) == 0:
 		return "Missing native press on %s at %s for view %d (flags %s)" % [id, point, view, held]
 	# One transition per button per native frame, then the owner drains events.
@@ -75,7 +84,7 @@ static func find(session, child, id: String, query: String = "") -> String:
 			issue = _guard(session, child, view)
 			if not issue.is_empty(): return issue
 			if not child.captures_gameplay_input() or not child.bounds("@search").has_area():
-				return "Native Game Options search lost editing at offset %d, flags %d and bounds %s" % [index, child._flags, child.bounds("@search")]
+				return "Native Game Options search lost editing at offset %d, cached flags %d, live %s and bounds %s" % [index, child._flags, ClassDB.class_call_static(&"NwnAlloy", &"config_flags", view), child.bounds("@search")]
 		var letter := text.substr(index, 1)
 		var shift := letter == "_" or letter.to_lower() != letter
 		var key := KEY_MINUS if letter == "_" else letter.to_upper().unicode_at(0) as Key

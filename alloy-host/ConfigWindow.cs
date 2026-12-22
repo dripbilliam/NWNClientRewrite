@@ -93,7 +93,7 @@ internal sealed unsafe class ConfigWindow
             y >= _window.Y && y < _window.Y + _window.H;
         bool consume = inside || _held != 0;
         if (button == -1) return consume;
-        nk_input_motion(ctx, _x = x, _y = y);
+        (_x, _y) = (x, y);
         if (button >= 0)
         {
             if (down && !inside) _clearFocus = true;
@@ -117,16 +117,7 @@ internal sealed unsafe class ConfigWindow
         return _editing;
     }
 
-    internal void DeliverInput(nint ctx)
-    {
-        int delivered = 0;
-        while (_edges.TryPeek(out var edge) && (delivered & (1 << edge.Button)) == 0)
-        {
-            _edges.Dequeue();
-            delivered |= 1 << edge.Button;
-            nk_input_button(ctx, edge.Button, edge.X, edge.Y, edge.Down ? 1 : 0);
-        }
-    }
+    internal void DeliverInput(nint ctx) => DeliverPointer(ctx, _edges, _x, _y);
 
     private bool Button(nint ctx, string id, string text, bool enabled = true)
     {

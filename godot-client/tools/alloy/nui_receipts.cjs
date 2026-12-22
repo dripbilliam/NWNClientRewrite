@@ -80,8 +80,17 @@ function verifyMaterials(p, trial) {
 }
 
 function attach(report, session, connection, Reader, readNuiJson, current) {
- if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
- const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
+ const first = report.serverNuiProof;
+ // Rejoin must start with a new connection after the first one closed.
+ if (report.endpoint !== endpoint || (first && (!report.serverNuiTravel || !report.serverNuiModelFixture ||
+     !first.crossing || first.rejected || !first.released || first.rejoin || connection <= first.connection ||
+     session.closed || session.world.nui.windows.size))) throw Error('Unexpected server NUI trial connection');
+ const p = {connection, writes:0, sent:0, rangeEvents:0};
+ if (first) first.rejoin = p;
+ else report.serverNuiProof = p;
+ if (report.serverNuiTravel) session.once('closed', () => {
+  p.released = session.closed && session.world.nui.windows.size === 0;
+ });
  const {world} = session;
  let cardItem, actor, itemImage, backpack, dagger, speaker, sword, swordIcon, swordLook, ground, chest, cloak;
  const groundCreates = new Set();
@@ -304,6 +313,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  // The device announces before the area and the first fixture request. Keep
  // only successful sends from this admission, including zero withdrawals.
  const properties = [...loginProperties.map(([name]) => name), 'cx_cap_modelview'];
+ if (report.serverNuiTravel) properties.push('cx_version');
  p.announcements = [];
  const send = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
@@ -342,12 +352,16 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const entry = {name, value:packet.readInt32LE(15 + name.length), login:!!session.nativeCxLogin};
     const result = await send(bytes, ...options);
     if (current() && !session.closed && session.nativeCxDevice === owner) {
-     if (p.announcements.length < 32) p.announcements.push(entry);
+     if (name === 'cx_version') {
+      if (p.versionMessage) reject();
+      p.versionMessage = entry;
+     } else if (p.announcements.length < 32) p.announcements.push(entry);
      else p.announcementsOverflow = true;
     }
     return result;
    }
   }
+  if ((first || p.crossing) && bytes[0] === 112 && (major === 9 || major === 55 || (major === 54 && minor === 72))) reject();
   if (bytes[0] !== 112 || (major !== 9 && major !== 55)) return send(bytes, ...options);
   const r = new Reader(1);
   if (!r.setReadMessage(bytes.subarray(3), bytes.length - 3, 0xffffffff, 1)) reject();
@@ -434,6 +448,20 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  session.on('message', ({message:m, areaGeneration}) => {
   if (!current()) return;
   if (world.players.size > 1) reject();
+  if (report.serverNuiTravel && m.kind === 'client-area') {
+   const documents = [...world.nui.windows].map(([token,w]) => ({token, id:w.id, serial:w.serial}))
+    .sort((a,b) => a.token - b.token);
+   const visit = {areaId:world.areaId, generation:areaGeneration, documents};
+   if (first) {
+    if (p.entry || documents.length) reject();
+    p.entry = visit;
+   } else if (p.chat) {
+    if (p.crossing || !p.grandchild || areaGeneration !== p.generation + 1 || p.areaId === world.areaId ||
+        world.localObjectId !== actor || documents.length !== 4 || p.writes !== p.sent ||
+        !documents.every(w => ['root','toolbar','child','grandchild'].includes(w.id) && owns(w.id,w.token))) reject();
+    p.crossing = {...visit, actor, sent:p.sent};
+   } else if (areaGeneration !== 1 || documents.length) reject();
+  }
   if (report.serverNuiModelFixture && m.kind === 'object-updates' && areaGeneration === p.generation && scoped()) {
    for (const row of m.records ?? []) {
     if (helmetOwner && Array.isArray(row.state?.uniforms) && [speaker.item.id, helmetOwner.item.id].includes(row.id)) {
@@ -989,11 +1017,65 @@ function verifyMenus(p, trial) {
   m?.open === false && m.attached === true && m.modal === false && m.count === 0);
 }
 
-function verifyHeld(p, trial) {
+function verifyLogin(p) {
  const caps = p?.announcements;
  if (!Array.isArray(caps) || p.announcementsOverflow || caps.some(entry => entry?.name === 'cx_cap_modelview') ||
      caps.length !== loginProperties.length || !loginProperties.every(
       ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
+ return true;
+}
+
+function verifyVisits(report, trial, p) {
+ if (!report.serverNuiTravel)
+  return report.areas?.length === 1 && !p.crossing && !p.rejoin && !trial?.firstRelease && !trial?.visits?.length;
+ const back = p.rejoin, crossing = p.crossing, visits = trial?.visits;
+ if (!report.serverNuiModelFixture || !p.released || !back?.released || back.rejected || back.chat ||
+     back.sent !== 0 || back.writes !== 0 || !verifyLogin(back) ||
+     p.versionMessage?.name !== 'cx_version' || p.versionMessage.login !== true ||
+     !Number.isSafeInteger(p.versionMessage.value) || p.versionMessage.value < 0 ||
+     !isDeepStrictEqual(p.versionMessage,back.versionMessage) || !crossing || crossing.sent !== p.sent ||
+     !positive(back.connection) || back.connection <= p.connection || report.areas?.length !== 3 ||
+     !Array.isArray(visits) || visits.length !== 3 || !visits.every((v,i) => {
+      const area = report.areas[i];
+      return positive(v?.connection) && v.connection === area?.connection && positive(v.generation) &&
+       v.generation === area.generation && positive(v.area_id) && v.area_id === area.id &&
+       positive(v.actor) && v.device?.connection === v.connection && positive(v.device.session) &&
+       v.device.properties === loginProperties.length + 1 && v.retired === i && v.pending === 0 &&
+       v.transport?.connection === v.connection && v.transport.native_only === true &&
+       v.transport.closed === false && v.transport.pending === 0;
+     })) return false;
+ const [a,b,c] = visits, docs = crossing.documents;
+ if (!Array.isArray(docs) || docs.length !== 4 || new Set(docs.map(doc => doc.token)).size !== 4 ||
+     new Set(docs.map(doc => doc.id)).size !== 4 || !docs.every(doc => positive(doc.token) &&
+       ['root','child','toolbar','grandchild'].includes(doc.id) && doc.serial === p[doc.id])) return false;
+ if (![a,b].every(v => v.connection === p.connection && v.actor === crossing.actor &&
+     v.windows === 4 && v.jui === 1 && isDeepStrictEqual(v.documents,docs) && v.messages === trial.resumed.messages &&
+     positive(v.uses) && positive(v.jar) && positive(v.creature) && positive(v.run?.shell) &&
+     v.run.clip === 'ctaunt' && v.run.retired === v.retiredModels && v.run.rows === null)) return false;
+ const before = trial.resumed.probe;
+ return positive(a.trigger) && a.trigger_pick?.id === a.trigger && Array.isArray(a.trigger_pick.destination) &&
+  a.trigger_pick.destination.length === 3 && a.trigger_pick.destination.every(Number.isFinite) &&
+  a.uses === before.houndUses && a.retiredModels === before.houndRetired && a.run.shell === before.sampleRun?.shell &&
+  a.jar === before.jarTexture && a.creature === before.houndTexture && a.submitted === trial.resumed.submitted &&
+  a.slots === 8 && b.slots === a.slots && a.transport.sent === p.sent - 1 && positive(a.transport.received) &&
+  isDeepStrictEqual(a.transport,b.transport) && a.device.session === b.device.session &&
+  a.area_id !== b.area_id && b.area_id === crossing.areaId &&
+  b.generation === a.generation + 1 && b.generation === crossing.generation &&
+  b.submitted > a.submitted && b.uses > a.uses + 1 && b.retiredModels === a.retiredModels + 1 &&
+  b.creature !== a.creature && b.jar !== a.jar && b.run.shell !== a.run.shell &&
+  isDeepStrictEqual(trial.firstRelease,{retired:2, faults:0, nui:null, connection:-1}) &&
+  trial.choosers?.length === 2 && trial.choosers.every((chooser,i) => chooser?.play === true &&
+   chooser.stale === true && chooser.retired === true && chooser.connection === (i ? c : a).connection) &&
+  c.connection === back.connection && c.device.session !== a.device.session && c.windows === 0 &&
+  c.jar === 0 && c.creature === 0 && c.submitted === 0 && c.device.held === 0 &&
+  c.messages === 0 && c.slots === 0 && c.jui === 0 && c.run === null && c.uses === 0 &&
+  c.retiredModels === 0 && c.transport.sent === 0 && c.transport.received === 0 &&
+  isDeepStrictEqual(c.documents,[]) && isDeepStrictEqual(back.entry,{generation:c.generation,areaId:c.area_id,documents:[]}) &&
+  trial.retirement?.retired === 3 && trial.retirement.faults === 0;
+}
+
+function verifyHeld(p, trial) {
+ if (!verifyLogin(p)) return false;
  const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
   'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear','heldCloak','heldCloakClear','heldCover',
   'portraitInitial','portraitOff','portraitRestored'];
@@ -1331,7 +1413,7 @@ function verify(report, value) {
       !seen?.itemBound || !positive(seen.itemUses) || seen.itemUses < item.uses || seen.itemWidth !== item.width || seen.itemHeight !== item.height)
    return false;
  }
- return !!(p && !p.rejected && positive(p.connection) && positive(p.generation) && report.areas?.length === 1 &&
+ return !!(p && !p.rejected && positive(p.connection) && positive(p.generation) && verifyVisits(report, trial, p) &&
   area.connection === p.connection && area.id === p.areaId && area.generation === p.generation &&
   report.alloyRenderer === true && report.endpoint === endpoint && report.publicConnections === 0 &&
   !report.failure && !report.forcedNativeStop && report.nativeExit === 0 && value.success === true &&

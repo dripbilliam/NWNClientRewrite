@@ -680,6 +680,19 @@ internal static class NuiInputCheck
         Draw();
         if (window.Next() != null || window.Pointer(ctx, 0, 0, -1, false, 0))
             throw new InvalidOperationException("Game Options activated on admission or captured an outside hit.");
+        // Both edges and the next move can arrive before a single UI
+        // submission. The later hover must not relocate the search press.
+        var search = Point("@search");
+        var hover = Point("@clear");
+        if (!window.Pointer(ctx, search.X, search.Y, Left, true, 0) ||
+            !window.Pointer(ctx, search.X, search.Y, Left, false, 0) ||
+            !window.Pointer(ctx, hover.X, hover.Y, -2, false, 0))
+            throw new InvalidOperationException("Missing queued Game Options pointer input.");
+        Draw();
+        Draw();
+        Draw();
+        if ((window.Flags & 2) == 0 || window.Next() != null)
+            throw new InvalidOperationException("Subsequent motion displaced the queued Game Options search press.");
         Click(locked);
         if (window.Next() != null) throw new InvalidOperationException("A host-only setting changed.");
         Click(field);
@@ -721,7 +734,7 @@ internal static class NuiInputCheck
         Click("@cancel");
         Expect("@cancel", JsonValueKind.Null);
         RetireInput();
-        Console.WriteLine($"NUI ConfigWindow view={view} change=1 disabled=0 covered-reset=0 inherited-press=0 notices=1 cancel=1 retired=clean");
+        Console.WriteLine($"NUI ConfigWindow view={view} queued-search=1 change=1 disabled=0 covered-reset=0 inherited-press=0 notices=1 cancel=1 retired=clean");
     }
 
     private static void VerifyOwners(VkBackend vk, InstalledScene scene, JsonDocument jui, JsonDocument child,
