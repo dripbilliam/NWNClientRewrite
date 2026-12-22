@@ -83,4 +83,37 @@ function checkAreaVisits(host, native) {
   return {complete:true};
 }
 
-module.exports = {recordLocalDisconnect, checkAreaVisits};
+// The server can send movement before the promise for the local send settles.
+// Keep only the controlled player's approach in this isolated DensePerf trial.
+// A matching action byte is evidence of a reply, never proof of travel.
+function beginExit(host, world, message) {
+  const {connection, areaId, generation, targetId, position, sequence} = message;
+  const exit = {connection, areaId, generation, targetId, position, sequence, sent:false};
+  if (world) {
+    const actor = world.localObjectId;
+    const start = world.registry.get(actor)?.replicated?.position;
+    exit.approach = {actor, start:start?.slice(0, 3) ?? null, clientPath:message.clientPath === true};
+  }
+  (host.alloyTriggerSends ??= []).push(exit);
+  return exit;
+}
+
+function observeExit(exit, world, connection, generation, records) {
+  if (exit.connection !== connection || exit.generation !== generation || exit.areaId !== world.areaId) return;
+  const a = exit.approach;
+  if (!a || a.retired) return;
+  if (world.localObjectId !== a.actor) { a.retired = true; return; }
+  for (const row of records) {
+    if (row.id !== a.actor) continue;
+    if (row.action === 'delete' || row.action === 'create') { a.retired = true; return; }
+    if (row.action !== 'update' || row.objectType !== 5) continue;
+    const state = row.state;
+    if (state.position) a.lastPosition = state.position.slice(0, 3);
+    if (!Array.isArray(state.path)) continue;
+    a.lastPath = {sequence:state.actionFlag, animation:state.animation, count:state.path.length,
+      end:state.path.at(-1)?.slice(0, 2) ?? null};
+    if (state.actionFlag === exit.sequence) a.firstMatchingPath ??= a.lastPath;
+  }
+}
+
+module.exports = {recordLocalDisconnect, checkAreaVisits, beginExit, observeExit};

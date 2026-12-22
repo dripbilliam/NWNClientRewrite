@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {recordLocalDisconnect, checkAreaVisits} = require('./session_link.cjs');
+const {recordLocalDisconnect, checkAreaVisits, beginExit, observeExit} = require('./session_link.cjs');
 
 test('a travel timeout or orderly close alone does not imply link loss', () => {
   const host = {success:false, failure:'Timed out', nativeSocketEvents:[{kind:'end'}, {kind:'close'}]};
@@ -184,4 +184,65 @@ test('a sent exit, an area disclosure and a displayed destination are distinct',
   assert.match(checkAreaVisits(host, native).reason, /No server area disclosure/);
   host.entryPlayerArrivals.splice(1, 0, destination);
   assert.match(checkAreaVisits(host, native).reason, /No Alloy visit/);
+});
+
+test('the exit report follows the real decoded player path through a stop and retirement', async () => {
+  const {NativeServerMessage} = await import('../../../src/native_message.js');
+  const {decodeServerGameMessage} = await import('../../../src/network_game_messages.js');
+  const packet = new NativeServerMessage(1);
+  packet.create(64, 0xffffffff, 1);
+  packet.setPrefix(Uint8Array.of(80, 5, 1));
+  function update(sequence, moving) {
+    packet.writeByte('U'.charCodeAt(0));
+    packet.writeByte(5);
+    packet.writeObjectIdServer(21);
+    packet.writeDword(5); // position and animation with path
+    packet.writeFloat(45, 100, 16);
+    packet.writeFloat(35, 100, 16);
+    packet.writeUnsigned(15420n, 18);
+    packet.writeFloat(1);
+    packet.writeWord(moving ? 4 : 0);
+    packet.writeByte(sequence);
+    packet.writeWord(moving ? 1 : 0);
+    if (moving) {
+      packet.writeBool(0);
+      packet.writeFloat(49, 100, 16);
+      packet.writeFloat(19, 100, 16);
+    }
+  }
+  update(7, true);
+  update(8, true);
+  update(8, false);
+  const decoded = decodeServerGameMessage(packet.getWriteMessage().data,
+    {clientBuild:{number:8193,revision:37,postfix:17}});
+  assert.equal(decoded.complete, true);
+  const [prior, walk, stop] = decoded.records;
+  const actor = walk.id, start = [45, 38, 0];
+  const world = {localObjectId:actor, areaId:51, registry:new Map([[actor, {replicated:{position:start}}]])};
+  const report = {};
+  const exit = beginExit(report, world, {connection:2, generation:3, areaId:51, targetId:30, sequence:8,
+    position:[49, 19, 0], clientPath:true});
+  start[1] = 35;
+  const a = exit.approach;
+  assert.equal(a.start[1], 38);
+  assert.equal(a.clientPath, true);
+  observeExit(exit, world, 1, 3, [walk]);
+  observeExit(exit, world, 2, 4, [walk]);
+  observeExit(exit, {...world, areaId:78}, 2, 3, [walk]);
+  observeExit(exit, world, 2, 3, [{...walk, id:22}]);
+  assert.equal(a.lastPath, undefined);
+  observeExit(exit, world, 2, 3, [prior]);
+  assert.equal(a.firstMatchingPath, undefined);
+  observeExit(exit, world, 2, 3, [walk, stop]);
+  assert.deepEqual(a.firstMatchingPath, {sequence:8, animation:4, count:1, end:[49, 19]});
+  assert.deepEqual(a.lastPath, {sequence:8, animation:0, count:0, end:null});
+  assert.deepEqual(a.lastPosition.slice(0, 2), [45, 35]);
+  assert.equal(exit.sent, false);
+  observeExit(exit, world, 2, 3, [{action:'delete', id:actor}, walk]);
+  observeExit(exit, world, 2, 3, [walk]);
+  assert.equal(a.retired, true);
+  assert.equal(a.lastPath.count, 0);
+  const ordinary = beginExit({}, null, {connection:2, areaId:51, generation:3, sequence:8});
+  observeExit(ordinary, world, 2, 3, [walk]);
+  assert.equal(ordinary.approach, undefined);
 });

@@ -118,6 +118,8 @@ if(detailsTrial&&(!localOnly||arg('server')!=='127.0.0.1:5135'||process.argv.inc
 const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false,filterWrites:0,filterPersisted:false};
 const trialFilter=v=>v?.module==='DensePerf'&&v.hideEmpty===true&&v.hideFull===true&&Object.keys(v).length===3;
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
+const traceHudTravel=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
+ process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1'&&process.env.NWNANALOG_ALLOY_HUD_CHECK==='1';
 const driveTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CAMERA_DRIVE_CHECK==='1';
 if(driveTrial&&(process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--server=127.0.0.1:5135')))
  throw Error('Drive verification requires the isolated functional trial');
@@ -2750,6 +2752,9 @@ async function finish(reason){
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
    if(levelClassTrial&&current.world.players.size>1){void finish('Level Class requires a solo server');return;}
    if(inventoryReopen?.owner===current)current.observePrimaryInventoryReopen(inventoryReopen.scope,message,areaGeneration);
+   if(message.kind==='object-updates'&&report.alloyTriggerSends?.length&&traceHudTravel){
+    require('./alloy/session_link.cjs').observeExit(report.alloyTriggerSends.at(-1),current.world,connection,areaGeneration,message.records);
+   }
    // Keep the last inventory changes alongside the action journal. Record
    // identifiers and cell changes only, never item text or packet contents.
    if(message.kind==='object-updates'&&message.records?.some(row=>row.action==='inventory')){
@@ -3915,13 +3920,11 @@ async function finish(reason){
    if(message.nearbyRequestId!==undefined&&message.actorId!==session.world.localObjectId)
     throw Error('Nearby interaction belongs to a retired actor');
    if(message.kind==='interact'){
+    const exit=alloyLiveTrial&&message.action==='trigger.transition'
+     ?require('./alloy/session_link.cjs').beginExit(report,traceHudTravel?session.world:null,message):null;
     const reply=await session.interact({...scope,targetId:message.targetId,action:message.action,position:message.position??null,run:typeof message.run==='boolean'?message.run:true,
      sequence:message.sequence,sequenceOwner:message.sequenceOwner,clientPath:message.clientPath,fractional:message.fractional});
-    if(alloyLiveTrial&&message.action==='trigger.transition'){
-     // sendGameMessage completed. Only the next area can confirm travel.
-     (report.alloyTriggerSends??=[]).push({connection:message.connection,areaId:message.areaId,generation:message.generation,
-      targetId:message.targetId,position:message.position,sequence:message.sequence,sent:reply?.sent===true});
-    }
+    if(exit)exit.sent=reply?.sent===true;
    }else await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
    if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,true);
   }
