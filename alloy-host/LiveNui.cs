@@ -143,6 +143,18 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int NuiEditing(long connection, int* editing)
+    {
+        try
+        {
+            if (editing == null) throw new ArgumentNullException(nameof(editing));
+            *editing = Nui(connection).Editing ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int NuiMenuKey(long connection, int key, int modifiers, int* consumed)
     {
         try

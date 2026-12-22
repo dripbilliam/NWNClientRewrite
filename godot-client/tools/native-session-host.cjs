@@ -2093,6 +2093,7 @@ async function finish(reason){
   if(serverNuiItemFixture)Object.assign(report,{serverNuiItemFixture,serverNuiItemModuleSha256:hash});
   if(serverNuiLookFixture)report.serverNuiLookFixture=true;
   if(serverNuiModelFixture)report.serverNuiModelFixture=true;
+  if(serverNuiModelFixture && process.env.NWNANALOG_NUI_TRIAL_FOCUS==='1')report.serverNuiFocusTrial=true;
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
    Object.assign(report,{playersPeer,invitationFixture,playersCommands:[],playersActions:[],playersEvents:[]});

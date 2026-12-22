@@ -234,6 +234,15 @@ func drag_escape(event: InputEventKey) -> bool:
 	var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
 	return key == KEY_ESCAPE and _escape(int(event.shift_pressed) | (int(event.ctrl_pressed) << 1) | (int(event.alt_pressed) << 2))
 
+# Gameplay bindings run before chat dispatches the key. Ask the same
+# live Nuklear editor that receives it, including between two UI pumps.
+func editing() -> bool:
+	if _lost or not _interactive() or not get_window().has_focus(): return false
+	var value: Variant = ClassDB.class_call_static(BACKEND, &"nui_editing", _connection)
+	if value is int: return value != 0
+	_fail(value)
+	return true
+
 func key_input(event: InputEventKey) -> bool:
 	if not _attached(): return false
 	var code: int = event.keycode

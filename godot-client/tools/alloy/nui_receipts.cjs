@@ -315,6 +315,11 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    if (!live || !owns(live.id, token)) reject();
    if (minor === 4) {
     const bind = text(), value = readNuiJson(r), index = r.readInt();
+    if (bind === 'name' && report.serverNuiFocusTrial) {
+     if (live.id !== 'root' || index !== -1 || p.editorWrite || p.checkValues.length || typeof value !== 'string' ||
+         value.length !== 13 || value.replace('w','') !== 'Native draft') reject();
+     p.editorWrite = value;
+    }
     if (bind === 'check') {
      if (live.id !== 'root' || !p.initialCheck || !p.caption || p.count !== 2000 || index !== -1) reject();
      if (report.serverNuiModelFixture) modelCheck(live, value);
@@ -346,6 +351,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      else if (p.cloakId && payload[2] === p.cloakId) p.cloakRefused = true;
      else if (p.blankWear && shieldLook.startsWith(payload[2]) && payload[2].length >= 64) p.blankRefused = payload[3];
      else reject();
+    }
+    if (report.serverNuiFocusTrial && element === 'edit' && ['focus','blur'].includes(type)) {
+     if (live.id !== 'root' || index !== -1 || p.checkValues.length) reject();
+     (p.editEvents ??= []).push(type);
     }
     if (type === 'open' && live.id === 'root') requireStep('open', element === '_window_' && index === -1);
     if (type === 'range' && live.id === 'root' && element === 'rows') p.rangeEvents++;
@@ -525,6 +534,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     }
     // The next root binding after the NPC weapon must name the same item.
     if (swordIcon && !p.wornIconBound && bind !== 'worn_icon') reject();
+    if (report.serverNuiFocusTrial && bind === 'echo_name' && p.editorWrite && value === p.editorWrite)
+     p.editorEcho = value;
     if (bind === 'material_write') {
      if (!report.serverNuiModelFixture || !materialOwners()) reject();
      const ack = [p.checkValues.length,value];
@@ -804,6 +815,12 @@ function verifyAudio(audio, mirror) {
 
 // Original CX draws the pickup before a server confirmation. Both model
 // cases use the same held key. Only the portrait's window binding changes.
+function followsPointer(trial, phase, image, hit) {
+ if (!Number.isSafeInteger(image.x) || !Number.isSafeInteger(image.y)) return false;
+ if (trial.editor) return isDeepStrictEqual(trial.windowPixels?.[phase], [image.x,image.y]);
+ return image.x === Math.trunc(hit.x) && image.y === Math.trunc(hit.y);
+}
+
 function verifyDrag(p,trial) {
  const drag = trial?.drag, carried = trial?.dragCarry, points = trial?.receipt?.probe?.points;
  if (!positive(p.drag56) || !positive(p.dragToken) || p.drag56 === p.root ||
@@ -820,7 +837,7 @@ function verifyDrag(p,trial) {
   const rec = carried?.[action], image = rec?.image, dest = points?.[to];
   if (!dest || rec?.from !== from || rec.to !== to || image?.active !== true || image.pending !== false ||
       image.kind !== (look ? 'Look' : 'Item') || image.name !== (look ? p.heldLookName : '@item:' + trial.armorNpc.wear) ||
-      image.cursor !== 25 || image.x !== Math.trunc(dest.x) || image.y !== Math.trunc(dest.y) ||
+      image.cursor !== 25 || !followsPointer(trial,'drag ' + action,image,dest) ||
       !positive(image.vertices)) return false;
  }
  return true;
@@ -896,8 +913,7 @@ function verifyHeld(p, trial) {
   if (!sample || !Number.isSafeInteger(sample.sincePress) || sample.sincePress < 0 ||
       sample.kind !== kind || sample.name !== name || sample.active !== active ||
       sample.pending !== (phase === 'pending' || phase === 'unanswered') || sample.cursor !== (active ? 25 : -1) ||
-      !Number.isSafeInteger(sample.x) || !Number.isSafeInteger(sample.y) ||
-      sample.x !== Math.trunc(point.x) || sample.y !== Math.trunc(point.y) || !Number.isSafeInteger(sample.requested) ||
+      !followsPointer(trial,phase,sample,point) || !Number.isSafeInteger(sample.requested) ||
       !Number.isSafeInteger(sample.selected) || sample.selected < 0 ||
       (active ? sample.selected !== 25 : sample.selected === 25) || sample.slots !== (phase === 'clear armor' ? 7 : 8)) return false;
   if (active && phase !== 'clear dagger' && phase !== 'withdraw cloak' ? !positive(sample.vertices) : sample.vertices !== 0) return false;
@@ -916,6 +932,12 @@ function verifyHeld(p, trial) {
 function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
  if (report.serverNuiModelFixture) {
+  if (report.serverNuiFocusTrial) {
+   if (!isDeepStrictEqual(p?.editEvents,['focus','blur']) || typeof p.editorWrite !== 'string' ||
+       p.editorWrite.length !== 13 || p.editorWrite.replace('w','') !== 'Native draft' || p.editorEcho !== p.editorWrite ||
+       !isDeepStrictEqual(trial?.editor,{focused:true, binding:90, down:false, blocked:true, captured:true,
+        moved:false, released:true, restored:true, escape:true, enter:true, keypad:true})) return false;
+  } else if (trial?.editor) return false;
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;

@@ -1,6 +1,6 @@
 extends "res://tools/alloy/live_check.gd"
 ## One private GodotNui6 session. Send test inputs at the native pointer
-## boundary without activating a background window or moving the desktop mouse.
+## boundary by default. The optional focus trial uses the root viewport.
 ## Server responses and CX widget hits gate each successive action.
 var _controls := ["check", "row", "next", "third"]
 var _responses := ["watch", "replacement", "child", "grandchild"]
@@ -19,9 +19,11 @@ var _action := 0
 var _at := Vector2.ZERO
 var _submitted := 0
 var _row := -1
+var _focused_trial := false
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
+		_focused_trial = OS.get_environment("NWNANALOG_NUI_TRIAL_FOCUS") == "1"
 		result.held = {}
 		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror", "replacement", "child", "grandchild"]
 		_controls = []
@@ -230,7 +232,15 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 			if probe.modelSlots != 8 or probe.portraitTexture != 0: return false
 		"clear armor":
 			if probe.modelSlots != 7 or probe.portraitTexture != 0: return false
-	if pending and (held.x != _held_pixel.x or held.y != _held_pixel.y): return false
+	# A focused client publishes the live window pointer on every pump even
+	# when a different widget handled the motion. The hit remains the press.
+	if _focused_trial:
+		if not session.root.has_focus() or ui.nui._lost: return false
+		var pixel: Vector2i = ui.nui._pixel(session.root.get_mouse_position())
+		if pixel != Vector2i(held.x, held.y): return false
+		if not result.has("windowPixels"): result.windowPixels = {}
+		result.windowPixels[phase] = [pixel.x, pixel.y]
+	elif pending and (held.x != _held_pixel.x or held.y != _held_pixel.y): return false
 	match kind:
 		"None":
 			if held.name != "": return false
@@ -243,7 +253,7 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 		"Model":
 			if held.name != "@model:jar": return false
 	# Exercise the real CX cursor selector without publishing an OS cursor
-	# over another window in this unfocused trial.
+	# over another window.
 	var requested := int(ui.mouse_cursor.desired.id)
 	var selected: int = ui.nui._cursor_at(_held_pixel, requested)
 	if selected < 0 or (active and selected != held.cursor):
@@ -259,7 +269,7 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 	return true
 
 # Use real hit positions and wait for CX to publish each new hit before
-# releasing. No OS mouse movement or focus changes in this test.
+# releasing. Do not move the desktop pointer.
 const MENU_IDS := {"clear effects":"inspect", "bad effect":"away", "release shield":"escape",
 	"mirror":"enter", "add shield":"keypad", "add glow":"withdraw"}
 
@@ -361,20 +371,21 @@ func _menu_trial(ui, native: Dictionary, id: String) -> bool:
 			event.physical_keycode = key
 			event.keycode = key
 			event.pressed = true
-			if menu.keys[index] != key or not ui.nui._menu_down(event, key):
+			if menu.keys[index] != key or not _menu_event(ui, event, key):
 				_fail("CX did not take " + id)
 				return false
 			event.echo = true
-			if not ui.nui._menu_down(event, key):
+			if not _menu_event(ui, event, key):
 				_fail("Repeated menu key escaped capture")
 				return false
 			event.echo = false
 			event.pressed = false
-			if not ui.nui.key_input(event) or ui.nui.key_input(event) or ui.nui._menu_key(key, 0):
+			if not _menu_event(ui, event, key) or ui.nui.key_input(event) or ui.nui._menu_key(key, 0):
 				_fail("Closed popup kept a key or lost its release")
 				return false
 			if not result.has("menuKeys"): result.menuKeys = {}
 			result.menuKeys[id] = key
+			if _focused_trial: result.editor[id] = true
 		"withdraw":
 			if not _menu_pointer(ui, first, 0, false) or not _menu_pointer(ui, first, 1, true):
 				_fail("CX could not start a held menu press")
@@ -428,7 +439,12 @@ func _drag_trial(ui, native: Dictionary) -> void:
 				_advance("item drag travel", 10)
 		"item drag travel":
 			if probe.hovered != target or not probe.drag.active or not probe.held.active or probe.held.vertices <= 0: return
-			if probe.held.pending or probe.held.cursor != 25 or Vector2i(probe.held.x, probe.held.y) != end:
+			var position := end
+			if _focused_trial:
+				if not session.root.has_focus() or ui.nui._lost: return
+				position = ui.nui._pixel(session.root.get_mouse_position())
+				result.windowPixels["drag " + gesture] = [position.x, position.y]
+			if probe.held.pending or probe.held.cursor != 25 or Vector2i(probe.held.x, probe.held.y) != position:
 				_fail("Wrong carried image position or state")
 				return
 			result.dragCarry[gesture] = {"from":source, "to":probe.hovered, "image":probe.held.duplicate(true)}
@@ -449,7 +465,93 @@ func _drag_trial(ui, native: Dictionary) -> void:
 				result.erase("dragLast")
 				_advance("clear cloak", 15)
 
+# Only the opt-in loopback check activates its own window. No desktop
+# input injection. Both mouse and keyboard events go through the viewport.
+func _edit_click(point: Dictionary) -> void:
+	var pos: Vector2 = session.root.get_final_transform().affine_inverse() * Vector2(point.x, point.y)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.position = pos
+		click.global_position = pos
+		click.pressed = down
+		session.root.push_input(click, true)
+
+func _edit_trial(ui, native: Dictionary) -> void:
+	var probe: Dictionary = native.probe
+	var points: Dictionary = probe.points
+	if native.submitted <= _submitted: return
+	if step == "editor focus":
+		if not session.root.has_focus() or not ui.chat._focused or not points.has("edit"): return
+		if ui.nui.editing() or ui.key_bindings.blocked() or not session.keyboard.enabled():
+			_fail("Gameplay keys were unavailable before editing")
+			return
+		var event := InputEventKey.new()
+		event.physical_keycode = KEY_W
+		event.keycode = KEY_W
+		event.pressed = true
+		if not ui.key_bindings.action_matches(90, event, true):
+			_fail("Expected the private profile's forward binding")
+			return
+		result.editor = {"focused":true, "binding":90}
+		_edit_click(points.edit)
+		result.editor.down = ui.nui._buttons.has(0)
+		_submitted = native.submitted
+		_advance("editor key", 12)
+		return
+	if not session.root.has_focus() or not ui.chat._focused or ui.chat.keyboard or ui.playing_options_active:
+		_fail("Private editor lost focus to another window")
+		return
+	if step == "editor key":
+		if not ui.nui.editing(): return
+		if not ui.key_bindings.blocked() or session.keyboard.enabled():
+			_fail("Gameplay still owns keys while the NUI field is active")
+			return
+		result.editor.blocked = true
+		var letter := InputEventKey.new()
+		letter.physical_keycode = KEY_W
+		letter.keycode = KEY_W
+		letter.unicode = 119
+		letter.pressed = true
+		session.root.push_input(letter, true)
+		result.editor.captured = ui.nui._keys.has(KEY_W)
+		result.editor.moved = session.keyboard.physical_held.has(KEY_W) or session.keyboard.moving
+		letter.pressed = false
+		letter.unicode = 0
+		session.root.push_input(letter, true)
+		if not result.editor.captured or ui.nui._keys.has(KEY_W) or result.editor.moved:
+			_fail("A bound letter failed to reach only the native field")
+			return
+		result.editor.released = true
+		_submitted = native.submitted
+		_advance("editor leave", 12)
+		return
+	if step == "editor leave":
+		if native.submitted < _submitted + 2: return
+		if not ui.nui.editing() or not points.has("original"):
+			_fail("Edit lost before leaving the field")
+			return
+		_edit_click(points.original)
+		_submitted = native.submitted
+		_advance("editor restore", 12)
+		return
+	if ui.nui.editing() or ui.key_bindings.blocked() or not session.keyboard.enabled(): return
+	result.editor.restored = ui.nui._buttons.is_empty() and ui.nui._keys.is_empty()
+	_submitted = native.submitted
+	_advance("open root", 15)
+
+func _menu_event(ui, event: InputEventKey, key: Key) -> bool:
+	if not _focused_trial:
+		return ui.nui._menu_down(event, key) if event.pressed else ui.nui.key_input(event)
+	if not session.root.has_focus() or not ui.chat._focused: return false
+	session.root.push_input(event, true)
+	return ui.nui._menu_keys.has(key) == event.pressed and not ui.chat.keyboard \
+			and not ui.playing_options_active and not session.keyboard.moving
+
 func _interact(ui, native: Dictionary, inventory: Variant) -> void:
+	if step.begins_with("editor "):
+		_edit_trial(ui, native)
+		return
 	if step.begins_with("item drag "):
 		_drag_trial(ui, native)
 		return
@@ -759,6 +861,13 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 					if probe.houndVisits < 40: return
 					_fail("Missing CX appearance or named pose for app:179")
 					return
+				if _focused_trial and not result.has("editor"):
+					_submitted = native.submitted
+					if not session.root.has_focus():
+						session.root.unfocusable = false
+						session.root.grab_focus()
+					_advance("editor focus", 12)
+					return
 				if not result.has("cards"):
 					result.cards = {}
 					_hover_card(ui, native, CARD_IDS[0])
@@ -995,7 +1104,6 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			result.mirror.append(result.mirrorProbe)
 			if index == 7:
 				result.beforeMove = _item_state(probe)
-				result.beforeMove.houndVisits = probe.houndVisits
 				result.beforeMove.retiredHounds = probe.houndRetired
 		"replacement":
 			if not points.has("replaced") or points.has("original"): return
@@ -1007,7 +1115,9 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if probe.houndTarget != "app:179" or probe.houndMesh != "c_hellhound" \
 						or probe.houndAnim != "1" or probe.idleClip != "cpause1" or probe.houndClip != probe.idleClip \
 						or not probe.houndMoved or probe.houndRetired <= result.beforeMove.retiredHounds or probe.houndTexture <= 0:
-					if probe.houndVisits > result.beforeMove.houndVisits + 80:
+					# A visit to the old model while the server handles the click
+					# tells us nothing about progression of the new animation.
+					if probe.houndRetired > result.beforeMove.retiredHounds and probe.houndUsesSinceBuild > 80:
 						_fail("Missing CX preview idle after the server pose change")
 					return
 				result.blank = {"target":probe.blankTarget, "type":probe.blankType, "body":probe.blankBody,

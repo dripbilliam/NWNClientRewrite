@@ -776,6 +776,7 @@ func native_gameplay_ui_ready() -> void:
 					and gameplay_ui.inventory_revealed() and gameplay_ui.inventory.alloy_inventory.keyboard
 			return (
 				(is_instance_valid(gameplay_ui.chat) and gameplay_ui.chat.keyboard) or
+				(is_instance_valid(gameplay_ui.nui) and gameplay_ui.nui.editing()) or
 				(is_instance_valid(gameplay_ui.desktop) and is_instance_valid(gameplay_ui.desktop.alloy_spells)
 				and gameplay_ui.desktop.alloy_spells.keyboard) or
 				(is_instance_valid(gameplay_ui.inventory) and is_instance_valid(gameplay_ui.inventory.alloy_inventory)

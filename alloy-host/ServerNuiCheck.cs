@@ -140,7 +140,7 @@ internal sealed class ServerNuiProbe
     private string? _blankType, _blankBody, _blankIdle;
     private float? _blankTime;
     private bool _blankMoved;
-    private int _houndVisits, _houndUses, _houndRows, _houndRetired;
+    private int _houndVisits, _houndUses, _houndStartUses, _houndRows, _houndRetired;
     private string? _houndRace, _idleClip;
     private float? _houndTime;
     private bool _houndMoved;
@@ -579,7 +579,7 @@ internal sealed class ServerNuiProbe
                 (_houndRows, _houndRace, _idleClip) = LiveClient.NuiTrialAppearance(_sampleRow);
             }
         }
-        if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait" or "item_pic" or "look_pic")) return;
+        if (id is not ("edit" or "check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait" or "item_pic" or "look_pic")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
     }
@@ -792,6 +792,7 @@ internal sealed class ServerNuiProbe
             {
                 var currentHound = CX.Alloy.Seam.Facade.ObjectId(creature.Model);
                 if (!_hound.IsNull && _hound != currentHound) throw new InvalidOperationException("Replaced a live NUI creature.");
+                if (_hound.IsNull) _houndStartUses = _houndUses;
                 _hound = currentHound;
                 if (!SceneDb.Objects.Valid(_hound)) throw new InvalidOperationException("Retired NUI creature submitted.");
                 houndTexture = slot.TargetTex;
@@ -918,7 +919,7 @@ internal sealed class ServerNuiProbe
                 e.Key == "model.absent.wear")?.Reason,
             blankMoved = _blankMoved, blankUses = _blankUses, blankRetired = _blankRetired,
             houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
-            houndVisits = _houndVisits, houndUses = _houndUses, houndRows = _houndRows, houndRace = _houndRace,
+            houndVisits = _houndVisits, houndUses = _houndUses, houndUsesSinceBuild = _houndUses - _houndStartUses, houndRows = _houndRows, houndRace = _houndRace,
             houndTarget = ServerPolicy.Str("model.hound.target", ""), houndAnim = ServerPolicy.Str("model.hound.anim", ""),
             helmTexture, helmPlt, helmRows, helmUses = _helmUses, equippedTexture, equippedParts, equippedBound,
             equippedUses = _equippedUses, equippedVisits = _equippedVisits, suppliedModels = actual?.Models.Length,
