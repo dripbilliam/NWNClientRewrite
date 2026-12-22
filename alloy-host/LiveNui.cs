@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy;
 using CX.Services.Nui;
+using CX.Services.NuiItems;
+using CX.Services.Quickbar;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
@@ -89,7 +91,10 @@ public static unsafe partial class LiveClient
         try
         {
             if (covered == null) throw new ArgumentNullException(nameof(covered));
-            *covered = Nui(connection).Pointer(x, y, button, InputBit(down), scroll) ? 1 : 0;
+            var session = Nui(connection);
+            if (button == Nuklear.Left && session.Pending != 0 && _area != null && _resources != null)
+                session.Drain(_resources);
+            *covered = session.Pointer(x, y, button, InputBit(down), scroll) ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -115,6 +120,23 @@ public static unsafe partial class LiveClient
             _ = Nui(connection);
             int held = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : UiInputService.NoCursor;
             *selected = UiInputService.CursorFor(requested, UiHost.HitTest(x, y) != null, InputBit(target), held);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int NuiEscape(long connection, int modifiers, int modal, int cutscene, int typing, int* consumed)
+    {
+        try
+        {
+            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
+            var session = Nui(connection);
+            var under = new UiInputService.EscUnder(InputBit(modal), InputBit(cutscene),
+                session.Owner.Live.Context, session.Editing, InputBit(typing));
+            int mods = QuickbarService.StandaloneModifiers((modifiers & 1) != 0, (modifiers & 2) != 0, (modifiers & 4) != 0);
+            // Ordinary Escape still belongs to the existing foreground keyboard route.
+            *consumed = ItemDragService.Dragging && UiInputService.PumpKeyDown(0x1B, mods, under) ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

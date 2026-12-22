@@ -198,6 +198,23 @@ func _key(key: int, down: bool, unicode: int, modifiers: int) -> bool:
 	_fail(result)
 	return true
 
+func _escape(modifiers: int) -> bool:
+	if not _attached(): return false
+	var modal: bool = _ui.playing_options_active or _ui.modal_order.has_live_top()
+	var focus := get_viewport().gui_get_focus_owner()
+	var typing: bool = _ui.chat.keyboard or focus is LineEdit or focus is TextEdit \
+		or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit", false))
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"nui_escape", _connection, modifiers,
+		int(modal), int(get_tree().camera_cutscene), int(typing))
+	if result is int: return result != 0
+	_fail(result)
+	return true
+
+func drag_escape(event: InputEventKey) -> bool:
+	if event.echo or not event.pressed or _lost or not _interactive() or not get_window().has_focus(): return false
+	var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+	return key == KEY_ESCAPE and _escape(int(event.shift_pressed) | (int(event.ctrl_pressed) << 1) | (int(event.alt_pressed) << 2))
+
 func key_input(event: InputEventKey) -> bool:
 	if not _attached(): return false
 	var code: int = event.keycode

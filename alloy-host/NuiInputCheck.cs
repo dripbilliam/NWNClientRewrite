@@ -415,7 +415,12 @@ internal static class NuiInputCheck
             if (Capabilities.Collect("0").Any(p => p.Name is "cx_cap_itemicon" or "cx_cap_lookicon"))
                 throw new InvalidOperationException("Retired NUI session retained an item capability.");
             // Only the native module run attaches the actual UI host.
-            if (installedLabel != null) CheckHeldAnnouncements(log);
+            if (installedLabel != null)
+            {
+                CheckHeldAnnouncements(log);
+                ServerNuiCheck.CheckDragLifetime(vk, scene, log, juiPath,
+                    Path.Combine(Path.GetDirectoryName(childPath)!, "session.json"));
+            }
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
         }
         finally { AlloyRenderer.ClosePreview(); }
@@ -440,8 +445,6 @@ internal static class NuiInputCheck
                 _ => throw new InvalidOperationException("Unexpected item lookup.")))
             {
                 session.StartHeld(log);
-                // Use the stock initializer with each real held-image owner.
-                CX.Services.NuiItems.ItemDragService.Init(log);
                 List<(string, int)> sent = [];
                 List<int> drag = [];
                 try
@@ -452,6 +455,8 @@ internal static class NuiInputCheck
                         if (name == "cx_cap_drag") drag.Add(value);
                     });
                     Console.WriteLine($"NUI drag admission={i + 1} armed={NuiHitTest.Armed} announced=[{string.Join(",", drag)}]");
+                    if (drag.Count != 1 || drag[0] != 1)
+                        throw new InvalidOperationException("Expected one native drag capability per admission.");
                     if (!knob.Enforce("0")) throw new InvalidOperationException("Held-image hold rejected.");
                     knob.Release();
                     if (!sent.SequenceEqual(new[] {
@@ -466,7 +471,7 @@ internal static class NuiInputCheck
                     if (knob.Enforced) knob.Release();
                 }
             }
-            if (Capabilities.Collect("0").Any(p => Held(p.Name)))
+            if (Capabilities.Collect("0").Any(p => Held(p.Name) || p.Name == "cx_cap_drag"))
                 throw new InvalidOperationException("Retired NUI session retained a held-image capability.");
         }
         Console.WriteLine("NUI heldpick/heldimage: two admissions, each 2/3, 0/0, 2/3, disconnected.");

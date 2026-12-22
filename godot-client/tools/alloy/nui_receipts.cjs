@@ -213,11 +213,24 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
  // The device announces before the area and the first fixture request. Keep
  // only successful sends from this admission, including zero withdrawals.
- const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick'];
+ const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick','cx_cap_drag','cx_cap_policy'];
  p.announcements = [];
  const send = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
   const major = bytes[1], minor = bytes[2];
+  if (bytes[0] === 112 && major === 54 && minor === 72 && report.serverNuiModelFixture) {
+   const event = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).subarray(3);
+   if (event.subarray(0,5).toString('latin1') === 'drop;') {
+    if (!scoped() || !p.dragBound || p.dragReleased || p.checkValues.length !== 10 ||
+        !owns('drag56',p.dragToken) || event.length > 64 || p.drops.length >= 3) reject();
+    const body = event.toString('latin1');
+    if (!['drop;item_pic;look_pic','drop;item_pic;','drop;look_pic;'].includes(body)) reject();
+    const result = await send(bytes, ...options);
+    if (!scoped()) reject();
+    p.drops.push(body);
+    return result;
+   }
+  }
   if (bytes[0] === 112 && major === 54 && minor === 1 && session.nativeCxDevice && current() && !session.closed) {
    const packet = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
    const name = properties.find(key => packet.length === 20 + key.length &&
@@ -341,6 +354,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   if (m.minor === 1 && m.kind === 'nui-create') {
    const live = world.nui.windows.get(m.token);
    const allowed = m.id === 'root' ? m.format === 1 && m.layout?.root?.type === 'col' :
+    m.id === 'drag56' ? report.serverNuiModelFixture && p.checkValues.length === 10 && m.format === 1 &&
+     !m.layout?.root && m.layout?.cx_policy?.bind === 'drag_policy' :
     m.id === 'child' || m.id === 'toolbar' ? p.next && m.format === 1 :
     m.id === 'grandchild' && p.third && m.format === 0 && m.resref === 'godot_nui_jui';
    if (!allowed || p[m.id] || live?.id !== m.id || !positive(live.serial)) reject();
@@ -404,9 +419,20 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('fxBound', preview.vfx?.bind === 'actor_fx' && preview.vfxmute?.bind === 'actor_mute');
     requireStep('actorWearBound', row.find(child => child.id === 'model_missing_sword').cx.model.wear?.bind === 'actor_wear');
    }
+   if (m.id === 'drag56') { p.dragToken = m.token; p.drops = []; }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
    for (const {token, bind, value} of m.updates) {
+    if (bind === 'drag_policy') {
+     if (!report.serverNuiModelFixture || !owns('drag56', token) || token !== p.dragToken ||
+         !value || Object.keys(value).length !== 3) reject();
+     const on = p.checkValues.length === 10;
+     requireStep(on ? 'dragBound' : 'dragReleased',
+      (on || (p.checkValues.length === 11 && p.dragBound && p.drops.length === 3)) &&
+      value['drag.item_pic'] === (on ? 1 : '') && value['drag.look_pic'] === (on ? 1 : '') &&
+      value['held.pick.look_pic'] === (on ? p.heldLookName : ''));
+     continue;
+    }
     if (!p.open || !owns('root', token)) {
      if (report.serverNuiModelFixture &&
          ['actor_mute','actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
@@ -544,6 +570,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'check' && value === false && !p.check) p.initialCheck = true;
     if (bind === 'echo_check' && value === true && p.check) p.echoCheck = true;
    }
+  } else if (m.minor === 2 && m.kind === 'nui-destroy' && p.dragToken && m.token === p.dragToken) {
+   requireStep('dragDestroyed', p.dragReleased && p.checkValues.length === 12 && !world.nui.windows.has(m.token));
   } else if (m.minor === 5 && m.kind === 'nui-layout' && m.element === 'replace') {
    requireStep('replaced', p.row && owns('root', m.token) && m.layout?.id === 'replaced' &&
     m.layout.type === 'label' && m.layout.value === 'Native group replacement accepted');
@@ -681,10 +709,32 @@ function verifyAudio(audio, mirror) {
 
 // Original CX draws the pickup before a server confirmation. Both model
 // cases use the same held key. Only the portrait's window binding changes.
+function verifyDrag(p,trial) {
+ const drag = trial?.drag, carried = trial?.dragCarry, points = trial?.receipt?.probe?.points;
+ if (!positive(p.drag56) || !positive(p.dragToken) || p.drag56 === p.root ||
+     p.dragBound !== true || p.dragReleased !== true || p.dragDestroyed !== true ||
+     !Array.isArray(p.drops) || p.drops.length !== 3 || p.drops[0] !== 'drop;item_pic;look_pic' ||
+     p.drops[1] !== 'drop;look_pic;' || p.drops[2] !== 'drop;item_pic;' ||
+     !Array.isArray(drag) || drag.length !== 4 || drag.join(',') !== 'click,drop,escape,focus' ||
+     trial.dragClosed !== true || trial.dragReleased?.active !== false || trial.dragReleased.declarations !== 2 ||
+     trial.dragReleased.picks !== 2 || trial.dragCleared?.active !== false ||
+     trial.dragCleared.declarations !== 0 || trial.dragCleared.picks !== 1) return false;
+ for (const action of ['drop','escape','focus']) {
+  const look = action === 'escape';
+  const from = look ? 'look_pic' : 'item_pic', to = look ? 'item_pic' : 'look_pic';
+  const rec = carried?.[action], image = rec?.image, dest = points?.[to];
+  if (!dest || rec?.from !== from || rec.to !== to || image?.active !== true || image.pending !== false ||
+      image.kind !== (look ? 'Look' : 'Item') || image.name !== (look ? p.heldLookName : '@item:' + trial.armorNpc.wear) ||
+      image.cursor !== 25 || image.x !== Math.trunc(dest.x) || image.y !== Math.trunc(dest.y) ||
+      !positive(image.vertices)) return false;
+ }
+ return true;
+}
+
 function verifyHeld(p, trial) {
  const caps = p?.announcements;
- if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 4 ||
-     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3]].every(
+ if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 6 ||
+     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_policy',1]].every(
       ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
  const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
   'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear','heldCloak','heldCloakClear','heldCover',
@@ -730,7 +780,7 @@ function verify(report, value) {
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;
-  if (!verifyHeld(p, trial)) return false;
+  if (!verifyHeld(p, trial) || !verifyDrag(p,trial)) return false;
   if (input?.hit !== 'model_pic' || input.spot !== true || input.wheels !== 1 ||
       input.neighbor !== 'model_portrait' || input.drag !== '1' || input.zoom !== '1,5' ||
       seen?.modelWheels !== 1 || resumed?.modelWheels !== 1) return false;

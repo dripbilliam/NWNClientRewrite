@@ -22,6 +22,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
     internal bool Editing { get; private set; }
     internal ServerNuiWindow Document => _window;
     internal Action<string, int, Bounds>? InspectWidget;
+    internal Action<nint, nint>? Retired;
 
     internal ServerNuiBody(ServerNuiWindow window, Func<uint, string> text)
     {
@@ -37,6 +38,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
     private void RetireElement(JsonElement element)
     {
         if (!_identities.Remove(element, out int identity)) return;
+        Retired?.Invoke(_native, identity);
         _listRanges.Remove(identity);
         if (_activeEdit?.Element != identity) return;
         _activeEdit = null;
@@ -255,6 +257,8 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
 
     public void Dispose()
     {
+        Retired?.Invoke(_native, 0);
+        Retired = null;
         _window.Detached -= RetireElement;
         _identities.Clear();
         _listRanges.Clear();

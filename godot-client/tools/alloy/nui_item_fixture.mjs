@@ -59,6 +59,8 @@ function chat(source, api, swordLook, withModel) {
       const check = row.children[3];
       assert.equal(check.id, 'check');
       assert.equal(check.type, 'check');
+      assert.deepEqual(row.children.filter(child => child.type === 'image').map(child => child.id),
+        ['item_pic', 'look_pic']);
       check.cx = { ...check.cx, pick: { bind: 'heldpick' } };
       row.children.push({ type: 'image', id: 'model_pic', value: '@model:jar',
         width: size, height: size, image_aspect: 5,
@@ -295,6 +297,28 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       body(() => script.statement(call('SetLocalInt', module, watchKey, previous + 1)));
     });
   }
+  // A headless policy is session-scoped. Release its keys a separate watch
+  // before destroying the carrier, so CX applies the release while it is live.
+  const dragWindow = call('NuiFindWindow', player, 'drag56');
+  function dragPolicy(active) {
+    // CX's hit carries at most 96 bytes. The server's full appearance
+    // belongs in its declared pick. The item ID fits in the hit as drawn.
+    const policy = { 'drag.item_pic': active ? 1 : '', 'held.pick.look_pic': active ? swordLook : '',
+      'drag.look_pic': active ? 1 : '' };
+    script.statement(call('NuiSetBind', player, dragWindow, 'drag_policy', call('JsonParse', JSON.stringify(policy))));
+  }
+  function openDragPolicy() {
+    const advertised = name => ({ ge: [call('GetPlayerDeviceProperty', player, name), 1] });
+    script.whenEqual(dragWindow, 0, 0x20, () => {
+      script.ifThen(advertised('cx_cap_drag'), () => {
+        script.ifThen(advertised('cx_cap_policy'), () => {
+          const layout = JSON.stringify({ cx_policy: { bind: 'drag_policy' } });
+          const token = call('NuiCreate', player, call('JsonParse', layout), 'drag56', '');
+          script.ifThen({ ge: [token, 1] }, () => dragPolicy(true));
+        });
+      });
+    });
+  }
   const tag = row => 'godot_nui56_fx_' + row;
   function apply(row, scale = 1, height = 0, yaw = 0) {
     const rotation = call('Vector', {float:yaw}, {float:0}, {float:0});
@@ -382,6 +406,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(10, advance => equipped(() => {
+        script.ifThen({ ge: [dragWindow, 1] }, () => dragPolicy(false));
         script.bindText(player, 'actor_fx', effects);
         advance();
       }));
@@ -461,6 +486,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(11, advance => equipped(() => {
+        script.ifThen({ ge: [dragWindow, 1] }, () => script.statement(call('NuiDestroy', player, dragWindow)));
         script.bindText(player, 'actor_fx', '');
         advance();
       }));
@@ -469,6 +495,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
           script.statement(call('DeleteLocalObject', module, cloakKey));
           script.bindText(player, 'heldimg', '');
           script.bindText(player, 'doll_wear', '');
+          openDragPolicy();
           advance();
         });
       }));

@@ -3,6 +3,7 @@ using System.Text.Json;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Nui;
+using CX.Services.NuiItems;
 using CX.Ui;
 using static NWNAnalog.AlloyHost.Nuklear;
 
@@ -23,6 +24,27 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
     private int _mouseX, _mouseY;
     private bool _heldSession;
+    private static bool _dragInstalled;
+    // Keep only the lifetime of the native press. CX owns all gesture state.
+    private nint _pressedWindow, _pressedElement;
+    private bool _retiredHit;
+
+    private void RetireInput(nint window, nint element)
+    {
+        if (_pressedWindow == 0 || window == 0) return;
+        if (_pressedWindow == window && (element == 0 || _pressedElement == element))
+        {
+            _pressedWindow = _pressedElement = 0;
+            ItemDragService.OnCancel();
+        }
+        else if (!_retiredHit && NuiHitTest.TryGet(out var hit) && hit.Window == window &&
+                 (element == 0 || element == hit.Element))
+        {
+            // Button-up can arrive before the next CX publication. Its last
+            // destination has been retired, even if its token was reused.
+            _retiredHit = true;
+        }
+    }
     private (int X, int Y) _windowPointer;
     internal void WindowPointer(int x, int y) => _windowPointer = (x, y);
 
@@ -30,6 +52,13 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     {
         HeldImageService.StartStandalone(_owner.Live.Context, log, () => _windowPointer, LiveArea.LoadNuiImage);
         _heldSession = true;
+        // Like CX's normal startup, install its policy handler, press
+        // predicate and capability once. Gestures belong to the connection.
+        if (!_dragInstalled)
+        {
+            ItemDragService.Init(log);
+            _dragInstalled = true;
+        }
     }
 
     private bool _leftDown;
@@ -166,7 +195,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 if (_windows.Remove(token, out var old)) old.Dispose();
                 var window = new ServerNuiWindow(_owner.Live.Context, token, serial, id, json,
                     (body, close) => _outbound.Enqueue((token, serial, body, close)));
-                try { _windows.Add(token, new ServerNuiBody(window, _text)); }
+                try { _windows.Add(token, new ServerNuiBody(window, _text) { Retired = RetireInput }); }
                 catch { window.Dispose(); throw; }
                 _lastSerial = serial;
                 break;
@@ -241,6 +270,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 if (body.Draw(ctx, width, height)) ++Submitted;
             }
             _layoutChanged = false;
+            _retiredHit = false;
         }
         finally
         {
@@ -269,6 +299,12 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         {
             _leftDown = false;
             NuiModelView.OnRelease();
+            if (_heldSession)
+            {
+                _pressedWindow = _pressedElement = 0;
+                if (button == -3 || _retiredHit) ItemDragService.OnCancel();
+                else ItemDragService.OnRelease();
+            }
         }
         if (button == -3)
         {
@@ -284,13 +320,20 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         nk_input_motion(ctx, _mouseX = x, _mouseY = y);
         bool over = Covers(x, y);
         if (_layoutChanged) return over;
+        if (_heldSession && button == -2 && scroll == 0) ItemDragService.OnMotion(x, y);
         if (button >= 0 && (over || !down) && _visible && _windows.Count > 0)
         {
             if (button == Left && down)
             {
                 // Nuklear may dequeue this edge a frame later. CX reads the current window state.
                 _leftDown = true;
-                if (_heldSession) HeldImageService.OnPress();
+                if (_heldSession)
+                {
+                    if (NuiHitTest.TryGet(out var hit))
+                        (_pressedWindow, _pressedElement) = (hit.Window, hit.Element);
+                    HeldImageService.OnPress();
+                    ItemDragService.OnPress(x, y);
+                }
                 NuiModelView.OnPress(ctx, ReadPointer);
             }
             _edges.Enqueue((button, down, x, y));
@@ -338,7 +381,14 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (_closed) return;
         try
         {
-            try { if (_heldSession) HeldImageService.StopStandalone(_owner.Live.Context); }
+            try
+            {
+                if (_heldSession)
+                {
+                    try { ItemDragService.OnCancel(); }
+                    finally { HeldImageService.StopStandalone(_owner.Live.Context); }
+                }
+            }
             finally { foreach (var body in _windows.Values) body.Dispose(); }
         }
         finally

@@ -252,7 +252,72 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 	_held_wait = ""
 	return true
 
+# Use real hit positions and wait for CX to publish each new hit before
+# releasing. No OS mouse movement or focus changes in this test.
+const GESTURES := ["click", "drop", "escape", "focus"]
+func _drag_trial(ui, native: Dictionary) -> void:
+	if native.submitted <= _submitted: return
+	var probe: Dictionary = native.probe
+	result.dragLast = {"step":step, "drag":probe.drag, "held":probe.held, "hit":probe.hovered, "windows":native.windows}
+	if probe.drag.declarations != 2 or probe.drag.picks != 2 or native.windows != 2: return
+	var index: int = result.drag.size()
+	var gesture: String = GESTURES[index]
+	var source := "look_pic" if gesture in ["click", "escape"] else "item_pic"
+	var target := "item_pic" if source == "look_pic" else "look_pic"
+	var src: Dictionary = probe.points[source]
+	var dst: Dictionary = probe.points[target]
+	var start := Vector2i(src.x, src.y)
+	var end := Vector2i(dst.x, dst.y)
+	_submitted = native.submitted
+	match step:
+		"item drag start":
+			if not ui.nui._pointer(start, -2, false):
+				_fail("Missing server item coverage")
+				return
+			_advance("item drag hover", 10)
+		"item drag hover":
+			if probe.hovered != source: return
+			if not ui.nui._pointer(start, 0, true):
+				_fail("Item press refused")
+				return
+			_advance("item drag press", 10)
+		"item drag press":
+			if probe.drag.active or probe.held.active or probe.held.pending or probe.held.vertices != 0:
+				_fail("The declared drag source also began a pick")
+				return
+			if gesture == "click":
+				ui.nui._pointer(start, 0, false)
+				_advance("item drag released", 10)
+			else:
+				ui.nui._pointer(end, -2, false)
+				_advance("item drag travel", 10)
+		"item drag travel":
+			if probe.hovered != target or not probe.drag.active or not probe.held.active or probe.held.vertices <= 0: return
+			if probe.held.pending or probe.held.cursor != 25 or Vector2i(probe.held.x, probe.held.y) != end:
+				_fail("Wrong carried image position or state")
+				return
+			result.dragCarry[gesture] = {"from":source, "to":probe.hovered, "image":probe.held.duplicate(true)}
+			if gesture == "escape":
+				if not ui.nui._escape(0) or ui.nui._escape(0) or not ui.nui._failure.is_empty():
+					_fail("CX did not consume exactly one drag Escape")
+					return
+			if gesture == "focus": ui.nui._pointer(end, -3, false)
+			ui.nui._pointer(end, 0, false)
+			_advance("item drag released", 10)
+		"item drag released":
+			if probe.drag.active or probe.held.active or probe.held.pending or probe.held.cursor != -1 or probe.held.vertices != 0: return
+			result.drag.append(gesture)
+			if result.drag.size() < GESTURES.size():
+				_advance("item drag start", 10)
+			else:
+				result.dragReleased = probe.drag.duplicate(true)
+				result.erase("dragLast")
+				_advance("clear cloak", 15)
+
 func _interact(ui, native: Dictionary, inventory: Variant) -> void:
+	if step.begins_with("item drag "):
+		_drag_trial(ui, native)
+		return
 	var probe: Dictionary = native.probe
 	var points: Dictionary = probe.points
 	if step == "grandchild":
@@ -801,7 +866,19 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		_:
 			_fail("Unexpected trial step")
 			return
-	if result.has("held") and HELD_STEPS.has(step) and not _held_ready(ui, probe, step): return
+	if result.has("held") and HELD_STEPS.has(step) and not result.held.has(step) and not _held_ready(ui, probe, step): return
+	if step == "clear cloak" and not result.has("drag"):
+		result.drag = []
+		result.dragCarry = {}
+		_submitted = native.submitted
+		_advance("item drag start", 15)
+		return
+	if step == "effects":
+		if native.windows != 2 or probe.drag.declarations != 0 or probe.drag.picks != 1: return
+		result.dragCleared = probe.drag.duplicate(true)
+	if step == "clear effects":
+		if native.windows != 1 or probe.drag.declarations != 0: return
+		result.dragClosed = true
 	var point: Dictionary = points[id]
 	_row = int(point.row)
 	if id == "row": result.rowIndex = _row

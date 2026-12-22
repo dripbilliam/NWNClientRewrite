@@ -770,6 +770,12 @@ func _input(event: InputEvent) -> void:
 		if is_instance_valid(ui) and is_instance_valid(ui.nui) and ui.nui.key_input(event):
 			get_viewport().set_input_as_handled()
 		return
+	# CX tests Escape against modal and keyboard ownership before the
+	# focused editor receives the key. No other window is dispatched here.
+	if event is InputEventKey and is_instance_valid(ui) and is_instance_valid(ui.nui) \
+			and ui.nui.drag_escape(event):
+		get_viewport().set_input_as_handled()
+		return
 	# A captured NUI drag can cross a chat window before button up.
 	if event is InputEventMouseMotion and is_instance_valid(ui) \
 			and is_instance_valid(ui.nui) and ui.nui.held_motion(event):

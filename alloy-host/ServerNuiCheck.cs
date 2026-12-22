@@ -562,7 +562,7 @@ internal sealed class ServerNuiProbe
                 (_houndRows, _houndRace, _idleClip) = LiveClient.NuiTrialAppearance(_sampleRow);
             }
         }
-        if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait")) return;
+        if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait" or "item_pic" or "look_pic")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
     }
@@ -778,7 +778,9 @@ internal sealed class ServerNuiProbe
         var carry = HeldImageService.StandaloneRead;
         var held = new { active = carry.Active, pending = carry.Pending, kind = carry.Kind.ToString(), name = carry.Name,
             cursor = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : -1, x = carry.X, y = carry.Y, vertices = carry.Vertices };
-        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held,
+        var drag = new { active = CX.Services.NuiItems.ItemDragService.Dragging,
+            declarations = CX.Services.NuiItems.ItemDragPolicy.Count, picks = HeldPicks.Count };
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held, drag,
             ground = new { target = swordTarget, icon = _groundIcon,
                 bound = LiveClient.FrameArea?.NuiTrialGroundSource(groundId) == true,
                 iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,
@@ -824,6 +826,65 @@ internal static class ServerNuiCheck
             type == 2083 && string.Equals(name, Path.GetFileNameWithoutExtension(path), StringComparison.Ordinal)
                 ? File.ReadAllBytes(path) : throw new InvalidDataException("Unexpected module resource request.");
         public int StorageKind(string name, ushort type) => throw new InvalidOperationException("Unexpected storage probe.");
+    }
+
+    // Reuse the child and JUI lifetime messages from the local module.
+    // A different window may open mid-drag. Reusing the press owner's
+    // token cannot deliver the old drop to its replacement.
+    internal static void CheckDragLifetime(VkBackend vk, InstalledScene scene, ExtenderLog log, string jui, string input)
+    {
+        var catalog = new ModuleResource(jui);
+        var frames = JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(input))
+            ?? throw new InvalidDataException("Missing drag lifetime inputs.");
+        using var session = new ServerNuiSession(log,
+            _ => throw new InvalidOperationException("Unexpected drag text lookup."), _ => false);
+        session.StartHeld(log);
+        void Receive(int i) => session.Receive(Encoding.UTF8.GetBytes(frames[i]));
+        void Step()
+        {
+            session.Update(catalog);
+            session.QueueWindows(1280, 800);
+            LiveArea.CheckNuiSubmission(vk, scene, session.Owner, true);
+        }
+        RadialIcons.BeginStandalone();
+        try
+        {
+            using var policy = new ServerNuiWindow(session.Owner.Live.Context, 21, 21, "drag",
+                """{"cx_policy":{"drag.third":1,"held.pick.third":"is_light"}}""",
+                (_, _) => throw new InvalidOperationException("Unexpected drag policy response."));
+            policy.Tick();
+            Receive(0);
+            session.Update(catalog);
+            Bounds button = default;
+            session.Find(11)!.InspectWidget = (id, _, b) => { if (id == "third") button = b; };
+            Step();
+            int x = (int)(button.X + button.W / 2), y = (int)(button.Y + button.H / 2);
+            session.Pointer(x, y, -2, false, 0);
+            Step();
+            if (!NuiHitTest.TryGet(out var hit) || !hit.Token().SequenceEqual("third"u8) ||
+                !session.Pointer(x, y, Left, true, 0))
+                throw new InvalidOperationException("No real drag owner.");
+            session.Pointer(x + 12, y, -2, false, 0);
+            if (!CX.Services.NuiItems.ItemDragService.Dragging)
+                throw new InvalidOperationException("CX did not begin the child drag.");
+            Receive(1);
+            session.Drain(catalog);
+            if (!CX.Services.NuiItems.ItemDragService.Dragging || session.Count != 2)
+                throw new InvalidOperationException("Unrelated JUI admission cancelled the drag.");
+            Receive(2);
+            Receive(3);
+            session.Drain(catalog);
+            if (CX.Services.NuiItems.ItemDragService.Dragging || session.Find(11)?.Document.Serial != 3)
+                throw new InvalidOperationException("Replacement inherited a drag.");
+            session.Pointer(x, y, Left, false, 0);
+            Console.WriteLine("NUI drag lifetime: unrelated JUI retained, withdrawn source cancelled before reused token release.");
+        }
+        finally
+        {
+            session.ReleaseArea();
+            RadialIcons.EndStandalone();
+            ServerPolicy.Clear();
+        }
     }
 
     private static void CheckItemModel(ExtenderLog log, nint context, Action draw)
