@@ -483,6 +483,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('swordImage', p.lookImage && itemModel('sword', 'sword_target'));
     const look = row.find(child => child.id === 'look_pic');
     swordLook = 'item:' + look.value;
+    requireStep('sampleWear', pet.wear === look.value);
     const checkCard = row.find(child => child.id === 'check')?.cx?.card;
     const itemCard = row.find(child => child.id === 'item_pic')?.cx?.card;
     cardItem = itemCard?.blocks?.[0]?.icon;
@@ -1153,6 +1154,11 @@ function verify(report, value) {
        v.blankEquipped === false && v.blankAttached === false && v.blankShield === null && v.blankRows === null && v.blankRootRows === null &&
        v.blankRetired === 1 && v.blankRetiredParts === 2 && v.blankUses === released.uses && v.npc.uses === blank.npcUses)) return false;
   const ogre = trial.ogre;
+  const weapon = named => ({equipped:true, named, root:true, attached:3, pieces:4,
+   models:['wswls_b_061','wswls_m_011','wswls_t_011']});
+  if (p.sampleWear !== true || !isDeepStrictEqual(ogre?.hand,weapon(true)) ||
+      ![trial.appearance?.hand,trial.idle?.hand,seen?.sampleHand,resumed?.sampleHand]
+       .every(hand => isDeepStrictEqual(hand,weapon(false)))) return false;
   if (!p.sampleInitial || !p.sampleOgre || !p.sampleRestored || ogre?.target !== 'app:127' ||
       ogre.mesh !== 'c_ogrea' || typeof ogre.race !== 'string' || ogre.race.toLowerCase() !== 'c_ogrea' ||
       ogre.clip !== 'ctaunt' || ogre.moved !== true || !positive(ogre.texture) || !positive(ogre.uses) ||

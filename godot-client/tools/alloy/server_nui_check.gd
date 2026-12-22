@@ -854,7 +854,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if probe.blankTarget != "model:nwn_absent_56" or probe.blankUses != 0 or probe.blankTexture != 0 or probe.npc.uses != 0:
 					_fail("Invalid initial absent target")
 					return
-				result.appearance = {"visits":probe.houndVisits, "uses":probe.houndUses, "rows":probe.houndRows,
+				result.appearance = {"hand":probe.sampleHand, "visits":probe.houndVisits, "uses":probe.houndUses, "rows":probe.houndRows,
 					"target":probe.houndTarget, "anim":probe.houndAnim, "race":probe.houndRace, "mesh":probe.houndMesh,
 					"clip":probe.houndClip, "moved":probe.houndMoved, "texture":probe.houndTexture}
 				if not _hound(probe):
@@ -962,7 +962,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		"withdraw":
 			result.withdrawPlayer = probe.actor
 			result.withdrawNpc = probe.npc
-			result.ogre = {"target":probe.houndTarget, "mesh":probe.houndMesh, "race":probe.houndRace,
+			result.ogre = {"hand":probe.sampleHand, "target":probe.houndTarget, "mesh":probe.houndMesh, "race":probe.houndRace,
 				"clip":probe.houndClip, "moved":probe.houndMoved, "texture":probe.houndTexture,
 				"retired":probe.houndRetired, "uses":probe.houndUses, "rows":probe.houndRows}
 			if probe.houndTarget != "app:127" or probe.houndMesh != "c_ogrea" or probe.houndTexture <= 0 \
@@ -1109,7 +1109,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not points.has("replaced") or points.has("original"): return
 			if result.has("model"):
 				result.afterRemoval = _item_state(probe)
-				result.idle = {"target":probe.houndTarget, "mesh":probe.houndMesh,
+				result.idle = {"hand":probe.sampleHand, "target":probe.houndTarget, "mesh":probe.houndMesh,
 					"pose":probe.houndAnim, "expected":probe.idleClip, "clip":probe.houndClip,
 					"moved":probe.houndMoved, "texture":probe.houndTexture, "retired":probe.houndRetired}
 				if probe.houndTarget != "app:179" or probe.houndMesh != "c_hellhound" \

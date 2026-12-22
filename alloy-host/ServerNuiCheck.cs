@@ -134,7 +134,7 @@ internal sealed class ServerNuiProbe
         _pulse.Remove(owner);
     }
     private int _swordUses, _missingSwordVisits, _retiredSwordPieces;
-    private DbId[] _swordPieces = [], _equippedPieces = [];
+    private DbId[] _swordPieces = [], _equippedPieces = [], _sampleHand = [];
     private DbId _helm, _hound, _blank, _blankShield, _blankScene;
     private int _blankUses, _blankRetired, _blankRetiredParts;
     private string? _blankType, _blankBody, _blankIdle;
@@ -666,6 +666,7 @@ internal sealed class ServerNuiProbe
         int[] helmRows = [];
         bool helmPlt = false;
         uint houndTexture = 0, blankTexture = 0;
+        object? sampleHand = null;
         string? blankMesh = null, blankClip = null;
         int blankNodes = 0, blankMeshes = 0;
         string blankTarget = ServerPolicy.Str("model.absent.target", "");
@@ -703,6 +704,9 @@ internal sealed class ServerNuiProbe
         }
         if (!_hound.IsNull && !SceneDb.Objects.Valid(_hound))
         {
+            foreach (DbId item in _sampleHand)
+                if (SceneDb.Objects.Valid(item)) throw new InvalidOperationException("Appearance hand outlived its wearer.");
+            _sampleHand = [];
             ++_houndRetired;
             _hound = default;
             _houndTime = null;
@@ -797,6 +801,33 @@ internal sealed class ServerNuiProbe
                 if (!SceneDb.Objects.Valid(_hound)) throw new InvalidOperationException("Retired NUI creature submitted.");
                 houndTexture = slot.TargetTex;
                 houndMesh = SceneDb.ObjModel[_hound.Index]?.Name;
+                var pieces = LiveArea.NuiCreaturePieces(creature);
+                int socket = DbAnim.PartByName(_hound, "rhand");
+                int rootPart = SceneDb.ObjPartFirst[_hound.Index];
+                var right = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.RightHand);
+                bool equipped = !slot.Gear.Waiting && right.Equipped is { Owner: null, BaseItem: 1 } selected &&
+                    ReferenceEquals(right.Selected, selected) && right.Text == slot.Gear.PreviewText &&
+                    selected.Names.Length == 3;
+                if (pieces.Length == 4 && pieces[0] == _hound)
+                {
+                    if (_sampleHand.Length == 0) _sampleHand = pieces[1..].ToArray();
+                    else if (!pieces[1..].SequenceEqual(_sampleHand))
+                        throw new InvalidOperationException("Replaced a live appearance hand.");
+                }
+                int attached = 0;
+                var models = new List<string?>();
+                foreach (DbId part in _sampleHand)
+                {
+                    if (!SceneDb.Objects.Valid(part) || SceneDb.ObjScene[part.Index] != SceneDb.ObjScene[_hound.Index] ||
+                        _swordPieces.Contains(part) || _player.Parts.Contains(part) || _npc.Parts.Contains(part))
+                        throw new InvalidOperationException("Invalid shared or retired appearance weapon.");
+                    int at = SceneDb.ObjAttachPart[part.Index];
+                    if (SceneDb.ObjAttachTo[part.Index] == _hound && at == (socket < 0 ? rootPart : socket))
+                        ++attached;
+                    models.Add(SceneDb.ObjModel[part.Index]?.Name);
+                }
+                sampleHand = new { equipped, named = socket >= 0, root = rootPart >= 0 && rootPart != socket,
+                    attached, models, pieces = pieces.Length };
                 if (DbAnim.RunCount(_hound) > 0)
                 {
                     var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(_hound, 0));
@@ -918,7 +949,7 @@ internal sealed class ServerNuiProbe
             blankRefused = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
                 e.Key == "model.absent.wear")?.Reason,
             blankMoved = _blankMoved, blankUses = _blankUses, blankRetired = _blankRetired,
-            houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
+            sampleHand, houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
             houndVisits = _houndVisits, houndUses = _houndUses, houndUsesSinceBuild = _houndUses - _houndStartUses, houndRows = _houndRows, houndRace = _houndRace,
             houndTarget = ServerPolicy.Str("model.hound.target", ""), houndAnim = ServerPolicy.Str("model.hound.anim", ""),
             helmTexture, helmPlt, helmRows, helmUses = _helmUses, equippedTexture, equippedParts, equippedBound,

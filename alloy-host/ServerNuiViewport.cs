@@ -231,15 +231,21 @@ internal sealed partial class LiveArea
             DbId Attach(NuiItemIcons.WearModel item,
                 (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) hand)
             {
-                // As on the live actor, a skeleton without this attachment
-                // cannot hold the item. Never bind it at the scene origin.
-                if (DbAnim.PartByName(body.Root, hand.Anchor) < 0) return default;
+                // CX's model-view contract places a hand item on the creature
+                // root when that skeleton has no matching hand. A missing
+                // helmet socket remains distinct. See ui-policy-contract.md.
+                string anchor = hand.Anchor;
+                if (DbAnim.PartByName(body.Root, anchor) < 0)
+                {
+                    if (ReferenceEquals(item, helmet)) return default;
+                    anchor = "root";
+                }
                 int first = body.Pieces.Count;
                 foreach (string model in item.Names)
                 {
                     bool secondary = hand.OccupiesBoth && body.Pieces.Count > first;
                     AppendPiece(body, owner, _scene, SceneDb.SceneFacade[_scene.Index], model,
-                        secondary ? "root" : hand.Anchor, hand.Scale, false, "", false, "",
+                        secondary ? "root" : anchor, hand.Scale, false, "", false, "",
                         secondary ? first : 0, false);
                     DbId piece = body.Pieces[^1];
                     SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;

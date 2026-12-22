@@ -101,10 +101,11 @@ function chat(source, api, swordLook, withModel, header) {
       row.children.push({ type: 'image', id: 'worn_pic', value: { bind: 'worn_icon' },
         width: 24, height: 32, image_aspect: 5 });
       // Both nonmodular rows come from CX's tools/live/showcase/creatures.policy.
-      // Keep the same camera and clip when changing the appearance.
+      // Keep the same camera, clip and composite weapon across rows. Only
+      // one of these real creature models has the requested hand socket.
       row.children.push({ type: 'image', id: 'model_hound', value: '@model:hound',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: { bind: 'sample_target' }, size: '280x300', pitch: 8, yaw: 290, anim: { bind: 'hound_pose' }, fit: 1.3 } } });
+        cx: { model: { target: { bind: 'sample_target' }, size: '280x300', wear: swordLook, pitch: 8, yaw: 290, anim: { bind: 'hound_pose' }, fit: 1.3 } } });
     }
   }
   const script = new OracleScript(api);
