@@ -418,7 +418,10 @@ func toggle_dm_creator() -> void:
 	if not is_instance_valid(dm_creator):
 		dm_creator=preload("res://systems/native_dm_creator_panel.gd").new()
 		owner_ui.controls.add_child(dm_creator)
-		dm_creator.setup(dm_creator_scope,dm_creator_input_allowed,dm_creator_layout)
+		if owner_ui.alloy_party:
+			dm_creator.setup(dm_creator_scope,dm_creator_input_allowed,dm_creator_layout,owner_ui)
+		else:
+			dm_creator.setup(dm_creator_scope,dm_creator_input_allowed,dm_creator_layout)
 		owner_ui.modal_order.changed.connect(dm_creator.observe_scope)
 		dm_creator.tree_requested.connect(func(request_id:int): command({"kind":"native-dm-creator-tree","requestId":request_id}))
 		dm_creator.retired.connect(retire_dm_creator)

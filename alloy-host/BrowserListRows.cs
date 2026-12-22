@@ -287,7 +287,7 @@ internal sealed partial class LiveArea
             return TextRowBounds(list.Columns[0], line, ListViewport(list));
         }
 
-        private static Vector4 TextRowBounds(DbId column, int line, Vector4 box)
+        internal static Vector4 TextRowBounds(DbId column, int line, Vector4 box)
         {
             TextDoc text = TextObjects.Of(column)!;
             if (line < text.TopLine || line >= text.TopLine + text.VisibleLines) return default;

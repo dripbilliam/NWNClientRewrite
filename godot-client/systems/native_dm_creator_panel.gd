@@ -14,18 +14,30 @@ var input_query:=Callable()
 var tree: Tree
 var status: Label
 var create_button: Button
+var alloy
+var alloy_inputs: Control
+var view_id:=-1
 var scope: Array=[]
 var serial:=0
 var waiting:=false
 var input_admitted:=false
 var fragments:=PackedStringArray()
 
-func setup(owned_scope: Callable, accept_input: Callable, storage: String) -> void:
+func setup(owned_scope: Callable, accept_input: Callable, storage: String, owner_ui = null) -> void:
 	scope_query=owned_scope;input_query=accept_input
-	configure("DM Creator", "dm_creator", Vector2(128,90), storage)
-	custom_minimum_size=Vector2(420,440)
 	close_hides=false
 	close_requested.connect(dismiss)
+	hide();set_process(false);set_process_input(false)
+	if owner_ui!=null:
+		configure_placement("DM Creator","dm_creator",Vector2(128,90),storage)
+		add_theme_stylebox_override("panel",StyleBoxEmpty.new())
+		alloy_inputs=Control.new()
+		alloy_inputs.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		add_child(alloy_inputs)
+		alloy=preload("res://tools/alloy/cx_dm_creator.gd").new(self,owner_ui)
+		return
+	configure("DM Creator", "dm_creator", Vector2(128,90), storage)
+	custom_minimum_size=Vector2(420,440)
 	status=Label.new()
 	content.add_child(status)
 	tree=Tree.new()
@@ -40,7 +52,6 @@ func setup(owned_scope: Callable, accept_input: Callable, storage: String) -> vo
 	create_button.disabled=true
 	create_button.pressed.connect(request_placement)
 	content.add_child(create_button)
-	hide();set_process(false);set_process_input(false)
 
 func active() -> bool:
 	return not scope.is_empty()
@@ -60,7 +71,9 @@ func toggle() -> bool:
 		return true
 	dismiss()
 	serial+=1;scope=current.duplicate();waiting=true
-	status.text="Loading palettes…";status.show();tree.hide()
+	if alloy!=null:alloy.reset("Loading palettes…")
+	else:
+		status.text="Loading palettes…";status.show();tree.hide()
 	show();move_to_front();set_process(true);observe_scope()
 	tree_requested.emit(serial)
 	return true
@@ -70,7 +83,8 @@ func dismiss() -> void:
 	scope=[];waiting=false;input_admitted=false;dragging=false
 	fragments.clear()
 	hide();set_process(false);set_process_input(false)
-	if is_instance_valid(tree):tree.clear()
+	if alloy!=null:alloy.reset()
+	elif is_instance_valid(tree):tree.clear()
 	if not previous.is_empty():retired.emit(serial,previous)
 
 func observe_scope() -> void:
@@ -87,7 +101,9 @@ func observe_scope() -> void:
 		input_suspended.emit()
 	mouse_behavior_recursive=Control.MOUSE_BEHAVIOR_INHERITED if admitted else Control.MOUSE_BEHAVIOR_DISABLED
 	focus_behavior_recursive=Control.FOCUS_BEHAVIOR_INHERITED if admitted else Control.FOCUS_BEHAVIOR_DISABLED
-	close_button.disabled=not admitted
+	if alloy!=null:
+		if not admitted:alloy.cancel_input()
+	else:close_button.disabled=not admitted
 	update_create()
 
 func _process(_delta: float) -> void:
@@ -114,6 +130,9 @@ func receive(reply: Dictionary) -> void:
 	if not rows is Array:
 		reject_tree()
 		return
+	if alloy!=null:
+		alloy.accept(rows)
+		return
 	var root:=tree.create_item()
 	add_rows(root,rows)
 	status.hide();tree.show()
@@ -121,19 +140,26 @@ func receive(reply: Dictionary) -> void:
 func reject_tree() -> void:
 	waiting=false
 	fragments.clear()
-	status.text="Creator palettes unavailable."
+	if alloy!=null:alloy.reset("Creator palettes unavailable.")
+	else:status.text="Creator palettes unavailable."
 	update_create()
 
 func selected_placement() -> Dictionary:
-	if not input_admitted or not same_owner() or not tree.visible:return {}
-	var selected:=tree.get_selected()
-	if selected==null:return {}
-	var value: Variant=selected.get_metadata(0)
+	if not input_admitted or not same_owner():return {}
+	var value: Variant
+	if alloy!=null:
+		value=alloy.placement()
+	else:
+		if not tree.visible:return {}
+		var selected:=tree.get_selected()
+		if selected==null:return {}
+		value=selected.get_metadata(0)
 	if not value is Dictionary:return {}
 	var named: bool=value.type in [12,15]
 	return value if named==value.resref.is_empty() else {}
 
 func update_create() -> void:
+	if alloy!=null:return
 	create_button.disabled=selected_placement().is_empty()
 
 func request_placement() -> void:
@@ -143,15 +169,17 @@ func request_placement() -> void:
 func matches_number(value: Variant, expected: int, maximum: int) -> bool:
 	return Identity.integer(value,maximum) and int(value)==expected
 
+func valid_row(value: Variant) -> bool:
+	if not value is Dictionary or not value.get("label") is String:return false
+	if value.get("kind")=="folder":return value.get("children") is Array
+	return value.get("kind")=="entry" and Identity.integer(value.get("type"),15) and int(value.type) in TYPES and value.get("resref") is String
+
 func add_rows(parent: TreeItem,rows: Array) -> void:
 	for value in rows:
-		if not value is Dictionary or not value.get("label") is String:continue
-		var folder: bool=value.get("kind")=="folder" and value.get("children") is Array
-		var entry: bool=value.get("kind")=="entry" and Identity.integer(value.get("type"),15) and int(value.type) in TYPES and value.get("resref") is String
-		if not folder and not entry:continue
+		if not valid_row(value):continue
 		var item:=tree.create_item(parent)
 		item.set_text(0,value.label)
-		if folder:
+		if value.kind=="folder":
 			add_rows(item,value.children)
 			item.collapsed=true
 		else:

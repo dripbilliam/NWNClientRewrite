@@ -426,6 +426,17 @@ struct Client {
  int (*pvp_rows)(int, int, int, int, int, int, int, int, float*);
  int (*pvp_span)(int, int, double, float*);
  int (*pvp_scroll)(int, int, double, double, const char*, const char*);
+ decltype(pvp_open) dm_creator_open;
+ decltype(pvp_bounds) dm_creator_bounds;
+ decltype(pvp_ref) dm_creator_ref;
+ decltype(pvp_label) dm_creator_label, dm_creator_line;
+ int (*dm_creator_window)(int, int, int, int, int, int, int);
+ decltype(pvp_pick) dm_creator_pick;
+ decltype(pvp_close) dm_creator_close;
+ int (*dm_creator_select)(int, int, int, int, int);
+ decltype(pvp_span) dm_creator_span;
+ decltype(pvp_scroll) dm_creator_scroll;
+ decltype(note_metrics) dm_creator_metrics;
  int (*invite_open)(int, int, int64_t, int64_t, int);
  int (*invite_bounds)(int, int, int, float*);
  int (*invite_ref)(int, int, int, int*);
@@ -980,6 +991,18 @@ void bind_client() {
  bind("PvpRows", api.pvp_rows);
  bind("PvpSpan", api.pvp_span);
  bind("PvpScroll", api.pvp_scroll);
+ bind("DmCreatorOpen", api.dm_creator_open);
+ bind("DmCreatorBounds", api.dm_creator_bounds);
+ bind("DmCreatorRef", api.dm_creator_ref);
+ bind("DmCreatorLabel", api.dm_creator_label);
+ bind("DmCreatorWindow", api.dm_creator_window);
+ bind("DmCreatorPick", api.dm_creator_pick);
+ bind("DmCreatorClose", api.dm_creator_close);
+ bind("DmCreatorLine", api.dm_creator_line);
+ bind("DmCreatorSelect", api.dm_creator_select);
+ bind("DmCreatorSpan", api.dm_creator_span);
+ bind("DmCreatorScroll", api.dm_creator_scroll);
+ bind("DmCreatorMetrics", api.dm_creator_metrics);
  bind("InviteOpen", api.invite_open);
  bind("InviteBounds", api.invite_bounds);
  bind("InviteRef", api.invite_ref);
@@ -2620,6 +2643,8 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
+                DmCreatorOpen, DmCreatorBounds, DmCreatorRef, DmCreatorLabel, DmCreatorWindow, DmCreatorPick, DmCreatorClose,
+                DmCreatorLine, DmCreatorSelect, DmCreatorSpan, DmCreatorScroll, DmCreatorMetrics,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
                 MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
@@ -2982,6 +3007,18 @@ Method methods[] = {
  {Op::PvpRows, "pvp_rows", "iiiiiiii", {"generation", "view", "count", "top", "selected", "pressed", "hover", "locked"}},
  {Op::PvpSpan, "pvp_span", "iif", {"generation", "view", "time"}},
  {Op::PvpScroll, "pvp_scroll", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
+ {Op::DmCreatorOpen, "dm_creator_open", "iiu", {"generation", "view", "owner"}},
+ {Op::DmCreatorBounds, "dm_creator_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::DmCreatorRef, "dm_creator_ref", "iii", {"generation", "view", "slot"}},
+ {Op::DmCreatorLabel, "dm_creator_label", "iiis", {"generation", "view", "slot", "caption"}},
+ {Op::DmCreatorWindow, "dm_creator_window", "iiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "enabled"}},
+ {Op::DmCreatorPick, "dm_creator_pick", "iiii", {"generation", "view", "x", "y"}},
+ {Op::DmCreatorClose, "dm_creator_close", "ii", {"generation", "view"}},
+ {Op::DmCreatorLine, "dm_creator_line", "iiis", {"generation", "view", "index", "caption"}},
+ {Op::DmCreatorSelect, "dm_creator_select", "iiiii", {"generation", "view", "count", "selected", "hovered"}},
+ {Op::DmCreatorSpan, "dm_creator_span", "iif", {"generation", "view", "time"}},
+ {Op::DmCreatorScroll, "dm_creator_scroll", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
+ {Op::DmCreatorMetrics, "dm_creator_metrics", "iii", {"generation", "view", "top"}},
  {Op::InviteOpen, "invite_open", "iiuui", {"generation", "view", "owner", "inviter", "notice"}},
  {Op::InviteBounds, "invite_bounds", "iii", {"generation", "view", "slot"}},
  {Op::InviteRef, "invite_ref", "iii", {"generation", "view", "slot"}},
@@ -5005,9 +5042,17 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::VideoOpen:
   case Op::KeysOpen:
+  case Op::DmCreatorOpen:
   case Op::PvpOpen:
    rc = (method.op == Op::VideoOpen ? client.video_open :
+         method.op == Op::DmCreatorOpen ? client.dm_creator_open :
          method.op == Op::KeysOpen ? client.keys_open : client.pvp_open)(integers[0], integers[1], object_ids[2]);
+   break;
+  case Op::DmCreatorWindow:
+   rc = client.dm_creator_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::DmCreatorSelect:
+   rc = client.dm_creator_select(integers[0], integers[1], integers[2], integers[3], integers[4]);
    break;
   case Op::PvpAction:
    rc = client.pvp_action(integers[0], integers[1], integers[2], text[0].c_str(), integers[4]);
@@ -5021,10 +5066,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::StoreMetrics:
   case Op::ExamineMetrics:
+  case Op::DmCreatorMetrics:
   case Op::PvpRows: {
    std::array<float, 4> value{};
+   auto metrics = method.op == Op::DmCreatorMetrics ? client.dm_creator_metrics :
+                  method.op == Op::ExamineMetrics ? client.examine_metrics : client.store_metrics;
    rc = method.op != Op::PvpRows
-        ? (method.op == Op::ExamineMetrics ? client.examine_metrics : client.store_metrics)(integers[0], integers[1], integers[2], value.data())
+        ? metrics(integers[0], integers[1], integers[2], value.data())
         : client.pvp_rows(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
                           integers[6], integers[7], value.data());
    if (!rc) {
@@ -5035,9 +5083,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::StoreSpan:
   case Op::ExamineSpan:
+  case Op::DmCreatorSpan:
   case Op::PvpSpan: {
    float value{};
    auto span = method.op == Op::StoreSpan ? client.store_span :
+                 method.op == Op::DmCreatorSpan ? client.dm_creator_span :
                  method.op == Op::ExamineSpan ? client.examine_span : client.pvp_span;
    rc = span(integers[0], integers[1], numbers[2], &value);
    if (!rc) result.emplace(static_cast<double>(value));
@@ -5045,12 +5095,17 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::StoreScroll:
   case Op::ExamineScroll:
+  case Op::DmCreatorScroll:
   case Op::PvpScroll: {
    auto scroll = method.op == Op::StoreScroll ? client.store_scroll :
+                 method.op == Op::DmCreatorScroll ? client.dm_creator_scroll :
                  method.op == Op::ExamineScroll ? client.examine_scroll : client.pvp_scroll;
    rc = scroll(integers[0], integers[1], numbers[2], numbers[3], text[0].c_str(), text[1].c_str());
    break;
   }
+  case Op::DmCreatorClose:
+   rc = client.dm_creator_close(integers[0], integers[1]);
+   break;
   case Op::PvpClose:
    rc = client.pvp_close(integers[0], integers[1]);
    break;
@@ -5063,6 +5118,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::OptionsRef:
   case Op::KeysRef:
   case Op::VideoRef:
+  case Op::DmCreatorRef:
   case Op::PvpRef:
   case Op::JournalLabelRef: {
    int ref{};
@@ -5071,6 +5127,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::OptionsRef ? client.options_ref :
                  method.op == Op::KeysRef ? client.keys_ref :
                  method.op == Op::VideoRef ? client.video_ref :
+                 method.op == Op::DmCreatorRef ? client.dm_creator_ref :
                  method.op == Op::PvpRef ? client.pvp_ref : client.journal_label_ref)(integers[0], integers[1], integers[2], &ref);
    if (!rc) result.emplace(static_cast<int64_t>(ref));
    break;
@@ -5093,6 +5150,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::KeysLabel:
   case Op::VideoLabel:
   case Op::VideoModes:
+  case Op::DmCreatorLabel:
+  case Op::DmCreatorLine:
   case Op::PvpLabel:
   case Op::JournalLabel:
    rc = (method.op == Op::StoreLabel ? client.store_label :
@@ -5102,6 +5161,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::KeysLabel ? client.keys_label :
                  method.op == Op::VideoLabel ? client.video_label :
                  method.op == Op::VideoModes ? client.video_modes :
+                 method.op == Op::DmCreatorLabel ? client.dm_creator_label :
+                 method.op == Op::DmCreatorLine ? client.dm_creator_line :
                  method.op == Op::PvpLabel ? client.pvp_label : client.journal_label)(integers[0], integers[1], integers[2], text[0].c_str());
    break;
   case Op::SheetOpen:
@@ -5182,6 +5243,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::OptionsBounds:
   case Op::KeysBounds:
   case Op::VideoBounds:
+  case Op::DmCreatorBounds:
   case Op::PvpBounds:
   case Op::JournalBounds:
   case Op::SheetBounds: {
@@ -5193,6 +5255,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::OptionsBounds ? client.options_bounds :
                  method.op == Op::KeysBounds ? client.keys_bounds :
                  method.op == Op::VideoBounds ? client.video_bounds :
+                 method.op == Op::DmCreatorBounds ? client.dm_creator_bounds :
                  method.op == Op::PvpBounds ? client.pvp_bounds : method.op == Op::JournalBounds ? client.journal_bounds : client.sheet_bounds;
    rc = bounds(integers[0], integers[1], integers[2], rect.data());
    if (!rc) result.emplace(rect);
@@ -5209,6 +5272,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::OptionsPick:
   case Op::KeysPick:
   case Op::VideoPick:
+  case Op::DmCreatorPick:
   case Op::PvpPick:
   case Op::JournalPick:
   case Op::SheetPick: {
@@ -5220,6 +5284,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                  method.op == Op::OptionsPick ? client.options_pick :
                  method.op == Op::KeysPick ? client.keys_pick :
                  method.op == Op::VideoPick ? client.video_pick :
+                 method.op == Op::DmCreatorPick ? client.dm_creator_pick :
                  method.op == Op::PvpPick ? client.pvp_pick : method.op == Op::JournalPick ? client.journal_pick : client.sheet_pick;
    rc = pick(integers[0], integers[1], integers[2], integers[3], &slot);
    if (!rc) result.emplace(static_cast<int64_t>(slot));
@@ -5568,6 +5633,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::KeysRef || method.op == Op::KeysBounds || method.op == Op::KeysPick || method.op == Op::KeysWindow ||
        method.op == Op::VideoRef || method.op == Op::VideoBounds || method.op == Op::VideoPick || method.op == Op::VideoWindow ||
        method.op == Op::EditPopupRef || method.op == Op::EditPopupBounds || method.op == Op::EditPopupPick ||
+       method.op == Op::DmCreatorRef || method.op == Op::DmCreatorBounds || method.op == Op::DmCreatorPick ||
+       method.op == Op::DmCreatorMetrics || method.op == Op::DmCreatorSpan ||
        method.op == Op::PvpRef || method.op == Op::PvpBounds || method.op == Op::PvpPick ||
        method.op == Op::PvpRows || method.op == Op::PvpSpan ||
        method.op == Op::JournalLabelRef || method.op == Op::JournalRows || method.op == Op::JournalSpan ||

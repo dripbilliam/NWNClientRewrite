@@ -1501,6 +1501,10 @@ func _release_hud_strips(ui, suspend := false) -> String:
 		var stack = ui.inventory.stack_dialog
 		var stack_error: String = stack.suspend(_generation) if suspend else stack.release(_generation)
 		if not stack_error.is_empty(): return stack_error
+	var creator = ui.desktop.dm_creator
+	if is_instance_valid(creator) and creator.alloy != null:
+		var creator_error: String = creator.alloy.release(_generation)
+		if not creator_error.is_empty(): return creator_error
 	var prompt = ui.desktop.dm_creator_text_prompt
 	if is_instance_valid(prompt):
 		var prompt_error: String = prompt.suspend(_generation) if suspend else prompt.release(_generation)
@@ -1685,6 +1689,10 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ui.barter.view.sync_frame(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.popup.alloy.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.examine_skin.sync_frame(_generation, _hud_pixel)): return false
+	var creator = ui.desktop.dm_creator
+	if is_instance_valid(creator):
+		if creator.alloy == null: return _accept("Creator still has a Godot view in Alloy")
+		if not _accept(creator.alloy.sync(_generation, _hud_pixel)): return false
 	# Retire the previous CX document before publishing the next modal.
 	var shortcut = ui.desktop.shortcut_dialogs.edit
 	var stack = ui.inventory.stack_dialog

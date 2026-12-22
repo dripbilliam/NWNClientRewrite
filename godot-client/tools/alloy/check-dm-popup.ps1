@@ -57,6 +57,13 @@ try {
     $hostReport = Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
     $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
     $trial = $live.visits[0].dmPrompt
+    $tree = $trial.creator
+    if (!$tree.success -or !$tree.collapsed -or !$tree.retired -or !$tree.staleRejected -or
+        $tree.clicks -ne 5 -or $tree.retained -ne 4 -or $tree.expandedRows -le $tree.roots -or
+        $tree.vertices -le 0 -or $tree.recipe -lt 0 -or ($tree.scrollable -and ($tree.scrollTop -le 0 -or $tree.restoredTop -ne 0)) -or
+        ($trial.edits | Where-Object {!$_.highlight -or $_.creatorView -le 0 -or $_.row -lt 0})){
+        throw 'Missing native Creator tree, selection or lifetime evidence.'
+    }
     if (!$hostReport.success -or !$live.success -or !$hostReport.sourceUnchanged -or $hostReport.publicConnections -or
         $trial.placements -ne 0 -or $trial.edits.Count -ne 5 -or ($trial.edits.objectType -join ',') -ne '12,15,12,15,12' -or
         ($trial.edits.armed -join ',') -ne 'False,False,True,True,False' -or !$trial.edits[4].revoked -or
