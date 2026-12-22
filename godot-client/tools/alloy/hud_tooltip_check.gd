@@ -442,6 +442,12 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_BACKSPACE)
 				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
 				if not cx.opened or cx.keyboard: return "Escape failed to leave CX inventory search"
+				# A cached page stays visible during a request. Save the actual
+				# item receipt so that a return cannot pass on retained rows.
+				var current: Dictionary = ui.inventory.objects.get(int(result.hits.Cell.item), {})
+				result.departure = int(current.get("inventoryLocation", {}).get("addSerial", 0))
+				if result.departure <= 0 or current.get("inventoryAdmission") != result.hits.Cell.admission:
+					return "Lost backpack admission before changing pages"
 				result.waiting = "page change"
 				cx.cycle_backpack_tab(1 if result.firstPage == 0 else -1)
 			"page change":
@@ -451,9 +457,18 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				result.waiting = "page return"
 				cx.cycle_backpack_tab(-1 if result.firstPage == 0 else 1)
 			"page return":
-				if inv.page != result.firstPage or inv.firstPage != inv.lastPage or inv.awaiting >= 0: continue
-				var cell := _cell(inv, int(result.hits.Cell.item))
+				if inv.page != result.firstPage or inv.firstPage != inv.lastPage or inv.selected != inv.page or inv.awaiting >= 0: continue
+				var id := int(result.hits.Cell.item)
+				var current: Dictionary = ui.inventory.objects.get(id, {})
+				var source: Dictionary = ui.inventory._action_cell(id)
+				if current.get("replicationRemoved", false) or source.get("channel") != "R" or source.get("ownerId") != inv.owner \
+						or source.get("inventoryAdmission") != result.hits.Cell.admission:
+					return "Backpack admission changed during page return"
+				var serial := int(current.get("inventoryLocation", {}).get("addSerial", 0))
+				if serial <= result.departure or current.get("inventoryLocationStatus") != "current": continue
+				var cell := _cell(inv, id)
 				if cell.is_empty(): continue
+				result.returned = serial
 				if check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only:
 					var issue := _cancel_drag(window, cx, cell)
 					if not issue.is_empty(): return issue
@@ -467,11 +482,15 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				var id := int(result.hits.Cell.item)
 				var hit := _cell(inv, id)
 				var source: Dictionary = ui.inventory._action_cell(id)
-				result.menuCell = {"presented":not hit.is_empty(), "rows":inv.rows, "icons":inv.icons.size(),
+				var current: Dictionary = ui.inventory.objects.get(id, {})
+				var serial := int(current.get("inventoryLocation", {}).get("addSerial", 0))
+				var observed := {"presented":not hit.is_empty(), "rows":inv.rows, "icons":inv.icons.size(),
 					"channel":source.get("channel",""), "owned":source.get("ownerId") == inv.owner,
-					"admission":source.get("inventoryAdmission",0), "receipt":inv.receipt}
+					"admission":source.get("inventoryAdmission",0), "addSerial":serial}
+				result.get_or_add("menuCells", []).append(observed)
 				if hit.is_empty() or source.get("channel") != "R" or source.get("ownerId") != inv.owner \
-						or int(source.get("inventoryAdmission", 0)) <= 0:
+						or source.get("inventoryAdmission") != result.hits.Cell.admission or serial < result.returned \
+						or current.get("inventoryLocationStatus") != "current":
 					return "CX item menu lost its current player backpack cell"
 				var point := window.get_final_transform().affine_inverse() * Vector2(hit.x, hit.y)
 				if not cx.blocks_pointer(point): return "CX did not own the backpack menu hit"
