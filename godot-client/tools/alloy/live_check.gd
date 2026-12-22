@@ -760,9 +760,38 @@ func _interact_admission(current: Dictionary) -> String:
 	current.interactAdmission = after
 	return ""
 
+# Only the isolated HUD display trial watches the real map request. A later
+# stock view owns DbGui.LastIssued, even when the party is still present.
+func _window_map_request(message: Dictionary, trace: Dictionary) -> void:
+	if message.get("kind") not in ["map-open", "map-close"] or trace.requests.size() >= 8: return
+	var callers := []
+	for frame in get_stack().slice(1, 9):
+		callers.append("%s:%d %s" % [str(frame.source).get_file(), frame.line, frame.function])
+	trace.requests.append({"stage":step, "kind":message.kind, "callers":callers})
+
 # Opt-in, before all measurements. Use the live client window without
 # changing saved settings or the desktop's physical display mode.
 func _check_window_changes(visit: Dictionary) -> bool:
+	if not result.has("hudFocus") or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1":
+		return await _run_window_changes(visit)
+	var panel = session.gameplay_ui.desktop.area_map
+	if not is_instance_valid(panel):
+		_fail("Private HUD has no area map before display changes")
+		return false
+	visit.windowMap = {"visibleAtStart":panel.visible, "wantedAtStart":panel.wanted, "requests":[]}
+	var observer := _window_map_request.bind(visit.windowMap)
+	panel.request.connect(observer)
+	var passed := await _run_window_changes(visit)
+	if is_instance_valid(panel) and panel.request.is_connected(observer): panel.request.disconnect(observer)
+	if not passed: return false
+	# This trial deliberately opens the map later, after Examine. Even a brief
+	# open and close during display changes must not count as a clean restore.
+	if visit.windowMap.visibleAtStart or visit.windowMap.wantedAtStart or not visit.windowMap.requests.is_empty():
+		_fail("Unexpected map during display changes " + str(visit.windowMap))
+		return false
+	return true
+
+func _run_window_changes(visit: Dictionary) -> bool:
 	var window: Window = session.root
 	var world = session.world
 	var renderer = session._alloy_renderer
