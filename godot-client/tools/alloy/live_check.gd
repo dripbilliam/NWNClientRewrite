@@ -13,6 +13,8 @@ const DenseTarget = preload("res://tools/dense_target.gd")
 const Config = preload("res://tools/alloy/config_check.gd")
 const ENDPOINTS := ["127.0.0.1:5123", "127.0.0.1:5135"]
 const CHARACTER := "installed:wizard.bic"
+const FIGHTER := "installed:fighter.bic"
+var _check_school := false
 const CLERIC := "installed:cleric.bic"
 var _character := CHARACTER
 var _check_item_spells := false
@@ -116,6 +118,8 @@ func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_EFFECT_CHECK") == "1" and not result.functional_only:
 		_fail("Effect checks require an isolated functional visit")
 		return
+	_check_school = OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") == "1" \
+			and "-attributes-skills-school-" in str(session.args.report).get_file()
 	_check_item_spells = OS.get_environment("NWNANALOG_ALLOY_ITEM_CHECK") == "1"
 	if _check_item_spells and not result.functional_only:
 		_fail("Item shortcuts require an untimed functional check")
@@ -1497,6 +1501,31 @@ func _process(_delta: float) -> void:
 				return
 			# DensePerf authors 80 placements with 48 enabled light objects.
 			if int(current.props) != 80 or int(current.placeableLights) != 48: return
+			if _character == FIGHTER and _check_school:
+				# Keep both Wizard visits intact. Only a new Wizard class gets
+				# the school picker, so use the Fighter for this third visit.
+				if current.retired != 3 or current.faults or session.session_connection != previous_connection:
+					_fail("Unexpected owner for the School trial")
+					return
+				var game = session.gameplay_ui
+				if not game.tables_ready or not game.presentation_enabled or not is_instance_valid(game.desktop): return
+				var party = game.desktop.party
+				if party.rows.is_empty() or party.art_pending or not party.is_visible_in_tree() \
+						or not party.rows[0].canLevelUp or not party.cards.has(party.rows[0].entryId) \
+						or not current.partyPanel is Dictionary or current.partyPanel.owner != world.controlled_id \
+						or not current.partyPanel.buttons.has("ctl_btn_pb_lvlup") or current.partyPanel.presents < 2: return
+				current.connection = session.session_connection
+				current.epoch = int(current.generation)
+				current.area_id = world.area_id
+				result.school_visit = current
+				_advance("level school", 45)
+				var issue: String = await preload("res://tools/alloy/level_class_check.gd").run(self, world, current)
+				if session.closing or not is_processing(): return
+				if not issue.is_empty():
+					_fail(issue)
+					return
+				_advance("disconnect")
+				return
 			if _character == CLERIC:
 				# The extra visit uses the cleric's original item bindings. Keep the
 				# wizard's lighting, movement, travel and rejoin assertions intact.
@@ -2361,7 +2390,7 @@ func _process(_delta: float) -> void:
 				_fail("Alloy retained objects from the previous visit")
 				return
 			var combat_trial: bool = result.get("kind") == "combat-text"
-			var expected_retired: int = 1 if combat_trial else result.visits.size() + 1 + int(result.has("item_visit"))
+			var expected_retired: int = 1 if combat_trial else result.visits.size() + 1 + int(result.has("item_visit")) + int(result.has("school_visit"))
 			if current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != expected_retired:
 				_fail("Previous area was not retired")
 				return
@@ -2377,6 +2406,10 @@ func _process(_delta: float) -> void:
 						var ready: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 						if not ready is Dictionary or ready.get("admission") != 2: return
 			if not combat_trial and result.visits.size() < 2:
+				_advance("main menu")
+				return
+			if _check_school and _character != FIGHTER:
+				_character = FIGHTER
 				_advance("main menu")
 				return
 			if _check_item_spells and _character != CLERIC:

@@ -24,7 +24,8 @@ const ALLOY_PAGES = {
 	"skills": preload("res://tools/alloy/cx_creation_skills.gd"),
 	"feats": preload("res://tools/alloy/cx_creation_feats.gd"),
 	"spells": preload("res://tools/alloy/cx_creation_spells.gd"),
-	"domains": preload("res://tools/alloy/cx_creation_domains.gd")
+	"domains": preload("res://tools/alloy/cx_creation_domains.gd"),
+	"school": preload("res://tools/alloy/cx_creation_school.gd")
 }
 var alloy_owner
 var painter
@@ -83,7 +84,7 @@ func configure_owners(order,surfaces) -> void:
 # 8e36d0 and 9c69a0 activate an ordinary panel. Its own child
 # window can still require a modal lease.
 func level_panel_only(key: String,pane) -> bool:
-	return key in ["attributes","spells","domains"] and panes.get(key) == pane
+	return key in ["attributes","spells","domains","school"] and panes.get(key) == pane
 
 func bind_modal(key: String,pane) -> void:
 	if alloy_owner != null and level_panel_only(key,pane):
@@ -125,7 +126,7 @@ func ensure_pane(key: String):
 			"skills","feats","spells":
 				pane.finished.connect(middle_result.bind(key))
 				pane.action_requested.connect(middle_action.bind(key))
-			"domains":
+			"domains","school":
 				pane.finished.connect(child_result.bind(key))
 				pane.recommendation_requested.connect(post_recommendation.bind(key))
 		surface.add_child(pane)

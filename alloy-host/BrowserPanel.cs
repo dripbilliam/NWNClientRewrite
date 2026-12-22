@@ -48,7 +48,7 @@ internal sealed partial class LiveArea
 
         internal int View { get; }
         internal int Role { get; }
-        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes or Skills or Feats or Spells or Domains;
+        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes or Skills or Feats or Spells or Domains or School;
         internal bool CanOpenLevelNotice(int role) => _levelUp &&
             (Role, role) is (Feats, FeatInfo or FeatGroup) or (Spells, FeatInfo);
         private bool PendingCancel => _levelUp && Role is Skills or Feats or Spells;
@@ -802,7 +802,7 @@ internal sealed partial class LiveArea
                     classChoice = IsClassChoice ? ChooserStats : null,
                     packageChoice = IsPackageChoice ? ChooserStats : null,
                     skills = IsSkillChoice ? ChooserStats : null,
-                    titleBytes = _levelUp && Role is Skills or Feats or Spells or Domains && TextObjects.Of(_labels[4]) is { } title
+                    titleBytes = _levelUp && Role is Skills or Feats or Spells or Domains or School && TextObjects.Of(_labels[4]) is { } title
                         ? EditSelect.Joined(title).Length : (int?)null,
                     domains = IsDomains ? ChooserStats : null,
                     feats = Role == Feats ? FeatStats() : null,

@@ -8,6 +8,7 @@ import {typedGff,writeGff} from '../../src/gff_writer.js';
 const CASES=Object.freeze({
  'wizard-multiclass':{file:'wizard.bic',initialClass:10,classes:[10,4],ability:3,groupFeat:72,requiredStages:['class','attributes','skills','feats','spells','summary']},
  'sorcerer-caster':{file:'sorcerer.bic',initialClass:9,classes:[9,9],ability:5,groupFeat:null,requiredStages:['class','attributes','skills','spells','summary']},
+ 'school-new-class':{file:'fighter.bic',initialClass:4,classes:[10],ability:3,groupFeat:null,requiredStages:['class','attributes','skills','school']},
  'cleric-new-class':{file:'fighter.bic',initialClass:4,classes:[2,2],ability:4,groupFeat:null,requiredStages:['class','attributes','skills','domains','summary']},
 });
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');

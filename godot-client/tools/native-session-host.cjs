@@ -275,6 +275,9 @@ if(levelClassTrial&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_PLAYERS_PEER==
  throw Error('Level Class and Cancel require a private, untimed DensePerf HUD trial on 5135');
 const levelStockTrial=levelClassTrial&&run.includes('-stock-');
 const levelClassFile='../../FullDecomp/NwnRootInstall/data/lcv/wizard.bic';
+const levelSchoolFile='../../FullDecomp/NwnRootInstall/data/lcv/fighter.bic';
+const levelSchoolTrial=levelClassTrial&&run.includes('-attributes-skills-school-');
+const levelFileForVisit=uploaded=>levelSchoolTrial&&uploaded===2?levelSchoolFile:levelClassFile;
 let levelClassAccount;
 const macroTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_MACRO_CHECK==='1';
 if(macroTrial&&(!sheetTrial||!/^alloy-join-functional-gui39[a-z0-9-]+$/.test(run)||
@@ -1047,12 +1050,28 @@ async function finish(reason){
     movement.joint_poses>=2&&Array.isArray(movement.clips)&&movement.clips.some(c=>typeof c==='string'&&c.length>0);
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
    if(report.levelClassTrial){
-    const e=report.levelClassTrial,begin=e.operations[0],cancel=e.operations[1];
-    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills,feats=level?.feats,spells=level?.spells,domains=level?.domains;
+    const e=report.levelClassTrial,owners=levelSchoolTrial?[first,check?.school_visit]:[first];
+    const active=levelSchoolTrial?check?.school_visit:first,level=active?.levelClass;
+    const attributes=level?.attributes,skills=level?.skills,feats=level?.feats,spells=level?.spells,domains=level?.domains,school=level?.school;
     const shownChild=(parent,child,role)=>child?.view>parent.view&&child.role===role&&child.presents>0&&
       child.covered===true&&child.stale===true;
     report.levelClassVerified=!!(functionalOnly&&level?.success===true&&level.staleRejected===true&&
      (!levelStockTrial||e.stock===true&&(!run.includes('-feats-')||feats?.groupAvailable===true&&feats.emptyGroup===false&&feats.featLayer==='key'))&&
+     (!levelSchoolTrial||active.retired===3&&active.tiles===100&&active.props===80&&active.faults===0&&active.skipped===0&&
+      nativeMode(active)&&active.connection>visits[1].connection&&active.controlled?.id===level.actor&&
+      active.partyPanel?.owner===level.actor&&active.partyPanel.presents>=2&&
+      Object.hasOwn(active.partyPanel.buttons,'ctl_btn_pb_lvlup')&&level.hits?.ctl_btn_pb_lvlup===25&&
+      level.centerLevel===true&&level.centerPortrait===false&&
+      e.schoolFixture?.originalInputUnchanged&&e.schoolFixture.originalSha256===report.sourceSha256[levelSchoolFile]&&
+      e.schoolFixture.onlyFieldChanged==='Experience'&&e.schoolFixture.installedFile==='fighter.bic'&&
+      level.sourceClass===4&&level.sourceLevel===15&&level.recommended===4&&level.chosen===10&&skills?.success===true&&school?.success===true&&
+      school.classLevel===1&&school.repeatStable===true&&attributes?.recommended===3&&
+      school.normal===0&&school.bonus===0&&school.skillsStale===true&&school.staleRejected===true&&
+      school.view>skills.view&&school.titleBytes>0&&school.presents>0&&school.helpBytes>0&&school.baselineProtected===true&&
+      [school.first,school.second].every(i=>Number.isInteger(i)&&i>=0&&i<=8)&&school.first!==school.second&&
+      school.generalBytes>0&&school.canRecommend===true&&school.recommendedBytes>0&&
+      Number.isInteger(school.recommended)&&school.recommended>=0&&school.recommended<=8&&
+      school.picks?.length===4&&[16+school.first,16+school.first,16+school.second,2].every((id,i)=>school.picks[i]===id))&&
      (!run.includes('-domains-')||skills?.success===true&&level.chosen===2&&level.recommended===10&&
       domains?.success===true&&domains.normal===0&&domains.bonus===0&&domains.skillsStale===true&&domains.staleRejected===true&&
       domains.view>skills.view&&domains.titleBytes>0&&domains.presents>0&&domains.rows>2&&domains.helpBytes>0&&
@@ -1084,20 +1103,24 @@ async function finish(reason){
       skills.spentRank===skills.baseRank+1&&skills.refundedRank===skills.baseRank&&
       skills.spentPoints+skills.cost===skills.beforePoints&&skills.refundedPoints===skills.beforePoints&&
       (!skills.canRecommend||skills.recommendedPoints+skills.recommendedSpent===skills.beforePoints))&&
-     level.actor===first.partyInput?.owner&&level.rows>0&&level.refused!==level.eligible&&report.publicConnections===0&&
+     level.actor===(levelSchoolTrial?active.partyPanel?.owner:first.partyInput?.owner)&&level.rows>0&&level.refused!==level.eligible&&report.publicConnections===0&&
      (!run.includes('-attributes-')||attributes?.success===true&&attributes.classStale===true&&
       attributes.duplicateBlocked===true&&attributes.wrongRefundBlocked===true&&attributes.staleRejected===true&&
       attributes.help===true&&attributes.helpBytes>0&&attributes.presents>0&&attributes.view>level.view&&
       Number.isInteger(attributes.ability)&&attributes.ability>=0&&attributes.ability<6&&
       (attributes.canRecommend===false||Number.isInteger(attributes.recommended)&&attributes.recommended>=0&&attributes.recommended<6)&&
       attributes.allocated===attributes.before+1&&attributes.refunded===attributes.before)&&
-     report.endpoint==='127.0.0.1:5135'&&e.uploads.length===2&&e.uploads.every((c,i)=>c===visits?.[i]?.connection)&&
+     report.endpoint==='127.0.0.1:5135'&&e.uploads.length===2+Number(levelSchoolTrial)&&e.uploads.every((c,i)=>c===(i===2?active:visits?.[i])?.connection)&&
      e.fixture?.originalInputUnchanged&&e.fixture.originalSha256===report.sourceSha256[levelClassFile]&&
-     e.begins===1&&e.submits===0&&e.exports===0&&e.operations.length===2&&
-     begin.operation==='begin'&&cancel.operation==='cancel'&&begin.connection===first.connection&&
-     begin.generation===first.generation&&begin.connection===cancel.connection&&begin.generation===cancel.generation&&
-     begin.token===first.levelClass.token&&begin.token===cancel.token&&begin.token>0&&cancel.sent===true);
-    if(!report.levelClassVerified)report.failure??='Incomplete isolated Wizard Class and Cancel proof';
+     e.begins===owners.length&&e.submits===0&&e.exports===0&&e.operations.length===2*owners.length&&
+     owners.every((owner,i)=>{
+      const begin=e.operations[2*i],cancel=e.operations[2*i+1];
+      return owner?.levelClass?.success===true&&owner.levelClass.staleRejected===true&&owner.levelClass.actor===owner.controlled.id&&
+       begin.operation==='begin'&&cancel.operation==='cancel'&&begin.connection===owner.connection&&
+       begin.generation===owner.generation&&begin.connection===cancel.connection&&begin.generation===cancel.generation&&
+       begin.token===owner.levelClass.token&&begin.token===cancel.token&&begin.token>0&&cancel.sent===true;
+     }));
+    if(!report.levelClassVerified)report.failure??='Incomplete isolated Level Up and Cancel proof';
    }
    const npc=first?.actor_pick;
    const pickedActor=npc?.same_owner===true&&Number.isSafeInteger(npc.id)&&npc.id>0&&
@@ -1904,7 +1927,7 @@ async function finish(reason){
     last.worldScene===0&&last.glow.scene===0&&last.glow.texture===''&&last.glow.axis===0&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
-    last.retired===visits.length+1+Number(itemCheck)&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
+    last.retired===visits.length+1+Number(itemCheck)+Number(levelSchoolTrial)&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
     last.props===0&&last.propParts===0&&last.placeableLights===0&&last.surfaceVisible===false&&last.poseOwners===0&&
     last.shadows?.boundMaps===0&&last.shadows.currentBound===0&&last.shadows.departing===0&&last.shadows.cascades===0&&last.faults===0;
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
@@ -2353,6 +2376,7 @@ async function finish(reason){
  if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
   sourceFiles.push('tools/alloy/effect_receipts.cjs');
  if(levelClassTrial)sourceFiles.push('tools/native-level-up-source-fixture.mjs',levelClassFile);
+ if(levelSchoolTrial)sourceFiles.push(levelSchoolFile);
  if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
  if(alloyRenderer){
   sourceFiles.push('tools/alloy/alloy.cpp','tools/alloy/alloy.gdextension','tools/alloy/live_world.gd',
@@ -2484,28 +2508,31 @@ async function finish(reason){
   current.characterPreviewEncoder=bytes=>characterPreviewStore.encode(bytes);
   if(levelClassTrial){
    const evidence=report.levelClassTrial;
-   // Only the immutable Wizard's network upload gets the XP grant. In particular
-   // the ordinary chooser preview still reads and stores the original bytes.
+   // Only the current installed test character's upload gets the XP grant.
+   // The chooser preview still reads and stores the original bytes.
    const select=current.selectCharacter.bind(current);
    current.selectCharacter=async(original,options)=>{
-    const row=localCatalog.get('installed:wizard.bic'),file=path.join(install,'data/lcv/wizard.bic');
+    const source=levelFileForVisit(evidence.uploads.length),name=path.basename(source);
+    const row=localCatalog.get('installed:'+name),file=path.join(install,'data/lcv',name);
+    const school=source===levelSchoolFile;
     const owns=()=>!ending&&current===session&&current===lobby.session&&connection===lobby.connection&&
      lobby.selectable()&&lobby.selected===row?.key&&lobby.endpoint.host==='127.0.0.1'&&lobby.endpoint.port===5135;
     if(options!==undefined||!owns()||row?.source!=='installed'||row.storageSource!=='installed'||path.resolve(row.file)!==file||
-       !current.resolver||evidence.uploads.includes(connection)||evidence.uploads.length>=2)
-     throw Error('Level Class requires the exact installed Wizard on the current private session');
+       !current.resolver||evidence.uploads.includes(connection)||evidence.uploads.length>=2+Number(levelSchoolTrial))
+     throw Error('Level Class requires its exact installed character on the current private session');
     const {xpOnlyLevelSourceCharacter}=await import('./native-level-up-source-fixture.mjs');
     const {parse2da}=await import('../../src/area.js'),{decodeResourceText}=await import('../../src/resource_archive.js');
     const xp=parse2da(decodeResourceText(await current.resolver.getResource('exptable',2017)));
-    const fixture=xpOnlyLevelSourceCharacter(original,xp,'wizard-multiclass');
+    const fixture=xpOnlyLevelSourceCharacter(original,xp,school?'school-new-class':'wizard-multiclass');
     try{
      if(!owns()||fixture.metadata.originalSha256!==row.nativeFile.sha256||
-        fixture.metadata.originalSha256!==report.sourceSha256[levelClassFile]||
+        fixture.metadata.originalSha256!==report.sourceSha256[source]||
         (lobby.preview&&fixture.metadata.originalSha256!==lobby.preview.sha256)||
         !fixture.metadata.originalInputUnchanged||fixture.metadata.onlyFieldChanged!=='Experience'||
-        (evidence.fixture&&fixture.metadata.uploadedSha256!==evidence.fixture.uploadedSha256))
-      throw Error('Level Class Wizard upload diverged from the original admission');
-     evidence.fixture=fixture.metadata;
+        (!school&&evidence.fixture&&fixture.metadata.uploadedSha256!==evidence.fixture.uploadedSha256))
+      throw Error('Level Class upload diverged from the original admission');
+     if(school)evidence.schoolFixture=fixture.metadata;
+     else evidence.fixture=fixture.metadata;
      const result=await select(fixture.bytes);
      evidence.uploads.push(connection);
      return result;
@@ -3265,7 +3292,8 @@ async function finish(reason){
      installed:message.key==='installed:wizard.bic'&&source?.storageSource==='installed',
      preview:lobby.preview?.format==='native-bic-file-v1'&&lobby.preview.sha256===source?.sha256&&lobby.preview.bytes===source?.bytes});
    }
-   if(levelClassTrial&&message.key!=='installed:wizard.bic')throw Error('Level Class requires the installed Wizard');
+   if(levelClassTrial&&message.key!=='installed:'+path.basename(levelFileForVisit(report.levelClassTrial.uploads.length)))
+    throw Error('Unexpected Level Class character');
    await lobby.play(message);return;
   }
   if(message.kind==='lobby-disconnect'){lobby.requireOwner(message);if(lobby.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');rememberVaultId(lobby.session);const cleanup=directPortal.cancel(lobby.session,message.connection),leaving=lobby.leave(message);await Promise.all([cleanup,leaving]);return;}

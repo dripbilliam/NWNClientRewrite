@@ -2,7 +2,7 @@ extends RefCounted
 ## Opt-in, first visit only. Use the regular sheet hotkey, CX hits and
 ## server begin/cancel. Never submit changes to the uploaded character.
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
-const PAGES := ["attributes", "skills", "feats", "spells", "domains"]
+const PAGES := ["attributes", "skills", "feats", "spells", "domains", "school"]
 const Sheet = preload("res://tools/alloy/sheet_check.gd")
 const AttributeText = preload("res://systems/native_data/creation_attributes_text.gd")
 const SkillText = preload("res://systems/native_data/creation_skill_text.gd")
@@ -340,10 +340,15 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 	var captured: Dictionary = draft.snapshot()
 	if not captured.get("ready", false) or not skills._is_button(0):
 		return "The current Skills draft is incomplete"
-	var role: int = {"spells":28, "domains":29, "feats":25}[stage]
-	var title_ref: int = {"spells":368, "domains":5982, "feats":397}[stage]
+	var role: int = {"spells":28, "domains":29, "feats":25, "school":30}[stage]
+	var title_ref: int = {"spells":368, "domains":5982, "feats":397, "school":381}[stage]
 	var ranks: Array = draft.skills.ranks.duplicate()
-	if stage == "domains":
+	if stage == "school":
+		if proof.chosen != 10 or proof.recommended != 4 or proof.attributes.recommended != 3 \
+				or draft.navigation.class_level != 1 or draft.navigation.total_level != 16 \
+				or captured.source.normal != 0 or captured.source.bonus != 0:
+			return "School needs the Fighter's first Wizard level, Intelligence and zero feat slots"
+	elif stage == "domains":
 		if proof.chosen != 2 or proof.attributes.recommended != 4 or captured.source.normal != 0 or captured.source.bonus != 0:
 			return "Cleric Domains needs the accepted Wisdom increase and zero feat slots"
 	elif stage == "spells":
@@ -359,6 +364,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 	if not session.probe_browser_click(skills, "okbutton", 0): return "Level Skills OK missed"
 	var probe
 	match stage:
+		"school": probe = preload("res://tools/alloy/level_school_check.gd").new()
 		"domains": probe = preload("res://tools/alloy/level_domains_check.gd").new()
 		"spells": probe = preload("res://tools/alloy/level_spells_check.gd").new()
 		"feats": probe = preload("res://tools/alloy/level_feats_check.gd").new()
@@ -382,7 +388,9 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 				or not panel.get(stage) is Dictionary or draw.get("preBrowser") != null \
 				or (evidence.has("view") and pane.view != evidence.view):
 			return "Level %s lost its CX panel" % stage
-		if stage == "domains":
+		if stage == "school":
+			if draft.selected_school != -1: return "Level School committed the choice before acceptance"
+		elif stage == "domains":
 			if not draft.selected_domains.is_empty() or not draft.domain_grants.is_empty():
 				return "Level Domains committed choices before acceptance"
 		elif stage == "spells":
@@ -392,7 +400,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 				or pane.model.selected != draft.feats.selected:
 			return "Level Feats eligibility or selection diverged from the accepted draft"
 		if front.alloy_notice() != null:
-			if stage == "domains": return "Unexpected Level Domains notice"
+			if stage in ["domains", "school"]: return "Unexpected Level %s notice" % stage
 			var issue: String = probe.modal(session, pane, draw, evidence)
 			if not issue.is_empty(): return issue
 			continue
@@ -405,7 +413,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 			return "Skills or a child retained Level %s input" % stage
 		var controls := {}
 		for control in panel.controls: controls[int(control.slot)] = control
-		if not controls[4].drawn or (stage != "domains" and not controls[5].drawn): continue
+		if not controls[4].drawn or (stage not in ["domains", "school"] and not controls[5].drawn): continue
 		if evidence.step == "opening":
 			if pane.view == proof.skills.view or not _stale(proof.skills.view):
 				return "Skills did not retire under %s" % stage
@@ -514,7 +522,16 @@ static func run(check, world, visit: Dictionary) -> String:
 				proof.refused = rows[refused].id
 				proof.recommended = pane.state.selected_class()
 				var before := _facts(desktop)
-				if before.has(null): return "Incomplete server facts at Class begin"
+				var route := str(session.args.report).get_file()
+				# Verify the Wizard's overlay before its menus. Only the
+				# later Fighter visit continues through School.
+				if "-attributes-skills-school-" in route and not check.result.has("school_visit"):
+					route = ""
+				# The player record first gains spellbooks on a spell update. A pure
+				# Fighter may have none. Keep the absent fact in the equality check.
+				if before.has(null) and not ("-attributes-skills-school-" in route and not before.slice(0, 5).has(null) \
+						and before[5] == null and owner.snapshot.get("spellbooks") == {}):
+					return "Incomplete server facts at Class begin"
 				proof.step = "eligible"
 				var issue := await _select(session, pane, eligible)
 				if not issue.is_empty(): return issue
@@ -537,18 +554,20 @@ static func run(check, world, visit: Dictionary) -> String:
 				while check.is_processing() and not session.closing and pane.is_current() and not pane.available():
 					await RenderingServer.frame_post_draw
 				if not pane.available(): return "Class did not present the recommended choice"
-				var route := str(session.args.report).get_file()
 				proof.chosen = pane.state.selected_class()
 				if "-attributes-" in route:
-					var classes: Array = owner.snapshot.classes
-					if classes.size() != 1 or classes[0].level != 15 or classes[0].id != proof.recommended \
-							or not pane.state.can_accept() or pane.view != proof.view:
-						return "The Class recommendation does not match the installed Wizard"
 					var stage := ""
-					for child in ["feats", "spells", "domains"]:
+					for child in ["feats", "spells", "domains", "school"]:
 						if ("-attributes-skills-" + child + "-") in route: stage = child
-					if stage in ["feats", "domains"]:
-						var wanted_class := 2 if stage == "domains" else 4
+					var classes: Array = owner.snapshot.classes
+					var source_class := 4 if stage == "school" else 10
+					if classes.size() != 1 or classes[0].level != 15 or classes[0].id != source_class \
+							or proof.recommended != source_class or not pane.state.can_accept() or pane.view != proof.view:
+						return "The Class recommendation does not match the installed character"
+					proof.sourceClass = classes[0].id
+					proof.sourceLevel = classes[0].level
+					if stage in ["feats", "domains", "school"]:
+						var wanted_class: int = {"feats":4, "domains":2, "school":10}[stage]
 						var choice := -1
 						for index in rows.size():
 							if rows[index].id == wanted_class and rows[index].enabled: choice = index
