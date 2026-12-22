@@ -290,17 +290,17 @@ func nui_creature_idle(id: int) -> Variant:
 	if clip in ["", "null"]: return -1
 	return clip
 
-# CX selected the chest and filled its appearance record. Use the live
-# wearer's rules for this one viewport without touching world equipment.
+# CX supplies only the chest and cloak fields it chose for this viewport.
 func nui_armored_models(id: int, parts: PackedInt32Array, colors: PackedInt32Array,
-		part_colors: PackedInt32Array) -> Variant:
+		part_colors: PackedInt32Array, cloak_row: int, cloak_colors: PackedInt32Array) -> Variant:
 	var world = _nui_actor_world(id)
 	if world == null: return []
 	var tables: Variant = _appearance_tables(true)
 	if tables == null or tables.is_empty(): return []
 	var producer := CreatureStream.Appearance.new()
+	var render_cloaks: bool = not world.render_cloaks_query.is_valid() or world.render_cloaks_query.call()
 	var models := producer.armored_models(world.desired[id].object, tables, ui.catalog,
-		world.alloy_creature_models[id], parts, colors, part_colors)
+		world.alloy_creature_models[id], parts, colors, part_colors, cloak_row, cloak_colors, render_cloaks)
 	for warning in producer.warnings: push_warning(warning)
 	if models.is_empty() and not producer.failure.is_empty(): push_error(producer.failure)
 	return models

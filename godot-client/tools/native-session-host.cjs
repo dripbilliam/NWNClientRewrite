@@ -2173,7 +2173,7 @@ async function finish(reason){
   }
  }
  settingsBroker=require('./settings-client.cjs').createSettingsClient({initial:startup.settings,onStatus:value=>{startup.settings=value;},fallbackKey:()=>savedKey});
- const settings=require('./settings-client.cjs').credentialSettings(settingsBroker,()=>startup.settings,()=>savedKey,{fixedResources:actionCheck||levelSourceCheck||scriptFloatingOwned});
+ const settings=require('./settings-client.cjs').credentialSettings(settingsBroker,()=>startup.settings,()=>savedKey,{fixedResources:actionCheck||levelSourceCheck||scriptFloatingOwned||serverNuiFixture});
  if(playersPeer){
   // Two local clients must represent different players. Do not record
   // either account, identity or key in the trial report.
@@ -2757,6 +2757,10 @@ async function finish(reason){
    }
    if(actionCheck){if((!headlessPlayersCheck&&!report.nativeAdmission?.success)||details.name!=='GodotNativeLocalTest')throw Error('Owned action admission must pass through the native profile and Direct Connect controls');report.nativeAdmissionIdentity={name:details.name,...endpoint,admission:headlessPlayersCheck?'headless-protocol':'native-controls'};}
    const status=await settings.status();signal?.throwIfAborted();
+   // A settings refresh must not import ordinary Workshop overrides into the private NUI trial.
+   if(serverNuiFixture && (status.modsDirectory!==path.join(userDirectory,'workshop') ||
+       !Array.isArray(status.disabledMods) || status.disabledMods.length))
+    throw Error('The isolated NUI resource selection changed at connection');
    const modProfilePlan=localCheck?null:await activeModPlan(status);
    signal?.throwIfAborted();
    const created=await createSession({install,...endpoint,name:details.name,credentials,userDirectory,cacheDirectory,modsDirectory:status.modsDirectory,disabledMods:status.disabledMods,modProfilePlan},connection,{signal});

@@ -574,6 +574,10 @@ function verify(report, value) {
       cloakNpc?.kind !== 'Creature' || cloakNpc.wear !== p.cloakId || cloakNpc.requested !== true ||
       cloakNpc.baseItem !== 80 || cloakNpc.disclosed !== true || cloakNpc.held !== false ||
       cloakNpc.dressed !== true || cloakNpc.cloakBound !== true || cloakNpc.cloakSlot !== 3 ||
+      cloakNpc.armorBound !== false || cloakNpc.pieces !== cloakNpc.live + 1 ||
+      !Array.isArray(cloakNpc.armorModels) || cloakNpc.armorModels.length !== cloakNpc.pieces ||
+      cloakNpc.armorModels.filter(name => name === cloakNpc.cloakModel).length !== 1 ||
+      !Array.isArray(cloakNpc.wearerModels) || cloakNpc.wearerModels.includes(cloakNpc.cloakModel) ||
       typeof cloakNpc.cloakModel !== 'string' || !cloakNpc.cloakModel.endsWith('_cloak_002') ||
       cloakNpc.waiting !== false || cloakNpc.rejectedWear !== false || cloakNpc.sameBody !== true ||
       !cloakNpc.originalOutfit || cloakNpc.live !== cleared.live || cloakNpc.viewIndex !== cleared.viewIndex ||
@@ -585,7 +589,8 @@ function verify(report, value) {
       cloakNpc.rightModels?.join() !== npcSword) return false;
   // Clearing an unresolved selection can leave the already restored body in place.
   if (![withdrawCloak,clearCloak].every(v => npc(v,cloakNpc,npcSword,false) &&
-      v.originalOutfit === true && v.dressed === false && v.cloakBound === false && v.rejectedWear === false) ||
+      v.originalOutfit === true && v.dressed === false && v.cloakBound === false && v.cloakModel === null &&
+      v.cloakSlot === -1 && v.rejectedWear === false) ||
       withdrawCloak.wear !== p.cloakId || withdrawCloak.requested !== true || withdrawCloak.waiting !== true ||
       clearCloak.wear !== '' || clearCloak.requested !== false || clearCloak.waiting !== false ||
       !(clearCloak.uses > withdrawCloak.uses) || !(seen.npc.retired > clearCloak.retired)) return false;

@@ -53,7 +53,8 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, mast
 	return _plan(object, tables, render_cloaks, master_rows, appearance(object), armor.get("partColors",[]))
 
 func _plan(object: Dictionary, tables: Dictionary, render_cloaks: bool, master_rows: bool,
-		data: Dictionary, per_part: Array, body_only := false) -> Dictionary:
+		data: Dictionary, per_part: Array, body_only := false, cloak_override := -1,
+		override_colors: Array = []) -> Dictionary:
 	failure=""; warnings=[]
 	if data.is_empty(): failure="Raw creature appearance is unavailable"; return {}
 	var original:=row(tables,"appearance",int(data.Appearance_Type)); var race:=str(original.get("RACE","")).to_lower()
@@ -118,14 +119,19 @@ func _plan(object: Dictionary, tables: Dictionary, render_cloaks: bool, master_r
 			part.reflectionMap=body_environment
 		result.parts.append(part)
 	if body_only: return result
-	var cloak: Dictionary=equipped(object,64).get("item",{}) if render_cloaks else {}
-	var cloak_parts: Array=cloak.get("parts",[]); var cloak_row:=row(tables,"cloakmodel",int(cloak_parts[0])) if not cloak_parts.is_empty() else {}
+	var cloak_index := cloak_override
+	var item_colors := override_colors
+	if render_cloaks and cloak_index < 0:
+		var cloak: Dictionary = equipped(object, 64).get("item", {})
+		var cloak_parts: Array = cloak.get("parts", [])
+		if not cloak_parts.is_empty(): cloak_index = int(cloak_parts[0])
+		item_colors = cloak.get("colors", [])
+	var cloak_row := row(tables, "cloakmodel", cloak_index) if render_cloaks and cloak_index >= 0 else {}
 	var cloak_model:=int(cloak_row.get("MODEL",0))
 	if cloak_model>0:
 		var cloak_suffix:="_cloak_"+str(cloak_model).pad_zeros(3)
 		var cloak_texture:=int(cloak_row.get("TEXTURE",0))
 		var cloak_palette:=worn.duplicate()
-		var item_colors: Array=cloak.get("colors",[])
 		if item_colors.size()==6:
 			for channel in MATERIALS.size():
 				var layer: int = CHANNELS[channel]
@@ -166,16 +172,34 @@ static func body_pieces(body: Dictionary, native_materials: bool) -> Array:
 		pieces.append(piece)
 	return pieces
 
-# CX has already chosen and dressed the armor. Use the live wearer's other
-# appearance fields, without creating an item or changing its equipment.
+# A missing cloak must leave both the body and the optional attachments intact.
+func append_attachments(body: Dictionary, pieces: Array, catalog, native_materials: bool) -> Array:
+	var hidden: Array = []
+	for part: Dictionary in body.attachments:
+		var piece := part.duplicate()
+		piece.anchor = part.node
+		piece.follow = true
+		if int(piece.get("nativeVisualScope", -1)) == 243:
+			if available_model(piece, catalog, native_materials).is_empty():
+				warnings.append("Original worn-cloak model is unavailable: " + str(piece.model))
+				continue
+			hidden = piece.hiddenScopes
+		pieces.append(piece)
+	return hidden
+
+# CX chose the overrides. Keep the actual wearer's remaining appearance fields.
 func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: Array,
-		armor_parts: PackedInt32Array, armor_colors: PackedInt32Array, part_colors: PackedInt32Array) -> Array:
+		armor_parts: PackedInt32Array, armor_colors: PackedInt32Array, part_colors: PackedInt32Array,
+		cloak_row := -1, cloak_colors := PackedInt32Array(), render_cloaks := true) -> Array:
 	failure = ""
 	warnings = []
-	if armor_parts.size() != BODY.size() or armor_colors.size() != MATERIALS.size() \
-			or part_colors.size() != BODY.size() * CHANNELS.size() or admitted.is_empty() \
-			or not object.has("id") or not is_instance_valid(catalog):
-		failure = "Incomplete native armor inputs"
+	var chest := not armor_parts.is_empty()
+	var cloak := cloak_row >= 0
+	if (not chest and not cloak) or admitted.is_empty() or not object.has("id") or not is_instance_valid(catalog) \
+			or armor_parts.size() != (BODY.size() if chest else 0) or armor_colors.size() != (MATERIALS.size() if chest else 0) \
+			or part_colors.size() != (BODY.size() * CHANNELS.size() if chest else 0) \
+			or cloak_row < -1 or cloak_row > 0xffff or cloak_colors.size() != (MATERIALS.size() if cloak else 0):
+		failure = "Incomplete native dressing inputs"
 		return []
 	for value in armor_parts:
 		if value < 0 or value > 0xffff:
@@ -186,23 +210,31 @@ func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: A
 			failure = "Invalid armor part color"
 			return []
 	var per_part: Array = []
-	for index in BODY.size():
-		var offset := index * CHANNELS.size()
-		per_part.append(Array(part_colors.slice(offset, offset + CHANNELS.size())))
-	var data := _appearance(object, Array(armor_parts), Array(armor_colors))
-	var body := _plan(object, tables, false, true, data, per_part, true)
+	var data: Dictionary
+	if chest:
+		for index in BODY.size():
+			var offset := index * CHANNELS.size()
+			per_part.append(Array(part_colors.slice(offset, offset + CHANNELS.size())))
+		data = _appearance(object, Array(armor_parts), Array(armor_colors))
+	else:
+		data = appearance(object)
+		per_part = equipped(object, 2).get("item", {}).get("partColors", [])
+	var body := _plan(object, tables, render_cloaks, true, data, per_part, not cloak, cloak_row, Array(cloak_colors))
 	if body.is_empty(): return []
 
-	# Only an admitted cloak has successfully hidden parts. The stream
-	# already excluded covered wings and tails from the real attachments.
+	# A new cloak can uncover parts omitted from the admitted world outfit.
+	var inputs := body_pieces(body, true)
 	var hidden: Array = []
-	for piece: Dictionary in admitted:
-		if piece.has("hiddenScopes"): hidden = piece.hiddenScopes
+	if cloak:
+		hidden = append_attachments(body, inputs, catalog, true)
+	else:
+		for piece: Dictionary in admitted:
+			if piece.has("hiddenScopes"): hidden = piece.hiddenScopes
 	var pieces: Array = []
 	var by_part := {}
 	var parents := {}
-	for piece: Dictionary in body_pieces(body, true):
-		if piece.get("partIndex", -1) in hidden: continue
+	for piece: Dictionary in inputs:
+		if int(piece.get("partIndex", piece.get("nativeVisualScope", -1))) in hidden: continue
 		var model := available_model(piece, catalog, true)
 		if model.is_empty():
 			if optional_body_part(piece):
@@ -213,7 +245,7 @@ func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: A
 		var index := pieces.size()
 		if piece.has("partIndex"):
 			by_part[piece.partIndex] = index
-		else:
+		elif not piece.has("hiddenScopes") and not piece.get("optional_appearance_anchor", false):
 			# Root and any bare head precede all modular parts. Both use
 			# the new master palette but must match the current wearer.
 			if index >= admitted.size() or admitted[index].model != model or admitted[index].anchor != piece.anchor:
@@ -233,6 +265,7 @@ func armored_models(object: Dictionary, tables: Dictionary, catalog, admitted: A
 		if source.has("partIndex"):
 			if by_part.has(source.partIndex): parents[index] = by_part[source.partIndex]
 			continue
+		if cloak and (source.has("hiddenScopes") or source.get("optional_appearance_anchor", false)): continue
 		var parent: int = source.get("parent_model", -1)
 		if not parents.has(parent):
 			if source.get("optional_appearance_anchor", false): continue

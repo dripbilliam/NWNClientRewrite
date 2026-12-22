@@ -71,7 +71,7 @@ using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int,
 using NuiAppearance = int (*)(int64_t, int, const char*, char*, int);
 using NuiAppearanceResource = int (*)(int64_t, int, int, char*, int);
 using NuiCreatureCount = int (*)(int64_t, uint32_t);
-using NuiArmor = int (*)(int64_t, uint32_t, const uint16_t*, const uint8_t*, const uint8_t*, void**);
+using NuiArmor = int (*)(int64_t, uint32_t, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, uint32_t, const void*, int, char*, char*, float*, int*, char*, int*, char*,
                                  int*, int*, char*, int, int32_t*, int*, int*, int*, int*);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
@@ -1430,16 +1430,24 @@ int nui_creature_idle(int64_t view, uint32_t id, char* buffer, int capacity) noe
 // The caller releases this exact array immediately after the synchronous
 // viewport build. No preview state is stored on the actor or chat session.
 int nui_armor(int64_t view, uint32_t id, const uint16_t* models, const uint8_t* colors,
-              const uint8_t* part_colors, void** output) noexcept {
+              const uint8_t* part_colors, int cloak_row, const uint16_t* cloak_colors, void** output) noexcept {
  try {
-  if (!current_chat(view) || !models || !colors || !part_colors || !output || *output) return -1;
+  const bool armor = models != nullptr;
+  if (!current_chat(view) || !output || *output || armor != (colors != nullptr) || armor != (part_colors != nullptr) ||
+      cloak_row < -1 || cloak_row > UINT16_MAX || (cloak_row >= 0) != (cloak_colors != nullptr) ||
+      (!armor && !cloak_colors)) return -1;
   Variant oid(static_cast<int64_t>(id)), parts(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY),
-          dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY), part_dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
-  for (int i = 0; i < 19; ++i) parts.append(Variant(static_cast<int64_t>(models[i])));
-  for (int i = 0; i < 6; ++i) dyes.append(Variant(static_cast<int64_t>(colors[i])));
-  for (int i = 0; i < 114; ++i) part_dyes.append(Variant(static_cast<int64_t>(part_colors[i])));
-  GDExtensionConstVariantPtr args[] = {oid.data, parts.data, dyes.data, part_dyes.data};
-  auto result = std::make_unique<Variant>(*chat_owner, "nui_armored_models", args, 4);
+          dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY), part_dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY),
+          cloak(static_cast<int64_t>(cloak_row)), cloak_dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
+  if (armor) {
+   for (int i = 0; i < 19; ++i) parts.append(Variant(static_cast<int64_t>(models[i])));
+   for (int i = 0; i < 6; ++i) dyes.append(Variant(static_cast<int64_t>(colors[i])));
+   for (int i = 0; i < 114; ++i) part_dyes.append(Variant(static_cast<int64_t>(part_colors[i])));
+  }
+  if (cloak_colors)
+   for (int i = 0; i < 6; ++i) cloak_dyes.append(Variant(static_cast<int64_t>(cloak_colors[i])));
+  GDExtensionConstVariantPtr args[] = {oid.data, parts.data, dyes.data, part_dyes.data, cloak.data, cloak_dyes.data};
+  auto result = std::make_unique<Variant>(*chat_owner, "nui_armored_models", args, 6);
   if (type_of(result->data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
   const auto count = Variant(*result, "size", nullptr, 0).integer();
   if (count == 0) return 0;

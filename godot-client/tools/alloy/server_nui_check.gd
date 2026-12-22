@@ -455,6 +455,9 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if probe.npc.rejectedWear:
 				if probe.npc.uses > result.clearArmor.uses + 8: _fail("CX refused disclosed cloak: " + str(probe.npc.reason))
 				return
+			if probe.npc.dressed and probe.npc.cloakBound and probe.npc.usesSinceBuild >= 3 and not probe.npc.cloakModel:
+				_fail("CX selected the disclosed cloak but its viewport has no cloak mesh")
+				return
 			if not probe.npc.dressed or not probe.npc.cloakBound or probe.npc.cloakSlot != 3 \
 					or not str(probe.npc.cloakModel).ends_with("_cloak_002") or not probe.npc.sameBody \
 					or not probe.npc.rendered or probe.npc.usesSinceBuild < 2 or not probe.npc.moving \

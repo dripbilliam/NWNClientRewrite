@@ -136,7 +136,7 @@ internal sealed partial class LiveArea
             // CX selected the overrides. Keep the indices of unaffected parts
             // valid even if the displaced equipment used several models.
             int[]? indices = dressed == 0 && right == null && left == null && helmet == null ? null : new int[count];
-            int source = 0;
+            int source = 0, robe = -1;
             // The live appearance owns the piece order, attachment indices and palettes.
             // Only this viewport owns the newly admitted objects.
             void Write(string model, string anchor, float scale, bool follow, string bitmap, bool isPlt,
@@ -158,7 +158,18 @@ internal sealed partial class LiveArea
                             throw new InvalidDataException("Invalid NUI equipment parent.");
                         parentIndex = indices[parentIndex];
                     }
+                    if (dressed != 0 && optionalAnchor)
+                    {
+                        // Redressing can expose a wing or tail that had no live parent.
+                        // Resolve on this copy's CX root and grafts. The robe is a separate rider.
+                        int at = ObjectSlots.PartByName(body.Root, anchor);
+                        if (at >= 0)
+                            parentIndex = body.Pieces.IndexOf(SceneDb.PartObj[at]);
+                        else if (robe >= 0)
+                            parentIndex = robe;
+                    }
                     indices[source] = body.Pieces.Count;
+                    if (equipmentSlot == 0 && scope == 18) robe = indices[source];
                 }
                 if (!AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
                         bitmap, isPlt, envmap, parentIndex, graft, dressed != 0 && optionalAnchor))

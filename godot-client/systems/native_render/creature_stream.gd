@@ -357,18 +357,9 @@ func _plan_object(object: Dictionary) -> void:
 		var render_cloaks: bool=not render_cloaks_query.is_valid() or render_cloaks_query.call()
 		var planner:=Appearance.new(); var plan:=planner.plan(object,tables,render_cloaks,native_materials)
 		if plan.is_empty(): object_failed(int(object.id),planner.failure); return
-		for warning in planner.warnings: stats.warnings.append({"id":object.id,"reason":warning})
 		pieces = Appearance.body_pieces(plan, native_materials)
-		for part in plan.attachments:
-			var piece: Dictionary=part.duplicate(); piece.anchor=part.node; piece.follow=true
-			if int(piece.get("nativeVisualScope",-1))==243:
-				if not Items.model_available(catalog,str(piece.model),native_materials) and not Items.model_available(catalog,str(piece.get("fallbackModel","")),native_materials):
-					stats.warnings.append({"id":object.id,"reason":"Original worn-cloak model is unavailable: "+str(piece.model)})
-					continue
-				# Stock applies cloak occlusion after successfully loading slot 243.
-				# A missing worn model leaves the original body and attachments intact.
-				cloak_hidden_scopes=piece.hiddenScopes
-			pieces.append(piece)
+		cloak_hidden_scopes = planner.append_attachments(plan, pieces, catalog, native_materials)
+		for warning in planner.warnings: stats.warnings.append({"id":object.id,"reason":warning})
 		var original: Dictionary=row("appearance",int(object.appearance.appearance))
 		pieces.append_array(equipment(object,original,planner))
 		if stats.object_failures.has(int(object.id)): return

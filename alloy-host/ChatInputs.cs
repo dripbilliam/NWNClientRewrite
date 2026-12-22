@@ -85,7 +85,7 @@ public static unsafe partial class LiveClient
             int*, int*, byte*, int, int*, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
         delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem,
-        delegate* unmanaged<long, uint, ushort*, byte*, byte*, nint*, int> armor,
+        delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor)
     {
         try
@@ -376,7 +376,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
             int*, int*, byte*, int, int*, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
         delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem,
-        delegate* unmanaged<long, uint, ushort*, byte*, byte*, nint*, int> armor,
+        delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor)
     {
         View = view;

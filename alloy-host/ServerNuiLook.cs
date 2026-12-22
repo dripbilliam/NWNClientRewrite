@@ -24,19 +24,23 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     private readonly delegate* unmanaged<long, uint, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
         int*, int*, byte*, int, int*, int*, int*, int*, int*, int> _creaturePiece;
 
-    private readonly delegate* unmanaged<long, uint, ushort*, byte*, byte*, nint*, int> _armor;
+    private readonly delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> _armor;
     private readonly delegate* unmanaged<nint, void> _releaseArmor;
 
     internal int NuiArmor(uint id, NuiModelGear.Dressing dress, out nint pieces)
     {
-        if (!dress.Armor || dress.ArmorParts.Length != 19 || dress.ArmorColors.Length != 6 ||
-            dress.ArmorPartColors.Length != 114)
-            throw new InvalidDataException("Invalid CX armor fields.");
+        if ((!dress.Armor && !dress.Cloak) ||
+            (dress.Armor && (dress.ArmorParts.Length != 19 || dress.ArmorColors.Length != 6 ||
+                             dress.ArmorPartColors.Length != 114)) ||
+            (dress.Cloak && dress.CloakColors.Length != 6))
+            throw new InvalidDataException("Invalid CX armor or cloak fields.");
         nint value = 0;
         int count;
-        fixed (ushort* words = dress.ArmorParts)
-        fixed (byte* colors = dress.ArmorColors, partColors = dress.ArmorPartColors)
-            count = _armor(View, id, words, colors, partColors, &value);
+        fixed (ushort* words = dress.Armor ? dress.ArmorParts : null)
+        fixed (byte* colors = dress.Armor ? dress.ArmorColors : null)
+        fixed (byte* partColors = dress.Armor ? dress.ArmorPartColors : null)
+        fixed (ushort* cloakColors = dress.Cloak ? dress.CloakColors : null)
+            count = _armor(View, id, words, colors, partColors, dress.Cloak ? dress.CloakModel : -1, cloakColors, &value);
         pieces = value;
         return count;
     }

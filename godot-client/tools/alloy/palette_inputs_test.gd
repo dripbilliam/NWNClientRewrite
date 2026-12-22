@@ -71,6 +71,44 @@ func _check_native_rows() -> void:
 	object.appearance.equipment[0].item.partColors[1][2] = -1
 	_check(planner.plan(object,tables,true,true).is_empty() and not planner.failure.is_empty(), "reject invalid part dye")
 
+# Exercise the same body inputs with a declared cloak, an intentionally
+# invisible table row, a missing model, and the ordinary cloak preference.
+func _check_dressing() -> void:
+	var planner := Appearance.new()
+	var tables := _rules()
+	var actor := _creature()
+	var parts: Array = actor.appearance.equipment[0].item.parts
+	parts.fill(0)
+	parts[14] = 7
+	parts[15] = 7
+	var row: Dictionary = tables.cloakmodel.orderedRows[1]
+	row.HIDESHOR = "1"
+	row.HIDESHOL = "1"
+	var catalog := Catalog.new()
+	var inputs := {}
+	for key in ["pmh0:2002", "pmh0_head001:2002", "pmh0_part14007:2002", "pmh0_part15007:2002",
+			"pmh0_cloak_001:2002", "cloak_002:6"]:
+		inputs[key] = {"identity":key, "bytes":PackedByteArray([1])}
+	catalog.install_development_entries(inputs)
+	var admitted := Appearance.body_pieces(planner.plan(actor, tables, true, true), true)
+	if not _check(admitted.size() == 4, "root, head and both shoulders"): return
+	var prior := admitted.duplicate(true)
+	var original := actor.duplicate(true)
+	var empty := PackedInt32Array()
+	var dyes := PackedInt32Array([0, 1, 2, 3, 4, 255])
+	var worn := planner.armored_models(actor, tables, catalog, admitted, empty, empty, empty, 1, dyes, true)
+	if not _check(worn.size() == 3, "only admitted cloak covers shoulders " + planner.failure): return
+	_check(worn[2].model == "pmh0_cloak_001" and worn[2].bitmap == "cloak_002" and worn[2].nativeVisualScope == 243, "separate cloak model and palette")
+	_check(worn[2].follow and worn[2].anchor == "" and worn[2].parent_model == 0 and not worn[2].get("graft", false), "cloak follows root")
+	_check(worn[2].plt_rows == [255,275,516,767,1026,1027,1280,1281,1536,1791], "cloak preview palette")
+	for test in [["1", false], ["0", true], ["2", true]]:
+		row.MODEL = test[0]
+		var intact := planner.armored_models(actor, tables, catalog, admitted, empty, empty, empty, 1, dyes, test[1])
+		_check(intact.size() == 4 and intact[2].partIndex == 14 and intact[3].partIndex == 15, "unavailable cloak preserves shoulders")
+		_check(planner.warnings.is_empty() == (test[0] != "2"), "only missing model warns")
+	_check(planner.armored_models(actor, tables, catalog, admitted, empty, empty, empty, 1, empty, true).is_empty() and not planner.failure.is_empty(), "reject missing cloak dyes")
+	_check(original == actor and admitted == prior, "world outfit and admission remain untouched")
+
 func _check_stream() -> void:
 	var world := Node3D.new()
 	world.set_meta(&"alloy_world_output", true)
@@ -139,6 +177,7 @@ func _captured_rows() -> int:
 
 func _initialize() -> void:
 	_check_native_rows()
+	_check_dressing()
 	_check_stream()
 	var captured := _captured_rows()
 	if not _failed: print("Alloy palette inputs verified with %d captured schemes" % captured)

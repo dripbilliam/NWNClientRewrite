@@ -172,12 +172,13 @@ internal sealed class ServerNuiProbe
             if (dress.Cloak)
             {
                 cloakSlot = dress.CloakModel;
-                cloakBound = source != null && source.Models[0] == cloakSlot &&
+                cloakBound = source != null && ReferenceEquals(dress.CloakOwner, source) &&
+                    dress.CloakText == wear && source.Models[0] == cloakSlot &&
                     source.Colors.Select(color => (ushort)color).SequenceEqual(dress.CloakColors);
             }
             if (dressed)
             {
-                armorBound = source != null && ReferenceEquals(dress.ArmorOwner, source) &&
+                armorBound = dress.Armor && source != null && ReferenceEquals(dress.ArmorOwner, source) &&
                     dress.ArmorText == wear && source.Models.AsSpan().SequenceEqual(dress.ArmorParts) &&
                     source.Colors.AsSpan().SequenceEqual(dress.ArmorColors) &&
                     dress.ArmorPartColors.Length == 114 && dress.ArmorPartColors.All(value => value == 0xff);
@@ -505,9 +506,9 @@ internal sealed class ServerNuiProbe
         {
             if (slot.Claimed) ++modelSlots;
             else if (slot.Gear.Standalone || slot.Gear.Waiting || slot.Gear.Dress.Armor || slot.Gear.Dress.Cloak ||
-                slot.Gear.Dress.ArmorOwner != null || slot.Gear.Hands.Any(hand =>
+                slot.Gear.Dress.ArmorOwner != null || slot.Gear.Dress.CloakOwner != null || slot.Gear.Hands.Any(hand =>
                 hand.Selected != null || hand.Equipped != null))
-                throw new InvalidOperationException("A free model slot retained preview hand inputs.");
+                throw new InvalidOperationException("A free model slot retained preview equipment.");
             if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body &&
                 LiveArea.NuiCreaturePieces(body).IsEmpty)
             {
