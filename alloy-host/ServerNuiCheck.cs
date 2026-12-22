@@ -35,6 +35,8 @@ internal sealed class ServerNuiProbe
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
     private string? _boundItem;
+    private bool _inspectChange;
+    private bool? _modelOnPolicyChange;
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
@@ -44,6 +46,7 @@ internal sealed class ServerNuiProbe
         if (width <= 1 || height <= 1) return;
         if (name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
         {
+            if (_inspectChange) _modelOnPolicyChange = true;
             ++_modelUses;
             _modelWidth = width;
             _modelHeight = height;
@@ -62,9 +65,19 @@ internal sealed class ServerNuiProbe
         _itemHeight = height;
     }
 
-    internal void Begin() => _points.Clear();
+    internal void Begin()
+    {
+        _points.Clear();
+        _inspectChange = false;
+    }
     internal void Observe(string id, int row, Bounds b)
     {
+        if (id == "model_pic" && _modelOnPolicyChange == null && _modelUses > 0 && _watched &&
+            ServerPolicy.Str("nui.root.background", "") == "1")
+        {
+            _inspectChange = true;
+            _modelOnPolicyChange = false;
+        }
         if (id == "model_missing") ++_missingVisits;
         if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0")) return;
         if (b.W > 0 && b.H > 0)
@@ -92,6 +105,7 @@ internal sealed class ServerNuiProbe
     {
         bool hit = NuiHitTest.TryGet(out var h);
         return new { opened = _opened, watched = _watched, points = _points,
+            modelOnPolicyChange = _modelOnPolicyChange,
             missingVisits = _missingVisits, modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,
             lookUses = _lookUses, lookWidth = _lookWidth, lookHeight = _lookHeight,
             itemBound = _boundItem != null, itemUses = _itemUses, itemWidth = _itemWidth, itemHeight = _itemHeight,

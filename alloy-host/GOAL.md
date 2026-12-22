@@ -423,6 +423,10 @@ Self-approved #56 standalone named model factory input after verifying project c
 
 After a verified pre-change push, let only NuiModelTarget.NewModel take CX's registered standalone NewCAurObject and use its existing ObjectFns.ResourcePresent catalog input. Return the actual model shell to the existing viewport owner. Keep original name preparation, checks, return behavior, game startup and other targets. Remove NWNAnalog's duplicate name preparation and second resref validation. No changes to shaders, viewport behavior, original checkout or object factory.
 
+Proposed #56 standalone image validity correction. With the original server checkbox response bound to nui.root.background, gui39nui-model-b1 completed all 12 sends and reached a clean menu return but the first updated window lost its rendered model. The receipt showed watched=true and modelOnPolicyChange=false. The 64x64 jar was unchanged and appeared 20 times around the gap. StandaloneImage.Resolve checks the global policy epoch. CxWindows consumes the real update before building the native command list, and the original CX model service processes that epoch at PrePresent. Deferring policy changes in NWNAnalog, manually stepping CX or caching a texture in the client would send stale data or duplicate ownership.
+
+After a verified pre-change push, limit this correction to the standalone image's invalidation on a changed target. Compare the target that produced its last drawing with the current target through CX's original policy access. Keep the guards on released images, unrendered models and retired contexts. Preserve the normal frame order, original executable path, all target decisions, shaders and pinned checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

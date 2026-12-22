@@ -90,6 +90,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('modelImage', pictures?.length === 1 && pic.type === 'image' && pic.value === '@model:jar' &&
      pic.width === 64 && pic.height === 64 && pic.cx?.model?.target === 'model:plc_x0_jar' && pic.cx.model.size === '64x64');
     const missing = m.layout.root.children[0]?.children?.find(child => child.id === 'model_missing');
+    requireStep('modelWindowBind', m.layout.cx?.background?.bind === 'echo_check');
     requireStep('missingImage', missing?.value === '@model:absent' &&
      missing.cx?.model?.target === 'model:nwn_absent_56' && missing.cx.model.size === '32x32');
    }
@@ -115,7 +116,8 @@ function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
  if (report.serverNuiModelFixture) {
   const model = trial?.model, seen = trial?.receipt?.probe;
-  if (!report.serverNuiLookFixture || !p?.modelImage || !p.missingImage || !positive(seen?.missingVisits) || !positive(model?.uses) ||
+  if (!report.serverNuiLookFixture || !p?.modelImage || !p.missingImage || !p.modelWindowBind ||
+      seen?.modelOnPolicyChange !== true || !positive(seen?.missingVisits) || !positive(model?.uses) ||
       model.width !== 64 || model.height !== 64 || !positive(seen?.modelUses) ||
       seen.modelUses < model.uses || seen.modelWidth !== 64 || seen.modelHeight !== 64) return false;
  }

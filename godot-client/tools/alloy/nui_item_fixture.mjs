@@ -47,6 +47,9 @@ function chat(source, api, swordLook, withModel) {
     row.children.push({ type: 'image', id: 'look_pic', value: swordLook,
       width: size, height: size, image_aspect: 5 });
     if (withModel) {
+      // The server toggles this binding in response to the checkbox click.
+      // The jar already has a rendered target when the reply arrives.
+      window.cx = { ...window.cx, background: { bind: 'echo_check' } };
       row.children.push({ type: 'image', id: 'model_pic', value: '@model:jar',
         width: size, height: size, image_aspect: 5,
         cx: { model: { target: 'model:plc_x0_jar', size: '64x64' } } });
