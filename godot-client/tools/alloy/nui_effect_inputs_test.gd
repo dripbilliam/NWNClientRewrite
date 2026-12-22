@@ -97,6 +97,32 @@ func _check_audio() -> void:
 	_check(owner.release() and not owner.move(1, 2, 3) and mixer.voices.is_empty(), "Mixer retirement leaked a voice")
 	mixer.free()
 
+func _check_pulses(input, tables: Dictionary, settings: Dictionary) -> void:
+	var first = input.preview(0, 4, false, tables, settings)
+	var second = input.preview(0, 4, true, tables, settings)
+	if not first is Array or not second is Array or first.size() != 11 or second.size() != 11:
+		_check(false, "Missing Type 5 preview pulse")
+		return
+	_check(first.slice(0,10) == ["","","",0,1.0,1,0.25,0.5,1.0,0], "Timed attach did not preserve the vector")
+	var pulse = first[10]
+	var other = second[10]
+	_check(pulse is RefCounted and other is RefCounted and pulse != other, "Shared pulse owner")
+	_check(not pulse.published() and pulse.advance(-1) == null and pulse.advance(INF) == null \
+		and pulse.advance(NAN) == null and not pulse.published(), "Invalid pulse input advanced the clock")
+	_check(pulse.advance(0.25) == 1.0 and pulse.advance(0.25) == null, "Pulse advanced before publication")
+	_check(pulse.published() and not pulse.published(), "Pulse accepted an unmatched publication")
+	_check(pulse.advance(0.75) == 0.75 and pulse.published(), "The next pulse missed the elapsed step")
+	_check(pulse.advance(2.0) == 0.5 and pulse.published(), "Pulse missed its minimum phase")
+	_check(pulse.advance(0.0) == 1.0 and pulse.published(), "Pulse missed its maximum phase")
+	for i in 2:
+		_check(other.advance(0.0005) == 1.0 and other.published(), "New effect inherited elapsed time")
+	_check(other.advance(0.0) == Definition.Phases.f32(0.999) and other.published(), "Fractional milliseconds were lost")
+	var old: WeakRef = weakref(pulse)
+	first.clear()
+	pulse = null
+	_check(old.get_ref() == null and other.advance(0.0) == Definition.Phases.f32(0.999) and other.published(),
+		"Retirement retained a pulse or disturbed its sibling")
+
 func _init() -> void:
 	var chat := Chat.new()
 	_check(chat.nui_effect_rows() == -2 and chat.nui_effect(0, 0, 0, true) == null, "Stale chat accepted a preview")
@@ -120,7 +146,7 @@ func _init() -> void:
 		"progfx":{"orderedRows":[
 			{"Type":"5","param1":"0.5","param2":"0.25","param3":"0.5","param4":"1","param5":"0"},
 			{"Type":"5","param1":"1","param2":"-1"},
-			{"Type":"5","param1":"0.5","param5":"1000"},{"Type":"4"},{"Type":"5","param1":"0"}
+			{"Type":"5","param1":"0.5","param2":"0.25","param3":"0.5","param4":"1","param5":"1000"},{"Type":"4"},{"Type":"5","param1":"0"}
 		]}
 	}
 	var input := Definition.new()
@@ -136,7 +162,8 @@ func _init() -> void:
 	_check(input.preview(0, 0, true, tables, {"quality64":1,"violence40":1}).slice(0,3) == ["medium","soft","cap"], "Low violence selection")
 	_check(input.preview(0, 2, false, tables, settings) == ["","","",1,0.5,1,0.25,0.5,1.0,0], "Constant alpha and vector")
 	_check(input.preview(0, 3, false, tables, settings) == ["","","",1,1.0,0,1.0,1.0,1.0,0], "Absent vector")
-	for row in [4,5,6,7,8]:
+	_check_pulses(input, tables, settings)
+	for row in [5,6,7,8]:
 		_check(input.preview(0, row, true, tables, settings) == -1, "Unsupported program or empty effect was accepted")
 	_check(input.preview(0, 9, true, tables, settings) == null and input.preview(3, 0, true, tables, settings) == null, "Out-of-range lookup")
 	for column in ["SoundImpact", "SoundDuration"]:

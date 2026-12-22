@@ -361,7 +361,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       stage(20, advance => equipped(() => script.removeTagged(player, tag(153), advance)));
       stage(12, advance => equipped(() => {
         script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'actor_mute', call('JsonInt', 0)));
-        script.bindText(player, 'actor_fx', '147,65000');
+        script.bindText(player, 'actor_fx', '147,295,65000');
         advance();
       }));
       stage(10, advance => equipped(() => {

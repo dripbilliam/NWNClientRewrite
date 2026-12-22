@@ -588,15 +588,21 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 					or probe.actor.worldTint != result.beforeEffects.worldTint or probe.actor.uses <= result.effects.uses + 2: return
 		"bad effect":
 			result.badEffect = probe.actor
-			if probe.actor.effects != "147,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
+			if probe.actor.effects != "147,295,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
 			if probe.actor.extras != ["vdr_eleshield"] or probe.actor.dollTint != result.beforeEffects.dollTint:
 				_fail("Invalid effect row interfered with the valid shield")
 				return
+			# The installed quick pulse reaches its authored minimum before rising again.
+			var pulse: Variant = probe.actor.pulse
+			if pulse == null or not is_equal_approx(pulse.lowest, 0.3) or pulse.last <= 0.4: return
 			if not _preview_audio(ui, 1, true): return
 		"release shield":
 			result.releaseShield = probe.actor
 			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
 					or probe.actor.uses <= result.badEffect.uses + 2: return
+			if probe.actor.pulse != null:
+				_fail("Preview alpha program survived the clear")
+				return
 			if not _preview_audio(ui, 1, false): return
 		"mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror":
 			var states := ["mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror"]

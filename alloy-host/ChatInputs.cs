@@ -88,14 +88,16 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, int> effectRows,
-        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> effect,
+        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> effect,
         delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources,
         delegate* unmanaged<long, int, nint> effectCurves,
         delegate* unmanaged<nint, int, float*, int> curveSample,
         delegate* unmanaged<nint, int> curveRelease,
         delegate* unmanaged<long, ushort, float, float, float, nint*, int> effectAudio,
         delegate* unmanaged<nint, float, float, float, int> audioMove,
-        delegate* unmanaged<nint, int> audioRelease)
+        delegate* unmanaged<nint, int> audioRelease,
+        delegate* unmanaged<nint, float, float*, int> pulseAdvance,
+        delegate* unmanaged<nint, int> pulsePublished)
     {
         try
         {
@@ -106,6 +108,7 @@ public static unsafe partial class LiveClient
                 armor == null || releaseArmor == null || effectRows == null || effect == null || effectSources == null ||
                 effectCurves == null || curveSample == null || curveRelease == null ||
                 effectAudio == null || audioMove == null || audioRelease == null ||
+                pulseAdvance == null || pulsePublished == null ||
                 sizeof(NuiWorldItemInput) != 104 || sizeof(NuiEffectSourceInput) != 88)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
@@ -113,7 +116,8 @@ public static unsafe partial class LiveClient
             {
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
                     appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem, armor, releaseArmor, effectRows, effect, effectSources,
-                    effectCurves, curveSample, curveRelease, effectAudio, audioMove, audioRelease);
+                    effectCurves, curveSample, curveRelease, effectAudio, audioMove, audioRelease,
+                    pulseAdvance, pulsePublished);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -392,14 +396,16 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, int> effectRows,
-        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> effect,
+        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> effect,
         delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources,
         delegate* unmanaged<long, int, nint> effectCurves,
         delegate* unmanaged<nint, int, float*, int> curveSample,
         delegate* unmanaged<nint, int> curveRelease,
         delegate* unmanaged<long, ushort, float, float, float, nint*, int> effectAudio,
         delegate* unmanaged<nint, float, float, float, int> audioMove,
-        delegate* unmanaged<nint, int> audioRelease)
+        delegate* unmanaged<nint, int> audioRelease,
+        delegate* unmanaged<nint, float, float*, int> pulseAdvance,
+        delegate* unmanaged<nint, int> pulsePublished)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -424,6 +430,8 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _effectAudio = effectAudio;
         _audioMove = audioMove;
         _audioRelease = audioRelease;
+        _pulseAdvance = pulseAdvance;
+        _pulsePublished = pulsePublished;
         _area = area;
         _label = label;
     }

@@ -181,7 +181,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   } else if (step === 13) {
    requireStep('badFxRequested', p.fxCleared && live.bindings.get('actor_fx') === '' && chestHeld() && swordHeld());
   } else if (step === 14) {
-   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,65000' &&
+   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,295,65000' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 15) {
    mirrorOwner = witness(world.registry.get(actor));
@@ -223,7 +223,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
         payload[1] === 'model.missing_sword.vfx') {
      requireStep('badFxRefused', live.id === 'root' && element === 'cx' && index === -1 && payload.length === 4 &&
-      payload[0] === 'model' && payload[2] === '147,65000' && p.checkValues.length === 13 && p.badFxReceived &&
+      payload[0] === 'model' && payload[2] === '147,295,65000' && p.checkValues.length === 13 && p.badFxReceived &&
       payload[3] === "65000: past the 10100 rows of the client's visualeffects.2da");
     }
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
@@ -415,7 +415,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      if (!p.check) requireStep('fxEmpty', value === '');
      else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408');
      else if (p.checkValues.length === 12) requireStep('fxCleared', p.fxRetained && value === '');
-     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,65000');
+     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,295,65000');
      else if (p.checkValues.length === 14) requireStep('badFxCleared', p.badFxRetained && value === '');
      else if (p.checkValues.length === 15) requireStep('mirrorBound', p.mirrorRequested && value === 'all');
      else requireStep('mirrorCleared', p.checkValues.length === mirrorClearStep && p.mirrorBound && p.mirrorEvents.length === mirrorEvents.length && value === '');
@@ -794,12 +794,18 @@ function verify(report, value) {
       fx.releasedEffect !== false || !(fx.uses > base.uses + 3) ||
       reset.effects !== '' || reset.extras.length || reset.mounted !== false || reset.releasedEffect !== true ||
       reset.dollTint.join() !== base.dollTint.join() || !(reset.uses > fx.uses + 2)) return false;
-  if (bad.effects !== '147,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
-      bad.listedRows?.join() !== '147' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
+  if (bad.effects !== '147,295,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
+      bad.listedRows?.join() !== '147,295' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
       bad.dollTint.join() !== base.dollTint.join() || bad.releasedEffect !== false || !(bad.uses > reset.uses + 3) ||
       done.effects !== '' || done.extras.length || done.mounted !== false || done.releasedEffect !== true ||
       done.dollTint.join() !== base.dollTint.join() || !(done.uses > bad.uses + 2)) return false;
-  if (!verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror)) return false;
+  const pulse = bad.pulse;
+  if (![base,fx,reset,done].every(v => v.pulse === null) || !pulse ||
+      ![pulse.first, pulse.lowest, pulse.last].every(Number.isFinite) ||
+      Math.abs(pulse.first - 0.8) > 1e-6 || Math.abs(pulse.lowest - 0.3) > 1e-6 ||
+      pulse.last <= 0.4 || pulse.last > 0.800001) return false;
+  if (!verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror) ||
+      !trial.mirror.every(s => s.actor.pulse === null)) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||

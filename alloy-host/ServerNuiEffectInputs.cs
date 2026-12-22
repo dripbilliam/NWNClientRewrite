@@ -130,6 +130,55 @@ internal sealed unsafe class NuiAudioOwner : IDisposable
     }
 }
 
+internal sealed unsafe class NuiPulseOwner : IDisposable
+{
+    private readonly int _thread = Environment.CurrentManagedThreadId;
+    private readonly delegate* unmanaged<nint, float, float*, int> _advance;
+    private readonly delegate* unmanaged<nint, int> _published;
+    private readonly delegate* unmanaged<nint, int> _release;
+    private nint _owner;
+
+    internal NuiPulseOwner(nint owner, delegate* unmanaged<nint, float, float*, int> advance,
+        delegate* unmanaged<nint, int> published, delegate* unmanaged<nint, int> release)
+    {
+        _owner = owner;
+        _advance = advance;
+        _published = published;
+        _release = release;
+    }
+
+    private void RequireThread()
+    {
+        if (_thread != Environment.CurrentManagedThreadId)
+            throw new InvalidOperationException("NUI effect pulses require the scene thread.");
+    }
+
+    internal float Advance(float seconds)
+    {
+        RequireThread();
+        ObjectDisposedException.ThrowIf(_owner == 0, this);
+        float value;
+        if (_advance(_owner, seconds, &value) != 1 || !float.IsFinite(value))
+            throw new InvalidOperationException("NUI effect pulse advance failed.");
+        return value;
+    }
+
+    internal void Published()
+    {
+        RequireThread();
+        ObjectDisposedException.ThrowIf(_owner == 0, this);
+        if (_published(_owner) != 1) throw new InvalidOperationException("NUI effect pulse publication failed.");
+    }
+
+    public void Dispose()
+    {
+        RequireThread();
+        if (_owner == 0) return;
+        if (_release(_owner) != 1) throw new InvalidOperationException("NUI effect pulse release failed.");
+        _owner = 0;
+    }
+}
+
 internal sealed unsafe partial class ChatConnection
 {
     private readonly delegate* unmanaged<long, int, nint> _effectCurves;
@@ -138,8 +187,10 @@ internal sealed unsafe partial class ChatConnection
     private readonly delegate* unmanaged<long, ushort, float, float, float, nint*, int> _effectAudio;
     private readonly delegate* unmanaged<nint, float, float, float, int> _audioMove;
     private readonly delegate* unmanaged<nint, int> _audioRelease;
+    private readonly delegate* unmanaged<nint, float, float*, int> _pulseAdvance;
+    private readonly delegate* unmanaged<nint, int> _pulsePublished;
     private readonly delegate* unmanaged<long, int> _effectRows;
-    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> _effect;
+    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> _effect;
 
     private readonly delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> _effectSources;
 
@@ -210,7 +261,7 @@ internal sealed unsafe partial class ChatConnection
     }
 
     internal bool TryNuiEffect(int appearance, ushort row, byte part, bool mute,
-        out string root, out string impact, out string head, out float? alpha, out Vector3? tint, out bool orient)
+        out string root, out string impact, out string head, out float? alpha, out Vector3? tint, out bool orient, out NuiPulseOwner? pulse)
     {
         if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
             throw new InvalidOperationException("Retired NUI effect owner.");
@@ -222,23 +273,34 @@ internal sealed unsafe partial class ChatConnection
         float* color = stackalloc float[3];
         float opacity;
         int hasAlpha, hasVector, oriented;
+        nint owner = 0;
         int status = _effect(View, appearance, row, part, mute ? 1 : 0, rootModel, impactModel, headModel,
-            capacity, &hasAlpha, &opacity, &hasVector, color, &oriented);
+            capacity, &hasAlpha, &opacity, &hasVector, color, &oriented, &owner);
         if (status == 0)
         {
             root = impact = head = "";
             alpha = null;
             tint = null;
             orient = false;
+            pulse = null;
             return false;
         }
         if (status != 1) throw new InvalidOperationException("Invalid or retired NUI effect input.");
-        root = Marshal.PtrToStringUTF8((nint)rootModel)!;
-        impact = Marshal.PtrToStringUTF8((nint)impactModel)!;
-        head = Marshal.PtrToStringUTF8((nint)headModel)!;
-        alpha = hasAlpha != 0 ? opacity : null;
-        tint = hasVector != 0 ? new Vector3(color[0], color[1], color[2]) : null;
-        orient = oriented != 0;
-        return true;
+        try
+        {
+            root = Marshal.PtrToStringUTF8((nint)rootModel)!;
+            impact = Marshal.PtrToStringUTF8((nint)impactModel)!;
+            head = Marshal.PtrToStringUTF8((nint)headModel)!;
+            alpha = hasAlpha != 0 ? opacity : null;
+            tint = hasVector != 0 ? new Vector3(color[0], color[1], color[2]) : null;
+            orient = oriented != 0;
+            pulse = owner == 0 ? null : new NuiPulseOwner(owner, _pulseAdvance, _pulsePublished, _curveRelease);
+            return true;
+        }
+        catch
+        {
+            if (owner != 0) _curveRelease(owner);
+            throw;
+        }
     }
 }

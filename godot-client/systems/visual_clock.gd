@@ -29,6 +29,14 @@ func stop(requested: int = 1) -> void:
 	if not closed and runtime != null:
 		runtime.stop(requested)
 
+# Both the area clock and a presented NUI effect accumulate fractional
+# milliseconds. Only the delta between whole readings is a DWORD.
+static func accumulate_ms(elapsed: float, seconds: float) -> float:
+	return elapsed + seconds * 1000.0
+
+static func whole_step(now: float, previous: float) -> int:
+	return int(fmod(now - previous, 4294967296.0)) & 0xffffffff
+
 # With no tick callback or model timers, keep the same fractional clock
 # and follow the host. Phase 2 cannot announce retirement.
 func advance_passive(delta: float, host: Node3D) -> bool:
@@ -38,7 +46,7 @@ func advance_passive(delta: float, host: Node3D) -> bool:
 	if sound != null and (not runtime.clock_sound_position.is_valid() or not runtime.clock_host_position.is_valid()):
 		return false
 	last_native_quiet = false
-	elapsed_ms += delta * 1000.0
+	elapsed_ms = accumulate_ms(elapsed_ms, delta)
 	previous_ms = floor(elapsed_ms)
 	if sound != null: runtime.clock_sound_position.call(int(sound), host.global_position)
 	frames += 1
@@ -47,9 +55,9 @@ func advance_passive(delta: float, host: Node3D) -> bool:
 # The caller must check the live phase and host before committing a step.
 # No callback may run between this commit and updating the selected program.
 func begin_step(delta: float) -> int:
-	elapsed_ms += delta * 1000.0
+	elapsed_ms = accumulate_ms(elapsed_ms, delta)
 	var now := floorf(elapsed_ms)
-	var step := int(fmod(now - previous_ms, 4294967296.0)) & 0xffffffff
+	var step := whole_step(now, previous_ms)
 	previous_ms = now
 	return step
 

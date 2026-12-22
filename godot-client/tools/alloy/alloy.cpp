@@ -97,7 +97,9 @@ using NuiCurveRelease = int (*)(void*);
 using NuiEffectAudio = int (*)(int64_t, uint16_t, float, float, float, void**);
 using NuiAudioMove = int (*)(void*, float, float, float);
 using NuiAudioRelease = int (*)(void*);
-using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, int, int*, float*, int*, float*, int*);
+using NuiPulseAdvance = int (*)(void*, float, float*);
+using NuiPulsePublished = int (*)(void*);
+using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, int, int*, float*, int*, float*, int*, void**);
 using NuiArmor = int (*)(int64_t, uint32_t, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, uint32_t, const void*, int, char*, char*, float*, int*, char*, int*, char*,
                                  int*, int*, char*, int, int32_t*, int*, int*, int*, int*);
@@ -312,7 +314,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiEffectRows, NuiEffect, NuiEffectSources, NuiEffectCurves, NuiCurveSample, NuiCurveRelease, NuiEffectAudio, NuiAudioMove, NuiAudioRelease);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiEffectRows, NuiEffect, NuiEffectSources, NuiEffectCurves, NuiCurveSample, NuiCurveRelease, NuiEffectAudio, NuiAudioMove, NuiAudioRelease, NuiPulseAdvance, NuiPulsePublished);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1445,17 +1447,18 @@ int nui_effect_rows(int64_t view) noexcept {
 
 int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mute,
                char* root, char* impact, char* head, int capacity, int* has_alpha, float* alpha,
-               int* has_vector, float* tint, int* orient) noexcept {
+               int* has_vector, float* tint, int* orient, void** pulse) noexcept {
  try {
   if (!current_chat(view) || appearance < 0 || appearance > UINT16_MAX || (mute != 0 && mute != 1) ||
-      !root || !impact || !head || capacity <= 0 || !has_alpha || !alpha || !has_vector || !tint || !orient) return -1;
+      !root || !impact || !head || capacity <= 0 || !has_alpha || !alpha || !has_vector || !tint || !orient || !pulse || *pulse) return -1;
   Variant actor(static_cast<int64_t>(appearance)), index(static_cast<int64_t>(row)),
           slot(static_cast<int64_t>(part)), muted(mute != 0);
   GDExtensionConstVariantPtr args[] = {actor.data, index.data, slot.data, muted.data};
   Variant result(*chat_owner, "nui_effect", args, 4);
   if (type_of(result.data) == GDEXTENSION_VARIANT_TYPE_INT && result.integer() == -1) return 0;
-  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
-      Variant(result, "size", nullptr, 0).integer() != 10) return -1;
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto fields = Variant(result, "size", nullptr, 0).integer();
+  if (fields != 10 && fields != 11) return -1;
   auto model = [&](int field, char* dst) {
    Variant name(result, field);
    dst[0] = 0;
@@ -1479,6 +1482,13 @@ int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mut
   };
   if (!model(0, root) || !model(1, impact) || !model(2, head) || !flag(3, has_alpha) || !scalar(4, alpha) ||
       !flag(5, has_vector) || !scalar(6, tint) || !scalar(7, tint + 1) || !scalar(8, tint + 2) || !flag(9, orient)) return -1;
+  if (fields == 11) {
+   auto owner = std::make_unique<Variant>(result, 10);
+   if (type_of(owner->data) != GDEXTENSION_VARIANT_TYPE_OBJECT) return -1;
+   auto object = object_from_id(object_id(owner->data));
+   if (!object || !cast_object(object, class_tag(Name("RefCounted").data))) return -1;
+   *pulse = owner.release();
+  }
   return 1;
  } catch (...) { return -1; }
 }
@@ -2065,6 +2075,30 @@ int nui_curve_sample(void* owner, int index, float* output) noexcept {
  } catch (...) { return -1; }
 }
 
+int nui_pulse_advance(void* owner, float seconds, float* output) noexcept {
+ try {
+  if (GetCurrentThreadId() != owner_thread || !owner || !output || !std::isfinite(seconds)) return -1;
+  Variant delta(static_cast<double>(seconds));
+  GDExtensionConstVariantPtr args[] = {delta.data};
+  Variant value(*static_cast<Variant*>(owner), "advance", args, 1);
+  if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_FLOAT) return -1;
+  double n;
+  as_double(&n, value.data);
+  if (!std::isfinite(n) || std::abs(n) > FLT_MAX) return -1;
+  *output = static_cast<float>(n);
+  return 1;
+ } catch (...) { return -1; }
+}
+
+int nui_pulse_published(void* owner) noexcept {
+ try {
+  if (GetCurrentThreadId() != owner_thread || !owner) return -1;
+  Variant result(*static_cast<Variant*>(owner), "published", nullptr, 0);
+  return type_of(result.data) == GDEXTENSION_VARIANT_TYPE_BOOL && booleanize(result.data) ? 1 : -1;
+ } catch (...) { return -1; }
+}
+
+// Both private curve and pulse owners retire by dropping their held Variant.
 int nui_curve_release(void* owner) noexcept {
  if (GetCurrentThreadId() != owner_thread || !owner) return -1;
  delete static_cast<Variant*>(owner);
@@ -4139,7 +4173,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                              nui_creature_count, nui_creature_idle, nui_creature_piece, nui_hand, nui_world_item,
                              nui_armor, release_nui_armor, nui_effect_rows, nui_effect, nui_effect_sources,
                              nui_effect_curves, nui_curve_sample, nui_curve_release,
-                             nui_effect_audio, nui_audio_move, nui_audio_release);
+                             nui_effect_audio, nui_audio_move, nui_audio_release,
+                             nui_pulse_advance, nui_pulse_published);
    if (rc) chat_owner.reset();
    break;
   }

@@ -57,6 +57,25 @@ internal sealed class ServerNuiProbe
     // Keep the CX write separate from its later KeepShown opacity decision.
     private readonly Dictionary<DbId, List<int>> _effectWrites = new();
     private readonly Dictionary<DbId, float[]> _shifted = new();
+    private readonly Dictionary<DbId, PulseRead> _pulse = new();
+    private sealed class PulseRead(float first)
+    {
+        public float First { get; } = first;
+        public float Lowest { get; set; } = first;
+        public float Last { get; set; } = first;
+    }
+
+    internal void ObservedPulse(DbId owner)
+    {
+        float alpha = SceneDb.ObjTint[owner.Index].W;
+        if (!_pulse.TryGetValue(owner, out var read)) _pulse.Add(owner, new(alpha));
+        else
+        {
+            read.Lowest = MathF.Min(read.Lowest, alpha);
+            read.Last = alpha;
+        }
+    }
+
     private readonly Dictionary<DbId, List<(DbId Object, int LightId, object Receipt)>> _mirrored = new();
     private int _retiredMirrorObjects;
     internal void ObservedEffect(DbId owner, ushort row, bool shifted, NuiModelVfx.SourceEffect? source, DbId obj)
@@ -109,6 +128,7 @@ internal sealed class ServerNuiProbe
             }
         _effectWrites.Remove(owner);
         _shifted.Remove(owner);
+        _pulse.Remove(owner);
     }
     private int _swordUses, _missingSwordVisits, _retiredSwordPieces;
     private DbId[] _swordPieces = [], _equippedPieces = [];
@@ -400,6 +420,8 @@ internal sealed class ServerNuiProbe
                     throw new InvalidOperationException("Retired object on a current preview.")).ToArray() : null,
             retiredMirrorObjects = _retiredMirrorObjects,
             shiftWrite = check.Parts.Length > 0 ? _shifted.GetValueOrDefault(check.Parts[0]) : null,
+            pulse = check.Parts.Length > 0 && _pulse.TryGetValue(check.Parts[0], out var read)
+                ? new { first = read.First, lowest = read.Lowest, last = read.Last } : null,
             releasedEffect = !check.LastEffect.IsNull && !SceneDb.Objects.Valid(check.LastEffect),
             armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,

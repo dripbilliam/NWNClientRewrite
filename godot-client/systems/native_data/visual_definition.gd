@@ -2,6 +2,7 @@ extends RefCounted
 # LoadVisualEffect14096cf10..14096ed64 selection, from the retained reviewed
 # loader. Active native tables and original model-part descriptors only.
 const Phases=preload("res://systems/visual_phases.gd")
+const Clock=preload("res://systems/visual_clock.gd")
 const Numbers=preload("res://systems/native_data/combat_actor.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const EffectTransform=preload("res://systems/native_data/effect_transform.gd")
@@ -108,8 +109,43 @@ static func start_sounds(table: Dictionary, visual: int) -> Dictionary:
 	return {"SoundImpact":query(table, visual, "SoundImpact", "string"),
 		"SoundDuration":query(table, visual, "SoundDuration", "string")}
 
+# Each preview starts at attach, even if another view wears the same row.
+# The viewport drives this owner and acknowledges each successful write.
+class PreviewPulse extends RefCounted:
+	var _program: Dictionary
+	var _state: Dictionary
+	var _elapsed_ms := 0.0
+	var _pending_step := -1
+
+	func _init(program: Dictionary, state: Dictionary) -> void:
+		_program = program
+		_state = state
+
+	func advance(delta_seconds: float) -> Variant:
+		if _pending_step >= 0 or not is_finite(delta_seconds) or delta_seconds < 0.0: return null
+		var elapsed := Clock.accumulate_ms(_elapsed_ms, delta_seconds)
+		if not is_finite(elapsed): return null
+		var step := Clock.whole_step(floorf(elapsed), floorf(_elapsed_ms))
+		var result := AlphaProgram.update(_state, _program, step, true)
+		if not result.available or result.counter_delta_after_publish == null \
+				or result.commands.size() != 1 or result.commands[0].kind != "set_alpha": return null
+		var opacity := AlphaProgram.scalar(result.commands[0].alpha_word)
+		if not is_finite(opacity): return null
+		_elapsed_ms = elapsed
+		_state = result.state
+		_pending_step = result.counter_delta_after_publish
+		return opacity
+
+	func published() -> bool:
+		if _pending_step < 0: return false
+		var current := AlphaProgram.complete_update(_state, _pending_step)
+		if current.is_empty(): return false
+		_state = current
+		_pending_step = -1
+		return true
+
 # CX controls whether the preview starts its sounds when the effect is worn.
-# Leave timed or otherwise unsupported effects unclaimed.
+# Only Type 5 duration programs have a preview publication path here.
 func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, settings: Dictionary) -> Variant:
 	var table: Dictionary = tables.get("visualeffects", {})
 	if visual < 0 or visual >= table.get("orderedRows", []).size() or appearance < 0 \
@@ -131,7 +167,7 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 	var program := _program(program_table, duration)
 	if not program.type.found or (int(program.type.value) & 255) != 5: return -1
 	var parameters := AlphaProgram.duration_parameters(program)
-	if parameters.is_empty() or parameters.period != 0: return -1
+	if parameters.is_empty(): return -1
 	var initial := Phases.constructor_state()
 	var loaded := AlphaProgram.load_program({"alpha_word":AlphaProgram.word(initial.field100),
 		"minimum_word":AlphaProgram.word(initial.field104), "counter_ms":initial.programRemainingCc,
@@ -148,6 +184,7 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 				output[5] = 1
 				for i in 3: output[6 + i] = AlphaProgram.scalar(command.vector_words[i])
 			_: return -1
+	if parameters.period != 0: output.append(PreviewPulse.new(program, attached.state))
 	return output
 
 func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dictionary,settings: Dictionary={"quality64":1,"violence40":2}) -> Dictionary:
