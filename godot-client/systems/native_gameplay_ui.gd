@@ -4,6 +4,7 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 # Godot controls out. No spans, PNG URLs or rendering-ready layouts from JS.
 signal request(message: Dictionary)
 signal options_requested
+signal journal_sent(receipt: Dictionary)
 signal gui_sound_requested(resource: String)
 signal speech_received(current: Dictionary, receipt: Dictionary)
 signal speech_source_retired(current: Dictionary, witness: Array)
@@ -315,6 +316,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		chat=preload("res://tools/alloy/cx_chat.gd").new()
 		add_child(chat)
 		chat.setup(self)
+		stock_window_slots.chat_bounds = chat.main_window_bounds
 
 func configure_stock_window_slots() -> void:
 	stock_window_slots = StockWindowSlots.new()
@@ -828,6 +830,8 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 		if message.kind!="barter-reject": return
 	if str(message.kind).begins_with("nui-"): nui.receive(message); return
 	if message.kind=="native-action-result":
+		if epoch == generation and message.get("action") == "native-panel" and message.get("journalSend") is Dictionary:
+			journal_sent.emit(message.journalSend)
 		if message.get("action") == "native-chat" and message.has("craftingRequestId"):
 			if epoch == generation: crafting_dialog.chat_result(message)
 			return

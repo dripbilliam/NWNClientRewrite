@@ -320,6 +320,19 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int CxChatBounds(int generation, long view, float* result)
+    {
+        try
+        {
+            Chat(generation, view);
+            var main = ChatService.MainWindow ?? throw new InvalidOperationException("No CX main chat window.");
+            new System.Numerics.Vector4(main.X, main.Y, main.W, main.H).CopyTo(new Span<float>(result, 4));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int CxChatHit(int generation, long view, int x, int y, int* result)
     {
         try

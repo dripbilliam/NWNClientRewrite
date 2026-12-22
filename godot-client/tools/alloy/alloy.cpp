@@ -355,6 +355,7 @@ struct Client {
  int (*cx_options_pointer)(int, int, int, int, int, int, int, int, int*);
  int (*pre_main_pointer)(int, int, int, int, int, int, int, int, int, const char*, int*);
  decltype(cx_options_press_lost) pre_main_press_lost;
+ int (*cx_chat_bounds)(int, int64_t, float*);
  int (*cx_chat_hit)(int, int64_t, int, int, int*);
  int (*cx_chat_tell)(int, int64_t, const char*, int);
  int (*cx_chat_event)(int, int64_t, void*, void (*)(void*, const char*, int, int64_t, const char*, const char*));
@@ -927,6 +928,7 @@ void bind_client() {
  bind("CxOptionsPressLost", api.cx_options_press_lost);
  bind("CxOptionsPointer", api.cx_options_pointer);
  bind("CxChatHit", api.cx_chat_hit);
+ bind("CxChatBounds", api.cx_chat_bounds);
  bind("CxChatTell", api.cx_chat_tell);
  bind("CxChatEvent", api.cx_chat_event);
  bind("CxChatClose", api.cx_chat_close);
@@ -2632,7 +2634,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
-                CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatTell, CxChatEvent, CxChatClose,
+                CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarOpen,
@@ -2948,6 +2950,7 @@ Method methods[] = {
  {Op::CxOptionsPressLost, "cx_options_press_lost", "i", {"generation"}},
  {Op::CxOptionsPointer, "cx_options_pointer", "iiiiiiii", {"generation", "x", "y", "button", "pressed", "clicks", "wheel", "gui"}},
  {Op::CxChatHit, "cx_chat_hit", "ilii", {"generation", "view", "x", "y" }},
+ {Op::CxChatBounds, "cx_chat_bounds", "il", {"generation", "view" }},
  {Op::CxChatTell, "cx_chat_tell", "ilsi", {"generation", "view", "name", "account" }},
  {Op::CxChatEvent, "cx_chat_event", "il", {"generation", "view" }},
  {Op::CxChatClose, "cx_chat_close", "l", {"view" }},
@@ -4594,6 +4597,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(hit));
    break;
   }
+  case Op::CxChatBounds: {
+   std::array<float, 4> rect{};
+   rc = client.cx_chat_bounds(integers[0], signed64, rect.data());
+   if (!rc) result.emplace(rect);
+   break;
+  }
   case Op::CxChatTell: {
    rc = client.cx_chat_tell(integers[0], signed64, text[0].c_str(), integers[3]);
    break;
@@ -5651,7 +5660,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::PreAppearanceColor || method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||
        method.op == Op::PreBrowserInput || method.op == Op::PreBrowserText || method.op == Op::PreDetailsPlace || method.op == Op::PreListWindow || method.op == Op::PreLoginDrop ||
        method.op == Op::CxChatPointer || method.op == Op::CxOptionsPointer ||
-       method.op == Op::CxChatHit ||
+       method.op == Op::CxChatHit || method.op == Op::CxChatBounds ||
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||
        method.op == Op::NuiEvent || method.op == Op::NuiPointer || method.op == Op::NuiCursor || method.op == Op::NuiEscape ||
        method.op == Op::NuiEditing || method.op == Op::NuiMenuKey || method.op == Op::NuiKey ||

@@ -40,14 +40,23 @@ func _enter(world, ui, state: Dictionary) -> void:
 	if not _panel.settings_path.replace("\\","/").contains("/journal-trials/"):
 		_fail("Missing isolated notes path")
 		return
+	ui.journal_sent.connect(_sent)
 	_open()
+
+func _sent(receipt: Dictionary) -> void:
+	if receipt.connection != _visit.connection or receipt.generation != _visit.epoch or receipt.areaId != _visit.area_id \
+			or receipt.actorId != result.actor or receipt.lifetime != _receipt.lifetime or not receipt.sent \
+			or _receipt.sends >= 2 or receipt.open != (_receipt.sends == 0):
+		_fail("Unexpected journal send receipt " + str(receipt))
+		return
+	_receipt.sends += 1
 
 func _open() -> void:
 	_skin.desktop.panel("journal")
 	if not _panel.wanted:
 		_fail("Journal open was rejected")
 		return
-	_receipt = {"owner":result.actor, "lifetime":_panel.journal_lifetime, "closed":false, "pages":[], "views":[], "hits":[], "pagesShown":[]}
+	_receipt = {"owner":result.actor, "lifetime":_panel.journal_lifetime, "closed":false, "sends":0, "pages":[], "views":[], "hits":[], "pagesShown":[]}
 	result.panels.append(_receipt)
 	_advance("journal open")
 
@@ -82,6 +91,12 @@ func _header(current: Dictionary) -> String:
 		if localized.is_empty() or radio.caption != localized:
 			return "CX clipped a journal sort caption " + str([radio.caption, localized])
 	if _receipt.pages.is_empty():
+		if result.panels.size() == 1:
+			var chat: Rect2 = _skin.desktop.owner_ui.chat.main_window_bounds()
+			var journal: Rect2 = _panel.get_global_rect()
+			if not _panel.stock_window_position or not chat.has_area() or chat.intersects(journal):
+				return "CX chat overlaps the first automatic journal slot " + str([chat, journal])
+			_receipt.placement = {"chat":[chat.position.x,chat.size.x],"journal":[journal.position.x,journal.size.x]}
 		for field in ["view","scene","panel","title","titleRef","caption","presents","buttons"]: _receipt[field] = current[field]
 	elif current.scene != _receipt.scene or current.panel != _receipt.panel or current.title != _receipt.title:
 		return "A page change replaced the journal shell"
@@ -338,6 +353,9 @@ func _close_header() -> String:
 	return issue
 
 func _closed(current: Variant) -> void:
+	# A disconnect may interrupt pending actions. Wait for both real sends
+	# on this lifetime before reopening or retiring the connection.
+	if _receipt.sends != 2: return
 	if current != null or _panel.visible or _skin.alloy_header.view != -1: return
 	for old in _receipt.views:
 		var old_doc: Variant = ClassDB.class_call_static(&"NwnAlloy", &"journal_note_text", session.epoch, int(old), 2, 0)

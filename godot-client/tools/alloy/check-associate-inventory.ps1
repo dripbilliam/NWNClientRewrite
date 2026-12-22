@@ -124,6 +124,11 @@ if((Test-Path -LiteralPath $trial) -or (Test-Path -LiteralPath $trialProfile) -o
  throw 'The requested trial name is in use. Use a fresh name.'
 }
 $null=New-Item -ItemType Directory -Path $trial
+if($JournalOverflow){
+ # Exercise the other stock slot using CX’s own saved chat position in this private profile.
+ $null=New-Item -ItemType Directory -Path $trialProfile
+ $null=New-Item -ItemType File -Path (Join-Path $trialProfile 'cx.cfg') -Value "chat.w0.x=650`nchat.w0.y=40`nchat.w0.w=520`nchat.w0.h=300`n"
+}
 if($ConversationStock -or $ConversationOverflow -or $ConversationEnd){
  # The same private directory native-session-host gives this run to CX.
  $null=New-Item -ItemType Directory -Path $trialProfile

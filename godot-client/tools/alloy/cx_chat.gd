@@ -739,6 +739,14 @@ func nui_look_icon(base_item: int, gender: int, visual_effect: int, models: Pack
 	return Icons.look_icon(ui, {"baseItem":base_item, "parts":Array(models), "colors":Array(colors),
 		"partColors":parts, "field462":visual_effect}, gender)
 
+func main_window_bounds() -> Rect2:
+	if not _attached(): return Rect2()
+	var rect: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_bounds", generation, view)
+	if rect is Rect2:
+		return get_viewport().get_final_transform().affine_inverse() * rect
+	_failure = str(rect)
+	return Rect2()
+
 func blocks_pointer(point: Vector2) -> bool:
 	if not _attached() or (not ui.presentation_enabled and not ui.conversation.opened): return false
 	var at := Vector2i((get_viewport().get_final_transform() * point).floor())

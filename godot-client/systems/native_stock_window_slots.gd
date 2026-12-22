@@ -22,6 +22,8 @@ var dialogue_id := 0
 var dialogue_close: Array[int] = []
 var deferred_closes: Array[int] = []
 var can_evict: Callable
+var chat_bounds: Callable
+var _right_first := false
 var refresh_queued := false
 
 func configure(desktop: Control, safe_to_close: Callable) -> void:
@@ -180,7 +182,16 @@ func _refresh() -> void:
 			var slot := _free_slot()
 			if slot >= 0 and slot < capacity: row.slot = slot
 		if row.slot >= 0:
-			row.panel.apply_stock_window_position(Vector2(_anchor_x(row.slot, width), 0.0))
+			# Keep the stock slot order and eviction rules. When opening the
+			# first panel, put it on the side with less overlap with CX chat.
+			if row.slot == 0 and not row.panel.stock_window_position and chat_bounds.is_valid():
+				var chat: Rect2 = chat_bounds.call()
+				var panel := Rect2(Vector2.ZERO, row.panel.size)
+				var left := panel.intersection(chat).get_area()
+				panel.position.x = _anchor_x(1, width)
+				_right_first = panel.intersection(chat).get_area() < left
+			var anchor: int = 1 - row.slot if _right_first and row.slot < 2 else row.slot
+			row.panel.apply_stock_window_position(Vector2(_anchor_x(anchor, width), 0.0))
 	if map_displaced and admission_order.is_empty() and restore_map.is_valid() and (not can_evict.is_valid() or can_evict.call()):
 		map_displaced = false
 		restore_map.call()

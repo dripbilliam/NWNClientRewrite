@@ -3843,9 +3843,12 @@ async function finish(reason){
     if(voiceMenuTrial&&message.kind==='native-panel'&&message.panel==='quick-chat-menu'&&result?.sent===true)
      (report.alloyVoiceSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,actorId:input.actorId,
       operation:input.operation,selection:input.selection,open:input.open,quickChat:input.quickChat});
-    if(message.kind==='native-panel'&&message.panel==='journal'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1'&&result?.sent===true)
-     (report.alloyJournalSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
-      actorId:input.actorId,open:input.open,lifetime:input.journalLifetime,sent:true});
+    let journalSend;
+    if(message.kind==='native-panel'&&message.panel==='journal'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1'&&result?.sent===true){
+     journalSend={connection:message.connection,generation:message.generation,areaId:message.areaId,
+      actorId:input.actorId,open:input.open,lifetime:input.journalLifetime,sent:true};
+     (report.alloyJournalSends??=[]).push(journalSend);
+    }
     if(message.kind==='native-panel'&&message.panel==='effect'&&alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_CHECK==='1'&&result?.sent===true)
      (report.alloyEffectSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:input.actorId,effectId:input.effectId,effectSerial:input.effectSerial,clientKnownLifetime:input.clientKnownLifetime,sent:true});
@@ -3875,7 +3878,7 @@ async function finish(reason){
     }
     if(levelSourceObservation)levelSourceHarness.result(levelSourceObservation,session,lobby.connection,result,levelReply);
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
-    send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...storeReply,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});
+    send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...storeReply,journalSend,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});
    }catch(error){if(levelSourceObservation)levelSourceHarness.refused(levelSourceObservation,error,levelReply);if(partyTrace){partyTrace.accepted=false;partyTrace.error=error.message;}send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...storeReply,accepted:false,text:error.message}});}
   }
   else if(message.kind==='walk'){

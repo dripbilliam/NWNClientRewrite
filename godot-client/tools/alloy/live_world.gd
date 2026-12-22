@@ -105,7 +105,7 @@ func configure(viewport: Window) -> String:
 			&"cx_inv_event", &"cx_inv_toggle", &"cx_inv_pointer",
 			&"cx_menu_open", &"cx_menu_event", &"cx_menu_close", &"cx_menu_hit",
 			&"cx_chat_begin", &"cx_chat_state", &"cx_voice_page", &"cx_chat_roster", &"cx_chat_line", &"cx_chat_key",
-			&"cx_chat_pointer", &"cx_chat_hit", &"cx_chat_tell", &"cx_chat_event", &"cx_chat_close",
+			&"cx_chat_pointer", &"cx_chat_hit", &"cx_chat_bounds", &"cx_chat_tell", &"cx_chat_event", &"cx_chat_close",
 			&"quickbar_open", &"quickbar_origin", &"quickbar_button", &"quickbar_icon",
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"action_queue_art", &"action_queue_open", &"action_queue_button", &"action_queue_bounds", &"action_queue_pick", &"action_queue_close",
