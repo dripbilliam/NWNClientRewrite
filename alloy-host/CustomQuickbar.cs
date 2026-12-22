@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Perf;
 using CX.Services.Quickbar;
 using CX.Services.Radial;
 using CX.Ui;
@@ -14,6 +15,8 @@ public static unsafe partial class LiveClient
     // commands belong to the current area and are retired with its player.
     internal static bool HasGuiRuntime => _ui != 0 ||
         Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1";
+
+    private static Window? _fpsWindow;
 
     internal static void InstallUi(ExtenderLog log)
     {
@@ -33,6 +36,13 @@ public static unsafe partial class LiveClient
         });
         InstallInventory(log);
         RadialService.InstallStandalone(log);
+        // CX registers its noninteractive readout synchronously. Retain the
+        // actual window so this UI host can remove it when the device closes.
+        int before = UiHost.Windows.Count;
+        new FpsOverlayService().Initialize(log, null!);
+        if (UiHost.Windows.Count != before + 1 || UiHost.Windows[before] is not { Focusable: false, DrawContent: not null } fps)
+            throw new InvalidOperationException("CX did not register its FPS readout.");
+        _fpsWindow = fps;
         Theme.Apply();
         // Register the same settings window for the lifetime of this UiHost.
         // Its startup self-check runs before the first viewport and catalog.
@@ -44,6 +54,11 @@ public static unsafe partial class LiveClient
     {
         if (!UiHostService.StandaloneActive) return;
         KnobPanelService.ReleaseStandalone();
+        if (_fpsWindow is { } fps)
+        {
+            UiHost.Unregister(fps);
+            _fpsWindow = null;
+        }
         RadialService.ReleaseStandalone();
         ReleaseChat();
         CX.Services.Inventory.InventoryService.ReleaseStandalone();
