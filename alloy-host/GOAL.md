@@ -439,6 +439,10 @@ Self-approved #56 standalone NUI model drag input after verifying project checkp
 
 After a verified pre-change push, let only NuiModelView's standalone drag read the actual window context's horizontal pointer and left button state for the admitted press. Keep capture with that same native window and revoke the input at release, cancellation, replacement or teardown. Preserve CX's existing spot selection, drag, limits, wheel, orbit and original executable behavior. No other services, renderer or shader changes on the separate branch.
 
+Proposed #56 standalone NUI item appearance model input. In module-fee5ec the installed catalog provided all three sword meshes from the original showcase/creatures.policy. CxWindows accepted item:@look and CX parsed the complete sword appearance. The game ItemLoadModel symbol was absent. NewItemModel returned zero and the same 48x96 native view supplied no image after three submissions. WearItem and MintLookForModel require original game rules and a CNWCItem. Reusing the working icon or labelling the root as a named model would lose its other pieces, model validation and upright item framing.
+
+After a verified pre-change push, let standalone NuiModelTarget.NewItemModel, WearItem, the original appearance parser and checks use actual base item ModelType, ItemClass, active rows and the CX catalog. Supply the real dropped item model owner instead of CNWCItem through the existing viewport and use the installed part definitions for CX's bounds union and framing. Limit this to server-declared @look item targets, including refusal and retirement. Preserve all existing model name, validation, fit and turn decisions, original game behavior, pinned source and shaders. No hex item lookup, creature, wear or capability changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

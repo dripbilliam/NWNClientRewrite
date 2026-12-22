@@ -156,6 +156,43 @@ internal static class ServerNuiCheck
         public int StorageKind(string name, ushort type) => throw new InvalidOperationException("Unexpected storage probe.");
     }
 
+    private static void CheckItemModel(ExtenderLog log, nint context, Action draw)
+    {
+        // The item target from CX's showcase/creatures.policy, also used by
+        // its ladder's 2D sword. A real model is made of three separate MDLs.
+        const string look = "@look:00010000003d000b000b0000000000000000000000000000000000000000000000000000000000000000010101010101";
+        string json = JsonSerializer.Serialize(new { root = new { type = "image", value = "@model:sword",
+            cx = new { model = new { target = "item:" + look, size = "48x96" } } } });
+        const nint owner = 8305;
+        if (CxWindows.OpenStandalone(context, owner, "sword", json) != 1)
+            throw new InvalidOperationException("Missing item model policy.");
+        try
+        {
+            var target = NuiModelTarget.Parse(ServerPolicy.Str("model.sword.target", ""));
+            if (target.Kind != TargetKind.Item || target.Text != look ||
+                !NuiItemIcons.ReadLookPartColors(target.Text, stackalloc byte[114]))
+                throw new InvalidOperationException("Unrecognized CX sword.");
+            string[] pieces = ["wswls_b_061", "wswls_m_011", "wswls_t_011"];
+            foreach (string name in pieces)
+                if (TexRegistry.ReadResourceBytes(name, 2002, out _) is not { Length: > 0 })
+                    throw new InvalidOperationException("Missing installed sword model " + name);
+            bool loader = SymbolMap.Require(log, "NUI 3D item model", SymbolMap.ItemLoadModel);
+            if (loader || NuiModelTarget.NewItemModel(target.Text, out nint item) != 0 || item != 0)
+                throw new InvalidOperationException("Unexpected original-game item loader.");
+            using var view = NuiModelView.StandaloneImage.Load(context, "@model:sword", null)
+                ?? throw new InvalidOperationException("Missing item image.");
+            draw();
+            draw();
+            draw();
+            int texture = view.Resolve(out int w, out int h);
+            Console.WriteLine($"NUI item model pieces={pieces.Length} loader={loader} image={texture} size={w}x{h}");
+            if (texture != 0 || w != 48 || h != 96)
+                throw new InvalidOperationException("Item model published without a live session's item inputs.");
+        }
+        finally { CxWindows.CloseStandalone(context, owner); }
+        if (ServerPolicy.HasPrefix("model.sword.")) throw new InvalidOperationException("Retained sword policy.");
+    }
+
     private static unsafe void CheckStandin(ExtenderLog log, nint context, Action draw)
     {
         // CX's model-standin-crop.policy, with no live object and no size.
@@ -493,6 +530,7 @@ internal static class ServerNuiCheck
             CheckItemInput(log, session.Owner.Live.Context, disclosed);
             CheckModelInput(log, session.Owner.Live.Context, scene);
             CheckStandin(log, session.Owner.Live.Context, () => Step(false));
+            CheckItemModel(log, session.Owner.Live.Context, () => Step(false));
             Receive(6);
             Receive(7);
             session.Update(catalog);
