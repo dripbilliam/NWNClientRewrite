@@ -17,6 +17,22 @@ const missingSword = 'item:@look:00010000000100010001000000000000000000000000000
 const helmLook = '@look:001100000001' + '0000'.repeat(18) + '010203040506';
 const shieldLook = '@look:00390000000b' + '0000'.repeat(18) + '010101010101';
 
+// The first pair arrives on open. Later writes follow the numbered check events.
+const poseWrites = [[0,'hound_speed',1],[0,'hound_loop',1],[6,'hound_speed',1.5],
+ [7,'hound_loop',0],[8,'hound_speed',1],[8,'hound_loop',1]];
+const poseForms = [[1,true],[1.5,true],[1.5,false],[1,true]];
+
+function verifyPoseForms(p, trial) {
+ const runs = trial.poseForms;
+ if (!isDeepStrictEqual(p.poseWrites, poseWrites) || !Array.isArray(runs) || runs.length !== poseForms.length ||
+     !positive(runs[0]?.shell) || !positive(runs[0].retired) || runs[0].retired !== trial.beforeMove.retiredHounds) return false;
+ return poseForms.every(([rate, loop], i) => {
+  const run = runs[i];
+  return run?.shell === runs[0].shell && run.retired === runs[0].retired && run.clip === 'ctaunt' &&
+     run.rate === rate && run.loop === loop && Number.isFinite(run.start) && Number.isFinite(run.end) && run.start !== run.end;
+ });
+}
+
 const materialWrites = [[11,'set'],[12,'changed'],[13,'reset']];
 function materialInput(step, helmet, wire, stored) {
  if (![11,12,13].includes(step)) return false;
@@ -55,7 +71,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  const groundCreates = new Set();
  const cloakCreates = new Set();
  let mirrorOwner, helmetOwner;
- if (report.serverNuiModelFixture) p.checkValues = [];
+ if (report.serverNuiModelFixture) {
+  p.checkValues = [];
+  p.poseWrites = [];
+ }
  const armorState = () => {
   if (!itemImage) return null;
   const id = (Number.parseInt(itemImage.slice(6), 16) | 0x80000000) >>> 0;
@@ -147,6 +166,14 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
   if (p.row || step > mirrorClearStep || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
       checks[0].value?.bind !== 'check' || live.bindings.get('check') !== value) reject();
+  if (step === 1 && p.poseWrites.length !== 2) reject();
+  if (step >= 6 && step <= 9) {
+   // Each click acknowledges the pose observed after the previous bind.
+   const [speed, loop] = poseForms[step - 6];
+   if (!p.sampleRestored || live.bindings.get('sample_target') !== 'app:179' ||
+       live.bindings.get('hound_pose') !== 'ctaunt' || live.bindings.get('hound_speed') !== speed ||
+       live.bindings.get('hound_loop') !== Number(loop)) reject();
+  }
   const hold = heldIndex(step - 1);
   const portraitOff = step === 7 || step === 8;
   if (!p.portraitInitial || (portraitOff && !p.portraitOff) || (step > 8 && !p.portraitRestored) ||
@@ -473,6 +500,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const pet = hounds[0]?.cx?.model;
     requireStep('houndImage', hounds.length === 1 && hounds[0].value === '@model:hound' &&
      pet?.target?.bind === 'sample_target' && pet.size === '280x300' && pet.anim?.bind === 'hound_pose' &&
+     pet.animspeed?.bind === 'hound_speed' && pet.animloop?.bind === 'hound_loop' &&
      pet.yaw === 290 && pet.pitch === 8 && Math.abs(pet.fit - 1.3) < 0.000001 && !Object.hasOwn(pet, 'standin'));
     const helm = row.filter(child => child.id === 'model_helm');
     const equipped = row.filter(child => child.id === 'model_equipped');
@@ -531,7 +559,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     }
     if (!p.open || !owns('root', token)) {
      if (report.serverNuiModelFixture &&
-         ['actor_mute','actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
+         ['actor_mute','actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose','hound_speed','hound_loop',
           'sword_target','ground_icon','heldimg','heldpick','portrait_image','material_write'].includes(bind)) reject();
      continue;
     }
@@ -667,6 +695,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      }
      else if (!p.next) requireStep('blankRow', p.npcTarget && value === 'app:6');
      else requireStep('restoredAbsent', p.blankRow && value === 'model:nwn_absent_56');
+    }
+    if (bind === 'hound_speed' || bind === 'hound_loop') {
+     if (!report.serverNuiModelFixture || !p.houndImage || p.row) reject();
+     const write = [p.checkValues.length, bind, value];
+     if (!isDeepStrictEqual(write, poseWrites[p.poseWrites.length])) reject();
+     p.poseWrites.push(write);
     }
     if (bind === 'hound_pose') {
      if (!report.serverNuiModelFixture || !p.houndImage) reject();
@@ -1242,7 +1276,7 @@ function verify(report, value) {
   const hound = v => v?.houndTarget === 'app:179' && v.houndAnim === 'ctaunt' && v.houndRows > 179 &&
    v.houndRace === 'c_hellhound' && v.houndMesh === v.houndRace && v.houndClip === 'ctaunt' &&
    v.houndMoved === true && positive(v.houndTexture) && positive(v.houndUses);
-  if (!p.houndNamed || !p.houndIdle || !p.houndRestored || trial.idle?.pose !== '1' ||
+  if (!verifyPoseForms(p, trial) || !p.houndNamed || !p.houndIdle || !p.houndRestored || trial.idle?.pose !== '1' ||
       trial.idle.target !== 'app:179' || trial.idle.mesh !== 'c_hellhound' ||
       trial.idle.expected !== 'cpause1' || trial.idle.clip !== trial.idle.expected || !trial.idle.moved ||
       !positive(trial.idle.texture) || !positive(trial.idle.retired) || !(seen.houndRetired > trial.idle.retired)) return false;

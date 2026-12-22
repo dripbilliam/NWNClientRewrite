@@ -872,6 +872,7 @@ internal sealed class ServerNuiProbe
             _blankMoved = false;
         }
         string? houndClip = null, houndMesh = null;
+        object? sampleRun = null;
         bool equippedBound = _boundItem?.StartsWith(ImageNames.Item, StringComparison.Ordinal) == true &&
             ServerPolicy.Str("model.equipped.target", "") == "item:" + _boundItem[ImageNames.Item.Length..];
         uint itemId = equippedBound && ImageNames.TryItem(_boundItem, out uint serverId)
@@ -1013,6 +1014,8 @@ internal sealed class ServerNuiProbe
                 {
                     var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(_hound, 0));
                     houndClip = run.Clip?.Name;
+                    sampleRun = new { shell = _hound.Value, clip = houndClip, rate = run.Rate, time = run.Time,
+                        loop = (run.Flags & RunFlags.Loop) != 0, retired = _houndRetired };
                     if (!string.IsNullOrEmpty(houndClip))
                     {
                         _houndTime ??= run.Time;
@@ -1130,7 +1133,7 @@ internal sealed class ServerNuiProbe
             blankRefused = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
                 e.Key == "model.absent.wear")?.Reason,
             blankMoved = _blankMoved, blankUses = _blankUses, blankRetired = _blankRetired,
-            sampleHand, houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
+            sampleHand, sampleRun, houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
             houndVisits = _houndVisits, houndUses = _houndUses, houndUsesSinceBuild = _houndUses - _houndStartUses, houndRows = _houndRows, houndRace = _houndRace,
             houndTarget = ServerPolicy.Str("model.hound.target", ""), houndAnim = ServerPolicy.Str("model.hound.anim", ""),
             helmTexture, helmPlt, helmRows, helmUses = _helmUses, equippedTexture, equippedParts, equippedBound,

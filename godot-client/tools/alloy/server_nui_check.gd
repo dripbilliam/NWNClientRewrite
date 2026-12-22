@@ -25,6 +25,7 @@ func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
 		_focused_trial = OS.get_environment("NWNANALOG_NUI_TRIAL_FOCUS") == "1"
 		result.held = {}
+		result.poseForms = []
 		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror", "replacement", "child", "grandchild"]
 		_controls = []
 		for i in _responses.size() - 3: _controls.append("check")
@@ -72,6 +73,30 @@ func _hound(probe: Dictionary) -> bool:
 	return probe.houndTarget == "app:179" and probe.houndAnim == "ctaunt" and probe.houndRows > 179 \
 			and probe.houndRace == "c_hellhound" and probe.houndMesh == probe.houndRace \
 			and probe.houndClip == "ctaunt" and probe.houndMoved and probe.houndTexture > 0 and probe.houndUses > 1
+
+const POSE_STEPS := ["clear dagger", "borrow armor", "clear armor", "borrow cloak"]
+var _pose_start := {}
+
+# Each server bind needs a fresh pair of live CX samples on the same model.
+func _pose_form(probe: Dictionary, index: int) -> bool:
+	var run: Variant = probe.get("sampleRun")
+	if not run is Dictionary or run.shell <= 0 or run.clip != "ctaunt" or not is_finite(run.time): return false
+	if run.rate != [1.0, 1.5, 1.5, 1.0][index] or run.loop != (index != 2): return false
+	if index != result.poseForms.size() or (index > 0 and (run.shell != result.poseForms[0].shell \
+			or run.retired != result.poseForms[0].retired)):
+		_fail("Named animation change replaced the preview model at " + step)
+		return false
+	if _pose_start.is_empty():
+		_pose_start = run.duplicate()
+		return false
+	if _pose_start.shell != run.shell:
+		_fail("Named animation owner changed during " + step)
+		return false
+	if _pose_start.time == run.time: return false
+	result.poseForms.append({"shell":run.shell, "clip":run.clip, "rate":run.rate, "loop":run.loop,
+		"retired":run.retired, "start":_pose_start.time, "end":run.time})
+	_pose_start = {}
+	return true
 
 func _item_state(probe: Dictionary) -> Dictionary:
 	return {"worn":probe.itemWorn, "disclosed":probe.itemDisclosed, "bound":probe.equippedBound,
@@ -1395,6 +1420,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			_fail("Unexpected trial step")
 			return
 	if result.has("held") and HELD_STEPS.has(step) and not result.held.has(step) and not _held_ready(ui, probe, step): return
+	if result.has("poseForms") and step in POSE_STEPS and not _pose_form(probe, POSE_STEPS.find(step)): return
 	if step == "clear cloak" and not result.has("drag"):
 		result.drag = []
 		result.dragCarry = {}

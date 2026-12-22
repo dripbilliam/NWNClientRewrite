@@ -105,7 +105,8 @@ function chat(source, api, swordLook, withModel, header) {
       // one of these real creature models has the requested hand socket.
       row.children.push({ type: 'image', id: 'model_hound', value: '@model:hound',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: { bind: 'sample_target' }, size: '280x300', wear: swordLook, pitch: 8, yaw: 290, anim: { bind: 'hound_pose' }, fit: 1.3 } } });
+        cx: { model: { target: { bind: 'sample_target' }, size: '280x300', wear: swordLook, pitch: 8, yaw: 290, anim: { bind: 'hound_pose' },
+          animspeed: { bind: 'hound_speed' }, animloop: { bind: 'hound_loop' }, fit: 1.3 } } });
     }
   }
   const script = new OracleScript(api);
@@ -199,6 +200,14 @@ class EquipmentScript extends OracleScript {
 
   bindText(player, name, value, window = call('NuiGetEventWindow')) {
     this.statement(call('NuiSetBind', player, window, name, call('JsonString', value)));
+  }
+
+  poseSpeed(player, speed) {
+    this.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'hound_speed', call('JsonFloat', { float: speed })));
+  }
+
+  poseLoop(player, loop) {
+    this.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'hound_loop', call('JsonInt', loop)));
   }
 
   withSpeaker(player, creatureType, body) {
@@ -497,6 +506,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(6, advance => equipped(() => {
+        script.poseLoop(player, 0);
         script.bindText(player, 'heldimg', '');
         script.bindText(player, 'doll_wear', '');
         advance();
@@ -555,6 +565,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         withOwnedItem(script, player, armor, () => {
           script.whenEqual(call('GetItemInSlot', chest, player), armor, 0x22, () => {
             // Leave the held jar alone. Only the portrait releases a model slot.
+            script.poseSpeed(player, 1.5);
             script.bindText(player, 'portrait_image', 'is_light');
             script.bindText(player, 'doll_wear', call('ObjectToString', armor));
             advance();
@@ -568,6 +579,8 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
           withGround(cloak, cloakBase, () => {
             script.statement(call('SetLocalObject', cloak, cloakKey, player));
             withMarkedCloak(() => {
+              script.poseSpeed(player, 1);
+              script.poseLoop(player, 1);
               script.bindText(player, 'portrait_image', '@model:portrait');
               script.bindText(player, 'doll_wear', call('ObjectToString', cloak));
               // Withdraw the actual item next, leaving the same hold in force.
@@ -686,6 +699,8 @@ function events(source, api, header, missingSword, shieldLook, swordLook, effect
   script.bindText(player, 'heldpick', 'is_light');
   script.bindText(player, 'portrait_image', '@model:portrait');
   script.bindText(player, 'hound_pose', 'ctaunt');
+  script.poseSpeed(player, 1);
+  script.poseLoop(player, 1);
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
   script.bindText(player, 'doll_wear', '');
   script.bindText(player, 'actor_target', missingSword);
