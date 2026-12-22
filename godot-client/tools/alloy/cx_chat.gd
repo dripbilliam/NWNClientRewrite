@@ -246,7 +246,7 @@ func nui_creature_piece(id: int, index: int) -> Variant:
 	return [piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
 		piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")), piece.parent_model,
 		int(piece.get("graft", false)), piece.get("itemPalette", ""), piece.get("plt_rows", []),
-		int(piece.get("nativeVisualScope", -1))]
+		int(piece.get("nativeVisualScope", -1)), int(piece.get("equipmentSlot", 0))]
 
 func nui_look_row(base_item: int) -> Variant:
 	if not _attached() or base_item < 0 or base_item > 0xffff: return null

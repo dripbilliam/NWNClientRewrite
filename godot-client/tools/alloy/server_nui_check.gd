@@ -311,9 +311,9 @@ func _interact(ui, native: Dictionary) -> void:
 			if result.has("model"):
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				result.actorNpc = probe.npc
-				if not _actor_image(probe.npc, "Creature"):
+				if not _actor_image(probe.npc, "Creature") or not probe.npc.headBound or probe.npc.rightHandParts != 3:
 					if probe.houndVisits > result.appearance.visits + 100:
-						_fail("Missing separate server NPC in the second preview")
+						_fail("Missing NPC preview, distinct head or three weapon parts")
 					return
 				result.actorWorn = probe.actor
 				if not _actor_image(probe.actor, "Player"):

@@ -117,7 +117,7 @@ internal sealed partial class LiveArea
             // The live appearance owns the piece order, attachment indices and palettes.
             // Only this viewport owns the newly admitted objects.
             void Write(string model, string anchor, float scale, bool follow, string bitmap, bool isPlt,
-                string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope)
+                string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope, int equipmentSlot)
             {
                 AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
                     bitmap, isPlt, envmap, parentIndex, graft);
@@ -125,7 +125,8 @@ internal sealed partial class LiveArea
                 SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
                 if (itemPalette.Length != 0) ItemPaletteSlots(piece, itemPalette);
                 if (!rows.IsEmpty) SetDyeRows(piece, rows);
-                if (scope == 254)
+                // The same selector also names a compound weapon's middle piece.
+                if (equipmentSlot == 0 && scope == 254)
                 {
                     if (!head.IsNull) throw new InvalidDataException("Duplicate NUI creature head.");
                     head = piece;

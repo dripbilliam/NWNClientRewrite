@@ -5,6 +5,9 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openServerResourceContext } from '../../../electron/server_resource_context.mjs';
 import { OracleScript } from '../../../scripts/native-oracle-data.mjs';
+import { parse2da } from '../../../src/area.js';
+import { parseGff } from '../../../src/gff.js';
+import { gffField, typedGff, writeGff } from '../../../src/gff_writer.js';
 import { NCS_OP, parseNcs, parseScriptApi } from '../../../src/ncs.js';
 import { decodeResourceText, parseErf } from '../../../src/resource_archive.js';
 
@@ -88,6 +91,25 @@ function chat(source, api, swordLook, withModel) {
   return code;
 }
 
+// ActionEquipItem requires a matching proficiency. Only this disposable
+// creature in the in-memory model trial needs the native-parry sword.
+const sword = 'nw_wswls001';
+async function prepareSpeaker(entries, catalog, header) {
+  const base = parseGff(await catalog.getResource(sword, 2025)).root.BaseItem;
+  assert.equal(base, 1);
+  const row = parse2da(decodeResourceText(await catalog.getResource('baseitems', 2017))).orderedRows[base];
+  const martial = Number(/^int\s+FEAT_WEAPON_PROFICIENCY_MARTIAL\s*=\s*(\d+);/m.exec(header)?.[1]);
+  assert.ok(Number.isInteger(martial) && Number(row.ReqFeat0) === martial);
+  const area = typedGff(parseGff(entries.get('dense_a:2023')).root);
+  const speakers = area.fields['Creature List'].value.filter(o => o.fields.Tag.value === 'native_speaker');
+  assert.equal(speakers.length, 1);
+  const npc = speakers[0].fields;
+  assert.equal(npc.IsPC.value, 0);
+  assert.equal(npc.FeatList.value.length, 0);
+  npc.FeatList.value.push({ type: 1, fields: { Feat: gffField(2, martial) } });
+  entries.set('dense_a:2023', writeGff('GIT ', area));
+}
+
 // Same zero-local AssignCommand continuation as the authored server fixture.
 // The delayed action reads only the saved object, never a later NUI event.
 class EquipmentScript extends OracleScript {
@@ -95,7 +117,7 @@ class EquipmentScript extends OracleScript {
     this.statement(call('NuiSetBind', player, window, name, call('JsonString', value)));
   }
 
-  bindSpeaker(player, creatureType) {
+  withSpeaker(player, creatureType, body) {
     const speaker = call('GetObjectByTag', 'native_speaker', 0);
     const area = call('GetArea', player);
     this.ifThen(call('GetIsObjectValid', speaker), () => {
@@ -103,7 +125,7 @@ class EquipmentScript extends OracleScript {
         this.whenEqual(call('GetIsPC', speaker), 0, 0x20, () => {
           this.ifThen(call('GetIsObjectValid', area), () => {
             this.whenEqual(call('GetArea', speaker), area, 0x22, () => {
-              this.bindText(player, 'doll_target', call('ObjectToString', speaker));
+              body(speaker);
             });
           });
         });
@@ -232,17 +254,29 @@ function events(source, api, header, missingSword) {
       });
     });
   });
+  const creature = /^int\s+OBJECT_TYPE_CREATURE\s*=\s*(\d+);/m.exec(header);
+  const right = Number(slots.find(([, name]) => name === 'RIGHTHAND')?.[2]);
+  assert.ok(creature && Number.isInteger(right));
+  script.withSpeaker(player, Number(creature[1]), speaker => {
+    script.assign(speaker, () => {
+      // Check the assigned NPC's hand before creating anything. Never displace an item.
+      const self = { self: true };
+      script.whenEqual(call('GetIsObjectValid', call('GetItemInSlot', right, self)), 0, 0x20, () => {
+        script.statement(call('ActionEquipItem', call('CreateItemOnObject', sword, self, 1, ''), right));
+      });
+    });
+  });
   const opened = assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
   const eventWindow = call('NuiGetEventWindow');
   const rootWindow = call('NuiFindWindow', player, 'root');
-  const creature = /^int\s+OBJECT_TYPE_CREATURE\s*=\s*(\d+);/m.exec(header);
-  assert.ok(creature);
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
         event.ifThen(call('JsonGetInt', call('NuiGetBind', player, eventWindow, 'check')), () => {
           event.bindText(player, 'actor_target', 'player');
-          event.bindSpeaker(player, Number(creature[1]));
+          event.withSpeaker(player, Number(creature[1]), speaker => {
+            event.bindText(player, 'doll_target', call('ObjectToString', speaker));
+          });
         });
       });
     });
@@ -288,6 +322,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   const header = decodeResourceText(await catalog.getResource('nwscript', 2009));
   const api = parseScriptApi(header);
   const { entries } = parseErf(original);
+  if (withModel) await prepareSpeaker(entries, catalog, header);
   entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
   entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword));
 

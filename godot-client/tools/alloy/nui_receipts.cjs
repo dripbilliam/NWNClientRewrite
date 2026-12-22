@@ -257,7 +257,8 @@ function verify(report, value) {
       trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
       ![seen,resumed].every(v => v?.actor?.kind === 'Creature' && v.actor.equipmentTarget === true && !v.actor.rendered && v.actor.texture === 0 &&
        v.actor.pieces === 0 && v.actor.retired > trial.actorBack.retired) || resumed.actor.uses !== seen.actor.uses) return false;
-  if (!actor(trial.actorNpc, 'Creature') || trial.actorNpc.texture === trial.actorWorn.texture ||
+  if (!actor(trial.actorNpc, 'Creature') || !trial.actorNpc.headBound || trial.actorNpc.rightHandParts !== 3 ||
+      trial.actorNpc.texture === trial.actorWorn.texture ||
       trial.actorNpc.appearance === trial.actorWorn.appearance || ![seen,resumed].every(v => v.npc?.pieces === 0 &&
        v.npc.retired > trial.actorNpc.retired && v.npc.texture === 0) || seen.npc.uses !== resumed.npc.uses) return false;
   const blank = trial?.blank;

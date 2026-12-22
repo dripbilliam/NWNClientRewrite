@@ -96,7 +96,8 @@ internal sealed class ServerNuiProbe
         bool originalOutfit = check.WornModels != null && names.SequenceEqual(check.WornModels);
         string? clip = null;
         uint texture = 0;
-        bool matches = false, rendered = false;
+        bool matches = false, rendered = false, headBound = false;
+        int rightHandParts = 0;
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (!slot.Claimed || slot.TargetW != width || slot.Doll.Standalone is not { } view) continue;
@@ -108,11 +109,21 @@ internal sealed class ServerNuiProbe
             texture = slot.TargetTex;
             rendered = slot.Rendered;
             matches = pieces.Length == live.Length;
+            var head = view.Head == 0 ? default : CX.Alloy.Seam.Facade.ObjectId(view.Head);
+            int headAnchor = DbAnim.PartByName(pieces[0], "head_g");
+            int rightAnchor = DbAnim.PartByName(pieces[0], "rhand");
             for (int i = 0; i < pieces.Length; ++i)
             {
                 DbId copy = pieces[i];
                 if (!SceneDb.Objects.Valid(copy) || live.Contains(copy))
                     throw new InvalidOperationException("The preview borrowed an actor part or kept a retired one.");
+                if (headAnchor >= 0 && copy == head && SceneDb.ObjAttachPart[copy.Index] == headAnchor)
+                    headBound = true;
+                if (rightAnchor >= 0 && SceneDb.ObjAttachPart[copy.Index] == rightAnchor)
+                {
+                    if (copy == head) throw new InvalidOperationException("The player head resolved to a weapon part.");
+                    ++rightHandParts;
+                }
                 if (!matches) continue;
                 DbId original = live[i];
                 if (!SceneDb.Objects.Valid(original) || SceneDb.ObjScene[copy.Index] == SceneDb.ObjScene[original.Index] ||
@@ -132,7 +143,7 @@ internal sealed class ServerNuiProbe
             }
         }
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
-            live = live.Length, pieces = check.Parts.Length, texture, rendered, matches,
+            live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts,
             uses = check.Uses, retired = check.Retired };
     }
 
