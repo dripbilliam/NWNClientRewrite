@@ -71,7 +71,7 @@ function chat(source, api, swordLook, withModel) {
       // CX's model-standin-crop.policy supplies the native image dimensions.
       row.children.push({ type: 'image', id: 'model_portrait', value: { bind: 'portrait_image', default: '@model:portrait' },
         width: 32, height: 32, image_aspect: 5,
-        cx: { model: { target: 'model:nwn_absent_56', standin: 'po_crimprpht_h', standinrect: '0,0,256,400' } } });
+        cx: { pick: 'is_light', model: { target: 'model:nwn_absent_56', standin: 'po_crimprpht_h', standinrect: '0,0,256,400' } } });
       row.children.push({ type: 'image', id: 'model_sword', value: '@model:sword',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: { bind: 'sword_target' }, size: '48x96' } } });
@@ -432,6 +432,8 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
             withMarkedCloak(() => {
               script.bindText(player, 'portrait_image', '@model:portrait');
               script.bindText(player, 'doll_wear', call('ObjectToString', cloak));
+              // Withdraw the actual item next, leaving the same hold in force.
+              script.bindText(player, 'heldimg', { concat: ['@item:', call('ObjectToString', cloak)] });
               advance();
             });
           });
@@ -449,6 +451,8 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(21, advance => equipped(() => {
+        // Keep a server-confirmed hold through the subsequent Options visit.
+        script.bindText(player, 'heldimg', 'is_light');
         script.bindText(player, 'actor_fx', '');
         advance();
       }));
@@ -463,6 +467,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       stage(9, advance => equipped(() => {
         script.whenEqual(call('GetIsObjectValid', cloak), 0, 0x20, () => {
           script.statement(call('DeleteLocalObject', module, cloakKey));
+          script.bindText(player, 'heldimg', '');
           script.bindText(player, 'doll_wear', '');
           advance();
         });

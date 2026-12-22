@@ -8,7 +8,10 @@ const DAGGER := ["wswdg_b_012", "wswdg_m_032", "wswdg_t_042"]
 const LONGSWORD := ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
 const HELD_STEPS := {"pending":"Resref", "watch":"Resref", "borrow":"None",
 	"withdraw":"Item", "return dagger":"Look", "clear dagger":"Model", "borrow armor":"Model",
-	"clear armor":"None", "borrow cloak":"None"}
+	"clear armor":"None", "borrow cloak":"Item", "withdraw cloak":"Item", "clear cloak":"None",
+	"unanswered":"Resref", "expired":"None", "clear mirror":"Resref",
+	"before cover":"Resref", "after cover":"Resref"}
+var _first_press_ms := 0
 var _held_pixel := Vector2i.ZERO
 var _held_wait := ""
 var _visit := {}
@@ -203,7 +206,7 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 		return false
 	var kind: String = HELD_STEPS[phase]
 	var active := kind != "None"
-	var pending := phase == "pending"
+	var pending := phase in ["pending", "unanswered"]
 	_held_wait = "Expected CX held image %s at %s, observed %s pending=%s cursor=%s vertices=%s pixel=(%s,%s)" % \
 			[kind, phase, held.kind, held.pending, held.cursor, held.vertices, held.x, held.y]
 	_held_wait += " slots=%s portrait=%s" % [probe.modelSlots, probe.portraitTexture]
@@ -211,7 +214,7 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 	if held.cursor != (25 if active else -1): return false
 	# The held jar needs its own slot. Wait for the real server portrait
 	# to leave, then for the held slot to expire before restoring it.
-	if phase == "clear dagger" or not active:
+	if phase in ["clear dagger", "withdraw cloak"] or not active:
 		if held.vertices != 0: return false
 	elif held.vertices <= 0: return false
 	match phase:
@@ -280,6 +283,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _item_models(probe):
 				_fail("Lost the helmet or equipped preview on a server change")
 				return
+			if not _held_ready(ui, probe, "before cover"): return
 			session.open_game_options()
 			_advance("cover model", 20)
 			return
@@ -301,6 +305,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			return
 		if probe.retiredSwordPieces != result.receipt.probe.retiredSwordPieces + 3:
 			_fail("CX did not release all three sword pieces with the model slots")
+			return
+		result.held.covered = probe.held.duplicate(true)
+		if probe.held.active or probe.held.pending or probe.held.cursor != -1 or probe.held.vertices != 0:
+			_fail("The covered NUI retained a hold")
 			return
 		result.hiddenSlots = probe.modelSlots
 		result.hiddenSwordTexture = probe.swordTexture
@@ -326,6 +334,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			_fail("Expected fresh helmet and equipped previews")
 			return
 		if not _hound(probe) or probe.houndUses <= before.houndUses or probe.houndTexture == before.houndTexture: return
+		if not _held_ready(ui, probe, "after cover"): return
 		result.resumed = native
 		_advance("disconnect")
 		return
@@ -380,8 +389,39 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if probe.hovered != "model_portrait" or probe.jarSpot or probe.modelWheels != 1:
 			_fail("CX routed a neighboring image to the jar")
 			return
+		# A plain image has no checkbox bind or click callback. Wait
+		# for CX to expire its pending pick before leaving that image.
+		_held_pixel = ui.nui._pixel(_at)
+		_first_press_ms = Time.get_ticks_msec()
+		if not ui.nui._pointer(_held_pixel, 0, true):
+			_fail("Lost the portrait before pickup")
+			return
+		_submitted = native.submitted
+		_advance("unanswered", 15)
+		return
+	if step == "unanswered":
+		if native.submitted <= _submitted or not _held_ready(ui, probe, step): return
+		result.held.unanswered.submitted = native.submitted
+		if not ui.nui._pointer(_held_pixel, 0, false):
+			_fail("Lost portrait on release")
+			return
+		_advance("expired", 15)
+		return
+	if step == "expired":
+		if probe.watched or probe.held.active and not probe.held.pending:
+			_fail("Unexpected reply to the portrait pickup")
+			return
+		if not _held_ready(ui, probe, step): return
+		result.held.expired.elapsed = Time.get_ticks_msec() - _first_press_ms
+		result.held.expired.submitted = native.submitted
 		var jar: Dictionary = points.model_pic
 		_at = session.root.get_final_transform().affine_inverse() * Vector2(jar.x, jar.y)
+		ui.nui._pointer(ui.nui._pixel(_at), -2, false)
+		_submitted = native.submitted
+		_advance("revisit jar", 15)
+		return
+	if step == "revisit jar":
+		if native.submitted <= _submitted or probe.hovered != "model_pic": return
 		if not ui.nui._pointer(ui.nui._pixel(_at), 0, true):
 			_fail("Lost jar before second press")
 			return

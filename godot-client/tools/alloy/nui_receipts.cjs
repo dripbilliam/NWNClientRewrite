@@ -96,9 +96,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  };
  // Join each root 55/4 update with both live bindings before the next action.
  // The sixth watch leaves the jar held and releases only the portrait slot.
- const heldIndex = count => count <= 5 ? count : count === 6 ? 5 : 6;
- const heldSteps = ['heldInitial','heldConfirmed','heldReleased','heldItem','heldLook','heldModel','heldCleared'];
- const heldImage = step => ['', 'is_light', '', itemImage, swordLook.slice(5), '@model:jar', ''][step];
+ const heldIndex = count => count <= 5 ? count : count === 6 ? 5 : count === 7 ? 6 :
+  count <= 9 ? 7 : count < mirrorClearStep ? 8 : 9;
+ const heldSteps = ['heldInitial','heldConfirmed','heldReleased','heldItem','heldLook','heldModel','heldCleared',
+  'heldCloak','heldCloakClear','heldCover'];
+ const heldImage = step => ['', 'is_light', '', itemImage, swordLook.slice(5), '@model:jar', '',
+  '@item:' + p.cloakId, '', 'is_light'][step];
  const modelCheck = (live, value) => {
   const step = p.checkValues.length + 1;
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
@@ -208,9 +211,30 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   p.checkValues.push(value);
  };
 
+ // The device announces before the area and the first fixture request. Keep
+ // only successful sends from this admission, including zero withdrawals.
+ const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick'];
+ p.announcements = [];
  const send = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
   const major = bytes[1], minor = bytes[2];
+  if (bytes[0] === 112 && major === 54 && minor === 1 && session.nativeCxDevice && current() && !session.closed) {
+   const packet = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+   const name = properties.find(key => packet.length === 20 + key.length &&
+    packet.readUInt32LE(3) === packet.length - 1 && packet.readUInt32LE(7) === key.length &&
+    packet.subarray(11, 11 + key.length).equals(Buffer.from(key)) &&
+    packet.readInt32LE(11 + key.length) === 1 && packet.at(-1) >>> 5 === 3);
+   if (name) {
+    const owner = session.nativeCxDevice;
+    const entry = {name, value:packet.readInt32LE(15 + name.length), login:!!session.nativeCxLogin};
+    const result = await send(bytes, ...options);
+    if (current() && !session.closed && session.nativeCxDevice === owner) {
+     if (p.announcements.length < 32) p.announcements.push(entry);
+     else p.announcementsOverflow = true;
+    }
+    return result;
+   }
+  }
   if (bytes[0] !== 112 || (major !== 9 && major !== 55)) return send(bytes, ...options);
   const r = new Reader(1);
   if (!r.setReadMessage(bytes.subarray(3), bytes.length - 3, 0xffffffff, 1)) reject();
@@ -340,7 +364,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('dollWearBound', missing.cx.model.wear?.bind === 'doll_wear');
     const portraits = m.layout.root.children[0]?.children?.filter(child => child.id === 'model_portrait');
     const portrait = portraits?.[0], policy = portrait?.cx?.model;
-    requireStep('portraitImage', portraits?.length === 1 && portrait.type === 'image' &&
+    requireStep('portraitImage', portraits?.length === 1 && portrait.type === 'image' && portrait.cx?.pick === 'is_light' &&
      portrait.value?.bind === 'portrait_image' && portrait.value.default === '@model:portrait' &&
      policy?.target === 'model:nwn_absent_56' &&
      policy.standin === 'po_crimprpht_h' && policy.standinrect === '0,0,256,400' && !Object.hasOwn(policy, 'size'));
@@ -411,7 +435,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
       else requireStep('heldPickCleared', step === 1 && p.heldPick && value === '');
      } else {
       const hold = heldIndex(step);
-      if (step === 6 || step > 7 || (step === 7 && !p.heldSpare) || (hold > 0 && !p[heldSteps[hold - 1]])) reject();
+      if (![0,1,2,3,4,5,7,8,10,mirrorClearStep].includes(step) || (step === 7 && !p.heldSpare) ||
+          (step === 8 && !p.cloakId) || (step === 10 && !p.cloakWithdrawn) ||
+          (hold > 0 && !p[heldSteps[hold - 1]])) reject();
       const armor = step === 3 ? armorState() : null;
       if (step === 4) p.heldLookName = value;
       requireStep(heldSteps[hold], value === heldImage(hold) &&
@@ -657,30 +683,41 @@ function verifyAudio(audio, mirror) {
 // cases use the same held key. Only the portrait's window binding changes.
 function verifyHeld(p, trial) {
  const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
-  'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear',
+  'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear','heldCloak','heldCloakClear','heldCover',
   'portraitInitial','portraitOff','portraitRestored'];
  if (!flags.every(k => p?.[k] === true) || !/^@look:[0-9a-f]{96}$/.test(p.heldLookName) ||
      !/^[0-9a-f]{1,8}$/.test(trial?.armorNpc?.wear)) return false;
- const point = trial.receipt?.probe?.points?.check;
- if (!point || !positive(point.x) || !positive(point.y) || trial.hits?.[0]?.id !== 'check') return false;
+ const points = trial.receipt?.probe?.points;
+ if (!points || trial.hits?.[0]?.id !== 'check') return false;
  const steps = [
+  ['unanswered','Resref','is_light'], ['expired','None',''],
   ['pending','Resref','is_light'], ['watch','Resref','is_light'],
   ['borrow','None',''], ['withdraw','Item','@item:' + trial.armorNpc.wear],
   ['return dagger','Look',p.heldLookName], ['clear dagger','Model','@model:jar'],
-  ['borrow armor','Model','@model:jar'], ['clear armor','None',''], ['borrow cloak','None','']
+  ['borrow armor','Model','@model:jar'], ['clear armor','None',''], ['borrow cloak','Item','@item:' + p.cloakId],
+  ['withdraw cloak','Item','@item:' + p.cloakId], ['clear cloak','None',''],
+  ['clear mirror','Resref','is_light'], ['before cover','Resref','is_light'], ['after cover','Resref','is_light']
  ];
  for (const [phase,kind,name] of steps) {
+  const point = phase === 'unanswered' || phase === 'expired' ? points.model_portrait :
+   phase.endsWith(' cover') ? points.third : points.check;
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x <= 0 || point.y <= 0) return false;
   const sample = trial.held?.[phase], active = kind !== 'None';
   if (!sample || sample.kind !== kind || sample.name !== name || sample.active !== active ||
-      sample.pending !== (phase === 'pending') || sample.cursor !== (active ? 25 : -1) ||
-      sample.x !== point.x || sample.y !== point.y || !Number.isSafeInteger(sample.requested) ||
+      sample.pending !== (phase === 'pending' || phase === 'unanswered') || sample.cursor !== (active ? 25 : -1) ||
+      !Number.isSafeInteger(sample.x) || !Number.isSafeInteger(sample.y) ||
+      sample.x !== Math.trunc(point.x) || sample.y !== Math.trunc(point.y) || !Number.isSafeInteger(sample.requested) ||
       !Number.isSafeInteger(sample.selected) || sample.selected < 0 ||
       (active ? sample.selected !== 25 : sample.selected === 25) || sample.slots !== (phase === 'clear armor' ? 7 : 8)) return false;
-  if (active && phase !== 'clear dagger' ? !positive(sample.vertices) : sample.vertices !== 0) return false;
+  if (active && phase !== 'clear dagger' && phase !== 'withdraw cloak' ? !positive(sample.vertices) : sample.vertices !== 0) return false;
   if ((phase === 'clear dagger' || phase === 'borrow cloak') && !positive(sample.portraitTexture)) return false;
   if ((phase === 'borrow armor' || phase === 'clear armor') && sample.portraitTexture !== 0) return false;
  }
- return true;
+ const {unanswered, expired, covered} = trial.held;
+ return positive(unanswered.submitted) && positive(expired.submitted) && expired.submitted > unanswered.submitted &&
+  positive(expired.elapsed) && expired.elapsed >= 5000 &&
+  covered?.active === false && covered.pending === false && covered.kind === 'None' && covered.name === '' &&
+  covered.cursor === -1 && covered.vertices === 0 && covered.x === trial.held['before cover'].x && covered.y === trial.held['before cover'].y;
 }
 
 function verify(report, value) {
