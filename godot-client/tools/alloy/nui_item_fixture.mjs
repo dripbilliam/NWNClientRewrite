@@ -99,7 +99,12 @@ function chat(source, api, swordLook, withModel) {
 // ActionEquipItem requires a matching proficiency. Only this disposable
 // creature in the in-memory model trial needs the native-parry sword.
 const sword = 'nw_wswls001';
+const npcHelmet = 'db_orcishhelm';
 async function prepareSpeaker(entries, catalog, header) {
+  const helm = parseGff(await catalog.getResource(npcHelmet, 2025)).root;
+  assert.equal(helm.BaseItem, 17);
+  assert.equal(helm.ModelPart1, 3);
+  assert.ok((await catalog.getResource('helm_003', 2002)).byteLength > 0);
   const base = parseGff(await catalog.getResource(sword, 2025)).root.BaseItem;
   assert.equal(base, 1);
   const row = parse2da(decodeResourceText(await catalog.getResource('baseitems', 2017))).orderedRows[base];
@@ -247,6 +252,7 @@ function wearWatch(script, player, right, creatureType, itemType, longsword, shi
         script.bindText(player, 'actor_target', 'player');
         script.bindText(player, 'actor_wear', shieldLook);
         script.bindText(player, 'doll_target', call('ObjectToString', speaker));
+        script.bindText(player, 'doll_wear', helmLook);
         advance();
       }));
       stage(2, advance => equipped(() => withSword(weapon => {
@@ -369,8 +375,12 @@ function events(source, api, header, missingSword, shieldLook) {
   equipDagger(script, player, right, header, itemType);
   script.withSpeaker(player, Number(creature[1]), speaker => {
     script.assign(speaker, () => {
-      // Check the assigned NPC's hand before creating anything. Never displace an item.
+      // Check each actual slot. Never displace an equipped item.
       const self = { self: true };
+      const head = Number(slots[0][2]);
+      script.whenEqual(call('GetIsObjectValid', call('GetItemInSlot', head, self)), 0, 0x20, () => {
+        script.statement(call('ActionEquipItem', call('CreateItemOnObject', npcHelmet, self, 1, ''), head));
+      });
       script.whenEqual(call('GetIsObjectValid', call('GetItemInSlot', right, self)), 0, 0x20, () => {
         script.statement(call('ActionEquipItem', call('CreateItemOnObject', sword, self, 1, ''), right));
       });

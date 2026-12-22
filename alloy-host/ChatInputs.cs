@@ -83,7 +83,7 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
         delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
-        delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> hand,
+        delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
         delegate* unmanaged<long, uint, NuiWornInput*, int> worn)
     {
         try
@@ -372,7 +372,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
         delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
-        delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> hand,
+        delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
         delegate* unmanaged<long, uint, NuiWornInput*, int> worn)
     {
         View = view;

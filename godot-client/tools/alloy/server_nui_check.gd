@@ -327,10 +327,25 @@ func _interact(ui, native: Dictionary) -> void:
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				result.actorNpc = probe.npc
 				if not _actor_image(probe.npc, "Creature") or not probe.npc.headBound or probe.npc.rightHandParts != 3 \
+						or probe.npc.headModel != "helm_001" or probe.npc.liveHead != "helm_003" or not probe.npc.separateHead \
 						or probe.npc.liveRight != LONGSWORD or probe.npc.rightModels != LONGSWORD:
 					if probe.houndVisits > result.appearance.visits + 100:
 						_fail("Missing NPC preview, distinct head or three weapon parts")
 					return
+				# A GE hand can arrive before the server transfers the item
+				# out of the backpack. Test an actual equipment withdrawal.
+				result.daggerEquipped = false
+				var boxes: Array = ui.inventory.inventories.get("I", {}).get("entries", [])
+				for box: Dictionary in boxes:
+					if box.get("slot") != 16: continue
+					var dagger: Dictionary = ui.inventory.objects.get(int(box.id), {})
+					var where: Variant = dagger.get("inventoryLocation")
+					result.daggerEquipped = where is Dictionary and where.get("channel") == "I" \
+							and where.get("ownerId") == ui.controlled_id and where.get("slot") == 16 \
+							and dagger.get("inventoryLocationStatus") == "current" \
+							and dagger.get("item", {}).get("baseItem") == 22
+					break
+				if not result.daggerEquipped: return
 				result.actorWorn = probe.actor
 				if not _actor_image(probe.actor, "Player") or not probe.actor.wear.begins_with("@look:") \
 						or probe.actor.forearmParts != 1 or probe.actor.forearmModel != "ashto_011" \
@@ -347,7 +362,10 @@ func _interact(ui, native: Dictionary) -> void:
 			if not _redressed(probe.actor, "Player", result.actorWorn) or probe.actor.wear != "zz" \
 					or not probe.actor.rejectedWear or probe.actor.waiting or not probe.actor.handEmpty \
 					or probe.actor.forearmParts != 0 or probe.actor.rightModels != DAGGER: return
-			if not _dagger(probe.npc, result.actorNpc, false): return
+			if probe.npc.bound and probe.npc.usesSinceBuild > 8 and probe.npc.liveHead == "helm_003" and not probe.npc.headBound:
+				_fail("Missing head after restoring the equipped NPC helmet")
+				return
+			if not _dagger(probe.npc, result.actorNpc, false) or probe.npc.headModel != probe.npc.liveHead: return
 		"withdraw":
 			result.withdrawPlayer = probe.actor
 			result.withdrawNpc = probe.npc

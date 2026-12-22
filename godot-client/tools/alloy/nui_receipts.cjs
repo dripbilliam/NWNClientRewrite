@@ -89,6 +89,16 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   } else if (step === 2) {
    dagger = world.registry.get(actor)?.clientEquipmentSlots?.[16];
    if (!p.echoCheck || !p.actorWearShield || !p.playerTarget || !p.npcTarget || !daggerHeld()) reject();
+   const equipped = world.registry.get(dagger);
+   requireStep('daggerEquipped', equipped?.inventoryLocationStatus === 'current' &&
+    equipped.inventoryLocation?.channel === 'I' && equipped.inventoryLocation.ownerId === actor &&
+    equipped.inventoryLocation.slot === 16 && positive(equipped.inventoryAdmission) &&
+    world.inventories.get('I')?.entries.some(row => row.id === dagger && row.slot === 16) &&
+    !world.inventories.get('R')?.entries.some(row => row.id === dagger));
+   const helmet = world.registry.get(speaker.item.clientEquipmentSlots?.[1]);
+   requireStep('npcHelmet', p.dollWearHelmet && currentSource(speaker) && helmet?.objectType === 6 &&
+    helmet.equipmentOwnerId === speaker.item.id && !helmet.replicationRemoved && helmet.item?.baseItem === 17 &&
+    helmet.item.parts?.[0] === 3 && positive(known(helmet)) && helmet.inventoryAdmission == null);
   } else if (step === 3) {
    requireStep('daggerHeld', p.sampleOgre && p.dollWearDagger && daggerHeld());
    const right = speaker?.item?.clientEquipmentSlots?.[16];
@@ -270,7 +280,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'doll_wear' && report.serverNuiModelFixture) {
      if (!p.dollWearBound || p.row) reject();
      if (!p.check) requireStep('dollWearEmpty', value === '');
-     else if (p.checkValues.length === 2) requireStep('dollWearDagger', p.actorWearRemoved &&
+     else if (p.checkValues.length === 1) requireStep('dollWearHelmet', p.npcTarget && value === helmLook);
+     else if (p.checkValues.length === 2) requireStep('dollWearDagger', p.npcHelmet && p.actorWearRemoved &&
       typeof value === 'string' && /^[0-9a-f]{1,8}$/i.test(value) &&
       ((Number.parseInt(value, 16) | 0x80000000) >>> 0) === dagger && daggerHeld());
      else requireStep('dollWearCleared', p.checkValues.length === 5 && p.daggerRestored && value === '');
@@ -384,7 +395,10 @@ function verify(report, value) {
       trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
       ![seen,resumed].every(v => v?.actor?.kind === 'Creature' && v.actor.equipmentTarget === true && !v.actor.rendered && v.actor.texture === 0 &&
        v.actor.pieces === 0 && v.actor.retired > trial.actorBack.retired) || resumed.actor.uses !== seen.actor.uses) return false;
-  if (!actor(trial.actorNpc, 'Creature') || !trial.actorNpc.headBound || trial.actorNpc.rightHandParts !== 3 ||
+  if (!p.daggerEquipped || !trial.daggerEquipped || !p.npcHelmet || !p.dollWearHelmet || !actor(trial.actorNpc, 'Creature', null, false, false, helmLook) ||
+      !trial.actorNpc.headBound || !trial.actorNpc.separateHead || trial.actorNpc.liveHead !== 'helm_003' ||
+      trial.actorNpc.headModel !== 'helm_001' || trial.actorNpc.headRows?.join() !== seen.helmRows?.join() ||
+      trial.actorNpc.rightHandParts !== 3 ||
       trial.actorNpc.texture === trial.actorWorn.texture ||
       trial.actorNpc.appearance === trial.actorWorn.appearance || ![seen,resumed].every(v => v.npc?.pieces === 0 &&
        v.npc.retired > trial.actorNpc.retired && v.npc.texture === 0) || seen.npc.uses !== resumed.npc.uses) return false;
@@ -399,6 +413,7 @@ function verify(report, value) {
    image?.kind === 'Creature' && image.viewIndex === before.viewIndex && image.texture === before.texture &&
    image.usesSinceBuild >= 2 && image.uses > before.uses && image.retired > before.retired &&
    image.pieces === image.live && image.live === trial.actorNpc.live && image.sameBody && image.headBound &&
+   image.liveHead === 'helm_003' && image.headModel === image.liveHead && image.separateHead &&
    image.matches && image.moving && image.clip && image.clip === image.idle && image.rendered &&
    image.liveRight?.join() === npcSword && image.rightModels?.join() === right &&
    image.bound === hasItem && image.handEmpty === !hasItem && image.held === hasItem && image.disclosed === hasItem;

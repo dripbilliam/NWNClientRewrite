@@ -310,15 +310,23 @@ func nui_look_row(base_item: int) -> Variant:
 	return [known, icon, effects.size() if effects is Array else -1, cloaks.size() if cloaks is Array else -1,
 		model_type, item_class, equip_slots]
 
-func nui_hand(appearance: int, slot: int, base_item: int) -> Variant:
+func nui_hand(actor_id: int, appearance: int, slot: int, base_item: int) -> Variant:
 	var tables: Variant = _appearance_tables(true)
 	if not tables is Dictionary or base_item < 0 or base_item > 0xffff: return null
 	var planner := CreatureStream.Appearance.new()
 	var row := planner.row(tables, "appearance", appearance)
 	if row.is_empty(): return null
-	var hand := CreatureStream.hand_attachment(row, planner, slot, base_item)
-	if hand.is_empty(): return null
-	return [hand.anchor, hand.scale, hand.both]
+	var attachment: Dictionary
+	if slot == 1:
+		var world = _nui_creature_world(actor_id)
+		if world == null: return null
+		var actor: Dictionary = world.desired[actor_id].object
+		if actor.get("appearance", {}).get("appearance") != appearance: return null
+		attachment = CreatureStream.helmet_attachment(actor, row, planner)
+	else:
+		attachment = CreatureStream.hand_attachment(row, planner, slot, base_item)
+	if attachment.is_empty(): return null
+	return [attachment.anchor, attachment.scale, attachment.both]
 
 # CX already resolved ordinary model names. Worn and ground items use
 # the same palette. Only a ground item can request a special model.

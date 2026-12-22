@@ -49,13 +49,13 @@ internal sealed partial class LiveArea
     }
 
     internal static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, uint id, int width, int height,
-        int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left)
+        int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet)
     {
         int count = chat.NuiCreatureCount(id);
         if (count == 0) return null;
         if (count < 0) throw new InvalidDataException("Invalid NUI creature piece count.");
         return new ServerNuiViewport(NuiModelSource(width, height), default, width, height,
-            creature: (chat, id, count, appearance), right: right, left: left);
+            creature: (chat, id, count, appearance), right: right, left: left, helmet: helmet);
     }
 
     internal static ReadOnlySpan<DbId> NuiCreaturePieces(NuiModelView.IViewport viewport) =>
@@ -71,7 +71,7 @@ internal sealed partial class LiveArea
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
             ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false,
             (ChatConnection Chat, uint Id, int Count, int Appearance)? creature = null,
-            NuiItemIcons.WearModel? right = null, NuiItemIcons.WearModel? left = null)
+            NuiItemIcons.WearModel? right = null, NuiItemIcons.WearModel? left = null, NuiItemIcons.WearModel? helmet = null)
         {
             _source = source;
             _model = model;
@@ -81,7 +81,7 @@ internal sealed partial class LiveArea
                 if (creature is { } actor)
                 {
                     _body = new Body();
-                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count, actor.Appearance, right, left);
+                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count, actor.Appearance, right, left, helmet);
                     _model = _body.Root;
                 }
                 else if (pieces.IsEmpty)
@@ -114,16 +114,18 @@ internal sealed partial class LiveArea
         }
 
         private DbId AddCreature(Body body, ChatConnection chat, uint id, int count, int appearance,
-            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left)
+            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet)
         {
             DbId head = default;
-            var main = right == null ? default : chat.NuiHand(appearance, NuiModelGear.RightHand,
+            var main = right == null ? default : chat.NuiHand(id, appearance, NuiModelGear.RightHand,
                 right.BaseItem, right.Models, right.Colors);
-            var off = left == null || main.OccupiesBoth ? default : chat.NuiHand(appearance, NuiModelGear.LeftHand,
+            var off = left == null || main.OccupiesBoth ? default : chat.NuiHand(id, appearance, NuiModelGear.LeftHand,
                 left.BaseItem, left.Models, left.Colors);
-            // CX has already selected the hands. Preserve indices into the
-            // original admission even if an overridden hand has multiple parts.
-            int[]? indices = right == null && left == null ? null : new int[count];
+            var helm = helmet == null ? default : chat.NuiHand(id, appearance, NuiModelGear.HeadSlot,
+                helmet.BaseItem, helmet.Models, helmet.Colors);
+            // CX selected the overrides. Keep the indices of unaffected parts
+            // valid even if the displaced equipment used several models.
+            int[]? indices = right == null && left == null && helmet == null ? null : new int[count];
             int source = 0;
             // The live appearance owns the piece order, attachment indices and palettes.
             // Only this viewport owns the newly admitted objects.
@@ -132,7 +134,9 @@ internal sealed partial class LiveArea
             {
                 if (indices != null)
                 {
-                    if (equipmentSlot == NuiModelGear.RightHand && right != null ||
+                    // A live helmet or bare modular head already occupies this anchor.
+                    if (helmet != null && equipmentSlot == 0 && anchor == helm.Anchor ||
+                        equipmentSlot == NuiModelGear.RightHand && right != null ||
                         equipmentSlot == NuiModelGear.LeftHand && (left != null || main.OccupiesBoth))
                     {
                         indices[source] = -1;
@@ -152,8 +156,9 @@ internal sealed partial class LiveArea
                 SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
                 if (itemPalette.Length != 0) ItemPaletteSlots(piece, itemPalette);
                 if (!rows.IsEmpty) SetDyeRows(piece, rows);
-                // The same selector also names a compound weapon's middle piece.
-                if (equipmentSlot == 0 && scope == 254)
+                // The bare head and an equipped helmet use different visual
+                // selectors. A weapon may reuse either selector on another anchor.
+                if (equipmentSlot == 0 && anchor == "head_g" && scope is 254 or 255)
                 {
                     if (!head.IsNull) throw new InvalidDataException("Duplicate NUI creature head.");
                     head = piece;
@@ -163,12 +168,12 @@ internal sealed partial class LiveArea
             for (; source < count; ++source)
                 chat.NuiCreaturePiece(id, source, Write);
 
-            void Attach(NuiItemIcons.WearModel item,
+            DbId Attach(NuiItemIcons.WearModel item,
                 (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) hand)
             {
                 // As on the live actor, a skeleton without this attachment
                 // cannot hold the item. Never bind it at the scene origin.
-                if (DbAnim.PartByName(body.Root, hand.Anchor) < 0) return;
+                if (DbAnim.PartByName(body.Root, hand.Anchor) < 0) return default;
                 int first = body.Pieces.Count;
                 foreach (string model in item.Names)
                 {
@@ -181,8 +186,10 @@ internal sealed partial class LiveArea
                     if (hand.Layered && _source.StorageKind(model, 6) != 0) ItemPaletteSlots(piece, model);
                     if (hand.Rows.Length > 0) SetDyeRows(piece, hand.Rows);
                 }
+                return body.Pieces[first];
             }
 
+            if (helmet != null) head = Attach(helmet, helm);
             if (right != null) Attach(right, main);
             if (left != null && !main.OccupiesBoth) Attach(left, off);
             PoseBody(body, Vector3.Zero, Quaternion.Identity);

@@ -14,7 +14,7 @@ internal delegate void NuiPieceWriter(string model, string anchor, float scale, 
 internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, NuiModelTarget.IAppearanceTable
 {
     private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, uint*, int> _lookRow;
-    private readonly delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> _hand;
+    private readonly delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> _hand;
     private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, uint, int*, int> _lookIcon;
     private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
     private readonly delegate* unmanaged<long, int, byte*, byte*, int, int> _appearance;
@@ -147,18 +147,18 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     }
 
     internal (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) NuiHand(
-        int appearance, uint slot, int baseItem, ReadOnlySpan<ushort> models, ReadOnlySpan<byte> colors)
+        uint actorId, int appearance, uint slot, int baseItem, ReadOnlySpan<ushort> models, ReadOnlySpan<byte> colors)
     {
         const int capacity = 128;
         byte* anchor = stackalloc byte[capacity];
         float scale;
         int both;
-        if (_hand(View, appearance, slot, baseItem, anchor, capacity, &scale, &both) != 1 ||
+        if (_hand(View, actorId, appearance, slot, baseItem, anchor, capacity, &scale, &both) != 1 ||
             both is not (0 or 1) || scale <= 0 || !float.IsFinite(scale))
-            throw new InvalidOperationException("Invalid NUI creature hand inputs.");
+            throw new InvalidOperationException("Invalid NUI creature equipment inputs.");
         Span<int> rows = stackalloc int[RadialIcons.PltRows];
         int count = ReadItemPalette(baseItem, models, colors, rows, false, out _, out bool layered);
-        if (count < 0) throw new InvalidOperationException("Missing NUI hand item inputs.");
+        if (count < 0) throw new InvalidOperationException("Missing NUI equipment item inputs.");
         return (Marshal.PtrToStringUTF8((nint)anchor)!, scale, rows[..count].ToArray(), layered, both != 0);
     }
 

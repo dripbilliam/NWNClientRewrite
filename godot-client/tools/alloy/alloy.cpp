@@ -54,7 +54,7 @@ using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
 using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*, int*, char*, uint32_t*);
-using NuiHand = int (*)(int64_t, int, uint32_t, int, char*, int, float*, int*);
+using NuiHand = int (*)(int64_t, uint32_t, int, uint32_t, int, char*, int, float*, int*);
 struct NuiWornInput {
  int64_t owner_native, owner_known, item_native, item_known;
  uint32_t owner, slot;
@@ -1569,13 +1569,14 @@ int nui_worn(int64_t view, uint32_t item, NuiWornInput* out) noexcept {
  } catch (...) { return -1; }
 }
 
-int nui_hand(int64_t view, int appearance, uint32_t slot, int base_item, char* anchor, int capacity,
+int nui_hand(int64_t view, uint32_t actor_id, int appearance, uint32_t slot, int base_item, char* anchor, int capacity,
              float* scale, int* occupies_both) noexcept {
  try {
   if (!current_chat(view) || !anchor || capacity <= 0 || !scale || !occupies_both) return -1;
-  Variant row(static_cast<int64_t>(appearance)), hand(static_cast<int64_t>(slot)), base(static_cast<int64_t>(base_item));
-  GDExtensionConstVariantPtr args[] = {row.data, hand.data, base.data};
-  Variant result(*chat_owner, "nui_hand", args, 3);
+  Variant actor(static_cast<int64_t>(actor_id)), row(static_cast<int64_t>(appearance)),
+          hand(static_cast<int64_t>(slot)), base(static_cast<int64_t>(base_item));
+  GDExtensionConstVariantPtr args[] = {actor.data, row.data, hand.data, base.data};
+  Variant result(*chat_owner, "nui_hand", args, 4);
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
       Variant(result, "size", nullptr, 0).integer() != 3) return -1;
   Variant name(result, 0), size(result, 1), both(result, 2);

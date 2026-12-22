@@ -326,6 +326,10 @@ static func hand_attachment(appearance_row: Dictionary, planner, slot: int, base
 		return {}
 	return {"anchor":anchor, "scale":planner.number(appearance_row.get("WEAPONSCALE", "1")), "both":both}
 
+static func helmet_attachment(object: Dictionary, appearance_row: Dictionary, planner) -> Dictionary:
+	var field := "HELMET_SCALE_F" if int(object.appearance.get("gender", 0)) == 1 else "HELMET_SCALE_M"
+	return {"anchor":"head_g", "scale":planner.number(appearance_row.get(field, "1")), "both":false}
+
 func equipment(object: Dictionary,appearance_row: Dictionary,planner) -> Array:
 	var output: Array=[]
 	for slot: int in [16, 32]:
@@ -336,8 +340,8 @@ func equipment(object: Dictionary,appearance_row: Dictionary,planner) -> Array:
 		if hand.both: break
 	var helmet: Dictionary=planner.equipped(object,1)
 	if not helmet.is_empty():
-		var field:="HELMET_SCALE_F" if int(object.appearance.get("gender",0))==1 else "HELMET_SCALE_M"
-		output.append_array(item_descriptors(helmet.item,"head_g",planner.number(appearance_row.get(field,"1")),0,int(object.id)))
+		var attachment := helmet_attachment(object, appearance_row, planner)
+		output.append_array(item_descriptors(helmet.item, attachment.anchor, attachment.scale, 0, int(object.id)))
 	return output
 func build_plans() -> void:
 	for object in objects:_plan_object(object)

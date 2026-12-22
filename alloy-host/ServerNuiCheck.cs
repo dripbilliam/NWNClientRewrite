@@ -117,12 +117,15 @@ internal sealed class ServerNuiProbe
         int viewIndex = -1;
         var rightModels = new List<string>();
         var liveRight = new List<string>();
+        // CX part indices are absolute in the scene database. Each root
+        // (including the preview) has its own index for the same node.
+        int liveAnchor = live.Length == 0 ? -1 : DbAnim.PartByName(live[0], "rhand");
+        bool LiveWeapon(int i) => i > 0 && liveAnchor >= 0 && SceneDb.ObjAttachTo[live[i].Index] == live[0] &&
+            SceneDb.ObjAttachPart[live[i].Index] == liveAnchor;
         if (live.Length != 0)
         {
-            int anchor = DbAnim.PartByName(live[0], "rhand");
-            for (int i = 1; anchor >= 0 && i < live.Length; i++)
-                if (SceneDb.ObjAttachTo[live[i].Index] == live[0] && SceneDb.ObjAttachPart[live[i].Index] == anchor)
-                    liveRight.Add(names[i]);
+            for (int i = 1; i < live.Length; i++)
+                if (LiveWeapon(i)) liveRight.Add(names[i]);
             if (liveRight.Count == 3) check.FirstBody ??= live;
         }
         bool sameBody = check.FirstBody != null && live.SequenceEqual(check.FirstBody);
@@ -205,7 +208,10 @@ internal sealed class ServerNuiProbe
                     forearmModel = SceneDb.ObjModel[copy.Index]?.Name;
                     forearmRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(copy, layer)).ToArray();
                 }
-                if (changedHead && originalIndex == liveHeadIndex) ++originalIndex;
+                // A helmet can follow a compound hand item in the original
+                // admission. Match unaffected pieces in their original order.
+                while (originalIndex < live.Length && (changedHead && originalIndex == liveHeadIndex ||
+                    bound && LiveWeapon(originalIndex))) ++originalIndex;
                 if (!matches || originalIndex >= live.Length) continue;
                 DbId original = live[originalIndex++];
                 if (!SceneDb.Objects.Valid(original) || SceneDb.ObjScene[copy.Index] == SceneDb.ObjScene[original.Index] ||
