@@ -176,7 +176,8 @@ function verify(report, value) {
   const items = image => positive(image?.helmTexture) && positive(image.helmUses) && image.helmPlt === true &&
    image.helmRows?.join(',') === '0,256,517,774,1027,1028,1281,1282,1536,1536' &&
    positive(image.equippedTexture) && positive(image.equippedUses) && image.equippedBound === true &&
-   [1,3].includes(image.equippedParts?.length) && image.equippedTexture !== image.helmTexture;
+   image.suppliedBase === 16 && image.suppliedModels === 19 && image.suppliedColors === 6 &&
+   image.equippedParts?.length === 1 && image.equippedParts[0] === 'gi_armor01' && image.equippedTexture !== image.helmTexture;
   if (!p.helmImage || !p.equippedImage || !p.equippedBound || !items(model) || !items(seen) || !items(resumed) ||
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||

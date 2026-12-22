@@ -166,9 +166,9 @@ internal sealed class ServerNuiProbe
                 int end = first + SceneDb.ObjPartCount[_helm.Index];
                 for (int p = first; p < end; p++)
                 {
-                    int raw = SceneDb.PartTexId[p * CX.Alloy.Seam.PartSlots.Slots];
-                    if (raw == 0) continue;
-                    var tex = new TexId((uint)raw);
+                    int recipe = SceneDb.PartRecipe[p];
+                    if (recipe < 0) continue;
+                    var tex = SceneDb.PartTex(p, recipe, 0);
                     helmPlt |= TexRegistry.KindOf(tex) == TexKind.Plt && TexRegistry.ResrefOf(tex) == "helm_001";
                 }
             }

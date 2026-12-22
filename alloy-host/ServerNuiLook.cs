@@ -13,6 +13,8 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput
     private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> _lookIcon;
     private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
 
+    public NuiItemIcons.IKnownItem? Item(uint clientId) => LiveClient.NuiItemAppearance(clientId);
+
     public NuiItemIcons.LookRow Row(int baseItem)
     {
         const int capacity = 256;

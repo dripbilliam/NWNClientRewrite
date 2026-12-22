@@ -50,10 +50,15 @@ func _sword(probe: Dictionary) -> bool:
 			and probe.swordParts == ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
 
 func _item_models(probe: Dictionary) -> bool:
+	# JSON transports numbers as floats. Compare each exact numeric value.
+	var expected := [0, 256, 517, 774, 1027, 1028, 1281, 1282, 1536, 1536]
+	if probe.helmRows.size() != expected.size(): return false
+	for i in expected.size():
+		if probe.helmRows[i] != expected[i]: return false
 	return probe.helmPlt and probe.helmTexture > 0 and probe.helmUses > 0 \
-			and probe.helmRows == [0, 256, 517, 774, 1027, 1028, 1281, 1282, 1536, 1536] \
 			and probe.equippedBound and probe.equippedTexture > 0 and probe.equippedUses > 0 \
-			and probe.equippedParts.size() in [1, 3] and probe.equippedTexture != probe.helmTexture
+			and probe.suppliedBase == 16 and probe.suppliedModels == 19 and probe.suppliedColors == 6 \
+			and probe.equippedParts == ["gi_armor01"] and probe.equippedTexture != probe.helmTexture
 
 func _interact(ui, native: Dictionary) -> void:
 	var probe: Dictionary = native.probe

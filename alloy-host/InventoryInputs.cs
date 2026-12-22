@@ -101,7 +101,8 @@ internal sealed partial class LiveArea
     }
 }
 
-internal sealed record InventoryAppearance(int BaseItem, byte Gender, ushort[] Models, byte[] Colors);
+internal sealed record InventoryAppearance(int BaseItem, byte Gender, ushort[] Models, byte[] Colors)
+    : CX.Services.Nui.NuiItemIcons.IKnownItem;
 
 internal sealed class InventoryConnection
 {
