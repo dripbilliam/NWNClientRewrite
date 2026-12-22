@@ -533,6 +533,10 @@ Self-approved #57 standalone ServerPing endpoint and worker lifetime after verif
 
 After a verified pre-change push, allow only ServerPing on the separate standalone branch to use the accepted peer's resolved IPv4 endpoint and own an interruptible worker lifetime. End its work on disable or withdrawal, retire any in-flight socket, clear the previous reply and wait for shutdown before another admission. Preserve CX's parser, protocol, reply check, display, bake cadence, game gate and original executable startup. No timing capture, standalone replacement overlay, or alteration of the pinned source.
 
+Proposed #58 standalone movie admission, decoded frame input and release. Tried CX's native symbol preflight with unchanged standalone 1abb9c30 in the isolated installed-content host. SymbolMap.Require returned false separately for MovieShowFrame, GlDirectCreateSubTexture, ScreenWidth and ScreenHeight. Vulkan and the movie knob were active. No Movie.frame was registered. HookService.Install uses that same resolver and returns null before the registration in MovieService.Initialize. MovieFrame.RgbaVk also requires the original GL upload hook and Draw dereferences original-game screen symbols. Supplying decoded pixels alone cannot enter either private callback. Supplying invented pointers, writing private state or presenting the picture ourselves would violate ownership.
+
+After a verified pre-change push, allow only the separate standalone CX movie entry to share Initialize and its frame callbacks, accept the real decoder's tight RGBA rows and actual screen dimensions instead of the two unavailable hooks and globals, report refused draws and own cancellation and release of pending, staged and device resources. Keep the original game path, MovieRows, Stage, DrawPending, letterbox fit, Vulkan upload, shaders, command recording, UI suppression and presentation order. NWNAnalog supplies decoded data, media clock, audio and skips. No substitute quad or fallback.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
