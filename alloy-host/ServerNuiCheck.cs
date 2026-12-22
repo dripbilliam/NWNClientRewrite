@@ -105,6 +105,11 @@ internal sealed class ServerNuiProbe
         bool matches = false, rendered = false, headBound = false;
         int rightHandParts = 0;
         string wear = ServerPolicy.Str("model." + key + ".wear", "");
+        var refusal = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
+            e.Key == "model." + key + ".wear");
+        string? headModel = null, liveHead = null;
+        bool separateHead = false;
+        ushort[]? headRows = null;
         bool requested = NuiModelGear.TryItemId(wear, out uint sourceId);
         var source = requested ? LiveClient.NuiItemAppearance(sourceId) : null;
         bool held = requested && LiveClient.NuiTrialWorn(sourceId);
@@ -149,8 +154,27 @@ internal sealed class ServerNuiProbe
                 freshOwner = !check.FirstHand.TryGetTarget(out var first) || !ReferenceEquals(first, source);
             }
             int rightDelta = bound ? 3 - liveRight.Count : 0;
-            matches = pieces.Length == live.Length + rightDelta + (wear.StartsWith("@look:", StringComparison.Ordinal) ? 1 : 0);
+            matches = true;
             var head = view.Head == 0 ? default : CX.Alloy.Seam.Facade.ObjectId(view.Head);
+            if (!head.IsNull)
+            {
+                headModel = SceneDb.ObjModel[head.Index]?.Name;
+                headRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(head, layer)).ToArray();
+                separateHead = head != _helm && !live.Contains(head);
+            }
+            int liveHeadIndex = -1;
+            if (live.Length > 0)
+            {
+                int anchor = DbAnim.PartByName(live[0], "head_g");
+                for (int i = 1; anchor >= 0 && i < live.Length; i++)
+                    if (SceneDb.ObjAttachTo[live[i].Index] == live[0] && SceneDb.ObjAttachPart[live[i].Index] == anchor)
+                    {
+                        liveHead = names[i];
+                        liveHeadIndex = i;
+                    }
+            }
+            bool changedHead = headModel != null && liveHeadIndex >= 0 && headModel != liveHead;
+            int originalIndex = 0;
             int headAnchor = DbAnim.PartByName(pieces[0], "head_g");
             int rightAnchor = DbAnim.PartByName(pieces[0], "rhand");
             int forearm = DbAnim.PartByName(pieces[0], "lforearm");
@@ -159,8 +183,12 @@ internal sealed class ServerNuiProbe
                 DbId copy = pieces[i];
                 if (!SceneDb.Objects.Valid(copy) || live.Contains(copy))
                     throw new InvalidOperationException("The preview borrowed an actor part or kept a retired one.");
-                if (headAnchor >= 0 && copy == head && SceneDb.ObjAttachPart[copy.Index] == headAnchor)
+                if (headAnchor >= 0 && copy == head && SceneDb.ObjAttachTo[copy.Index] == pieces[0] &&
+                    SceneDb.ObjAttachPart[copy.Index] == headAnchor)
+                {
                     headBound = true;
+                    if (changedHead) continue;
+                }
                 if (rightAnchor >= 0 && SceneDb.ObjAttachTo[copy.Index] == pieces[0] &&
                     SceneDb.ObjAttachPart[copy.Index] == rightAnchor)
                 {
@@ -177,13 +205,15 @@ internal sealed class ServerNuiProbe
                     forearmModel = SceneDb.ObjModel[copy.Index]?.Name;
                     forearmRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(copy, layer)).ToArray();
                 }
-                if (!matches || i >= live.Length) continue;
-                DbId original = live[i];
+                if (changedHead && originalIndex == liveHeadIndex) ++originalIndex;
+                if (!matches || originalIndex >= live.Length) continue;
+                DbId original = live[originalIndex++];
                 if (!SceneDb.Objects.Valid(original) || SceneDb.ObjScene[copy.Index] == SceneDb.ObjScene[original.Index] ||
                     !ReferenceEquals(SceneDb.ObjModel[copy.Index], SceneDb.ObjModel[original.Index])) matches = false;
                 for (int layer = 0; matches && layer < PltColors.Layers; ++layer)
                     if (PltColors.Row(copy, layer) != PltColors.Row(original, layer)) matches = false;
             }
+            matches &= pieces.Length == live.Length + rightDelta + forearmParts;
             if (DbAnim.RunCount(pieces[0]) > 0)
             {
                 var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(pieces[0], 0));
@@ -199,6 +229,7 @@ internal sealed class ServerNuiProbe
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, handEmpty, disclosed = source != null,
+            headModel, liveHead, headRows, separateHead, rejectedWear = refusal != null, reason = refusal?.Reason,
             baseItem = source?.BaseItem, freshOwner };
     }
 

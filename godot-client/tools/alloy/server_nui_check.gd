@@ -344,7 +344,8 @@ func _interact(ui, native: Dictionary) -> void:
 		"borrow":
 			result.borrowPlayer = probe.actor
 			result.borrowNpc = probe.npc
-			if not _redressed(probe.actor, "Player", result.actorWorn) or probe.actor.wear != "" \
+			if not _redressed(probe.actor, "Player", result.actorWorn) or probe.actor.wear != "zz" \
+					or not probe.actor.rejectedWear or probe.actor.waiting or not probe.actor.handEmpty \
 					or probe.actor.forearmParts != 0 or probe.actor.rightModels != DAGGER: return
 			if not _dagger(probe.npc, result.actorNpc, false): return
 		"withdraw":
@@ -412,8 +413,12 @@ func _interact(ui, native: Dictionary) -> void:
 				if probe.npc.pieces != 0 or probe.npc.retired <= result.clearNpc.retired: return
 				result.actorRemoved = probe.actor
 				if probe.itemWorn or not probe.equippedBound: return
+				if probe.actor.wear.begins_with("@look:0011") and probe.actor.rejectedWear:
+					_fail("CX refused the helmet in the player preview")
+					return
 				if not _actor_image(probe.actor, "Player", result.clearPlayer) or probe.actor.originalOutfit: return
-				if probe.actor.wear != "" or probe.actor.forearmParts != 0: return
+				if probe.actor.headModel != "helm_001" or not probe.actor.headBound or not probe.actor.separateHead \
+						or probe.actor.liveHead == probe.actor.headModel or probe.actor.forearmParts != 0: return
 				if probe.retiredEquippedPieces <= result.beforeMove.retired: return
 				if probe.itemDisclosed:
 					if probe.itemAdmissions <= result.beforeMove.admissions or probe.currentUses < 2 or not _item_models(probe): return
@@ -423,6 +428,7 @@ func _interact(ui, native: Dictionary) -> void:
 			if result.has("model"):
 				result.actorBack = probe.actor
 				if not _actor_image(probe.actor, "Creature", result.actorRemoved) or not probe.actor.originalOutfit: return
+				if probe.actor.wear != "" or probe.actor.headModel != result.actorWorn.headModel: return
 				result.afterReturn = _item_state(probe)
 				if probe.blankTarget != "model:nwn_absent_56" or probe.blankTexture != 0 or probe.blankRetired <= result.blank.retired: return
 				if not _hound(probe) or probe.houndRetired <= result.idle.retired: return

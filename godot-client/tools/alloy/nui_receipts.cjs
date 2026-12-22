@@ -7,6 +7,7 @@ const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
 const missingSword = 'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101';
 
+const helmLook = '@look:001100000001' + '0000'.repeat(18) + '010203040506';
 const shieldLook = '@look:00390000000b' + '0000'.repeat(18) + '010101010101';
 
 function attach(report, session, connection, Reader, readNuiJson, current) {
@@ -131,7 +132,15 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     }
    } else {
     const type = text(), element = text(), index = r.readInt();
-    readNuiJson(r);
+    const payload = readNuiJson(r);
+    if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
+        payload[1] === 'model.missing_sword.wear') {
+     const route = live.id === 'root' && element === 'cx' && index === -1 && payload.length === 4 && payload[0] === 'model';
+     if (payload[2] === 'zz') requireStep('badWearRefused', route && p.actorWearRemoved &&
+       p.checkValues.length === 2 && payload[3] === 'neither an @look: string nor a hex object id');
+     else requireStep('helmetRefused', route && p.actorWearHelm && p.row && !p.next &&
+       helmLook.startsWith(payload[2]) && payload[2].length >= 64 && payload[3] === 'no standalone hand model');
+    }
     if (type === 'open' && live.id === 'root') requireStep('open', element === '_window_' && index === -1);
     if (type === 'range' && live.id === 'root' && element === 'rows') p.rangeEvents++;
     if (type === 'click') {
@@ -251,9 +260,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'actor_wear') {
      if (!report.serverNuiModelFixture || !p.actorWearBound) reject();
      if (!p.check) requireStep('actorWearEmpty', value === '');
-     else if (p.row) requireStep('actorWearCleared', !p.next && p.actorWearRestored && value === '');
+     else if (p.row && !p.next) requireStep('actorWearHelm', p.actorWearRestored && value === helmLook);
+     else if (p.next) requireStep('actorWearCleared', p.actorWearHelm && value === '');
      else if (p.checkValues.length === 1) requireStep('actorWearShield', p.actorWearEmpty && value === shieldLook);
-     else if (p.checkValues.length === 2) requireStep('actorWearRemoved', p.actorWearShield && value === '');
+     else if (p.checkValues.length === 2) requireStep('actorWearRemoved', p.actorWearShield && value === 'zz');
      else if (p.checkValues.length === 3) observeSword(value);
      else requireStep('actorWearRestored', p.checkValues.length === 5 && p.actorWearSword && p.dollWearCleared && value === shieldLook);
     }
@@ -359,14 +369,17 @@ function verify(report, value) {
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
-  const actor = (v, kind, prior, shield = false, weapon = false) => v?.kind === kind && v.live > 1 && v.matches &&
+  const actor = (v, kind, prior, shield = false, weapon = false, expected = '') => v?.kind === kind && v.live > 1 && v.matches &&
    (weapon ? v.requested && v.bound && v.disclosed && !v.waiting && !v.held && !v.handEmpty && v.baseItem === 1 :
-    v.wear === (shield ? shieldLook : '')) &&
+    v.wear === (shield ? shieldLook : expected)) &&
    v.pieces === v.live + Number(shield) + (weapon ? 3 - v.liveRight.length : 0) &&
    v.forearmParts === Number(shield) && (shield ? !!v.forearmModel : v.forearmModel === null) &&
    v.moving && v.idle && v.clip === v.idle && v.rendered && positive(v.texture) &&
    v.retired > (prior?.retired ?? -1) && v.uses > (prior?.uses ?? 0);
-  if (!p.actorWearCleared || !p.equipmentTarget || !actor(trial?.actorWorn, 'Player', null, true) || !actor(trial.actorRemoved, 'Player', trial.actorWorn) ||
+  if (!p.actorWearCleared || !p.equipmentTarget || !actor(trial?.actorWorn, 'Player', null, true) || !actor(trial.actorRemoved, 'Player', trial.actorWorn, false, false, helmLook) ||
+      !p.badWearRefused || p.helmetRefused || !p.actorWearHelm || !trial.actorRemoved.headBound || trial.actorRemoved.headModel !== 'helm_001' ||
+      trial.actorRemoved.liveHead === 'helm_001' || !trial.actorRemoved.separateHead || trial.actorRemoved.rejectedWear ||
+      trial.actorRemoved.headRows?.join() !== seen.helmRows?.join() || trial.actorBack.headModel !== trial.actorWorn.headModel ||
       !actor(trial.actorBack, 'Creature', trial.actorRemoved) || !trial.actorWorn.originalOutfit ||
       trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
       ![seen,resumed].every(v => v?.actor?.kind === 'Creature' && v.actor.equipmentTarget === true && !v.actor.rendered && v.actor.texture === 0 &&
@@ -391,7 +404,8 @@ function verify(report, value) {
    image.bound === hasItem && image.handEmpty === !hasItem && image.held === hasItem && image.disclosed === hasItem;
   if (p.checkValues?.join() !== 'true,false,true,false,true' || !p.dollWearBound || !p.dollWearEmpty ||
       !p.actorWearRemoved || !p.dollWearDagger || !p.daggerHeld || !p.daggerWithdrawn || !p.daggerRestored ||
-      !p.dollWearCleared || !p.actorWearRestored || !actor(borrowPlayer,'Player',trial.actorWorn) ||
+      !p.dollWearCleared || !p.actorWearRestored || !actor(borrowPlayer,'Player',trial.actorWorn,false,false,'zz') ||
+      !borrowPlayer.rejectedWear || borrowPlayer.waiting || !borrowPlayer.handEmpty || withdrawPlayer.rejectedWear ||
       !borrowPlayer.sameBody || borrowPlayer.texture !== trial.actorWorn.texture ||
       borrowPlayer.viewIndex !== trial.actorWorn.viewIndex || borrowPlayer.usesSinceBuild < 2 ||
       trial.actorWorn.forearmModel !== 'ashto_011' || borrowPlayer.liveRight?.join() !== dagger ||

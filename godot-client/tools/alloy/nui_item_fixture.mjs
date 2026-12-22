@@ -32,6 +32,8 @@ function assemble(source, steps, start, end, body, expectedGuards) {
   return code;
 }
 
+const helmLook = '@look:001100000001' + '0000'.repeat(18) + '010203040506';
+
 function chat(source, api, swordLook, withModel) {
   const steps = [...parseNcs(source).instructions.values()];
   const root = steps.findIndex((step, i) => step.value === 'root' && steps[i - 1]?.value === 'godot_nui');
@@ -71,7 +73,7 @@ function chat(source, api, swordLook, withModel) {
       row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: { bind: 'actor_target' }, wear: { bind: 'actor_wear' }, size: '48x96' } } });
-      const helm = 'item:@look:001100000001' + '0000'.repeat(18) + '010203040506';
+      const helm = 'item:' + helmLook;
       row.children.push({ type: 'image', id: 'model_helm', value: '@model:helm',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: helm, size: '60x60' } } });
@@ -261,7 +263,8 @@ function wearWatch(script, player, right, creatureType, itemType, longsword, shi
       }));
     }, () => {
       stage(1, advance => equipped(() => {
-        script.bindText(player, 'actor_wear', '');
+        // CX's malformed-token case. The previous shield must retire.
+        script.bindText(player, 'actor_wear', 'zz');
         script.bindText(player, 'sample_target', 'app:127');
         script.bindText(player, 'doll_wear', call('ObjectToString', item));
         advance();
@@ -280,7 +283,7 @@ function equipmentClick(script, player, chest, element) {
   const saved = call('GetLocalObject', module, chestKey);
   const worn = call('GetItemInSlot', chest, player);
   script.whenEqual(call('NuiGetEventWindow'), call('NuiFindWindow', player, 'root'), 0x20, () => {
-    if (element === 'row') script.bindText(player, 'actor_wear', '');
+    script.bindText(player, 'actor_wear', element === 'row' ? helmLook : '');
     script.bindText(player, 'hound_pose', element === 'row' ? '1' : 'ctaunt');
     script.bindText(player, 'doll_target', element === 'row' ? 'app:6' : 'model:nwn_absent_56');
     script.ifThen(call('GetIsObjectValid', saved), () => {
