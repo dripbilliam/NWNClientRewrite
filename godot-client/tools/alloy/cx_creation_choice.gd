@@ -174,11 +174,13 @@ func _help_changed() -> void:
 	presented = false
 
 func _labels(first := false) -> String:
-	if first or _text_revision != text_owner.revision:
+	if first or _text_revision != text_owner.revision or (not level_stage.is_empty() and _help_revision != data_text.revision):
 		for slot in _caption_slots():
 			var ref: Variant = ClassDB.class_call_static(BACKEND, &"pre_browser_ref", view, slot)
 			if not ref is int or ref < 0: return "Invalid CX creation choice caption reference"
-			var issue := _label(slot, text_owner.raw({"strRef":ref}))
+			var caption: String = text_owner.raw({"strRef":ref})
+			if slot == 4 and not level_stage.is_empty(): caption = _front.level_caption(scope, caption)
+			var issue := _label(slot, caption)
 			if not issue.is_empty(): return issue
 	_text_revision = text_owner.revision
 	if not _has_help: return ""

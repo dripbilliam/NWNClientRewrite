@@ -12,6 +12,7 @@ const SKILL_UP := 3000
 const RANK := 4000
 
 var busy := false
+var _status_help := false
 var selected := -1
 var _rows_dirty := true
 var _rank_changes: Dictionary = {}
@@ -22,7 +23,7 @@ func setup(creator, frontend, text, base_catalog) -> void:
 func set_context(value: Dictionary, recommended: bool, active_text, ticket: Array) -> void:
 	if _closed: return
 	bind_edits(value, recommended, active_text, ticket)
-	catalog = _creator.ui.catalog
+	if level_stage.is_empty(): catalog = _creator.ui.catalog
 	selected = -1
 
 func _catalog_current() -> bool:
@@ -35,16 +36,24 @@ func _phase_current() -> bool:
 func dismiss() -> void:
 	super.dismiss()
 	busy = false
+	_status_help = false
 	_lists[0].top = 0
 	_rank_changes.clear()
 
-func set_busy(value: bool) -> void:
+func set_busy(value: bool, message: String = "") -> void:
 	if not is_current() or busy == value: return
 	retire_input()
 	busy = value
+	if level_stage == "skills":
+		_status_help = not message.is_empty()
+		help_prefix = message
+		if not _status_help: show_help()
+		_shown_help.clear()
+		presented = false
 
 func _blocked() -> bool:
-	return busy or super._blocked()
+	# Level Up retains Cancel and Escape during recommendation.
+	return (busy and level_stage.is_empty()) or super._blocked()
 
 func update_model(value: Dictionary) -> void:
 	if not is_current(): return
@@ -72,13 +81,14 @@ func _caption_slots() -> Array:
 	return [0, 1, 2, 4, 11, 12, 13]
 
 func _help_sources() -> Array:
-	if not model.get("ready", false): return [-1, -1]
+	if _status_help or not model.get("ready", false): return [-1, -1]
 	if selected < 0: return SkillText.GENERAL.duplicate()
 	var entry: Dictionary = model.entries[selected]
 	return [int(entry.title), int(entry.description)] if entry.enabled else SkillText.UNAVAILABLE.duplicate()
 
 func show_help() -> void:
 	if selected < 0 or not model.get("ready", false): return
+	_status_help = false
 	var entry: Dictionary = model.entries[selected]
 	var prefix := ""
 	if entry.enabled:
@@ -157,7 +167,7 @@ func _list_index(slot: int) -> int:
 	return super._list_index(slot)
 
 func _is_button(slot: int) -> bool:
-	if busy or not model.get("ready", false): return false
+	if busy or not model.get("ready", false): return level_stage == "skills" and slot == 1
 	if slot in [0, 1]: return true
 	if slot == 2: return can_recommend
 	if slot < ROW or slot >= RANK + model.entries.size(): return false

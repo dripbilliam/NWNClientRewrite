@@ -1047,8 +1047,15 @@ async function finish(reason){
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
    if(report.levelClassTrial){
     const e=report.levelClassTrial,begin=e.operations[0],cancel=e.operations[1];
-    const level=first?.levelClass,attributes=level?.attributes;
+    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills;
     report.levelClassVerified=!!(functionalOnly&&level?.success===true&&level.staleRejected===true&&
+     (!run.includes('-skills-')||attributes?.success===true&&skills?.success===true&&
+      skills.view>attributes.view&&skills.attributesStale===true&&skills.staleRejected===true&&
+      skills.titleBytes>0&&skills.title?.context===skills.title?.prefixed&&
+      skills.title?.expected===skills.titleBytes&&skills.rows>0&&skills.helpBytes>0&&skills.cost>0&&skills.baselineProtected===true&&
+      skills.spentRank===skills.baseRank+1&&skills.refundedRank===skills.baseRank&&
+      skills.spentPoints+skills.cost===skills.beforePoints&&skills.refundedPoints===skills.beforePoints&&
+      (!skills.canRecommend||skills.recommendedPoints+skills.recommendedSpent===skills.beforePoints))&&
      level.actor===first.partyInput?.owner&&level.rows>0&&level.refused!==level.eligible&&report.publicConnections===0&&
      (!run.includes('-attributes-')||attributes?.success===true&&attributes.classStale===true&&
       attributes.duplicateBlocked===true&&attributes.wrongRefundBlocked===true&&attributes.staleRejected===true&&

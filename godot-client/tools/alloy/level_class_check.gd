@@ -4,6 +4,8 @@ extends RefCounted
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Sheet = preload("res://tools/alloy/sheet_check.gd")
 const AttributeText = preload("res://systems/native_data/creation_attributes_text.gd")
+const SkillText = preload("res://systems/native_data/creation_skill_text.gd")
+const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 
 static func _record_key(desktop, window: Window) -> bool:
 	var bindings = desktop.owner_ui.key_bindings
@@ -147,6 +149,170 @@ static func _attributes(check, world, visit: Dictionary, owner, before: Array) -
 				return ""
 	return "Level Attributes interrupted"
 
+static func _skill_index(model: Dictionary) -> int:
+	# Prefer a rank already owned by this character to exercise the refund floor.
+	var first := -1
+	for index in model.entries.size():
+		var entry: Dictionary = model.entries[index]
+		var detail: Dictionary = model.details[entry.id]
+		if not entry.enabled or detail.cost <= 0 or detail.cost > model.points \
+				or detail.rank < 0 or detail.rank >= detail.maximum: continue
+		if detail.rank > 0: return index
+		if first < 0: first = index
+	return first
+
+static func _skill_rows(model: Dictionary, native: Dictionary) -> bool:
+	if native.count != model.entries.size() or native.rows.size() != native.count or native.list <= 0 \
+			or native.scene <= 0 or native.camera <= 0 or native.step <= 0 or native.viewport <= 0:
+		return false
+	for index in model.entries.size():
+		var entry: Dictionary = model.entries[index]
+		var row: Dictionary = native.rows[index]
+		if row.index != index or row.enabled != entry.enabled or row.button <= 0 or row.nameText <= 0 \
+				or row.parent != (native.list if index == 0 else native.rows[index - 1].button) \
+				or row.icon.to_lower() != entry.icon or row.rankText <= 0 or row.up <= 0 or row.down <= 0 \
+				or row.upParent != row.button or row.downParent != row.button or row.rankParent != row.button \
+				or row.rank != str(int(model.details[entry.id].rank)):
+			return false
+	return true
+
+static func _skills(check, world, visit: Dictionary, owner, before: Array) -> String:
+	var session = check.session
+	var runtime = owner.source_runtime
+	var draft = runtime.source_owner
+	var front = runtime.frontend
+	var proof: Dictionary = visit.levelClass
+	var evidence := {"success":false, "step":"opening"}
+	proof.skills = evidence
+	while check.is_processing() and not session.closing:
+		await RenderingServer.frame_post_draw
+		if not check._same_visit(world, visit) or session.closing or owner.token != proof.token \
+				or not runtime.owns() or not owner.ui.wanted or owner.ui.visible or owner.ui.body != null \
+				or owner.submitting or before != _facts(owner.desktop):
+			return "Level Skills lost the original request or changed the actor"
+		if front.stage != "skills" or draft.class_id != proof.recommended \
+				or draft.attributes.selected != proof.attributes.recommended or not draft.current(front.ticket):
+			return "Level Skills lost the accepted class, ability or ticket"
+		var pane = front.alloy_dialog()
+		if pane == null or not pane.available() or pane.busy or draft.recommendation_pending: continue
+		var draw: Dictionary = session._alloy_renderer.stats()
+		var panel: Variant = draw.get("levelPanel")
+		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
+		if pane is Control or "icons" in pane or "ranks" in pane or pane.level_stage != "skills" \
+				or not pane.modal_lease.admits() or not draw.levelShown or draw.get("preBrowser") != null \
+				or panel.role != 24 or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.issued <= 0 \
+				or not panel.get("skills") is Dictionary or (evidence.has("view") and pane.view != evidence.view):
+			return "Level Skills did not retain the active CX modal"
+		var native: Dictionary = panel.skills
+		var model: Dictionary = pane.model
+		if not model.get("ready", false) or model != draft.skills.compose(draft.tables, draft.text) \
+				or native.points != str(int(model.points)) or native.cost != pane.cost or native.selected != pane.selected \
+				or not _skill_rows(model, native):
+			return "Level Skills rows, selection, cost or points differ from the live draft"
+		var controls := {}
+		for control in panel.controls: controls[int(control.slot)] = control
+		if not native.clipped or not controls[4].drawn or not controls[9].drawn: continue
+		evidence.presents = panel.presents
+		if evidence.step == "opening":
+			if pane.view == proof.attributes.view or not _stale(proof.attributes.view) or pane.selected != -1 \
+					or native.cost != "" or draft.skills.ranks != draft.skills.baseline or model.points != draft.skills.initial_points:
+				return "Attributes did not retire into a fresh Skills draft"
+			var ref: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_ref", pane.view, 4)
+			if ref != 396: return "Missing installed Skills title"
+			var base: String = pane.text_owner.raw({"strRef":ref})
+			var payload: Dictionary = runtime.source_title_payload(front.ticket)
+			var title := base
+			if payload.ready:
+				var composed := preload("res://systems/native_data/level_up_title_context.gd").compose(
+						payload.parts, payload.classes, base, payload.tables, payload.text)
+				if not composed.ready or composed.text == base: return "Could not compose disclosed Skills title"
+				title = composed.text
+			elif runtime.source_title_context.captured_name != null or payload.reason != "Received name branch was not supplied.":
+				return "Unexpected Level Skills title context"
+			var encoded := Encoding.encode(title, 0, true, true)
+			evidence.title = {"context":payload.ready, "reason":payload.get("reason", ""),
+					"base":base.length(), "prefixed":title != base, "expected":encoded.bytes.size() if encoded.ready else -1,
+					"actual":panel.titleBytes, "text":controls[4].text}
+			if base.is_empty() or title != front.level_caption(front.ticket, base) or not encoded.ready or controls[4].text <= 0 \
+					or panel.titleBytes != encoded.bytes.size():
+				return "Level Skills did not publish the current contextual title"
+			var choice := _skill_index(model)
+			if choice < 0: return "No affordable skill below maximum rank"
+			var id: int = model.entries[choice].id
+			var detail: Dictionary = model.details[id]
+			evidence.merge({"view":pane.view, "attributesStale":true, "titleBytes":panel.titleBytes,
+					"rows":native.count, "index":choice, "id":id, "baseRank":detail.rank, "maximum":detail.maximum,
+					"cost":detail.cost, "beforePoints":model.points, "canRecommend":pane.can_recommend})
+			evidence.step = "select"
+		var index: int = evidence.index
+		var skill: int = evidence.id
+		var rank: int = model.details[skill].rank
+		if evidence.step == "select":
+			var row: Rect2 = pane.bounds("row:" + str(index))
+			if not row.has_area() or not pane.bounds("up:" + str(skill)).has_area() or not pane.bounds("down:" + str(skill)).has_area():
+				var top: int = pane._lists[0].top
+				for down in [true, false]: Pointer._button(session.root, pane.slot_bounds(28).get_center(), down, MOUSE_BUTTON_WHEEL_DOWN)
+				if pane._lists[0].top == top: return "Could not scroll to the chosen Level Skills row"
+				continue
+			if not session.probe_browser_click(pane, "row:" + str(index), 1000 + index): return "Level Skills row missed"
+			evidence.step = "help"
+			continue
+		if evidence.step == "recommend":
+			if not draft.recommendation_diagnostics.has("skills") or pane._status_help:
+				return "Level Skills recommendation did not return current choices"
+			var spent := 0
+			for entry in model.entries:
+				var detail: Dictionary = model.details[entry.id]
+				var gained: int = draft.skills.ranks[entry.id] - draft.skills.baseline[entry.id]
+				if gained < 0 or (gained > 0 and (not entry.enabled or detail.rank > detail.maximum)):
+					return "Recommendation changed a protected or unavailable skill"
+				spent += gained * int(detail.cost)
+			if model.points < 0 or model.points + spent != evidence.beforePoints:
+				return "Recommendation does not balance against the current skill budget"
+			evidence.recommendedPoints = model.points
+			evidence.recommendedSpent = spent
+			return ""
+		var entry: Dictionary = model.entries[index]
+		var prefix := SkillText.prefix(model.details[skill], pane.data_text)
+		var body := Encoding.encode(prefix + pane.data_text.raw({"strRef":entry.description}), 0, true, true)
+		var live: Dictionary = native.rows[index]
+		if pane.selected != index or entry.id != skill or native.cost != str(evidence.cost) \
+				or pane.help_refs != [entry.title, entry.description] or pane.help_prefix != prefix \
+				or not body.ready or native.help.text <= 0 or native.help.inputBytes != body.bytes.size() \
+				or pane.repeat_slot != -1 or pane.repeat_clock.active:
+			return "Level Skills selection, cost, help or arrow capture did not follow the selected rank"
+		if not controls[10].drawn or live.rankVertices <= 0 or live.nameVertices <= 0 \
+				or not native.help.clipped or native.help.vertices <= 0: continue
+		match evidence.step:
+			"help":
+				if draft.skills.ranks != draft.skills.baseline or model.points != evidence.beforePoints:
+					return "Viewing Skills help spent points"
+				evidence.helpBytes = native.help.inputBytes
+				if not session.probe_browser_click(pane, "up:" + str(skill), 3000 + index): return "Level Skills increment missed"
+				evidence.step = "spent"
+			"spent":
+				if rank != evidence.baseRank + 1 or model.points != evidence.beforePoints - evidence.cost:
+					return "Level Skills charged the wrong rank or points"
+				evidence.spentRank = rank
+				evidence.spentPoints = model.points
+				if not session.probe_browser_click(pane, "down:" + str(skill), 2000 + index): return "Level Skills refund missed"
+				evidence.step = "refunded"
+			"refunded", "protected":
+				if draft.skills.ranks != draft.skills.baseline or model.points != evidence.beforePoints:
+					return "Level Skills refund failed to restore or protect the original ranks"
+				if evidence.step == "refunded":
+					evidence.refundedRank = rank
+					evidence.refundedPoints = model.points
+					if not session.probe_browser_click(pane, "down:" + str(skill), 2000 + index):
+						return "Level Skills second refund missed"
+					evidence.step = "protected"
+				else:
+					evidence.baselineProtected = true
+					if not pane.can_recommend: return ""
+					if not session.probe_browser_click(pane, "recommendbutton", 2): return "Level Skills Recommend missed"
+					evidence.step = "recommend"
+	return "Level Skills interrupted"
+
 static func run(check, world, visit: Dictionary) -> String:
 	if not check.result.functional_only or check.result.endpoint != "127.0.0.1:5135" \
 			or OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") != "1" or not check._same_visit(world, visit):
@@ -277,8 +443,21 @@ static func run(check, world, visit: Dictionary) -> String:
 					if not issue.is_empty(): return issue
 					pane = front.alloy_dialog()
 					if pane == null or not pane.available() or pane.view != proof.attributes.view:
-						return "Attributes did not retain its current view for Cancel"
-					proof.attributes.step = "cancel"
+						return "Attributes did not retain its current view"
+					if "-skills-" in str(session.args.report).get_file():
+						if proof.attributes.recommended < 0 or not pane._is_button(0):
+							return "Skills requires a spent Attributes recommendation"
+						proof.attributes.step = "accepted"
+						proof.step = "skills"
+						if not session.probe_browser_click(pane, "okbutton", 0): return "Level Attributes OK missed"
+						issue = await _skills(check, world, visit, owner, before)
+						if not issue.is_empty(): return issue
+						pane = front.alloy_dialog()
+						if pane == null or not pane.available() or pane.view != proof.skills.view:
+							return "Skills did not retain its current view for Cancel"
+						proof.skills.step = "cancel"
+					else:
+						proof.attributes.step = "cancel"
 				if not session.probe_browser_click(pane, "cancelbutton", 1): return "Level Up Cancel missed"
 				if pane.is_current() or front.wanted or ui.wanted or ui.visible or owner.submitting or owner.token >= 0 \
 						or before != _facts(desktop) or pane.modal_lease.active:
@@ -287,17 +466,22 @@ static func run(check, world, visit: Dictionary) -> String:
 			"retired":
 				if panel != null: continue
 				var retired: int = proof.attributes.view if proof.has("attributes") else proof.view
+				if proof.has("skills"): retired = proof.skills.view
 				if draw.levelRetired != retired or draw.levelShown or not _stale(retired):
 					return "Expected retired Level Up view %s, got %s" % [retired, draw.levelRetired]
 				if proof.has("attributes"):
 					proof.attributes.staleRejected = true
 					proof.attributes.step = "retired"
+				if proof.has("skills"):
+					proof.skills.staleRejected = true
+					proof.skills.step = "retired"
 				proof.staleRejected = true
 				if sheet.wanted and not _record_key(desktop, window): return "Character sheet lost key binding"
 				proof.step = "closed"
 			"closed":
 				if sheet.wanted or draw.get("characterSheet") != null: continue
 				if proof.has("attributes"): proof.attributes.success = true
+				if proof.has("skills"): proof.skills.success = true
 				proof.success = true
 				return ""
 	return "Level Up interrupted"

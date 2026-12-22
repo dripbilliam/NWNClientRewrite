@@ -48,7 +48,8 @@ internal sealed partial class LiveArea
 
         internal int View { get; }
         internal int Role { get; }
-        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes;
+        internal static bool IsLevelRole(int role) => role is ClassChoice or Attributes or Skills;
+        private bool PendingCancel => _levelUp && IsSkillChoice;
 
         internal BrowserPanel(SessionCatalog catalog, int view, int role, bool levelUp = false)
         {
@@ -479,6 +480,7 @@ internal sealed partial class LiveArea
                 IsPortrait && slot >= ChooserRowBase && slot - ChooserRowBase < _chooserRows.Count;
             if (HasRadioChoices != radio.HasValue || radio is < -1 or > 8 || Role == School && radio == -1 ||
                 IsSkillChoice != skill.HasValue || skill is int index && (index < -1 || index >= _chooserCount) ||
+                PendingCancel && pending && (checks & ~2) != 0 ||
                 IsDomains != domains.HasValue || IsSpells != spells.HasValue || spells is { Level: < -1 or >= SpellLevels } ||
                 UsesFeatRows != feats.HasValue || (HasCreationHelp || IsPortrait || UsesFeatRows || IsScrollPopup || IsAssociate || IsInformation) && _requested || IsGender && checks == 3 ||
                 IsList || HasRecord && !IsAssociate || Role is Details or Login or Appearance || !Valid(pressed) || !Valid(hover) ||
@@ -505,7 +507,7 @@ internal sealed partial class LiveArea
             if (IsAssociate) PlaceRecord(x, y, 0, pressed, checks >> 16);
             if (HasChoiceList || IsInformation) PlaceChooserRows(x, y, pressed, hover, pending);
             if (IsPortrait) PlacePortraits(x, y, pressed);
-            if (pending && !IsPackageChoice && !IsSpells) focus = pressed = hover = -1;
+            if (pending && !IsPackageChoice && !IsSpells && !PendingCancel) focus = pressed = hover = -1;
             int marked = radio is >= 0 ? 1 << (FirstRadio + radio.Value) : 0;
             for (int slot = 0; slot < _controls.Length; ++slot)
             {
@@ -621,12 +623,14 @@ internal sealed partial class LiveArea
         internal int Pick(int x, int y)
         {
             RequireActive();
-            if (!_placed || _presents == 0 || _pending && !IsPackageChoice && !IsSpells || (HasDescription || IsInformation) && !_railReady ||
+            if (!_placed || _presents == 0 || _pending && !IsPackageChoice && !IsSpells && !PendingCancel || (HasDescription || IsInformation) && !_railReady ||
                 (HasChoiceList || IsPortrait || IsInformation) && !_chooserReady ||
                 UsesFeatRows && (!_feats[0].Ready || !_feats[1].Ready)) return -1;
             if (Role == Login && _loginDrop?.Open == true) return PickLoginDrop(x, y);
             if (IsAppearance && _appearanceBoard >= 0) return PickAppearanceBoard(x, y, out _) ? AppearanceBoard : -1;
             DbId hit = CastPanel(_scene, _camera, x, y, out int part, out var point);
+            if (_pending && PendingCancel)
+                return (_enabled & 2) != 0 && (hit == _controls[1] || hit == _labels[1]) ? 1 : -1;
             if (IsAppearance) return PickAppearance(hit, point);
             if (IsInformation)
             {
@@ -796,6 +800,8 @@ internal sealed partial class LiveArea
                     classChoice = IsClassChoice ? ChooserStats : null,
                     packageChoice = IsPackageChoice ? ChooserStats : null,
                     skills = IsSkillChoice ? ChooserStats : null,
+                    titleBytes = _levelUp && IsSkillChoice && TextObjects.Of(_labels[4]) is { } title
+                        ? EditSelect.Joined(title).Length : (int?)null,
                     domains = IsDomains ? ChooserStats : null,
                     feats = Role == Feats ? FeatStats() : null,
                     spells = IsSpells ? SpellStats() : null,

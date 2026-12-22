@@ -18,6 +18,11 @@ const Domains=preload("res://systems/native_level_up_domains.gd")
 const School=preload("res://systems/native_level_up_school.gd")
 const Associate=preload("res://systems/native_associate_chooser.gd")
 const SourceTitle=preload("res://systems/native_data/level_up_title_presentation.gd")
+const ALLOY_PAGES = {
+	"class": preload("res://tools/alloy/cx_level_class.gd"),
+	"attributes": preload("res://tools/alloy/cx_creation_attributes.gd"),
+	"skills": preload("res://tools/alloy/cx_creation_skills.gd")
+}
 var alloy_owner
 var painter
 var text
@@ -48,7 +53,17 @@ func source_title_font_loaded(_resource: String) -> void:
 	if not closed:refresh_source_title(ticket.duplicate())
 func source_title_prepared(key: String,pane) -> void:
 	if not closed and key==stage and is_instance_valid(pane):refresh_source_title(pane.scope.duplicate())
+# CX has a single-line title hook on this panel. Use the same
+# transaction and class-name resolver as the stock level-up flow.
+func level_caption(value: Array,caption: String) -> String:
+	if not owns(value) or not SourceTitle.CALLERS.has(stage) or not source_title_reader.is_valid(): return caption
+	var payload: Dictionary = source_title_reader.call(value)
+	if not payload.get("ready",false): return caption
+	var result := SourceTitle.Context.compose(payload.parts,payload.classes,caption,payload.tables,payload.text)
+	return result.text if result.ready else caption
+
 func refresh_source_title(value: Array) -> void:
+	if alloy_owner != null and ALLOY_PAGES.has(stage): return
 	if not owns(value) or not SourceTitle.CALLERS.has(stage) or not panes.has(stage) or not source_title_reader.is_valid():return
 	var pane=panes[stage]
 	if not pane.layout_ready or pane.scope!=value:return
@@ -73,22 +88,23 @@ func bind_modal(key: String,pane) -> void:
 		pane.info_popup.set_modal_order(modal_order);pane.group_popup.set_modal_order(modal_order)
 		if is_instance_valid(modal_surfaces):modal_surfaces.bind_layer(pane.info_popup,self);modal_surfaces.bind_layer(pane.group_popup,self)
 func alloy_dialog():
-	if closed or alloy_owner == null or not wanted or stage not in ["class","attributes"] or not surface.visible: return null
+	if closed or alloy_owner == null or not wanted or not ALLOY_PAGES.has(stage) or not surface.visible: return null
 	var pane = panes.get(stage)
 	return pane if is_instance_valid(pane) and pane.is_current() else null
 
 func ensure_pane(key: String):
 	if panes.has(key):return panes[key]
 	var pane
-	if alloy_owner != null and key in ["class","attributes"]:
+	if alloy_owner != null and ALLOY_PAGES.has(key):
+		pane = ALLOY_PAGES[key].new()
 		match key:
-			"class":
-				pane = preload("res://tools/alloy/cx_level_class.gd").new()
-				pane.finished.connect(class_result)
+			"class": pane.finished.connect(class_result)
 			"attributes":
-				pane = preload("res://tools/alloy/cx_creation_attributes.gd").new()
 				pane.finished.connect(attributes_result)
 				pane.action_requested.connect(attributes_action)
+			"skills":
+				pane.finished.connect(middle_result.bind(key))
+				pane.action_requested.connect(middle_action.bind(key))
 		surface.add_child(pane)
 		panes[key] = pane
 		pane.setup(alloy_owner,self,text,catalog)
@@ -161,7 +177,7 @@ func update_attributes(model: Dictionary,identity: Array) -> void:
 func recommendation_busy(key: String,value: bool,message: String="") -> void:
 	if closed or not wanted or stage!=key or key not in ["attributes","skills","feats","spells","domains","school"] or not panes.has(key):return
 	var pane=panes[key]
-	if alloy_owner != null and key=="attributes":
+	if alloy_owner != null and ALLOY_PAGES.has(key):
 		pane.set_busy(value,message)
 		return
 	pane.set_busy(value)
@@ -172,6 +188,10 @@ func present_middle(key: String,model: Dictionary,recommended: bool,active_text,
 	if key not in ["skills","feats","spells"]:return
 	var pane=start_stage(key,identity)
 	if pane==null:return
+	if alloy_owner != null and ALLOY_PAGES.has(key):
+		pane.set_context(model,recommended,active_text,ticket)
+		pane.open_choice()
+		return
 	pane.set_context(model,recommended,active_text,art,ticket);pane.open();pane.start();place();check_preparation(key,pane)
 	refresh_source_title(ticket.duplicate())
 func update_middle(key: String,model: Dictionary,identity: Array) -> void:

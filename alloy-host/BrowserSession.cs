@@ -204,7 +204,7 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreSkillsPlace(int view, int x, int y, int pressed, int hover, int enabled, int selected, int busy)
     {
-        try { RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, InputBit(busy), skill: selected); return 0; }
+        try { RequireBrowser(view, allowLevel: true).Place(x, y, pressed, hover, -1, enabled, InputBit(busy), skill: selected); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
