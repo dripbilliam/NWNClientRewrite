@@ -1552,7 +1552,9 @@ func _profile_tick() -> void:
 			FrameProfile.finish("protocol_apply",decode_began)
 			if not frames.failure.is_empty(): fail(frames.failure); return
 	elif authenticated:
-		report.protocol_disconnect={"poll_error":poll_error,"status":peer.get_status(),"ticks_ms":Time.get_ticks_msec()}
+		# Snapshot the live queue before finish attempts to enqueue its own message.
+		report.protocol_disconnect={"poll_error":poll_error,"status":peer.get_status(),"ticks_ms":Time.get_ticks_msec(),
+			"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
 		creation_runtime.event("protocol:disconnect",report.protocol_disconnect)
 		fail("Local protocol session disconnected"); return
 	# Complete one admitted OS-key burst after protocol changes and before output.
