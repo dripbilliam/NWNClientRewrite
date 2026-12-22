@@ -105,6 +105,7 @@ internal sealed partial class LiveArea
         private readonly List<NuiAudioOwner> _sounds = new();
         private readonly List<NuiPulseOwner> _pulses = [];
         private Vector4? _unshifted;
+        private bool _highlighted;
         private bool _disposed;
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
@@ -368,8 +369,6 @@ internal sealed partial class LiveArea
                     listedRider = StartLight(input);
                     if (listedRider.IsNull) return false;
                 }
-                // A timed program can publish its first alpha only at the first step.
-                if (pulse != null) _unshifted ??= SceneDb.ObjTint[_model.Index];
                 if (alpha.HasValue || tint.HasValue)
                 {
                     Vector4 prior = SceneDb.ObjTint[_model.Index];
@@ -548,6 +547,11 @@ internal sealed partial class LiveArea
                 }
                 _textureProgram = false;
             }
+            if (_highlighted)
+            {
+                DbScene.RemoveHighlight(_scene, _model);
+                _highlighted = false;
+            }
             LiveClient.NuiTrialProbe?.EffectsCleared(_model);
             if (_unshifted is not { } original) return;
             Shift(new(original.X, original.Y, original.Z), original.W);
@@ -573,11 +577,21 @@ internal sealed partial class LiveArea
             float delta = FrameDelta.Delta(0);
             foreach (var pulse in _pulses)
             {
-                float alpha = pulse.Advance(delta);
-                Vector4 current = SceneDb.ObjTint[_model.Index];
-                Shift(new(current.X, current.Y, current.Z), alpha);
+                var color = pulse.Advance(delta, out float alpha);
+                if (color is { } rgb)
+                {
+                    DbScene.AddHighlight(_scene, _model, rgb);
+                    _highlighted = true;
+                    LiveClient.NuiTrialProbe?.ObservedPreviewHighlight(_model);
+                }
+                else
+                {
+                    Vector4 current = SceneDb.ObjTint[_model.Index];
+                    _unshifted ??= current;
+                    Shift(new(current.X, current.Y, current.Z), alpha);
+                    LiveClient.NuiTrialProbe?.ObservedPulse(_model);
+                }
                 pulse.Published();
-                LiveClient.NuiTrialProbe?.ObservedPulse(_model);
             }
             for (int i = 0; i < _modelPhases.Count;)
             {

@@ -12,6 +12,7 @@ const CREATURE_ANCHORS := ["root", "impact", "head"]
 const CREATURE_LIGHT_HEAD := "headconjure"
 const CREATURE_LIGHT_OFFSET := Vector2(0.75, 0.5)
 const AlphaProgram := preload("res://systems/native_render/visibility/alpha_program.gd")
+const ColorProgram := preload("res://systems/native_data/visual_color_program.gd")
 var failure:=""
 # Scoped to the world's decoded ProgFX table. Only parsed table cells are
 # shared. Every prepare() still builds its own slots, hosts and phase state.
@@ -149,6 +150,37 @@ class PreviewPulse extends RefCounted:
 		_pending_step = -1
 		return true
 
+static func color_targetable(table: Dictionary, appearance: int) -> bool:
+	var targetable := query(table, appearance, "Targetable", "integer")
+	return targetable.found and int(targetable.value) != 0
+
+class PreviewColor extends RefCounted:
+	var _state := Phases.constructor_state()
+	var _endpoints: Array[Vector3]
+	var _period: int
+	var _elapsed_ms := 0.0
+	var _pending_step := -1
+
+	func _init(endpoints: Array[Vector3], period: int) -> void:
+		_endpoints = endpoints
+		_period = period
+
+	func advance(delta_seconds: float) -> Variant:
+		if _pending_step >= 0 or not is_finite(delta_seconds) or delta_seconds < 0.0: return null
+		var elapsed := Clock.accumulate_ms(_elapsed_ms, delta_seconds)
+		if not is_finite(elapsed): return null
+		var rgb := ColorProgram.sample(_state, _endpoints[0], _endpoints[1], _period)
+		if not rgb.is_finite(): return null
+		_pending_step = Clock.whole_step(floorf(elapsed), floorf(_elapsed_ms))
+		_elapsed_ms = elapsed
+		return rgb
+
+	func published() -> bool:
+		if _pending_step < 0: return false
+		ColorProgram.complete_update(_state, _pending_step)
+		_pending_step = -1
+		return true
+
 static func light_fields(state: Dictionary, program: Dictionary) -> void:
 	var params: Dictionary = program.get("integer", {})
 	state.field110 = int(params.get("param5", {}).get("value", 0))
@@ -218,6 +250,16 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 		if not program.string.param1.found or texture.strip_edges().is_empty() \
 				or "." in texture or "/" in texture or "\\" in texture: return -1
 		output[10] = texture
+		return output
+	if kind == 6:
+		if not color_targetable(tables.appearance, appearance): return -1
+		var period: Dictionary = program.integer.param7
+		if not period.found or (int(period.value) & 0xffffffff) == 0: return -1
+		for i in 6:
+			if not program.float["param" + str(i + 1)].found: return -1
+		var endpoints := ColorProgram.endpoints(program)
+		if not endpoints[0].is_finite() or not endpoints[1].is_finite(): return -1
+		output.append(PreviewColor.new(endpoints, int(period.value)))
 		return output
 	if kind != 5: return -1
 	var parameters := AlphaProgram.duration_parameters(program)

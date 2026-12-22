@@ -98,7 +98,7 @@ using NuiCurveRelease = int (*)(void*);
 using NuiEffectAudio = int (*)(int64_t, uint16_t, float, float, float, void**);
 using NuiAudioMove = int (*)(void*, float, float, float);
 using NuiAudioRelease = int (*)(void*);
-using NuiPulseAdvance = int (*)(void*, float, float*);
+using NuiPulseAdvance = int (*)(void*, float, float*, int);
 using NuiPulsePublished = int (*)(void*);
 using NuiModelPhase = int (*)(int64_t, int, float, void**);
 using NuiModelStep = int (*)(void*, float);
@@ -2176,12 +2176,16 @@ int nui_curve_sample(void* owner, int index, float* output) noexcept {
  } catch (...) { return -1; }
 }
 
-int nui_pulse_advance(void* owner, float seconds, float* output) noexcept {
+int nui_pulse_advance(void* owner, float seconds, float* output, int capacity) noexcept {
  try {
-  if (GetCurrentThreadId() != owner_thread || !owner || !output || !std::isfinite(seconds)) return -1;
+  if (GetCurrentThreadId() != owner_thread || !owner || !output || capacity != 3 || !std::isfinite(seconds)) return -1;
   Variant delta(static_cast<double>(seconds));
   GDExtensionConstVariantPtr args[] = {delta.data};
   Variant value(*static_cast<Variant*>(owner), "advance", args, 1);
+  if (type_of(value.data) == GDEXTENSION_VARIANT_TYPE_VECTOR3) {
+   as_vector3(output, value.data);
+   return 3;
+  }
   if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_FLOAT) return -1;
   double n;
   as_double(&n, value.data);

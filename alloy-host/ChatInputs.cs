@@ -98,7 +98,7 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, ushort, float, float, float, nint*, int> effectAudio,
         delegate* unmanaged<nint, float, float, float, int> audioMove,
         delegate* unmanaged<nint, int> audioRelease,
-        delegate* unmanaged<nint, float, float*, int> pulseAdvance,
+        delegate* unmanaged<nint, float, float*, int, int> pulseAdvance,
         delegate* unmanaged<nint, int> pulsePublished,
         delegate* unmanaged<long, int, float, nint*, int> modelPhase,
         delegate* unmanaged<nint, float, int> modelStep)
@@ -426,7 +426,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, ushort, float, float, float, nint*, int> effectAudio,
         delegate* unmanaged<nint, float, float, float, int> audioMove,
         delegate* unmanaged<nint, int> audioRelease,
-        delegate* unmanaged<nint, float, float*, int> pulseAdvance,
+        delegate* unmanaged<nint, float, float*, int, int> pulseAdvance,
         delegate* unmanaged<nint, int> pulsePublished,
         delegate* unmanaged<long, int, float, nint*, int> modelPhase,
         delegate* unmanaged<nint, float, int> modelStep)

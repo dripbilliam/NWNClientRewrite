@@ -401,14 +401,18 @@ internal static class NuiInputCheck
             if (!string.IsNullOrEmpty(NuiKnobs.PolicyProbe.V))
                 throw new InvalidOperationException("The policy draw must run without diagnostic overrides.");
             var announcements = new List<int>();
+            var render = new List<int>();
             try
             {
                 Capabilities.Advertise((name, value) => {
                     if (name == "cx_cap_policy") announcements.Add(value);
+                    if (name == "cx_cap_nuirender") render.Add(value);
                 });
                 VerifyOwners(vk, scene, jui, child, first, second);
             }
             finally { Capabilities.DisconnectStandalone(); }
+            if (!render.SequenceEqual(new[] { 1, 0, 1, 0 }))
+                throw new InvalidOperationException($"NUI renderer announcements [{string.Join(", ", render)}].");
             if (!announcements.SequenceEqual(new[] { 1, 0, 1, 0 }))
                 throw new InvalidOperationException($"Policy announcements [{string.Join(", ", announcements)}].");
             Console.WriteLine("NUI input policy transitions=1,0,1,0 stale=refused callback-failures=2 active-release=clean");
@@ -516,6 +520,36 @@ internal static class NuiInputCheck
         Console.WriteLine("NUI menu after removal attached=False retained=False advertised=False");
     }
 
+    private static void CheckImageGates()
+    {
+        // This session supplies item disclosure and no look catalog.
+        static void Expect(bool render, bool item)
+        {
+            var live = Capabilities.Collect("0");
+            if (live.Count(p => p.Name == "cx_cap_nuirender" && p.Value == 1) != (render ? 1 : 0) ||
+                live.Count(p => p.Name == "cx_cap_itemicon" && p.Value == 1) != (item ? 1 : 0) ||
+                live.Any(p => p.Name is "cx_cap_lookicon" or "cx_cap_modelview"))
+                throw new InvalidOperationException("Unexpected bound NUI image capabilities.");
+        }
+
+        static void Hold(Knob<bool> gate, bool render, bool item)
+        {
+            if (!gate.V || gate.Enforced) throw new InvalidOperationException("NUI gate is already held.");
+            try
+            {
+                if (!gate.Enforce("0")) throw new InvalidOperationException("NUI hold rejected.");
+                Expect(render, item);
+            }
+            finally { if (gate.Enforced) gate.Release(); }
+            Expect(true, true);
+        }
+
+        Expect(true, true);
+        Hold(NuiKnobs.ItemIcons, true, false);
+        Hold(NuiKnobs.Enabled, false, false);
+        Hold(Renderer.Gui, false, true);
+    }
+
     // Exercise two consecutive native connections, including CX's own
     // change subscriptions. A temporary hold never writes player settings.
     private static void CheckHeldAnnouncements(ExtenderLog log)
@@ -531,6 +565,7 @@ internal static class NuiInputCheck
                 _ => throw new InvalidOperationException("Unexpected item lookup.")))
             {
                 session.StartHeld(log);
+                CheckImageGates();
                 List<(string, int)> sent = [];
                 List<int> drag = [], menus = [];
                 try
@@ -560,7 +595,8 @@ internal static class NuiInputCheck
                     if (knob.Enforced) knob.Release();
                 }
             }
-            if (Capabilities.Collect("0").Any(p => Held(p.Name) || p.Name is "cx_cap_drag" or "cx_cap_menu"))
+            if (Capabilities.Collect("0").Any(p => Held(p.Name) || p.Name is "cx_cap_drag" or "cx_cap_menu" or
+                "cx_cap_nuirender" or "cx_cap_itemicon" or "cx_cap_lookicon" or "cx_cap_modelview"))
                 throw new InvalidOperationException("Retired NUI session retained a held-image capability.");
         }
         Console.WriteLine("NUI heldpick/heldimage: two admissions, each 2/3, 0/0, 2/3, disconnected.");

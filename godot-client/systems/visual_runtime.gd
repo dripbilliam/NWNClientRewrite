@@ -415,7 +415,7 @@ func _update_program(_effect: Dictionary,id: int,delta_ms: int) -> void:
 		var rgb := ColorProgram.sample(state, color_first, color_second, period)
 		_publish_program_color(rgb)
 		# The model callback can reenter before the DWORD ADD at 0x1409722df.
-		state.programRemainingCc = (int(state.programRemainingCc) + delta_ms) & 0xffffffff
+		ColorProgram.complete_update(state, delta_ms)
 
 func update_bound_alpha(step: int) -> void:
 	# Bound, public phase 2 only. The owner resolved the current target.
@@ -506,14 +506,9 @@ func _start_program(_effect: Dictionary, id: int) -> void:
 	elif type == 6:
 		# Stock 0x14096b200 loads endpoints without resetting the accumulator,
 		# direction or last published sample.
-		color_first = Vector3(
-			Phases.f32(float(_query(id, "float", "param1"))),
-			Phases.f32(float(_query(id, "float", "param2"))),
-			Phases.f32(float(_query(id, "float", "param3"))))
-		color_second = Vector3(
-			Phases.f32(float(_query(id, "float", "param4"))),
-			Phases.f32(float(_query(id, "float", "param5"))),
-			Phases.f32(float(_query(id, "float", "param6"))))
+		var endpoints := ColorProgram.endpoints(_program(id))
+		color_first = endpoints[0]
+		color_second = endpoints[1]
 	elif type in [1,8,9]:
 		_publish_actor_program(id,type,true)
 	elif type >= 1 and type <= 13:

@@ -3,6 +3,20 @@ extends RefCounted
 const Phases = preload("res://systems/visual_phases.gd")
 static var _single_precision := Vector3(16777217.0, 0.0, 0.0).x == 16777216.0
 
+static func _value(params: Dictionary, column: String) -> float:
+	return Phases.f32(float(params.get(column, {}).get("value", 0)))
+
+static func endpoints(program: Dictionary) -> Array[Vector3]:
+	var params: Dictionary = program.get("float", {})
+	return [
+		Vector3(_value(params, "param1"), _value(params, "param2"), _value(params, "param3")),
+		Vector3(_value(params, "param4"), _value(params, "param5"), _value(params, "param6"))
+	]
+
+# Publication can reenter and change the current DWORD before this ADD.
+static func complete_update(state: Dictionary, delta_ms: int) -> void:
+	state.programRemainingCc = (int(state.programRemainingCc) + delta_ms) & 0xffffffff
+
 # Stock 0x1409720e0 has distinct scalar MULSS and ADDSS instructions.
 static func _channel(first: float, first_weight: float, second: float, second_weight: float) -> float:
 	return Phases.f32(Phases.f32(first * first_weight) + Phases.f32(second * second_weight))

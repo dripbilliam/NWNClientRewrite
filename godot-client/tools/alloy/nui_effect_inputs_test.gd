@@ -123,6 +123,51 @@ func _check_pulses(input, tables: Dictionary, settings: Dictionary) -> void:
 	_check(old.get_ref() == null and other.advance(0.0) == Definition.Phases.f32(0.999) and other.published(),
 		"Retirement retained a pulse or disturbed its sibling")
 
+func _check_colors() -> void:
+	var input := Definition.new()
+	var settings := {"quality64":1, "violence40":2}
+	var visuals := []
+	var programs := []
+	visuals.resize(516)
+	programs.resize(504)
+	var tables := {"appearance":{"orderedRows":[{"Targetable":"1"}, {"Targetable":"0"}, {}]},
+		"visualeffects":{"orderedRows":visuals}, "progfx":{"orderedRows":programs}}
+	for i in 4:
+		visuals[512 + i] = {"ProgFX_Duration":str(500 + i)}
+		programs[500 + i] = {"Type":"6", "param1":str(1 - i % 2), "param2":"0", "param3":str(i % 2),
+			"param4":"1", "param5":"1", "param6":"1", "param7":"1000"}
+	programs[502].param7 = "0"
+	programs[503].erase("param1")
+	for appearance in [1, 2]:
+		_check(input.preview(appearance, 512, true, tables, settings) == -1, "Missing Type 6 target admitted")
+	for row in [514, 515]:
+		_check(input.preview(0, row, true, tables, settings) == -1, "Invalid Type 6 program admitted")
+	var first: Variant = input.preview(0, 512, true, tables, settings)
+	var other: Variant = input.preview(0, 513, false, tables, settings)
+	if not first is Array or not other is Array or first.size() != 12 or other.size() != 12:
+		_check(false, "Missing Type 6 preview color")
+		return
+	var red = first[11]
+	var blue = other[11]
+	_check(red is RefCounted and blue is RefCounted and red != blue, "Shared color owner")
+	_check(not red.published() and red.advance(-1) == null and red.advance(INF) == null \
+		and red.advance(NAN) == null and not red.published(), "Invalid color update accepted")
+	_check(red.advance(0.25) == Vector3.RIGHT and red.advance(0.25) == null, "Color advanced before publication")
+	_check(red.published() and not red.published(), "Unmatched color publication")
+	_check(red.advance(0.75) == Vector3(1, 0.25, 0.25) and red.published(), "Red to white step changed")
+	_check(red.advance(0.5) == Vector3.ONE and red.published(), "Color endpoint changed")
+	_check(red.advance(0.0) == Vector3(1, 0.5, 0.5) and red.published(), "Color return phase changed")
+	_check(blue.advance(0.5) == Vector3(0, 0, 1) and blue.published(), "Blue inherited another clock")
+	var old: WeakRef = weakref(red)
+	first.clear()
+	red = null
+	_check(old.get_ref() == null and blue.advance(0.0) == Vector3(0.5, 0.5, 1) and blue.published(),
+		"Clearing a preview retained or disturbed a color")
+	var fresh = input.preview(0, 512, true, tables, settings)[11]
+	_check(fresh.advance(0.25) == Vector3.RIGHT and fresh.published(), "Reused color retained old phase")
+	_check(fresh.advance(4294967.296) == Vector3(1, 0.25, 0.25) and fresh.published() \
+		and fresh.advance(0.0) == Vector3(1, 0.25, 0.25) and fresh.published(), "Color step did not wrap at 32 bits")
+
 func _check_model_phase(chat) -> void:
 	# The world also has instant effects. Its failed impact keeps one second
 	# unless the low duration byte is exactly one.
@@ -254,6 +299,7 @@ func _init() -> void:
 	_check(input.preview(0, 2, false, tables, settings) == ["","","",1,0.5,1,0.25,0.5,1.0,0,""], "Constant alpha and vector")
 	_check(input.preview(0, 3, false, tables, settings) == ["","","",1,1.0,0,1.0,1.0,1.0,0,""], "Absent vector")
 	_check_pulses(input, tables, settings)
+	_check_colors()
 	for row in [5,6,7,8]:
 		_check(input.preview(0, row, true, tables, settings) == -1, "Unsupported program or empty effect was accepted")
 	_check(input.preview(0, 9, true, tables, settings) == null and input.preview(3, 0, true, tables, settings) == null, "Out-of-range lookup")

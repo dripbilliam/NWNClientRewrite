@@ -6,6 +6,8 @@ const {isDeepStrictEqual} = require('node:util');
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
+const loginProperties = [['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_lookicon',1],['cx_cap_nuirender',1],
+ ['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_card',9],['cx_cap_policy',1]];
 const mirrorEvents = ['A147','A408','D147','D408','A153','D153'];
 const menuIds = ['inspect','away','escape','enter','keypad','withdraw'];
 const menuSends = ['menu;inspect','menu;','menu;','menu;enter','menu;keypad'];
@@ -235,12 +237,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    requireStep('fxRequested', p.cloakCleared && p.fxEmpty && live.bindings.get('actor_fx') === '' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 12) {
-   requireStep('fxRetained', p.fxApplied && p.muted && live.bindings.get('actor_mute') === 1 && live.bindings.get('actor_fx') === '147,408,351,175,243,153' &&
+   requireStep('fxRetained', p.fxApplied && p.muted && live.bindings.get('actor_mute') === 1 && live.bindings.get('actor_fx') === '147,408,351,175,243,153,512' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 13) {
    requireStep('badFxRequested', p.fxCleared && live.bindings.get('actor_fx') === '' && chestHeld() && swordHeld());
   } else if (step === 14) {
-   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,295,465,175,65000' &&
+   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,295,465,175,513,65000' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 15) {
    mirrorOwner = witness(world.registry.get(actor));
@@ -255,7 +257,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
  // The device announces before the area and the first fixture request. Keep
  // only successful sends from this admission, including zero withdrawals.
- const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick','cx_cap_drag','cx_cap_menu','cx_cap_card','cx_cap_policy'];
+ const properties = [...loginProperties.map(([name]) => name), 'cx_cap_modelview'];
  p.announcements = [];
  const send = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
@@ -331,7 +333,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
         payload[1] === 'model.missing_sword.vfx') {
      requireStep('badFxRefused', live.id === 'root' && element === 'cx' && index === -1 && payload.length === 4 &&
-      payload[0] === 'model' && payload[2] === '147,295,465,175,65000' && p.checkValues.length === 13 && p.badFxReceived &&
+      payload[0] === 'model' && payload[2] === '147,295,465,175,513,65000' && p.checkValues.length === 13 && p.badFxReceived &&
       payload[3] === "65000: past the 10100 rows of the client's visualeffects.2da");
     }
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
@@ -610,9 +612,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'actor_fx') {
      if (!report.serverNuiModelFixture || !p.fxBound || p.row) reject();
      if (!p.check) requireStep('fxEmpty', value === '');
-     else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408,351,175,243,153');
+     else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408,351,175,243,153,512');
      else if (p.checkValues.length === 12) requireStep('fxCleared', p.fxRetained && value === '');
-     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,295,465,175,65000');
+     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,295,465,175,513,65000');
      else if (p.checkValues.length === 14) requireStep('badFxCleared', p.badFxRetained && value === '');
      else if (p.checkValues.length === 15) requireStep('mirrorBound', p.mirrorRequested && value === 'all');
      else requireStep('mirrorCleared', p.checkValues.length === mirrorClearStep && p.mirrorBound && p.mirrorEvents.length === mirrorEvents.length && value === '');
@@ -688,6 +690,15 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
 const lightClips = new Map([[175,'white_15m'], [243,'low_light_vision'], [153,'blue_5m']]);
 
+function verifyColorPulse(pulse, primary) {
+ if (!positive(pulse?.samples) || pulse.samples < 2 ||
+     !isDeepStrictEqual(pulse.first, primary === 0 ? [1,0,0] : [0,0,1])) return false;
+ const rgb = pulse.last;
+ return Array.isArray(rgb) && rgb.length === 3 && rgb.every(Number.isFinite) &&
+    Math.abs(rgb[primary] - 1) <= 1e-6 && Math.abs(rgb[1] - rgb[2 - primary]) <= 1e-6 &&
+    rgb[1] > 0.001 && rgb[2 - primary] > 0.001 && Math.max(rgb[1], rgb[2 - primary]) <= 1.000001;
+}
+
 // A never-attached world light may lack a shell. All existing world shells must survive.
 function verifyListedLights(base, fx, reset, bad, done) {
  const world = base?.worldLightShells;
@@ -731,7 +742,7 @@ function verifyMirror(stages, initial) {
   const {rows, actor} = stages[step] ?? {};
   const clear = step === order.length - 1, shield = expected.includes(147), glow = expected.includes(408);
   const blue = expected.includes(153), append = step === 1 || step === 2 || blue;
-  if (!verifyShieldClips(actor, step < 3 ? 2 : 3, shield)) return false;
+  if (actor?.colorPulse !== null || !verifyShieldClips(actor, step < 3 ? 2 : 3, shield)) return false;
   if (!Array.isArray(rows) || rows.length !== expected.length || actor?.kind !== 'Player' ||
       actor.rendered !== true || actor.originalCreature !== false || actor.effects !== (clear ? '' : 'all') ||
       actor.texture !== initial.texture || actor.viewIndex !== initial.viewIndex || actor.retired !== initial.retired ||
@@ -921,8 +932,8 @@ function verifyMenus(p, trial) {
 
 function verifyHeld(p, trial) {
  const caps = p?.announcements;
- if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 8 ||
-     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_card',9],['cx_cap_policy',1]].every(
+ if (!Array.isArray(caps) || p.announcementsOverflow || caps.some(entry => entry?.name === 'cx_cap_modelview') ||
+     caps.length !== loginProperties.length || !loginProperties.every(
       ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
  const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
   'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear','heldCloak','heldCloakClear','heldCover',
@@ -1164,25 +1175,29 @@ function verify(report, value) {
    if (base.previewDiffuse.includes(name) || base.worldDiffuse.includes(name) ||
        !view.previewDiffuse.every(n => n === name)) return false;
   }
+  const highlight = base.worldHighlight;
+  if (highlight !== null && !(Array.isArray(highlight) && highlight.length === 3 && highlight.every(Number.isFinite))) return false;
   const rgba = value => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
   if (![base,fx,reset,bad,done].every(v => v?.kind === 'Player' && v.rendered === true && v.originalCreature === false &&
        v.viewIndex === base.viewIndex && positive(v.texture) && v.texture === base.texture &&
        v.pieces === base.pieces && v.live === base.live && v.retired === base.retired &&
        v.effectRows === 10100 && Array.isArray(v.extras) && rgba(v.dollTint) && rgba(v.worldTint) &&
-       v.worldTint.join() === base.worldTint.join()) ||
+       isDeepStrictEqual(v.worldHighlight, highlight) && v.worldTint.join() === base.worldTint.join()) ||
       base.effects !== '' || base.extras.length || base.releasedEffect !== false || base.mounted !== false ||
-      fx.effects !== '147,408,351,175,243,153' || fx.mounted !== true || fx.extras.length !== 1 || fx.extras[0] !== 'vdr_eleshield' ||
-      !rgba(fx.shiftWrite) || fx.shiftWrite.join() !== '0.25,0.25,1,0.5' || fx.listedRows?.join() !== '147,408,351,175,243,153' ||
+      fx.effects !== '147,408,351,175,243,153,512' || fx.mounted !== true || fx.extras.length !== 1 || fx.extras[0] !== 'vdr_eleshield' ||
+      !rgba(fx.shiftWrite) || fx.shiftWrite.join() !== '0.25,0.25,1,0.5' || fx.listedRows?.join() !== '147,408,351,175,243,153,512' ||
       fx.dollTint.join() !== '1,1,1,1' || base.shiftWrite !== null || base.listedRows !== null ||
       reset.shiftWrite !== null || reset.listedRows !== null ||
       fx.releasedEffect !== false || !(fx.uses > base.uses + 3) ||
       reset.effects !== '' || reset.extras.length || reset.mounted !== false || reset.releasedEffect !== true ||
       reset.dollTint.join() !== base.dollTint.join() || !(reset.uses > fx.uses + 2)) return false;
-  if (bad.effects !== '147,295,465,175,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
-      bad.listedRows?.join() !== '147,295,465,175' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
+  if (bad.effects !== '147,295,465,175,513,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
+      bad.listedRows?.join() !== '147,295,465,175,513' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
       bad.dollTint.join() !== base.dollTint.join() || bad.releasedEffect !== false || !(bad.uses > reset.uses + 3) ||
       done.effects !== '' || done.extras.length || done.mounted !== false || done.releasedEffect !== true ||
       done.dollTint.join() !== base.dollTint.join() || !(done.uses > bad.uses + 2)) return false;
+  if (![base,reset,done].every(v => v.colorPulse === null) ||
+      !verifyColorPulse(fx.colorPulse, 0) || !verifyColorPulse(bad.colorPulse, 2)) return false;
   const pulse = bad.pulse;
   if (![base,fx,reset,done].every(v => v.pulse === null) || !pulse ||
       ![pulse.first, pulse.lowest, pulse.last].every(Number.isFinite) ||

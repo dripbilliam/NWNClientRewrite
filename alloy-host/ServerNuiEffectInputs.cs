@@ -145,12 +145,12 @@ internal sealed unsafe class NuiAudioOwner : IDisposable
 internal sealed unsafe class NuiPulseOwner : IDisposable
 {
     private readonly int _thread = Environment.CurrentManagedThreadId;
-    private readonly delegate* unmanaged<nint, float, float*, int> _advance;
+    private readonly delegate* unmanaged<nint, float, float*, int, int> _advance;
     private readonly delegate* unmanaged<nint, int> _published;
     private readonly delegate* unmanaged<nint, int> _release;
     private nint _owner;
 
-    internal NuiPulseOwner(nint owner, delegate* unmanaged<nint, float, float*, int> advance,
+    internal NuiPulseOwner(nint owner, delegate* unmanaged<nint, float, float*, int, int> advance,
         delegate* unmanaged<nint, int> published, delegate* unmanaged<nint, int> release)
     {
         _owner = owner;
@@ -165,14 +165,19 @@ internal sealed unsafe class NuiPulseOwner : IDisposable
             throw new InvalidOperationException("NUI effect pulses require the scene thread.");
     }
 
-    internal float Advance(float seconds)
+    internal Vector3? Advance(float seconds, out float alpha)
     {
         RequireThread();
         ObjectDisposedException.ThrowIf(_owner == 0, this);
-        float value;
-        if (_advance(_owner, seconds, &value) != 1 || !float.IsFinite(value))
+        float* values = stackalloc float[3];
+        int count = _advance(_owner, seconds, values, 3);
+        alpha = 0;
+        if (count == 3 && float.IsFinite(values[0]) && float.IsFinite(values[1]) && float.IsFinite(values[2]))
+            return new Vector3(values[0], values[1], values[2]);
+        if (count != 1 || !float.IsFinite(values[0]))
             throw new InvalidOperationException("NUI effect pulse advance failed.");
-        return value;
+        alpha = values[0];
+        return null;
     }
 
     internal void Published()
@@ -243,7 +248,7 @@ internal sealed unsafe partial class ChatConnection
     private readonly delegate* unmanaged<long, ushort, float, float, float, nint*, int> _effectAudio;
     private readonly delegate* unmanaged<nint, float, float, float, int> _audioMove;
     private readonly delegate* unmanaged<nint, int> _audioRelease;
-    private readonly delegate* unmanaged<nint, float, float*, int> _pulseAdvance;
+    private readonly delegate* unmanaged<nint, float, float*, int, int> _pulseAdvance;
     private readonly delegate* unmanaged<nint, int> _pulsePublished;
     private readonly delegate* unmanaged<long, int> _effectRows;
     private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, NuiListedLightInput*, int> _effect;

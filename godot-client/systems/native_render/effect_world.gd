@@ -431,8 +431,7 @@ func _write_effect_highlight(actor_id: int,instance: Node3D,value: Variant) -> D
 		_appearance_table = table
 		_targetable.clear()
 	if not _targetable.has(appearance_id):
-		var targetable := Definition.query(table,appearance_id,"Targetable","integer")
-		_targetable[appearance_id] = targetable.found and int(targetable.value) != 0
+		_targetable[appearance_id] = Definition.color_targetable(table, appearance_id)
 	# Creature SetHilite routes Targetable models to AnimBase +0x78. The
 	# alternate +0x318/+0x31c typed item route needs its own model proof.
 	if not _targetable[appearance_id]:

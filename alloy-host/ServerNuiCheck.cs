@@ -83,6 +83,54 @@ internal sealed class ServerNuiProbe
         }
     }
 
+    private readonly Dictionary<DbId, ColorPulseRead> _colorPulse = new();
+    private sealed class ColorPulseRead(DbId scene, float[] first)
+    {
+        public DbId Scene { get; } = scene;
+        public float[] First { get; } = first;
+        public float[] Last { get; set; } = first;
+        public int Samples { get; set; } = 1;
+    }
+
+    private static float[]? HighlightOf(DbId scene, DbId owner)
+    {
+        float[]? color = null;
+        int count = SceneFeed.HighlightCount(scene);
+        for (int i = 0; i < count; ++i)
+        {
+            if (!SceneFeed.HighlightAt(scene, i, out var root, out var rgb))
+                throw new InvalidOperationException("Lost a CX highlight during observation.");
+            if (root != owner) continue;
+            if (color != null || !float.IsFinite(rgb.LengthSquared()))
+                throw new InvalidOperationException("Duplicate or invalid CX highlight.");
+            color = [rgb.X, rgb.Y, rgb.Z];
+        }
+        return color;
+    }
+
+    private static DbId PreviewScene(DbId owner)
+    {
+        if (!SceneDb.Objects.Valid(owner)) throw new InvalidOperationException("Retired NUI highlight owner.");
+        var scene = SceneDb.ObjScene[owner.Index];
+        if (!SceneDb.Scenes.Valid(scene) || SceneDb.SceneIsWorld[scene.Index] ||
+            LiveClient.FrameArea is { } area && HighlightOf(area.Scene, owner) != null)
+            throw new InvalidOperationException("NUI highlight escaped its preview scene.");
+        return scene;
+    }
+
+    internal void ObservedPreviewHighlight(DbId owner)
+    {
+        var scene = PreviewScene(owner);
+        var color = HighlightOf(scene, owner) ?? throw new InvalidOperationException("Missing CX preview highlight.");
+        if (!_colorPulse.TryGetValue(owner, out var read)) _colorPulse.Add(owner, new(scene, color));
+        else
+        {
+            if (scene != read.Scene) throw new InvalidOperationException("NUI highlight changed scenes.");
+            read.Last = color;
+            ++read.Samples;
+        }
+    }
+
     // Listed lights have no physical world effect ID. Keep the actual CX
     // identity even while the rider is detached from the preview scene.
     private readonly Dictionary<DbId, List<(ushort Row, DbId Rider, string? Clip)>> _listedLights = new();
@@ -170,6 +218,9 @@ internal sealed class ServerNuiProbe
 
     internal void EffectsCleared(DbId owner)
     {
+        if (_colorPulse.Remove(owner, out var color) &&
+            (PreviewScene(owner) != color.Scene || HighlightOf(color.Scene, owner) != null))
+            throw new InvalidOperationException("A cleared NUI highlight remained live or lost its scene.");
         if (_modelClips.Remove(owner, out var clips))
             foreach (var rider in clips.Select(item => item.Rider).Distinct())
             {
@@ -566,6 +617,9 @@ internal sealed class ServerNuiProbe
             shiftWrite = check.Parts.Length > 0 ? _shifted.GetValueOrDefault(check.Parts[0]) : null,
             pulse = check.Parts.Length > 0 && _pulse.TryGetValue(check.Parts[0], out var read)
                 ? new { first = read.First, lowest = read.Lowest, last = read.Last } : null,
+            colorPulse = check.Parts.Length > 0 && _colorPulse.TryGetValue(check.Parts[0], out var color)
+                ? new { first = color.First, last = color.Last, samples = color.Samples } : null,
+            worldHighlight = live.Length > 0 && LiveClient.FrameArea is { } area ? HighlightOf(area.Scene, live[0]) : null,
             releasedEffect = !check.LastEffect.IsNull && !SceneDb.Objects.Valid(check.LastEffect),
             armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,

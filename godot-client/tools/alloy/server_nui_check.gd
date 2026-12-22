@@ -117,9 +117,29 @@ static func _same_rows(actual: Variant, expected: Array) -> bool:
 		if not (actual[i] is int or actual[i] is float) or actual[i] != expected[i]: return false
 	return true
 
+# The listed red and blue highlights are sampled at publication, independent
+# of frame rate. Both other channels advance together toward white.
+static func _color_pulse(actor: Dictionary, primary: int) -> bool:
+	var pulse: Variant = actor.get("colorPulse")
+	if not pulse is Dictionary or not (pulse.get("samples") is int or pulse.get("samples") is float) \
+			or pulse.samples < 2 or not _same_rows(pulse.get("first"), [1,0,0] if primary == 0 else [0,0,1]): return false
+	var rgb: Variant = pulse.get("last")
+	if not rgb is Array or rgb.size() != 3: return false
+	for channel: Variant in rgb:
+		if not (channel is int or channel is float) or not is_finite(channel): return false
+	return absf(rgb[primary] - 1.0) <= 1e-6 and absf(rgb[1] - rgb[2 - primary]) <= 1e-6 \
+			and rgb[1] > 0.001 and rgb[2 - primary] > 0.001 and maxf(rgb[1], rgb[2 - primary]) <= 1.000001
+
 # Listed effects have no live-source id. Check the ordered preview objects
 # separately from the live Wizard's existing shells.
 static func _listed_lights(actor: Dictionary, rows: Array, retired: int, initial: Dictionary = {}, prior: Dictionary = {}) -> bool:
+	if not actor.has("worldHighlight"): return false
+	var highlight: Variant = actor.worldHighlight
+	if highlight != null:
+		if not highlight is Array or highlight.size() != 3: return false
+		for channel: Variant in highlight:
+			if not (channel is int or channel is float) or not is_finite(channel): return false
+	if not initial.is_empty() and initial.worldHighlight != highlight: return false
 	var world_shells: Variant = actor.get("worldLightShells")
 	var lights: Variant = actor.get("listedLights")
 	if not world_shells is Array or world_shells.is_empty(): return false
@@ -1208,27 +1228,30 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _redressed(probe.npc, "Creature", result.cloakNpc) or probe.npc.wear != "" \
 					or probe.npc.dressed or probe.npc.waiting or probe.npc.rejectedWear or not probe.itemWorn: return
 			if not probe.actor.previewDiffuse is Array or probe.actor.previewDiffuse.is_empty() or not probe.actor.worldDiffuse is Array or probe.actor.worldDiffuse.is_empty(): return
+			if not probe.actor.has("colorPulse") or probe.actor.colorPulse != null: return
 			if not _listed_lights(probe.actor, [], 0): return
 			if not _shield_clips(probe.actor, 0, false): return
 			result.beforeEffects = probe.actor
 		"effects":
 			result.firstParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.effects = probe.actor
-			if probe.actor.effects != "147,408,351,175,243,153" or probe.actor.uses <= result.beforeEffects.uses + 3: return
+			if probe.actor.effects != "147,408,351,175,243,153,512" or probe.actor.uses <= result.beforeEffects.uses + 3: return
 			if not probe.actor.previewDiffuse is Array or not probe.actor.previewDiffuse.has("vdu_tex_stone"): return
 			if not probe.actor.mounted or probe.actor.extras != ["vdr_eleshield"]:
 				_fail("CX received the effect list without the elemental shield on the player preview")
 				return
-			if probe.actor.shiftWrite != [0.25, 0.25, 1.0, 0.5] or probe.actor.listedRows != [147.0, 408.0, 351.0, 175.0, 243.0, 153.0] \
+			if probe.actor.shiftWrite != [0.25, 0.25, 1.0, 0.5] or probe.actor.listedRows != [147.0, 408.0, 351.0, 175.0, 243.0, 153.0, 512.0] \
 					or probe.actor.dollTint != [1.0, 1.0, 1.0, 1.0] or probe.actor.worldTint != result.beforeEffects.worldTint:
 				_fail("Incorrect player preview or live tint after CX effect bind")
 				return
+			if not _color_pulse(probe.actor, 0): return
 			if not _listed_lights(probe.actor, [175,243,153], 0, result.beforeEffects): return
 			if not _shield_clips(probe.actor, 0, true): return
 			if not _preview_audio(ui, 0, false): return
 		"clear effects":
 			result.nextParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.clearEffects = probe.actor
+			if not probe.actor.has("colorPulse") or probe.actor.colorPulse != null: return
 			if not _listed_lights(probe.actor, [], 3, result.beforeEffects): return
 			if not _shield_clips(probe.actor, 1, false): return
 			if probe.actor.previewDiffuse != result.beforeEffects.previewDiffuse: return
@@ -1238,13 +1261,14 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		"bad effect":
 			result.resetParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.badEffect = probe.actor
-			if probe.actor.effects != "147,295,465,175,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
+			if probe.actor.effects != "147,295,465,175,513,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
 			if probe.actor.extras != ["vdr_eleshield"] or probe.actor.dollTint != result.beforeEffects.dollTint:
 				_fail("Invalid effect row interfered with the valid shield")
 				return
 			if not probe.actor.previewDiffuse is Array or not probe.actor.previewDiffuse.has("vdu_tex_ice"): return
-			if not _same_rows(probe.actor.listedRows, [147,295,465,175]) \
+			if not _same_rows(probe.actor.listedRows, [147,295,465,175,513]) \
 					or not _listed_lights(probe.actor, [175], 3, result.beforeEffects, result.effects): return
+			if not _color_pulse(probe.actor, 2): return
 			if not _shield_clips(probe.actor, 1, true): return
 			# The installed quick pulse reaches its authored minimum before rising again.
 			var pulse: Variant = probe.actor.pulse
@@ -1252,6 +1276,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _preview_audio(ui, 1, true): return
 		"release shield":
 			result.releaseShield = probe.actor
+			if not probe.actor.has("colorPulse") or probe.actor.colorPulse != null: return
 			if not _listed_lights(probe.actor, [], 4, result.beforeEffects): return
 			if not _shield_clips(probe.actor, 2, false): return
 			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
@@ -1293,6 +1318,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if probe.actor.uses > previous.uses + 90: _fail("CX did not mirror the player's active effect rows at " + step)
 				return
 			if not _preview_audio(ui, 1 if index == 0 else 2, index in [1, 2]): return
+			if not probe.actor.has("colorPulse") or probe.actor.colorPulse != null: return
 			if not _shield_clips(probe.actor, 2 if index < 3 else 3, wanted.has(147)): return
 			result.mirror.append(result.mirrorProbe)
 			if index == 7:
