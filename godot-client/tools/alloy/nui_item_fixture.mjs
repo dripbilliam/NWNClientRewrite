@@ -34,7 +34,7 @@ function assemble(source, steps, start, end, body, expectedGuards) {
 
 const helmLook = '@look:001100000001' + '0000'.repeat(18) + '010203040506';
 
-function chat(source, api, swordLook, withModel) {
+function chat(source, api, swordLook, withModel, header) {
   const steps = [...parseNcs(source).instructions.values()];
   const root = steps.findIndex((step, i) => step.value === 'root' && steps[i - 1]?.value === 'godot_nui');
   assert.ok(root > 0);
@@ -61,7 +61,16 @@ function chat(source, api, swordLook, withModel) {
       assert.equal(check.type, 'check');
       assert.deepEqual(row.children.filter(child => child.type === 'image').map(child => child.id),
         ['item_pic', 'look_pic']);
-      check.cx = { ...check.cx, pick: { bind: 'heldpick' } };
+      const instant = { width: 260, delay: 0, fadein: 0, fadeout: 0 };
+      check.cx = { ...check.cx, pick: { bind: 'heldpick' }, card: { ...instant,
+        blocks: [{ type: 'status', icon: 'is_light', px: 32, text: 'Light' }],
+        images: [{ src: 'po_crimprpht_h', at: 'tr', w: 32, h: 50, crop: [0, 0, 1, 0.78125] }] } };
+      const item = row.children[4], look = row.children.at(-1);
+      look.cx = { card: { ...instant,
+        blocks: [{ type: 'status', icon: swordLook, px: 40, text: 'Longsword' }] } };
+      item.cx = { card: { ...instant, blocks: [
+        { type: 'status', icon: '@item:', px: 40, text: '{item.name}' },
+        { type: 'text', text: 'Stack: {item.stack}' }] } };
       row.children.push({ type: 'image', id: 'model_pic', value: '@model:jar',
         width: size, height: size, image_aspect: 5,
         cx: { model: { target: 'model:plc_x0_jar', size: '64x64',
@@ -99,9 +108,26 @@ function chat(source, api, swordLook, withModel) {
     }
   }
   const script = new OracleScript(api);
-  script.expr(JSON.stringify(window));
+  const json = JSON.stringify(window);
+  if (withModel) {
+    // CX requires a literal card icon. Supply the same equipped chest ID as
+    // real_icon at window creation, leaving the hovered item as the text subject.
+    assert.equal(api[steps[root + 3].command].name, 'GetPCChatSpeaker');
+    const chest = Number(/^int\s+INVENTORY_SLOT_CHEST\s*=\s*(\d+);/m.exec(header)?.[1]);
+    assert.ok(Number.isInteger(chest));
+    const marker = '"icon":"@item:';
+    const at = json.indexOf(marker);
+    assert.ok(at >= 0 && at === json.lastIndexOf(marker));
+    const split = at + marker.length;
+    const armor = call('GetItemInSlot', chest, call('GetPCChatSpeaker'));
+    script.expr({ concat: [json.slice(0, split), call('ObjectToString', armor), json.slice(split)] });
+  } else script.expr(json);
   const code = assemble(source, steps, layout.pc, layout.next, Buffer.from(script.code), 1);
-  assert.deepEqual(JSON.parse(parseNcs(code).instructions.get(layout.pc).value), window);
+  const emitted = [...parseNcs(code).instructions.values()].filter(step =>
+    step.pc >= layout.pc && step.pc < layout.pc + script.code.length);
+  const strings = emitted.filter(step => typeof step.value === 'string').map(step => step.value);
+  assert.equal(strings.length, withModel ? 2 : 1);
+  assert.deepEqual(JSON.parse(strings.join('')), window);
   return code;
 }
 
@@ -735,7 +761,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   const api = parseScriptApi(header);
   const { entries } = parseErf(original);
   if (withModel) await prepareSpeaker(entries, catalog, header);
-  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
+  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel, header));
   entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword, shieldLook, swordLook, effects));
 
   // Preserve the module header, names and resource order.

@@ -349,6 +349,15 @@ func _menu_trial(ui, native: Dictionary, id: String) -> bool:
 				_fail("CX could not start a held menu press")
 	return false
 
+const CARD_IDS := ["check", "look_pic", "item_pic"]
+func _hover_card(ui, native: Dictionary, id: String) -> void:
+	var target: Dictionary = native.probe.points[id]
+	if not ui.nui._pointer(Vector2i(target.x, target.y), -2, false):
+		_fail("Missing CX card element " + id)
+		return
+	_submitted = native.submitted
+	_advance("card " + id, 12)
+
 const GESTURES := ["click", "drop", "escape", "focus"]
 func _drag_trial(ui, native: Dictionary) -> void:
 	if native.submitted <= _submitted: return
@@ -473,6 +482,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if probe.menu.open or probe.menu.attached or probe.skin != null:
 			_fail("The suspended HUD retained its CX menu window or skin")
 			return
+		if probe.cards.attached or probe.cards.icons or probe.cards.looks or probe.cards.floats or probe.cards.images:
+			_fail("The server card kept a window, draw or icon owner under options")
+			return
+		result.cardsHidden = probe.cards
 		result.menuHidden = true
 		result.hiddenSlots = probe.modelSlots
 		result.hiddenSwordTexture = probe.swordTexture
@@ -500,8 +513,27 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if not _hound(probe) or probe.houndUses <= before.houndUses or probe.houndTexture == before.houndTexture: return
 		if not _held_ready(ui, probe, "after cover"): return
 		if not probe.skin is Dictionary or not probe.menu.attached: return
+		if not probe.cards.attached or probe.cards.looks != 1: return
 		result.resumed = native
 		_advance("disconnect")
+		return
+	if step.begins_with("card "):
+		if native.submitted <= _submitted: return
+		var card_id: String = CARD_IDS[result.cards.size()]
+		var entry: Dictionary = probe.cards
+		result.lastCard = {"hovered":probe.hovered, "card":entry}
+		if probe.hovered != card_id or not entry.attached or entry.count != CARD_IDS.size() \
+				or entry.key != card_id or entry.looks != 1 or entry.text <= 0 or entry.floats <= entry.images \
+				or entry.slots != (2 if card_id == "check" else 1) or entry.images < entry.slots * 48: return
+		if card_id == "check" and entry.icons != 2: return
+		if card_id == "item_pic" and (not entry.named or not entry.stacked): return
+		result.cards[card_id] = entry
+		result.erase("lastCard")
+		if result.cards.size() < CARD_IDS.size():
+			_hover_card(ui, native, CARD_IDS[result.cards.size()])
+		else:
+			_submitted = native.submitted
+			_advance("open root", 15)
 		return
 	if step == "probe model":
 		if native.submitted <= _submitted: return
@@ -685,6 +717,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if not _hound(probe):
 					if probe.houndVisits < 40: return
 					_fail("Missing CX appearance or named pose for app:179")
+					return
+				if not result.has("cards"):
+					result.cards = {}
+					_hover_card(ui, native, CARD_IDS[0])
 					return
 				if not result.has("modelInput"):
 					if not points.has("model_pic"): return

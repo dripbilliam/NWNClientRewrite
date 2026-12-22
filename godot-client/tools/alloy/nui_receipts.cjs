@@ -18,7 +18,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
  const {world} = session;
- let actor, itemImage, backpack, dagger, speaker, sword, swordIcon, swordLook, ground, chest, cloak;
+ let cardItem, actor, itemImage, backpack, dagger, speaker, sword, swordIcon, swordLook, ground, chest, cloak;
  const groundCreates = new Set();
  const cloakCreates = new Set();
  let mirrorOwner;
@@ -215,7 +215,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
  // The device announces before the area and the first fixture request. Keep
  // only successful sends from this admission, including zero withdrawals.
- const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick','cx_cap_drag','cx_cap_menu','cx_cap_policy'];
+ const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick','cx_cap_drag','cx_cap_menu','cx_cap_card','cx_cap_policy'];
  p.announcements = [];
  const send = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
@@ -423,7 +423,15 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      equipped[0].cx?.model?.target?.bind === 'equipped_model' && equipped[0].cx.model.size === '72x88' &&
      !Object.hasOwn(equipped[0].cx.model, 'standin'));
     requireStep('swordImage', p.lookImage && itemModel('sword', 'sword_target'));
-    swordLook = 'item:' + row.find(child => child.id === 'look_pic').value;
+    const look = row.find(child => child.id === 'look_pic');
+    swordLook = 'item:' + look.value;
+    const checkCard = row.find(child => child.id === 'check')?.cx?.card;
+    const itemCard = row.find(child => child.id === 'item_pic')?.cx?.card;
+    cardItem = itemCard?.blocks?.[0]?.icon;
+    requireStep('cardDeclarations', checkCard?.images?.[0]?.src === 'po_crimprpht_h' &&
+     checkCard?.images?.[0]?.crop?.join(',') === '0,0,1,0.78125' && checkCard?.blocks?.[0]?.icon === 'is_light' &&
+     look.cx?.card?.blocks?.[0]?.icon === look.value && /^@item:[0-9a-f]{1,8}$/i.test(cardItem) &&
+     itemCard.blocks[0].text === '{item.name}' && itemCard.blocks[1]?.text === 'Stack: {item.stack}');
     const placed = row.filter(child => child.id === 'ground_pic');
     requireStep('groundImage', placed.length === 1 && placed[0].type === 'image' && placed[0].value?.bind === 'ground_icon');
     requireStep('missingSwordImage', itemModel('missing_sword', 'actor_target'));
@@ -472,7 +480,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'count' && value === 2000) p.count = value;
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
-    if (bind === 'real_icon') itemImage = value;
+    if (bind === 'real_icon') {
+     itemImage = value;
+     if (report.serverNuiModelFixture) requireStep('cardItem', p.cardDeclarations && cardItem === value);
+    }
     if (bind === 'portrait_image') {
      if (!report.serverNuiModelFixture || !p.portraitImage || p.row) reject();
      const step = p.checkValues.length;
@@ -758,6 +769,23 @@ function verifyDrag(p,trial) {
  return true;
 }
 
+function verifyCards(p, trial) {
+ const hidden = trial.cardsHidden;
+ if (p.cardItem !== true || p.cardDeclarations !== true || !hidden || hidden.attached !== false ||
+     hidden.count !== 3 || hidden.icons !== 0 || hidden.looks !== 0 || hidden.floats !== 0 || hidden.images !== 0 ||
+     ![trial.receipt?.probe?.cards,trial.resumed?.probe?.cards].every(c =>
+      c?.attached === true && c.count === 3 && c.looks === 1)) return false;
+ for (const id of ['check','look_pic','item_pic']) {
+  const card = trial.cards?.[id];
+  if (!card || card.attached !== true || card.key !== id || card.count !== 3 || card.looks !== 1 ||
+      !positive(card.floats) || !positive(card.text) || !positive(card.images) || card.floats <= card.images ||
+      card.slots !== (id === 'check' ? 2 : 1) || card.images < 48 * card.slots ||
+      card.icons !== (id === 'check' ? 2 : 0)) return false;
+  if (id === 'item_pic' && (card.named !== true || card.stacked !== true)) return false;
+ }
+ return true;
+}
+
 function verifyMenus(p, trial) {
  const menus = trial.menus;
  if (p.menuChanged !== true || trial.menuHeld !== true || trial.menuReplacement !== true ||
@@ -781,8 +809,8 @@ function verifyMenus(p, trial) {
 
 function verifyHeld(p, trial) {
  const caps = p?.announcements;
- if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 7 ||
-     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_policy',1]].every(
+ if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 8 ||
+     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_card',9],['cx_cap_policy',1]].every(
       ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
  const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
   'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear','heldCloak','heldCloakClear','heldCover',
@@ -828,7 +856,7 @@ function verify(report, value) {
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;
-  if (!verifyHeld(p, trial) || !verifyDrag(p,trial) || !verifyMenus(p,trial)) return false;
+  if (!verifyHeld(p, trial) || !verifyDrag(p,trial) || !verifyMenus(p,trial) || !verifyCards(p,trial)) return false;
   const skin = trial.skin;
   if (!skin || !positive(skin.bytes) || !Number.isFinite(skin.size) || skin.size <= 0 ||
       typeof skin.source !== 'string' || !skin.source.includes('.ttf') ||

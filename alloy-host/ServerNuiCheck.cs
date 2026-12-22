@@ -6,6 +6,7 @@ using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Services.Nui;
 using CX.Services.NuiItems;
+using CX.Services.Cards;
 using CX.Services.Radial;
 using static NWNAnalog.AlloyHost.Nuklear;
 
@@ -832,7 +833,12 @@ internal sealed class ServerNuiProbe
             cursor = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : -1, x = carry.X, y = carry.Y, vertices = carry.Vertices };
         var drag = new { active = CX.Services.NuiItems.ItemDragService.Dragging,
             declarations = CX.Services.NuiItems.ItemDragPolicy.Count, picks = HeldPicks.Count };
-        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held, drag, skin = CheckSkin(), menu = CheckMenu(),
+        var draw = CardService.StandaloneRead;
+        var views = CardRegistry.Find(draw.Key)?.Views;
+        var cards = new { attached = draw.Attached, count = CardRegistry.Count, key = draw.Key, floats = draw.Floats,
+            images = draw.Images, looks = draw.Looks, icons = draw.Icons, named = draw.Named, stacked = draw.Stacked,
+            text = views?.Sum(v => v.Text.VertexCount) ?? 0, slots = views?.Sum(v => v.Icons.Count) ?? 0 };
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held, drag, cards, skin = CheckSkin(), menu = CheckMenu(),
             ground = new { target = swordTarget, icon = _groundIcon,
                 bound = LiveClient.FrameArea?.NuiTrialGroundSource(groundId) == true,
                 iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,

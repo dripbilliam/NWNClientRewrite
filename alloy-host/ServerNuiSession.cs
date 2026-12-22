@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using CX.Alloy.Db;
 using CX.Framework;
+using CX.Services.Cards;
 using CX.Services.Nui;
 using CX.Services.NuiItems;
 using CX.Ui;
@@ -59,7 +60,16 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal void StartHeld(ExtenderLog log)
     {
         HeldImageService.StartStandalone(_owner.Live.Context, log, () => _windowPointer, LiveArea.LoadNuiImage);
-        try { ItemMenuService.StartStandalone(_owner.Live.Context, log); }
+        try
+        {
+            ItemMenuService.StartStandalone(_owner.Live.Context, log);
+            try { CardService.StartStandalone(_owner.Live.Context, log, LiveClient.NuiCardSubject, LiveArea.NuiCardIcon); }
+            catch
+            {
+                ItemMenuService.StopStandalone(_owner.Live.Context);
+                throw;
+            }
+        }
         catch
         {
             HeldImageService.StopStandalone(_owner.Live.Context);
@@ -273,7 +283,16 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (!_visible && _heldSession)
         {
             HeldImageService.ShowStandalone(_owner.Live.Context);
-            try { ItemMenuService.ShowStandalone(_owner.Live.Context); }
+            try
+            {
+                ItemMenuService.ShowStandalone(_owner.Live.Context);
+                try { CardService.ShowStandalone(_owner.Live.Context); }
+                catch
+                {
+                    ItemMenuService.HideStandalone(_owner.Live.Context);
+                    throw;
+                }
+            }
             catch
             {
                 HeldImageService.HideStandalone(_owner.Live.Context);
@@ -409,8 +428,12 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         _visible = false;
         if (_heldSession)
         {
-            try { ItemMenuService.HideStandalone(_owner.Live.Context); }
-            finally { HeldImageService.HideStandalone(_owner.Live.Context); }
+            try { CardService.HideStandalone(_owner.Live.Context); }
+            finally
+            {
+                try { ItemMenuService.HideStandalone(_owner.Live.Context); }
+                finally { HeldImageService.HideStandalone(_owner.Live.Context); }
+            }
         }
         foreach (var body in _windows.Values) body.ReleaseModels();
         LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
@@ -434,8 +457,12 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                     try { ItemDragService.OnCancel(); }
                     finally
                     {
-                        try { ItemMenuService.StopStandalone(_owner.Live.Context); }
-                        finally { HeldImageService.StopStandalone(_owner.Live.Context); }
+                        try { CardService.StopStandalone(_owner.Live.Context); }
+                        finally
+                        {
+                            try { ItemMenuService.StopStandalone(_owner.Live.Context); }
+                            finally { HeldImageService.StopStandalone(_owner.Live.Context); }
+                        }
                     }
                 }
             }

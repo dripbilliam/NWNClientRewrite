@@ -492,6 +492,19 @@ func _nui_item_read(item: Dictionary, life: Array, gender: int, icon_gender: int
 	return [owner_native, owner_known, life[0][2], life[1][2], owner_id, slot,
 		int(item.baseItem), gender, PackedInt32Array(item.parts), PackedInt32Array(item.get("colors", []))]
 
+# Read the subject on the same game-thread call as its admission witness.
+# Only active item properties carry a name and stack. A model or proxy alone
+# cannot supply either field.
+func nui_card_world_item(id: int) -> Array:
+	var row: Array = nui_world_item(id)
+	if row.is_empty(): return []
+	var item: Dictionary = ui.text.objects[id].item
+	var stack: Variant = item.get("stackSize", item.get("field454"))
+	if stack == null or item.get("name") == null: return []
+	row.append(ui.text.resolve(item.name, ui.controlled_id))
+	row.append(int(stack))
+	return row
+
 func nui_world_item(id: int, icon_gender: int = -1) -> Variant:
 	if not _attached(): return []
 	var source: Dictionary = ui.text.objects.get(id, {})

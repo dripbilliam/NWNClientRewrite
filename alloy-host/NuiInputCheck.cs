@@ -445,15 +445,31 @@ internal static class NuiInputCheck
         static string Versions() => string.Join(",", Capabilities.Collect("0")
             .Where(pair => pair.Name == "cx_cap_card").Select(pair => pair.Value));
         var before = CX.Ui.UiHost.Windows.ToArray();
-        using (var first = Connect(log))
+        for (int i = 1; i <= 2; ++i)
         {
-            new CX.Services.Cards.CardService().Initialize(log, null!);
-            var window = CX.Ui.UiHost.Windows.Except(before).Single();
-            Console.WriteLine($"NUI cards first layer={window.Layer} announced=[{Versions()}] aur={AurTex.Ready}");
-            CX.Ui.UiHost.Unregister(window);
+            using (var session = Connect(log))
+            {
+                if (Versions() != "9") throw new InvalidOperationException("Missing or duplicate card service.");
+                CX.Services.Radial.RadialIcons.BeginStandalone();
+                try
+                {
+                    session.QueueWindows(1280, 800);
+                    var window = CX.Services.Cards.CardService.StandaloneRead;
+                    if (!window.Attached || !CX.Ui.UiHost.Windows.Except(before).Any(w => w.Layer == CX.Ui.UiLayer.AboveNui))
+                        throw new InvalidOperationException("No CX card layer.");
+                    Console.WriteLine($"NUI cards admission={i} attached={window.Attached} announced=[{Versions()}]");
+                }
+                finally
+                {
+                    session.ReleaseArea();
+                    CX.Services.Radial.RadialIcons.EndStandalone();
+                }
+            }
+            if (Versions() != "" || CX.Services.Cards.CardService.Context != 0 ||
+                CX.Services.Cards.CardService.StandaloneRead.Attached || CX.Ui.UiHost.Windows.Except(before).Any() ||
+                CX.Services.Cards.CardRegistry.Count != 0)
+                throw new InvalidOperationException("Card service survived teardown.");
         }
-        using var next = Connect(log);
-        Console.WriteLine($"NUI cards reconnect windows={CX.Ui.UiHost.Windows.Except(before).Count()} announced=[{Versions()}]");
     }
 
     private static void CheckItemMenuInput(ExtenderLog log, string keyPath)

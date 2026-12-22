@@ -64,7 +64,7 @@ struct NuiWorldItemInput {
  uint8_t colors[6];
 };
 static_assert(sizeof(NuiWorldItemInput) == 104);
-using NuiWorldItem = int (*)(int64_t, uint32_t, NuiWorldItemInput*);
+using NuiWorldItem = int (*)(int64_t, uint32_t, NuiWorldItemInput*, char*, int, int*, int*);
 using NuiLookIcon = int (*)(int64_t, int, int, int, const uint16_t*, const uint8_t*, const uint8_t*,
                             int*, int*, int*, char*, int, int32_t*, int, int*, uint32_t, int*);
 using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int, char*, int, int32_t*, int, int*);
@@ -1652,16 +1652,26 @@ struct PackedInput {
  PackedInput(const PackedInput&) = delete;
 };
 
-int nui_world_item(int64_t view, uint32_t item, NuiWorldItemInput* out) noexcept {
+int nui_world_item(int64_t view, uint32_t item, NuiWorldItemInput* out,
+                   char* name, int capacity, int* length, int* stack) noexcept {
  try {
   if (!current_chat(view) || !out) return -1;
+  if (name ? (!length || !stack || capacity <= 0) : (length || stack || capacity)) return -1;
   Variant oid(static_cast<int64_t>(item));
   GDExtensionConstVariantPtr args[] = {oid.data};
-  Variant result(*chat_owner, "nui_world_item", args, 1);
+  Variant result(*chat_owner, name ? "nui_card_world_item" : "nui_world_item", args, 1);
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
   const auto count = Variant(result, "size", nullptr, 0).integer();
   if (!count) return 0;
-  if (count != 10) return -1;
+  if (count != (name ? 12 : 10)) return -1;
+  if (name) {
+   Variant title(result, 10), quantity(result, 11);
+   if (type_of(quantity.data) != GDEXTENSION_VARIANT_TYPE_INT ||
+       quantity.integer() < INT32_MIN || quantity.integer() > INT32_MAX) return -1;
+   *length = nui_appearance_text(title, name, capacity);
+   if (*length < 0) return -1;
+   *stack = static_cast<int>(quantity.integer());
+  }
   NuiWorldItemInput data{};
   data.owner_native = Variant(result, 0).integer();
   data.owner_known = Variant(result, 1).integer();

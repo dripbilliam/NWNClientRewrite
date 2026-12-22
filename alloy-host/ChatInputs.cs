@@ -85,7 +85,7 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
-        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem,
+        delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> worldItem,
         delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, int> effectRows,
@@ -386,7 +386,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
     internal readonly long View;
     private int _areaReads, _areaCount, _namedVisible, _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
-    private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, int> _worldItem;
+    private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> _worldItem;
     internal readonly Queue<(string Kind, int Code, long Id, string Name, string Body)> Events = new();
     private Dictionary<uint,(string Character,string Account)> _players = new();
     private string[] _online = [];
@@ -410,7 +410,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
-        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem,
+        delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> worldItem,
         delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, int> effectRows,
@@ -454,10 +454,14 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _label = label;
     }
 
-    internal bool TryNuiWorldItem(uint item, out NuiWorldItemInput input)
+    internal bool TryNuiWorldItem(uint item, out NuiWorldItemInput input) =>
+        TryNuiWorldItem(item, out input, null, 0, null, null);
+
+    internal bool TryNuiWorldItem(uint item, out NuiWorldItemInput input,
+        byte* name, int capacity, int* length, int* stack)
     {
         NuiWorldItemInput row = default;
-        int result = _worldItem(View, item, &row);
+        int result = _worldItem(View, item, &row, name, capacity, length, stack);
         if (result is not (0 or 1))
             throw new InvalidOperationException("Invalid NUI world item input.");
         input = row;
