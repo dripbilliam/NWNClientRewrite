@@ -60,6 +60,7 @@ var startup_status_cache: Dictionary={}
 var started_at:=0
 var layout_ready_ms:=-1.0
 func _ready() -> void:
+	if is_instance_valid(alloy_renderer): return
 	client_tools_button = Button.new()
 	client_tools_button.name = "ClientTools"
 	client_tools_button.text = "Client Tools"
@@ -236,6 +237,9 @@ func refresh() -> void:
 		for tag in enabled:
 			enabled[tag]=enabled[tag] and tag in ["multibutton","optionsbutton","exitbutton"]
 		if main is CxPreMain:
+			# The multiplayer client has no repository/news action. Use its installed
+			# menu slot for the local file and preference tools.
+			enabled[CxPreMain.TOOLS_TAG] = menu_status.ready
 			main.set_context(revision,enabled,admitted)
 		else:
 			var colors: Dictionary={}
@@ -257,16 +261,15 @@ func refresh() -> void:
 		else:
 			options.set_context(scope(),available)
 			options.visible=requested and options.art_ready()
-	status.visible=wanted and not movies_covering and (not failure.is_empty() or not button_audio_failure.is_empty() or not button_audio_ready or not bool(menu_status.get("ready",false)) or page=="options" and not options.art_ready())
-	if main is CxPreMain and main.visible and not main.presented: status.show()
+	# The startup indicator covers catalog and audio preparation only. CX
+	# owns normal page changes after admission, including pending textures.
+	status.visible=wanted and not movies_covering and (not failure.is_empty() or not button_audio_failure.is_empty() or not button_audio_ready or not bool(menu_status.get("ready",false)) or page=="options" and not options is CxPreMain and not options.art_ready())
 	if layout_ready_ms<0 and is_instance_valid(main) and main.layout_ready and is_instance_valid(options) and (options is CxPreMain or options.layout_ready): layout_ready_ms=(Time.get_ticks_usec()-started_at)/1000.0
 	place()
 func _cx_main_changed() -> void:
 	if closed: return
-	client_tools_button.visible = main.is_visible_in_tree()
-	if client_tools_button.visible:
+	if main.is_visible_in_tree():
 		refresh()
-		client_tools_button.move_to_front()
 		main_menu_admitted.emit()
 func _cx_options_changed() -> void:
 	if not closed and options.presented: refresh()
@@ -279,8 +282,12 @@ func place() -> void:
 		client_tools_button.position = bottom_right.max(Vector2.ZERO)
 
 func open_client_tools() -> void:
-	if not wanted or page != "main" or not client_tools_button.is_visible_in_tree(): return
-	button_sound_requested.emit()
+	if closed or not wanted or page != "main": return
+	if main is CxPreMain:
+		if not main.button_admitted(CxPreMain.TOOLS_TAG): return
+	else:
+		if not client_tools_button.is_visible_in_tree(): return
+		button_sound_requested.emit()
 	revision += 1
 	page = "client-tools"
 	main.dismiss()
@@ -302,6 +309,8 @@ func main_action(tag: String) -> void:
 	if closed or not wanted or page!="main" or not button_audio_ready and button_audio_failure.is_empty(): return
 	match tag:
 		"optionsbutton": revision+=1; page="options"; main.dismiss(); refresh()
+		CxPreMain.TOOLS_TAG:
+			if main is CxPreMain: open_client_tools()
 		"multibutton": dismiss(); multiplayer_requested.emit()
 		"exitbutton": dismiss(); exit_requested.emit()
 func options_action(tag: String,_from_button: bool=true) -> void:

@@ -7,7 +7,7 @@ const Keyboard := preload("res://tools/alloy/chat_check.gd")
 const Config := preload("res://tools/alloy/config_check.gd")
 const TAGS := ["newbutton", "loadbutton", "multibutton", "moviesbutton", "optionsbutton", "exitbutton", "reponewsbutton"]
 const REFS := [72, 194, 76, 77, 195, 78, -1]
-const ENABLED := (1 << 2) | (1 << 4) | (1 << 5)
+const ENABLED := (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6)
 
 static func _current(ctx: Dictionary) -> bool:
 	var session = ctx.session
@@ -29,7 +29,7 @@ static func _controls(ctx: Dictionary, panel: Dictionary, first: bool) -> String
 		var control: Dictionary = panel.controls[i]
 		var enabled := (ENABLED & (1 << i)) != 0
 		var clip := "disabled" if not enabled else "down" if ctx.main.pressed == i else "hilite" if ctx.main.hover == i else "up"
-		var label: String = "News" if REFS[i] < 0 else ctx.ui.text.raw({"strRef":REFS[i]})
+		var label: String = "Client Tools" if REFS[i] < 0 else ctx.ui.text.raw({"strRef":REFS[i]})
 		if control.slot != i or control.tag.to_lower() != TAGS[i] or control.parent != panel.panel \
 				or control.button <= 0 or control.text <= 0 or control.model.to_lower() != "ctl_btn_pre_176" \
 				or control.recipe < 0 or control.vertices <= 0 or control.labelRef != REFS[i] \

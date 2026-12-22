@@ -6,8 +6,9 @@ signal button_sound_requested
 signal presentation_changed
 
 const BACKEND := &"NwnAlloy"
+const TOOLS_TAG := "reponewsbutton"
 const TAGS := ["newbutton", "loadbutton", "multibutton", "moviesbutton",
-	"optionsbutton", "exitbutton", "reponewsbutton"]
+	"optionsbutton", "exitbutton", TOOLS_TAG]
 const OPTIONS := ["gamebutton", "videooptsbutton", "controlbutton", "nwsyncbutton",
 	"closebutton", "xbutton"]
 const MULTIPLAYER := ["newbutton", "loadbutton", "intjoinbutton", "lanjoinbutton",
@@ -119,6 +120,8 @@ func admit() -> String:
 		var label: String
 		if _options and slot == BUILD_NUMBER:
 			label = "NWN · Native Alloy"
+		elif not _options and not is_multiplayer and tags[slot] == TOOLS_TAG:
+			label = "Client Tools"
 		elif reference == -1:
 			continue
 		elif reference < 0:

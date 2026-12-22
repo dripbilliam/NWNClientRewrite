@@ -813,13 +813,11 @@ func pre_main_input(event: InputEvent) -> bool:
 	if child and _main_child.has_pointer_capture():
 		return _main_child.pointer(event, button, down, wheel, _main_child.pick(event.position))
 	if not entry and not _accept(MenuKeys.state(_main_view, _root, event)): return true
-	var tools = ui.client_tools_button
-	var covered: bool = not entry and is_instance_valid(tools) and tools.is_visible_in_tree() and tools.get_global_rect().has_point(event.position)
 	var hit: int = _main_child.pick(event.position) if child else _main_page.pick(event.position)
 	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
 	var flags: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_pointer", _main_view, pixel.x, pixel.y,
 		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
-		int(hit >= 0 or covered), -1 if covered else hit, _main_child.hint_text(hit) if child else _main_page.hint_text(hit))
+		int(hit >= 0), hit, _main_child.hint_text(hit) if child else _main_page.hint_text(hit))
 	if not flags is int:
 		_accept(flags)
 		return true
@@ -830,7 +828,7 @@ func pre_main_input(event: InputEvent) -> bool:
 		if child and down and button == 1 and hit >= _main_child.FIRST: return true
 	if flags & 1: return true
 	if child: return active.pointer(event, button, down, wheel, hit)
-	return not covered and _main_page.pointer(event, hit)
+	return _main_page.pointer(event, hit)
 
 func _publish_text_inputs() -> bool:
 	var code: int = TextEncoding.legacy_codepage if TextEncoding.legacy_codepage != 0 else TextEncoding.LANGUAGE_CODES[0]

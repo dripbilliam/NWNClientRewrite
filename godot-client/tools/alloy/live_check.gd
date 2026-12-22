@@ -71,6 +71,35 @@ var _traveling := false
 var _phases: Phases
 var _walk_started := false
 
+# The private functional run asks only whether the Godot root canvas submitted
+# anything. No clock samples, rendering changes or readback of the window.
+func _inspect_canvas() -> void:
+	if session.closing or not is_processing(): return
+	var root: Window = session.root
+	if not root.visible or root.mode == Window.MODE_MINIMIZED: return
+	var stages: Dictionary = result.rootCanvas
+	if step == "local tools":
+		if root.transparent_bg or not is_instance_valid(session.client_tools) or not session.client_tools.is_visible_in_tree(): return
+	elif step in ["menu mouse overlay", "DM name editor", "walk", "orbit", "party tooltip"]:
+		if not root.transparent_bg: return
+		if not stages.has(step):
+			var frame: Dictionary = session._alloy_renderer.stats()
+			if not frame.get("surfaceAligned", false) or not frame.get("surfaceVisible", false): return
+			if step == "menu mouse overlay":
+				if frame.get("preMain") == null or frame.preMain.issued <= 0: return
+			elif not is_instance_valid(session.world) or not frame.get("inModule",false): return
+	else:
+		return
+	if stages.get(step,false): return
+	stages[step] = RenderingServer.viewport_get_render_info(root.get_viewport_rid(),
+			RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS,
+			RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME) != 0
+	if step == "menu mouse overlay" and stages[step]:
+		var ui = session.render_menu.pregame
+		result.activeControls = [ui.page, ui.main.presented, ui.status.is_visible_in_tree(), ui.icon_loading_bar.is_visible_in_tree()]
+		for node in root.find_children("*","CanvasItem",true,false):
+			if node.is_visible_in_tree() and node.get_viewport() == root: result.activeControls.append(node.get_class())
+
 func _ready() -> void:
 	session = get_tree()
 	session.report.alloy_live_check = result
@@ -127,6 +156,10 @@ func _ready() -> void:
 		_fail("Item shortcuts require an untimed functional check")
 		return
 	result.screen = session.root.current_screen
+	if result.functional_only and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1" \
+			and OS.get_environment("NWNANALOG_MOUSE_TRIAL") == "1":
+		result.rootCanvas = {}
+		RenderingServer.frame_post_draw.connect(_inspect_canvas)
 	_advance("main menu")
 
 # The normal DensePerf catalog can settle before CX's display threshold.
@@ -278,6 +311,31 @@ func _mouse_shapes(current: Dictionary, pointer, viewport: Vector2, owner: int) 
 	if current.mouseViews.size() != 4:
 		_fail("Missing CX MouseOverlay receipts")
 		return false
+	return true
+
+func _tools_trial(ui) -> bool:
+	var current: Dictionary = session._alloy_renderer.stats().preMain
+	var button: Dictionary = current.controls[6]
+	if is_instance_valid(ui.client_tools_button) or button.tag.to_lower() != "reponewsbutton" or button.caption != "Client Tools" or not button.enabled \
+			or button.vertices <= 0 or button.recipe < 0 or current.issued < 1:
+		_fail("Client Tools did not reach the installed CX main menu")
+		return false
+	if not session.probe_pre_main_click(ui, "reponewsbutton") or ui.page != "client-tools" \
+			or not is_instance_valid(ui.client_tools) or not ui.client_tools.is_visible_in_tree():
+		_fail("Client Tools did not open from its CX control")
+		return false
+	for i in 4: await RenderingServer.frame_post_draw
+	if session.closing or not is_processing(): return false
+	if ui.main.is_visible_in_tree() or ui.main.has_pointer_capture() or ui.main.button_admitted("reponewsbutton") \
+			or ui.main.pick(Vector2.ZERO) >= 0 or session.root.transparent_bg:
+		_fail("Retired CX main menu still owns Client Tools input")
+		return false
+	preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ESCAPE)
+	if not await session.await_pregame_page(ui,ui.main,"main") or ui.client_tools.visible \
+			or not ui.main.button_admitted("reponewsbutton") or ui.main.view <= current.view:
+		_fail("No fresh CX page after leaving Client Tools")
+		return false
+	result.clientTools = {"view":current.view,"returnView":ui.main.view,"control":button.button,"recipe":button.recipe}
 	return true
 
 func _advance(next: String, seconds := 75) -> void:
@@ -1477,6 +1535,8 @@ func _process(_delta: float) -> void:
 				result.menuPointer = {}
 				_advance("menu mouse overlay", 30)
 				if not await _pointer_trial(result.menuPointer, true): return
+				_advance("local tools", 30)
+				if not await _tools_trial(menu.pregame): return
 			prior_view = browser.view_id
 			profile_submitted = false
 			_advance("multiplayer")
@@ -2634,6 +2694,13 @@ func _process(_delta: float) -> void:
 				_character = CLERIC
 				_advance("main menu")
 				return
+			if result.has("rootCanvas"):
+				RenderingServer.frame_post_draw.disconnect(_inspect_canvas)
+				var stages: Dictionary = result.rootCanvas
+				if not stages.get("local tools",false) or stages.get("menu mouse overlay",true) \
+						or stages.get("walk",true) or stages.get("DM name editor",true) or stages.get("orbit",true):
+					_fail("Unexpected or unobserved Godot canvas ownership " + str(stages))
+					return
 			result.final = current
 			result.success = true
 			_advance("disconnected")
