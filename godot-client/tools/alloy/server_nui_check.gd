@@ -14,6 +14,7 @@ const HELD_STEPS := {"pending":"Resref", "watch":"Resref", "borrow":"None",
 var _value_since := {}
 var _held_pixel := Vector2i.ZERO
 var _held_wait := ""
+var _watch_wait := ""
 var _visit := {}
 var _action := 0
 var _at := Vector2.ZERO
@@ -52,6 +53,20 @@ func _readout_ready(state: Dictionary) -> bool:
 	var readout: Variant = state.device.readout
 	return readout is Dictionary and readout.bound and readout.drawn and readout.worker and readout.reply
 
+func _local_fonts_ready(ui) -> bool:
+	var owner = ui.skin_owner
+	if not is_instance_valid(owner) or owner.get_script() != preload("res://systems/native_control_fonts.gd") \
+			or owner.has_method("install_nui") or "pool" in owner or "skin" in owner or "images" in owner:
+		_fail("Godot NUI skin owner still mounted in Alloy")
+		return false
+	if not owner.done: return false
+	if not owner.announced or not owner.stats.errors.is_empty() or owner.stats.images != 0 \
+			or owner.stats.fonts != 2 or owner.fonts.size() != 2 or not owner.fonts.has_all(["fnt_default","fnt_maintext"]) \
+			or ui.controls.theme == null or ui.controls.theme.default_font != owner.fonts.fnt_maintext:
+		_fail("Expected only the two local control fonts without NUI images")
+		return false
+	return true
+
 func _enter(world, ui, state: Dictionary) -> void:
 	if not is_instance_valid(world) or not world.ready_for_control() or not is_instance_valid(ui) or not ui.presentation_enabled: return
 	var loading = session.loading_screen
@@ -59,6 +74,7 @@ func _enter(world, ui, state: Dictionary) -> void:
 			or not loading.milestones.get("presented", false) or not session._alloy_renderer.world_presented(world, session.epoch): return
 	if state.get("partyPanel") == null or state.chat == null or not state.chat.active or state.chat.roster != 1 \
 			or ui.desktop.actor_id != world.controlled_id or not is_instance_valid(ui.nui): return
+	if not _local_fonts_ready(ui): return
 	_visit = {"epoch":session.epoch, "connection":session.session_connection, "area_id":world.area_id, "controlled":{"id":world.controlled_id}}
 	if not PartyMemberCheck._scope(self, session, world, _visit) or session.session_connection != previous_connection:
 		_fail("Expected the isolated character and connection")
@@ -1163,6 +1179,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 					_advance("probe model", 15)
 					return
 		"watch":
+			# The menu response, item creation, equipment and previews arrive
+			# independently. Use the response deadline, never a different
+			# model's draw count, to bound this wait.
+			_watch_wait = ""
 			if not probe.watched: return
 			if result.has("model"):
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
@@ -1170,15 +1190,13 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if not probe.ground.bound or not probe.ground.iconBound or probe.ground.uses < 2 \
 						or probe.ground.iconUses < 2 or probe.ground.texture <= 0 or probe.ground.retired != 3 \
 						or probe.ground.parts != LONGSWORD or not probe.ground.registered or probe.ground.empty:
-					if probe.houndVisits > result.appearance.visits + 220:
-						_fail("Missing disclosed loose item model or icon")
+					_watch_wait = "Missing disclosed loose item model or icon"
 					return
 				result.actorNpc = probe.npc
 				if not _actor_image(probe.npc, "Creature") or not probe.npc.headBound or probe.npc.rightHandParts != 3 \
 						or probe.npc.headModel != "helm_001" or probe.npc.liveHead != "helm_003" or not probe.npc.separateHead \
 						or probe.npc.liveRight != LONGSWORD or probe.npc.rightModels != LONGSWORD:
-					if probe.houndVisits > result.appearance.visits + 100:
-						_fail("Missing NPC preview, distinct head or three weapon parts")
+					_watch_wait = "Missing NPC preview, distinct head or three weapon parts"
 					return
 				# A GE hand can arrive before the server transfers the item
 				# out of the backpack. Test an actual equipment withdrawal.
@@ -1216,8 +1234,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if not _actor_image(probe.actor, "Player") or not probe.actor.wear.begins_with("@look:") \
 						or probe.actor.forearmParts != 1 or probe.actor.forearmModel != "ashto_011" \
 						or probe.actor.liveRight != DAGGER or probe.actor.rightModels != DAGGER:
-					if probe.houndVisits > result.appearance.visits + 100:
-						_fail("Missing preview-only shield on the equipped player")
+					_watch_wait = "Missing preview-only shield on the equipped player"
 					return
 				if probe.actor.texture == probe.npc.texture or probe.actor.appearance == probe.npc.appearance:
 					_fail("Actor previews shared the same target")
@@ -1516,7 +1533,9 @@ func _visit_sample(world, state: Dictionary) -> Dictionary:
 		"windows":body.windows, "pending":body.pending, "documents":body.documents, "messages":body.messages,
 		"submitted":body.submitted, "jui":body.jui, "slots":probe.modelSlots, "jar":probe.jarTexture,
 		"creature":probe.houndTexture, "uses":probe.houndUses, "retiredModels":probe.houndRetired,
-		"run":probe.sampleRun, "transport":session.gameplay_ui.nui.snapshot()}
+		"run":probe.sampleRun, "transport":session.gameplay_ui.nui.snapshot(),
+		"localFonts":session.gameplay_ui.skin_owner.fonts.keys(),
+		"localImages":session.gameplay_ui.skin_owner.stats.images}
 
 func _travel_visit(world, ui, state: Dictionary) -> void:
 	var before: Dictionary = result.visits[0]
@@ -1535,6 +1554,7 @@ func _travel_visit(world, ui, state: Dictionary) -> void:
 			or not state.nui is Dictionary or not state.nui.live or state.nui.windows != 4 or state.nui.documents != before.documents:
 		_fail("Changed native NUI session, windows or actor on travel")
 		return
+	if not _local_fonts_ready(ui): return
 	var body: Dictionary = state.nui
 	if body.pending != 0 or body.submitted <= before.submitted or not body.probe is Dictionary: return
 	var probe: Dictionary = body.probe
@@ -1596,6 +1616,9 @@ func _process(delta: float) -> void:
 		super._process(delta)
 		return
 	if Time.get_ticks_msec() >= deadline:
+		if step == "watch" and not _watch_wait.is_empty():
+			_fail(_watch_wait)
+			return
 		_fail(_held_wait if not _held_wait.is_empty() else "NUI timeout waiting for " + step)
 		return
 	if step == "return to menu":

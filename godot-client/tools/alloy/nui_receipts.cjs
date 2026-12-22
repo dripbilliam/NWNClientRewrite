@@ -485,6 +485,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (p.checkValues.length === 1) {
      if (row.action === 'create' && row.state?.item?.baseItem === 1) groundCreates.add(row.id);
      if (row.action === 'delete') groundCreates.delete(row.id);
+     p.groundCreateIds = [...groundCreates];
     } else if (p.checkValues.length === 2 && row.id === ground.item.id && row.action === 'delete') {
      p.groundDeleted = true;
     } else if (p.checkValues.length === 8) {

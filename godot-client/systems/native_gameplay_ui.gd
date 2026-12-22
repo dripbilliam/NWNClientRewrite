@@ -89,6 +89,7 @@ const ItemPropertyText=preload("res://systems/native_data/item_property_text.gd"
 const ExamineContent=preload("res://systems/native_data/examine_content.gd")
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
 const SpeechText=preload("res://systems/native_data/ordinary_speech_text_receipt.gd")
+const ControlFonts=preload("res://systems/native_control_fonts.gd")
 const UiSkin=preload("res://systems/native_ui_skin.gd")
 const InventoryOwner=preload("res://systems/native_inventory.gd")
 var feedback=preload("res://systems/native_data/combat_feedback.gd").new()
@@ -249,7 +250,10 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		inventory.gold.world_blocked=blocks_pointer
 	inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
 	inventory_windows=preload("res://systems/native_inventory_windows.gd").new(); add_child(inventory_windows); inventory_windows.configure(self,catalog,cache_path,layout)
-	skin_owner=UiSkin.new(); add_child(skin_owner); skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme()); skin_owner.configure(catalog,cache_path)
+	skin_owner=ControlFonts.new() if alloy_party else UiSkin.new()
+	add_child(skin_owner)
+	skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme())
+	skin_owner.configure(catalog,cache_path)
 	if not alloy_party:
 		popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
 		popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout)
