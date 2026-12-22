@@ -22,7 +22,8 @@ const ALLOY_PAGES = {
 	"class": preload("res://tools/alloy/cx_level_class.gd"),
 	"attributes": preload("res://tools/alloy/cx_creation_attributes.gd"),
 	"skills": preload("res://tools/alloy/cx_creation_skills.gd"),
-	"feats": preload("res://tools/alloy/cx_creation_feats.gd")
+	"feats": preload("res://tools/alloy/cx_creation_feats.gd"),
+	"spells": preload("res://tools/alloy/cx_creation_spells.gd")
 }
 var alloy_owner
 var painter
@@ -78,7 +79,17 @@ func refresh_source_title(value: Array) -> void:
 func configure_owners(order,surfaces) -> void:
 	modal_order=order;modal_surfaces=surfaces
 	for key in panes:bind_modal(str(key),panes[key])
+# 8e36d0 and 9c69a0 activate an ordinary panel. Its own child
+# window can still require a modal lease.
+func level_panel_only(key: String,pane) -> bool:
+	return key in ["attributes","spells"] and panes.get(key) == pane
+
 func bind_modal(key: String,pane) -> void:
+	if alloy_owner != null and level_panel_only(key,pane):
+		if key == "spells":
+			pane.popup.set_modal_owner(modal_order,"other")
+			if is_instance_valid(modal_surfaces): modal_surfaces.bind_layer(pane.popup,self)
+		return
 	#837dc0:Class ModalActivate;838950:Summary ModalActivate.
 	#8e36d0:Attributes uses CGuiPanel::Activate, not the modal array.
 	#9c3040 and SkillsOK9c8d10's Feats handoff activate these modally too.
@@ -98,7 +109,7 @@ func alloy_dialog():
 
 func alloy_notice():
 	var pane = alloy_dialog()
-	return pane.level_notice() if pane != null and stage == "feats" else null
+	return pane.level_notice() if pane != null and stage in ["feats","spells"] else null
 
 func ensure_pane(key: String):
 	if panes.has(key):return panes[key]
@@ -110,7 +121,7 @@ func ensure_pane(key: String):
 			"attributes":
 				pane.finished.connect(attributes_result)
 				pane.action_requested.connect(attributes_action)
-			"skills","feats":
+			"skills","feats","spells":
 				pane.finished.connect(middle_result.bind(key))
 				pane.action_requested.connect(middle_action.bind(key))
 		surface.add_child(pane)

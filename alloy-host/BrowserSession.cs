@@ -188,7 +188,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, InputBit(busy),
+            RequireBrowser(view, allowLevel: true).Place(x, y, pressed, hover, -1, enabled, InputBit(busy),
                 feats: (availableSelected, knownSelected), spells: (level, InputBit(empty), InputBit(cannotLearn)));
             return 0;
         }

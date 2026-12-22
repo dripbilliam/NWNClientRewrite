@@ -1048,17 +1048,24 @@ async function finish(reason){
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
    if(report.levelClassTrial){
     const e=report.levelClassTrial,begin=e.operations[0],cancel=e.operations[1];
-    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills,feats=level?.feats;
-    const shownChild=(child,role)=>child?.view>feats.view&&child.role===role&&child.presents>0&&
+    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills,feats=level?.feats,spells=level?.spells;
+    const shownChild=(parent,child,role)=>child?.view>parent.view&&child.role===role&&child.presents>0&&
       child.covered===true&&child.stale===true;
     report.levelClassVerified=!!(functionalOnly&&level?.success===true&&level.staleRejected===true&&
      (!levelStockTrial||e.stock===true&&(!run.includes('-feats-')||feats?.groupAvailable===true&&feats.emptyGroup===false&&feats.featLayer==='key'))&&
+     (!run.includes('-spells-')||skills?.success===true&&level.chosen===10&&level.recommended===level.chosen&&
+      spells?.success===true&&spells.normal===0&&spells.bonus===0&&spells.skillsStale===true&&spells.staleRejected===true&&
+      spells.view>skills.view&&spells.titleBytes>0&&spells.presents>0&&spells.available>0&&spells.known===0&&
+      Number.isInteger(spells.level)&&spells.level>=0&&spells.level<10&&Number.isInteger(spells.id)&&spells.id>=0&&
+      spells.remaining>0&&spells.afterGrant===spells.remaining-1&&spells.afterRemove===spells.remaining&&
+      spells.baselineCount>0&&spells.baselineProtected===true&&spells.granted===true&&spells.removed===true&&
+      shownChild(spells,spells.info,26)&&spells.info.inputBytes>0&&spells.info.vertices>0&&spells.info.returnedView===spells.view)&&
      (!run.includes('-feats-')||skills?.success===true&&level.chosen===4&&feats?.success===true&&
       feats.view>skills.view&&feats.skillsStale===true&&feats.staleRejected===true&&
       feats.presents>0&&feats.titleBytes>0&&feats.bonus>0&&feats.available>0&&feats.known>0&&
       Number.isInteger(feats.id)&&feats.id>=0&&feats.granted===true&&feats.removed===true&&feats.baselineProtected===true&&
-      shownChild(feats.info,26)&&feats.info.inputBytes>0&&feats.info.vertices>0&&
-      (feats.groupAvailable===false||feats.groupAvailable===true&&shownChild(feats.group,27)&&
+      shownChild(feats,feats.info,26)&&feats.info.inputBytes>0&&feats.info.vertices>0&&
+      (feats.groupAvailable===false||feats.groupAvailable===true&&shownChild(feats,feats.group,27)&&
        feats.group.view>feats.info.view&&feats.group.count>0&&feats.group.lines===feats.group.count&&
        (feats.emptyGroup?feats.blankRows?.length===feats.group.count&&feats.group.cancelled===true&&
         feats.group.inputBytes===0&&feats.group.vertices===0&&!feats.group.clipped:

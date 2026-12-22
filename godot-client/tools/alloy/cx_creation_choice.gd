@@ -73,16 +73,16 @@ func _admission_changed(admitted: bool) -> void:
 func _covered() -> bool:
 	if not level_stage.is_empty():
 		if not _session.gameplay_ui.presentation_enabled: return true
-		if level_stage == "attributes": return super._covered() or _front.modal_order.has_live_top()
+		if _front.level_panel_only(level_stage,self): return super._covered() or _front.modal_order.has_live_top()
 		if not modal_lease.active: return true
 	return super._covered() or not modal_lease.admits()
 
 func level_input(event: InputEvent) -> bool:
 	if level_stage.is_empty() or _covered(): return false
-	if level_stage != "attributes":
+	if not _front.level_panel_only(level_stage,self):
 		# A modal protects the HUD even before its first presentation.
 		return input(event) or event is InputEventMouse or event is InputEventKey
-	# CG_LEVUP_ATTRIB uses ordinary activation. Outside input still
+	# For ordinary panels, outside input still
 	# reaches the HUD unless a press or scrollbar drag started here.
 	if not available(): return false
 	if event is InputEventKey: return event.keycode == KEY_ESCAPE and input(event)
@@ -141,7 +141,7 @@ func open_choice() -> void:
 	_begin(scope)
 	_focus = -1
 	set_process(true)
-	if level_stage != "attributes": modal_lease.activate(scope, _modal_kind)
+	if level_stage.is_empty() or not _front.level_panel_only(level_stage,self): modal_lease.activate(scope, _modal_kind)
 
 func retire_input() -> void:
 	cancel_input()
