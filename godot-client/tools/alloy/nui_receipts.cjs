@@ -125,6 +125,10 @@ function verify(report, value) {
  if (report.serverNuiModelFixture) {
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
+  const input = trial?.modelInput;
+  if (input?.hit !== 'model_pic' || input.spot !== true || input.wheels !== 1 ||
+      input.neighbor !== 'model_portrait' || input.drag !== '1' || input.zoom !== '1,5' ||
+      seen?.modelWheels !== 1 || resumed?.modelWheels !== 1) return false;
   const portrait = image => positive(image?.portraitUses) && positive(image.portraitTexture) &&
    image.portraitWidth === 256 && image.portraitHeight === 400 && image.portraitTexture !== image.jarTexture;
   if (!p?.portraitImage || !portrait(model) || !portrait(seen) || !portrait(resumed) ||

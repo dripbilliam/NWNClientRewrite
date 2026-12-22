@@ -116,6 +116,7 @@ internal sealed class ServerNuiProbe
         int modelSlots = 0;
         uint jarTexture = 0, portraitTexture = 0;
         bool jarSpot = false;
+        float[]? jarEye = null;
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
@@ -123,12 +124,16 @@ internal sealed class ServerNuiProbe
             {
                 jarTexture = slot.TargetTex;
                 jarSpot = NuiImageSpot.PointerOn(slot);
+                var camera = CX.Alloy.Seam.Facade.CameraId(slot.Doll.Camera);
+                if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Lost NUI camera.");
+                var eye = DbCamera.PosOf(camera);
+                jarEye = [eye.X, eye.Y, eye.Z];
             }
             if (slot.Claimed && !slot.Rendered && slot.TargetW == 256 && slot.TargetH == 400 &&
                 GuiPassVk.HasStandin(slot.TargetTex)) portraitTexture = slot.TargetTex;
         }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
-            jarSpot, modelWheels = ModelWheels,
+            jarSpot, jarEye, modelWheels = ModelWheels,
             jarDrag = ServerPolicy.Str("model.jar.drag", ""), jarZoom = ServerPolicy.Str("model.jar.zoom", ""),
             mouseState = CX.Engine.EngineFn.SdlGetMouseState != null, mouseCapture = CX.Engine.EngineFn.SdlCaptureMouse != null,
             portraitTexture, portraitUses = _portraitUses, portraitWidth = _portraitWidth, portraitHeight = _portraitHeight,

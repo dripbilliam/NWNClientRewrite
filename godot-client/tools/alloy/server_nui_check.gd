@@ -96,19 +96,52 @@ func _interact(ui, native: Dictionary) -> void:
 		if probe.hovered != "model_pic":
 			result.lastHit = {"expected":"model_pic", "actual":probe.hovered, "point":points.get("model_pic")}
 			return
-		result.modelInput = {"hit":probe.hovered, "spot":probe.jarSpot, "drag":probe.jarDrag,
+		result.modelInput = {"start":probe.jarEye, "hit":probe.hovered, "spot":probe.jarSpot, "drag":probe.jarDrag,
 				"zoom":probe.jarZoom, "mouseState":probe.mouseState, "mouseCapture":probe.mouseCapture}
 		var pixel: Vector2i = ui.nui._pixel(_at)
 		if not ui.nui._pointer(pixel, -2, false, 1) or not ui.nui._pointer(pixel, 0, true):
 			_fail("Model image did not receive native input")
 			return
 		_submitted = native.submitted
+		_advance("turn model", 15)
+		return
+	if step == "turn model":
+		if native.submitted <= _submitted: return
+		result.modelInput.zoomed = probe.jarEye
+		ui.nui._pointer(ui.nui._pixel(_at) + Vector2i(16, 0), -2, false)
+		_submitted = native.submitted
+		_advance("drag beyond model", 15)
+		return
+	if step == "drag beyond model":
+		if native.submitted <= _submitted: return
+		result.modelInput.turned = probe.jarEye
+		ui.nui._pointer(ui.nui._pixel(_at) + Vector2i(80, 0), -2, false)
+		_submitted = native.submitted
 		_advance("release model", 15)
 		return
 	if step == "release model":
 		if native.submitted <= _submitted: return
+		result.modelInput.beyond = probe.jarEye
 		result.modelInput.wheels = probe.modelWheels
-		ui.nui._pointer(ui.nui._pixel(_at), 0, false)
+		ui.nui._pointer(ui.nui._pixel(_at) + Vector2i(80, 0), 0, false)
+		if not result.modelInput.spot or probe.modelWheels != 1:
+			_fail("CX did not route the wheel to the jar image")
+			return
+		var portrait: Dictionary = points.model_portrait
+		_at = session.root.get_final_transform().affine_inverse() * Vector2(portrait.x, portrait.y)
+		if not ui.nui._pointer(ui.nui._pixel(_at), -2, false, 1):
+			_fail("Missing NUI coverage at portrait")
+			return
+		_submitted = native.submitted
+		_advance("beside model", 15)
+		return
+	if step == "beside model":
+		if native.submitted <= _submitted: return
+		result.modelInput.released = probe.jarEye
+		result.modelInput.neighbor = probe.hovered
+		if probe.hovered != "model_portrait" or probe.jarSpot or probe.modelWheels != 1:
+			_fail("CX routed a neighboring image to the jar")
+			return
 		_submitted = native.submitted
 		_advance("open root", 15)
 		return

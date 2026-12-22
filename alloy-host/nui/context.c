@@ -177,6 +177,7 @@ API const int *nwn_nui_layout_checked(size_t bytes)
 
 /* Layout read by CX's widget and hit services, independent of any one context. */
 _Static_assert(NK_LAYOUT_STATIC_FREE == 6, "NUI static free layout");
+_Static_assert(NK_COMMAND_IMAGE == 17, "CX image command");
 API const int *nwn_nui_widget_layout(size_t count)
 {
     static const int fields[] = {
@@ -202,8 +203,14 @@ API const int *nwn_nui_widget_layout(size_t count)
         offsetof(struct nk_window, flags),
         offsetof(struct nk_window, bounds),
         offsetof(struct nk_window, next),
-        NK_WINDOW_HIDDEN | NK_WINDOW_CLOSED
+        NK_WINDOW_HIDDEN | NK_WINDOW_CLOSED,
+        offsetof(struct nk_context, memory.memory.ptr), offsetof(struct nk_context, memory.allocated),
+        offsetof(struct nk_window, buffer.begin), offsetof(struct nk_window, buffer.end),
+        offsetof(struct nk_command, type), offsetof(struct nk_command, next),
+        offsetof(struct nk_command_image, x), offsetof(struct nk_command_image, y),
+        offsetof(struct nk_command_image, w), offsetof(struct nk_command_image, h),
+        offsetof(struct nk_command_image, img.handle)
     };
-    _Static_assert(sizeof(fields) / sizeof(fields[0]) == 23, "NUI widget layout");
-    return count == 23 ? fields : NULL;
+    _Static_assert(sizeof(fields) / sizeof(fields[0]) == 34, "NUI widget and image layout");
+    return count == sizeof(fields) / sizeof(fields[0]) ? fields : NULL;
 }
