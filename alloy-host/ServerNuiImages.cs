@@ -84,7 +84,7 @@ internal sealed unsafe partial class ServerNuiBody
         else if (name.StartsWith('@'))
         {
             _itemImages.TryGetValue(name, out var held);
-            var image = NuiItemIcons.LoadStandalone(_window.Context, name, held);
+            var image = LiveArea.LoadNuiImage(_window.Context, name, held);
             if (image == null) return default;
             if (!ReferenceEquals(held, image))
             {
@@ -133,10 +133,10 @@ internal sealed unsafe partial class ServerNuiBody
             else
             {
                 nk_image(ctx, data);
-                if (InspectItem != null && (id is "item_pic" or "look_pic") && _itemImages.TryGetValue(image, out var item) &&
+                if (InspectItem != null && _itemImages.TryGetValue(image, out var item) &&
                     item.Known && item.Resolve(out int width, out int height) == data.Handle)
                     InspectItem(image, width, height);
-                if (InspectItem != null && (id is "model_pic" or "model_missing" or "model_portrait" or "model_sword" or "model_missing_sword" or "model_helm" or "model_equipped" or "model_hound") && _modelImages.TryGetValue(image, out var model) &&
+                if (InspectItem != null && _modelImages.TryGetValue(image, out var model) &&
                     model.Resolve(out width, out height) == data.Handle)
                     InspectItem(image, width, height);
             }

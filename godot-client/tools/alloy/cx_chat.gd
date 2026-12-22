@@ -15,6 +15,7 @@ const ItemAppearance := preload("res://systems/native_data/item_appearance.gd")
 const Rules := preload("res://systems/native_data/game_ui_rules.gd")
 const Animations := preload("res://systems/native_data/animation_lookup.gd")
 const CreatureStream := preload("res://systems/native_render/creature_stream.gd")
+const EntityLifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
@@ -225,6 +226,45 @@ func _nui_creature_world(id: int) -> Variant:
 	var renderer = get_tree().get("_alloy_renderer")
 	if not is_instance_valid(renderer) or not renderer.owns_nui_creature(world, id): return null
 	return world
+
+# An equipment withdrawal may leave the old item in the registry. Borrow
+# only a live item still linked in both directions to an admitted wearer.
+# On an appearance change, the same guarded read can supply an icon from
+# the original item, including its active properties and part colors.
+func nui_worn(id: int, icon_gender: int = -1) -> Variant:
+	if not _attached(): return []
+	var source: Dictionary = ui.text.objects.get(id, {})
+	if source.get("id") != id or source.get("objectType") != 6 or source.get("replicationRemoved", false) \
+			or source.get("destroyed", false) or source.get("equipmentOwnerId") == null: return []
+	var owner_id := int(source.equipmentOwnerId)
+	if owner_id == ui.controlled_id: return []
+	var world = _nui_creature_world(owner_id)
+	if world == null or world.controlled_id != ui.controlled_id: return []
+	var actor: Dictionary = ui.text.objects.get(owner_id, {})
+	if actor.get("id") != owner_id or actor.get("objectType") != 5 or actor.get("areaId") != world.area_id \
+			or actor.get("replicationRemoved", false) or actor.get("destroyed", false): return []
+	var owner_life := EntityLifetime.token(actor)
+	var item_life := EntityLifetime.token(source)
+	if not owner_life[0][1] or not owner_life[1][1] or not item_life[0][1] or not item_life[1][1] \
+			or not EntityLifetime.matches(world.desired[owner_id].object, owner_life): return []
+	var item: Dictionary = source.get("item", {})
+	var appearance: Dictionary = actor.get("appearance", {})
+	var gender: Variant = item.get("gender", appearance.get("gender"))
+	if gender == null or not item.has("baseItem") or item.get("parts", []).is_empty(): return []
+	var slots: Dictionary = actor.get("clientEquipmentSlots", {})
+	for entry: Dictionary in appearance.get("equipment", []):
+		if entry.get("id") != id: continue
+		var slot := int(entry.slot)
+		if slots.get(str(slot), slots.get(slot)) != id: continue
+		if icon_gender >= 0:
+			if icon_gender != int(gender): return []
+			if not is_instance_valid(ui.catalog): return null
+			var icon: Variant = Icons.item_icon(ui, item, icon_gender, true)
+			if icon is String: return null
+			return [icon.kind, icon.width, icon.height, icon.names, icon.rows, icon.rotate]
+		return [owner_life[0][2], owner_life[1][2], item_life[0][2], item_life[1][2], owner_id, slot,
+			int(item.baseItem), int(gender), PackedInt32Array(item.parts), PackedInt32Array(item.get("colors", []))]
+	return []
 
 func nui_creature_count(id: int) -> int:
 	var world = _nui_creature_world(id)

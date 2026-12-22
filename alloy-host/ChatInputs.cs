@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Services.Chat;
@@ -7,6 +9,28 @@ using CX.Services.Dialog;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
+
+// One synchronous equipment read. The spans borrow this value and expose
+// only the words and colors actually supplied for the current item.
+[StructLayout(LayoutKind.Sequential)]
+public struct NuiWornInput
+{
+    [InlineArray(19)]
+    internal struct ModelBuffer { private ushort _first; }
+    [InlineArray(6)]
+    internal struct ColorBuffer { private byte _first; }
+
+    internal long OwnerNative, OwnerKnown, ItemNative, ItemKnown;
+    internal uint Owner, Slot;
+    internal int BaseItem, Gender, ModelCount, ColorCount;
+    internal ModelBuffer Models;
+    internal ColorBuffer Colors;
+
+    [UnscopedRef]
+    internal readonly ReadOnlySpan<ushort> ModelWords => Models[..ModelCount];
+    [UnscopedRef]
+    internal readonly ReadOnlySpan<byte> ColorBytes => Colors[..ColorCount];
+}
 
 public static unsafe partial class LiveClient
 {
@@ -51,7 +75,7 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
         delegate* unmanaged<long, uint, byte*, int, int> label,
         delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, uint*, int> lookRow,
-        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
+        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, uint, int*, int> lookIcon,
         delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld,
         delegate* unmanaged<long, int, byte*, byte*, int, int> appearance,
         delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource,
@@ -59,20 +83,22 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
         delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
-        delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> hand)
+        delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> hand,
+        delegate* unmanaged<long, uint, NuiWornInput*, int> worn)
     {
         try
         {
             RequireOwner();
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
                 lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null ||
-                creatureCount == null || creatureIdle == null || creaturePiece == null || hand == null)
+                creatureCount == null || creatureIdle == null || creaturePiece == null || hand == null || worn == null ||
+                sizeof(NuiWornInput) != 104)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
-                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand);
+                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worn);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -323,6 +349,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
     internal readonly long View;
     private int _areaReads, _areaCount, _namedVisible, _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
+    private readonly delegate* unmanaged<long, uint, NuiWornInput*, int> _worn;
     internal readonly Queue<(string Kind, int Code, long Id, string Name, string Body)> Events = new();
     private Dictionary<uint,(string Character,string Account)> _players = new();
     private string[] _online = [];
@@ -337,7 +364,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
         delegate* unmanaged<long, uint, byte*, int, int> label,
         delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, uint*, int> lookRow,
-        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
+        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, uint, int*, int> lookIcon,
         delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld,
         delegate* unmanaged<long, int, byte*, byte*, int, int> appearance,
         delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource,
@@ -345,7 +372,8 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
         delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
-        delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> hand)
+        delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> hand,
+        delegate* unmanaged<long, uint, NuiWornInput*, int> worn)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -358,8 +386,19 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _creatureIdle = creatureIdle;
         _creaturePiece = creaturePiece;
         _hand = hand;
+        _worn = worn;
         _area = area;
         _label = label;
+    }
+
+    internal bool TryNuiWorn(uint item, out NuiWornInput input)
+    {
+        NuiWornInput row = default;
+        int result = _worn(View, item, &row);
+        if (result is not (0 or 1))
+            throw new InvalidOperationException("Invalid NUI equipment input.");
+        input = row;
+        return result == 1;
     }
 
     public string ChannelLabel(uint strref)

@@ -565,6 +565,7 @@ internal sealed partial class LiveArea
 
     private void FreeBody(Body body)
     {
+        ReleaseNuiEquipment(body);
         StopActorEvents(body);
         if (!body.Root.IsNull) ClearViewLights(body.Root);
         if (!body.IsItem) RetirePoseOwner(body);
@@ -588,6 +589,7 @@ internal sealed partial class LiveArea
 
     private void ClearActors()
     {
+        SweepNuiEquipmentIcons(release: true);
         foreach (var body in _actors.Values) FreeBody(body);
         _actors.Clear();
         _incompleteActors.Clear();

@@ -231,7 +231,11 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             }
             _layoutChanged = false;
         }
-        finally { nk_input_begin(ctx); }
+        finally
+        {
+            nk_input_begin(ctx);
+            LiveClient.FrameArea?.SweepNuiEquipmentIcons();
+        }
     }
 
     internal bool Covers(int x, int y)
@@ -306,6 +310,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         Pointer(_mouseX, _mouseY, -3, false, 0);
         _visible = false;
         foreach (var body in _windows.Values) body.ReleaseModels();
+        LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
     }
 
     internal void ReleaseArea()
@@ -323,6 +328,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
         finally
         {
+            LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
             _windows.Clear();
             _incoming.Clear();
             _outbound.Clear();

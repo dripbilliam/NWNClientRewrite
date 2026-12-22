@@ -13,7 +13,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
  const {world} = session;
- let actor, itemImage, backpack, dagger;
+ let actor, itemImage, backpack, dagger, speaker, sword, swordIcon;
  if (report.serverNuiModelFixture) p.checkValues = [];
  const armorState = () => {
   if (!itemImage) return null;
@@ -52,24 +52,56 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   return positive(dagger) && world.registry.get(actor)?.clientEquipmentSlots?.[16] === dagger &&
    item?.item?.baseItem === 22 && !item.replicationRemoved && item.equipmentOwnerId === actor;
  };
+ // Only observe existing canonical lifetimes. The trial must never admit an item.
+ const known = item => world.entityDisclosures.existingToken(item) ?? item?.clientKnownLifetime;
+ const witness = item => ({item, known:known(item), native:item?.nativeLifetime, admission:item?.inventoryAdmission});
+ const currentSource = source => source?.item && world.registry.get(source.item.id) === source.item &&
+  !source.item.replicationRemoved && (source.known == null || known(source.item) === source.known) &&
+  source.item.nativeLifetime === source.native && source.item.inventoryAdmission === source.admission;
+ const swordHeld = () => currentSource(speaker) && currentSource(sword) &&
+  speaker.item.areaId === world.areaId && speaker.item.clientEquipmentSlots?.[16] === sword.item.id &&
+  sword.item.equipmentOwnerId === speaker.item.id && sword.item.item?.baseItem === 1;
+ const observeSword = value => {
+  if (!p.npcTarget || !p.daggerHeld || p.swordSource || typeof value !== 'string' || !/^[0-9a-f]{1,8}$/i.test(value)) reject();
+  const id = (Number.parseInt(value, 16) | 0x80000000) >>> 0;
+  const item = world.registry.get(id);
+  if (!p.swordDisclosed || sword.item !== item || !swordHeld()) reject();
+  const parts = item.item?.parts;
+  const validParts = Array.isArray(parts) && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 0xffff);
+  p.swordSource = {
+   present:!!item && !item.replicationRemoved, slotMatched:speaker.item.clientEquipmentSlots?.[16] === id,
+   ownerBound:item?.equipmentOwnerId === speaker.item.id, baseItem:item?.item?.baseItem ?? -1,
+   partCount:validParts ? parts.length : 0, parts:validParts ? parts.slice() : [],
+   clientKnownLifetime:positive(sword.known), inventoryAdmission:positive(sword.admission)
+  };
+  requireStep('actorWearSword', id !== dagger && item.objectType === 6 && validParts && parts.length === 3);
+  swordIcon = '@item:' + value;
+ };
  const modelCheck = (live, value) => {
   const step = p.checkValues.length + 1;
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
   if (p.row || step > 5 || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
       checks[0].value?.bind !== 'check' || live.bindings.get('check') !== value) reject();
   if (step === 1) {
-   requireStep('check', p.actorWearEmpty && p.dollWearEmpty && p.initialBadSword && p.initialAbsent);
+   requireStep('check', p.actorWearEmpty && p.dollWearEmpty && p.initialBadSword && p.initialAbsent &&
+    p.sampleInitial && p.houndNamed);
   } else if (step === 2) {
    dagger = world.registry.get(actor)?.clientEquipmentSlots?.[16];
    if (!p.echoCheck || !p.actorWearShield || !p.playerTarget || !p.npcTarget || !daggerHeld()) reject();
   } else if (step === 3) {
-   requireStep('daggerHeld', p.dollWearDagger && daggerHeld());
+   requireStep('daggerHeld', p.sampleOgre && p.dollWearDagger && daggerHeld());
+   const right = speaker?.item?.clientEquipmentSlots?.[16];
+   const item = world.registry.get(right);
+   sword = witness(item);
+   requireStep('swordDisclosed', swordHeld() && item.objectType === 6 && item.item.parts?.length === 3 &&
+    positive(sword.known) && sword.admission == null);
   } else if (step === 4) {
    const item = world.registry.get(dagger);
-   requireStep('daggerWithdrawn', p.daggerHeld && world.registry.get(actor)?.clientEquipmentSlots?.[16] === 0x7f000000 &&
+   requireStep('daggerWithdrawn', p.daggerHeld && p.actorWearSword && p.wornIconBound && swordHeld() &&
+    world.registry.get(actor)?.clientEquipmentSlots?.[16] === 0x7f000000 &&
     (!item || item.replicationRemoved || (item.item?.baseItem === 22 && item.equipmentOwnerId == null)));
   } else {
-   requireStep('daggerRestored', p.daggerWithdrawn && daggerHeld());
+   requireStep('daggerRestored', p.daggerWithdrawn && daggerHeld() && p.actorWearSword && swordHeld());
   }
   p.checkValues.push(value);
  };
@@ -104,7 +136,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (type === 'range' && live.id === 'root' && element === 'rows') p.rangeEvents++;
     if (type === 'click') {
      if (element === 'row') {
-      if (report.serverNuiModelFixture && (!p.actorWearRestored || !daggerHeld())) reject();
+      if (report.serverNuiModelFixture && (!p.actorWearRestored || !p.sampleRestored || !daggerHeld())) reject();
       requireStep('row', live.id === 'root' && p.echoCheck && index >= 0 && index < p.count);
       p.rowIndex = index;
       if (report.serverNuiModelFixture) p.beforeMove = armorState();
@@ -168,10 +200,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
       (key === 'missing_sword' ? model?.target?.bind === target : model?.target === target) && model.size === '48x96' &&
       !Object.hasOwn(model, 'standin');
     };
+    const worn = row.filter(child => child.id === 'worn_pic');
+    requireStep('wornImage', worn.length === 1 && worn[0].type === 'image' && worn[0].value?.bind === 'worn_icon');
     const hounds = row.filter(child => child.id === 'model_hound');
     const pet = hounds[0]?.cx?.model;
     requireStep('houndImage', hounds.length === 1 && hounds[0].value === '@model:hound' &&
-     pet?.target === 'app:179' && pet.size === '280x300' && pet.anim?.bind === 'hound_pose' &&
+     pet?.target?.bind === 'sample_target' && pet.size === '280x300' && pet.anim?.bind === 'hound_pose' &&
      pet.yaw === 290 && pet.pitch === 8 && Math.abs(pet.fit - 1.3) < 0.000001 && !Object.hasOwn(pet, 'standin'));
     const helm = row.filter(child => child.id === 'model_helm');
     const equipped = row.filter(child => child.id === 'model_equipped');
@@ -189,21 +223,39 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
    for (const {token, bind, value} of m.updates) {
     if (!p.open || !owns('root', token)) {
-     if (report.serverNuiModelFixture && ['actor_wear','doll_wear','actor_target','doll_target'].includes(bind)) reject();
+     if (report.serverNuiModelFixture &&
+         ['actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose'].includes(bind)) reject();
      continue;
     }
+    // The next root binding after the NPC weapon must name the same item.
+    if (swordIcon && !p.wornIconBound && bind !== 'worn_icon') reject();
     if (bind === 'caption' && value === 'Native open event accepted') p.caption = true;
     if (bind === 'count' && value === 2000) p.count = value;
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
     if (bind === 'real_icon') itemImage = value;
+    if (bind === 'sample_target' && report.serverNuiModelFixture) {
+     if (!p.houndImage || p.row) reject();
+     if (!p.check) requireStep('sampleInitial', value === 'app:179');
+     else if (p.checkValues.length === 2) requireStep('sampleOgre', p.sampleInitial && value === 'app:127');
+     else requireStep('sampleRestored', p.checkValues.length === 5 && p.sampleOgre && value === 'app:179');
+    }
+    if (bind === 'worn_icon' && report.serverNuiModelFixture) {
+     requireStep('wornIconBound', p.wornImage && p.checkValues.length === 3 && p.actorWearSword &&
+      value === swordIcon && swordHeld());
+    }
+    if (bind === 'speaker_seen') {
+     requireStep('perceptionReported', p.swordDisclosed && p.checkValues.length === 3 && [0,1].includes(value));
+     p.speakerSeen = value;
+    }
     if (bind === 'actor_wear') {
      if (!report.serverNuiModelFixture || !p.actorWearBound) reject();
      if (!p.check) requireStep('actorWearEmpty', value === '');
      else if (p.row) requireStep('actorWearCleared', !p.next && p.actorWearRestored && value === '');
      else if (p.checkValues.length === 1) requireStep('actorWearShield', p.actorWearEmpty && value === shieldLook);
      else if (p.checkValues.length === 2) requireStep('actorWearRemoved', p.actorWearShield && value === '');
-     else requireStep('actorWearRestored', p.checkValues.length === 5 && p.dollWearCleared && value === shieldLook);
+     else if (p.checkValues.length === 3) observeSword(value);
+     else requireStep('actorWearRestored', p.checkValues.length === 5 && p.actorWearSword && p.dollWearCleared && value === shieldLook);
     }
     if (bind === 'doll_wear' && report.serverNuiModelFixture) {
      if (!p.dollWearBound || p.row) reject();
@@ -228,8 +280,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      if (!p.check) requireStep('initialAbsent', value === 'model:nwn_absent_56');
      else if (!p.row) {
       const id = (Number.parseInt(value, 16) | 0x80000000) >>> 0;
+      speaker = witness(world.registry.get(id));
       requireStep('npcTarget', p.checkValues.length === 1 && p.initialAbsent && typeof value === 'string' && /^[0-9a-f]{1,8}$/i.test(value) &&
-       id !== actor && !!world.registry.get(id));
+       id !== actor && currentSource(speaker) && speaker.item.objectType === 5 && speaker.item.areaId === world.areaId);
      }
      else if (!p.next) requireStep('blankRow', p.npcTarget && value === 'app:6');
      else requireStep('restoredAbsent', p.blankRow && value === 'model:nwn_absent_56');
@@ -306,8 +359,10 @@ function verify(report, value) {
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
-  const actor = (v, kind, prior, shield = false) => v?.kind === kind && v.live > 1 && v.matches &&
-   v.wear === (shield ? shieldLook : '') && v.pieces === v.live + Number(shield) &&
+  const actor = (v, kind, prior, shield = false, weapon = false) => v?.kind === kind && v.live > 1 && v.matches &&
+   (weapon ? v.requested && v.bound && v.disclosed && !v.waiting && !v.held && !v.handEmpty && v.baseItem === 1 :
+    v.wear === (shield ? shieldLook : '')) &&
+   v.pieces === v.live + Number(shield) + (weapon ? 3 - v.liveRight.length : 0) &&
    v.forearmParts === Number(shield) && (shield ? !!v.forearmModel : v.forearmModel === null) &&
    v.moving && v.idle && v.clip === v.idle && v.rendered && positive(v.texture) &&
    v.retired > (prior?.retired ?? -1) && v.uses > (prior?.uses ?? 0);
@@ -320,6 +375,11 @@ function verify(report, value) {
       trial.actorNpc.texture === trial.actorWorn.texture ||
       trial.actorNpc.appearance === trial.actorWorn.appearance || ![seen,resumed].every(v => v.npc?.pieces === 0 &&
        v.npc.retired > trial.actorNpc.retired && v.npc.texture === 0) || seen.npc.uses !== resumed.npc.uses) return false;
+  const worn = trial.wornIcon;
+  if (!p.wornImage || !p.wornIconBound || p.swordSource?.clientKnownLifetime !== true ||
+      p.swordSource.inventoryAdmission !== false || worn?.bound !== true || worn.matchingSource !== true ||
+      !positive(worn.uses) || worn.uses < 2 || !positive(worn.width) || worn.width <= 1 ||
+      !positive(worn.height) || worn.height <= 1) return false;
   const {borrowPlayer,borrowNpc,withdrawPlayer,withdrawNpc,returnPlayer,returnNpc,clearPlayer,clearNpc} = trial;
   const dagger = 'wswdg_b_012,wswdg_m_032,wswdg_t_042', npcSword = 'wswls_b_061,wswls_m_011,wswls_t_011';
   const npc = (image, before, right, hasItem) =>
@@ -335,8 +395,12 @@ function verify(report, value) {
       !borrowPlayer.sameBody || borrowPlayer.texture !== trial.actorWorn.texture ||
       borrowPlayer.viewIndex !== trial.actorWorn.viewIndex || borrowPlayer.usesSinceBuild < 2 ||
       trial.actorWorn.forearmModel !== 'ashto_011' || borrowPlayer.liveRight?.join() !== dagger ||
-      !actor(withdrawPlayer,'Player',borrowPlayer) || withdrawPlayer.liveRight?.length !== 0 ||
-      !actor(returnPlayer,'Player',withdrawPlayer) || returnPlayer.liveRight?.join() !== dagger ||
+      !p.actorWearSword || !p.swordDisclosed || !p.perceptionReported || p.swordSource?.parts?.join() !== '61,11,11' ||
+      !actor(withdrawPlayer,'Player',borrowPlayer,false,true) || withdrawPlayer.liveRight?.length !== 0 ||
+      withdrawPlayer.rightModels?.join() !== npcSword || withdrawPlayer.freshOwner ||
+      !actor(returnPlayer,'Player',withdrawPlayer,false,true) || returnPlayer.liveRight?.join() !== dagger ||
+      returnPlayer.rightModels?.join() !== npcSword || returnPlayer.freshOwner ||
+      returnPlayer.wear !== withdrawPlayer.wear || returnPlayer.wear === borrowNpc.wear ||
       !actor(clearPlayer,'Player',returnPlayer,true) || clearPlayer.forearmModel !== trial.actorWorn.forearmModel ||
       !npc(borrowNpc,trial.actorNpc,dagger,true) || !borrowNpc.requested || borrowNpc.freshOwner ||
       !npc(withdrawNpc,borrowNpc,npcSword,false) || !withdrawNpc.waiting || withdrawNpc.wear !== borrowNpc.wear ||
@@ -350,6 +414,12 @@ function verify(report, value) {
       blank.moved !== true || !positive(blank.texture) || blank.uses !== 0 || blank.retired !== 0 ||
       ![seen, resumed].every(v => v?.blankTarget === 'model:nwn_absent_56' && v.blankTexture === 0 &&
        v.blankRetired === 1 && v.blankUses === 0)) return false;
+  const ogre = trial.ogre;
+  if (!p.sampleInitial || !p.sampleOgre || !p.sampleRestored || ogre?.target !== 'app:127' ||
+      ogre.mesh !== 'c_ogrea' || typeof ogre.race !== 'string' || ogre.race.toLowerCase() !== 'c_ogrea' ||
+      ogre.clip !== 'ctaunt' || ogre.moved !== true || !positive(ogre.texture) || !positive(ogre.uses) ||
+      !positive(ogre.rows) || ogre.rows !== seen.houndRows || !positive(ogre.retired) ||
+      !positive(before.retiredHounds) || before.retiredHounds <= ogre.retired) return false;
   const hound = v => v?.houndTarget === 'app:179' && v.houndAnim === 'ctaunt' && v.houndRows > 179 &&
    v.houndRace === 'c_hellhound' && v.houndMesh === v.houndRace && v.houndClip === 'ctaunt' &&
    v.houndMoved === true && positive(v.houndTexture) && positive(v.houndUses);

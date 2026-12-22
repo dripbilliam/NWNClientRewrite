@@ -15,7 +15,7 @@ public static unsafe partial class LiveClient
             return player.Appearances.GetValueOrDefault(item);
         if (_area?.AssociateInventory is { } associate && associate.Input.Items.ContainsKey(item))
             return associate.Appearances.GetValueOrDefault(item);
-        return null;
+        return _area?.NuiWornAppearance(item);
     }
 
     private static ServerNuiSession Nui(long connection)

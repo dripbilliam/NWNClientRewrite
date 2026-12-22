@@ -34,7 +34,10 @@ internal sealed class ServerNuiProbe
 {
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
-    private string? _boundItem;
+    private string? _boundItem, _boundWorn;
+    private int _wornUses, _wornWidth, _wornHeight;
+    private bool _matchingSource;
+    private int _sampleRow = -1;
     private bool _inspectChange;
     private bool? _modelOnPolicyChange;
     internal int ModelWheels;
@@ -145,7 +148,8 @@ internal sealed class ServerNuiProbe
                 check.FirstHand ??= new(source!);
                 freshOwner = !check.FirstHand.TryGetTarget(out var first) || !ReferenceEquals(first, source);
             }
-            matches = pieces.Length == live.Length + (wear.StartsWith("@look:", StringComparison.Ordinal) ? 1 : 0);
+            int rightDelta = bound ? 3 - liveRight.Count : 0;
+            matches = pieces.Length == live.Length + rightDelta + (wear.StartsWith("@look:", StringComparison.Ordinal) ? 1 : 0);
             var head = view.Head == 0 ? default : CX.Alloy.Seam.Facade.ObjectId(view.Head);
             int headAnchor = DbAnim.PartByName(pieces[0], "head_g");
             int rightAnchor = DbAnim.PartByName(pieces[0], "rhand");
@@ -163,8 +167,8 @@ internal sealed class ServerNuiProbe
                     if (copy == head) throw new InvalidOperationException("The player head resolved to a weapon part.");
                     ++rightHandParts;
                     rightModels.Add(SceneDb.ObjModel[copy.Index]?.Name ?? throw new InvalidDataException("Missing preview weapon."));
-                    // The NPC and preview each have a three-part weapon. The test
-                    // checks the two sets separately when CX replaces that hand.
+                    // The trial checks the two three-part weapons separately.
+                    // An override can also fill a previously empty hand.
                     if (bound) continue;
                 }
                 if (forearm >= 0 && SceneDb.ObjAttachTo[copy.Index] == pieces[0] && SceneDb.ObjAttachPart[copy.Index] == forearm)
@@ -264,6 +268,13 @@ internal sealed class ServerNuiProbe
             _lookHeight = height;
             return;
         }
+        if (_boundWorn == name && ImageNames.TryItem(name, out uint worn))
+        {
+            _matchingSource = LiveClient.FrameArea?.NuiWornIconCurrent(worn | ImageNames.ServerIdBit) == true;
+            ++_wornUses;
+            _wornWidth = width;
+            _wornHeight = height;
+        }
         if (_boundItem == null || name != _boundItem) return;
         ++_itemUses;
         _itemWidth = width;
@@ -274,6 +285,7 @@ internal sealed class ServerNuiProbe
     {
         _points.Clear();
         _inspectChange = false;
+        _matchingSource = false;
     }
     internal void Observe(string id, int row, Bounds b)
     {
@@ -287,8 +299,16 @@ internal sealed class ServerNuiProbe
             (_blankType, _blankBody, _blankIdle) = LiveClient.NuiTrialBlank(6);
         if (id == "model_missing_sword") ++_missingSwordVisits;
         if (id == "model_equipped") ++_equippedVisits;
-        if (id == "model_hound" && ++_houndVisits == 1)
-            (_houndRows, _houndRace, _idleClip) = LiveClient.NuiTrialAppearance(179);
+        if (id == "model_hound")
+        {
+            ++_houndVisits;
+            var sample = NuiModelTarget.Parse(ServerPolicy.Str("model.hound.target", ""));
+            if (sample.Kind == TargetKind.Appearance && sample.Row != _sampleRow)
+            {
+                _sampleRow = sample.Row;
+                (_houndRows, _houndRace, _idleClip) = LiveClient.NuiTrialAppearance(_sampleRow);
+            }
+        }
         if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
@@ -300,6 +320,8 @@ internal sealed class ServerNuiProbe
         {
             var root = body.Document;
             if (root.Id != "root") continue;
+            var worn = root.ReadBinding("worn_icon");
+            _boundWorn = worn.ValueKind == JsonValueKind.String ? worn.GetString() : null;
             var icon = root.ReadBinding("real_icon");
             _boundItem = icon.ValueKind == JsonValueKind.String ? icon.GetString() : null;
             var caption = root.ReadBinding("caption");
@@ -402,7 +424,7 @@ internal sealed class ServerNuiProbe
                 {
                     var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(_hound, 0));
                     houndClip = run.Clip?.Name;
-                    if (houndClip is "ctaunt" or "cpause1")
+                    if (!string.IsNullOrEmpty(houndClip))
                     {
                         _houndTime ??= run.Time;
                         _houndMoved |= _houndTime != run.Time;
@@ -511,6 +533,8 @@ internal sealed class ServerNuiProbe
             modelOnPolicyChange = _modelOnPolicyChange,
             missingVisits = _missingVisits, modelUses = _modelUses, modelWidth = _modelWidth, modelHeight = _modelHeight,
             lookUses = _lookUses, lookWidth = _lookWidth, lookHeight = _lookHeight,
+            wornIcon = new { bound = _boundWorn != null, uses = _wornUses,
+                width = _wornWidth, height = _wornHeight, matchingSource = _matchingSource },
             itemBound = _boundItem != null, itemUses = _itemUses, itemWidth = _itemWidth, itemHeight = _itemHeight,
             hovered = hit ? Encoding.UTF8.GetString(h.Token()) : "", index = hit ? h.Row : -1 };
     }

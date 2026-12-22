@@ -78,10 +78,13 @@ function chat(source, api, swordLook, withModel) {
       row.children.push({ type: 'image', id: 'model_equipped', value: '@model:equipped',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: { bind: 'equipped_model' }, size: '72x88' } } });
-      // Appearance, pose and framing from CX tools/live/showcase/creatures.policy.
+      row.children.push({ type: 'image', id: 'worn_pic', value: { bind: 'worn_icon' },
+        width: 24, height: 32, image_aspect: 5 });
+      // Both nonmodular rows come from CX's tools/live/showcase/creatures.policy.
+      // Keep the same camera and clip when changing the appearance.
       row.children.push({ type: 'image', id: 'model_hound', value: '@model:hound',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: 'app:179', size: '280x300', pitch: 8, yaw: 290, anim: { bind: 'hound_pose' }, fit: 1.3 } } });
+        cx: { model: { target: { bind: 'sample_target' }, size: '280x300', pitch: 8, yaw: 290, anim: { bind: 'hound_pose' }, fit: 1.3 } } });
     }
   }
   const script = new OracleScript(api);
@@ -176,24 +179,24 @@ function handler(source, api, element, write) {
 
 const daggerKey = 'godot_nui56_dagger';
 const watchKey = 'godot_nui56_watch';
+const speakerKey = 'godot_nui56_speaker';
 const daggerTag = 'NW_WSWMDG009';
 
-function withDagger(script, player, item, body) {
+function withOwnedItem(script, owner, item, body) {
   script.ifThen(call('GetIsObjectValid', item), () => {
-    script.whenEqual(call('GetItemPossessor', item, 1), player, 0x22, body);
+    script.whenEqual(call('GetItemPossessor', item, 1), owner, 0x22, body);
   });
 }
 
-function equipDagger(script, player, right, header) {
+function equipDagger(script, player, right, header, itemType) {
   const module = call('GetModule');
   const item = call('GetItemPossessedBy', player, daggerTag);
-  const type = /^int\s+OBJECT_TYPE_ITEM\s*=\s*(\d+);/m.exec(header);
   const dagger = /^int\s+BASE_ITEM_DAGGER\s*=\s*(\d+);/m.exec(header);
-  assert.ok(type && dagger);
+  assert.ok(dagger);
   script.statement(call('DeleteLocalObject', module, daggerKey));
   script.statement(call('SetLocalInt', module, watchKey, 0));
-  withDagger(script, player, item, () => {
-    script.whenEqual(call('GetObjectType', item), Number(type[1]), 0x20, () => {
+  withOwnedItem(script, player, item, () => {
+    script.whenEqual(call('GetObjectType', item), itemType, 0x20, () => {
       script.whenEqual(call('GetBaseItemType', item), Number(dagger[1]), 0x20, () => {
         script.whenEqual(call('GetIsObjectValid', call('GetItemInSlot', right, player)), 0, 0x20, () => {
           script.statement(call('SetLocalObject', module, daggerKey, item));
@@ -208,7 +211,7 @@ function equipDagger(script, player, right, header) {
 
 // Each real root check watch can advance at most one stage. Keep the dagger
 // bind unchanged through both server actions so CX sees the same object ID.
-function wearWatch(script, player, right, creatureType, shieldLook) {
+function wearWatch(script, player, right, creatureType, itemType, longsword, shieldLook) {
   const module = call('GetModule');
   const item = call('GetLocalObject', module, daggerKey);
   const hand = call('GetItemInSlot', right, player);
@@ -218,20 +221,40 @@ function wearWatch(script, player, right, creatureType, shieldLook) {
       body(() => script.statement(call('SetLocalInt', module, watchKey, previous + 1)));
     });
   }
-  withDagger(script, player, item, () => {
+  // The client checks actual receipt of the same NPC and weapon before
+  // step three. Record the separate server AI perception result as well.
+  function withSword(body) {
+    script.withSpeaker(player, creatureType, speaker => {
+      script.whenEqual(speaker, call('GetLocalObject', module, speakerKey), 0x22, () => {
+        script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'speaker_seen',
+          call('JsonInt', call('GetObjectSeen', speaker, player))));
+        const weapon = call('GetItemInSlot', right, speaker);
+        withOwnedItem(script, speaker, weapon, () => {
+          script.whenEqual(call('GetObjectType', weapon), itemType, 0x20, () => {
+            script.whenEqual(call('GetBaseItemType', weapon), longsword, 0x20, () => body(weapon));
+          });
+        });
+      });
+    });
+  }
+  withOwnedItem(script, player, item, () => {
     const check = call('NuiGetBind', player, call('NuiGetEventWindow'), 'check');
     script.ifThen(call('JsonGetInt', check), () => {
       stage(0, advance => script.withSpeaker(player, creatureType, speaker => {
+        script.statement(call('SetLocalObject', module, speakerKey, speaker));
         script.bindText(player, 'actor_target', 'player');
         script.bindText(player, 'actor_wear', shieldLook);
         script.bindText(player, 'doll_target', call('ObjectToString', speaker));
         advance();
       }));
-      stage(2, advance => equipped(() => {
+      stage(2, advance => equipped(() => withSword(weapon => {
+        script.bindText(player, 'actor_wear', call('ObjectToString', weapon));
+        script.bindText(player, 'worn_icon', { concat: ['@item:', call('ObjectToString', weapon)] });
         script.assign(player, () => script.statement(call('ActionUnequipItem', item)));
         advance();
-      }));
+      })));
       stage(4, advance => equipped(() => {
+        script.bindText(player, 'sample_target', 'app:179');
         script.bindText(player, 'doll_wear', '');
         script.bindText(player, 'actor_wear', shieldLook);
         advance();
@@ -239,6 +262,7 @@ function wearWatch(script, player, right, creatureType, shieldLook) {
     }, () => {
       stage(1, advance => equipped(() => {
         script.bindText(player, 'actor_wear', '');
+        script.bindText(player, 'sample_target', 'app:127');
         script.bindText(player, 'doll_wear', call('ObjectToString', item));
         advance();
       }));
@@ -314,6 +338,7 @@ function events(source, api, header, missingSword, shieldLook) {
     bindFirst(0);
     return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
   }
+  script.bindText(player, 'sample_target', 'app:179');
   script.bindText(player, 'hound_pose', 'ctaunt');
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
   script.bindText(player, 'doll_wear', '');
@@ -335,8 +360,10 @@ function events(source, api, header, missingSword, shieldLook) {
   });
   const creature = /^int\s+OBJECT_TYPE_CREATURE\s*=\s*(\d+);/m.exec(header);
   const right = Number(slots.find(([, name]) => name === 'RIGHTHAND')?.[2]);
-  assert.ok(creature && Number.isInteger(right));
-  equipDagger(script, player, right, header);
+  const itemType = Number(/^int\s+OBJECT_TYPE_ITEM\s*=\s*(\d+);/m.exec(header)?.[1]);
+  const longsword = Number(/^int\s+BASE_ITEM_LONGSWORD\s*=\s*(\d+);/m.exec(header)?.[1]);
+  assert.ok(creature && [right, itemType, longsword].every(Number.isInteger));
+  equipDagger(script, player, right, header, itemType);
   script.withSpeaker(player, Number(creature[1]), speaker => {
     script.assign(speaker, () => {
       // Check the assigned NPC's hand before creating anything. Never displace an item.
@@ -352,7 +379,7 @@ function events(source, api, header, missingSword, shieldLook) {
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
-        wearWatch(event, player, right, Number(creature[1]), shieldLook);
+        wearWatch(event, player, right, Number(creature[1]), itemType, longsword, shieldLook);
       });
     });
   });

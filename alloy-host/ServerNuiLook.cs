@@ -15,7 +15,7 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
 {
     private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, uint*, int> _lookRow;
     private readonly delegate* unmanaged<long, int, uint, int, byte*, int, float*, int*, int> _hand;
-    private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> _lookIcon;
+    private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, uint, int*, int> _lookIcon;
     private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
     private readonly delegate* unmanaged<long, int, byte*, byte*, int, int> _appearance;
     private readonly delegate* unmanaged<long, int, int, byte*, int, int> _appearanceResource;
@@ -184,6 +184,20 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     {
         if (models.Length != 19 || colors.Length != 6 || partColors.Length != 114)
             throw new ArgumentException("Incomplete appearance fields.");
+        return ReadIcon(0, baseItem, gender, effect, models, colors, partColors, out _);
+    }
+
+    internal RadialIcons.IconSource? WornIcon(uint item, byte gender, out bool rotate)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(item);
+        return ReadIcon(item, -1, gender, 0, default, default, default, out rotate);
+    }
+
+    private RadialIcons.IconSource? ReadIcon(uint item, int baseItem, byte gender, byte effect,
+        ReadOnlySpan<ushort> models, ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors, out bool rotate)
+    {
+        rotate = false;
+        int canRotate = 0;
         const int max = RadialIcons.MaxLayers, stride = RadialIcons.ResRefLen + 1, capacity = max * RadialIcons.PltRows;
         byte* names = stackalloc byte[max * stride];
         int* rows = stackalloc int[capacity];
@@ -191,10 +205,11 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         fixed (ushort* m = models)
         fixed (byte* c = colors, p = partColors)
             layers = _lookIcon(View, baseItem, gender, effect, m, c, p, &kind, &width, &height,
-                names, max, rows, capacity, &count);
+                names, max, rows, capacity, &count, item, &canRotate);
         if (layers == 0) return null;
-        if ((uint)layers > max || (uint)count > capacity || width <= 0 || height <= 0)
+        if ((uint)layers > max || (uint)count > capacity || width <= 0 || height <= 0 || canRotate is not (0 or 1))
             throw new InvalidOperationException("Invalid NUI item appearance inputs.");
+        rotate = canRotate != 0;
         var resources = new string[layers];
         for (int i = 0; i < layers; ++i)
         {

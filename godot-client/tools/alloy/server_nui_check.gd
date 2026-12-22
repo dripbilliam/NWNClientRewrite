@@ -66,7 +66,7 @@ func _item_state(probe: Dictionary) -> Dictionary:
 		"admissions":probe.itemAdmissions, "created":probe.createdEquippedPieces, "uses":probe.currentUses}
 
 func _actor_image(actor: Dictionary, kind: String, previous: Dictionary = {}) -> bool:
-	return actor.kind == kind and actor.live > 1 and actor.pieces == actor.live + actor.forearmParts and actor.matches \
+	return actor.kind == kind and actor.live > 1 and actor.pieces == actor.live + actor.forearmParts + (3 - actor.liveRight.size() if actor.bound else 0) and actor.matches \
 			and actor.moving and actor.clip and actor.clip == actor.idle and actor.rendered and actor.texture > 0 \
 			and actor.retired > previous.get("retired", -1) and actor.uses > previous.get("uses", 0)
 
@@ -350,18 +350,32 @@ func _interact(ui, native: Dictionary) -> void:
 		"withdraw":
 			result.withdrawPlayer = probe.actor
 			result.withdrawNpc = probe.npc
-			if probe.actor.liveRight.size() or probe.actor.rightModels.size() or not _actor_image(probe.actor, "Player", result.borrowPlayer): return
+			result.ogre = {"target":probe.houndTarget, "mesh":probe.houndMesh, "race":probe.houndRace,
+				"clip":probe.houndClip, "moved":probe.houndMoved, "texture":probe.houndTexture,
+				"retired":probe.houndRetired, "uses":probe.houndUses, "rows":probe.houndRows}
+			if probe.houndTarget != "app:127" or probe.houndMesh != "c_ogrea" or probe.houndTexture <= 0 \
+					or probe.houndClip != "ctaunt" or not probe.houndMoved or probe.houndRetired < 1: return
+			if probe.actor.liveRight.size() or not _actor_image(probe.actor, "Player", result.borrowPlayer): return
+			if not probe.actor.requested or not probe.actor.bound or probe.actor.waiting or probe.actor.held \
+					or probe.actor.baseItem != 1 or probe.actor.rightModels != LONGSWORD:
+				if probe.actor.usesSinceBuild > 100: _fail("Missing disclosed NPC sword in the player preview")
+				return
 			if not _redressed(probe.npc, "Creature", result.borrowNpc) or probe.npc.wear != result.borrowNpc.wear \
 					or probe.npc.held or probe.npc.disclosed or probe.npc.bound or not probe.npc.waiting \
 					or not probe.npc.handEmpty or probe.npc.rightModels != LONGSWORD or probe.npc.liveRight != LONGSWORD: return
 		"return dagger":
 			result.returnPlayer = probe.actor
 			result.returnNpc = probe.npc
+			result.wornIcon = probe.wornIcon
+			if probe.wornIcon.uses < 2 or not probe.wornIcon.matchingSource: return
 			if not _actor_image(probe.actor, "Player", result.withdrawPlayer) or probe.actor.liveRight != DAGGER: return
+			if probe.actor.wear != result.withdrawPlayer.wear or not probe.actor.bound or probe.actor.held \
+					or probe.actor.rightModels != LONGSWORD or probe.actor.freshOwner: return
 			if not _dagger(probe.npc, result.withdrawNpc, true) or probe.npc.wear != result.borrowNpc.wear: return
 		"clear dagger":
 			result.clearPlayer = probe.actor
 			result.clearNpc = probe.npc
+			if not _hound(probe) or probe.houndRetired <= result.ogre.retired: return
 			if not _redressed(probe.npc, "Creature", result.returnNpc) or probe.npc.wear != "" \
 					or not probe.npc.handEmpty or probe.npc.waiting or probe.npc.rightModels != LONGSWORD: return
 			if not _actor_image(probe.actor, "Player", result.returnPlayer) or probe.actor.forearmParts != 1 \
