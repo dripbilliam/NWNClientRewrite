@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using CX.Alloy.Db;
 using CX.Framework;
+using CX.Services.Nui;
 using CX.Ui;
 using static NWNAnalog.AlloyHost.Nuklear;
 
@@ -31,7 +32,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal int Resources { get; private set; }
     internal int Applied { get; private set; }
 
-    internal ServerNuiSession(ExtenderLog log, Func<uint, string> text)
+    internal ServerNuiSession(ExtenderLog log, Func<uint, string> text, Func<uint, bool> disclosed)
     {
         _text = text;
         using var ttf = typeof(Program).Assembly.GetManifestResourceStream("DejaVuSans")
@@ -39,12 +40,21 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         byte[] font = new byte[checked((int)ttf.Length)];
         ttf.ReadExactly(font);
         _owner = new NuklearContext(log, font, 16);
+        nint context = _owner.Live.Context;
+        bool attached = false;
         try
         {
+            NuiItemIcons.StartStandalone(context, log, disclosed);
+            attached = true;
             _owner.Bind();
-            nk_input_begin(_owner.Live.Context);
+            nk_input_begin(context);
         }
-        catch { _owner.Dispose(); throw; }
+        catch
+        {
+            try { if (attached) NuiItemIcons.StopStandalone(context); }
+            finally { _owner.Dispose(); }
+            throw;
+        }
     }
 
     internal void Receive(ReadOnlySpan<byte> json)
@@ -196,7 +206,11 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             Probe?.Begin();
             foreach (var body in _windows.Values)
             {
-                if (Probe != null) body.InspectWidget = Probe.Observe;
+                if (Probe != null)
+                {
+                    body.InspectWidget = Probe.Observe;
+                    body.InspectItem = Probe.ObserveItem;
+                }
                 if (body.Draw(ctx, width, height)) ++Submitted;
             }
         }
@@ -268,7 +282,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             _windows.Clear();
             _incoming.Clear();
             _outbound.Clear();
-            _owner.Dispose();
+            try { NuiItemIcons.StopStandalone(_owner.Live.Context); }
+            finally { _owner.Dispose(); }
             _closed = true;
         }
     }

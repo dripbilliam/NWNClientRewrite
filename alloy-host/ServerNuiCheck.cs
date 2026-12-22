@@ -34,6 +34,17 @@ internal sealed class ServerNuiProbe
 {
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
+    private string? _boundItem;
+    private int _itemUses, _itemWidth, _itemHeight;
+
+    internal void ObserveItem(string name, int width, int height)
+    {
+        if (_boundItem == null || name != _boundItem || width <= 1 || height <= 1) return;
+        ++_itemUses;
+        _itemWidth = width;
+        _itemHeight = height;
+    }
+
     internal void Begin() => _points.Clear();
     internal void Observe(string id, int row, Bounds b)
     {
@@ -48,6 +59,8 @@ internal sealed class ServerNuiProbe
         {
             var root = body.Document;
             if (root.Id != "root") continue;
+            var icon = root.ReadBinding("real_icon");
+            _boundItem = icon.ValueKind == JsonValueKind.String ? icon.GetString() : null;
             var caption = root.ReadBinding("caption");
             if (caption.ValueKind != JsonValueKind.String) continue;
             var count = root.ReadBinding("count");
@@ -61,6 +74,7 @@ internal sealed class ServerNuiProbe
     {
         bool hit = NuiHitTest.TryGet(out var h);
         return new { opened = _opened, watched = _watched, points = _points,
+            itemBound = _boundItem != null, itemUses = _itemUses, itemWidth = _itemWidth, itemHeight = _itemHeight,
             hovered = hit ? Encoding.UTF8.GetString(h.Token()) : "", index = hit ? h.Row : -1 };
     }
 }
@@ -77,7 +91,7 @@ internal static class ServerNuiCheck
         public int StorageKind(string name, ushort type) => throw new InvalidOperationException("Unexpected storage probe.");
     }
 
-    private static void CheckItemInput(ExtenderLog log)
+    private static void CheckItemInput(nint context, HashSet<uint> disclosed)
     {
         // The same installed layered helm and palette rows as the inventory
         // check. Give the real CX lookup a server-form name with a cache suffix.
@@ -95,12 +109,47 @@ internal static class ServerNuiCheck
             if (!ImageNames.TryItem(key, out uint id) || !RadialIcons.StandaloneItemCells(id | ImageNames.ServerIdBit,
                 out int w, out int h) || w != 2 || h != 2 || !frame.Known)
                 throw new InvalidOperationException("Missing installed NUI item data.");
-            bool itemAccess = SymbolMap.Require(log, "NUI item access", SymbolMap.AppManager, SymbolMap.GetGameObject);
-            bool load = SymbolMap.Require(log, "NUI image input", SymbolMap.NkLoadImg);
-            bool get = SymbolMap.Require(log, "NUI image data", SymbolMap.ExoResManGet);
-            bool capable = Capabilities.Collect("0").Any(p => p.Name == "cx_cap_itemicon");
-            Console.WriteLine($"NUI item input cells={w}x{h} sheet={frame.Tw}x{frame.Th} crop={frame.Cw}x{frame.Ch} " +
-                $"object={itemAccess} load={load} get={get} advertised={capable}");
+            var caps = Capabilities.Collect("0");
+            if (caps.Count(p => p.Name == "cx_cap_itemicon" && p.Value == 1) != 1 ||
+                caps.Any(p => p.Name == "cx_cap_lookicon") ||
+                NuiItemIcons.LoadStandalone(context, "@item:?", null) != null)
+                throw new InvalidOperationException("Unexpected standalone NUI item capability or key.");
+
+            NuiItemIcons.StandaloneImage Load(NuiItemIcons.StandaloneImage? held = null) =>
+                NuiItemIcons.LoadStandalone(context, key, held) ?? throw new InvalidOperationException("Missing NUI item image.");
+            using var absent = Load();
+            if (absent.Known || absent.Name != "cxnoitem" || absent.Resolve(out int aw, out int ah) == 0 || aw != 1 || ah != 1)
+                throw new InvalidOperationException("Shortcut-only icon disclosed to NUI.");
+            disclosed.Add(item);
+            using var helm = Load(absent);
+            if (!helm.Known || helm.Resolve(out int hw, out int hh) == 0 || hw != 64 || hh != 64 ||
+                !ReferenceEquals(helm, Load(helm)))
+                throw new InvalidOperationException("Missing or unretained NUI helm.");
+            RadialIcons.SetStandaloneItem(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+                [36,284,784,789,1038,1042,1296,1303,1543,1544]);
+            using var dye = Load(helm);
+            if (!dye.Known || dye.Name == helm.Name || dye.Resolve(out _, out _) == 0 || dye.Texture == helm.Texture)
+                throw new InvalidOperationException("NUI retained the old item after palette change.");
+            helm.Dispose();
+            if (VkTextures.Has(helm.Texture) || !VkTextures.Has(dye.Texture))
+                throw new InvalidOperationException("Retired the wrong NUI item texture.");
+
+            RadialIcons.SetStandaloneItem(item, IconKind.Composite, 1, 4, true,
+                ["iwswls_b_011", "iwswls_m_011", "iwswls_t_011"], []);
+            using var sword = Load(dye);
+            if (!sword.Known || sword.Texture == 0 || sword.Resolve(out int sw, out int sh) == 0 || sw <= 1 || sh <= 1)
+                throw new InvalidOperationException("Missing composed NUI sword.");
+            RadialIcons.SetStandaloneItem(item, IconKind.Plain, 1, 1, true, ["is_light"], []);
+            while (!TexRegistry.TexturesReady()) Thread.Sleep(1);
+            using var plain = Load(sword);
+            if (!plain.Known || plain.Name != "is_light" || plain.Texture != 0 ||
+                plain.Resolve(out int pw, out int ph) == 0 || pw != 32 || ph != 32)
+                throw new InvalidOperationException("Missing ordinary catalog item.");
+            disclosed.Remove(item);
+            using var retired = Load(plain);
+            if (retired.Known || retired.Name != "cxnoitem" || retired.Resolve(out aw, out ah) == 0 || aw != 1 || ah != 1)
+                throw new InvalidOperationException("Withdrawn item still visible to NUI.");
+            Console.WriteLine($"NUI item input helm={hw}x{hh} dye=changed sword={sw}x{sh} plain={pw}x{ph} retired={aw}x{ah}");
         }
         finally { RadialIcons.RemoveStandaloneItem(item); }
         if (RadialIcons.StandaloneItemCells(item, out _, out _))
@@ -112,8 +161,9 @@ internal static class ServerNuiCheck
         var frames = JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(input))
             ?? throw new InvalidDataException("Missing server NUI frames.");
         var catalog = new ModuleResource(jui);
+        var disclosed = new HashSet<uint>();
         using var session = new ServerNuiSession(log, id => id == 42 && installedLabel != null
-            ? installedLabel : throw new InvalidOperationException("Unexpected TLK request."));
+            ? installedLabel : throw new InvalidOperationException("Unexpected TLK request."), disclosed.Contains);
         void Receive(int frame) => session.Receive(Encoding.UTF8.GetBytes(frames[frame]));
         void Step(bool populated = true)
         {
@@ -215,7 +265,7 @@ internal static class ServerNuiCheck
         CX.Services.Radial.RadialIcons.BeginStandalone();
         try
         {
-            CheckItemInput(log);
+            CheckItemInput(session.Owner.Live.Context, disclosed);
             Receive(6);
             Receive(7);
             session.Update(catalog);

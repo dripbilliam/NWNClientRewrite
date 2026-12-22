@@ -19,6 +19,7 @@ internal sealed class ServerNuiWindow : IDisposable
     private readonly Dictionary<JsonElement, JsonElement> _replaced = [];
 
     internal event Action<JsonElement>? Detached;
+    internal nint Context { get { RequireLive(); return _ctx; } }
     internal int Token { get; }
     internal long Serial { get; }
     internal string Id { get; }

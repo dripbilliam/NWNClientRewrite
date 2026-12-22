@@ -24,8 +24,10 @@ param(
  [switch]$ConversationOverflow,
  [switch]$ConversationEnd,
  [switch]$Journal,
- [switch]$JournalOverflow
+ [switch]$JournalOverflow,
+ [switch]$ServerNuiItem
 )
+if($ServerNuiItem){$ServerNui=$true}
 $dialogVariants=@($ConversationStock,$ConversationHidden,$ConversationOverflow,$ConversationEnd) | Where-Object {$_}
 if(@($dialogVariants).Count -gt 1){throw 'Choose just one conversation variant.'}
 if($dialogVariants){$Conversation=$true}
@@ -38,7 +40,7 @@ if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
-if($ServerNui -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','ServerNui'})){throw 'Run the solo server NUI fixture separately.'}
+if($ServerNui -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','ServerNui','ServerNuiItem'})){throw 'Run the solo server NUI fixture separately.'}
 if($CombatText -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','CombatText'})){throw 'Run the solo combat text fixture separately.'}
 if($Conversation -and ($Journal -or $EffectIcons -or $Players -or $PlayerPeer -or $Invitations -or $Barter -or $Identify -or $Store)){
  throw 'Use the isolated Conversation fixture by itself with one player.'
@@ -60,7 +62,7 @@ if($ServerNui){
  if((Get-FileHash -LiteralPath $jui).Hash -ne $juiHash){throw 'Unexpected server NUI grandchild resource.'}
  $folder='nui-trials'
  $label='Server NUI'
- $prefix='nui-'
+ $prefix=if($ServerNuiItem){'nui-item-'}else{'nui-'}
 }elseif($Players){
  $module='GodotPlayers8'
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotPlayers8.mod'
@@ -122,7 +124,28 @@ if($ConversationStock -or $ConversationOverflow -or $ConversationEnd){
  $null=New-Item -ItemType File -Path (Join-Path $trialProfile 'cx.cfg') -Value "dialog.enabled=0`n"
 }
 $null=New-Item -ItemType Directory -Path (Join-Path $trial 'modules'),(Join-Path $trial 'client/nwm')
-if($StoreStack -or $StoreRestricted){
+if($ServerNuiItem){
+ @'
+import {readFile, writeFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const [tool,original,trial]=process.argv.slice(2);
+const {generateNuiItemFixture}=await import(pathToFileURL(tool));
+const bytes=await generateNuiItemFixture(await readFile(original));
+const verify=b=>{
+ if(createHash('sha256').update(b).digest('hex')!=='f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa')
+  throw Error('Unexpected server NUI item module');
+};
+verify(bytes);
+for(const name of ['modules/GodotNui6.mod','client/nwm/GodotNui6.nwm']){
+ const file=join(trial,name);
+ await writeFile(file,bytes,{flag:'wx'});
+ verify(await readFile(file));
+}
+'@ | node --input-type=module - (Join-Path $PSScriptRoot 'nui_item_fixture.mjs') $fixture $trial
+ if($LASTEXITCODE){throw 'Could not prepare the isolated server NUI item module.'}
+}elseif($StoreStack -or $StoreRestricted){
  $variant=if($StoreRestricted){'restricted'}else{'stack'}
  @"
 import {readFile, writeFile} from 'node:fs/promises';
@@ -197,6 +220,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
+$previous.NWNANALOG_ALLOY_NUI_ITEM_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_ITEM_CHECK','Process')
 $previous.NWNANALOG_ALLOY_NUI_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_CHECK','Process')
 if($ServerNui){
  foreach($name in 'NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_SELF_PROFILE'){
@@ -222,6 +246,7 @@ try{
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_CONVERSATION_VARIANT',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_COMBAT_TEXT_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_CHECK',$null,'Process')
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_ITEM_CHECK',$null,'Process')
  if($ServerNui -or $CombatText -or $EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
@@ -263,6 +288,7 @@ try{
  $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
  if($ServerNui){
   $env:NWNANALOG_ALLOY_NUI_CHECK='1'
+  if($ServerNuiItem){$env:NWNANALOG_ALLOY_NUI_ITEM_CHECK='1'}
   $env:NWNANALOG_ALLOY_SELF_CHECK='1'
   $env:NWNANALOG_ALLOY_SELF_PROFILE=$trialProfile
  }
@@ -293,6 +319,10 @@ try{
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
  if($ServerNui){
   if($report.success -ne $true -or $report.serverNuiVerified -ne $true){throw 'Incomplete CX server NUI verification.'}
+  if($ServerNuiItem -and ($report.serverNuiItemFixture -ne $true -or
+     $report.serverNuiItemModuleSha256 -cne 'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa')){
+   throw 'Unexpected CX server NUI module variant.'
+  }
  }elseif($Players){
   if([bool]$report.barterFixture -ne [bool]$Barter -or ($Barter -and $report.barterVerified -ne $true)){throw 'Incomplete CX barter verification.'}
   if($Invitations -and $report.invitationCase -ne $InvitationCase){throw 'Wrong CX invitation trial.'}

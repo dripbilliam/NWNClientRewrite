@@ -164,9 +164,11 @@ if(playersFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK
  throw Error('Use the Players fixture separately from other HUD visits');
 const journalModule=journalFixture||conversationFixture||identifyFixture||storeFixture;
 const serverNuiFixture=process.env.NWNANALOG_ALLOY_NUI_CHECK==='1';
+const serverNuiItemFixture=process.env.NWNANALOG_ALLOY_NUI_ITEM_CHECK==='1';
+if(serverNuiItemFixture&&!serverNuiFixture)throw Error('The NUI item check requires the isolated server NUI trial');
 if(serverNuiFixture&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||
    Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
-    !['NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(key))))
+    !['NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(key))))
  throw Error('Use the isolated server NUI fixture separately from other live checks');
 const serverNui=serverNuiFixture?require('./alloy/nui_receipts.cjs'):null;
 const combatTextFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_COMBAT_TEXT_CHECK==='1';
@@ -2060,7 +2062,8 @@ async function finish(reason){
  let associateReader;
  if(hudFixture){
   const fixture=serverNuiFixture?'GodotNui6':combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=serverNuiFixture?'71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70bd869b':
+  const hash=serverNuiItemFixture?'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa':
+   serverNuiFixture?'71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70bd869b':
    combatTextFixture?'0923e003ef612d80e5b1423661b05ab6492cbc4ff95edf7e9857751b3fe2a237':playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
    conversationFixture&&process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT==='overflow'?'9b5c86df0a8feca67449bfbcafa9a6d53e83e36e2a7b7a3aa95a1bc9b3334215':
    conversationFixture&&process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT==='end'?'765e05c9957aefe60a9a0a4048284e6a6dca7c234dcbd1505912412f9c045aab':
@@ -2081,6 +2084,7 @@ async function finish(reason){
       '0681dda6631d46b142c472b081fe9f5e8d3507193641694025521e4cd72595c8')
     throw Error('Unexpected isolated server NUI resource');
   }
+  if(serverNuiItemFixture)Object.assign(report,{serverNuiItemFixture,serverNuiItemModuleSha256:hash});
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
    Object.assign(report,{playersPeer,invitationFixture,playersCommands:[],playersActions:[],playersEvents:[]});
@@ -2241,6 +2245,7 @@ async function finish(reason){
  if(invitationFixture)sourceFiles.push('tools/alloy/invitation_receipts.cjs');
  if(storeFixture)sourceFiles.push('tools/alloy/store_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
  if(serverNuiFixture)sourceFiles.push('tools/alloy/nui_receipts.cjs','../src/network_nui.js');
+ if(serverNuiItemFixture)sourceFiles.push('tools/alloy/nui_item_fixture.mjs');
  if(identifyFixture)sourceFiles.push('tools/alloy/identify_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
  if(alloyLiveTrial&&(effectFixture||process.env.NWNANALOG_ALLOY_EFFECT_LIFETIME_CHECK==='1'))
   sourceFiles.push('tools/alloy/effect_receipts.cjs');

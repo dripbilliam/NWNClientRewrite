@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using CX.Services.Radial;
+using CX.Services.Nui;
+using CX.Framework;
+using CX.Alloy.Db;
 using CX.Ui;
 using static NWNAnalog.AlloyHost.Nuklear;
 
@@ -12,7 +15,10 @@ internal sealed unsafe partial class ServerNuiBody
     // Retain the reference through the flush, never a texture ID across frames.
     private readonly HashSet<string> _heldImages = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _frameImages = new(StringComparer.OrdinalIgnoreCase);
-    internal int HeldImages => _heldImages.Count;
+    private readonly HashSet<string> _frameItems = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, NuiItemIcons.StandaloneImage> _itemImages = new(StringComparer.Ordinal);
+    internal int HeldImages => _heldImages.Count + _itemImages.Count;
+    internal Action<string, int, int>? InspectItem;
 
     internal void SweepImages()
     {
@@ -22,34 +28,60 @@ internal sealed unsafe partial class ServerNuiBody
             TextRig.DropStandaloneIcon(name);
             return true;
         });
+        foreach (var (name, image) in _itemImages)
+        {
+            if (_frameItems.Contains(name)) continue;
+            image.Dispose();
+            _itemImages.Remove(name);
+        }
         _frameImages.Clear();
+        _frameItems.Clear();
     }
 
     internal void ReleaseImages()
     {
         _frameImages.Clear();
+        _frameItems.Clear();
         SweepImages();
     }
 
     private NativeImage InstalledImage(string name, JsonElement region, int index)
     {
-        if (name.StartsWith('@'))
-            throw new NotSupportedException("Special NUI images require the CX item or model service.");
+        if (name.StartsWith('@') && !name.StartsWith(ImageNames.Item, StringComparison.Ordinal))
+            throw new NotSupportedException("Special NUI images require the CX look or model service.");
         if (!UiHostService.StandaloneActive || !RadialIcons.Standalone)
             throw new InvalidOperationException("Server NUI images require the active CX icon catalog.");
 
-        if (_heldImages.Add(name))
-        {
-            try { TextRig.HoldStandaloneIcon(name); }
-            catch { _heldImages.Remove(name); throw; }
-        }
-        _frameImages.Add(name);
         float w = Dimension(region, "w", 0, index), h = Dimension(region, "h", 0, index);
-        if (w <= 0 || h <= 0)
+        int tid, width, height;
+        if (name.StartsWith('@'))
         {
-            int id = TextRig.ResolveTid(name);
-            return id == 0 ? default : nk_image_id(id);
+            _itemImages.TryGetValue(name, out var held);
+            var image = NuiItemIcons.LoadStandalone(_window.Context, name, held);
+            if (image == null) return default;
+            if (!ReferenceEquals(held, image))
+            {
+                _itemImages[name] = image;
+                held?.Dispose();
+            }
+            _frameItems.Add(name);
+            tid = image.Resolve(out width, out height);
         }
+        else
+        {
+            if (_heldImages.Add(name))
+            {
+                try { TextRig.HoldStandaloneIcon(name); }
+                catch { _heldImages.Remove(name); throw; }
+            }
+            _frameImages.Add(name);
+            tid = TextRig.ResolveSized(name, out width, out height);
+        }
+        // Reacquiring an idle catalog slot can expose the old name while
+        // CX queues a replacement sampler. Keep the hold, but submit only
+        // after the same registry check that admits a world frame.
+        if (tid == 0 || !TexRegistry.OwnersReady()) return default;
+        if (w <= 0 || h <= 0) return nk_image_id(tid);
 
         // The server supplies pixel coordinates. Keep the native uint16 fields
         // in range before the C cast, leaving subimage UVs to Nuklear.
@@ -60,8 +92,6 @@ internal sealed unsafe partial class ServerNuiBody
             Y = Pixel(Dimension(region, "y", 0, index)),
             W = Pixel(w), H = Pixel(h)
         };
-        int tid = TextRig.ResolveSized(name, out int width, out int height);
-        if (tid == 0) return default;
         return nk_subimage_id(tid, checked((ushort)width), checked((ushort)height), rect);
     }
 
@@ -70,15 +100,21 @@ internal sealed unsafe partial class ServerNuiBody
         bool absent = image is "" or "****";
         var data = absent ? default : InstalledImage(image, At(element, "image_region", index), index);
         // Loading is a CX catalog state. Never enqueue texture 0.
-        if (!absent && data.Handle == 0) { nk_spacer(ctx); return; }
         if (type == "image")
         {
-            if (absent) nk_spacer(ctx);
-            else nk_image(ctx, data);
+            if (data.Handle == 0) nk_spacer(ctx);
+            else
+            {
+                nk_image(ctx, data);
+                if (InspectItem != null && id == "item_pic" && _itemImages.TryGetValue(image, out var item) &&
+                    item.Known && item.Resolve(out int width, out int height) == data.Handle)
+                    InspectItem(image, width, height);
+            }
             return;
         }
 
-        int clicked = absent ? nk_button_label(ctx, "") : nk_button_image(ctx, data);
+        // Keep the actual button usable if its artwork is disabled or loading.
+        int clicked = data.Handle == 0 ? nk_button_label(ctx, "") : nk_button_image(ctx, data);
         if (clicked != 0 && enabled && id.Length != 0)
             _window.Event("click", id, index);
     }

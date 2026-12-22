@@ -85,6 +85,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (!p.open || !owns('root', token)) continue;
     if (bind === 'caption' && value === 'Native open event accepted') p.caption = true;
     if (bind === 'count' && value === 2000) p.count = value;
+    if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
+     typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
     if (bind === 'check' && value === false && !p.check) p.initialCheck = true;
     if (bind === 'echo_check' && value === true && p.check) p.echoCheck = true;
    }
@@ -97,6 +99,13 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
 function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
+ if (report.serverNuiItemFixture) {
+  const item = trial?.item, seen = trial?.receipt?.probe;
+  if (!p?.itemBound || item?.bound !== true || !positive(item.uses) || item.uses < 2 ||
+      !positive(item.width) || !positive(item.height) || item.width <= 1 || item.height <= 1 ||
+      !seen?.itemBound || !positive(seen.itemUses) || seen.itemUses < item.uses || seen.itemWidth !== item.width || seen.itemHeight !== item.height)
+   return false;
+ }
  return !!(p && !p.rejected && positive(p.connection) && positive(p.generation) && report.areas?.length === 1 &&
   area.connection === p.connection && area.id === p.areaId && area.generation === p.generation &&
   report.alloyRenderer === true && report.endpoint === endpoint && report.publicConnections === 0 &&

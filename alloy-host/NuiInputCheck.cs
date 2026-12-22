@@ -412,6 +412,8 @@ internal static class NuiInputCheck
                 throw new InvalidOperationException($"Policy announcements [{string.Join(", ", announcements)}].");
             Console.WriteLine("NUI input policy transitions=1,0,1,0 stale=refused callback-failures=2 active-release=clean");
             ServerNuiCheck.Run(vk, scene, log, juiPath, Path.Combine(Path.GetDirectoryName(childPath)!, "session.json"), installedLabel);
+            if (Capabilities.Collect("0").Any(p => p.Name is "cx_cap_itemicon" or "cx_cap_lookicon"))
+                throw new InvalidOperationException("Retired NUI session retained an item capability.");
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
         }
         finally { AlloyRenderer.ClosePreview(); }

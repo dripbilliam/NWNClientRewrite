@@ -56,7 +56,9 @@ public static unsafe partial class LiveClient
             try
             {
                 _nui = new ServerNuiSession(_log!, id => _chat?.NuiLabel(id)
-                    ?? throw new InvalidOperationException("No active NUI talk table."))
+                    ?? throw new InvalidOperationException("No active NUI talk table."), static item =>
+                    _area?.Inventory?.Input.Items.ContainsKey(item) == true ||
+                    _area?.AssociateInventory?.Input.Items.ContainsKey(item) == true)
                 {
                     Probe = LiveArea.IsPrivateMenuTrial() && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_NUI_CHECK") == "1"
                         ? new ServerNuiProbe() : null
