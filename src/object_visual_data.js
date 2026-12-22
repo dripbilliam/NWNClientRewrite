@@ -43,6 +43,24 @@ async function clear(object,offset,p){
  await p.clear(object,offset);(object.nativeVisualPools??={})[offset]={records:[],capacity:0};
 }
 
+function materialShaderParam(type,value,material,param){
+ const record=new Uint8Array(108),view=new DataView(record.buffer);
+ view.setInt32(0,type,true);
+ fixed(record,4,16,material);
+ fixed(record,21,64,param);
+ if(type===1)view.setInt32(88,value,true);
+ else if(type===2)for(let n=0;n<4;n++)view.setFloat32(92+n*4,value[n],true);
+ return record;
+}
+
+// The replicated list has already been read in wire order. The GFF reader's
+// physical-row cap and type filtering apply only to that reader.
+export function materialShaderParamBytes(uniforms){
+ const bytes=[];
+ for(const {type,value,name,selector} of uniforms)bytes.push(...materialShaderParam(type,value,name,selector));
+ return bytes;
+}
+
 // LoadMaterial140496ea0..1404972a9. Absent/wrong-type structures or lists
 // retain the old pool. A successfully read empty list clears it. At most1024
 // physical rows are visited; unknown Type bytes and failed rows are skipped.
@@ -55,12 +73,15 @@ export async function loadObjectShaderParams(object,data,p){
   const row=await p.element(list.value,i);if((row.status|0)===0)continue;
   const type=(await p.read(row.value,'byte','Type',0)).value&255;
   if(type!==1&&type!==2)continue;
-  const record=new Uint8Array(108),view=new DataView(record.buffer);view.setInt32(0,type,true);
-  if(type===1)view.setInt32(88,(await p.read(row.value,'int','Int',0)).value,true);
-  else for(let n=0;n<4;n++)view.setFloat32(92+n*4,(await p.read(row.value,'float',`Float${n+1}`,0)).value,true);
-  fixed(record,4,16,(await p.read(row.value,'string','Material','')).value);
-  fixed(record,21,64,(await p.read(row.value,'string','Param','')).value);
-  await append(object,0x2b8,record,p);
+  let value;
+  if(type===1)value=(await p.read(row.value,'int','Int',0)).value;
+  else{
+   value=[];
+   for(let n=0;n<4;n++)value.push((await p.read(row.value,'float',`Float${n+1}`,0)).value);
+  }
+  const material=(await p.read(row.value,'string','Material','')).value;
+  const param=(await p.read(row.value,'string','Param','')).value;
+  await append(object,0x2b8,materialShaderParam(type,value,material,param),p);
  }
 }
 

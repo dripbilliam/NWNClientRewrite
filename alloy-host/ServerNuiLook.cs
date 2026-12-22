@@ -1,4 +1,8 @@
+using System.Buffers.Binary;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using System.Text;
 using CX.Services.Nui;
 using CX.Services.Radial;
@@ -26,6 +30,59 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
 
     private readonly delegate* unmanaged<long, uint*, int, ushort*, byte*, byte*, int, ushort*, nint*, int> _armor;
     private readonly delegate* unmanaged<nint, void> _releaseArmor;
+
+    private readonly delegate* unmanaged<long, uint, int, byte*, int, int> _materialParams;
+
+    // These are the native MaterialShaderParam records, also used by the
+    // object visual data loader. CX compares them byte for byte on each copy.
+    internal void NuiValues(uint id, int source, DbId model, List<DbId>? riders, ref byte[] previous)
+    {
+        const int stride = 108;
+        Span<byte> buffer = stackalloc byte[4 * stride];
+        int length;
+        fixed (byte* data = buffer) length = _materialParams(View, id, source, data, buffer.Length);
+        if (length < 0 || length % stride != 0 || length / stride > ushort.MaxValue)
+            throw new InvalidDataException("Invalid NUI material parameter list.");
+        if (length > buffer.Length)
+        {
+            buffer = new byte[length];
+            fixed (byte* data = buffer)
+                if (_materialParams(View, id, source, data, length) != length)
+                    throw new InvalidOperationException("NUI material source changed during read.");
+        }
+        if (!NuiModelDoll.ValuesMoved(buffer[..length], ref previous)) return;
+        // The native list setter resets the model and its separate riders.
+        // CX's setter handles the linked grafts, filters and parameter names.
+        void Set(string name, string value, string filter)
+        {
+            MaterialParams.Set(model, name, value, filter, null);
+            if (riders != null)
+                foreach (var rider in riders) MaterialParams.Set(rider, name, value, filter, null);
+        }
+        static string Field(ReadOnlySpan<byte> bytes)
+        {
+            int end = bytes.IndexOf((byte)0);
+            return Encoding.Latin1.GetString(end < 0 ? bytes : bytes[..end]);
+        }
+        Set("", "", "");
+        for (int offset = 0; offset < length; offset += stride)
+        {
+            ReadOnlySpan<byte> row = buffer.Slice(offset, stride);
+            string value;
+            switch (BinaryPrimitives.ReadInt32LittleEndian(row))
+            {
+                case 1:
+                    value = BinaryPrimitives.ReadInt32LittleEndian(row[88..]).ToString(CultureInfo.InvariantCulture);
+                    break;
+                case 2:
+                    // The original setter takes four space-separated %f values.
+                    value = FormattableString.Invariant($"{BinaryPrimitives.ReadSingleLittleEndian(row[92..]):F6} {BinaryPrimitives.ReadSingleLittleEndian(row[96..]):F6} {BinaryPrimitives.ReadSingleLittleEndian(row[100..]):F6} {BinaryPrimitives.ReadSingleLittleEndian(row[104..]):F6}");
+                    break;
+                default: continue;
+            }
+            Set(Field(row.Slice(21, 64)), value, Field(row.Slice(4, 16)));
+        }
+    }
 
     internal int NuiArmor(uint? id, int appearance, NuiModelGear.Dressing? dress, out nint pieces)
     {

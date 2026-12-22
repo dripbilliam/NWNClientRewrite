@@ -55,7 +55,7 @@ internal sealed partial class LiveArea
             WithdrawNuiEquipment(item);
             _nuiWorldItems[item] = old = new WorldItem(body, input.OwnerNative, input.OwnerKnown,
                 input.ItemNative, input.ItemKnown, input.Slot,
-                new InventoryAppearance(input.BaseItem, checked((byte)input.Gender),
+                new InventoryAppearance(item, input.BaseItem, checked((byte)input.Gender),
                     input.ModelWords.ToArray(), input.ColorBytes.ToArray()));
         }
         return !_readingNuiImage || SupplyWorldItemIcon(chat, item, old);

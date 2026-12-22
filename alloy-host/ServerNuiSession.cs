@@ -351,6 +351,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     {
         if (button is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
         if (button == -1) return Covers(x, y);
+        if (Probe != null && button == Left && down) Probe.PressStarted = Environment.TickCount64;
         if (button != -3) WindowPointer(x, y);
         var ctx = _owner.Live.Context;
         if (button == -3 || (button == Left && !down))

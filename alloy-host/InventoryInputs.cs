@@ -101,7 +101,7 @@ internal sealed partial class LiveArea
     }
 }
 
-internal sealed record InventoryAppearance(int BaseItem, byte Gender, ushort[] Models, byte[] Colors)
+internal sealed record InventoryAppearance(uint ItemId, int BaseItem, byte Gender, ushort[] Models, byte[] Colors)
     : CX.Services.Nui.NuiItemIcons.IKnownItem;
 
 internal sealed class InventoryConnection
@@ -171,7 +171,7 @@ internal sealed class InventoryConnection
         for (int i = 0; i < colors.Length; ++i) dyes[i] = checked((byte)colors[i]);
         if (Appearances.TryGetValue(item, out var old) && old.BaseItem == baseItem && old.Gender == disclosed &&
             parts.SequenceEqual(old.Models) && dyes.SequenceEqual(old.Colors)) return;
-        Appearances[item] = new InventoryAppearance(baseItem, disclosed, parts.ToArray(), dyes.ToArray());
+        Appearances[item] = new InventoryAppearance(item, baseItem, disclosed, parts.ToArray(), dyes.ToArray());
     }
 
     internal void Emit(string kind, uint oid = 0, int x = 0, int y = 0, WorldHit world = default)

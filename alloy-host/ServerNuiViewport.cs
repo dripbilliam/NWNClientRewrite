@@ -91,6 +91,10 @@ internal sealed partial class LiveArea
         private readonly IResourceSource _source;
         private readonly DbId _scene, _camera, _model, _head;
         private readonly Body? _body, _owner;
+        private readonly InventoryAppearance? _previewHelmet;
+        private bool _equippedHelmet;
+        private List<DbId>? _materialRiders;
+        private byte[] _bodyValues = [], _helmetValues = [];
         private readonly Dictionary<int, DbId> _lights = new();
         private readonly List<DbId> _effects = [];
         private readonly Dictionary<DbId, NuiCurveOwner> _curves = new();
@@ -113,6 +117,7 @@ internal sealed partial class LiveArea
                 {
                     _body = new Body();
                     _owner = actor.Owner;
+                    _previewHelmet = helmet?.Owner as InventoryAppearance;
                     _head = AddCreature(_body, actor.Chat, actor.Owner?.ActorId, actor.Count, actor.Appearance, actor.Dressed, right, left, helmet, actor.RowModel);
                     _model = _body.Root;
                 }
@@ -214,7 +219,10 @@ internal sealed partial class LiveArea
                 {
                     if (!head.IsNull) throw new InvalidDataException("Duplicate NUI creature head.");
                     head = piece;
+                    _equippedHelmet = scope == 255;
                 }
+                if (!graft && equipmentSlot == 0 && scope is 243 or 252 or 253 or 254)
+                    (_materialRiders ??= []).Add(piece);
             }
 
             for (; source < count; ++source)
@@ -453,6 +461,20 @@ internal sealed partial class LiveArea
 
         public unsafe void Submit()
         {
+            if (_owner != null || _previewHelmet != null)
+            {
+                var chat = LiveClient.NuiAppearances() ?? throw new InvalidOperationException("Retired preview material owner.");
+                if (_owner != null)
+                {
+                    chat.NuiValues(_owner.ActorId, 0, _model, _materialRiders, ref _bodyValues);
+                    if (_equippedHelmet) chat.NuiValues(_owner.ActorId, 1, _head, null, ref _helmetValues);
+                }
+                // A literal @look has no item owner. A known-item override
+                // follows only the original admission that supplied the copy.
+                if (!_head.IsNull && _previewHelmet is { } item &&
+                    ReferenceEquals(item, LiveClient.NuiItemAppearance(item.ItemId)))
+                    chat.NuiValues(item.ItemId, 2, _head, null, ref _helmetValues);
+            }
             float delta = FrameDelta.Delta(0);
             foreach (var pulse in _pulses)
             {

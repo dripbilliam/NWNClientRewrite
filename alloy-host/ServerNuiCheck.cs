@@ -55,6 +55,7 @@ internal sealed class ServerNuiProbe
     private bool _inspectChange;
     private bool? _modelOnPolicyChange;
     internal int ModelWheels;
+    internal long? PressStarted;
 
     // Keep the CX write separate from its later KeepShown opacity decision.
     private readonly Dictionary<DbId, List<int>> _effectWrites = new();
@@ -169,6 +170,16 @@ internal sealed class ServerNuiProbe
         _boundItem != null && ImageNames.TryItem(_boundItem, out uint item) &&
         (target.Id | ImageNames.ServerIdBit) == (item | ImageNames.ServerIdBit);
 
+    private static object? PreviewInputs(DbId id)
+    {
+        if (id.IsNull || !SceneDb.Objects.Valid(id)) return null;
+        ParamRow baseRow = new(), seeded = new() { Specularity = 0.625f, Roughness = 0.875f, Metallicness = 0.375f };
+        CX.Alloy.Seam.MaterialParams.Apply(id, ref baseRow);
+        CX.Alloy.Seam.MaterialParams.Apply(id, ref seeded);
+        return new { specular = baseRow.Specularity, rough = baseRow.Roughness, metal = baseRow.Metallicness,
+            seededSpecular = seeded.Specularity, seededRough = seeded.Roughness, seededMetal = seeded.Metallicness };
+    }
+
     private object ActorReceipt(ActorCheck check, string key, int width)
     {
         var target = NuiModelTarget.Parse(ServerPolicy.Str("model." + key + ".target", ""));
@@ -210,6 +221,7 @@ internal sealed class ServerNuiProbe
             e.Key == "model." + key + ".wear");
         string? headModel = null, liveHead = null;
         bool separateHead = false;
+        object? bodyParams = null, headParams = null;
         ushort[]? headRows = null;
         bool requested = NuiModelGear.TryItemId(wear, out uint sourceId);
         var source = requested ? LiveClient.NuiItemAppearance(sourceId) : null;
@@ -335,6 +347,8 @@ internal sealed class ServerNuiProbe
                 headRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(head, layer)).ToArray();
                 separateHead = head != _helm && !live.Contains(head);
             }
+            bodyParams = PreviewInputs(pieces[0]);
+            headParams = PreviewInputs(head);
             int liveHeadIndex = -1;
             if (live.Length > 0)
             {
@@ -428,7 +442,7 @@ internal sealed class ServerNuiProbe
             releasedEffect = !check.LastEffect.IsNull && !SceneDb.Objects.Valid(check.LastEffect),
             armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,
-            headModel, liveHead, headRows, separateHead, rejectedWear = refusal != null, reason = refusal?.Reason,
+            headModel, liveHead, headRows, separateHead, bodyParams, headParams, rejectedWear = refusal != null, reason = refusal?.Reason,
             baseItem = source?.BaseItem, freshOwner };
     }
 
@@ -875,7 +889,9 @@ internal sealed class ServerNuiProbe
         uint groundId = _groundIcon != null && ImageNames.TryItem(_groundIcon, out uint groundServer)
             ? groundServer | ImageNames.ServerIdBit : NuiModelDoll.InvalidId;
         var carry = HeldImageService.StandaloneRead;
-        var held = new { active = carry.Active, pending = carry.Pending, kind = carry.Kind.ToString(), name = carry.Name,
+        // Measure confirmation expiry on the same clock as HeldImageService.
+        var held = new { sincePress = Environment.TickCount64 - PressStarted,
+            active = carry.Active, pending = carry.Pending, kind = carry.Kind.ToString(), name = carry.Name,
             cursor = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : -1, x = carry.X, y = carry.Y, vertices = carry.Vertices };
         var drag = new { active = CX.Services.NuiItems.ItemDragService.Dragging,
             declarations = CX.Services.NuiItems.ItemDragPolicy.Count, picks = HeldPicks.Count };

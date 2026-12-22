@@ -11,7 +11,7 @@ const HELD_STEPS := {"pending":"Resref", "watch":"Resref", "borrow":"None",
 	"clear armor":"None", "borrow cloak":"Item", "withdraw cloak":"Item", "clear cloak":"None",
 	"unanswered":"Resref", "expired":"None", "clear mirror":"Resref",
 	"before cover":"Resref", "after cover":"Resref"}
-var _first_press_ms := 0
+var _value_since := {}
 var _held_pixel := Vector2i.ZERO
 var _held_wait := ""
 var _visit := {}
@@ -627,7 +627,6 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		# A plain image has no checkbox bind or click callback. Wait
 		# for CX to expire its pending pick before leaving that image.
 		_held_pixel = ui.nui._pixel(_at)
-		_first_press_ms = Time.get_ticks_msec()
 		if not ui.nui._pointer(_held_pixel, 0, true):
 			_fail("Lost the portrait before pickup")
 			return
@@ -647,7 +646,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			_fail("Unexpected reply to the portrait pickup")
 			return
 		if not _held_ready(ui, probe, step): return
-		result.held.expired.elapsed = Time.get_ticks_msec() - _first_press_ms
+		result.held.expired.elapsed = probe.held.sincePress
 		result.held.expired.submitted = native.submitted
 		var jar: Dictionary = points.model_pic
 		_at = session.root.get_final_transform().affine_inverse() * Vector2(jar.x, jar.y)
@@ -708,6 +707,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		return
 	if native.submitted <= _submitted or not points.has(id): return
 	if MENU_IDS.has(step) and not _menu_trial(ui, native, MENU_IDS[step]): return
+	if step in ["effects", "clear effects", "bad effect"]:
+		# Observe the independent object update before the next server edit.
+		if not _value_since.has(step): _value_since[step] = Time.get_ticks_msec()
+		if Time.get_ticks_msec() - _value_since[step] < 1600: return
 	match step:
 		"open root":
 			if not probe.opened or not points.has("original") or native.windows != 1: return
@@ -921,6 +924,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 					or probe.npc.dressed or probe.npc.waiting or probe.npc.rejectedWear or not probe.itemWorn: return
 			result.beforeEffects = probe.actor
 		"effects":
+			result.firstParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.effects = probe.actor
 			if probe.actor.effects != "147,408" or probe.actor.uses <= result.beforeEffects.uses + 3: return
 			if not probe.actor.mounted or probe.actor.extras != ["vdr_eleshield"]:
@@ -932,11 +936,13 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				return
 			if not _preview_audio(ui, 0, false): return
 		"clear effects":
+			result.nextParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.clearEffects = probe.actor
 			if probe.actor.effects != "" or probe.actor.extras != result.beforeEffects.extras \
 					or not probe.actor.releasedEffect or probe.actor.dollTint != result.beforeEffects.dollTint \
 					or probe.actor.worldTint != result.beforeEffects.worldTint or probe.actor.uses <= result.effects.uses + 2: return
 		"bad effect":
+			result.resetParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.badEffect = probe.actor
 			if probe.actor.effects != "147,295,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
 			if probe.actor.extras != ["vdr_eleshield"] or probe.actor.dollTint != result.beforeEffects.dollTint:

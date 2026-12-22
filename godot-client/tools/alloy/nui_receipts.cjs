@@ -2,6 +2,7 @@
 
 // GodotNui6 only. Keep successful sends and server responses distinct. Never
 // put the game packets, window contents or player details in the trial report.
+const {isDeepStrictEqual} = require('node:util');
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
@@ -14,6 +15,36 @@ const missingSword = 'item:@look:00010000000100010001000000000000000000000000000
 const helmLook = '@look:001100000001' + '0000'.repeat(18) + '010203040506';
 const shieldLook = '@look:00390000000b' + '0000'.repeat(18) + '010101010101';
 
+const materialWrites = [[11,'set'],[12,'changed'],[13,'reset']];
+function materialInput(step, helmet, wire, stored) {
+ if (![11,12,13].includes(step)) return false;
+ const value = [step === 11 ? 0.25 : 0.75, 0.5, 0.125, 1];
+ const expected = step === 13 ? [] : helmet ?
+  [{type:2, name:'helm_003', selector:'metallicness', value}] :
+  [{type:1, name:'pmh0_chest001', selector:'specularity', value:step - 10},
+   {type:2, name:'pmh0_chest001', selector:'roughness', value}];
+ return isDeepStrictEqual(wire, expected) && isDeepStrictEqual(stored, expected);
+}
+
+function verifyMaterials(p, trial) {
+ if (!isDeepStrictEqual(p?.materialWrites, materialWrites) || !Array.isArray(p.previewInputs) ||
+     ![0,3].includes(p.helmetUniforms) || p.previewInputs.length !== 3 + p.helmetUniforms) return false;
+ // Equipment disclosure alone does not imply a separate helmet update.
+ for (const helmet of [false,true]) {
+  const rows = p.previewInputs.filter(row => row.helmet === helmet);
+  if (rows.length !== (helmet ? p.helmetUniforms : 3) || !rows.every(({step,wire,stored},i) =>
+      step === 11 + i && materialInput(step, helmet, wire, stored))) return false;
+ }
+ const unchanged = {specular:0, rough:0, metal:0, seededSpecular:0.625, seededRough:0.875, seededMetal:0.375};
+ const expected = (specular, rough) => [
+  {...unchanged, specular, seededSpecular:specular, rough, seededRough:rough},
+  p.helmetUniforms === 3 ? {...unchanged, metal:rough, seededMetal:rough} : unchanged
+ ];
+ return isDeepStrictEqual(trial?.firstParams, expected(1,0.25)) &&
+        isDeepStrictEqual(trial.nextParams, expected(2,0.75)) &&
+        isDeepStrictEqual(trial.resetParams, [unchanged, unchanged]);
+}
+
 function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
@@ -21,7 +52,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  let cardItem, actor, itemImage, backpack, dagger, speaker, sword, swordIcon, swordLook, ground, chest, cloak;
  const groundCreates = new Set();
  const cloakCreates = new Set();
- let mirrorOwner;
+ let mirrorOwner, helmetOwner;
  if (report.serverNuiModelFixture) p.checkValues = [];
  const armorState = () => {
   if (!itemImage) return null;
@@ -104,8 +135,13 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   'heldCloak','heldCloakClear','heldCover'];
  const heldImage = step => ['', 'is_light', '', itemImage, swordLook.slice(5), '@model:jar', '',
   '@item:' + p.cloakId, '', 'is_light'][step];
+ const materialOwners = () => currentSource(speaker) && currentSource(helmetOwner) &&
+  speaker.item.areaId === world.areaId && speaker.item.clientEquipmentSlots?.[1] === helmetOwner.item.id &&
+  helmetOwner.item.equipmentOwnerId === speaker.item.id && helmetOwner.item.item?.baseItem === 17 &&
+  helmetOwner.item.item.parts?.[0] === 3;
  const modelCheck = (live, value) => {
   const step = p.checkValues.length + 1;
+  if (step >= 11 && step <= 14 && !materialOwners()) reject();
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
   if (p.row || step > mirrorClearStep || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
       checks[0].value?.bind !== 'check' || live.bindings.get('check') !== value) reject();
@@ -144,6 +180,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    requireStep('npcHelmet', p.dollWearHelmet && currentSource(speaker) && helmet?.objectType === 6 &&
     helmet.equipmentOwnerId === speaker.item.id && !helmet.replicationRemoved && helmet.item?.baseItem === 17 &&
     helmet.item.parts?.[0] === 3 && positive(known(helmet)) && helmet.inventoryAdmission == null);
+   helmetOwner = witness(helmet);
+   p.previewInputs = [];
+   p.helmetUniforms = 0;
+   p.materialWrites = [];
   } else if (step === 3) {
    const previous = world.registry.get(ground.item.id);
    requireStep('groundWithdrawn', p.groundDisclosed && p.groundDeleted &&
@@ -339,6 +379,14 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   if (world.players.size > 1) reject();
   if (report.serverNuiModelFixture && m.kind === 'object-updates' && areaGeneration === p.generation && scoped()) {
    for (const row of m.records ?? []) {
+    if (helmetOwner && Array.isArray(row.state?.uniforms) && [speaker.item.id, helmetOwner.item.id].includes(row.id)) {
+     const helmet = row.id === helmetOwner.item.id, step = p.checkValues.length;
+     const wire = row.state.uniforms, stored = (helmet ? helmetOwner : speaker).item.replicated?.uniforms;
+     if (!materialOwners() || row.action !== 'update' || row.objectType !== (helmet ? 6 : 5) ||
+         !(row.mask & 0x200000) || !materialInput(step, helmet, wire, stored)) reject();
+     if (helmet) ++p.helmetUniforms;
+     p.previewInputs.push(structuredClone({step, helmet, wire, stored}));
+    }
     if (row.id === actor && mirrorOwner) {
      for (const change of row.state?.visualEffects ?? []) {
       if (![147,408,153].includes(change.visualId)) continue;
@@ -472,11 +520,17 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (!p.open || !owns('root', token)) {
      if (report.serverNuiModelFixture &&
          ['actor_mute','actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
-          'sword_target','ground_icon','heldimg','heldpick','portrait_image'].includes(bind)) reject();
+          'sword_target','ground_icon','heldimg','heldpick','portrait_image','material_write'].includes(bind)) reject();
      continue;
     }
     // The next root binding after the NPC weapon must name the same item.
     if (swordIcon && !p.wornIconBound && bind !== 'worn_icon') reject();
+    if (bind === 'material_write') {
+     if (!report.serverNuiModelFixture || !materialOwners()) reject();
+     const ack = [p.checkValues.length,value];
+     if (!isDeepStrictEqual(ack, materialWrites[p.materialWrites.length])) reject();
+     p.materialWrites.push(ack);
+    }
     if (bind === 'caption' && value === 'Native open event accepted') p.caption = true;
     if (bind === 'count' && value === 2000) p.count = value;
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
@@ -839,7 +893,8 @@ function verifyHeld(p, trial) {
    phase.endsWith(' cover') ? points.third : points.check;
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x <= 0 || point.y <= 0) return false;
   const sample = trial.held?.[phase], active = kind !== 'None';
-  if (!sample || sample.kind !== kind || sample.name !== name || sample.active !== active ||
+  if (!sample || !Number.isSafeInteger(sample.sincePress) || sample.sincePress < 0 ||
+      sample.kind !== kind || sample.name !== name || sample.active !== active ||
       sample.pending !== (phase === 'pending' || phase === 'unanswered') || sample.cursor !== (active ? 25 : -1) ||
       !Number.isSafeInteger(sample.x) || !Number.isSafeInteger(sample.y) ||
       sample.x !== Math.trunc(point.x) || sample.y !== Math.trunc(point.y) || !Number.isSafeInteger(sample.requested) ||
@@ -851,7 +906,9 @@ function verifyHeld(p, trial) {
  }
  const {unanswered, expired, covered} = trial.held;
  return positive(unanswered.submitted) && positive(expired.submitted) && expired.submitted > unanswered.submitted &&
-  positive(expired.elapsed) && expired.elapsed >= 5000 &&
+  unanswered.sincePress < 5000 && expired.elapsed === expired.sincePress && expired.elapsed >= 5000 &&
+  Number.isSafeInteger(covered?.sincePress) && covered.sincePress >= trial.held['before cover'].sincePress &&
+  covered.sincePress <= trial.held['after cover'].sincePress &&
   covered?.active === false && covered.pending === false && covered.kind === 'None' && covered.name === '' &&
   covered.cursor === -1 && covered.vertices === 0 && covered.x === trial.held['before cover'].x && covered.y === trial.held['before cover'].y;
 }
@@ -862,7 +919,7 @@ function verify(report, value) {
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;
-  if (!verifyHeld(p, trial) || !verifyDrag(p,trial) || !verifyMenus(p,trial) || !verifyCards(p,trial)) return false;
+  if (!verifyMaterials(p, trial) || !verifyHeld(p, trial) || !verifyDrag(p,trial) || !verifyMenus(p,trial) || !verifyCards(p,trial)) return false;
   const skin = trial.skin;
   if (!skin || !positive(skin.bytes) || !Number.isFinite(skin.size) || skin.size <= 0 ||
       typeof skin.source !== 'string' || !skin.source.includes('.ttf') ||

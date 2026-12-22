@@ -544,6 +544,40 @@ func nui_world_item(id: int, icon_gender: int = -1) -> Variant:
 		return _nui_item_read(item, item_life, int(gender), icon_gender, owner_life[0][2], owner_life[1][2], owner_id, slot)
 	return []
 
+# CX selects the creature, its actual helmet, or a disclosed item override.
+# A blank @look has no item owner. Keep the server's native list in wire order.
+func nui_material_params(id: int, source: int) -> Variant:
+	if source < 0 or source > 2 or id < 0 or id > 0xffffffff or not _attached() or not is_inside_tree(): return null
+	var world = get_tree().get("world")
+	if not is_instance_valid(world) or world.closed or world.retiring or world.generation != generation \
+			or world.area_id != ui.area_id or world.controlled_id != ui.controlled_id: return null
+	var record: Dictionary = ui.text.objects.get(id, {})
+	if source != 2:
+		if _nui_actor_world(id) == null or record.get("id") != id or record.get("objectType") != 5 \
+				or record.get("areaId") != world.area_id or record.get("replicationRemoved", false) \
+				or record.get("destroyed", false): return PackedByteArray()
+		var life := EntityLifetime.token(record)
+		if not life[0][1] or not life[1][1] or not EntityLifetime.matches(world.desired[id].object, life):
+			return PackedByteArray()
+		if source == 1:
+			# Private equipment (including the controlled actor) outlives the inventory window.
+			var slots: Dictionary = record.get("clientEquipmentSlots", {})
+			var head: Variant = slots.get("1", slots.get(1))
+			if not head is int or head == 0x7f000000: return PackedByteArray()
+			if CreatureStream.Appearance.new().equipped(record, 1).get("id") != head: return PackedByteArray()
+			record = ui.text.objects.get(head, {})
+			if record.get("equipmentOwnerId") != id: return PackedByteArray()
+			id = head
+	if source != 0:
+		# For an item override CX already checked its live inventory or world owner.
+		if record.get("id") != id or record.get("objectType") != 6 or record.get("replicationRemoved", false) \
+				or record.get("destroyed", false) or not record.get("item") is Dictionary: return PackedByteArray()
+		var item_life := EntityLifetime.token(record)
+		if not item_life[0][1] or not item_life[1][1]: return PackedByteArray()
+	var rows: Variant = record.get("replicated", {}).get("materialShaderParams", [])
+	if not (rows is Array or rows is PackedByteArray) or rows.size() % 108 != 0: return null
+	return rows if rows is PackedByteArray else PackedByteArray(rows)
+
 func nui_creature_count(id: int) -> int:
 	var world = _nui_actor_world(id)
 	return 0 if world == null else world.alloy_creature_models[id].size()

@@ -301,7 +301,7 @@ function equipDagger(script, player, right, header, itemType) {
 
 // Each real root check watch can advance at most one stage. Keep the dagger
 // bind unchanged through both server actions so CX sees the same object ID.
-function wearWatch(script, player, right, chest, creatureType, itemType, longsword, shieldLook, swordLook, effects) {
+function wearWatch(script, player, right, chest, creatureType, itemType, longsword, shieldLook, swordLook, effects, head) {
   const module = call('GetModule');
   const item = call('GetLocalObject', module, daggerKey);
   const ground = call('GetLocalObject', module, groundKey);
@@ -407,6 +407,28 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       script.statement(call('DeleteLocalObject', module, ownerKey));
     });
   }
+  function materials(stage) {
+    script.withSpeaker(player, creatureType, speaker => {
+      script.whenEqual(speaker, call('GetLocalObject', module, speakerKey), 0x22, () => {
+        const helm = call('GetItemInSlot', head, speaker);
+        withOwnedItem(script, speaker, helm, () => {
+          script.whenEqual(call('GetBaseItemType', helm), 17, 0x20, () => {
+            if (stage === 2) {
+              script.statement(call('ResetMaterialShaderUniforms', speaker, 'pmh0_chest001', 'Specularity'));
+              script.statement(call('ResetMaterialShaderUniforms', speaker, 'pmh0_chest001', 'Roughness'));
+              script.statement(call('ResetMaterialShaderUniforms', helm, 'helm_003', 'Metallicness'));
+            } else {
+              const vector = [{float:stage ? 0.75 : 0.25}, {float:0.5}, {float:0.125}, {float:1}];
+              script.statement(call('SetMaterialShaderUniformInt', speaker, 'pmh0_chest001', 'Specularity', stage + 1));
+              script.statement(call('SetMaterialShaderUniformVec4', speaker, 'pmh0_chest001', 'Roughness', ...vector));
+              script.statement(call('SetMaterialShaderUniformVec4', helm, 'helm_003', 'Metallicness', ...vector));
+            }
+            script.bindText(player, 'material_write', ['set','changed','reset'][stage]);
+          });
+        });
+      });
+    });
+  }
   const tag = row => 'godot_nui56_fx_' + row;
   function apply(row, scale = 1, height = 0, yaw = 0) {
     const rotation = call('Vector', {float:yaw}, {float:0}, {float:0});
@@ -489,11 +511,13 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       stage(18, advance => equipped(() => script.removeTagged(player, tag(408), advance)));
       stage(20, advance => equipped(() => script.removeTagged(player, tag(153), advance)));
       stage(12, advance => equipped(() => {
+        materials(2);
         script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'actor_mute', call('JsonInt', 0)));
         script.bindText(player, 'actor_fx', '147,295,65000');
         advance();
       }));
       stage(10, advance => equipped(() => {
+        materials(0);
         withCarrier(player, () => dragPolicy(false));
         script.bindText(player, 'actor_fx', effects);
         advance();
@@ -574,6 +598,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(11, advance => equipped(() => {
+        materials(1);
         script.bindText(player, 'actor_fx', '');
         advance();
       }));
@@ -706,7 +731,7 @@ function events(source, api, header, missingSword, shieldLook, swordLook, effect
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
-        wearWatch(event, player, right, chest, Number(creature[1]), itemType, longsword, shieldLook, swordLook, effects);
+        wearWatch(event, player, right, chest, Number(creature[1]), itemType, longsword, shieldLook, swordLook, effects, Number(slots[0][2]));
       });
     });
   });

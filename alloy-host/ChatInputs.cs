@@ -88,6 +88,7 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> worldItem,
         delegate* unmanaged<long, uint*, int, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
+        delegate* unmanaged<long, uint, int, byte*, int, int> materialParams,
         delegate* unmanaged<long, int> effectRows,
         delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> effect,
         delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources,
@@ -106,7 +107,7 @@ public static unsafe partial class LiveClient
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
                 lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null ||
                 creatureCount == null || creatureIdle == null || creaturePiece == null || hand == null || worldItem == null ||
-                armor == null || releaseArmor == null || effectRows == null || effect == null || effectSources == null ||
+                armor == null || releaseArmor == null || materialParams == null || effectRows == null || effect == null || effectSources == null ||
                 effectCurves == null || curveSample == null || curveRelease == null ||
                 effectAudio == null || audioMove == null || audioRelease == null ||
                 pulseAdvance == null || pulsePublished == null ||
@@ -116,7 +117,7 @@ public static unsafe partial class LiveClient
             if (_chat == null)
             {
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
-                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem, armor, releaseArmor, effectRows, effect, effectSources,
+                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem, armor, releaseArmor, materialParams, effectRows, effect, effectSources,
                     effectCurves, curveSample, curveRelease, effectAudio, audioMove, audioRelease,
                     pulseAdvance, pulsePublished);
                 try
@@ -413,6 +414,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> worldItem,
         delegate* unmanaged<long, uint*, int, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
+        delegate* unmanaged<long, uint, int, byte*, int, int> materialParams,
         delegate* unmanaged<long, int> effectRows,
         delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> effect,
         delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources,
@@ -439,6 +441,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _worldItem = worldItem;
         _armor = armor;
         _releaseArmor = releaseArmor;
+        _materialParams = materialParams;
         _effectRows = effectRows;
         _effect = effect;
         _effectSources = effectSources;

@@ -2066,7 +2066,7 @@ async function finish(reason){
  let associateReader;
  if(hudFixture){
   const fixture=serverNuiFixture?'GodotNui6':combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=serverNuiModelFixture?'4be55ef5df5cefc78c425323fccfeed5e274f4e70106d0af533ee3f175f6d9d1':
+  const hash=serverNuiModelFixture?'9c546c3e752d1c032caab6d93b9fd4e26f39f0ab170f9d6d6db7d30b7999b184':
    serverNuiLookFixture?'43526dc8bce8bff07e62fc42ee0e8753f762419f48e47516953eb95e8d2c0b1d':
    serverNuiItemFixture?'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa':
    serverNuiFixture?'71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70bd869b':
@@ -2190,6 +2190,7 @@ async function finish(reason){
  if(alloyRenderer)cxDevice=createCxDeviceLink({current:cxDeviceOwner,send:sendForConnection});
  const {guiPanelEventForHost,guiPanelHeaderForHost}=await import('../../src/network_gui_panel_access.js');
  const {playerRosterHeader}=await import('../../src/network_player_roster.js');
+ const materialShaderParamBytes=alloyRenderer?(await import('../../src/object_visual_data.js')).materialShaderParamBytes:null;
  const {NativeDirectPortal}=await import('./native-direct-portal.mjs');
  const {NativeDirectHandoffHostCheck}=require('./native-direct-handoff-host-check.cjs');
  const handoffCharacterProof=directHandoffCheck?await import('./native-handoff-character-proof.mjs'):null;
@@ -2252,6 +2253,7 @@ async function finish(reason){
  if(barterFixture)sourceFiles.push('tools/alloy/barter_receipts.cjs');
  if(invitationFixture)sourceFiles.push('tools/alloy/invitation_receipts.cjs');
  if(storeFixture)sourceFiles.push('tools/alloy/store_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
+ if(alloyRenderer)sourceFiles.push('../src/object_visual_data.js');
  if(serverNuiFixture)sourceFiles.push('tools/alloy/nui_receipts.cjs','../src/network_nui.js');
  if(serverNuiItemFixture)sourceFiles.push('tools/alloy/nui_item_fixture.mjs');
  if(identifyFixture)sourceFiles.push('tools/alloy/identify_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
@@ -4056,7 +4058,15 @@ async function finish(reason){
   const source={
    objects:world.registry.objects,
    changed:world.takeRawWorldObjectChanges(),
-   project:object=>world.entityDisclosures.transportRow(object,{...rawCombat.object(object),nativeActorNameState:world.nativeActorNameTransport(object),nativeClockOwner:world.nativeClockOwnerTransport(object)}),
+   project:object=>{
+    const row=world.entityDisclosures.transportRow(object,{...rawCombat.object(object),nativeActorNameState:world.nativeActorNameTransport(object),nativeClockOwner:world.nativeClockOwnerTransport(object)});
+    if(alloyRenderer&&row.replicated&&Object.hasOwn(row.replicated,'uniforms')){
+     const {uniforms,...replicated}=row.replicated;
+     replicated.materialShaderParams=materialShaderParamBytes(uniforms);
+     row.replicated=replicated;
+    }
+    return row;
+   },
    acceptedMotion:report.rawWorldMotionReceipts?(row,encoded,previous)=>rawWorldMotion.annotate(row,encoded,previous,lobby.connection,generation,world.areaId):null
   };
   const clock=hostDelayEnabled?rawBridgeClock:null;

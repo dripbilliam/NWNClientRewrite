@@ -71,6 +71,7 @@ using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int,
 using NuiAppearance = int (*)(int64_t, int, const char*, char*, int);
 using NuiAppearanceResource = int (*)(int64_t, int, int, char*, int);
 using NuiCreatureCount = int (*)(int64_t, uint32_t);
+using NuiMaterialParams = int (*)(int64_t, uint32_t, int, uint8_t*, int);
 using NuiEffectRows = int (*)(int64_t);
 // The model names and declared lerps are borrowed only during emit().
 struct NuiEffectSourceInput {
@@ -318,7 +319,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiEffectRows, NuiEffect, NuiEffectSources, NuiEffectCurves, NuiCurveSample, NuiCurveRelease, NuiEffectAudio, NuiAudioMove, NuiAudioRelease, NuiPulseAdvance, NuiPulsePublished);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiMaterialParams, NuiEffectRows, NuiEffect, NuiEffectSources, NuiEffectCurves, NuiCurveSample, NuiCurveRelease, NuiEffectAudio, NuiAudioMove, NuiAudioRelease, NuiPulseAdvance, NuiPulsePublished);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -2072,6 +2073,26 @@ struct PackedBytes {
  ~PackedBytes() { destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(data); }
  PackedBytes(const PackedBytes&) = delete;
 };
+
+// Synchronous read. No references to the view or Godot's packed array escape.
+int nui_material_params(int64_t view, uint32_t id, int source, uint8_t* data, int capacity) noexcept {
+ try {
+  if (!current_chat(view) || !data || capacity <= 0) return -1;
+  Variant object(static_cast<int64_t>(id)), kind(static_cast<int64_t>(source));
+  GDExtensionConstVariantPtr args[] = {object.data, kind.data};
+  Variant result(*chat_owner, "nui_material_params", args, 2);
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) return -1;
+  const auto size = Variant(result, "size", nullptr, 0).integer();
+  if (size < 0 || size > INT32_MAX) return -1;
+  if (size > 0 && size <= capacity) {
+   PackedBytes bytes(result);
+   const uint8_t* begin = byte_at(bytes.data, 0);
+   if (!begin) return -1;
+   std::memcpy(data, begin, static_cast<size_t>(size));
+  }
+  return static_cast<int>(size);
+ } catch (...) { return -1; }
+}
 
 // Only acquisition depends on the current chat view. The returned Variant owns
 // the private curve RefCounted until the preview releases it on the scene thread.
@@ -4224,7 +4245,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
                              nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource,
                              nui_creature_count, nui_creature_idle, nui_creature_piece, nui_hand, nui_world_item,
-                             nui_armor, release_nui_armor, nui_effect_rows, nui_effect, nui_effect_sources,
+                             nui_armor, release_nui_armor, nui_material_params, nui_effect_rows, nui_effect, nui_effect_sources,
                              nui_effect_curves, nui_curve_sample, nui_curve_release,
                              nui_effect_audio, nui_audio_move, nui_audio_release,
                              nui_pulse_advance, nui_pulse_published);
