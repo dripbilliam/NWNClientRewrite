@@ -1564,7 +1564,7 @@ func _profile_tick() -> void:
 		var stats_began := FrameProfile.begin()
 		presentation_stats=preload("res://systems/native_render/presentation_counters.gd").capture(world); stats_at=now
 		FrameProfile.finish("root_stats", stats_began)
-		if not _alloy_functional_check:
+		if not is_instance_valid(_alloy_renderer) and not _alloy_functional_check:
 			label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
 			if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
 	var state: Dictionary=presentation_stats
@@ -1870,8 +1870,8 @@ func _configure_world_hud() -> void:
 	hud.alloy_nameplates = gameplay_ui.alloy_party
 	hud.configure(registry,camera)
 	hud.enable_live_mode()
-	hud.metrics.hide()
 	if not gameplay_ui.alloy_party:
+		hud.metrics.hide()
 		hud.bind_gameplay(gameplay_ui)
 		hud.mouseover_feedback_enabled = native_mouseover_feedback_enabled()
 

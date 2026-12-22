@@ -43,8 +43,13 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
     retire(owner);
     send(connection,{kind:'cx-device-close'});
    }
-   if(message.kind!=='character-confirmed'||!owner.characterConfirmed||active)return;
-   send(connection,{kind:'cx-device-open',feedbackMinors});
+   if(message.kind!=='character-confirmed'||!owner.characterConfirmed||active||owner.peer!==peer)return;
+   // The accepted peer has already resolved the requested server. CX parses
+   // its endpoint and owns the probe for this character admission.
+   const {host,port}=peer;
+   if(typeof host!=='string'||!host.trim()||host.includes('\0')||!Number.isInteger(port)||port<=0)
+    throw Error('Missing CX server endpoint');
+   send(connection,{kind:'cx-device-open',feedbackMinors,endpoint:`${host}:${port}`});
    const admission=active={owner,connection,enabled:false,version:false,contact:false};
    owner.nativeCxDevice=admission.receive=bytes=>{
     if(active!==admission||!live(owner,connection))return false;

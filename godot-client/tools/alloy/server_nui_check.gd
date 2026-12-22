@@ -21,11 +21,13 @@ var _submitted := 0
 var _row := -1
 var _focused_trial := false
 var _travel_trial := false
+var _readout_trial := false
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
 		_focused_trial = OS.get_environment("NWNANALOG_NUI_TRIAL_FOCUS") == "1"
 		_travel_trial = OS.get_environment("NWNANALOG_ALLOY_NUI_TRAVEL_CHECK") == "1"
+		_readout_trial = _travel_trial and OS.get_environment("NWNANALOG_NUI_TRIAL_READOUT") == "1"
 		result.held = {}
 		result.poseForms = []
 		result.auraForms = []
@@ -39,6 +41,16 @@ func _ready() -> void:
 	if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_NUI_CHECK") != "1" \
 			or OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1":
 		_fail("Expected the isolated server NUI visit")
+
+func _readout_ready(state: Dictionary) -> bool:
+	if is_instance_valid(session.graphics_statistics) or is_instance_valid(session.hud.metrics) \
+			or is_instance_valid(session.session_telemetry._ping_label) or session.session_telemetry._ping_requested \
+			or session.session_telemetry._send_message.is_valid() or not is_instance_valid(session.session_telemetry._stream_label):
+		_fail("Unexpected legacy statistics owner or missing streaming status")
+		return false
+	if not _readout_trial: return true
+	var readout: Variant = state.device.readout
+	return readout is Dictionary and readout.bound and readout.drawn and readout.worker and readout.reply
 
 func _enter(world, ui, state: Dictionary) -> void:
 	if not is_instance_valid(world) or not world.ready_for_control() or not is_instance_valid(ui) or not ui.presentation_enabled: return
@@ -56,6 +68,7 @@ func _enter(world, ui, state: Dictionary) -> void:
 		_fail("Expected the native session without Godot NUI controls")
 		return
 	if _travel_trial and result.visits.size() == 2:
+		if not _readout_ready(state): return
 		if state.generation != session.epoch or state.retired != 2 or state.faults != 0 \
 				or state.device.session == result.visits[0].device.session or state.nui.messages or state.nui.pending:
 			_fail("Rejoin inherited the old NUI connection")
@@ -63,6 +76,7 @@ func _enter(world, ui, state: Dictionary) -> void:
 		result.visits.append(_visit_sample(world, state))
 		_advance("disconnect")
 		return
+	if not _readout_ready(state): return
 	result.generation = session.epoch
 	result.pointerSource = "native"
 	result.focusAtEntry = session.root.has_focus()
@@ -1529,6 +1543,7 @@ func _travel_visit(world, ui, state: Dictionary) -> void:
 			or probe.jarTexture == before.jar or probe.sampleRun.shell == before.run.shell:
 		_fail("NUI travel reused a retired model or texture")
 		return
+	if not _readout_ready(state): return
 	result.visits.append(_visit_sample(world, state))
 	_traveling = false
 	_advance("disconnect")
@@ -1544,7 +1559,8 @@ func _finish_nui() -> void:
 	var expected: int = result.visits.size() if _travel_trial else 1
 	if state.is_empty() or state.generation != -1 or state.retired != expected or state.faults != 0 or state.get("catalog") != null \
 			or state.textures != 0 or state.textureReferences != 0 or state.actors != 0 \
-			or current.is_empty() or current.nui != null or current.device == null or current.device.connection != -1 or current.faults != 0:
+			or current.is_empty() or current.nui != null or current.device == null or current.device.connection != -1 \
+			or not current.device.pingRetired or current.device.readout != null or current.faults != 0:
 		_fail("The live server NUI visit retained a session or area owner")
 		return
 	if _travel_trial and result.visits.size() == 2:

@@ -489,7 +489,7 @@ function receiveRawWorldMotion(message){
   rawWorldMotion.receive(message);
 }
 function receiveSessionPingSample(message){
- if(ending||!ownsConnection(message)||message.generation!==session.areaGeneration||
+ if(alloyRenderer||ending||!ownsConnection(message)||message.generation!==session.areaGeneration||
   !session.peer?.window||typeof message.enabled!=='boolean')return;
  if(message.enabled&&(!Number.isSafeInteger(message.requestId)||message.requestId<=0||
   session.phase!=='playing'||!session.areaReadySent))return;

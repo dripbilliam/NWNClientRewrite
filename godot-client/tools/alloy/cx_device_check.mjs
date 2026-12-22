@@ -102,6 +102,8 @@ const event={kind:'cx-ui-event',minor:72,ascii:'menu;'};
 
 function linkFixture(timeoutMs){
  const f=fixture(),{session}=f,connection=3,privateFrames=[];
+ session.peer.host='192.0.2.31';
+ session.peer.port=5135;
  const link=createCxDeviceLink({timeoutMs,current:(owner,id)=>owner===session&&id===connection&&!session.closed&&session.phase!=='transferring',
   send:(id,value)=>{assert.equal(id,connection);privateFrames.push(value);}});
  link.attach(session,connection);
@@ -133,7 +135,7 @@ test('CX announcements precede module-ready, with exact device properties, optio
  const opened=once(session,'message');
  const delivery=receive(confirmation,moduleInfo);
  await opened;
- assert.deepEqual(privateFrames,[{kind:'cx-device-open',feedbackMinors:[20,8,9,11,18,37]}]);
+ assert.deepEqual(privateFrames,[{kind:'cx-device-open',feedbackMinors:[20,8,9,11,18,37],endpoint:'192.0.2.31:5135'}]);
  assert.equal(session.moduleReadySent,undefined);
  assert.equal(await command({...enabled,connection:4}),false);
  const pending=Promise.withResolvers(),started=Promise.withResolvers();
@@ -167,6 +169,21 @@ test('CX announcements precede module-ready, with exact device properties, optio
  await receive(confirmation);
  assert.equal(privateFrames.length,1);
  await session.disconnect();
+});
+
+test('Only a confirmed character with an actual peer endpoint opens a CX device',async()=>{
+ for(const missing of [{host:''},{port:undefined}]){
+  const {session,submit,receive,privateFrames}=linkFixture();
+  Object.assign(session.peer,missing);
+  await receive(confirmation);
+  assert.deepEqual(privateFrames,[]);
+  assert.equal(session.closed,false);
+  await submit();
+  await receive(confirmation);
+  assert.deepEqual(privateFrames,[]);
+  assert.equal(session.closed,true);
+  assert.equal(session.clientFailure.cause.reason,'Missing CX server endpoint');
+ }
 });
 
 test('CX player input belongs to one admitted area and disclosed actor',async()=>{
@@ -230,8 +247,11 @@ test('Only admissible CX fields reach the peer, old queued sends expire and comp
  assert.equal(privateFrames.at(-1).kind,'cx-device-close');
  assert.equal(await command(enabled),false);
  await submit();
+ session.peer.host='192.0.2.72';
+ session.peer.port=5121;
  const reopened=once(session,'message'),retry=receive(confirmation);
  await reopened;
+ assert.equal(privateFrames.at(-1).endpoint,'192.0.2.72:5121');
  await command(enabled);await command(version);await command(complete);await retry;
  await link.dispatch(session,old);
  assert.equal(sent.length,2);

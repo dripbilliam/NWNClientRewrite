@@ -30,8 +30,9 @@ func _ready() -> void:
 	rows.offset_left=-175
 	rows.offset_right=175
 	rows.offset_top=12
-	_ping_label=_make_label(rows)
-	_ping_label.text=UNAVAILABLE_PING
+	if _send_message.is_valid():
+		_ping_label=_make_label(rows)
+		_ping_label.text=UNAVAILABLE_PING
 	_stream_label=_make_label(rows)
 
 	_timer=Timer.new()
@@ -66,6 +67,7 @@ func set_scope(connection: int,generation: int) -> void:
 	_refresh()
 
 func set_preferences(show_ping: bool,show_streaming: bool) -> void:
+	show_ping=show_ping and _send_message.is_valid()
 	if _show_ping==show_ping and _show_streaming==show_streaming:return
 	if not show_ping:_stop_ping()
 	_show_ping=show_ping
@@ -73,6 +75,7 @@ func set_preferences(show_ping: bool,show_streaming: bool) -> void:
 	_refresh()
 
 func _stop_ping() -> void:
+	if not _send_message.is_valid():return
 	if _ping_requested and _send_message.is_valid():
 		_send_message.call({"kind":"session-ping-sample","connection":_connection,"generation":_generation,"enabled":false})
 	_ping_requested=false
@@ -83,7 +86,7 @@ func _refresh() -> void:
 	if not is_instance_valid(_timer):return
 	if _connection<=0 or _generation<=0 or not (_show_ping or _show_streaming):
 		_timer.stop()
-		_ping_label.hide()
+		if _ping_label!=null:_ping_label.hide()
 		_stream_label.hide()
 		return
 	_sample()
@@ -92,7 +95,7 @@ func _refresh() -> void:
 func _sample() -> void:
 	var world: Variant=_world_provider.call() if _world_provider.is_valid() else null
 	var current: bool=is_instance_valid(world) and world.generation==_generation and not world.closed and not world.retiring
-	_ping_label.visible=current and _show_ping
+	if _ping_label!=null:_ping_label.visible=current and _show_ping
 	_stream_label.visible=current and _show_streaming
 	if not current:
 		_stop_ping()

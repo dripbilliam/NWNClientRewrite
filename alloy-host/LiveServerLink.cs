@@ -3,6 +3,8 @@ using System.Text;
 using CX.Framework;
 using CX.Services.Hotkeys;
 using CX.Services.Camera;
+using CX.Services.Perf;
+using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -18,6 +20,9 @@ public static unsafe partial class LiveClient
     {
         connection = _deviceConnection,
         properties = _announced, received = _received, held = ServerPolicy.Count,
+        readout = _checkReadout ? new { drawn = ReadoutDrawn(), bound = ServerPing.StandaloneBound,
+            worker = ServerPing.StandaloneRunning, reply = ServerPing.LastMs >= 0 } : null,
+        pingRetired = !ServerPing.StandaloneBound && !ServerPing.StandaloneRunning && ServerPing.LastMs < 0,
         enforced = CX.Services.Camera.FreeCam.Enabled.Enforced,
         enabled = CX.Services.Camera.FreeCam.Enabled.V,
         session = ServerPolicy.Session
@@ -39,7 +44,7 @@ public static unsafe partial class LiveClient
         { Probe = probe };
 
     [UnmanagedCallersOnly]
-    public static int OpenDevice(long connection, byte* minors, int count)
+    public static int OpenDevice(long connection, byte* minors, int count, byte* peer)
     {
         try
         {
@@ -62,8 +67,12 @@ public static unsafe partial class LiveClient
             _deviceConnection = connection;
             try
             {
+                string endpoint = Text(peer);
+                ServerPing.BindStandalone(endpoint);
+                FpsOverlayService.VisibilityChanged();
                 var probe = LiveArea.IsPrivateMenuTrial() && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_NUI_CHECK") == "1"
                     ? new ServerNuiProbe() : null;
+                if (probe != null) StartReadoutCheck(endpoint);
                 _nui = CreateServerNui(_log!, probe);
                 _nui.StartHeld(_log!);
                 HotkeyHandshakeService.AcceptStandalone((name, value) =>
@@ -146,6 +155,8 @@ public static unsafe partial class LiveClient
             _deviceConnection = -1;
             _received = _announced = 0;
             DeviceEvents.Clear();
+            try { ServerPing.ReleaseStandalone(); }
+            finally { EndReadoutCheck(); }
         }
         _log?.Info($"CX device receiver released. Remaining policy holds {ServerPolicy.Count}.");
     }

@@ -119,14 +119,14 @@ func configure(value, view: Camera3D, settings: String = "user://native-menu-lay
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
-	metrics = Label.new()
-	metrics.position = Vector2(16, 16)
-	metrics.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	metrics.add_theme_color_override("font_shadow_color", Color.BLACK)
-	metrics.add_theme_constant_override("shadow_offset_x", 2)
-	metrics.add_theme_constant_override("shadow_offset_y", 2)
-	root.add_child(metrics)
 	if not alloy_nameplates:
+		metrics = Label.new()
+		metrics.position = Vector2(16, 16)
+		metrics.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		metrics.add_theme_color_override("font_shadow_color", Color.BLACK)
+		metrics.add_theme_constant_override("shadow_offset_x", 2)
+		metrics.add_theme_constant_override("shadow_offset_y", 2)
+		root.add_child(metrics)
 		nameplate_rules = UiRules.new()
 		nameplate_root = Control.new()
 		nameplate_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -505,6 +505,7 @@ func _exit_tree() -> void:
 		release_nameplate_source()
 
 func update_metrics() -> void:
+	if metrics == null: return
 	if live_mode:
 		metrics.text = "%.1f FPS" % Engine.get_frames_per_second()
 		return

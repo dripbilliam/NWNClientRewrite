@@ -823,8 +823,9 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	for field in SELF_CAST_OPTIONS:
 		var saved_confirmation: Variant=config.get_value("ui",STOCK_CONFIG_KEYS[field][1],false)
 		self_cast_confirmation[field]=saved_confirmation if saved_confirmation is bool else false
-	var saved_statistics: Variant=config.get_value("graphics.stats","enabled",config.get_value("presentation","show_fps",false))
-	graphics_statistics_enabled=saved_statistics if saved_statistics is bool else false
+	if not native_config:
+		var saved_statistics: Variant=config.get_value("graphics.stats","enabled",config.get_value("presentation","show_fps",false))
+		graphics_statistics_enabled=saved_statistics if saved_statistics is bool else false
 	var saved_selector: Variant = config.get_value("debug.panel", "visible", false)
 	debug_selector_visible = saved_selector is bool and saved_selector
 	var saved_cloaks: Variant=config.get_value("graphics.experimental","render-cloaks",true)
@@ -1647,7 +1648,6 @@ func stock_values() -> Dictionary:
 		"creature_environment_mapping": creature_environment_mapping,
 		"creature_wind": creature_wind_mode,
 		"facelifts_mode": Facelifts.VALUES.find(facelifts_mode),
-		"graphics_statistics": graphics_statistics_enabled,
 		"debug_selector_visible": debug_selector_visible,
 		"startup_splash": startup_splash_enabled,
 		"movies_enabled": movies_enabled,
@@ -1710,6 +1710,7 @@ func stock_values() -> Dictionary:
 		"mouse_scale_enabled": mouse_scale_enabled,
 		"mouse_scale": mouse_scale
 	}.merged(camera_limits)
+	if not native_config: values.graphics_statistics = graphics_statistics_enabled
 	if not alloy_nameplates: values.text_bubble_mode = text_bubble_mode
 	if not alloy_spellbook: values.sort_spellbook_spells = sort_spellbook_spells
 	values.merge(self_cast_confirmation)
@@ -1868,7 +1869,7 @@ func set_frame_limit(value: Variant, field: String) -> void:
 	stock_values_changed.emit()
 
 func set_graphics_statistics(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or graphics_statistics_enabled==enabled: return
+	if native_config or stock_edit_originals.is_empty() or graphics_statistics_enabled==enabled: return
 	graphics_statistics_enabled=enabled
 	graphics_statistics_changed.emit(enabled)
 	stock_values_changed.emit()
@@ -2770,7 +2771,7 @@ func cancel_stock_edit() -> void:
 	for field: String in LightPolicy.CURVE_OPTIONS:
 		enhanced_light_curve_values[field] = stock_edit_originals[field]
 	if enhanced_light_curve() != old_curve: enhanced_light_curve_changed.emit(enhanced_light_curve())
-	set_graphics_statistics(stock_edit_originals.graphics_statistics)
+	if not native_config: set_graphics_statistics(stock_edit_originals.graphics_statistics)
 	set_debug_selector_visible(stock_edit_originals.debug_selector_visible)
 	set_high_quality_visuals(stock_edit_originals.high_quality_visuals)
 	set_creature_environment_mapping(stock_edit_originals.creature_environment_mapping)
@@ -2879,6 +2880,7 @@ func commit_stock_edit() -> Error:
 		var load_error := saved.load(preference_path)
 		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
 		for field: String in STOCK_CONFIG_KEYS:
+			if native_config and field == "graphics_statistics": continue
 			if alloy_nameplates and field == "text_bubble_mode": continue
 			if alloy_spellbook and field == "sort_spellbook_spells": continue
 			# An outdoor density edit must keep the torch preset from an older shared-density profile.
@@ -2969,7 +2971,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
-	if native_config and key in ["nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
+	if native_config and key in ["show_server_ping", "nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
 	if alloy_nameplates and key == "overhead_enhancements_enabled": return true
 	if alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]: return true
 	return alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES

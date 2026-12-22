@@ -127,7 +127,7 @@ using StepSoundFn = int (*)(void*, int64_t, int, int, const char*, int);
 using RunFn = int (*)(void*, const char*, int, float, float, float, float);
 struct Client {
  int (*start_window)(int64_t, int);
- int (*device_open)(int64_t, const uint8_t*, int);
+ int (*device_open)(int64_t, const uint8_t*, int, const char*);
  int (*device_receive)(int64_t, const uint8_t*, int);
  int (*device_event)(int64_t, void*, void (*)(void*, const char*, int, const char*));
  int (*device_close)(int64_t);
@@ -2638,7 +2638,7 @@ struct Method {
 };
 Method methods[] = {
  {Op::Start, "start", "li", {"window_handle", "shadow_lights"}},
- {Op::DeviceOpen, "device_open", "lB", {"connection", "feedback_minors"}},
+ {Op::DeviceOpen, "device_open", "lBs", {"connection", "feedback_minors", "endpoint"}},
  {Op::DeviceReceive, "device_receive", "lB", {"connection", "message"}},
  {Op::DeviceEvent, "device_event", "l", {"connection"}},
  {Op::DeviceClose, "device_close", "l", {"connection"}},
@@ -3190,8 +3190,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    Variant data(args[1]);
    const auto length = Variant(data, "size", nullptr, 0).integer();
    if (length != 6) return "Invalid CX player request IDs";
+   if (text[0].empty()) return "Missing CX server endpoint";
    PackedBytes storage(data);
-   rc = client.device_open(signed64, byte_at(storage.data, 0), static_cast<int>(length));
+   rc = client.device_open(signed64, byte_at(storage.data, 0), static_cast<int>(length), text[0].c_str());
    break;
   }
   case Op::DeviceReceive: {

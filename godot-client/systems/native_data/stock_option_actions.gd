@@ -7,6 +7,7 @@ const ClientOptions = preload("res://systems/native_render_settings.gd")
 
 static func defaults_for(preferences) -> Dictionary:
 	var defaults := Layout.DEFAULTS.duplicate()
+	if preferences.native_config: defaults.erase("graphics_statistics")
 	defaults.stock_shadow_light_limit = preferences.shadow_light_limit_default
 	for field: String in Layout.KEYHOLE_ROWS:
 		defaults[field] = Layout.KeyholePolicy.DEFAULTS[Layout.KEYHOLE_ROWS[field][0]]
@@ -91,7 +92,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"creature_environment_mapping": preferences.set_creature_environment_mapping,
 		"creature_wind": preferences.set_creature_wind_mode,
 		"facelifts_mode": preferences.set_facelifts_mode,
-		"graphics_statistics": preferences.set_graphics_statistics,
 		"debug_selector_visible": preferences.set_debug_selector_visible,
 		"startup_splash": preferences.set_startup_splash,
 		"movies_enabled": preferences.set_movies_enabled,
@@ -154,6 +154,7 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"mouse_scale_enabled": preferences.set_mouse_scale_enabled,
 		"mouse_scale": preferences.set_mouse_scale
 	}
+	if not preferences.native_config: setters.graphics_statistics = preferences.set_graphics_statistics
 	if not preferences.alloy_nameplates: setters.text_bubble_mode = preferences.set_text_bubble_mode
 	if not preferences.alloy_spellbook: setters.sort_spellbook_spells = preferences.set_sort_spellbook_spells
 	for field: String in Layout.CameraLimits.DEFAULTS:

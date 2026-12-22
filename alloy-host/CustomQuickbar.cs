@@ -53,6 +53,7 @@ public static unsafe partial class LiveClient
     internal static void ReleaseUi()
     {
         if (!UiHostService.StandaloneActive) return;
+        ServerPing.ReleaseStandalone();
         KnobPanelService.ReleaseStandalone();
         if (_fpsWindow is { } fps)
         {

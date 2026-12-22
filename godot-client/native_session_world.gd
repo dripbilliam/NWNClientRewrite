@@ -1951,16 +1951,18 @@ func run() -> void:
 	if not is_instance_valid(_alloy_renderer): window_settings.msaa_changed.connect(stock_water_msaa_changed)
 	render_settings.window_settings=window_settings
 	_configure_scene_render_scale()
-	# This overlay advances its FPS batches even when hidden.
-	if not _alloy_functional_check:
+	# CX owns its combined FPS and server ping window. Godot's statistics
+	# sampler advances even while hidden, so omit the owner entirely.
+	var godot_statistics := not is_instance_valid(_alloy_renderer)
+	if godot_statistics and not _alloy_functional_check:
 		graphics_statistics=GraphicsStatistics.new()
 		host.add_child(graphics_statistics)
 		graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
 		graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
 		render_settings.graphics_statistics_changed.connect(graphics_statistics.set_enabled)
 	session_telemetry = SessionTelemetry.new()
+	session_telemetry.configure(func(): return world, send if godot_statistics else Callable())
 	host.add_child(session_telemetry)
-	session_telemetry.configure(func(): return world, send)
 	session_telemetry.set_preferences(render_settings.show_server_ping, render_settings.show_asset_streaming)
 	render_settings.performance_indicators_changed.connect(session_telemetry.set_preferences)
 	loading_screen.area_loading_started.connect(func(generation: int):
@@ -2760,7 +2762,7 @@ func receive_profiled(message: Dictionary) -> void:
 		return
 	match str(message.get("kind","")):
 		"session-ping-sample":
-			if is_instance_valid(session_telemetry): session_telemetry.receive_ping(message)
+			if not is_instance_valid(_alloy_renderer) and is_instance_valid(session_telemetry): session_telemetry.receive_ping(message)
 		"setup":
 			await super.receive(message)
 			if initialized and not closing and int(message.connection)==session_connection:
