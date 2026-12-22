@@ -176,19 +176,19 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    requireStep('fxRequested', p.cloakCleared && p.fxEmpty && live.bindings.get('actor_fx') === '' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 12) {
-   requireStep('fxRetained', p.fxApplied && live.bindings.get('actor_fx') === '147,408' &&
+   requireStep('fxRetained', p.fxApplied && p.muted && live.bindings.get('actor_mute') === 1 && live.bindings.get('actor_fx') === '147,408' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 13) {
    requireStep('badFxRequested', p.fxCleared && live.bindings.get('actor_fx') === '' && chestHeld() && swordHeld());
   } else if (step === 14) {
-   requireStep('badFxRetained', p.badFxReceived && p.badFxRefused && live.bindings.get('actor_fx') === '147,65000' &&
+   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,65000' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 15) {
    mirrorOwner = witness(world.registry.get(actor));
    requireStep('mirrorRequested', p.badFxCleared && live.bindings.get('actor_fx') === '' &&
     live.bindings.get('actor_target') === 'player' && currentSource(mirrorOwner) && chestHeld() && swordHeld());
    p.mirrorEvents = [];
-  } else if (!p.mirrorBound || !currentSource(mirrorOwner) || live.bindings.get('actor_target') !== 'player' ||
+  } else if (!p.mirrorBound || live.bindings.get('actor_mute') !== 0 || !currentSource(mirrorOwner) || live.bindings.get('actor_target') !== 'player' ||
              live.bindings.get('actor_fx') !== 'all' || p.mirrorEvents.length !== step - 16 ||
              !chestHeld() || !swordHeld()) reject();
   p.checkValues.push(value);
@@ -359,7 +359,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('groundImage', placed.length === 1 && placed[0].type === 'image' && placed[0].value?.bind === 'ground_icon');
     requireStep('missingSwordImage', itemModel('missing_sword', 'actor_target'));
     const preview = row.find(child => child.id === 'model_missing_sword').cx.model;
-    requireStep('fxBound', preview.vfx?.bind === 'actor_fx' && preview.vfxmute === 1);
+    requireStep('fxBound', preview.vfx?.bind === 'actor_fx' && preview.vfxmute?.bind === 'actor_mute');
     requireStep('actorWearBound', row.find(child => child.id === 'model_missing_sword').cx.model.wear?.bind === 'actor_wear');
    }
    p[m.id] = live.serial;
@@ -367,7 +367,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    for (const {token, bind, value} of m.updates) {
     if (!p.open || !owns('root', token)) {
      if (report.serverNuiModelFixture &&
-         ['actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
+         ['actor_mute','actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
           'sword_target','ground_icon'].includes(bind)) reject();
      continue;
     }
@@ -404,6 +404,11 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'speaker_seen') {
      requireStep('perceptionReported', p.swordDisclosed && p.checkValues.length === 3 && [0,1].includes(value));
      p.speakerSeen = value;
+    }
+    if (bind === 'actor_mute') {
+     if (!report.serverNuiModelFixture || !p.fxBound || p.row) reject();
+     if (!p.check) requireStep('muted', value === 1);
+     else requireStep('unmuted', value === 0 && p.muted && p.badFxRequested && p.checkValues.length === 13);
     }
     if (bind === 'actor_fx') {
      if (!report.serverNuiModelFixture || !p.fxBound || p.row) reject();
@@ -564,6 +569,50 @@ function verifyMirror(stages, initial) {
  return true;
 }
 
+// The listed shield and the mirrored one must each own a duration voice.
+// The physical shield on the player has its own lifetime and sound ID.
+function verifyAudio(audio, mirror) {
+ const names = ['sdr_eleshield','sdr_eleshieldlp'];
+ const steps = ['effects','bad effect','release shield','mirror','add shield','add glow',
+  'drop shield','drop glow','add blue light','drop blue light','clear mirror'];
+ const seen = [];
+ let world;
+ for (const [i,key] of steps.entries()) {
+  const sample = audio?.[key], active = i === 1 || i === 4 || i === 5;
+  const count = i === 0 ? 0 : i < 4 ? 1 : 2;
+  if (sample?.driver !== 'Dummy' || !Array.isArray(sample.history) || sample.history.length !== count ||
+      !Array.isArray(sample.loops) || !Array.isArray(sample.clips) || sample.clips.length !== (active ? 2 : 0)) return false;
+  for (const [j,r] of sample.history.entries()) {
+   if (r?.row !== 147 || r.impactName !== names[0] || r.loopName !== names[1] ||
+       !positive(r.impact) || !positive(r.loop) || r.impact >= r.loop ||
+       r.released !== (!active || j !== count - 1)) return false;
+   if (!seen[j]) seen.push(r);
+   if (r.impact !== seen[j].impact || r.loop !== seen[j].loop || (j && r.impact <= seen[j-1].loop)) return false;
+  }
+  if (!active) {
+   if (sample.loops.length) return false;
+   continue;
+  }
+  if (!sample.clips.every((c,j) => c?.name === names[j] && positive(c.resource) && c.channels === 1 &&
+      Number.isFinite(c.seconds) && c.seconds > 0) || sample.clips[0].resource === sample.clips[1].resource) return false;
+  const preview = sample.loops.find(v => v?.id === seen[count-1].loop);
+  if (preview?.effectId !== 0 || preview.name !== names[1] || preview.resourceId !== sample.clips[1].resource ||
+      preview.duration !== sample.clips[1].seconds || preview.profile?.loop !== true ||
+      preview.profile.positional !== true || preview.profile.priority !== 11 ||
+      !['playing','parked'].includes(preview.stage) || preview.playing !== (preview.stage === 'playing') ||
+      !Array.isArray(preview.position) || preview.position.length !== 3 || !preview.position.every(n => n === 0)) return false;
+  if (sample.loops.length !== count) return false;
+  if (count === 2) {
+   const source = sample.loops.find(v => v?.effectId === mirror[i-3].rows[2].id);
+   if (!positive(source?.id) || source.name !== names[1] || source.resourceId !== preview.resourceId ||
+       source.stage !== 'playing' || source.playing !== true || source.profile?.loop !== true ||
+       seen.some(r => source.id === r.impact || source.id === r.loop) || (world && world !== source.id)) return false;
+   world = source.id;
+  }
+ }
+ return true;
+}
+
 function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
  if (report.serverNuiModelFixture) {
@@ -670,7 +719,7 @@ function verify(report, value) {
    image.liveRight?.join() === npcSword && image.rightModels?.join() === right &&
    image.bound === hasItem && image.handEmpty === !hasItem && image.held === hasItem && image.disclosed === hasItem;
   if (!Array.isArray(p.checkValues) || p.checkValues.length !== mirrorClearStep || !p.checkValues.every((v,i) => v === (i % 2 === 0)) ||
-      !p.mirrorRequested || !p.mirrorBound || !p.mirrorCleared || p.mirrorEvents?.join() !== mirrorEvents.join() ||
+      !p.muted || !p.unmuted || !p.mirrorRequested || !p.mirrorBound || !p.mirrorCleared || p.mirrorEvents?.join() !== mirrorEvents.join() ||
       !p.badFxRequested || !p.badFxReceived || !p.badFxRefused || !p.badFxRetained || !p.badFxCleared ||
       !p.fxBound || !p.fxEmpty || !p.fxRequested || !p.fxApplied || !p.fxRetained || !p.fxCleared || !p.dollWearBound || !p.dollWearEmpty ||
       !p.chestHeld || !p.dollWearChest || !p.chestRetained || !p.dollWearRestored || p.chestRefused ||
@@ -750,7 +799,7 @@ function verify(report, value) {
       bad.dollTint.join() !== base.dollTint.join() || bad.releasedEffect !== false || !(bad.uses > reset.uses + 3) ||
       done.effects !== '' || done.extras.length || done.mounted !== false || done.releasedEffect !== true ||
       done.dollTint.join() !== base.dollTint.join() || !(done.uses > bad.uses + 2)) return false;
-  if (!verifyMirror(trial.mirror, done)) return false;
+  if (!verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror)) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||

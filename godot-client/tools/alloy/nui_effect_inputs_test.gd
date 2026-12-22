@@ -81,14 +81,32 @@ func _check_curves() -> void:
 	channels.pop_back()
 	_check(Chat._effect_curves(single) == null, "Incomplete curve accepted")
 
+func _check_audio() -> void:
+	var mixer := preload("res://systems/native_render/effect_audio.gd").new()
+	var id := mixer.create_sound("loop")
+	Definition.Phases.configure_duration(id, mixer.setting)
+	var voice: Dictionary = mixer.voices[id]
+	_check(voice.profile.positional and voice.profile.loop and voice.profile.priority == 11, "Duration source settings")
+	_check(Definition.Phases.positional_sound(mixer.one_shot, "", [1, 2, 3]) == -1 and mixer.voices.size() == 1,
+		"Empty impact opened a voice")
+	var owner := Chat.EffectAudio.new()
+	owner.audio = mixer
+	owner.duration = id
+	_check(not owner.move(1, 2, 3), "A detached preview moved a voice")
+	mixer.close()
+	_check(owner.release() and not owner.move(1, 2, 3) and mixer.voices.is_empty(), "Mixer retirement leaked a voice")
+	mixer.free()
+
 func _init() -> void:
 	var chat := Chat.new()
 	_check(chat.nui_effect_rows() == -2 and chat.nui_effect(0, 0, 0, true) == null, "Stale chat accepted a preview")
 	_check(chat.nui_effect_sources(1) == null, "Stale chat supplied an effect list")
 	_check(chat.nui_effect_curves(1) == null and chat.nui_effect_curves(0) == null, "Stale chat supplied curves")
+	_check(chat.nui_effect_audio(0, 0, 0, 0) == null and chat.nui_audio_history.is_empty(), "Stale chat admitted preview audio")
 	chat.free()
 	_check_transforms()
 	_check_curves()
+	_check_audio()
 	var tables := {
 		"appearance":{"orderedRows":[{"SIZECATEGORY":"3"},{"SIZECATEGORY":"4"},{"SIZECATEGORY":"5"}]},
 		"visualeffects":{"orderedRows":[
@@ -110,7 +128,9 @@ func _init() -> void:
 	for appearance in 3:
 		var models: Variant = input.preview(appearance, 0, true, tables, settings)
 		_check(models == [["medium","large","huge"][appearance], "impact", "head", 0, 1.0, 0, 1.0, 1.0, 1.0, 1], "Model slots or orientation changed")
-	_check(input.preview(0, 0, false, tables, settings) == -1, "Unmuted sound was discarded")
+	_check(input.preview(0, 0, false, tables, settings) == input.preview(0, 0, true, tables, settings), "Sound changed the model selection")
+	var sounds := Definition.start_sounds(tables.visualeffects, 0)
+	_check(not sounds.SoundImpact.found and sounds.SoundDuration.found and sounds.SoundDuration.value == "loop", "Duration name lost")
 	_check(input.preview(0, 0, true, tables, {"quality64":0,"violence40":2}).slice(0,3) == ["reduced","reduced","reduced"], "Low quality selection")
 	# The ordinary medium-root lookup only fills an empty root slot on its second pass.
 	_check(input.preview(0, 0, true, tables, {"quality64":1,"violence40":1}).slice(0,3) == ["medium","soft","cap"], "Low violence selection")
@@ -119,4 +139,10 @@ func _init() -> void:
 	for row in [4,5,6,7,8]:
 		_check(input.preview(0, row, true, tables, settings) == -1, "Unsupported program or empty effect was accepted")
 	_check(input.preview(0, 9, true, tables, settings) == null and input.preview(3, 0, true, tables, settings) == null, "Out-of-range lookup")
+	for column in ["SoundImpact", "SoundDuration"]:
+		tables.visualeffects.orderedRows[8] = {column:"sound"}
+		for muted in [false, true]:
+			_check(input.preview(0, 8, muted, tables, settings) == ["","","",0,1.0,0,1.0,1.0,1.0,0], "Sound-only admission")
+	tables.visualeffects.orderedRows[8] = {"SoundImpact":"****", "SoundDuration":"", "SoundCessation":"end"}
+	_check(input.preview(0, 8, false, tables, settings) == -1, "Cessation started a preview")
 	quit(1 if failed else 0)

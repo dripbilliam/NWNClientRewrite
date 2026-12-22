@@ -74,7 +74,7 @@ function chat(source, api, swordLook, withModel) {
         width: 24, height: 32, image_aspect: 5 });
       row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: { bind: 'actor_target' }, wear: { bind: 'actor_wear' }, vfx: { bind: 'actor_fx' }, vfxmute: 1, size: '48x96' } } });
+        cx: { model: { target: { bind: 'actor_target' }, wear: { bind: 'actor_wear' }, vfx: { bind: 'actor_fx' }, vfxmute: { bind: 'actor_mute' }, size: '48x96' } } });
       const helm = 'item:' + helmLook;
       row.children.push({ type: 'image', id: 'model_helm', value: '@model:helm',
         width: 24, height: 32, image_aspect: 5,
@@ -360,6 +360,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       stage(18, advance => equipped(() => script.removeTagged(player, tag(408), advance)));
       stage(20, advance => equipped(() => script.removeTagged(player, tag(153), advance)));
       stage(12, advance => equipped(() => {
+        script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'actor_mute', call('JsonInt', 0)));
         script.bindText(player, 'actor_fx', '147,65000');
         advance();
       }));
@@ -517,6 +518,7 @@ function events(source, api, header, missingSword, shieldLook, swordLook, effect
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
   script.bindText(player, 'doll_wear', '');
   script.bindText(player, 'actor_target', missingSword);
+  script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'actor_mute', call('JsonInt', 1)));
   script.bindText(player, 'actor_fx', '');
   script.bindText(player, 'actor_wear', '');
   script.bindText(player, 'sword_target', 'item:' + swordLook);

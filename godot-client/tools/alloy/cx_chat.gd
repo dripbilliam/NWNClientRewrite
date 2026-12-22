@@ -34,6 +34,7 @@ var _opened := false
 var _hour := -1
 var _minutes := 0
 var _focused := false
+var nui_audio_history: Array[Dictionary] = []
 
 func setup(owner_ui) -> void:
 	ui = owner_ui
@@ -129,6 +130,7 @@ func sync(epoch: int, timing: Dictionary) -> String:
 	return _receive()
 
 func retire() -> void:
+	nui_audio_history.clear()
 	dialog.retire()
 	suspend_input()
 	generation = -1
@@ -214,6 +216,72 @@ func nui_effect(appearance: int, row: int, part: int, mute: bool) -> Variant:
 	# the effect model slots. Source-dependent programs remain unsupported.
 	return VisualDefinition.new().preview(appearance, row, mute, tables,
 		{"quality64":int(effects.high_quality_visuals), "violence40":effects.blood.gore()})
+
+# The effect's one-shot completes independently. Only its duration source
+# follows the preview and is retired by CX's ClearEffects.
+class EffectAudio extends RefCounted:
+	var chat
+	var audio
+	var generation: int
+	var duration := -1
+	var receipt: Dictionary
+
+	func move(x: float, y: float, z: float) -> bool:
+		if not is_finite(x) or not is_finite(y) or not is_finite(z) \
+				or not is_instance_valid(chat) or chat.generation != generation \
+				or not is_instance_valid(audio) or audio.closed: return false
+		var effects = chat._nui_effect_manager()
+		if effects == null or effects.world_audio != audio or audio.client != effects: return false
+		if duration >= 0:
+			if not audio.voices.has(duration): return false
+			audio.move(duration, [x, y, z])
+		return true
+
+	func release() -> bool:
+		# Release on the opening mixer, even after chat has detached. An
+		# already closed mixer destroys all of its own voices on shutdown.
+		if duration >= 0 and is_instance_valid(audio) and not audio.closed:
+			audio.stop(duration)
+			audio.destroy(duration)
+		if not receipt.is_empty(): receipt.released = true
+		duration = -1
+		chat = null
+		audio = null
+		return true
+
+func nui_effect_audio(row: int, x: float, y: float, z: float) -> Variant:
+	if row < 0 or row > 65535 or not is_finite(x) or not is_finite(y) or not is_finite(z): return null
+	var effects = _nui_effect_manager()
+	if effects == null or effects.world.generation != generation or effects.world.area_id != ui.area_id \
+			or not effects.tables_ready(): return null
+	var table: Dictionary = effects.tables.visualeffects
+	if row >= table.get("orderedRows", []).size(): return null
+	var sounds := VisualDefinition.start_sounds(table, row)
+	if not sounds.SoundImpact.found and not sounds.SoundDuration.found: return 0
+	var audio = effects.world_audio
+	if not is_instance_valid(audio) or audio.closed or audio.client != effects: return null
+	var voice := EffectAudio.new()
+	voice.chat = self
+	voice.audio = audio
+	voice.generation = generation
+	var impact := -1
+	var position := [x, y, z]
+	if sounds.SoundImpact.found:
+		impact = VisualDefinition.Phases.positional_sound(audio.one_shot, sounds.SoundImpact.value, position)
+		if impact < 0: return null
+	if sounds.SoundDuration.found:
+		voice.duration = audio.create_sound(sounds.SoundDuration.value)
+		if voice.duration < 0: return null
+		VisualDefinition.Phases.configure_duration(voice.duration, audio.setting)
+		audio.move(voice.duration, position)
+		audio.play(voice.duration)
+	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1" \
+			and OS.get_environment("NWNANALOG_ALLOY_NUI_CHECK") == "1":
+		voice.receipt = {"row":row, "impact":impact, "loop":voice.duration, "released":false,
+			"impactName":sounds.SoundImpact.value if impact >= 0 else "",
+			"loopName":sounds.SoundDuration.value if voice.duration >= 0 else ""}
+		nui_audio_history.append(voice.receipt)
+	return voice
 
 # The wire and the native LerpFloat agree on the declared fields, but the
 # second half of each 64-byte entry holds private model clocks. Do not start

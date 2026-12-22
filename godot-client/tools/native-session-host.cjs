@@ -2066,7 +2066,7 @@ async function finish(reason){
  let associateReader;
  if(hudFixture){
   const fixture=serverNuiFixture?'GodotNui6':combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=serverNuiModelFixture?'d9ebe363bd5974ce58b0d0e43e11f0637c87ffb539550d4401db76af25a18b16':
+  const hash=serverNuiModelFixture?'9c688f6d17c0079f539d9ad548a3cc493c672cdf6ba389a8341a78de7b4ec308':
    serverNuiLookFixture?'43526dc8bce8bff07e62fc42ee0e8753f762419f48e47516953eb95e8d2c0b1d':
    serverNuiItemFixture?'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa':
    serverNuiFixture?'71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70bd869b':
@@ -3823,7 +3823,7 @@ async function finish(reason){
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
- if(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1')nativeArgs.unshift('--audio-driver','Dummy');
+ if(serverNuiModelFixture||(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1'))nativeArgs.unshift('--audio-driver','Dummy');
  if(loginTrial){
   const prefs=path.join(startup.settingsDirectory,'profile-menu.cfg');
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});

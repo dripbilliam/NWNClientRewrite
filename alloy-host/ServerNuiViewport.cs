@@ -86,6 +86,7 @@ internal sealed partial class LiveArea
         private readonly Dictionary<int, DbId> _lights = new();
         private readonly List<DbId> _effects = [];
         private readonly Dictionary<DbId, NuiCurveOwner> _curves = new();
+        private readonly List<NuiAudioOwner> _sounds = new();
         private Vector4? _unshifted;
         private bool _disposed;
 
@@ -292,6 +293,7 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("No owner for the NUI effect.");
             int start = _effects.Count;
             bool complete = false, orient = false;
+            NuiAudioOwner? sound = null;
             try
             {
                 if (source is { Light: { } light } physical)
@@ -302,6 +304,7 @@ internal sealed partial class LiveArea
                     if (light.Attached)
                         AttachViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up));
                     PlayAnimation(rider, light.Clip, light.Speed, 3, 0);
+                    if (!mute) sound = chat.NuiEffectAudio(row, SceneDb.ObjPos[_model.Index]);
                     LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, false, source, rider);
                     _lights.Add(physical.Id, rider);
                     if (_lights.Count == 1) _owner.LightState += OnLightState;
@@ -317,6 +320,7 @@ internal sealed partial class LiveArea
                     _unshifted ??= prior;
                     Shift(tint ?? new Vector3(prior.X, prior.Y, prior.Z), alpha ?? prior.W);
                 }
+                if (!mute) sound = chat.NuiEffectAudio(row, SceneDb.ObjPos[_model.Index]);
                 LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, alpha.HasValue || tint.HasValue, source,
                     _effects.Count > start ? _effects[start] : default);
                 complete = true;
@@ -324,7 +328,12 @@ internal sealed partial class LiveArea
             }
             finally
             {
-                if (!complete) RemoveEffects(start);
+                if (!complete)
+                {
+                    try { sound?.Dispose(); }
+                    finally { RemoveEffects(start); }
+                }
+                else if (sound != null) _sounds.Add(sound);
             }
 
             unsafe DbId Create(string resource)
@@ -397,7 +406,17 @@ internal sealed partial class LiveArea
                 _owner!.LightState -= OnLightState;
                 _lights.Clear();
             }
+            // CX kills the preview effects as one set. An unrelated one-shot
+            // or a voice belonging to the live creature stays with its owner.
+            Exception? releaseError = null;
+            foreach (var sound in _sounds)
+            {
+                try { sound.Dispose(); }
+                catch (Exception error) { releaseError ??= error; }
+            }
+            _sounds.Clear();
             RemoveEffects(0);
+            if (releaseError != null) throw new InvalidOperationException("NUI effect audio release failed.", releaseError);
             if (_curves.Count != 0) throw new InvalidOperationException("Retired NUI preview retained effect curves.");
             LiveClient.NuiTrialProbe?.EffectsCleared(_model);
             if (_unshifted is not { } original) return;
@@ -409,23 +428,27 @@ internal sealed partial class LiveArea
         {
             ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(Scene, FrameDelta.Delta(0));
             foreach (var curves in _curves.Values) curves.RequireValid();
+            foreach (var sound in _sounds) sound.Move(SceneDb.ObjPos[_model.Index]);
             RequestGuiView(_scene, _camera, perspective: true);
         }
 
         public void Dispose()
         {
             if (_disposed) return;
-            ClearEffects();
-            _disposed = true;
-            try
-            {
-                if (_body != null) FreePieces(_body);
-                else if (SceneDb.Objects.Valid(_model)) DestroyModelObject(_model);
-            }
+            try { ClearEffects(); }
             finally
             {
-                try { if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera); }
-                finally { if (SceneDb.Scenes.Valid(_scene)) DestroyScene(_scene); }
+                _disposed = true;
+                try
+                {
+                    if (_body != null) FreePieces(_body);
+                    else if (SceneDb.Objects.Valid(_model)) DestroyModelObject(_model);
+                }
+                finally
+                {
+                    try { if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera); }
+                    finally { if (SceneDb.Scenes.Valid(_scene)) DestroyScene(_scene); }
+                }
             }
         }
     }

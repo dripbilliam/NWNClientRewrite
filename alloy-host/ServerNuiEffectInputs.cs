@@ -76,11 +76,68 @@ internal sealed unsafe class NuiCurveOwner : IDisposable
     }
 }
 
+internal sealed unsafe class NuiAudioOwner : IDisposable
+{
+    private readonly int _thread = Environment.CurrentManagedThreadId;
+    private readonly delegate* unmanaged<nint, float, float, float, int> _move;
+    private readonly delegate* unmanaged<nint, int> _release;
+    private nint _owner;
+
+    private NuiAudioOwner(delegate* unmanaged<nint, float, float, float, int> move,
+        delegate* unmanaged<nint, int> release)
+    {
+        _move = move;
+        _release = release;
+    }
+
+    internal static NuiAudioOwner? Acquire(long view, ushort row, Vector3 position,
+        delegate* unmanaged<long, ushort, float, float, float, nint*, int> acquire,
+        delegate* unmanaged<nint, float, float, float, int> move, delegate* unmanaged<nint, int> release)
+    {
+        var result = new NuiAudioOwner(move, release);
+        nint owner = 0;
+        int status = acquire(view, row, position.X, position.Y, position.Z, &owner);
+        if (status == 0 && owner == 0) return null;
+        if (status != 1 || owner == 0) throw new InvalidOperationException("NUI effect audio acquisition failed.");
+        result._owner = owner;
+        return result;
+    }
+
+    private void RequireThread()
+    {
+        if (_thread != Environment.CurrentManagedThreadId)
+            throw new InvalidOperationException("NUI effect audio requires the scene thread.");
+    }
+
+    internal void Move(Vector3 position)
+    {
+        RequireThread();
+        ObjectDisposedException.ThrowIf(_owner == 0, this);
+        if (_move(_owner, position.X, position.Y, position.Z) != 1)
+            throw new InvalidOperationException("NUI effect audio movement failed.");
+    }
+
+    public void Dispose()
+    {
+        RequireThread();
+        nint owner = _owner;
+        if (owner == 0) return;
+        _owner = 0;
+        int status = _release(owner);
+        // Only a refused thread check leaves the native Variant alive.
+        if (status == -2) _owner = owner;
+        if (status != 1) throw new InvalidOperationException("NUI effect audio release failed.");
+    }
+}
+
 internal sealed unsafe partial class ChatConnection
 {
     private readonly delegate* unmanaged<long, int, nint> _effectCurves;
     private readonly delegate* unmanaged<nint, int, float*, int> _curveSample;
     private readonly delegate* unmanaged<nint, int> _curveRelease;
+    private readonly delegate* unmanaged<long, ushort, float, float, float, nint*, int> _effectAudio;
+    private readonly delegate* unmanaged<nint, float, float, float, int> _audioMove;
+    private readonly delegate* unmanaged<nint, int> _audioRelease;
     private readonly delegate* unmanaged<long, int> _effectRows;
     private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> _effect;
 
@@ -112,6 +169,13 @@ internal sealed unsafe partial class ChatConnection
             return 0;
         }
         catch { return -1; }
+    }
+
+    internal NuiAudioOwner? NuiEffectAudio(ushort row, Vector3 position)
+    {
+        if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
+            throw new InvalidOperationException("Retired NUI effect audio source.");
+        return NuiAudioOwner.Acquire(View, row, position, _effectAudio, _audioMove, _audioRelease);
     }
 
     internal NuiCurveOwner NuiEffectCurves(int physical)

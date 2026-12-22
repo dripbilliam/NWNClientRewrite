@@ -100,6 +100,36 @@ static func _same_rows(actual: Variant, expected: Array) -> bool:
 		if not (actual[i] is int or actual[i] is float) or actual[i] != expected[i]: return false
 	return true
 
+# Observe the actual mixer. A preview can be outside the listener's range,
+# so a decoded positional loop may be parked until the listener approaches.
+func _preview_audio(ui, count: int, active: bool) -> bool:
+	var records: Array = ui.chat.nui_audio_history
+	var audio = session.world.effects.world_audio
+	var sample := {"driver":AudioServer.get_driver_name(), "history":records.duplicate(true),
+		"clips":[], "loops":[]}
+	result.soundProbe = sample
+	if sample.driver != "Dummy" or records.size() != count: return false
+	for i in count:
+		var record: Dictionary = records[i]
+		var live := active and i == count - 1
+		if record.row != 147 or record.released == live or audio.voices.has(record.loop) != live: return false
+	if active:
+		for name in ["sdr_eleshield", "sdr_eleshieldlp"]:
+			var resource: Dictionary = audio.resources.get(audio.by_name.get(name), {})
+			if resource.get("stream") == null: return false
+			sample.clips.append({"name":resource.name, "resource":resource.id,
+				"seconds":resource.stream.get_length(), "channels":resource.metadata.channels})
+	var ready := not active
+	for voice: Dictionary in audio.snapshot().voices:
+		if voice.name != "sdr_eleshieldlp": continue
+		sample.loops.append(voice)
+		if active and voice.id == records.back().loop and voice.stage in ["playing", "parked"]:
+			ready = true
+	if not ready: return false
+	if not result.has("audio"): result.audio = {}
+	result.audio[step] = sample
+	return true
+
 func _mirror_source(ui) -> Array:
 	var rows := []
 	var world = session.world
@@ -550,6 +580,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 					or probe.actor.dollTint != [1.0, 1.0, 1.0, 1.0] or probe.actor.worldTint != result.beforeEffects.worldTint:
 				_fail("Incorrect player preview or live tint after CX effect bind")
 				return
+			if not _preview_audio(ui, 0, false): return
 		"clear effects":
 			result.clearEffects = probe.actor
 			if probe.actor.effects != "" or probe.actor.extras != result.beforeEffects.extras \
@@ -561,10 +592,12 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if probe.actor.extras != ["vdr_eleshield"] or probe.actor.dollTint != result.beforeEffects.dollTint:
 				_fail("Invalid effect row interfered with the valid shield")
 				return
+			if not _preview_audio(ui, 1, true): return
 		"release shield":
 			result.releaseShield = probe.actor
 			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
 					or probe.actor.uses <= result.badEffect.uses + 2: return
+			if not _preview_audio(ui, 1, false): return
 		"mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror":
 			var states := ["mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror"]
 			var index := states.find(step)
@@ -596,6 +629,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not matches or probe.actor.mounted != wanted.has(147) or not _mirror_lights(probe.actor, rows, index, previous):
 				if probe.actor.uses > previous.uses + 90: _fail("CX did not mirror the player's active effect rows at " + step)
 				return
+			if not _preview_audio(ui, 1 if index == 0 else 2, index in [1, 2]): return
 			result.mirror.append(result.mirrorProbe)
 			if index == 7:
 				result.beforeMove = _item_state(probe)

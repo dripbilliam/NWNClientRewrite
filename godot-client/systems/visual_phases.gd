@@ -50,8 +50,14 @@ func _visual_string(column: String) -> String:
 	var entry: Dictionary = _call("visualString", [int(state.visualF8) & 65535, column])
 	return str(entry.value) if entry.found else ""
 
-func _positional(name: String, render: Variant) -> void:
-	_call("positionalSound", [name, render.position38.map(func(value): return f32(float(value))), f32(1.5), 11, 0, 0])
+# The same game mixer serves the area and CX's separately owned NUI effects.
+static func positional_sound(play: Callable, name: String, position: Array) -> Variant:
+	return play.call(name, position.map(func(value): return f32(float(value))), f32(1.5), 11, 0, 0)
+
+static func configure_duration(sound: Variant, setting: Callable) -> void:
+	setting.call(sound, "setting1401d9e90", 1)
+	setting.call(sound, "setting1401da060", 11)
+	setting.call(sound, "setting1401d9f90", 1)
 
 # Start/restart140970e20..14097152b. No browser or network tick owns this clock.
 func start() -> void:
@@ -98,12 +104,10 @@ func start() -> void:
 	var impact := _visual_string("SoundImpact")
 	var duration_sound := _visual_string("SoundDuration")
 	if render != null:
-		_positional(impact, render)
+		positional_sound(providers.positionalSound, impact, render.position38)
 	state.sound118 = _call("createSound", [duration_sound])
 	if state.sound118 != null:
-		_call("soundSetting", [state.sound118, "setting1401d9e90", 1])
-		_call("soundSetting", [state.sound118, "setting1401da060", 11])
-		_call("soundSetting", [state.sound118, "setting1401d9f90", 1])
+		configure_duration(state.sound118, providers.soundSetting)
 		_call("playSound", [state.sound118])
 	state.closedEc = 0
 
@@ -156,7 +160,7 @@ func stop(requested: int = 1) -> void:
 	var render: Variant = _render()
 	var cessation := _visual_string("SoundCessation")
 	if render != null:
-		_positional(cessation, render)
+		positional_sound(providers.positionalSound, cessation, render.position38)
 	if state.sound118 != null:
 		_call("stopSound", [state.sound118])
 		if state.sound118 != null:

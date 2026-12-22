@@ -104,15 +104,16 @@ static func _select(appearance: int, visual: int, tables: Dictionary, settings: 
 static func _program_id(cell: Dictionary) -> int:
 	return int(cell.value) & 65535 if cell.found else 65535
 
-# The caller can supply the original three model slots and one constant
-# duration program. Leave timed or otherwise unsupported effects unclaimed.
-func preview(appearance: int, visual: int, mute: bool, tables: Dictionary, settings: Dictionary) -> Variant:
+static func start_sounds(table: Dictionary, visual: int) -> Dictionary:
+	return {"SoundImpact":query(table, visual, "SoundImpact", "string"),
+		"SoundDuration":query(table, visual, "SoundDuration", "string")}
+
+# CX controls whether the preview starts its sounds when the effect is worn.
+# Leave timed or otherwise unsupported effects unclaimed.
+func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, settings: Dictionary) -> Variant:
 	var table: Dictionary = tables.get("visualeffects", {})
 	if visual < 0 or visual >= table.get("orderedRows", []).size() or appearance < 0 \
 			or appearance >= tables.get("appearance", {}).get("orderedRows", []).size(): return null
-	if not mute:
-		for column in ["SoundImpact", "SoundDuration", "SoundCessation"]:
-			if query(table, visual, column, "string").found: return -1
 	var chosen := _select(appearance, visual, tables, settings)
 	var programs: Array = chosen.programs
 	if _program_id(programs[0]) != 65535 or _program_id(programs[2]) != 65535: return -1
@@ -121,7 +122,9 @@ func preview(appearance: int, visual: int, mute: bool, tables: Dictionary, setti
 		0, 1.0, 0, 1.0, 1.0, 1.0, chosen.orient]
 	var duration := _program_id(programs[1])
 	if duration == 65535:
-		if names == ["", "", ""]: return -1
+		if names == ["", "", ""]:
+			var sounds := start_sounds(table, visual)
+			if not sounds.SoundImpact.found and not sounds.SoundDuration.found: return -1
 		return output
 	var program_table: Dictionary = tables.get("progfx", {})
 	if duration >= program_table.get("orderedRows", []).size(): return -1
@@ -195,7 +198,8 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 		definition.programs[str(program)]=data
 	definition.visual.integer.ShakeType=integer.call("ShakeType")
 	for column in ["ShakeDuration","ShakeDelay"]: definition.visual.float[column]=query(table,visual,column,"float")
-	for column in ["SoundImpact","SoundDuration","SoundCessation","Type_FD"]: definition.visual.string[column]=query(table,visual,column,"string")
+	definition.visual.string = start_sounds(table, visual)
+	for column in ["SoundCessation","Type_FD"]: definition.visual.string[column]=query(table,visual,column,"string")
 	for actor_id in [id,int(state.source58)]:
 		if hosts.has(actor_id): definition.hosts[str(actor_id)]={"id":actor_id,"type":hosts[actor_id].type,"prefix":prefix(hosts[actor_id],int(hosts[actor_id].type)),"privateToken":int(hosts[actor_id].get("privateToken",0))}
 	return definition
