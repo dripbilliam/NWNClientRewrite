@@ -326,6 +326,41 @@ func _trial(pilot, visit: Dictionary, desk, kind: int, name: String, key: Key) -
 		return ""
 	return "DM prompt did not present"
 
+# After the private server has revoked DM permission, use the real backpack
+# item as an invalid primary panel owner. NWNAnalog refuses the request
+# locally before it can send a page selection. Nothing is transferred.
+func command_notice(pilot, world, visit: Dictionary) -> String:
+	var session = pilot.session
+	var ui = session.gameplay_ui
+	if OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") != "1" or not visit.dmPrompt.creator.retired \
+			or not pilot._same_visit(world, visit) or pilot.result.endpoint != "127.0.0.1:5135" \
+			or not pilot.result.functional_only or not ui.chat.active() or session.label != null:
+		return "Missing private notice scope"
+	var owner := int(visit.hudTooltips.item.examined)
+	if owner <= 0 or owner == world.controlled_id or ui.inventory._action_cell(owner).get("ownerId") != world.controlled_id:
+		return "Missing observed backpack item"
+	var rejected: int = ui.inventory.stats.rejected_results
+	var before: Dictionary = session._alloy_renderer.stats().chat
+	var proof := {"success":false, "view":before.view, "label":session.label != null}
+	visit.dmPrompt.notice = proof
+	ui.inventory.send_command({"kind":"inventory-page","page":0,"ownerId":owner})
+	for frame in 180:
+		await RenderingServer.frame_post_draw
+		if not pilot._same_visit(world, visit) or session.closing or ui != session.gameplay_ui or session.label != null:
+			return "Changed session during local notice"
+		var after: Dictionary = session._alloy_renderer.stats().chat
+		if not after.active or after.view != before.view: return "Lost native notice owner"
+		proof.rejected = ui.inventory.stats.rejected_results - rejected
+		proof.delivered = after.delivered - before.delivered
+		proof.lines = after.lines - before.lines
+		if proof.rejected == 0: continue
+		if proof.rejected != 1 or ui.inventory.notice_text != "Native inventory panel owner is unavailable":
+			return "Unexpected primary panel result"
+		if proof.delivered < 1 or proof.lines < 1 or after.pending != 0: continue
+		proof.success = true
+		return ""
+	return "CX did not receive the local panel rejection"
+
 func run(pilot, visit: Dictionary) -> String:
 	var session = pilot.session
 	var desk = session.gameplay_ui.desktop

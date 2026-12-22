@@ -57,6 +57,8 @@ try {
     $hostReport = Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
     $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
     $trial = $live.visits[0].dmPrompt
+    if (!$trial.notice.success -or $trial.notice.label -or $trial.notice.rejected -ne 1 -or
+        $trial.notice.delivered -lt 1 -or $trial.notice.lines -lt 1){throw 'Missing local CX notice evidence.'}
     $chooser = $trial.chooser
     if ($chooser.areaRequests -ne 2 -or !$chooser.success -or !$chooser.closed -or !$chooser.retired -or !$chooser.staleRejected -or !$chooser.highlight -or
         !$chooser.creatorUnchanged -or $chooser.lines -lt 1 -or $chooser.row -lt 0 -or $chooser.row -ge $chooser.lines -or

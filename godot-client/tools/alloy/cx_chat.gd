@@ -51,6 +51,14 @@ func active() -> bool:
 func append_message(row: Dictionary) -> void:
 	if chat_window_logging_enabled.is_valid() and chat_window_logging_enabled.call():
 		Log.log_chat_window_row({"text":row.cx_raw} if row.has("cx_raw") else row)
+	_queue_line(row)
+
+# A local command rejection is for the active area only. It is not a chat log entry.
+func local_notice(text: String, epoch: int) -> void:
+	if not text.is_empty() and active() and epoch == generation:
+		_queue_line({"system":true, "text":text}, epoch)
+
+func _queue_line(row: Dictionary, notice_epoch := -1) -> void:
 	var source: String = row.get("cx_header", row.get("cx_raw", row.get("text", "")))
 	var encoded := Codec.encode(source, 0, true, true)
 	if not encoded.ready:
@@ -61,7 +69,7 @@ func append_message(row: Dictionary) -> void:
 	var speaker: Dictionary = row.get("reply", {})
 	_pending.append({"mask":Categories.bits(row), "minor":int(row.get("channel", -1)),
 		"player":int(speaker.get("player_id", Reply.NO_PLAYER)), "portrait":str(speaker.get("portrait", "")),
-		"raw":raw})
+		"raw":raw, "notice_epoch":notice_epoch})
 
 func _state(focused: bool) -> String:
 	_focused = focused
@@ -124,6 +132,7 @@ func sync(epoch: int, timing: Dictionary) -> String:
 	error = _publish_roster()
 	if not error.is_empty(): return error
 	for line in _pending:
+		if line.notice_epoch >= 0 and line.notice_epoch != generation: continue
 		error = ClassDB.class_call_static(BACKEND, &"cx_chat_line", generation, view,
 				line.mask, line.minor, line.player, line.portrait, line.raw)
 		if not error.is_empty(): return error

@@ -2251,7 +2251,7 @@ func run() -> void:
 			fail("DensePerf client check could not start")
 			return
 		root.add_child(check.new())
-	label.text="Native renderer · choose a server"
+	_diagnostic_status("Native renderer · choose a server")
 func creation_entry_current(connection: int) -> bool:
 	if closing or connection!=session_connection or connection==cancelled_connection or not is_instance_valid(character_lobby) or character_lobby.connection!=connection:return false
 	var state: Dictionary=character_lobby.state
@@ -2412,7 +2412,7 @@ func open_login_profiles() -> void:
 func server_browser_closed() -> void:
 	# A retired connection has no character-selection surface to return to.
 	if server_browser.return_to_main or not character_lobby.state.get("connected",false) and not character_lobby.state.get("canCancelJoin",false):
-		character_lobby.panel.hide(); label.text=""; render_menu.open(false)
+		character_lobby.panel.hide(); _diagnostic_status(""); render_menu.open(false)
 	else: character_lobby.resume_lobby()
 func browser_request(message: Dictionary) -> void:
 	if message.get("kind")=="browser-input" and message.get("operation")=="join": character_lobby.show_sync_wait()
@@ -2420,7 +2420,7 @@ func browser_request(message: Dictionary) -> void:
 func open_startup_menu() -> void:
 	if is_instance_valid(world): return
 	if server_browser.wanted: server_browser.close()
-	character_lobby.panel.hide(); render_menu.open(false); label.text=""
+	character_lobby.panel.hide(); render_menu.open(false); _diagnostic_status("")
 	var ui=render_menu.pregame
 	if is_instance_valid(ui) and ui.sources.get("movieCheck",false):
 		var probe = preload("res://tools/alloy/startup_movie_check.gd").new()
@@ -2984,9 +2984,9 @@ func receive_profiled(message: Dictionary) -> void:
 			if phase in ["menu","closed"] and return_to_main_menu and not message.state.get("busy",false):
 				return_to_main_menu=false; return_to_browser=false
 				if server_browser.wanted: server_browser.close()
-				character_lobby.panel.hide(); label.text=""; render_menu.open(false)
+				character_lobby.panel.hide(); _diagnostic_status(""); render_menu.open(false)
 			elif phase in ["menu","closed"] and return_to_browser and not message.state.get("busy",false):
-				return_to_browser=false; character_lobby.panel.hide(); label.text=""
+				return_to_browser=false; character_lobby.panel.hide(); _diagnostic_status("")
 				server_browser.open_list()
 			elif server_browser.wanted and not server_browser.join_handoff_pending: character_lobby.panel.hide()
 			elif not character_lobby.alloy and phase in ["connecting","resources","resources-unavailable"]:
@@ -3000,7 +3000,14 @@ func receive_profiled(message: Dictionary) -> void:
 			character_export_notice(0x2899)
 		"character-export-pending": character_export_notice(0x289d)
 		"character-export-failed": character_export_notice(0x289a)
-		"notice": label.text=str(message.text)
+		"notice":
+			if not is_instance_valid(_alloy_renderer):
+				_diagnostic_status(str(message.text))
+			elif session_connection != cancelled_connection and is_instance_valid(gameplay_ui) \
+					and is_instance_valid(world) and not world.retiring and not world.closed \
+					and message.get("generation") == world.generation and gameplay_presentation_allowed() \
+					and gameplay_ui.alloy_party and gameplay_ui.chat.active():
+				gameplay_ui.chat.local_notice(str(message.text), world.generation)
 		"session-reset":
 			reset_session()
 			publish_ui_scale()
@@ -3532,7 +3539,7 @@ func reset_session() -> void:
 	accepted_raw_serial=-1
 	accepted_raw_area={}
 	accepted_facelift={}
-	label.text="Native renderer · choose a server or character"
+	_diagnostic_status("Native renderer · choose a server or character")
 func application_exit_policy() -> bool: return true
 func shutdown() -> void:
 	if is_instance_valid(area_audio_handoff): area_audio_handoff.clear()
@@ -3749,7 +3756,7 @@ func cancel_loading() -> void:
 func character_export_notice(reference: int) -> void:
 	if not is_instance_valid(gameplay_ui): return
 	var notice: String=gameplay_ui.text.raw({"strRef":reference})
-	label.text=notice
+	_diagnostic_status(notice)
 	gameplay_ui.chat.append_message({"system":true,"text":notice})
 func lobby_request(message: Dictionary) -> void:
 	if str(message.get("kind","")) in ["lobby-disconnect","lobby-cancel-join"]:
@@ -3761,7 +3768,7 @@ func request_disconnect(save_character: bool) -> void:
 	if not cancel and not character_lobby.state.get("connected",false): return
 	cancelled_connection=session_connection; return_to_browser=true
 	reset_session()
-	character_lobby.panel.hide(); label.text="Disconnecting…"
+	character_lobby.panel.hide(); _diagnostic_status("Disconnecting…")
 	send({"kind":"lobby-cancel-join" if cancel else "lobby-disconnect","saveCharacter":save_character})
 
 func commit_raw_snapshot(snapshot: Dictionary,metadata: Dictionary={}) -> void:

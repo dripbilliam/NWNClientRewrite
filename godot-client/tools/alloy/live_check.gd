@@ -80,7 +80,7 @@ func _ready() -> void:
 	if not OS.get_environment("NWNANALOG_ALLOY_RASTER_CHECK").is_empty():
 		# Select the diagnostic before the standalone runtime starts.
 		OS.set_environment("NWNANALOG_ALLOY_TRACE_TEXTURE", "wspsc_031_s")
-	if is_instance_valid(session.native_output) or is_instance_valid(session.material_prewarm) \
+	if session.label != null or is_instance_valid(session.native_output) or is_instance_valid(session.material_prewarm) \
 			or session.model_pipeline_warmup != null or session.glow_pipeline_warmup != null \
 			or session.render_pool.native_lighting or session.render_pool.native_surface_output:
 		_fail("Unexpected Godot world preparation during Alloy startup")
@@ -440,6 +440,8 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	issue = await PartyTipCheck.run(self, visit)
 	if issue.is_empty() and not session.closing and is_processing():
 		issue = await preload("res://tools/alloy/hud_tooltip_check.gd").run_inventory(self, world, visit)
+	if issue.is_empty() and visit.has("dmPrompt") and not session.closing and is_processing():
+		issue = await preload("res://tools/alloy/dm_popup_check.gd").new().command_notice(self, world, visit)
 	if session.closing or not is_processing(): return false
 	if not issue.is_empty():
 		_fail(issue)
@@ -1293,6 +1295,9 @@ func _check_chooser(lobby, renderer) -> String:
 
 func _process(_delta: float) -> void:
 	if session.closing: return
+	if session.label != null:
+		_fail("Godot status label attached during Alloy presentation")
+		return
 	if _startup_probe != null and not _startup_probe.failure.is_empty():
 		_fail(_startup_probe.failure)
 		return

@@ -527,6 +527,9 @@ func _install_custom_renderer() -> bool:
 	report.custom_renderer = true
 	return true
 
+func _diagnostic_status(text: String) -> void:
+	if is_instance_valid(label): label.text = text
+
 func run() -> void:
 	auto_accept_quit=false; root.close_requested.connect(shutdown)
 	for arg in OS.get_cmdline_user_args():
@@ -559,7 +562,17 @@ func run() -> void:
 	# Keep cache disposal off transient world/menu close paths. The application
 	# releases this lease only after every asset owner has joined at shutdown.
 	if GameplayUi.Assets.CacheWrites.configured_enabled(): GameplayUi.Assets.CacheWrites.acquire(); prepared_write_session_lease=true
-	host=Node3D.new(); root.add_child(host); var canvas:=CanvasLayer.new(); host.add_child(canvas); label=Label.new(); canvas.add_child(label); label.position=Vector2(12,12); label.add_theme_color_override("font_shadow_color",Color.BLACK); label.add_theme_constant_override("shadow_offset_x",2); label.add_theme_constant_override("shadow_offset_y",2); label.text="Opening native Prelude renderer…"
+	host=Node3D.new(); root.add_child(host)
+	if not is_instance_valid(_alloy_renderer):
+		var canvas := CanvasLayer.new()
+		host.add_child(canvas)
+		label = Label.new()
+		canvas.add_child(label)
+		label.position = Vector2(12,12)
+		label.add_theme_color_override("font_shadow_color",Color.BLACK)
+		label.add_theme_constant_override("shadow_offset_x",2)
+		label.add_theme_constant_override("shadow_offset_y",2)
+		label.text = "Opening native Prelude renderer…"
 	# Retain the settings binding in both clients. The Alloy camera is used for
 	# gameplay rays and view publication, with no Godot world compositor.
 	gamma_controller=preload("res://systems/native_render/native_gamma.gd").new(); host.add_child(gamma_controller)
@@ -682,7 +695,7 @@ func receive(message: Dictionary) -> void:
 			var install:=str(message.install)
 			interactive=bool(message.get("interactive",false)); report.interactive=interactive
 			module_name=str(message.get("moduleName","Prelude")); server_label=str(message.get("serverLabel","LOCAL")); root.title="Native Godot · "+module_name+" · "+server_label
-			catalog_loading=true; label.text="Indexing native game and server resources…"
+			catalog_loading=true; _diagnostic_status("Indexing native game and server resources…")
 			var sources: Dictionary=message.get("resourceSources",{"install":install,"archives":[{"path":str(message.get("moduleFile",install.path_join("data/nwm/Prelude.nwm"))),"priority":100000000}]})
 			var language:=str(sources.get("language","en"))
 			if args.has("prepared-cache"): sources=sources.duplicate(); sources.rawCacheDirectory=str(args["prepared-cache"]).path_join("original-bytes")
@@ -1564,7 +1577,7 @@ func _profile_tick() -> void:
 		var stats_began := FrameProfile.begin()
 		presentation_stats=preload("res://systems/native_render/presentation_counters.gd").capture(world); stats_at=now
 		FrameProfile.finish("root_stats", stats_began)
-		if not is_instance_valid(_alloy_renderer) and not _alloy_functional_check:
+		if is_instance_valid(label) and not _alloy_functional_check:
 			label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
 			if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
 	var state: Dictionary=presentation_stats
