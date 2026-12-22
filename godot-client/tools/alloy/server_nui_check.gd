@@ -90,7 +90,7 @@ func _item_models(probe: Dictionary) -> bool:
 			and probe.suppliedBase == 16 and probe.suppliedModels == 19 and probe.suppliedColors == 6 \
 			and probe.equippedParts == ["gi_armor01"] and probe.equippedTexture != probe.helmTexture
 
-func _interact(ui, native: Dictionary) -> void:
+func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 	var probe: Dictionary = native.probe
 	var points: Dictionary = probe.points
 	if step == "grandchild":
@@ -127,6 +127,8 @@ func _interact(ui, native: Dictionary) -> void:
 		_advance("disconnect")
 		return
 	if step == "cover model":
+		result.cover = {"modal":session.render_menu.modal_lease.active, "slots":probe.modelSlots,
+			"hasInventory":inventory is Dictionary, "windows":native.windows}
 		if not session.render_menu.modal_lease.active or probe.modelSlots != 0: return
 		if native.windows != 4 or probe.jarTexture != 0 or probe.portraitTexture != 0 or probe.swordTexture != 0:
 			_fail("The suspended windows retained a model or lost their server owner")
@@ -138,7 +140,7 @@ func _interact(ui, native: Dictionary) -> void:
 		if probe.houndRetired != result.receipt.probe.houndRetired + 1 or probe.houndTexture != 0:
 			_fail("The hound outlived the NUI view")
 			return
-		if probe.retiredSwordPieces != 3:
+		if probe.retiredSwordPieces != result.receipt.probe.retiredSwordPieces + 3:
 			_fail("CX did not release all three sword pieces with the model slots")
 			return
 		result.hiddenSlots = probe.modelSlots
@@ -325,6 +327,13 @@ func _interact(ui, native: Dictionary) -> void:
 			if not probe.watched: return
 			if result.has("model"):
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
+				result.ground = probe.ground
+				if not probe.ground.bound or not probe.ground.iconBound or probe.ground.uses < 2 \
+						or probe.ground.iconUses < 2 or probe.ground.texture <= 0 or probe.ground.retired != 3 \
+						or probe.ground.parts != LONGSWORD or not probe.ground.registered or probe.ground.empty:
+					if probe.houndVisits > result.appearance.visits + 220:
+						_fail("Missing disclosed loose item model or icon")
+					return
 				result.actorNpc = probe.npc
 				if not _actor_image(probe.npc, "Creature") or not probe.npc.headBound or probe.npc.rightHandParts != 3 \
 						or probe.npc.headModel != "helm_001" or probe.npc.liveHead != "helm_003" or not probe.npc.separateHead \
@@ -345,7 +354,25 @@ func _interact(ui, native: Dictionary) -> void:
 							and dagger.get("inventoryLocationStatus") == "current" \
 							and dagger.get("item", {}).get("baseItem") == 22
 					break
-				if not result.daggerEquipped: return
+				# If the initial inventory snapshot arrived before ActionEquipItem,
+				# a closed backpack may never be sent a move. Ask for the real
+				# inventory once after seeing the equipped model, then close it
+				# before the controlled withdrawal. Never promote a GE to a GI.
+				if not result.has("inventoryRefresh"):
+					if probe.actor.liveRight != DAGGER or not inventory is Dictionary: return
+					result.inventoryRefresh = "opening"
+					result.equippedBeforeRefresh = result.daggerEquipped
+					ui.toggle_inventory()
+					return
+				if not result.daggerEquipped or not inventory is Dictionary: return
+				if result.inventoryRefresh == "opening":
+					if not inventory.open or inventory.owner != ui.controlled_id or inventory.awaiting >= 0: return
+					result.inventoryRefresh = "closing"
+					ui.toggle_inventory()
+					return
+				if result.inventoryRefresh == "closing":
+					if inventory.open or ui.inventory.ui.wanted: return
+					result.inventoryRefresh = "closed"
 				result.actorWorn = probe.actor
 				if not _actor_image(probe.actor, "Player") or not probe.actor.wear.begins_with("@look:") \
 						or probe.actor.forearmParts != 1 or probe.actor.forearmModel != "ashto_011" \
@@ -357,6 +384,13 @@ func _interact(ui, native: Dictionary) -> void:
 					_fail("Actor previews shared the same target")
 					return
 		"borrow":
+			result.groundRemoved = probe.ground
+			if probe.ground.target != result.ground.target or probe.ground.icon != result.ground.icon:
+				_fail("The server changed the loose item bindings during withdrawal")
+				return
+			if probe.ground.bound or probe.ground.iconBound or probe.ground.texture != 0 \
+					or not probe.ground.parts.is_empty() or probe.ground.retired != 6 \
+					or probe.ground.registered or not probe.ground.empty: return
 			result.borrowPlayer = probe.actor
 			result.borrowNpc = probe.npc
 			if not _redressed(probe.actor, "Player", result.actorWorn) or probe.actor.wear != "zz" \
@@ -512,4 +546,4 @@ func _process(delta: float) -> void:
 			or state.generation != result.generation or state.faults != 0 or not state.nui is Dictionary or not state.nui.live:
 		_fail("Lost the isolated NUI connection")
 		return
-	_interact(ui, state.nui)
+	_interact(ui, state.nui, state.inventory)

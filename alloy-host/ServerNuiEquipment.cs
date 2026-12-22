@@ -1,3 +1,4 @@
+using CX.Alloy.Db;
 using CX.Services.Nui;
 using CX.Services.Radial;
 
@@ -5,25 +6,33 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
-    // A GE equipment record can be known to the client without being in
-    // either inventory. Retain its identity only while the wearer, slot,
-    // item admission and original appearance all still match.
-    private sealed record WornItem(Body Wearer, long OwnerNative, long OwnerKnown,
+    // Items outside both inventories belong to their current world body.
+    // For equipment this is the wearer. A loose item has its own body.
+    private sealed record WorldItem(Body SourceBody, long OwnerNative, long OwnerKnown,
         long ItemNative, long ItemKnown, uint Slot, InventoryAppearance Appearance)
     {
         internal RadialIcons.ItemIconSource? Icon;
         internal bool Used;
 
-        internal bool Matches(Body body, in NuiWornInput input) =>
-            ReferenceEquals(body, Wearer) && OwnerNative == input.OwnerNative && OwnerKnown == input.OwnerKnown &&
+        internal bool Matches(Body body, in NuiWorldItemInput input) =>
+            ReferenceEquals(body, SourceBody) && OwnerNative == input.OwnerNative && OwnerKnown == input.OwnerKnown &&
             ItemNative == input.ItemNative && ItemKnown == input.ItemKnown && Slot == input.Slot &&
             Appearance.BaseItem == input.BaseItem && Appearance.Gender == input.Gender &&
             input.ModelWords.SequenceEqual(Appearance.Models) && input.ColorBytes.SequenceEqual(Appearance.Colors);
     }
 
-    private readonly Dictionary<uint, WornItem> _nuiWorn = new();
+    private readonly Dictionary<uint, WorldItem> _nuiWorldItems = new();
 
-    internal InventoryAppearance? NuiWornAppearance(uint item) => _nuiWorn.GetValueOrDefault(item)?.Appearance;
+    internal InventoryAppearance? NuiWorldItemAppearance(uint item) => _nuiWorldItems.GetValueOrDefault(item)?.Appearance;
+
+    private Body? AdmittedNuiItemSource(uint item, in NuiWorldItemInput input, ChatConnection chat)
+    {
+        if (input.Slot != 0) return AdmittedNuiCreature(input.Owner, chat);
+        if (!_actors.TryGetValue(item, out var body) || !body.IsItem || !body.Posed ||
+            body.AdmissionOpen || _incompleteActors.Contains(item) || !SceneDb.Objects.Valid(body.Root) ||
+            SceneDb.ObjScene[body.Root.Index] != Scene) return null;
+        return body;
+    }
 
     internal bool NuiItemDisclosed(uint item, ChatConnection? chat)
     {
@@ -34,27 +43,27 @@ internal sealed partial class LiveArea
             return true;
         }
 
-        if (chat == null || !chat.TryNuiWorn(item, out var input) ||
-            AdmittedNuiCreature(input.Owner, chat) is not { } body)
+        if (chat == null || !chat.TryNuiWorldItem(item, out var input) ||
+            AdmittedNuiItemSource(item, input, chat) is not { } body)
         {
             WithdrawNuiEquipment(item);
             return false;
         }
 
-        if (!_nuiWorn.TryGetValue(item, out var old) || !old.Matches(body, input))
+        if (!_nuiWorldItems.TryGetValue(item, out var old) || !old.Matches(body, input))
         {
             WithdrawNuiEquipment(item);
-            _nuiWorn[item] = old = new WornItem(body, input.OwnerNative, input.OwnerKnown,
+            _nuiWorldItems[item] = old = new WorldItem(body, input.OwnerNative, input.OwnerKnown,
                 input.ItemNative, input.ItemKnown, input.Slot,
                 new InventoryAppearance(input.BaseItem, checked((byte)input.Gender),
                     input.ModelWords.ToArray(), input.ColorBytes.ToArray()));
         }
-        return !_readingNuiImage || SupplyWornIcon(chat, item, old);
+        return !_readingNuiImage || SupplyWorldItemIcon(chat, item, old);
     }
 
     // Only publish artwork when CX asks for an @item image. A model lookup
     // uses the same disclosure check, but needs no icon or palette lifetime.
-    private PlayerItemIcons? _wornIcons;
+    private PlayerItemIcons? _worldItemIcons;
     private bool _readingNuiImage;
 
     internal static NuiItemIcons.StandaloneImage? LoadNuiImage(nint context, string key,
@@ -68,11 +77,11 @@ internal sealed partial class LiveArea
         finally { area._readingNuiImage = false; }
     }
 
-    private bool SupplyWornIcon(ChatConnection chat, uint item, WornItem record)
+    private bool SupplyWorldItemIcon(ChatConnection chat, uint item, WorldItem record)
     {
         // An icon may change independently of its mesh (properties or part
         // dyes), and an earlier inventory can have used this same number.
-        var source = chat.WornIcon(item, record.Appearance.Gender, out bool rotate);
+        var source = chat.WorldItemIcon(item, record.Appearance.Gender, out bool rotate);
         if (source == null) return false;
         var icon = record.Icon;
         if (icon == null || !ReferenceEquals(icon, RadialIcons.FindStandaloneItem(item)) ||
@@ -80,46 +89,46 @@ internal sealed partial class LiveArea
             icon.CanRotate != rotate || !icon.Names.AsSpan().SequenceEqual(source.Names) ||
             !icon.Rows.AsSpan().SequenceEqual(source.Rows))
         {
-            _wornIcons ??= new PlayerItemIcons(this);
-            _wornIcons.Set(item, source.Kind, source.Width, source.Height, rotate, source.Names, source.Rows);
+            _worldItemIcons ??= new PlayerItemIcons(this);
+            _worldItemIcons.Set(item, source.Kind, source.Width, source.Height, rotate, source.Names, source.Rows);
             record.Icon = RadialIcons.FindStandaloneItem(item)
-                ?? throw new InvalidOperationException("Missing NUI equipment icon.");
+                ?? throw new InvalidOperationException("Missing NUI world item icon.");
         }
         record.Used = true;
         return true;
     }
 
-    internal bool NuiWornIconCurrent(uint item) =>
-        _nuiWorn.GetValueOrDefault(item)?.Icon is { } icon && ReferenceEquals(icon, RadialIcons.FindStandaloneItem(item));
+    internal bool NuiWorldItemIconCurrent(uint item) =>
+        _nuiWorldItems.GetValueOrDefault(item)?.Icon is { } icon && ReferenceEquals(icon, RadialIcons.FindStandaloneItem(item));
 
     private void WithdrawNuiEquipment(uint item)
     {
-        if (_nuiWorn.Remove(item, out var record) && record.Icon != null) _wornIcons!.Remove(item);
+        if (_nuiWorldItems.Remove(item, out var record) && record.Icon != null) _worldItemIcons!.Remove(item);
     }
 
     internal void SweepNuiEquipmentIcons(bool release = false)
     {
-        if (_wornIcons == null) return;
+        if (_worldItemIcons == null) return;
         bool retained = false;
-        foreach (var (item, record) in _nuiWorn)
+        foreach (var (item, record) in _nuiWorldItems)
         {
             if (record.Icon == null) continue;
             if (record.Used && !release) retained = true;
             else
             {
-                _wornIcons.Remove(item);
+                _worldItemIcons.Remove(item);
                 record.Icon = null;
             }
             record.Used = false;
         }
         if (retained) return;
-        _wornIcons.Dispose();
-        _wornIcons = null;
+        _worldItemIcons.Dispose();
+        _worldItemIcons = null;
     }
 
     private void ReleaseNuiEquipment(Body body)
     {
-        foreach (var (item, record) in _nuiWorn)
-            if (ReferenceEquals(body, record.Wearer)) WithdrawNuiEquipment(item);
+        foreach (var (item, record) in _nuiWorldItems)
+            if (ReferenceEquals(body, record.SourceBody)) WithdrawNuiEquipment(item);
     }
 }

@@ -19,7 +19,7 @@ internal sealed unsafe partial class ServerNuiBody
     private readonly Dictionary<string, NuiItemIcons.StandaloneImage> _itemImages = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NuiModelView.StandaloneImage> _modelImages = new(StringComparer.Ordinal);
     internal int HeldImages => _heldImages.Count + _itemImages.Count + _modelImages.Count;
-    internal Action<string, int, int>? InspectItem;
+    internal Action<string, int, int, bool>? InspectItem;
 
     internal void SweepImages()
     {
@@ -134,11 +134,11 @@ internal sealed unsafe partial class ServerNuiBody
             {
                 nk_image(ctx, data);
                 if (InspectItem != null && _itemImages.TryGetValue(image, out var item) &&
-                    item.Known && item.Resolve(out int width, out int height) == data.Handle)
-                    InspectItem(image, width, height);
+                    item.Resolve(out int width, out int height) == data.Handle)
+                    InspectItem(image, width, height, item.Known);
                 if (InspectItem != null && _modelImages.TryGetValue(image, out var model) &&
                     model.Resolve(out width, out height) == data.Handle)
-                    InspectItem(image, width, height);
+                    InspectItem(image, width, height, true);
             }
             return;
         }

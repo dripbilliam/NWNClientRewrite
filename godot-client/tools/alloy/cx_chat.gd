@@ -219,66 +219,79 @@ func nui_appearance_resource(row: int, body: int) -> Variant:
 
 # Read only the current admission. These callbacks run inside CX, so they
 # cannot submit actor operations or start another model lookup.
-func _nui_creature_world(id: int) -> Variant:
+func _nui_actor_world(id: int, kind: int = 5) -> Variant:
 	if not _attached() or not is_inside_tree(): return null
 	var world = get_tree().get("world")
 	if not is_instance_valid(world) or world.generation != generation or world.area_id != ui.area_id: return null
 	var renderer = get_tree().get("_alloy_renderer")
-	if not is_instance_valid(renderer) or not renderer.owns_nui_creature(world, id): return null
+	if not is_instance_valid(renderer) or not renderer.owns_nui_actor(world, id, kind): return null
 	return world
 
-# An equipment withdrawal may leave the old item in the registry. Borrow
-# only a live item still linked in both directions to an admitted wearer.
-# On an appearance change, the same guarded read can supply an icon from
-# the original item, including its active properties and part colors.
-func nui_worn(id: int, icon_gender: int = -1) -> Variant:
+# Read the item again when CX requests its icon. Keep the original properties
+# and part colors on the catalog path and the exact wire lengths for models.
+func _nui_item_read(item: Dictionary, life: Array, gender: int, icon_gender: int,
+		owner_native: int = 0, owner_known: int = 0, owner_id: int = 0, slot: int = 0) -> Variant:
+	if icon_gender >= 0:
+		if icon_gender != gender: return []
+		if not is_instance_valid(ui.catalog): return null
+		var icon: Variant = Icons.item_icon(ui, item, icon_gender, true)
+		if icon is String: return null
+		return [icon.kind, icon.width, icon.height, icon.names, icon.rows, icon.rotate]
+	return [owner_native, owner_known, life[0][2], life[1][2], owner_id, slot,
+		int(item.baseItem), gender, PackedInt32Array(item.parts), PackedInt32Array(item.get("colors", []))]
+
+func nui_world_item(id: int, icon_gender: int = -1) -> Variant:
 	if not _attached(): return []
 	var source: Dictionary = ui.text.objects.get(id, {})
 	if source.get("id") != id or source.get("objectType") != 6 or source.get("replicationRemoved", false) \
-			or source.get("destroyed", false) or source.get("equipmentOwnerId") == null: return []
+			or source.get("destroyed", false): return []
+	var item_life := EntityLifetime.token(source)
+	var item: Dictionary = source.get("item", {})
+	if not item_life[0][1] or not item_life[1][1] or not item.has("baseItem") or item.get("parts", []).is_empty(): return []
+	if source.get("equipmentOwnerId") == null:
+		# A ground admission explicitly clears both owners. An update alone
+		# can create a proxy without either field and must not qualify.
+		if not source.has_all(["equipmentOwnerId", "inventoryLocation"]) or source.inventoryLocation != null \
+				or source.get("equipped", false) or source.get("areaId") != ui.area_id: return []
+		var ground = _nui_actor_world(id, 6)
+		if ground == null or not EntityLifetime.matches(ground.desired[id].object, item_life): return []
+		# Loose item packets carry no wearer. Use the ordinary item icon default.
+		return _nui_item_read(item, item_life, int(item.get("gender", 0)), icon_gender)
+	# Equipment can outlive its link in the registry. Require both directions.
 	var owner_id := int(source.equipmentOwnerId)
 	if owner_id == ui.controlled_id: return []
-	var world = _nui_creature_world(owner_id)
+	var world = _nui_actor_world(owner_id)
 	if world == null or world.controlled_id != ui.controlled_id: return []
 	var actor: Dictionary = ui.text.objects.get(owner_id, {})
 	if actor.get("id") != owner_id or actor.get("objectType") != 5 or actor.get("areaId") != world.area_id \
 			or actor.get("replicationRemoved", false) or actor.get("destroyed", false): return []
 	var owner_life := EntityLifetime.token(actor)
-	var item_life := EntityLifetime.token(source)
-	if not owner_life[0][1] or not owner_life[1][1] or not item_life[0][1] or not item_life[1][1] \
-			or not EntityLifetime.matches(world.desired[owner_id].object, owner_life): return []
-	var item: Dictionary = source.get("item", {})
+	if not owner_life[0][1] or not owner_life[1][1] or not EntityLifetime.matches(world.desired[owner_id].object, owner_life): return []
 	var appearance: Dictionary = actor.get("appearance", {})
 	var gender: Variant = item.get("gender", appearance.get("gender"))
-	if gender == null or not item.has("baseItem") or item.get("parts", []).is_empty(): return []
+	if gender == null: return []
 	var slots: Dictionary = actor.get("clientEquipmentSlots", {})
 	for entry: Dictionary in appearance.get("equipment", []):
 		if entry.get("id") != id: continue
 		var slot := int(entry.slot)
 		if slots.get(str(slot), slots.get(slot)) != id: continue
-		if icon_gender >= 0:
-			if icon_gender != int(gender): return []
-			if not is_instance_valid(ui.catalog): return null
-			var icon: Variant = Icons.item_icon(ui, item, icon_gender, true)
-			if icon is String: return null
-			return [icon.kind, icon.width, icon.height, icon.names, icon.rows, icon.rotate]
-		return [owner_life[0][2], owner_life[1][2], item_life[0][2], item_life[1][2], owner_id, slot,
-			int(item.baseItem), int(gender), PackedInt32Array(item.parts), PackedInt32Array(item.get("colors", []))]
+		if slot <= 0: return []
+		return _nui_item_read(item, item_life, int(gender), icon_gender, owner_life[0][2], owner_life[1][2], owner_id, slot)
 	return []
 
 func nui_creature_count(id: int) -> int:
-	var world = _nui_creature_world(id)
+	var world = _nui_actor_world(id)
 	return 0 if world == null else world.alloy_creature_models[id].size()
 
 func nui_creature_idle(id: int) -> Variant:
-	var world = _nui_creature_world(id)
+	var world = _nui_actor_world(id)
 	if world == null: return -1
 	var clip: String = world.instances[id].rigs.clip_name(id, 0)
 	if clip in ["", "null"]: return -1
 	return clip
 
 func nui_creature_piece(id: int, index: int) -> Variant:
-	var world = _nui_creature_world(id)
+	var world = _nui_actor_world(id)
 	if world == null: return null
 	var pieces: Array = world.alloy_creature_models[id]
 	if index < 0 or index >= pieces.size(): return null
@@ -318,7 +331,7 @@ func nui_hand(actor_id: int, appearance: int, slot: int, base_item: int) -> Vari
 	if row.is_empty(): return null
 	var attachment: Dictionary
 	if slot == 1:
-		var world = _nui_creature_world(actor_id)
+		var world = _nui_actor_world(actor_id)
 		if world == null: return null
 		var actor: Dictionary = world.desired[actor_id].object
 		if actor.get("appearance", {}).get("appearance") != appearance: return null

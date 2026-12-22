@@ -69,7 +69,9 @@ function chat(source, api, swordLook, withModel) {
         cx: { model: { target: 'model:nwn_absent_56', standin: 'po_crimprpht_h', standinrect: '0,0,256,400' } } });
       row.children.push({ type: 'image', id: 'model_sword', value: '@model:sword',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: 'item:' + swordLook, size: '48x96' } } });
+        cx: { model: { target: { bind: 'sword_target' }, size: '48x96' } } });
+      row.children.push({ type: 'image', id: 'ground_pic', value: { bind: 'ground_icon' },
+        width: 24, height: 32, image_aspect: 5 });
       row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: { bind: 'actor_target' }, wear: { bind: 'actor_wear' }, size: '48x96' } } });
@@ -187,6 +189,7 @@ function handler(source, api, element, write) {
 const daggerKey = 'godot_nui56_dagger';
 const watchKey = 'godot_nui56_watch';
 const speakerKey = 'godot_nui56_speaker';
+const groundKey = 'godot_nui56_ground';
 const daggerTag = 'NW_WSWMDG009';
 
 function withOwnedItem(script, owner, item, body) {
@@ -218,11 +221,23 @@ function equipDagger(script, player, right, header, itemType) {
 
 // Each real root check watch can advance at most one stage. Keep the dagger
 // bind unchanged through both server actions so CX sees the same object ID.
-function wearWatch(script, player, right, creatureType, itemType, longsword, shieldLook) {
+function wearWatch(script, player, right, creatureType, itemType, longsword, shieldLook, swordLook) {
   const module = call('GetModule');
   const item = call('GetLocalObject', module, daggerKey);
+  const ground = call('GetLocalObject', module, groundKey);
   const hand = call('GetItemInSlot', right, player);
   const equipped = body => script.whenEqual(hand, item, 0x22, body);
+  function withGroundSword(body) {
+    script.ifThen(call('GetIsObjectValid', ground), () => {
+      script.whenEqual(call('GetObjectType', ground), itemType, 0x20, () => {
+        script.whenEqual(call('GetBaseItemType', ground), longsword, 0x20, () => {
+          script.whenEqual(call('GetArea', ground), call('GetArea', player), 0x22, () => {
+            script.whenEqual(call('GetIsObjectValid', call('GetItemPossessor', ground, 1)), 0, 0x20, body);
+          });
+        });
+      });
+    });
+  }
   function stage(previous, body) {
     script.whenEqual(call('GetLocalInt', module, watchKey), previous, 0x20, () => {
       body(() => script.statement(call('SetLocalInt', module, watchKey, previous + 1)));
@@ -253,11 +268,20 @@ function wearWatch(script, player, right, creatureType, itemType, longsword, shi
         script.bindText(player, 'actor_wear', shieldLook);
         script.bindText(player, 'doll_target', call('ObjectToString', speaker));
         script.bindText(player, 'doll_wear', helmLook);
-        advance();
+        script.statement(call('SetLocalObject', module, groundKey,
+          call('CreateObject', itemType, sword, call('GetLocation', player), 0, groundKey)));
+        withGroundSword(() => {
+          script.statement(call('SetLocalInt', ground, groundKey, 1));
+          const id = call('ObjectToString', ground);
+          script.bindText(player, 'sword_target', { concat: ['item:', id] });
+          script.bindText(player, 'ground_icon', { concat: ['@item:', id] });
+          advance();
+        });
       }));
       stage(2, advance => equipped(() => withSword(weapon => {
         script.bindText(player, 'actor_wear', call('ObjectToString', weapon));
         script.bindText(player, 'worn_icon', { concat: ['@item:', call('ObjectToString', weapon)] });
+        script.bindText(player, 'sword_target', 'item:' + swordLook);
         script.assign(player, () => script.statement(call('ActionUnequipItem', item)));
         advance();
       })));
@@ -268,13 +292,19 @@ function wearWatch(script, player, right, creatureType, itemType, longsword, shi
         advance();
       }));
     }, () => {
-      stage(1, advance => equipped(() => {
-        // CX's malformed-token case. The previous shield must retire.
-        script.bindText(player, 'actor_wear', 'zz');
-        script.bindText(player, 'sample_target', 'app:127');
-        script.bindText(player, 'doll_wear', call('ObjectToString', item));
-        advance();
-      }));
+      stage(1, advance => equipped(() => withGroundSword(() => {
+        // Leave both ground bindings intact through withdrawal. Only destroy
+        // this fixture's marked object, never a picked-up or recycled item.
+        script.whenEqual(call('GetLocalInt', ground, groundKey), 1, 0x20, () => {
+          script.statement(call('DestroyObject', ground, { float: 0 }));
+          script.statement(call('DeleteLocalObject', module, groundKey));
+          // CX's malformed-token case. The previous shield must retire.
+          script.bindText(player, 'actor_wear', 'zz');
+          script.bindText(player, 'sample_target', 'app:127');
+          script.bindText(player, 'doll_wear', call('ObjectToString', item));
+          advance();
+        });
+      })));
       stage(3, advance => script.whenEqual(call('GetIsObjectValid', hand), 0, 0x20, () => {
         script.assign(player, () => script.statement(call('ActionEquipItem', item, right)));
         advance();
@@ -314,7 +344,7 @@ function equipmentClick(script, player, chest, element) {
   });
 }
 
-function events(source, api, header, missingSword, shieldLook) {
+function events(source, api, header, missingSword, shieldLook, swordLook) {
   const steps = [...parseNcs(source).instructions.values()];
   // Only the original root open event publishes the initial bindings.
   const root = steps.findIndex(step => step.value === 'root');
@@ -353,6 +383,7 @@ function events(source, api, header, missingSword, shieldLook) {
   script.bindText(player, 'doll_wear', '');
   script.bindText(player, 'actor_target', missingSword);
   script.bindText(player, 'actor_wear', '');
+  script.bindText(player, 'sword_target', 'item:' + swordLook);
   const index = slots.findIndex(([, name]) => name === 'CHEST');
   const armor = /^int\s+BASE_ITEM_ARMOR\s*=\s*(\d+);/m.exec(header);
   assert.ok(index >= 0 && armor);
@@ -392,7 +423,7 @@ function events(source, api, header, missingSword, shieldLook) {
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
-        wearWatch(event, player, right, Number(creature[1]), itemType, longsword, shieldLook);
+        wearWatch(event, player, right, Number(creature[1]), itemType, longsword, shieldLook, swordLook);
       });
     });
   });
@@ -443,7 +474,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   const { entries } = parseErf(original);
   if (withModel) await prepareSpeaker(entries, catalog, header);
   entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
-  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword, shieldLook));
+  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword, shieldLook, swordLook));
 
   // Preserve the module header, names and resource order.
   const table = original.readUInt32LE(28);

@@ -28,13 +28,23 @@ public static unsafe partial class LiveClient
     }
 }
 
+internal sealed partial class LiveArea
+{
+    internal bool NuiTrialGroundSource(uint item) =>
+        _nuiWorldItems.TryGetValue(item, out var source) && source.Slot == 0 &&
+        source.SourceBody.IsItem && ReferenceEquals(_actors.GetValueOrDefault(item), source.SourceBody) &&
+        ReferenceEquals(source.Appearance, LiveClient.NuiItemAppearance(item));
+}
+
 // Read-only observations for the one-player local fixture. The viewport sends
 // normal input. No access to the action handlers or the outbound queue.
 internal sealed class ServerNuiProbe
 {
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
-    private string? _boundItem, _boundWorn;
+    private string? _boundItem, _boundWorn, _groundIcon;
+    private int _groundUses, _groundIconUses, _groundWidth, _groundHeight;
+    private bool _groundEmpty;
     private int _wornUses, _wornWidth, _wornHeight;
     private bool _matchingSource;
     private int _sampleRow = -1;
@@ -98,8 +108,6 @@ internal sealed class ServerNuiProbe
         // or assuming which race, equipment or models the test character wears.
         var names = live.Select(part => SceneDb.ObjModel[part.Index]?.Name
             ?? throw new InvalidDataException("Missing equipped model.")).ToArray();
-        if (target.Kind == TargetKind.Player && names.Length > 0) check.WornModels ??= names;
-        bool originalOutfit = check.WornModels != null && names.SequenceEqual(check.WornModels);
         string? clip = null;
         uint texture = 0;
         bool matches = false, rendered = false, headBound = false;
@@ -126,8 +134,15 @@ internal sealed class ServerNuiProbe
         {
             for (int i = 1; i < live.Length; i++)
                 if (LiveWeapon(i)) liveRight.Add(names[i]);
-            if (liveRight.Count == 3) check.FirstBody ??= live;
+            // Server equip and NUI messages are independent. Baseline the
+            // outfit and body together on the first fully armed admission.
+            if (liveRight.Count == 3 && check.FirstBody == null)
+            {
+                check.FirstBody = live;
+                check.WornModels = names;
+            }
         }
+        bool originalOutfit = check.WornModels != null && names.SequenceEqual(check.WornModels);
         bool sameBody = check.FirstBody != null && live.SequenceEqual(check.FirstBody);
         string? forearmModel = null;
         int forearmParts = 0;
@@ -239,8 +254,17 @@ internal sealed class ServerNuiProbe
             baseItem = source?.BaseItem, freshOwner };
     }
 
-    internal void ObserveItem(string name, int width, int height)
+    internal void ObserveItem(string name, int width, int height, bool known)
     {
+        if (!known)
+        {
+            if (_groundIcon == name && _groundIconUses > 0)
+            {
+                if (width != 1 || height != 1) throw new InvalidOperationException("Expected CX's empty NUI item image.");
+                _groundEmpty = true;
+            }
+            return;
+        }
         if (name == "@model:hound")
         {
             if (width != 280 || height != 300) throw new InvalidOperationException("Unexpected creature image dimensions.");
@@ -270,6 +294,14 @@ internal sealed class ServerNuiProbe
         if (name == "@model:sword")
         {
             if (width != 48 || height != 96) throw new InvalidOperationException("Unexpected item model dimensions.");
+            var target = NuiModelTarget.Parse(ServerPolicy.Str("model.sword.target", ""));
+            if (target.Kind == TargetKind.Item && NuiModelGear.TryItemId(target.Text, out uint loose))
+            {
+                // CX Resolve rejects any stale owner before returning this image.
+                if (LiveClient.FrameArea?.NuiTrialGroundSource(loose) != true)
+                    throw new InvalidOperationException("Resolved a ground mesh without its active item.");
+                ++_groundUses;
+            }
             ++_swordUses;
             return;
         }
@@ -305,9 +337,18 @@ internal sealed class ServerNuiProbe
             _lookHeight = height;
             return;
         }
+        if (_groundIcon == name && width > 1 && height > 1 && ImageNames.TryItem(name, out uint groundIconId))
+        {
+            if (LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundIconId | ImageNames.ServerIdBit) != true)
+                throw new InvalidOperationException("Resolved a ground icon without its current source.");
+            _groundEmpty = false;
+            ++_groundIconUses;
+            _groundWidth = width;
+            _groundHeight = height;
+        }
         if (_boundWorn == name && ImageNames.TryItem(name, out uint worn))
         {
-            _matchingSource = LiveClient.FrameArea?.NuiWornIconCurrent(worn | ImageNames.ServerIdBit) == true;
+            _matchingSource = LiveClient.FrameArea?.NuiWorldItemIconCurrent(worn | ImageNames.ServerIdBit) == true;
             ++_wornUses;
             _wornWidth = width;
             _wornHeight = height;
@@ -357,6 +398,8 @@ internal sealed class ServerNuiProbe
         {
             var root = body.Document;
             if (root.Id != "root") continue;
+            var ground = root.ReadBinding("ground_icon");
+            _groundIcon = ground.ValueKind == JsonValueKind.String ? ground.GetString() : null;
             var worn = root.ReadBinding("worn_icon");
             _boundWorn = worn.ValueKind == JsonValueKind.String ? worn.GetString() : null;
             var icon = root.ReadBinding("real_icon");
@@ -415,6 +458,13 @@ internal sealed class ServerNuiProbe
                 if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("A former equipment admission retained a mesh.");
             _retiredItems += _equippedPieces.Length;
             _equippedPieces = [];
+        }
+        if (_swordPieces.Length > 0 && !SceneDb.Objects.Valid(_swordPieces[0]))
+        {
+            foreach (var id in _swordPieces)
+                if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("Retired NUI item still owns a mesh.");
+            _retiredSwordPieces += _swordPieces.Length;
+            _swordPieces = [];
         }
         bool jarSpot = false;
         float[]? jarEye = null;
@@ -514,6 +564,7 @@ internal sealed class ServerNuiProbe
                 swordTexture = slot.TargetTex;
                 var pieces = sword.ItemPieces;
                 if (_swordPieces.Length == 0) _swordPieces = pieces.ToArray();
+                else if (!pieces.SequenceEqual(_swordPieces)) throw new InvalidOperationException("Replaced a live sword copy.");
                 swordParts = new string[pieces.Length];
                 for (int i = 0; i < pieces.Length; i++)
                 {
@@ -538,17 +589,24 @@ internal sealed class ServerNuiProbe
         if (_createdItemPieces != _retiredItems + _equippedPieces.Length ||
             (modelSlots == 0 && _createdItemPieces != _retiredItems))
             throw new InvalidOperationException("An equipped preview outlived its slot.");
-        if (modelSlots == 0 && _swordPieces.Length > 0)
+        if (modelSlots == 0)
         {
-            foreach (var id in _swordPieces)
-                if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("Retired NUI item still owns a mesh.");
-            _retiredSwordPieces += _swordPieces.Length;
-            _swordPieces = [];
+            if (_swordPieces.Length != 0) throw new InvalidOperationException("A closed sword slot retained a mesh.");
             if (!_hound.IsNull || !_blank.IsNull) throw new InvalidOperationException("The NUI creature viewport leaked a model.");
             if (SceneDb.Objects.Valid(_helm)) throw new InvalidOperationException("A withdrawn helm still has a scene.");
             if (_equippedPieces.Length != 0) throw new InvalidOperationException("An equipped image retained a mesh.");
         }
+        string swordTarget = ServerPolicy.Str("model.sword.target", "");
+        uint groundId = _groundIcon != null && ImageNames.TryItem(_groundIcon, out uint groundServer)
+            ? groundServer | ImageNames.ServerIdBit : NuiModelDoll.InvalidId;
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
+            ground = new { target = swordTarget, icon = _groundIcon,
+                bound = LiveClient.FrameArea?.NuiTrialGroundSource(groundId) == true,
+                iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,
+                registered = groundId != NuiModelDoll.InvalidId && RadialIcons.FindStandaloneItem(groundId) != null,
+                empty = _groundEmpty,
+                uses = _groundUses, iconUses = _groundIconUses, width = _groundWidth, height = _groundHeight,
+                parts = swordParts, texture = swordTexture, retired = _retiredSwordPieces },
             actor = ActorReceipt(_player, "missing_sword", 48), npc = ActorReceipt(_npc, "absent", 32),
             retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems, createdEquippedPieces = _createdItemPieces,
             blankTarget = ServerPolicy.Str("model.absent.target", ""), blankType = _blankType,

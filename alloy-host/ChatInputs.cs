@@ -10,10 +10,10 @@ using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
-// One synchronous equipment read. The spans borrow this value and expose
+// One synchronous world item read. Slot zero has no wearer. The spans borrow this value and expose
 // only the words and colors actually supplied for the current item.
 [StructLayout(LayoutKind.Sequential)]
-public struct NuiWornInput
+public struct NuiWorldItemInput
 {
     [InlineArray(19)]
     internal struct ModelBuffer { private ushort _first; }
@@ -84,21 +84,21 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
-        delegate* unmanaged<long, uint, NuiWornInput*, int> worn)
+        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem)
     {
         try
         {
             RequireOwner();
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
                 lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null ||
-                creatureCount == null || creatureIdle == null || creaturePiece == null || hand == null || worn == null ||
-                sizeof(NuiWornInput) != 104)
+                creatureCount == null || creatureIdle == null || creaturePiece == null || hand == null || worldItem == null ||
+                sizeof(NuiWorldItemInput) != 104)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
-                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worn);
+                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -349,7 +349,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
     internal readonly long View;
     private int _areaReads, _areaCount, _namedVisible, _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
-    private readonly delegate* unmanaged<long, uint, NuiWornInput*, int> _worn;
+    private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, int> _worldItem;
     internal readonly Queue<(string Kind, int Code, long Id, string Name, string Body)> Events = new();
     private Dictionary<uint,(string Character,string Account)> _players = new();
     private string[] _online = [];
@@ -373,7 +373,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
             int*, int*, byte*, int, int*, int*, int*, int*, int> creaturePiece,
         delegate* unmanaged<long, uint, int, uint, int, byte*, int, float*, int*, int> hand,
-        delegate* unmanaged<long, uint, NuiWornInput*, int> worn)
+        delegate* unmanaged<long, uint, NuiWorldItemInput*, int> worldItem)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -386,17 +386,17 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _creatureIdle = creatureIdle;
         _creaturePiece = creaturePiece;
         _hand = hand;
-        _worn = worn;
+        _worldItem = worldItem;
         _area = area;
         _label = label;
     }
 
-    internal bool TryNuiWorn(uint item, out NuiWornInput input)
+    internal bool TryNuiWorldItem(uint item, out NuiWorldItemInput input)
     {
-        NuiWornInput row = default;
-        int result = _worn(View, item, &row);
+        NuiWorldItemInput row = default;
+        int result = _worldItem(View, item, &row);
         if (result is not (0 or 1))
-            throw new InvalidOperationException("Invalid NUI equipment input.");
+            throw new InvalidOperationException("Invalid NUI world item input.");
         input = row;
         return result == 1;
     }

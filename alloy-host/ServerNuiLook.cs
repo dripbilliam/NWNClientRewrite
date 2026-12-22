@@ -187,7 +187,7 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         return ReadIcon(0, baseItem, gender, effect, models, colors, partColors, out _);
     }
 
-    internal RadialIcons.IconSource? WornIcon(uint item, byte gender, out bool rotate)
+    internal RadialIcons.IconSource? WorldItemIcon(uint item, byte gender, out bool rotate)
     {
         ArgumentOutOfRangeException.ThrowIfZero(item);
         return ReadIcon(item, -1, gender, 0, default, default, default, out rotate);
