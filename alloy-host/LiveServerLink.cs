@@ -63,6 +63,7 @@ public static unsafe partial class LiveClient
                     Probe = LiveArea.IsPrivateMenuTrial() && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_NUI_CHECK") == "1"
                         ? new ServerNuiProbe() : null
                 };
+                _nui.StartHeld(_log!);
                 HotkeyHandshakeService.AcceptStandalone((name, value) =>
                 {
                     RequireDevice(connection);

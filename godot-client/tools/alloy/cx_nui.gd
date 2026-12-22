@@ -42,6 +42,7 @@ var _input_active := false
 
 func configure(ui, _version: int = 0) -> void:
 	_ui = ui
+	_ui.mouse_cursor.cx_cursor = _cursor
 
 func _owner() -> int:
 	if _closed or not is_instance_valid(_ui) or _ui.closed or not _ui.native_connection_query.is_valid():
@@ -54,6 +55,23 @@ func _attached() -> bool:
 	var renderer = get_tree().get("_alloy_renderer")
 	return is_instance_valid(renderer) and renderer._device_connection == _connection \
 		and not renderer._presenting and not renderer._main_presenting
+
+# A hold can begin from server policy before the first widget message.
+func _window_active() -> bool:
+	return _can_send and _failure.is_empty() and _attached() and _ui.presentation_enabled \
+		and not _ui.playing_options_active and get_window().has_focus()
+
+func _cursor(requested: int) -> int:
+	if not _window_active(): return requested
+	return _cursor_at(_pixel(get_viewport().get_mouse_position()), requested)
+
+func _cursor_at(pixel: Vector2i, requested: int) -> int:
+	var target: bool = is_instance_valid(_ui.desktop) and not _ui.desktop.target.is_empty()
+	var selected: Variant = ClassDB.class_call_static(BACKEND, &"nui_cursor", _connection,
+		pixel.x, pixel.y, requested, int(target))
+	if selected is int: return selected
+	_fail(selected)
+	return -1
 
 func _interactive() -> bool:
 	return _can_send and _received > 0 and _failure.is_empty() and _attached() \
@@ -94,6 +112,12 @@ func pump(connection: int, ready: bool) -> String:
 	var active := _interactive() and get_window().has_focus()
 	if _lost or (_input_active and not active): _release_inputs()
 	_input_active = active
+	# Input may have been consumed by another window. Publish the window
+	# position before drawing, without creating a Nuklear pointer event.
+	if _window_active():
+		var pixel := _pixel(get_viewport().get_mouse_position())
+		var status: Variant = ClassDB.class_call_static(BACKEND, &"nui_window_pointer", connection, pixel.x, pixel.y)
+		if not status is String or not status.is_empty(): _fail(status)
 	if not _failure.is_empty() or not ready or _received == 0: return _failure
 	while _attached():
 		var event: Variant = ClassDB.class_call_static(BACKEND, &"nui_event", connection)
@@ -218,6 +242,8 @@ func close() -> void:
 	_before_device.clear()
 	_keys.clear()
 	_buttons.clear()
+	if is_instance_valid(_ui) and is_instance_valid(_ui.mouse_cursor) and _ui.mouse_cursor.cx_cursor == _cursor:
+		_ui.mouse_cursor.cx_cursor = Callable()
 	_ui = null
 
 func _exit_tree() -> void:

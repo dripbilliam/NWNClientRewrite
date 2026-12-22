@@ -94,11 +94,23 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
   requireStep('actorWearSword', id !== dagger && item.objectType === 6 && validParts && parts.length === 3);
   swordIcon = '@item:' + value;
  };
+ // Join each root 55/4 update with both live bindings before the next action.
+ // The sixth watch leaves the jar held and releases only the portrait slot.
+ const heldIndex = count => count <= 5 ? count : count === 6 ? 5 : 6;
+ const heldSteps = ['heldInitial','heldConfirmed','heldReleased','heldItem','heldLook','heldModel','heldCleared'];
+ const heldImage = step => ['', 'is_light', '', itemImage, swordLook.slice(5), '@model:jar', ''][step];
  const modelCheck = (live, value) => {
   const step = p.checkValues.length + 1;
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
   if (p.row || step > mirrorClearStep || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
       checks[0].value?.bind !== 'check' || live.bindings.get('check') !== value) reject();
+  const hold = heldIndex(step - 1);
+  const portraitOff = step === 7 || step === 8;
+  if (!p.portraitInitial || (portraitOff && !p.portraitOff) || (step > 8 && !p.portraitRestored) ||
+      live.bindings.get('portrait_image') !== (portraitOff ? 'is_light' : '@model:portrait') ||
+      !p[heldSteps[hold]] || live.bindings.get('heldimg') !== heldImage(hold) ||
+      !(step === 1 ? p.heldPick : p.heldPickCleared) ||
+      live.bindings.get('heldpick') !== (step === 1 ? 'is_light' : '')) reject();
   if (step === 1) {
    requireStep('check', p.actorWearEmpty && p.dollWearEmpty && p.initialBadSword && p.initialAbsent &&
     p.sampleInitial && p.houndNamed && p.swordInitial && live.bindings.get('sword_target') === swordLook);
@@ -152,8 +164,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    requireStep('chestHeld', p.equippedBound && p.actorWearRestored && p.dollWearCleared &&
     live.bindings.get('doll_wear') === '' && chestHeld());
   } else if (step === 7) {
+   requireStep('heldSpare', p.portraitOff && p.heldModel && !p.heldCleared);
    requireStep('chestRetained', p.dollWearChest && live.bindings.get('doll_wear') === itemImage.slice(6) && chestHeld());
   } else if (step === 8) {
+   requireStep('heldAfterClear', p.heldSpare && p.heldCleared && !p.portraitRestored);
    requireStep('cloakRequested', p.dollWearRestored && live.bindings.get('doll_wear') === '' && chestHeld() && swordHeld());
   } else if (step === 9) {
    // Join the real area create and the independent server bind before destruction.
@@ -327,9 +341,13 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const portraits = m.layout.root.children[0]?.children?.filter(child => child.id === 'model_portrait');
     const portrait = portraits?.[0], policy = portrait?.cx?.model;
     requireStep('portraitImage', portraits?.length === 1 && portrait.type === 'image' &&
-     portrait.value === '@model:portrait' && policy?.target === 'model:nwn_absent_56' &&
+     portrait.value?.bind === 'portrait_image' && portrait.value.default === '@model:portrait' &&
+     policy?.target === 'model:nwn_absent_56' &&
      policy.standin === 'po_crimprpht_h' && policy.standinrect === '0,0,256,400' && !Object.hasOwn(policy, 'size'));
     const row = m.layout.root.children[0].children;
+    const held = m.layout.cx?.held, picks = row.filter(child => child.id === 'check');
+    requireStep('heldPolicy', held?.image?.bind === 'heldimg' && held.confirm === 5000 && held.cursor === 25 &&
+     picks.length === 1 && picks[0].type === 'check' && picks[0].cx?.pick?.bind === 'heldpick');
     const itemModel = (key, target) => {
      const images = row.filter(child => child.id === 'model_' + key);
      const image = images[0], model = image?.cx?.model;
@@ -368,7 +386,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (!p.open || !owns('root', token)) {
      if (report.serverNuiModelFixture &&
          ['actor_mute','actor_fx','actor_wear','doll_wear','actor_target','doll_target','sample_target','worn_icon','hound_pose',
-          'sword_target','ground_icon'].includes(bind)) reject();
+          'sword_target','ground_icon','heldimg','heldpick','portrait_image'].includes(bind)) reject();
      continue;
     }
     // The next root binding after the NPC weapon must name the same item.
@@ -378,6 +396,28 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
     if (bind === 'real_icon') itemImage = value;
+    if (bind === 'portrait_image') {
+     if (!report.serverNuiModelFixture || !p.portraitImage || p.row) reject();
+     const step = p.checkValues.length;
+     if (step === 0) requireStep('portraitInitial', value === '@model:portrait');
+     else if (step === 6) requireStep('portraitOff', p.portraitInitial && p.heldModel && value === 'is_light');
+     else requireStep('portraitRestored', step === 8 && p.heldAfterClear && value === '@model:portrait');
+    }
+    if (bind === 'heldpick' || bind === 'heldimg') {
+     if (!report.serverNuiModelFixture || !p.heldPolicy || p.row) reject();
+     const step = p.checkValues.length;
+     if (bind === 'heldpick') {
+      if (step === 0) requireStep('heldPick', value === 'is_light');
+      else requireStep('heldPickCleared', step === 1 && p.heldPick && value === '');
+     } else {
+      const hold = heldIndex(step);
+      if (step === 6 || step > 7 || (step === 7 && !p.heldSpare) || (hold > 0 && !p[heldSteps[hold - 1]])) reject();
+      const armor = step === 3 ? armorState() : null;
+      if (step === 4) p.heldLookName = value;
+      requireStep(heldSteps[hold], value === heldImage(hold) &&
+       (step !== 3 || (p.itemBound && p.equippedBound && armor?.worn && armor.attached)));
+     }
+    }
     if (bind === 'sword_target' && report.serverNuiModelFixture) {
      if (!p.swordImage || p.row) reject();
      if (!p.check) requireStep('swordInitial', value === swordLook);
@@ -613,12 +653,43 @@ function verifyAudio(audio, mirror) {
  return true;
 }
 
+// Original CX draws the pickup before a server confirmation. Both model
+// cases use the same held key. Only the portrait's window binding changes.
+function verifyHeld(p, trial) {
+ const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
+  'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear',
+  'portraitInitial','portraitOff','portraitRestored'];
+ if (!flags.every(k => p?.[k] === true) || !/^@look:[0-9a-f]{96}$/.test(p.heldLookName) ||
+     !/^[0-9a-f]{1,8}$/.test(trial?.armorNpc?.wear)) return false;
+ const point = trial.receipt?.probe?.points?.check;
+ if (!point || !positive(point.x) || !positive(point.y) || trial.hits?.[0]?.id !== 'check') return false;
+ const steps = [
+  ['pending','Resref','is_light'], ['watch','Resref','is_light'],
+  ['borrow','None',''], ['withdraw','Item','@item:' + trial.armorNpc.wear],
+  ['return dagger','Look',p.heldLookName], ['clear dagger','Model','@model:jar'],
+  ['borrow armor','Model','@model:jar'], ['clear armor','None',''], ['borrow cloak','None','']
+ ];
+ for (const [phase,kind,name] of steps) {
+  const sample = trial.held?.[phase], active = kind !== 'None';
+  if (!sample || sample.kind !== kind || sample.name !== name || sample.active !== active ||
+      sample.pending !== (phase === 'pending') || sample.cursor !== (active ? 25 : -1) ||
+      sample.x !== point.x || sample.y !== point.y || !Number.isSafeInteger(sample.requested) ||
+      !Number.isSafeInteger(sample.selected) || sample.selected < 0 ||
+      (active ? sample.selected !== 25 : sample.selected === 25) || sample.slots !== (phase === 'clear armor' ? 7 : 8)) return false;
+  if (active && phase !== 'clear dagger' ? !positive(sample.vertices) : sample.vertices !== 0) return false;
+  if ((phase === 'clear dagger' || phase === 'borrow cloak') && !positive(sample.portraitTexture)) return false;
+  if ((phase === 'borrow armor' || phase === 'clear armor') && sample.portraitTexture !== 0) return false;
+ }
+ return true;
+}
+
 function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
  if (report.serverNuiModelFixture) {
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;
+  if (!verifyHeld(p, trial)) return false;
   if (input?.hit !== 'model_pic' || input.spot !== true || input.wheels !== 1 ||
       input.neighbor !== 'model_portrait' || input.drag !== '1' || input.zoom !== '1,5' ||
       seen?.modelWheels !== 1 || resumed?.modelWheels !== 1) return false;

@@ -54,7 +54,12 @@ function chat(source, api, swordLook, withModel) {
     if (withModel) {
       // The server toggles this binding in response to the checkbox click.
       // The jar already has a rendered target when the reply arrives.
-      window.cx = { ...window.cx, background: { bind: 'echo_check' } };
+      window.cx = { ...window.cx, background: { bind: 'echo_check' },
+        held: { image: { bind: 'heldimg' }, confirm: 5000, cursor: 25 } };
+      const check = row.children[3];
+      assert.equal(check.id, 'check');
+      assert.equal(check.type, 'check');
+      check.cx = { ...check.cx, pick: { bind: 'heldpick' } };
       row.children.push({ type: 'image', id: 'model_pic', value: '@model:jar',
         width: size, height: size, image_aspect: 5,
         cx: { model: { target: 'model:plc_x0_jar', size: '64x64',
@@ -64,7 +69,7 @@ function chat(source, api, swordLook, withModel) {
         cx: { model: { target: { bind: 'doll_target' }, wear: { bind: 'doll_wear' }, size: '32x32' } } });
       // Same unavailable target, separate key. With no model size override,
       // CX's model-standin-crop.policy supplies the native image dimensions.
-      row.children.push({ type: 'image', id: 'model_portrait', value: '@model:portrait',
+      row.children.push({ type: 'image', id: 'model_portrait', value: { bind: 'portrait_image', default: '@model:portrait' },
         width: 32, height: 32, image_aspect: 5,
         cx: { model: { target: 'model:nwn_absent_56', standin: 'po_crimprpht_h', standinrect: '0,0,256,400' } } });
       row.children.push({ type: 'image', id: 'model_sword', value: '@model:sword',
@@ -317,6 +322,10 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
     const check = call('NuiGetBind', player, call('NuiGetEventWindow'), 'check');
     script.ifThen(call('JsonGetInt', check), () => {
       stage(0, advance => script.withSpeaker(player, creatureType, speaker => {
+        // Confirm the first press. No subsequent checkbox press should
+        // start a second pending hold over the server's active image.
+        script.bindText(player, 'heldimg', 'is_light');
+        script.bindText(player, 'heldpick', '');
         script.statement(call('SetLocalObject', module, speakerKey, speaker));
         script.bindText(player, 'actor_target', 'player');
         script.bindText(player, 'actor_wear', shieldLook);
@@ -333,6 +342,12 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         });
       }));
       stage(2, advance => equipped(() => withSword(weapon => {
+        const armor = call('GetLocalObject', module, chestKey);
+        withOwnedItem(script, player, armor, () => {
+          script.whenEqual(call('GetItemInSlot', chest, player), armor, 0x22, () => {
+            script.bindText(player, 'heldimg', { concat: ['@item:', call('ObjectToString', armor)] });
+          });
+        });
         script.bindText(player, 'actor_wear', call('ObjectToString', weapon));
         script.bindText(player, 'worn_icon', { concat: ['@item:', call('ObjectToString', weapon)] });
         script.bindText(player, 'sword_target', 'item:' + swordLook);
@@ -340,12 +355,14 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       })));
       stage(4, advance => equipped(() => {
+        script.bindText(player, 'heldimg', '@model:jar');
         script.bindText(player, 'sample_target', 'app:179');
         script.bindText(player, 'doll_wear', '');
         script.bindText(player, 'actor_wear', shieldLook);
         advance();
       }));
       stage(6, advance => equipped(() => {
+        script.bindText(player, 'heldimg', '');
         script.bindText(player, 'doll_wear', '');
         advance();
       }));
@@ -380,6 +397,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         script.whenEqual(call('GetLocalInt', ground, groundKey), 1, 0x20, () => {
           script.statement(call('DestroyObject', ground, { float: 0 }));
           script.statement(call('DeleteLocalObject', module, groundKey));
+          script.bindText(player, 'heldimg', '');
           // CX's malformed-token case. The previous shield must retire.
           script.bindText(player, 'actor_wear', 'zz');
           script.bindText(player, 'sample_target', 'app:127');
@@ -388,6 +406,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         });
       })));
       stage(3, advance => script.whenEqual(call('GetIsObjectValid', hand), 0, 0x20, () => {
+        script.bindText(player, 'heldimg', swordLook);
         script.assign(player, () => script.statement(call('ActionEquipItem', item, right)));
         advance();
       }));
@@ -397,6 +416,8 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         const armor = call('GetLocalObject', module, chestKey);
         withOwnedItem(script, player, armor, () => {
           script.whenEqual(call('GetItemInSlot', chest, player), armor, 0x22, () => {
+            // Leave the held jar alone. Only the portrait releases a model slot.
+            script.bindText(player, 'portrait_image', 'is_light');
             script.bindText(player, 'doll_wear', call('ObjectToString', armor));
             advance();
           });
@@ -409,6 +430,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
           withGround(cloak, cloakBase, () => {
             script.statement(call('SetLocalObject', cloak, cloakKey, player));
             withMarkedCloak(() => {
+              script.bindText(player, 'portrait_image', '@model:portrait');
               script.bindText(player, 'doll_wear', call('ObjectToString', cloak));
               advance();
             });
@@ -514,6 +536,9 @@ function events(source, api, header, missingSword, shieldLook, swordLook, effect
     return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
   }
   script.bindText(player, 'sample_target', 'app:179');
+  script.bindText(player, 'heldimg', '');
+  script.bindText(player, 'heldpick', 'is_light');
+  script.bindText(player, 'portrait_image', '@model:portrait');
   script.bindText(player, 'hound_pose', 'ctaunt');
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
   script.bindText(player, 'doll_wear', '');

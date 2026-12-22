@@ -775,7 +775,10 @@ internal sealed class ServerNuiProbe
         string swordTarget = ServerPolicy.Str("model.sword.target", "");
         uint groundId = _groundIcon != null && ImageNames.TryItem(_groundIcon, out uint groundServer)
             ? groundServer | ImageNames.ServerIdBit : NuiModelDoll.InvalidId;
-        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
+        var carry = HeldImageService.StandaloneRead;
+        var held = new { active = carry.Active, pending = carry.Pending, kind = carry.Kind.ToString(), name = carry.Name,
+            cursor = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : -1, x = carry.X, y = carry.Y, vertices = carry.Vertices };
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held,
             ground = new { target = swordTarget, icon = _groundIcon,
                 bound = LiveClient.FrameArea?.NuiTrialGroundSource(groundId) == true,
                 iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,
@@ -1194,17 +1197,6 @@ internal static class ServerNuiCheck
         CX.Services.Radial.RadialIcons.BeginStandalone();
         try
         {
-            // Isolated diagnostic before the first server policy. Stock CX
-            // does not read the hooks argument in this service.
-            new HeldImageService().Initialize(log, null!);
-            unsafe
-            {
-                var caps = Capabilities.Collect("0");
-                Console.WriteLine($"NUI hold admission host={CX.Ui.UiHostService.StandaloneActive} " +
-                    $"icons={RadialIcons.Standalone} hits={NuiHitTest.Armed} pointer={CX.Engine.EngineFn.SdlGetMouseState != null} " +
-                    $"enabled={NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V} " +
-                    $"image={caps.Any(p => p.Name == "cx_cap_heldimage")} pick={caps.Any(p => p.Name == "cx_cap_heldpick")}");
-            }
             CheckItemInput(log, session.Owner.Live.Context, disclosed);
             CheckModelInput(log, session.Owner.Live.Context, scene);
             CheckStandin(log, session.Owner.Live.Context, () => Step(false));

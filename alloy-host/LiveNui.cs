@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy;
 using CX.Services.Nui;
+using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -89,6 +90,31 @@ public static unsafe partial class LiveClient
         {
             if (covered == null) throw new ArgumentNullException(nameof(covered));
             *covered = Nui(connection).Pointer(x, y, button, InputBit(down), scroll) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int NuiWindowPointer(long connection, int x, int y)
+    {
+        try
+        {
+            Nui(connection).WindowPointer(x, y);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int NuiCursor(long connection, int x, int y, int requested, int target, int* selected)
+    {
+        try
+        {
+            if (selected == null) throw new ArgumentNullException(nameof(selected));
+            _ = Nui(connection);
+            int held = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : UiInputService.NoCursor;
+            *selected = UiInputService.CursorFor(requested, UiHost.HitTest(x, y) != null, InputBit(target), held);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

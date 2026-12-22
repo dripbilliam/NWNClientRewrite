@@ -6,6 +6,11 @@ var _controls := ["check", "row", "next", "third"]
 var _responses := ["watch", "replacement", "child", "grandchild"]
 const DAGGER := ["wswdg_b_012", "wswdg_m_032", "wswdg_t_042"]
 const LONGSWORD := ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
+const HELD_STEPS := {"pending":"Resref", "watch":"Resref", "borrow":"None",
+	"withdraw":"Item", "return dagger":"Look", "clear dagger":"Model", "borrow armor":"Model",
+	"clear armor":"None", "borrow cloak":"None"}
+var _held_pixel := Vector2i.ZERO
+var _held_wait := ""
 var _visit := {}
 var _action := 0
 var _at := Vector2.ZERO
@@ -14,6 +19,7 @@ var _row := -1
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
+		result.held = {}
 		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror", "replacement", "child", "grandchild"]
 		_controls = []
 		for i in _responses.size() - 3: _controls.append("check")
@@ -187,6 +193,62 @@ static func _mirror_lights(actor: Dictionary, rows: Array, index: int, previous:
 				if light.shell == released.shell: return false
 	return true
 
+# Do not release the first press until the pending image was drawn. Later
+# receipts must be confirmed by the server, even when the image is unchanged.
+func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
+	var held: Variant = probe.get("held")
+	if not held is Dictionary or not held.has_all(["active", "pending", "kind", "name", "cursor", "x", "y", "vertices"]) \
+			or not held.name is String or not held.active is bool or not held.pending is bool:
+		_fail("Missing CX held-image receipt at " + phase)
+		return false
+	var kind: String = HELD_STEPS[phase]
+	var active := kind != "None"
+	var pending := phase == "pending"
+	_held_wait = "Expected CX held image %s at %s, observed %s pending=%s cursor=%s vertices=%s pixel=(%s,%s)" % \
+			[kind, phase, held.kind, held.pending, held.cursor, held.vertices, held.x, held.y]
+	_held_wait += " slots=%s portrait=%s" % [probe.modelSlots, probe.portraitTexture]
+	if held.active != active or held.pending != pending or held.kind != kind: return false
+	if held.cursor != (25 if active else -1): return false
+	# The held jar needs its own slot. Wait for the real server portrait
+	# to leave, then for the held slot to expire before restoring it.
+	if phase == "clear dagger" or not active:
+		if held.vertices != 0: return false
+	elif held.vertices <= 0: return false
+	match phase:
+		"clear dagger", "borrow cloak":
+			if probe.modelSlots != 8 or probe.portraitTexture <= 0: return false
+		"borrow armor":
+			if probe.modelSlots != 8 or probe.portraitTexture != 0: return false
+		"clear armor":
+			if probe.modelSlots != 7 or probe.portraitTexture != 0: return false
+	if pending and (held.x != _held_pixel.x or held.y != _held_pixel.y): return false
+	match kind:
+		"None":
+			if held.name != "": return false
+		"Resref":
+			if held.name != "is_light": return false
+		"Item":
+			if not held.name.begins_with("@item:") or held.name.length() <= 6: return false
+		"Look":
+			if not held.name.begins_with("@look:") or held.name.length() <= 6: return false
+		"Model":
+			if held.name != "@model:jar": return false
+	# Exercise the real CX cursor selector without publishing an OS cursor
+	# over another window in this unfocused trial.
+	var requested := int(ui.mouse_cursor.desired.id)
+	var selected: int = ui.nui._cursor_at(_held_pixel, requested)
+	if selected < 0 or (active and selected != held.cursor):
+		_fail("CX held cursor selection failed at " + phase)
+		return false
+	result.held[phase] = held.duplicate(true)
+	result.held[phase].requested = requested
+	result.held[phase].selected = selected
+	result.held[phase].slots = probe.modelSlots
+	if phase in ["clear dagger", "borrow armor", "clear armor", "borrow cloak"]:
+		result.held[phase].portraitTexture = probe.portraitTexture
+	_held_wait = ""
+	return true
+
 func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 	var probe: Dictionary = native.probe
 	var points: Dictionary = probe.points
@@ -352,13 +414,16 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			return
 		result.hits.append({"id":id, "row":_row})
 		_submitted = native.submitted
-		if not ui.nui._pointer(ui.nui._pixel(_at), 0, true):
+		var press_pixel: Vector2i = ui.nui._pixel(_at)
+		if _action == 0 and result.has("held"): _held_pixel = press_pixel
+		if not ui.nui._pointer(press_pixel, 0, true):
 			_fail("CX declined the native press")
 			return
 		_advance("press " + id, 15)
 		return
 	if step == "press " + id:
 		if native.submitted <= _submitted: return
+		if _action == 0 and result.has("held") and not _held_ready(ui, probe, "pending"): return
 		if not ui.nui._pointer(ui.nui._pixel(_at), 0, false):
 			_fail("CX declined the native release")
 			return
@@ -696,6 +761,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		_:
 			_fail("Unexpected trial step")
 			return
+	if result.has("held") and HELD_STEPS.has(step) and not _held_ready(ui, probe, step): return
 	var point: Dictionary = points[id]
 	_row = int(point.row)
 	if id == "row": result.rowIndex = _row
@@ -735,7 +801,7 @@ func _process(delta: float) -> void:
 		super._process(delta)
 		return
 	if Time.get_ticks_msec() >= deadline:
-		_fail("NUI timeout waiting for " + step)
+		_fail(_held_wait if not _held_wait.is_empty() else "NUI timeout waiting for " + step)
 		return
 	if step == "return to menu":
 		_finish_nui()

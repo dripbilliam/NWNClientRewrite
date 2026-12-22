@@ -7,6 +7,8 @@ const Slot=preload("res://systems/inventory_slot.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const SpellTargetVisual=preload("res://systems/native_render/native_target_preview_shader.gd")
 var publisher: Callable
+var cx_cursor: Callable
+var _unpublished_cursors := {}
 # Isolated test seam. Production leaves this empty and uses Input directly.
 var hardware_publisher: Callable
 var hardware_enabled := true
@@ -215,7 +217,20 @@ func publish_for_pointer(value: Dictionary,drag: Variant,scale: float) -> void:
 	publish(Policy.selection(92,true) if item_drag else value,pressed,scale,item_drag)
 func publish(value: Dictionary,down: bool,scale: float,item_drag: bool=false) -> void:
 	if closed or not publishing: return
-	var id:=Policy.variant(int(value.id),bool(value.allow_pressed),down); ensure(id)
+	var requested:=Policy.variant(int(value.id),bool(value.allow_pressed),down)
+	var id:int=cx_cursor.call(requested) if cx_cursor.is_valid() else requested
+	if id!=requested and id<0: return
+	ensure(id)
+	if id!=requested:
+		# CX changed the final cursor ID. Its setter clears the hotspot.
+		# A custom cursor may still be loading. Never substitute the arrow.
+		if not images.has(id):
+			if (Policy.resource(id).is_empty() or missing.has(id)) and not _unpublished_cursors.has(id):
+				_unpublished_cursors[id]=true
+				failures.append({"id":id,"error":"CX cursor resource unavailable"})
+				push_warning("Cannot publish CX cursor %d. No matching cursor artwork is available."%id)
+			return
+		value=Policy.selection(id,false,false)
 	var effective_scale: float=1.0
 	if hardware_enabled:
 		effective_scale=scale_override if scale_override_enabled else scale
@@ -297,4 +312,5 @@ func close() -> void:
 	if is_instance_valid(assets): assets.close()
 	jobs.clear(); images.clear(); textures.clear(); cursor_images.clear(); texture_order.clear(); ui=null; hardware_publisher=Callable()
 	target_presentation_origin=Callable()
+	cx_cursor=Callable()
 func _exit_tree() -> void: close()

@@ -22,6 +22,16 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private bool _closed, _visible, _layoutChanged;
     private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
     private int _mouseX, _mouseY;
+    private bool _heldSession;
+    private (int X, int Y) _windowPointer;
+    internal void WindowPointer(int x, int y) => _windowPointer = (x, y);
+
+    internal void StartHeld(ExtenderLog log)
+    {
+        HeldImageService.StartStandalone(_owner.Live.Context, log, () => _windowPointer, LiveArea.LoadNuiImage);
+        _heldSession = true;
+    }
+
     private bool _leftDown;
     private (int X, bool Down) ReadPointer() => (_mouseX, _leftDown);
     internal NuklearContext Owner => _owner;
@@ -205,6 +215,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal void QueueWindows(int width, int height, bool visible = true)
     {
         if (!visible) { Suspend(); return; }
+        if (!_visible && _heldSession) HeldImageService.ShowStandalone(_owner.Live.Context);
         _visible = true;
         var ctx = _owner.Live.Context;
         // The native button reads down && clicked. Deliver rapid down/up edges
@@ -252,6 +263,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     {
         if (button is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
         if (button == -1) return Covers(x, y);
+        if (button != -3) WindowPointer(x, y);
         var ctx = _owner.Live.Context;
         if (button == -3 || (button == Left && !down))
         {
@@ -278,6 +290,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             {
                 // Nuklear may dequeue this edge a frame later. CX reads the current window state.
                 _leftDown = true;
+                if (_heldSession) HeldImageService.OnPress();
                 NuiModelView.OnPress(ctx, ReadPointer);
             }
             _edges.Enqueue((button, down, x, y));
@@ -309,6 +322,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (!_visible) return;
         Pointer(_mouseX, _mouseY, -3, false, 0);
         _visible = false;
+        if (_heldSession) HeldImageService.HideStandalone(_owner.Live.Context);
         foreach (var body in _windows.Values) body.ReleaseModels();
         LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
     }
@@ -324,7 +338,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (_closed) return;
         try
         {
-            foreach (var body in _windows.Values) body.Dispose();
+            try { if (_heldSession) HeldImageService.StopStandalone(_owner.Live.Context); }
+            finally { foreach (var body in _windows.Values) body.Dispose(); }
         }
         finally
         {
