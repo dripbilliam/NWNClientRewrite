@@ -132,6 +132,40 @@ internal static class ServerNuiCheck
         public int StorageKind(string name, ushort type) => throw new InvalidOperationException("Unexpected storage probe.");
     }
 
+    private static unsafe void CheckStandin(ExtenderLog log, nint context, Action draw)
+    {
+        // CX's model-standin-crop.policy, with no live object and no size.
+        const string json = """{"root":{"type":"image","value":"@model:art","cx":{"model":{"standin":"po_crimprpht_h","standinrect":"0,0,256,400"}}}}""";
+        const nint document = 8302;
+        if (CxWindows.OpenStandalone(context, document, "portrait", json) != 1)
+            throw new InvalidOperationException("Missing portrait policy.");
+        try
+        {
+            string texture = ServerPolicy.Str("model.art.standin", "");
+            string region = ServerPolicy.Str("model.art.standinrect", "");
+            if (texture != "po_crimprpht_h" || region != "0,0,256,400")
+                throw new InvalidDataException($"Unexpected server stand-in {texture} ({region}).");
+            var bytes = TexRegistry.ReadResourceBytes(texture, 3, out _) ?? throw new InvalidDataException("Missing CX portrait.");
+            if (RasterReader.ParseTga(bytes, out var portrait, out _) != RasterReader.Verdict.Pixels ||
+                !StandinRect.Parse(region).Fits(portrait.W, portrait.H))
+                throw new InvalidDataException("CX did not recognize the installed portrait or crop.");
+            bool symbols = SymbolMap.Require(log, "NUI model stand-in", SymbolMap.AurGetImageWrapper, SymbolMap.AurReleaseRaster);
+            bool prepared;
+            fixed (byte* name = "@model:art\0"u8) prepared = NuiModelView.Prepare(name);
+            using var view = NuiModelView.StandaloneImage.Load(context, "@model:art", null)
+                ?? throw new InvalidOperationException("Missing model image for the portrait.");
+            draw();
+            draw();
+            draw();
+            int image = view.Resolve(out int width, out int height);
+            Console.WriteLine($"NUI standin portrait={portrait.W}x{portrait.H} type={bytes[2]} crop={region} " +
+                $"rasterSymbols={symbols} prepared={prepared} image={image} size={width}x{height}");
+            if (symbols || prepared || image != 0) throw new InvalidOperationException("Unexpected engine stand-in.");
+        }
+        finally { CxWindows.CloseStandalone(context, document); }
+        if (ServerPolicy.HasPrefix("model.art.")) throw new InvalidOperationException("Retained portrait policy.");
+    }
+
     private static unsafe void CheckModelInput(ExtenderLog log, nint context, InstalledScene scene)
     {
         const string json = """{"root":{"type":"image","value":"@model:jar","cx":{"model":{"target":"model:plc_x0_jar","size":"64x64"}}}}""";
@@ -387,6 +421,7 @@ internal static class ServerNuiCheck
         {
             CheckItemInput(log, session.Owner.Live.Context, disclosed);
             CheckModelInput(log, session.Owner.Live.Context, scene);
+            CheckStandin(log, session.Owner.Live.Context, () => Step(false));
             Receive(6);
             Receive(7);
             session.Update(catalog);

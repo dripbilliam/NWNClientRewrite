@@ -427,6 +427,10 @@ Self-approved #56 standalone image validity correction after verifying project c
 
 After a verified pre-change push, limit this correction to the standalone image's invalidation on a changed target. Compare the target that produced its last drawing with the current target through CX's original policy access. Keep the guards on released images, unrendered models and retired contexts. Preserve the normal frame order, original executable path, all target decisions, shaders and pinned checkout.
 
+Proposed #56 standalone NUI model stand-in access. In module-2ade19 the actual server policy supplied the installed po_crimprpht_h and 0,0,256,400 crop. CX decoded a 256x512 type 10 portrait and validated the region. The original raster symbols and NuiModelView.Prepare were unavailable and the native window still returned texture zero at the default 256x256 after three submissions. The original ModelImage requires game raster and synthetic resource pointers. Standalone Read and Teardown exclude stand-ins and Resolve requires a drawn model. The existing standalone icon catalog cannot by itself deliver a server-specified image to this view.
+
+After a verified pre-change push, limit the change to standalone model stand-in admission from CX's attached catalog, slot ownership, successful upload reporting and withdrawal at policy change, replacement, draw or retirement. Reuse CX's existing ModelImage, crop, sizing, texture jobs and Vulkan upload. Keep the original executable image and resource path, algorithms, model selection, shaders and pinned checkout intact. No invented art for unspecified images, other target types or changes to the advertised capability.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
