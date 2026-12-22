@@ -501,6 +501,13 @@ function verifyMirror(stages, initial) {
       (clear ? actor.mirrored !== null || actor.listedRows !== null :
        !Array.isArray(actor.mirrored) || actor.mirrored.length !== expected.length ||
        !Array.isArray(actor.listedRows) || actor.listedRows.length !== expected.length)) return false;
+  // CX composed the scaled, raised and rotated object in its own GUI scene.
+  // The original placement still has unit scale and zero height.
+  if (shield) {
+   const pose = actor.effectPose;
+   if (!Array.isArray(pose) || pose.length !== 6 || !pose.every(Number.isFinite) ||
+       ![2.2,1.5,1,0,0,2.2].every((v,i) => Math.abs(pose[i]-v) < 1e-5)) return false;
+  } else if (actor.effectPose !== null) return false;
   for (const [i, row] of expected.entries()) {
    const source = rows[i], light = i < 2;
    if (source?.row !== row || !positive(source.id) || source.shown !== 1 || source.lasting !== 1 ||

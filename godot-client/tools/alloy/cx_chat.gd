@@ -17,6 +17,8 @@ const Animations := preload("res://systems/native_data/animation_lookup.gd")
 const CreatureStream := preload("res://systems/native_render/creature_stream.gd")
 const EntityLifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const VisualDefinition := preload("res://systems/native_data/visual_definition.gd")
+const VisualCurve := preload("res://systems/native_data/visual_curve.gd")
+const EffectTransform := preload("res://systems/native_data/effect_transform.gd")
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
@@ -220,8 +222,8 @@ static func _effect_i32(value: Variant) -> bool:
 	return (value is int or (value is float and is_finite(value) and floor(value) == value)) \
 		and value >= -2147483648 and value <= 2147483647
 
-static func _effect_transform(source: Variant) -> Variant:
-	if source == null: return [0, 0, PackedByteArray()]
+static func _effect_declaration(source: Variant) -> Variant:
+	if source == null: return []
 	if not source is Dictionary: return null
 	var key := 0
 	var leaf: Variant
@@ -233,32 +235,43 @@ static func _effect_transform(source: Variant) -> Variant:
 		var keys: Variant = source.get("keys")
 		# The first native tree node is unambiguous only for a single scope.
 		if not entries is Array or not keys is Array or keys.size() != entries.size() or entries.size() > 1: return null
-		if entries.is_empty(): return [0, 0, PackedByteArray()]
+		if entries.is_empty(): return []
 		var entry: Variant = entries[0]
 		if not entry is Dictionary or not _effect_i32(entry.get("key")) or keys[0] != entry.key: return null
 		key = int(entry.key)
 		leaf = entry.get("value")
-	if not leaf is Dictionary: return null
-	var declared := PackedByteArray()
-	declared.resize(640)
-	declared.fill(0)
-	if leaf.get("identity", false) == true:
+	if not leaf is Dictionary or not leaf.get("identity", false) is bool: return null
+	if leaf.get("identity", false):
 		if leaf.has("channels"): return null
-		for i in [0, 1, 2, 9]:
-			declared.encode_float(i * 64 + 4, 1.0)
-			declared.encode_float(i * 64 + 8, 1.0)
 	else:
 		var channels: Variant = leaf.get("channels")
 		if not channels is Array or channels.size() != 10: return null
 		for i in 10:
 			var c: Variant = channels[i]
 			if not c is Dictionary or not c.has("value"): return null
-			var base := i * 64
 			for field in ["type", "duration", "field18", "field1c"]:
 				if not _effect_i32(c.get(field, 0)): return null
 			for field in ["value", "target", "parameter", "progress"]:
 				var value: Variant = c.get(field, 0)
 				if not (value is float or value is int) or not is_finite(float(value)): return null
+	return [key, leaf]
+
+static func _effect_transform(source: Variant) -> Variant:
+	var input: Variant = _effect_declaration(source)
+	if input == null: return null
+	if input.is_empty(): return [0, 0, PackedByteArray()]
+	var leaf: Dictionary = input[1]
+	var declared := PackedByteArray()
+	declared.resize(640)
+	declared.fill(0)
+	if leaf.get("identity", false):
+		for i in [0, 1, 2, 9]:
+			declared.encode_float(i * 64 + 4, 1.0)
+			declared.encode_float(i * 64 + 8, 1.0)
+	else:
+		for i in 10:
+			var c: Dictionary = leaf.channels[i]
+			var base := i * 64
 			declared.encode_s32(base, int(c.get("type", 0)))
 			declared.encode_float(base + 4, float(c.value))
 			declared.encode_float(base + 8, float(c.get("target", c.value)))
@@ -267,24 +280,84 @@ static func _effect_transform(source: Variant) -> Variant:
 			declared.encode_float(base + 20, float(c.get("progress", 0)))
 			declared.encode_s32(base + 24, int(c.get("field18", 0)))
 			declared.encode_s32(base + 28, int(c.get("field1c", 0)))
-	return [1, key, declared]
+	return [1, input[0], declared]
+
+# Each native effect shell owns its own mutable LerpFloat values. The
+# calendar is borrowed only while copying or sampling a world-time curve.
+class EffectCurves extends RefCounted:
+	var _channels: Array[Dictionary] = []
+	var _clock: Callable
+
+	func sample(index: int) -> float:
+		if index < 0 or index >= _channels.size(): return NAN
+		var curve := _channels[index]
+		var timer: Variant = null
+		if curve.timer == 1 and curve.kind != 0:
+			if not _clock.is_valid(): return NAN
+			timer = _clock.call()
+			if timer == null: return NAN
+		return VisualCurve.sample(curve, timer)
+
+static func _effect_curves(source: Variant, clock: Callable = Callable()) -> EffectCurves:
+	if _effect_declaration(source) == null: return null
+	var channels: Variant = EffectTransform.root_channels(source)
+	if channels == null: return null
+	var copy := EffectCurves.new()
+	var timer: Variant = null
+	for i in 10:
+		if channels.is_empty():
+			copy._channels.append(VisualCurve.identity(i))
+			continue
+		var channel: Dictionary = channels[i]
+		if timer == null and channel.get("type", 0) == 1 and channel.get("duration", 0) != 0:
+			if not clock.is_valid(): return null
+			timer = clock.call()
+			if timer == null: return null
+			copy._clock = clock
+		copy._channels.append(VisualCurve.copy_channel(channel, i, timer))
+	return copy
+
+func _nui_effect_manager() -> Variant:
+	if not _attached() or not is_inside_tree(): return null
+	var world = get_tree().get("world")
+	if not is_instance_valid(world) or world.closed or world.retiring or world.catalog != ui.catalog: return null
+	var effects = world.effects
+	if not is_instance_valid(effects) or effects.closed or effects.world != world \
+			or effects.world_scope.get("ticket") != generation: return null
+	return effects
+
+static func _effect_record(effects, entry: Dictionary, id: int) -> Variant:
+	var runtime = entry.runtime
+	var physical := int(entry.id)
+	if physical <= 0 or not is_instance_valid(runtime) or runtime.closed or runtime.manager != effects \
+			or runtime.effect_id != physical or runtime.state.target54 != id or entry.binding != effects.world.instances[id]:
+		return null
+	return effects.records[physical].record
+
+func nui_effect_curves(physical: int) -> Variant:
+	if physical <= 0: return null
+	var effects = _nui_effect_manager()
+	if effects == null or not effects.records.has(physical): return null
+	var id := int(effects.records[physical].actor)
+	if _nui_actor_world(id) != effects.world: return null
+	for entry: Dictionary in effects._selection_entries(id, 0):
+		if entry.id != physical: continue
+		var record: Variant = _effect_record(effects, entry, id)
+		if record == null: return null
+		return _effect_curves(record.get("networkTransform"), effects.world._actor_visual_timer)
+	return null
 
 # Borrow the current physical list, in the owner's order, for this read only.
 # CX decides which effects to wear and whether a change requires a rebuild.
 func nui_effect_sources(id: int) -> Variant:
-	var world = _nui_actor_world(id)
-	if world == null or world.closed or world.retiring or world.catalog != ui.catalog: return null
-	var effects = world.effects
-	if not is_instance_valid(effects) or effects.closed or effects.world != world \
-			or effects.world_scope.get("ticket") != generation: return null
+	var effects = _nui_effect_manager()
+	if effects == null or _nui_actor_world(id) != effects.world: return null
 	var result := []
 	for entry: Dictionary in effects._selection_entries(id, 0):
+		var record: Variant = _effect_record(effects, entry, id)
+		if record == null: return null
 		var runtime = entry.runtime
 		var physical := int(entry.id)
-		if physical <= 0 or not is_instance_valid(runtime) or runtime.closed or runtime.manager != effects \
-				or runtime.effect_id != physical or runtime.state.target54 != id or entry.binding != world.instances[id]:
-			return null
-		var record: Dictionary = effects.records[physical].record
 		var transform: Variant = _effect_transform(record.get("networkTransform"))
 		if transform == null: return null
 		var state: Dictionary = runtime.state

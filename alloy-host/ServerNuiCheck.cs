@@ -174,6 +174,7 @@ internal sealed class ServerNuiProbe
         int rightHandParts = 0;
         string effects = ServerPolicy.Str("model." + key + ".vfx", "");
         var extras = new List<string>();
+        float[]? effectPose = null;
         bool originalCreature = false, mounted = false;
         float[]? dollTint = null, worldTint = null;
         static float[] Color(DbId obj)
@@ -253,6 +254,9 @@ internal sealed class ServerNuiProbe
                         if (SceneDb.Objects.Valid(check.LastEffect) && check.LastEffect != obj)
                             throw new InvalidOperationException("Overlapping NUI test effects.");
                         check.LastEffect = obj;
+                        var world = SceneDb.ObjWorld[i];
+                        effectPose = [System.Numerics.Vector3.TransformNormal(System.Numerics.Vector3.UnitX, world).Length(),
+                            world.Translation.Z, SceneDb.ObjScale[i], SceneDb.ObjPos[i].Z, world.M11, world.M12];
                     }
                 }
             }
@@ -375,7 +379,7 @@ internal sealed class ServerNuiProbe
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
-            effects, originalCreature, extras, effectRows = target.Kind == TargetKind.Player
+            effects, originalCreature, extras, effectPose, effectRows = target.Kind == TargetKind.Player
                 ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
             listedRows = check.Parts.Length > 0 ? _effectWrites.GetValueOrDefault(check.Parts[0]) : null,
             mirrored = check.Parts.Length > 0 ? _mirrored.GetValueOrDefault(check.Parts[0])?.Select(e =>

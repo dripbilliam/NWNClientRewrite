@@ -91,6 +91,9 @@ struct NuiEffectSourceInput {
 static_assert(sizeof(NuiEffectSourceInput) == 88);
 using NuiEffectEmit = int (*)(void*, const NuiEffectSourceInput*);
 using NuiEffectSources = int (*)(int64_t, uint32_t, void*, NuiEffectEmit);
+using NuiEffectCurves = void* (*)(int64_t, int);
+using NuiCurveSample = int (*)(void*, int, float*);
+using NuiCurveRelease = int (*)(void*);
 using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, int, int*, float*, int*, float*, int*);
 using NuiArmor = int (*)(int64_t, uint32_t, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, uint32_t, const void*, int, char*, char*, float*, int*, char*, int*, char*,
@@ -306,7 +309,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiEffectRows, NuiEffect, NuiEffectSources);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiEffectRows, NuiEffect, NuiEffectSources, NuiEffectCurves, NuiCurveSample, NuiCurveRelease);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -2028,6 +2031,42 @@ struct PackedBytes {
  ~PackedBytes() { destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(data); }
  PackedBytes(const PackedBytes&) = delete;
 };
+
+// Only acquisition depends on the current chat view. The returned Variant owns
+// the private curve RefCounted until the preview releases it on the scene thread.
+void* nui_effect_curves(int64_t view, int physical) noexcept {
+ try {
+  if (!current_chat(view) || physical <= 0) return nullptr;
+  Variant id(static_cast<int64_t>(physical));
+  GDExtensionConstVariantPtr args[] = {id.data};
+  auto owner = std::make_unique<Variant>(*chat_owner, "nui_effect_curves", args, 1);
+  if (type_of(owner->data) != GDEXTENSION_VARIANT_TYPE_OBJECT) return nullptr;
+  auto object = object_from_id(object_id(owner->data));
+  if (!object || !cast_object(object, class_tag(Name("RefCounted").data))) return nullptr;
+  return owner.release();
+ } catch (...) { return nullptr; }
+}
+
+int nui_curve_sample(void* owner, int index, float* output) noexcept {
+ try {
+  if (GetCurrentThreadId() != owner_thread || !owner || !output || index < 0 || index >= 10) return -1;
+  Variant channel(static_cast<int64_t>(index));
+  GDExtensionConstVariantPtr args[] = {channel.data};
+  Variant value(*static_cast<Variant*>(owner), "sample", args, 1);
+  if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_FLOAT) return -1;
+  double n;
+  as_double(&n, value.data);
+  if (!std::isfinite(n) || std::abs(n) > FLT_MAX) return -1;
+  *output = static_cast<float>(n);
+  return 1;
+ } catch (...) { return -1; }
+}
+
+int nui_curve_release(void* owner) noexcept {
+ if (GetCurrentThreadId() != owner_thread || !owner) return -1;
+ delete static_cast<Variant*>(owner);
+ return 1;
+}
 
 int nui_effect_sources(int64_t view, uint32_t actor, void* context, NuiEffectEmit emit) noexcept {
  try {
@@ -4057,7 +4096,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
                              nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource,
                              nui_creature_count, nui_creature_idle, nui_creature_piece, nui_hand, nui_world_item,
-                             nui_armor, release_nui_armor, nui_effect_rows, nui_effect, nui_effect_sources);
+                             nui_armor, release_nui_armor, nui_effect_rows, nui_effect, nui_effect_sources,
+                             nui_effect_curves, nui_curve_sample, nui_curve_release);
    if (rc) chat_owner.reset();
    break;
   }

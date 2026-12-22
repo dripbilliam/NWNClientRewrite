@@ -46,12 +46,49 @@ func _check_transforms() -> void:
 	channels.pop_back()
 	_check(Chat._effect_transform(scoped) == null, "Incomplete channels accepted")
 
+func _check_curves() -> void:
+	var single := {"keys":[0.0], "entries":[{"key":0.0, "value":{"identity":true}}]}
+	var channels := []
+	for i in 10: channels.append({"value":1.0 if i in [0, 1, 2, 9] else 0.0})
+	for source in [null, {"keys":[], "entries":[]}, single]:
+		var identity = Chat._effect_curves(source)
+		_check(identity != null, "Missing identity curve owner")
+		if identity == null: continue
+		for i in 10:
+			_check(identity.sample(i) == channels[i].value, "Incorrect identity effect sample")
+		_check(is_nan(identity.sample(-1)) and is_nan(identity.sample(10)), "Out-of-range channel accepted")
+	for i in 3: channels[i].value = 2.2
+	channels[8].value = 1.5
+	single.entries[0].value = {"channels":channels}
+	var declared: PackedByteArray = Chat._effect_transform(single)[2]
+	var first = Chat._effect_curves(single)
+	var second = Chat._effect_curves({"legacy":single.entries[0].value})
+	_check(first != null and second != null and first != second, "Effect shells did not receive fresh curve owners")
+	if first == null or second == null: return
+	channels[8].value = -3.5
+	for i in 10:
+		var expected := declared.decode_float(i * 64 + 4)
+		_check(first.sample(i) == expected and second.sample(i) == expected, "Static curve diverged from the native declaration")
+		_check(not is_same(first._channels[i], second._channels[i]), "Effect shells share mutable curves")
+	_check(Chat._effect_curves(single).sample(8) == -3.5, "Remounted effect retained its old translation")
+	var other := {"keys":[8], "entries":[{"key":8, "value":single.entries[0].value}]}
+	_check(Chat._effect_curves(other).sample(8) == 0.0, "Nonroot channel leaked into the effect")
+	_check(Chat._effect_curves({"keys":[0,8], "entries":single.entries + other.entries}) == null, "Multi-scope curve accepted")
+	channels[8] = {"value":1.5, "target":0.0, "type":1.0, "duration":1.0, "parameter":1.0}
+	_check(Chat._effect_curves(single) == null, "World-time curve accepted without an actor clock")
+	channels[8] = {"value":INF}
+	_check(Chat._effect_curves(single) == null, "Nonfinite curve accepted")
+	channels.pop_back()
+	_check(Chat._effect_curves(single) == null, "Incomplete curve accepted")
+
 func _init() -> void:
 	var chat := Chat.new()
 	_check(chat.nui_effect_rows() == -2 and chat.nui_effect(0, 0, 0, true) == null, "Stale chat accepted a preview")
 	_check(chat.nui_effect_sources(1) == null, "Stale chat supplied an effect list")
+	_check(chat.nui_effect_curves(1) == null and chat.nui_effect_curves(0) == null, "Stale chat supplied curves")
 	chat.free()
 	_check_transforms()
+	_check_curves()
 	var tables := {
 		"appearance":{"orderedRows":[{"SIZECATEGORY":"3"},{"SIZECATEGORY":"4"},{"SIZECATEGORY":"5"}]},
 		"visualeffects":{"orderedRows":[

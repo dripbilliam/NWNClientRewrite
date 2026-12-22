@@ -83,6 +83,7 @@ internal sealed partial class LiveArea
         private readonly DbId _scene, _camera, _model, _head;
         private readonly Body? _body;
         private readonly List<DbId> _effects = [];
+        private readonly Dictionary<DbId, NuiCurveOwner> _curves = new();
         private Vector4? _unshifted;
         private bool _disposed;
 
@@ -331,8 +332,13 @@ internal sealed partial class LiveArea
                     if (input.Declared.Length != VisualXform.Size)
                         throw new InvalidDataException("Invalid NUI effect transform.");
                     nint shell = Facade.ObjectShell(effect);
+                    var curves = chat.NuiEffectCurves(input.Id);
+                    try { VisualXform.BindPreview(shell, curves.Sample); }
+                    catch { curves.Dispose(); throw; }
+                    _curves.Add(effect, curves);
                     fixed (byte* data = input.Declared)
                         ((delegate* unmanaged<nint, nint, void>)GobSlot(shell, 28))(shell, (nint)data);
+                    curves.RequireValid();
                 }
                 return effect;
             }
@@ -361,7 +367,13 @@ internal sealed partial class LiveArea
         {
             while (_effects.Count > start)
             {
-                DestroyModelObject(_effects[^1]);
+                var model = _effects[^1];
+                if (_curves.Remove(model, out var curves))
+                {
+                    try { VisualXform.ReleasePreview(Facade.ObjectShell(model), curves.Sample); }
+                    finally { curves.Dispose(); }
+                }
+                DestroyModelObject(model);
                 _effects.RemoveAt(_effects.Count - 1);
             }
         }
@@ -369,6 +381,7 @@ internal sealed partial class LiveArea
         public void ClearEffects()
         {
             RemoveEffects(0);
+            if (_curves.Count != 0) throw new InvalidOperationException("Retired NUI preview retained effect curves.");
             LiveClient.NuiTrialProbe?.EffectsCleared(_model);
             if (_unshifted is not { } original) return;
             Shift(new(original.X, original.Y, original.Z), original.W);
@@ -378,6 +391,7 @@ internal sealed partial class LiveArea
         public unsafe void Submit()
         {
             ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(Scene, FrameDelta.Delta(0));
+            foreach (var curves in _curves.Values) curves.RequireValid();
             RequestGuiView(_scene, _camera, perspective: true);
         }
 
