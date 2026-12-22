@@ -16,6 +16,7 @@ const Rules := preload("res://systems/native_data/game_ui_rules.gd")
 const Animations := preload("res://systems/native_data/animation_lookup.gd")
 const CreatureStream := preload("res://systems/native_render/creature_stream.gd")
 const EntityLifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const VisualDefinition := preload("res://systems/native_data/visual_definition.gd")
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
@@ -189,6 +190,28 @@ func _appearance_tables(body := false) -> Variant:
 		return world.catalog.get_meta(CreatureStream.ACTOR_RULES_META).tables
 	if not is_instance_valid(world.effects) or world.effects.world != world: return {}
 	return world.effects.tables
+
+func nui_effect_rows() -> int:
+	var tables: Variant = _appearance_tables()
+	if tables == null: return -2
+	var world = get_tree().get("world")
+	if not is_instance_valid(world.effects): return -1
+	if world.effects.closed or world.effects.world != world or world.catalog != ui.catalog: return -2
+	var rows: Variant = tables.get("visualeffects", {}).get("orderedRows")
+	return rows.size() if rows is Array else -1
+
+func nui_effect(appearance: int, row: int, part: int, mute: bool) -> Variant:
+	if row < 0 or row > 65535 or part < 0 or part > 255 or appearance < 0 or appearance > 65535: return null
+	var tables: Variant = _appearance_tables()
+	if tables == null: return null
+	var world = get_tree().get("world")
+	var effects = world.effects
+	if not is_instance_valid(effects) or effects.closed or effects.world != world or world.catalog != ui.catalog \
+			or not effects.tables_ready() or not is_instance_valid(effects.blood): return null
+	# Part identifies the source node. The three body mounts are fixed by
+	# the effect model slots. Source-dependent programs remain unsupported.
+	return VisualDefinition.new().preview(appearance, row, mute, tables,
+		{"quality64":int(effects.high_quality_visuals), "violence40":effects.blood.gore()})
 
 func nui_appearance(row: int, column: String) -> Variant:
 	var tables: Variant = _appearance_tables()

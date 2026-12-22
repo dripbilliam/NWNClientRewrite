@@ -314,6 +314,10 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         script.bindText(player, 'doll_wear', '');
         advance();
       }));
+      stage(12, advance => equipped(() => {
+        script.bindText(player, 'actor_fx', '147,65000');
+        advance();
+      }));
       stage(10, advance => equipped(() => {
         script.bindText(player, 'actor_fx', effects);
         advance();
@@ -364,6 +368,10 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
             });
           });
         });
+      }));
+      stage(13, advance => equipped(() => {
+        script.bindText(player, 'actor_fx', '');
+        advance();
       }));
       stage(11, advance => equipped(() => {
         script.bindText(player, 'actor_fx', '');

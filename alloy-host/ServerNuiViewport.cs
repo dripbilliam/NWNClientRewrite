@@ -25,8 +25,14 @@ internal sealed partial class LiveArea
     internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height)
     {
         var source = NuiModelSource(width, height);
+        DbId model = NewNuiModel(resref);
+        return model.IsNull ? null : new ServerNuiViewport(source, model, width, height);
+    }
+
+    private static unsafe DbId NewNuiModel(string resref)
+    {
         nint shell = NuiModelTarget.NewModel(resref, (NewAurObjectFn)LiveClient.NewAurObject);
-        if (shell == 0) return null;
+        if (shell == 0) return default;
         DbId model = Facade.ObjectId(shell);
         if (!SceneDb.Objects.Valid(model)) throw new InvalidOperationException("Invalid CX NUI model shell.");
         // CX can return an object with no model or a failed part tree. Never
@@ -34,9 +40,9 @@ internal sealed partial class LiveArea
         if (SceneDb.ObjModel[model.Index] == null || SceneDb.ObjPartCount[model.Index] == 0)
         {
             DestroyModelObject(model);
-            return null;
+            return default;
         }
-        return new ServerNuiViewport(source, model, width, height);
+        return model;
     }
 
     internal static NuiModelView.IViewport? OpenNuiItemViewport(ReadOnlySpan<string> names,
@@ -76,6 +82,8 @@ internal sealed partial class LiveArea
         private readonly IResourceSource _source;
         private readonly DbId _scene, _camera, _model, _head;
         private readonly Body? _body;
+        private readonly List<DbId> _effects = [];
+        private Vector4? _unshifted;
         private bool _disposed;
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
@@ -271,6 +279,76 @@ internal sealed partial class LiveArea
             }
         }
 
+        // NuiModelVfx owns the list. These are the game-side operations on
+        // the preview's real scene and never touch the world actor.
+        public bool AddEffect(int appearance, ushort row, byte part, bool mute)
+        {
+            RequireLive();
+            if (LiveClient.NuiAppearances() is not { } chat)
+                throw new InvalidOperationException("No owner for the NUI effect.");
+            if (!chat.TryNuiEffect(appearance, row, part, mute, out string root, out string impact,
+                out string head, out float? alpha, out Vector3? tint, out bool orient)) return false;
+
+            int start = _effects.Count;
+            bool complete = false;
+            try
+            {
+                if (!Mount(root, "root") || !Mount(impact, "impact") || !Mount(head, "head")) return false;
+                if (alpha.HasValue || tint.HasValue)
+                {
+                    Vector4 prior = SceneDb.ObjTint[_model.Index];
+                    _unshifted ??= prior;
+                    Shift(tint ?? new Vector3(prior.X, prior.Y, prior.Z), alpha ?? prior.W);
+                }
+                LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, alpha.HasValue || tint.HasValue);
+                complete = true;
+                return true;
+            }
+            finally
+            {
+                if (!complete) RemoveEffects(start);
+            }
+
+            bool Mount(string resource, string anchor)
+            {
+                if (resource.Length == 0) return true;
+                int at = ObjectSlots.PartByName(_model, anchor);
+                if (at < 0) return false;
+                DbId effect = NewNuiModel(resource);
+                if (effect.IsNull) return false;
+                _effects.Add(effect);
+                SceneDb.ObjFlags[effect.Index] |= ObjFlag.Gui;
+                ObjectSlots.AttachAt(effect, Facade.ObjectShell(effect), _model, at, ObjectSlots.Mode(orient ? 0 : 3));
+                if (SceneDb.ObjScene[effect.Index] != _scene || SceneDb.ObjAttachTo[effect.Index] != _model)
+                    throw new InvalidOperationException("Unattached NUI effect.");
+                return true;
+            }
+        }
+
+        private void Shift(Vector3 tint, float alpha)
+        {
+            nint shell = Facade.ObjectShell(_model);
+            ObjectSlots.Shift(_model, shell, shell, tint, alpha, false, true, 0);
+        }
+
+        private void RemoveEffects(int start)
+        {
+            while (_effects.Count > start)
+            {
+                DestroyModelObject(_effects[^1]);
+                _effects.RemoveAt(_effects.Count - 1);
+            }
+        }
+
+        public void ClearEffects()
+        {
+            RemoveEffects(0);
+            LiveClient.NuiTrialProbe?.EffectsCleared(_model);
+            if (_unshifted is not { } original) return;
+            Shift(new(original.X, original.Y, original.Z), original.W);
+            _unshifted = null;
+        }
+
         public unsafe void Submit()
         {
             ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(Scene, FrameDelta.Delta(0));
@@ -280,6 +358,7 @@ internal sealed partial class LiveArea
         public void Dispose()
         {
             if (_disposed) return;
+            ClearEffects();
             _disposed = true;
             try
             {

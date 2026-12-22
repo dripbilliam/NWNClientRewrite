@@ -14,8 +14,8 @@ var _row := -1
 
 func _ready() -> void:
 	if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
-		_controls = ["check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "row", "next", "third"]
-		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "replacement", "child", "grandchild"]
+		_controls = ["check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "check", "row", "next", "third"]
+		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "replacement", "child", "grandchild"]
 	result.merge({"kind":"server-nui", "endpoint":"127.0.0.1:5135", "fixtureRequests":0, "hits":[]}, true)
 	super._ready()
 	if not is_processing(): return
@@ -476,12 +476,28 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		"effects":
 			result.effects = probe.actor
 			if probe.actor.effects != "147,408" or probe.actor.uses <= result.beforeEffects.uses + 3: return
-			if not probe.actor.extras.has("vdr_eleshield"):
+			if not probe.actor.mounted or probe.actor.extras != ["vdr_eleshield"]:
 				_fail("CX received the effect list without the elemental shield on the player preview")
+				return
+			if probe.actor.shiftWrite != [0.25, 0.25, 1.0, 0.5] or probe.actor.listedRows != [147.0, 408.0] \
+					or probe.actor.dollTint != [1.0, 1.0, 1.0, 1.0] or probe.actor.worldTint != result.beforeEffects.worldTint:
+				_fail("Incorrect player preview or live tint after CX effect bind")
 				return
 		"clear effects":
 			result.clearEffects = probe.actor
-			if probe.actor.effects != "" or probe.actor.extras != result.beforeEffects.extras: return
+			if probe.actor.effects != "" or probe.actor.extras != result.beforeEffects.extras \
+					or not probe.actor.releasedEffect or probe.actor.dollTint != result.beforeEffects.dollTint \
+					or probe.actor.worldTint != result.beforeEffects.worldTint or probe.actor.uses <= result.effects.uses + 2: return
+		"bad effect":
+			result.badEffect = probe.actor
+			if probe.actor.effects != "147,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
+			if probe.actor.extras != ["vdr_eleshield"] or probe.actor.dollTint != result.beforeEffects.dollTint:
+				_fail("Invalid effect row interfered with the valid shield")
+				return
+		"release shield":
+			result.releaseShield = probe.actor
+			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
+					or probe.actor.uses <= result.badEffect.uses + 2: return
 			result.beforeMove = _item_state(probe)
 			result.beforeMove.houndVisits = probe.houndVisits
 			result.beforeMove.retiredHounds = probe.houndRetired

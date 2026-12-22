@@ -12,6 +12,8 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    internal static ServerNuiProbe? NuiTrialProbe => _nui?.Probe;
+
     [System.Runtime.InteropServices.UnmanagedCallersOnly]
     public static int CheckServerNui(byte* jui, byte* key, byte* child, byte* label)
     {
@@ -51,6 +53,24 @@ internal sealed class ServerNuiProbe
     private bool _inspectChange;
     private bool? _modelOnPolicyChange;
     internal int ModelWheels;
+
+    // Keep the CX write separate from its later KeepShown opacity decision.
+    private readonly Dictionary<DbId, List<int>> _effectWrites = new();
+    private readonly Dictionary<DbId, float[]> _shifted = new();
+    internal void ObservedEffect(DbId owner, ushort row, bool shifted)
+    {
+        if (!_effectWrites.TryGetValue(owner, out var rows)) _effectWrites.Add(owner, rows = []);
+        rows.Add(row);
+        if (!shifted) return;
+        var color = SceneDb.ObjTint[owner.Index];
+        _shifted[owner] = [color.X, color.Y, color.Z, color.W];
+    }
+
+    internal void EffectsCleared(DbId owner)
+    {
+        _effectWrites.Remove(owner);
+        _shifted.Remove(owner);
+    }
     private int _swordUses, _missingSwordVisits, _retiredSwordPieces;
     private DbId[] _swordPieces = [], _equippedPieces = [];
     private DbId _helm, _hound, _blank;
@@ -72,6 +92,7 @@ internal sealed class ServerNuiProbe
     private sealed class ActorCheck
     {
         internal DbId[] Parts = [];
+        internal DbId LastEffect;
         internal DbId[]? FirstBody;
         internal WeakReference<InventoryAppearance>? FirstHand;
         internal int UsesAtBuild;
@@ -114,7 +135,13 @@ internal sealed class ServerNuiProbe
         int rightHandParts = 0;
         string effects = ServerPolicy.Str("model." + key + ".vfx", "");
         var extras = new List<string>();
-        bool originalCreature = false;
+        bool originalCreature = false, mounted = false;
+        float[]? dollTint = null, worldTint = null;
+        static float[] Color(DbId obj)
+        {
+            var color = SceneDb.ObjTint[obj.Index];
+            return [color.X, color.Y, color.Z, color.W];
+        }
         string wear = ServerPolicy.Str("model." + key + ".wear", "");
         var refusal = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
             e.Key == "model." + key + ".wear");
@@ -169,14 +196,23 @@ internal sealed class ServerNuiProbe
             originalCreature = slot.Doll.Creature != 0;
             if (target.Kind == TargetKind.Player)
             {
+                dollTint = Color(pieces[0]);
+                if (live.Length != 0) worldTint = Color(live[0]);
                 var scene = SceneDb.ObjScene[pieces[0].Index];
                 if (!SceneDb.Scenes.Valid(scene)) throw new InvalidDataException("Detached player preview.");
                 for (int i = 1; i < SceneDb.Objects.High; i++)
                 {
-                    if (SceneDb.ObjScene[i] != scene) continue;
+                    if (!SceneDb.Objects.LiveAt(i) || SceneDb.ObjScene[i] != scene) continue;
                     var obj = SceneDb.Objects.IdAt(i);
                     if (SceneDb.Objects.Valid(obj) && !pieces.Contains(obj) && SceneDb.ObjModel[i] is { } extra)
+                    {
                         extras.Add(extra.Name);
+                        mounted = SceneDb.ObjAttachTo[i] == pieces[0] && SceneDb.ObjPartCount[i] > 0 &&
+                            SceneDb.ObjAttachPart[i] == CX.Alloy.Seam.ObjectSlots.PartByName(pieces[0], "root");
+                        if (SceneDb.Objects.Valid(check.LastEffect) && check.LastEffect != obj)
+                            throw new InvalidOperationException("Overlapping NUI test effects.");
+                        check.LastEffect = obj;
+                    }
                 }
             }
             viewIndex = slot.Index;
@@ -298,7 +334,11 @@ internal sealed class ServerNuiProbe
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
-            effects, originalCreature, extras, effectRows = NuiModelTarget.VisualEffectRows(),
+            effects, originalCreature, extras, effectRows = target.Kind == TargetKind.Player
+                ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
+            listedRows = check.Parts.Length > 0 ? _effectWrites.GetValueOrDefault(check.Parts[0]) : null,
+            shiftWrite = check.Parts.Length > 0 ? _shifted.GetValueOrDefault(check.Parts[0]) : null,
+            releasedEffect = !check.LastEffect.IsNull && !SceneDb.Objects.Valid(check.LastEffect),
             armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,
             rightModels, liveRight, sameBody, requested, held, bound, waiting, dressed, handEmpty, disclosed = source != null,
             headModel, liveHead, headRows, separateHead, rejectedWear = refusal != null, reason = refusal?.Reason,

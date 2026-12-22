@@ -184,7 +184,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   }
   if($combatTextTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo feedback trial.'}
   $moduleHash=if($flightTrial){'822370BFD2812E134F4D5E984919B0DE36CB034B336A74A6D52840DA53533CFE'}
-              elseif($serverNuiModelTrial){'86A5AF873ED38D9D21EBCDF2BC56F5A55976FB70D7CB1D94051B45247AD07613'}
+              elseif($serverNuiModelTrial){'3E12172CBC5436F060C895B3F45FFD48D1CE215C7031FF3CAF8184972637EF91'}
               elseif($serverNuiLookTrial){'43526DC8BCE8BFF07E62FC42EE0E8753F762419F48E47516953EB95E8D2C0B1D'}
               elseif($serverNuiItemTrial){'F173D0448BD5614F0B13A94D88FFEE5C1766B8E82826786898900892275B07AA'}
               elseif($serverNuiTrial){'71623937F71BF943C8437FAAEB130280251F2327B2636F4DA614A6FC70BD869B'}

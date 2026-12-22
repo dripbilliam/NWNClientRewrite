@@ -5,6 +5,7 @@ const Phases=preload("res://systems/visual_phases.gd")
 const Numbers=preload("res://systems/native_data/combat_actor.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const EffectTransform=preload("res://systems/native_data/effect_transform.gd")
+const AlphaProgram := preload("res://systems/native_render/visibility/alpha_program.gd")
 var failure:=""
 # Scoped to the world's decoded ProgFX table. Only parsed table cells are
 # shared. Every prepare() still builds its own slots, hosts and phase state.
@@ -62,18 +63,13 @@ static func prefix(model: Dictionary,type: int) -> String:
 	return name.substr(4) if type==9 else name if type==10 else ""
 static func anchor(model: Dictionary,name: String) -> String:
 	return name if name=="root" or model.get("parts",[]).any(func(part):return str(part).to_lower()==name.to_lower()) else "root"
-func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dictionary,settings: Dictionary={"quality64":1,"violence40":2}) -> Dictionary:
-	failure=""
-	var channels: Variant=EffectTransform.root_channels(record.get("networkTransform"))
-	if channels==null: failure="Invalid root visual transform"; return {}
-	if int(record.get("bodyPart",0))!=0: failure="Native nondefault looping effect body-part routing remains pending"; return {}
-	var id:=int(actor.id); var type:=int(actor.objectType)
-	if type not in [5,9,10] or not hosts.has(id): failure="Original visual target model is unavailable"; return {}
-	var state:=Phases.constructor_state(); var visual:=int(record.visualId)&65535; var table: Dictionary=tables.get("visualeffects",{})
-	state.visualF8=visual; state.target54=id; state.source58=int(record.get("sourceId",0x7f000000))
-	var integer:=func(column):return query(table,visual,column,"integer")
+# Resolve the original table cells before attaching anything to a target.
+# A viewport supplies the actual appearance row without a world object.
+static func _select(appearance: int, visual: int, tables: Dictionary, settings: Dictionary) -> Dictionary:
+	var table: Dictionary = tables.get("visualeffects", {})
+	var integer := func(column): return query(table, visual, column, "integer")
 	var string_value:=func(row,column):return str(query(table,row,column,"string").value)
-	var orient: Dictionary=integer.call("OrientWithObject"); state.orient120=1 if orient.found and orient.value!=0 else 0
+	var orient: Dictionary=integer.call("OrientWithObject")
 	var names:=["",string_value.call(visual,"Imp_Impact_Node"),string_value.call(visual,"Imp_HeadCon_Node")]
 	for i in [1,2]:
 		if str(names[i]).is_empty(): continue
@@ -85,8 +81,8 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 				var alternate:=query(table,int(low.value),"Imp_Impact_Node" if i==1 else "Imp_HeadCon_Node","string")
 				if i==1 or alternate.found: names[i]=alternate.value
 	var size:=3
-	if type==5:
-		var category:=query(tables.get("appearance",{}),int(actor.get("appearance",{}).get("appearance",0))&65535,"SIZECATEGORY","integer")
+	if appearance >= 0:
+		var category:=query(tables.get("appearance",{}),appearance,"SIZECATEGORY","integer")
 		if category.found: size=int(category.value)
 	var root_for:=func(row):
 		if size>=5: names[0]=string_value.call(row,"Imp_Root_H_Node")
@@ -103,6 +99,69 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 	if str(names[0]).is_empty():
 		for i in 3: programs[i]=integer.call(["ProgFX_Impact","ProgFX_Duration","ProgFX_Cessation"][i])
 	if visual==999: programs[0]={"found":true,"value":1100}
+	return {"names":names, "programs":programs, "orient":int(orient.found and orient.value != 0)}
+
+static func _program_id(cell: Dictionary) -> int:
+	return int(cell.value) & 65535 if cell.found else 65535
+
+# The caller can supply the original three model slots and one constant
+# duration program. Leave timed or otherwise unsupported effects unclaimed.
+func preview(appearance: int, visual: int, mute: bool, tables: Dictionary, settings: Dictionary) -> Variant:
+	var table: Dictionary = tables.get("visualeffects", {})
+	if visual < 0 or visual >= table.get("orderedRows", []).size() or appearance < 0 \
+			or appearance >= tables.get("appearance", {}).get("orderedRows", []).size(): return null
+	if not mute:
+		for column in ["SoundImpact", "SoundDuration", "SoundCessation"]:
+			if query(table, visual, column, "string").found: return -1
+	var chosen := _select(appearance, visual, tables, settings)
+	var programs: Array = chosen.programs
+	if _program_id(programs[0]) != 65535 or _program_id(programs[2]) != 65535: return -1
+	var names: Array = chosen.names
+	var output := [str(names[0]).to_lower(), str(names[1]).to_lower(), str(names[2]).to_lower(),
+		0, 1.0, 0, 1.0, 1.0, 1.0, chosen.orient]
+	var duration := _program_id(programs[1])
+	if duration == 65535:
+		if names == ["", "", ""]: return -1
+		return output
+	var program_table: Dictionary = tables.get("progfx", {})
+	if duration >= program_table.get("orderedRows", []).size(): return -1
+	var program := _program(program_table, duration)
+	if not program.type.found or (int(program.type.value) & 255) != 5: return -1
+	var parameters := AlphaProgram.duration_parameters(program)
+	if parameters.is_empty() or parameters.period != 0: return -1
+	var initial := Phases.constructor_state()
+	var loaded := AlphaProgram.load_program({"alpha_word":AlphaProgram.word(initial.field100),
+		"minimum_word":AlphaProgram.word(initial.field104), "counter_ms":initial.programRemainingCc,
+		"phase":initial.alphaPhaseFb}, program)
+	if not loaded.available: return -1
+	var attached := AlphaProgram.attach(loaded.state, program, true)
+	if not attached.available: return -1
+	for command in attached.commands:
+		match command.kind:
+			"set_alpha":
+				output[3] = 1
+				output[4] = AlphaProgram.scalar(command.alpha_word)
+			"set_vector_channel":
+				output[5] = 1
+				for i in 3: output[6 + i] = AlphaProgram.scalar(command.vector_words[i])
+			_: return -1
+	return output
+
+func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dictionary,settings: Dictionary={"quality64":1,"violence40":2}) -> Dictionary:
+	failure=""
+	var channels: Variant=EffectTransform.root_channels(record.get("networkTransform"))
+	if channels==null: failure="Invalid root visual transform"; return {}
+	if int(record.get("bodyPart",0))!=0: failure="Native nondefault looping effect body-part routing remains pending"; return {}
+	var id:=int(actor.id); var type:=int(actor.objectType)
+	if type not in [5,9,10] or not hosts.has(id): failure="Original visual target model is unavailable"; return {}
+	var state:=Phases.constructor_state(); var visual:=int(record.visualId)&65535; var table: Dictionary=tables.get("visualeffects",{})
+	state.visualF8=visual; state.target54=id; state.source58=int(record.get("sourceId",0x7f000000))
+	var integer:=func(column):return query(table,visual,column,"integer")
+	var appearance := (int(actor.get("appearance",{}).get("appearance",0)) & 65535) if type == 5 else -1
+	var chosen := _select(appearance, visual, tables, settings)
+	state.orient120 = chosen.orient
+	var names: Array = chosen.names
+	var programs: Array = chosen.programs
 	var delivery: Dictionary=record.get("delivery",{}); var source_part:=int(delivery.get("sourcePart",0))&255; var target_part:=int(delivery.get("targetPart",0))&255
 	var source: Dictionary=hosts.get(int(state.source58),{}); var target: Dictionary=hosts[id]
 	var from_type:=int(source.get("type",5)); var from_prefix:=prefix(source,from_type); var to_prefix:=prefix(target,type)
@@ -114,7 +173,7 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 	state.programsD0=[65535,65535,65535]; state.retiredDc=[1,1,1]; state.durationFc=1 if int(delivery.get("instant",0))==0 else 0
 	var resources: Dictionary={}; var model_serial:=0
 	for i in 3:
-		if programs[i].found and (i==0 or state.durationFc!=0): state.programsD0[i]=int(programs[i].value)&65535
+		if i==0 or state.durationFc!=0: state.programsD0[i]=_program_id(programs[i])
 		var name:=str(names[i]).to_lower()
 		if not name.is_empty():
 			model_serial+=1; resources[name]=true; state.models88[i]={"id":model_serial,"resource":name}; state.retiredDc[i]=0
