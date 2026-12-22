@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {recordLocalDisconnect} = require('./session_link.cjs');
+const {recordLocalDisconnect, checkAreaVisits} = require('./session_link.cjs');
 
 test('a travel timeout or orderly close alone does not imply link loss', () => {
   const host = {success:false, failure:'Timed out', nativeSocketEvents:[{kind:'end'}, {kind:'close'}]};
@@ -89,4 +89,99 @@ test('a local close in a multibyte HUD command never submits the partial line', 
   assert.ok(remaining() > 0);
   assert.deepEqual(commands, []);
   assert.deepEqual(errors, []);
+});
+
+test('a ready send completing during rejoin stays with its original connection', async () => {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const {EventEmitter} = require('node:events');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {createEntryPlayerArrivals} = require('../native-entry-player-arrivals.cjs');
+  const source = fs.readFileSync(require.resolve('../native-session-host.cjs'), 'utf8');
+  const start = source.indexOf("if(message.kind==='area-ready')");
+  const stop = source.indexOf("if(playersFixture&&['native-players'", start);
+  assert.ok(start > 0 && stop > start);
+  const run = vm.compileFunction('return (async () => {' + source.slice(start, stop) + '})();',
+    ['message','session','lobby','report','crashContext','entryPlayerArrivalSessions']);
+  const peer = new EventEmitter();
+  let complete;
+  peer.sendGameMessage = () => new Promise(resolve => { complete = resolve; });
+  const session = new NetworkGameSession({peer, resources:{}});
+  session.phase = 'area-loading';
+  session.areaGeneration = 1;
+  session.world.areaId = 51;
+  const lobby = {connection:1};
+  const report = {areas:[]}, recorded = [];
+  const receipts = createEntryPlayerArrivals();
+  const observer = receipts.attach(lobby.connection);
+  observer.delivery(session, {kind:'client-area'});
+  const pending = run({kind:'area-ready', connection:1, areaId:51, generation:1}, session, lobby, report,
+    {record:(kind, data) => recorded.push([kind, data])}, new WeakMap([[session, observer]]));
+  assert.equal(typeof complete, 'function');
+  assert.deepEqual(report.areas, []);
+  session.closed = true;
+  lobby.connection = 3;
+  complete();
+  await pending;
+  assert.equal(receipts.receipts[0].connection, 1);
+  assert.deepEqual(report.areas, [{connection:1, id:51, generation:1}]);
+  assert.deepEqual(recorded, [['area-ready', {connection:1, areaId:51, generation:1}]]);
+  assert.equal(session.phase, 'area-loading');
+});
+
+function trip() {
+  const host = {entryPlayerArrivals:[], areas:[], alloyTriggerSends:[{sent:true}]};
+  const native = {entry_player_arrivals:[], alloy_live_check:{visits:[]}};
+  function visit(connection, generation, areaId, serial) {
+    const id = 0xffffffff;
+    host.entryPlayerArrivals.push({connection, generation, areaId, controlledId:id,
+      controlledBridgeId:id, controlledBridgeSerial:serial, areaReadyPeerAcceptedUsec:1});
+    host.areas.push({connection, generation, id:areaId});
+    native.entry_player_arrivals.push({connection, generation, area_id:areaId, controlled_chunk_id:id,
+      controlled_chunk_serial:serial, controlled_canonical_id:id, controlled_canonical_serial:serial});
+    return {connection, generation, area_id:areaId, controlled:{id}, entryPresented:true};
+  }
+  const first = visit(1, 1, 51, 6);
+  first.travel = visit(1, 2, 78, 14);
+  native.alloy_live_check.visits.push(first, visit(3, 1, 51, 40));
+  return {host, native};
+}
+
+test('a new connection may reuse area, player and generation IDs, never the old receipts', () => {
+  const {host, native} = trip();
+  assert.deepEqual(checkAreaVisits(host, native), {complete:true});
+  host.areas[2].connection = 1;
+  assert.equal(checkAreaVisits(host, native).complete, false);
+  host.areas[2].connection = 3;
+  native.entry_player_arrivals[2].controlled_canonical_serial = 6;
+  assert.equal(checkAreaVisits(host, native).stage, 'rejoin');
+});
+
+test('reject stale or ambiguous evidence even when the three CX visits all rendered', () => {
+  for (const change of [
+    (h, n) => { n.entry_player_arrivals[1].controlled_chunk_id = 17; },
+    h => { h.entryPlayerArrivals[1].controlledBridgeId = 18; },
+    h => { h.entryPlayerArrivals[1].areaId = 51; },
+    h => { delete h.entryPlayerArrivals[1].areaReadyPeerAcceptedUsec; },
+    h => h.entryPlayerArrivals.reverse(),
+    h => h.entryPlayerArrivals.push({...h.entryPlayerArrivals[1]}),
+    h => h.areas.push({...h.areas[1]}),
+    h => { h.entryPlayerArrivals[1] = null; },
+    (_h, n) => { n.alloy_live_check.visits = {}; },
+    (h, n) => n.entry_player_arrivals.push({...n.entry_player_arrivals[1]}),
+    (h, n) => { n.alloy_live_check.visits[0].travel.entryPresented = false; }
+  ]) {
+    const {host, native} = trip();
+    change(host, native);
+    assert.equal(checkAreaVisits(host, native).complete, false);
+  }
+});
+
+test('a sent exit, an area disclosure and a displayed destination are distinct', () => {
+  const {host, native} = trip();
+  delete native.alloy_live_check.visits[0].travel;
+  const destination = host.entryPlayerArrivals.splice(1, 1)[0];
+  assert.match(checkAreaVisits(host, native).reason, /No server area disclosure/);
+  host.entryPlayerArrivals.splice(1, 0, destination);
+  assert.match(checkAreaVisits(host, native).reason, /No Alloy visit/);
 });

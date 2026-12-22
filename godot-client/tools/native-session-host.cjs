@@ -1188,7 +1188,8 @@ async function finish(reason){
     hover?.roots===1&&hover.resident===true&&Number.isSafeInteger(hover.quads)&&hover.quads>0&&
     tab?.resident===true&&Number.isSafeInteger(tab.roots)&&tab.roots>=2&&Number.isSafeInteger(tab.quads)&&tab.quads>=2;
    const pick=first?.trigger_pick,exit=report.alloyTriggerSends?.[0];
-   const traveled=Number.isSafeInteger(first?.trigger)&&first.trigger>0&&pick?.id===first.trigger&&
+   report.alloyAreaCheck=require('./alloy/session_link.cjs').checkAreaVisits(report,value);
+   const traveled=report.alloyAreaCheck.complete&&Number.isSafeInteger(first?.trigger)&&first.trigger>0&&pick?.id===first.trigger&&
     report.alloyTriggerSends?.length===1&&exit?.sent===true&&exit.targetId===pick.id&&
     exit.connection===first.connection&&exit.areaId===first.area_id&&exit.generation===first.generation&&
     Number.isInteger(exit.sequence)&&exit.sequence>=0&&exit.sequence<=255&&
@@ -3631,8 +3632,16 @@ async function finish(reason){
    merchant.request(report,session,lobby.connection,message);
   if(identifyFixture&&['examine','native-store','chat','item-action','item-use','inventory-gold','native-chat-party'].includes(message.kind))
    identify.request(report,session,lobby.connection,message);
-  if(message.kind==='area-ready')entryPlayerArrivalSessions.get(session)?.areaReadyReceived(session);
-  if(message.kind==='area-ready'){if(!session.areaReadySent)await session.areaReady(message.generation);report.areas.push({connection:lobby.connection,id:message.areaId,generation:message.generation});crashContext.record('area-ready',{connection:lobby.connection,areaId:message.areaId,generation:message.generation});return;}
+  if(message.kind==='area-ready'){
+   // The lobby can move to a different connection while this send is pending.
+   // Keep the area receipt and crash context on the admitted session.
+   const {connection,areaId,generation}=message;
+   entryPlayerArrivalSessions.get(session)?.areaReadyReceived(session);
+   if(!session.areaReadySent)await session.areaReady(generation);
+   report.areas.push({connection,id:areaId,generation});
+   crashContext.record('area-ready',{connection,areaId,generation});
+   return;
+  }
   if(playersFixture&&['native-players','native-party','native-player-attitude','native-chat-party'].includes(message.kind)){
     if(barterFixture)throw Error('Unexpected non-trade player command');
    const other=report.playersPartner;

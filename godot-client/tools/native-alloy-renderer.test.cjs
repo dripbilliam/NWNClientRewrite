@@ -21,6 +21,7 @@ function forwarded(argv,portableData=null){
  runInNewContext(guard[0]+'\n'+forward[0],{
   process:{argv:['node','host',...argv],env:{}},portableData,performanceOptions:resolvePerformanceOptions(argv),
   nativeScreen:argv.find(v=>v.startsWith('--native-screen='))?.split('=')[1],
+  menuCheck:argv.includes('--menu-check'),actionCheck:argv.includes('--action-check'),
   headless:argv.includes('--native-headless'),nativeArgs
  });
  return nativeArgs;
@@ -29,12 +30,12 @@ function forwarded(argv,portableData=null){
 test('Alloy builds only on request and prefers a secondary display for the owned smoke test',()=>{
  assert.match(join,/\[switch\]\$AlloyRenderer\b/);
  assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);
- assert.match(join,/if\(\$AlloyRenderer\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/build\.ps1'\)\s*& \(Join-Path \$PSScriptRoot 'tools\/alloy\/ensure-alloy\.ps1'\)\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
+ assert.match(join,/if\(\$AlloyRenderer\)\{\s*if\(-not \$serverNuiTrial\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/build\.ps1'\)\s*& \(Join-Path \$PSScriptRoot 'tools\/alloy\/ensure-alloy\.ps1'\)\s*\}\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
  assert.match(join,/if\(\$DenseRendererCheck -or \$AlloyLiveCheck\)\{[\s\S]*?\$Server -cne '127\.0\.0\.1:5123'[\s\S]*?\$denseOwners\.Count -ne 1[\s\S]*?Loading Module: DensePerf/);
  assert.match(join,/if\(\$AlloyLiveCheck\)\{\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)/);
  assert.match(join,/if\(\$nativeSecondaryScreen-ge0\).*'--native-screen='/);
  assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)policy\.allowed\.delete\('127\.0\.0\.1:5121'\)/);
- assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)nativeArgs\.push\('--lobby-preferences='/);
+ assert.match(host,/if\(!loginTrial&&\(localCheck\|\|menuCheck\|\|denseRendererTrial\|\|alloyLiveTrial\)\)nativeArgs\.push\('--lobby-preferences='/);
 });
 
 test('Alloy and its live check use the font-enabled client and retain normal gameplay flags',()=>{
@@ -122,16 +123,28 @@ function completeCheck(){
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
 function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false){
  const finish=host.slice(host.indexOf('async function finish('));
- const check=finish.match(/  if\(alloyRenderer\)\{[\s\S]*?\n  \}\s*if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/);
- assert.ok(check);
- const report={success:true,nativeExit:0,alloyTriggerSends:[triggerSend],...hostState};
+ // The pregame checks between these two blocks await files and do not
+ // execute in this trial. Exercise just the two production guards.
+ const renderer=finish.match(/^  if\(alloyRenderer\)\{[\s\S]*?\n  \}/m);
+ const live=finish.match(/^  if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/m);
+ assert.ok(renderer&&live);
+ const entries=[[1,1,2147483649,4],[1,2,2147483780,15],[3,1,2147483649,41]];
+ const report={success:true,nativeExit:0,alloyTriggerSends:[triggerSend],
+  areas:entries.map(([connection,generation,id])=>({connection,generation,id})),
+  entryPlayerArrivals:entries.map(([connection,generation,areaId,serial])=>({connection,generation,areaId,
+   controlledId:21,controlledBridgeId:21,controlledBridgeSerial:serial,areaReadyPeerAcceptedUsec:1})),...hostState};
  const value={success:true,alloy_renderer:true,alloy_live_check:completeCheck(),clean_exit:true,
+  entry_player_arrivals:entries.map(([connection,generation,area_id,serial])=>({connection,generation,area_id,
+   controlled_chunk_id:21,controlled_chunk_serial:serial,controlled_canonical_id:21,controlled_canonical_serial:serial})),
   data_retirement:{pending:0,waiting_frames:0,submitted:5,completed:5,deferred:97,worker_payloads:95,shutdown_payloads:2,min_release_frames:2},
   workers_remaining:0,protocol_finish_ack:true,...overrides};
  const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
  if(display)env.NWNANALOG_ALLOY_DISPLAY_CHECK='1';
  if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
- runInNewContext(check[0],{process:{env},chatTrial,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
+ runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,
+  flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
+  levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
+  voiceMenuTrial:false,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
   identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
  return report;
 }
@@ -140,6 +153,9 @@ test('ordinary close cannot satisfy an Alloy smoke check, and Alloy cannot claim
  const passed=receipt();
  assert.equal(passed.success,true);
  assert.equal(passed.alloyLiveCheck.success,true);
+ assert.equal(passed.alloyAreaCheck.complete,true);
+ for(const absent of [{areas:[]},{entryPlayerArrivals:[]}])assert.equal(receipt({},true,absent).success,false);
+ assert.equal(receipt({entry_player_arrivals:[]}).success,false);
  assert.equal(passed.denseRendererCheck,undefined);
  for(const fault of [{alloy_renderer:false},{custom_renderer:true},{alloy_live_check:null},{alloy_live_check:{success:1}},
   {alloy_live_check:{success:false},dense_renderer_check:{success:true}},{success:false},{clean_exit:false},
