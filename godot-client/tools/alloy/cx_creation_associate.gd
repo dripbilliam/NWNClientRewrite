@@ -37,6 +37,13 @@ func setup(creator, frontend, text, base_catalog) -> void:
 	popup.setup(creator, frontend, text, base_catalog, self)
 	popup.finished.connect(_popup_result)
 
+func configure_level(stage: String) -> void:
+	super.configure_level(stage)
+	popup.configure_level(stage)
+
+func level_notice():
+	return popup if not level_stage.is_empty() and modal_active and popup.is_current() else null
+
 func set_modal_owner(order, kind: String = "") -> void:
 	super.set_modal_owner(order, kind)
 	if is_instance_valid(popup): popup.set_modal_owner(order, "other")
@@ -46,7 +53,7 @@ func set_context(value: Dictionary, active_text, ticket: Array) -> void:
 	dismiss()
 	scope = ticket.duplicate()
 	data_text = active_text
-	catalog = _creator.ui.catalog
+	if level_stage.is_empty(): catalog = _creator.ui.catalog
 	state = State.new()
 	state.configure(value.get("choices", {}), value.get("storedType"), value.get("name"))
 	record_index = 0
@@ -83,6 +90,8 @@ func dismiss() -> void:
 	super.dismiss()
 	_entering = false
 	generating = false
+	_accept_selection = -1
+	_seed_name = false
 	name_revision += 1
 	preview_serial += 1
 	_clear_preview()
@@ -139,7 +148,14 @@ func name_result(value: Dictionary, ticket: Array, request_revision: int, accept
 	generating = false
 	if not value.get("ready", false) or not value.get("name") is String or value.name.is_empty(): return true
 	if not _valid_name(value.name):
-		_reject_edit(true)
+		# A Level Up name can arrive after focus has left the editor.
+		# Publish the refusal on the original field with the next placement.
+		if level_stage == "associate":
+			_rejected = 1 << FIRST_EDIT
+			_seed_name = true
+			presented = false
+		else:
+			_reject_edit(true)
 		return false
 	state.set_name(value.name)
 	_seed_name = true

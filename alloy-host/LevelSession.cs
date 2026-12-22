@@ -66,9 +66,11 @@ public static unsafe partial class LiveClient
 
     private static void OpenLevelNotice(int parentView, int view, int role)
     {
-        if (!RequireLevel(parentView).CanOpenLevelNotice(role) || _levelNotice != null ||
+        var parent = RequireLevel(parentView);
+        if (!parent.CanOpenLevelNotice(role) || _levelNotice != null ||
             view <= _levelNoticeRetired || view <= (_loginPanel?.View ?? _loginRetired))
             throw new InvalidOperationException("Invalid level-up notice admission.");
+        parent.BlurEditors();
         _levelNotice = new LiveArea.BrowserPanel(_resources!, view, role);
         _levelShown = false;
     }
@@ -96,9 +98,13 @@ public static unsafe partial class LiveClient
         // The level-up ticket survives a modal or a rebuild of the player's
         // equipment. Only a new presentation may admit the new root for hits.
         _levelRoot = default;
-        if (_levelPanel == null || LevelCovered || area != _levelArea) return;
-        DbId root = area.LevelRoot(_levelActor);
-        if (root.IsNull) return;
+        if (_levelPanel == null) return;
+        DbId root = !LevelCovered && area == _levelArea ? area.LevelRoot(_levelActor) : default;
+        if (root.IsNull)
+        {
+            _levelPanel.BlurEditors();
+            return;
+        }
         RequireLevel(_levelPanel.View).RequestView();
         _levelNotice?.RequestView();
         _levelRoot = root;

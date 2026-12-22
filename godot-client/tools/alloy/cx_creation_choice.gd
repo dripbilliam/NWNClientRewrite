@@ -84,11 +84,19 @@ func level_input(event: InputEvent) -> bool:
 		return input(event) or event is InputEventMouse or event is InputEventKey
 	# For ordinary panels, outside input still
 	# reaches the HUD unless a press or scrollbar drag started here.
+	# A live edit owns its keystrokes through a list refresh. Input checks
+	# the CX presentation before sending edits, including repeats.
+	if event is InputEventKey and _is_edit(_focus):
+		input(event)
+		return true
 	if not available(): return false
 	if event is InputEventKey: return event.keycode == KEY_ESCAPE and input(event)
 	if not event is InputEventMouse: return false
 	var hit := pick(event.position)
 	var claimed := _held >= 0 or hit >= 0 or slot_bounds(PANEL).has_point(event.position)
+	if not claimed and _is_edit(_focus) and event is InputEventMouseButton \
+			and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_focus = -1
 	if claimed or event is InputEventMouseMotion: _pointer_hit(event, hit)
 	return claimed
 

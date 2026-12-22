@@ -3,6 +3,7 @@ extends "res://tools/alloy/level_feats_check.gd"
 ## Feats. The Wizard's active spellbook keeps existing spells off both lists.
 const Layout = preload("res://systems/native_data/creation_spells_layout.gd")
 
+var spend := false
 var _baseline: Array = []
 var _other := -1
 
@@ -49,6 +50,31 @@ func _level(session, pane, level: int) -> String:
 		return "Level Spells tab missed"
 	return ""
 
+func _spend(session, pane, native: Dictionary, state, evidence: Dictionary) -> String:
+	var model: Dictionary = pane.model
+	var ids: Array = evidence.added
+	var expected := _baseline.duplicate(true)
+	expected[evidence.level].append_array(ids)
+	if model.level != evidence.level or state.known != expected or model.remaining != evidence.remaining - ids.size() \
+			or model.known.map(func(entry): return entry.id) != ids:
+		return "Wizard's draft spellbook differs from the requested additions"
+	if model.remaining == 0:
+		if not model.canAccept or not pane._is_button(0): return "Completed Wizard spells could not be accepted"
+		evidence.spent = ids.size()
+		evidence.step = "accept"
+		return ""
+	for index in model.available.size():
+		var entry: Dictionary = model.available[index]
+		if not entry.enabled or entry.name.strip_edges().is_empty() or entry.id in ids: continue
+		# Use the same native arrow and scroll path as the refund check.
+		evidence.step = "grant"
+		var issue := _row(session, pane, native, index, evidence)
+		if not issue.is_empty(): return issue
+		if evidence.step == "granted": ids.append(entry.id)
+		evidence.step = "spending"
+		return ""
+	return "No named spell available for the remaining Wizard choice"
+
 func advance(session, pane, draw: Dictionary, controls: Dictionary, evidence: Dictionary) -> String:
 	var draft = pane._creator.source_runtime.source_owner
 	var state = draft.spells.state
@@ -80,6 +106,7 @@ func advance(session, pane, draw: Dictionary, controls: Dictionary, evidence: Di
 		if not issue.is_empty(): return issue
 		return _level(session, pane, _other)
 	if state.baseline != _baseline: return "A pick changed the Wizard's baseline book"
+	if evidence.step == "spending": return _spend(session, pane, native, state, evidence)
 	if evidence.step == "other":
 		if model.level != _other or not model.known.is_empty() or state.known != _baseline or model.remaining != evidence.remaining:
 			return "Level change exposed a protected Wizard spell or changed the budget"
@@ -111,6 +138,10 @@ func advance(session, pane, draw: Dictionary, controls: Dictionary, evidence: Di
 			evidence.removed = true
 			evidence.baselineProtected = true
 			evidence.afterRemove = model.remaining
-			evidence.step = "cancel"
+			if spend:
+				evidence.added = []
+				evidence.step = "spending"
+			else:
+				evidence.step = "cancel"
 		_: return "Unexpected Level Spells step"
 	return ""

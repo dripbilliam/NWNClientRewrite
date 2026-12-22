@@ -42,8 +42,16 @@ func _owns_ticket() -> bool:
 	if not is_instance_valid(_chooser) or not art_ready() or scope.is_empty(): return false
 	# The parent owns the level-up request. The modal has a narrower ticket
 	# for that exact row, retained only while the parent's model is current.
-	if not level_stage.is_empty() and (_chooser.level_stage != level_stage or catalog != _chooser.catalog \
-			or (role != INFO and not (level_stage == "feats" and role == GROUP))): return false
+	if not level_stage.is_empty():
+		if _chooser.level_stage != level_stage or catalog != _chooser.catalog: return false
+		match level_stage:
+			"associate":
+				if role != OK_SCROLL: return false
+			"feats":
+				if role not in [INFO, GROUP]: return false
+			"spells":
+				if role != INFO: return false
+			_: return false
 	return _chooser.popup == self and _chooser.is_current() and (role == OK_SCROLL or not _chooser.busy) \
 			and _chooser.popup_identity == scope and data_text == _chooser.data_text
 

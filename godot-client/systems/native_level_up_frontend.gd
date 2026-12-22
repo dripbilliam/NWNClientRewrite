@@ -25,7 +25,8 @@ const ALLOY_PAGES = {
 	"feats": preload("res://tools/alloy/cx_creation_feats.gd"),
 	"spells": preload("res://tools/alloy/cx_creation_spells.gd"),
 	"domains": preload("res://tools/alloy/cx_creation_domains.gd"),
-	"school": preload("res://tools/alloy/cx_creation_school.gd")
+	"school": preload("res://tools/alloy/cx_creation_school.gd"),
+	"associate": preload("res://tools/alloy/cx_creation_associate.gd")
 }
 var alloy_owner
 var painter
@@ -84,11 +85,11 @@ func configure_owners(order,surfaces) -> void:
 # 8e36d0 and 9c69a0 activate an ordinary panel. Its own child
 # window can still require a modal lease.
 func level_panel_only(key: String,pane) -> bool:
-	return key in ["attributes","spells","domains","school"] and panes.get(key) == pane
+	return key in ["attributes","spells","domains","school","associate"] and panes.get(key) == pane
 
 func bind_modal(key: String,pane) -> void:
 	if alloy_owner != null and level_panel_only(key,pane):
-		if key == "spells":
+		if key in ["spells","associate"]:
 			pane.popup.set_modal_owner(modal_order,"other")
 			if is_instance_valid(modal_surfaces): modal_surfaces.bind_layer(pane.popup,self)
 		return
@@ -111,7 +112,7 @@ func alloy_dialog():
 
 func alloy_notice():
 	var pane = alloy_dialog()
-	return pane.level_notice() if pane != null and stage in ["feats","spells"] else null
+	return pane.level_notice() if pane != null and stage in ["feats","spells","associate"] else null
 
 func ensure_pane(key: String):
 	if panes.has(key):return panes[key]
@@ -126,6 +127,9 @@ func ensure_pane(key: String):
 			"skills","feats","spells":
 				pane.finished.connect(middle_result.bind(key))
 				pane.action_requested.connect(middle_action.bind(key))
+			"associate":
+				pane.finished.connect(child_result.bind(key))
+				pane.action_requested.connect(associate_action)
 			"domains","school":
 				pane.finished.connect(child_result.bind(key))
 				pane.recommendation_requested.connect(post_recommendation.bind(key))
@@ -234,7 +238,8 @@ func present_child(key: String,model: Dictionary,recommended: bool,active_text,a
 	#9c69a0 activates these post-feat children through CGuiPanel::Activate;
 	# they do not receive a fabricated modal-array registration here.
 	if alloy_owner != null and ALLOY_PAGES.has(key):
-		pane.set_context(model,recommended,active_text,ticket)
+		if key == "associate": pane.set_context(model,active_text,ticket)
+		else: pane.set_context(model,recommended,active_text,ticket)
 		pane.open_choice()
 		return
 	if key=="domains":pane.set_context(model,recommended,active_text,art,ticket)

@@ -15,6 +15,8 @@ class ActiveText extends RefCounted:
 	var source
 	func raw(value: Variant) -> String:return source.raw(value)
 	func rich(value: Dictionary,id: int=-1):return source.rich(value,id)
+	func resolve(value: Variant,id: int) -> String:return source.resolve(value,id)
+var engine_text:=false
 var assets
 var projection
 var names
@@ -33,8 +35,9 @@ var pending_name: Dictionary={}
 var failure:=""
 var failure_kind:=""
 var diagnostics: Dictionary={}
-func configure(catalog,active_tables: Dictionary,active_text,ticket: Array,cache_path: String="") -> void:
+func configure(catalog,active_tables: Dictionary,active_text,ticket: Array,cache_path: String="",use_engine_text:=false) -> void:
 	if closed:return
+	engine_text=use_engine_text
 	retire();scope=ticket.duplicate();tables=active_tables.duplicate();text=active_text;failure="";failure_kind="";diagnostics={}
 	if scope.is_empty() or catalog==null or text==null:failure="Active mode1 associate resources are unavailable.";return
 	if not is_instance_valid(assets):assets=Assets.new();add_child(assets);assets.maximum_workers=2;assets.completed.connect(received)
@@ -85,7 +88,7 @@ func projected() -> void:
 		return
 	var view:=ActiveText.new();view.tables=tables;view.revision=int(text.revision);view.source=text
 	var rules:=Game.new();rules.text=view
-	var model:=Preview.compose(template,projection.result,text,rules,int(text.revision));diagnostics.projection=projection.snapshot()
+	var model:=Preview.compose(template,projection.result,text,rules,int(text.revision),engine_text);diagnostics.projection=projection.snapshot()
 	preview_ready.emit(model,scope.duplicate(),int(pending.selection))
 func generate(value: Dictionary,ticket: Array) -> void:
 	if not current(ticket) or not value.get("revision") is int:return

@@ -25,7 +25,12 @@ public static unsafe partial class LiveClient
 
     private static LiveArea.BrowserPanel RequireBrowser(int view, bool presented = false, bool allowLevel = false)
     {
-        if (allowLevel && (_levelPanel?.View == view || _levelNotice?.View == view)) return RequireLevel(view);
+        if (allowLevel && (_levelPanel?.View == view || _levelNotice?.View == view))
+        {
+            var level = RequireLevel(view);
+            if (presented && !BrowserPresented(level)) throw new InvalidOperationException("Unpresented level-up window.");
+            return level;
+        }
         if (_loginPanel?.View == view) return RequireLogin(view, presented);
         RequirePregame(_preMain?.View ?? _preBrowser?.View ?? -1);
         var panel = _preNotice?.View == view ? _preNotice : _preBrowser;
@@ -255,14 +260,14 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreRecordBegin(int view, int page, int enabled, byte* title, byte* portrait)
     {
-        try { RequireBrowser(view).BeginRecord(page, enabled, Text(title), Text(portrait)); return 0; }
+        try { RequireBrowser(view, allowLevel: true).BeginRecord(page, enabled, Text(title), Text(portrait)); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreRecordField(int view, byte* hook, byte* text)
     {
-        try { RequireBrowser(view).AddRecordField(Text(hook), Text(text)); return 0; }
+        try { RequireBrowser(view, allowLevel: true).AddRecordField(Text(hook), Text(text)); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -272,7 +277,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (length < 0 || data == null && length != 0) throw new ArgumentOutOfRangeException(nameof(length));
-            RequireBrowser(view).AddRecordDetails(Text(font), new ReadOnlySpan<byte>(data, length));
+            RequireBrowser(view, allowLevel: true).AddRecordDetails(Text(font), new ReadOnlySpan<byte>(data, length));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -283,7 +288,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            RequireBrowser(view).AddRecordRow(page, index, definition, Text(label), Text(icon), Text(value), lostAbilities);
+            RequireBrowser(view, allowLevel: true).AddRecordRow(page, index, definition, Text(label), Text(icon), Text(value), lostAbilities);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -295,7 +300,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (length < 0 || payload == null && length != 0) throw new ArgumentOutOfRangeException(nameof(length));
-            RequireBrowser(view).SetRecordDescription(page, index, definition, new ReadOnlySpan<byte>(payload, length));
+            RequireBrowser(view, allowLevel: true).SetRecordDescription(page, index, definition, new ReadOnlySpan<byte>(payload, length));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -405,7 +410,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (clipboard == null || context == 0) throw new ArgumentNullException(nameof(clipboard));
-            string? refusal = RequireBrowser(view, true).Input(Text(action), Text(text), value, mods, out string? copy);
+            string? refusal = RequireBrowser(view, true, allowLevel: true).Input(Text(action), Text(text), value, mods, out string? copy);
             if (refusal != null)
             {
                 // Only the admission verdict crosses the boundary on a rejected edit.
@@ -425,7 +430,7 @@ public static unsafe partial class LiveClient
         try
         {
             string action = Text(mode);
-            RequireBrowser(view, action != "up").Pointer(x, y, action);
+            RequireBrowser(view, action != "up", allowLevel: true).Pointer(x, y, action);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -437,7 +442,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (length == null) throw new ArgumentNullException(nameof(length));
-            string result = RequireBrowser(view, true).Content(slot);
+            string result = RequireBrowser(view, true, allowLevel: true).Content(slot);
             *length = checked(Encoding.UTF8.GetByteCount(result) + 1);
             if (output != null)
             {

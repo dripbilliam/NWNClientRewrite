@@ -82,7 +82,8 @@ func ensure_associate_jobs(ticket: Array) -> bool:
 	if active_catalog==null or frontend==null:return false
 	if not is_instance_valid(associate_jobs):
 		associate_jobs=AssociateJobs.new();frontend.add_child(associate_jobs);associate_jobs.preview_ready.connect(associate_preview);associate_jobs.name_ready.connect(associate_name)
-	if not associate_jobs.current(ticket):associate_jobs.configure(active_catalog,tables,text,ticket,asset_cache_path)
+	if not associate_jobs.current(ticket):
+		associate_jobs.configure(active_catalog,tables,text,ticket,asset_cache_path,frontend.get("alloy_owner")!=null)
 	return associate_jobs.current(ticket) and is_instance_valid(associate_jobs.assets)
 func begin(value: Dictionary,owner_identity: Array,active_tables: Dictionary,active_text,active_art) -> Dictionary:
 	close();reason="Private level-up begin context is unavailable."
