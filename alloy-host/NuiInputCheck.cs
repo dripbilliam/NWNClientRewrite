@@ -422,6 +422,7 @@ internal static class NuiInputCheck
                 ServerNuiCheck.CheckDragLifetime(vk, scene, log, juiPath,
                     Path.Combine(Path.GetDirectoryName(childPath)!, "session.json"));
                 CheckItemMenuInput(log, keyPath);
+                CheckCardOwner(log);
             }
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
         }
@@ -430,6 +431,29 @@ internal static class NuiInputCheck
             NuiFlush.StandaloneLive || FrameDelta.Ready)
             throw new InvalidOperationException("The NUI preview retained its device or window.");
         return "NUI verified for two native owners with CX window policy, widget hits, one native button press, a submitted resource label and an empty frame each.";
+    }
+
+    private static void CheckCardOwner(ExtenderLog log)
+    {
+        static ServerNuiSession Connect(ExtenderLog logger)
+        {
+            var session = new ServerNuiSession(logger,
+                _ => throw new InvalidOperationException("Unexpected card text lookup."), _ => false);
+            session.StartHeld(logger);
+            return session;
+        }
+        static string Versions() => string.Join(",", Capabilities.Collect("0")
+            .Where(pair => pair.Name == "cx_cap_card").Select(pair => pair.Value));
+        var before = CX.Ui.UiHost.Windows.ToArray();
+        using (var first = Connect(log))
+        {
+            new CX.Services.Cards.CardService().Initialize(log, null!);
+            var window = CX.Ui.UiHost.Windows.Except(before).Single();
+            Console.WriteLine($"NUI cards first layer={window.Layer} announced=[{Versions()}] aur={AurTex.Ready}");
+            CX.Ui.UiHost.Unregister(window);
+        }
+        using var next = Connect(log);
+        Console.WriteLine($"NUI cards reconnect windows={CX.Ui.UiHost.Windows.Except(before).Count()} announced=[{Versions()}]");
     }
 
     private static void CheckItemMenuInput(ExtenderLog log, string keyPath)

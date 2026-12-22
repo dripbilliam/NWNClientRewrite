@@ -13,7 +13,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
     private readonly Func<uint, string> _text;
     private readonly string _name;
     private readonly Dictionary<JsonElement, int> _identities = [];
-    private int _lastIdentity;
+    private readonly Func<int> _nextIdentity;
     private nint _native;
     private bool _opened, _closing, _unfocusDetached;
     private bool? _collapsed;
@@ -24,10 +24,11 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
     internal Action<string, int, Bounds>? InspectWidget;
     internal Action<nint, nint>? Retired;
 
-    internal ServerNuiBody(ServerNuiWindow window, Func<uint, string> text)
+    internal ServerNuiBody(ServerNuiWindow window, Func<uint, string> text, Func<int> nextIdentity)
     {
         _window = window;
         _text = text;
+        _nextIdentity = nextIdentity;
         _name = "JsonWindow::" + (window.Id.Length == 0 ? window.Token.ToString() : window.Id);
         if (window.Headless) return;
         if (window.Root.ValueKind != JsonValueKind.Object || _name.Contains('\0'))
@@ -51,7 +52,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
     private int Identity(JsonElement element)
     {
         if (!_identities.TryGetValue(element, out int id))
-            _identities.Add(element, id = checked(++_lastIdentity));
+            _identities.Add(element, id = _nextIdentity());
         return id;
     }
 

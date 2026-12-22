@@ -1268,6 +1268,10 @@ internal static class ServerNuiCheck
         if (session.Next() != null) throw new InvalidOperationException("A stale click survived token reuse.");
         if (Down()) throw new InvalidOperationException("A native press survived token reuse.");
         Step();
+        if (!NuiHitTest.TryGet(out var again) || !again.Token().SequenceEqual("third"u8) ||
+            again.Element == hit.Element || again.Element == 0 || hit.Element == 0)
+            throw new InvalidOperationException("Card target still identifies a retired element.");
+        Console.WriteLine($"NUI cards child element before={hit.Element} after={again.Element}");
         // Press and release between draws. A single click must survive.
         session.Pointer(x, y, Left, true, 0);
         session.Pointer(x, y, Left, false, 0);

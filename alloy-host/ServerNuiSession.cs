@@ -20,6 +20,10 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private readonly Func<uint, string> _text;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private long _lastSerial;
+    // CX caches card targets by element, row and image across windows.
+    // Each admitted element keeps a distinct identity for this connection.
+    private int _lastElement;
+    private int NextElement() => checked(++_lastElement);
     private bool _closed, _visible, _layoutChanged;
     private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
     private int _mouseX, _mouseY;
@@ -205,7 +209,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 if (_windows.Remove(token, out var old)) old.Dispose();
                 var window = new ServerNuiWindow(_owner.Live.Context, token, serial, id, json,
                     (body, close) => _outbound.Enqueue((token, serial, body, close)));
-                try { _windows.Add(token, new ServerNuiBody(window, _text) { Retired = RetireInput }); }
+                try { _windows.Add(token, new ServerNuiBody(window, _text, NextElement) { Retired = RetireInput }); }
                 catch { window.Dispose(); throw; }
                 _lastSerial = serial;
                 break;
