@@ -81,7 +81,21 @@ static func _hover(check, visit: Dictionary, button: Button, model: String, labe
 		var panel: Variant = stats.get("partyPanel")
 		if stats.get("generation") != visit.generation or stats.get("faults") != 0 or not panel is Dictionary \
 				or panel.scene != scene or panel.owner != world.controlled_id or not panel.capture or not panel.has("tooltip"):
-			return "Invalid CX scene during party tooltip " + str(panel)
+			# Keep the last successful owner and the admission gates at the failing
+			# draw. A missing stats reply and a retired panel both read as null.
+			result.ownerFailure = {"expected": scene, "priorPresent": previous,
+				"reported": stats.has("partyPanel"), "presents": stats.get("presents"),
+				"generation": stats.get("generation"), "faults": stats.get("faults"),
+				"window": window.visible, "mode": window.mode, "presentation": ui.presentation_enabled,
+				"admitted": ui.presentation_admitted, "suspended": ui.gui_suspended,
+				"desired": world.desired.has(world.controlled_id), "view": party.view_id,
+				"available": not party.rows.is_empty() and party.rows[0].available,
+				"shown": party.is_visible_in_tree(), "pending": party.art_pending,
+				"layout": desktop.party_frame.layout_ready, "artError": not party.art_error.is_empty()}
+			if panel is Dictionary:
+				result.ownerFailure.panel = {"scene": panel.get("scene"), "owner": panel.get("owner"),
+					"capture": panel.get("capture"), "tooltipField": panel.has("tooltip")}
+			return "Invalid CX scene during party tooltip " + model + " " + str(result.ownerFailure)
 		if stats.presents <= previous: continue
 		previous = stats.presents
 		var info: Dictionary = party.active_alloy_tooltip()

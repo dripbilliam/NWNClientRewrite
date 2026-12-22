@@ -59,7 +59,7 @@ if($dmPopupTrial -and (-not $AlloyLiveCheck -or -not $LocalOnly -or $Server -cne
    $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
    $DetailedProfiling -cne 'off' -or $ShadowLights -ne 4 -or
    (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
-      $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_DM_CHECK'
+      $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DISPLAY_CHECK'
    }))){throw 'DM naming requires its own isolated solo trial.'}
 $levelClassTrial = $env:NWNANALOG_ALLOY_LEVEL_CHECK -ceq '1'
 $levelSubmitTrial = $env:NWNANALOG_ALLOY_LEVEL_SUBMIT -ceq '1'

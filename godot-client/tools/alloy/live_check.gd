@@ -767,6 +767,14 @@ func _check_window_changes(visit: Dictionary) -> bool:
 	var world = session.world
 	var renderer = session._alloy_renderer
 	var original := window.current_screen
+	# The private HUD trial sends keys without the click that normally restores
+	# focus. Only renew focus that this trial already held before minimizing.
+	var focus_after_restore := result.has("hudFocus")
+	if focus_after_restore:
+		if not window.has_focus():
+			_fail("Private HUD needs its initial keyboard focus before display changes")
+			return false
+		visit.windowFocus = {"lost": false, "requested": false, "restored": false}
 	var pos := window.position
 	var size := window.size
 	var other := original
@@ -818,6 +826,11 @@ func _check_window_changes(visit: Dictionary) -> bool:
 			if state.faults or state.skipped or state.generation != visit.generation or state.frames != state.presents:
 				issue = "Lost an Alloy frame during " + stage
 				break
+			# The minimize notification can trail the first restored draws.
+			# Count input only after observing the old focus leave this window.
+			if focus_after_restore and stage in ["minimize", "restore"] and not visit.windowFocus.lost and not window.has_focus():
+				visit.windowFocus.lost = true
+				visit.windowFocus.releaseStage = stage
 			if stage == "minimize":
 				if window.mode != mode or state.surfaceVisible or window.transparent_bg:
 					stable = 0
@@ -840,6 +853,18 @@ func _check_window_changes(visit: Dictionary) -> bool:
 					or (stage == "restore" and (window.size != size or window.position != pos)):
 				stable = 0
 				continue
+			if stage == "restore" and focus_after_restore:
+				var chat = session.gameplay_ui.chat
+				if state.presents <= start or not visit.windowFocus.lost: continue
+				visit.windowFocus.window = window.has_focus()
+				visit.windowFocus.chat = chat.active() and chat._focused
+				if not visit.windowFocus.window and not visit.windowFocus.requested:
+					visit.windowFocus.requested = true
+					window.grab_focus()
+				visit.windowFocus.restored = visit.windowFocus.window and visit.windowFocus.chat
+				if not visit.windowFocus.restored:
+					stable = 0
+					continue
 			if state.presents == last: continue
 			last = int(state.presents)
 			stable += 1
@@ -853,7 +878,20 @@ func _check_window_changes(visit: Dictionary) -> bool:
 				if stock_ok == cx_ok or not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id \
 						or (cx_ok and (hud.issued == null or hud.issued < 4)) or (stock_ok and hud.issued != null) \
 						or Rect2i(hud.x, hud.y, hud.width, hud.height) != Rect2i(PartyLayout.panel_rect(window.get_visible_rect())):
-					issue = "Lost the native player panel during " + stage + " " + str(hud)
+					# DbGui.LastIssued belongs only to the final stock view. A
+					# later map or dialog can leave the party count unattributed.
+					var reported := []
+					for key in ["actionQueue", "effectBar", "characterSheet", "journal", "players",
+							"compass", "mapPanel", "mapNote", "store", "barter", "invitation", "examine",
+							"dmCreator", "dmChooser", "editPopup", "conversation", "levelPanel", "levelNotice"]:
+						if state.get(key) != null: reported.append(key)
+					var map = session.gameplay_ui.desktop.area_map
+					visit.windowHudFailure = {"stage": stage, "otherPanels": reported,
+						"mapVisible": is_instance_valid(map) and map.visible,
+						"mapWanted": is_instance_valid(map) and map.wanted,
+						"stockBar": stock_ok, "customBar": cx_ok, "focus": window.has_focus(),
+						"panel": hud, "expectedRect": str(PartyLayout.panel_rect(window.get_visible_rect()))}
+					issue = "Could not verify the native HUD during " + stage + " " + str(visit.windowHudFailure)
 					break
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
@@ -867,6 +905,8 @@ func _check_window_changes(visit: Dictionary) -> bool:
 		if not issue.is_empty(): break
 		if stable < (6 if stage == "minimize" else 24):
 			issue = "No stable Alloy presentation after %s at %s on display %d" % [stage, window.size, window.current_screen]
+			if stage == "restore" and focus_after_restore and not visit.windowFocus.restored:
+				issue = "Private HUD focus did not return after restore " + str(visit.windowFocus)
 			break
 	if not issue.is_empty():
 		window.mode = Window.MODE_WINDOWED

@@ -6,7 +6,8 @@ param([ValidatePattern('^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$')]
       [switch]$Pointer,
       [switch]$Transfer,
       [switch]$Recovery,
-      [switch]$StagedTerrain)
+      [switch]$StagedTerrain,
+      [switch]$Display)
 if ($Recovery -and !$Transfer) { throw '-Recovery requires -Transfer.' }
 $ErrorActionPreference = 'Stop'
 $client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -52,12 +53,13 @@ enabled = true
 "@ | Set-Content -LiteralPath (Join-Path $homePath 'settings.tml') -Encoding utf8
 $previous = @{}
 foreach ($key in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK',
-                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL','NWNANALOG_STREAM_TRIAL','NWNANALOG_MOUSE_TRIAL','NWNANALOG_TRANSFER_TRIAL','NWNANALOG_TRANSFER_RECOVERY') {
+                  'NWNANALOG_ALLOY_DISPLAY_CHECK','NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL','NWNANALOG_STREAM_TRIAL','NWNANALOG_MOUSE_TRIAL','NWNANALOG_TRANSFER_TRIAL','NWNANALOG_TRANSFER_RECOVERY') {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $owned = $null
 $repository = $null
 try {
+    $env:NWNANALOG_ALLOY_DISPLAY_CHECK = if ($Display) { '1' } else { '0' }
     $env:NWNANALOG_MOUSE_TRIAL = if ($Pointer) { '1' } else { '0' }
     $env:NWNANALOG_STREAM_TRIAL = $Streaming.ToLowerInvariant()
     if ($Streaming -eq 'Off') {
@@ -176,6 +178,16 @@ try {
             $proof.resident -ne $proof.requested -or $proof.held -ne 0 -or $proof.textures -lt 1 -or
             ($proof.busyVertices -gt 0) -ne $proof.enabled -or ($proof.completeVertices -gt 0) -ne $proof.enabled -or
             $proof.cleared -ne $proof.enabled) {throw 'Incomplete CX resident texture or streaming bar evidence.'}
+    }
+    if ($Display) {
+        $changes = $live.visits[0].windowChanges
+        if (!$live.visits[0].windowFocus.lost -or !$live.visits[0].windowFocus.restored -or
+            ($changes.stage -join ',') -ne 'move,maximize,fullscreen,minimize,restore' -or
+            $changes[3].visible -or $changes[3].presents -ne 0 -or $changes[3].stable -lt 6 -or
+            ($changes[0,1,2,4] | Where-Object {!$_.visible -or !$_.aligned -or $_.partyScene -le 0 -or
+                $_.faults -or $_.shadows -ne 4 -or $_.stable -lt 24})) {
+            throw 'Missing party panel or presentation evidence across window transitions.'
+        }
     }
     $trial = $live.visits[0].dmPrompt
     if (!$trial.notice.success -or $trial.notice.label -or $trial.notice.rejected -ne 1 -or
