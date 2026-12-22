@@ -49,17 +49,20 @@ public static unsafe partial class LiveClient
     public static int CxChatBegin(int generation, long view, int* keys, int count,
         delegate* unmanaged<long, uint, byte*, int, int> nuiLabel,
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
-        delegate* unmanaged<long, uint, byte*, int, int> label)
+        delegate* unmanaged<long, uint, byte*, int, int> label,
+        delegate* unmanaged<long, int, byte*, int, int*, int*, int> lookRow,
+        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon)
     {
         try
         {
             RequireOwner();
-            if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null)
+            if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
+                lookRow == null || lookIcon == null)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
-                _chat = new ChatConnection(view, nuiLabel, area, label);
+                _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -303,7 +306,7 @@ public static unsafe partial class LiveClient
 
 // The roster and connection are gameplay data. Chat windows, the message
 // history, filtering, the edit buffer and recipient choice stay in CX.
-internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, ChatService.IStandaloneFacts
+internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInput, ChatService.IStandaloneFacts
 {
     private readonly delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> _area;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _label;
@@ -322,10 +325,14 @@ internal sealed unsafe class ChatConnection : ChatService.IStandaloneInput, Chat
 
     internal ChatConnection(long view, delegate* unmanaged<long, uint, byte*, int, int> nuiLabel,
         delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
-        delegate* unmanaged<long, uint, byte*, int, int> label)
+        delegate* unmanaged<long, uint, byte*, int, int> label,
+        delegate* unmanaged<long, int, byte*, int, int*, int*, int> lookRow,
+        delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon)
     {
         View = view;
         _nuiLabel = nuiLabel;
+        _lookRow = lookRow;
+        _lookIcon = lookIcon;
         _area = area;
         _label = label;
     }

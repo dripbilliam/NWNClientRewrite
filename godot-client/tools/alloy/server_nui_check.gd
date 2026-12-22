@@ -84,6 +84,9 @@ func _interact(ui, native: Dictionary) -> void:
 			if OS.get_environment("NWNANALOG_ALLOY_NUI_ITEM_CHECK") == "1":
 				result.item = {"bound":probe.itemBound, "uses":probe.itemUses, "width":probe.itemWidth, "height":probe.itemHeight}
 				if not probe.itemBound or probe.itemUses < 2: return
+			if OS.get_environment("NWNANALOG_ALLOY_NUI_LOOK_CHECK") == "1":
+				result.look = {"uses":probe.lookUses, "width":probe.lookWidth, "height":probe.lookHeight}
+				if probe.lookUses < 2: return
 		"watch":
 			if not probe.watched: return
 		"replacement":

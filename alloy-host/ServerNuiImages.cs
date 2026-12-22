@@ -47,8 +47,9 @@ internal sealed unsafe partial class ServerNuiBody
 
     private NativeImage InstalledImage(string name, JsonElement region, int index)
     {
-        if (name.StartsWith('@') && !name.StartsWith(ImageNames.Item, StringComparison.Ordinal))
-            throw new NotSupportedException("Special NUI images require the CX look or model service.");
+        if (name.StartsWith('@') && !name.StartsWith(ImageNames.Item, StringComparison.Ordinal) &&
+            !name.StartsWith(ImageNames.Look, StringComparison.Ordinal))
+            throw new NotSupportedException("Special NUI images require the CX model service.");
         if (!UiHostService.StandaloneActive || !RadialIcons.Standalone)
             throw new InvalidOperationException("Server NUI images require the active CX icon catalog.");
 
@@ -106,7 +107,7 @@ internal sealed unsafe partial class ServerNuiBody
             else
             {
                 nk_image(ctx, data);
-                if (InspectItem != null && id == "item_pic" && _itemImages.TryGetValue(image, out var item) &&
+                if (InspectItem != null && (id is "item_pic" or "look_pic") && _itemImages.TryGetValue(image, out var item) &&
                     item.Known && item.Resolve(out int width, out int height) == data.Handle)
                     InspectItem(image, width, height);
             }

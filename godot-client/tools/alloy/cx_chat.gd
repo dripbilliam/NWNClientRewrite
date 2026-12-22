@@ -10,6 +10,7 @@ const Log = preload("res://systems/server_chat.gd")
 const Codec = preload("res://systems/native_data/native_text_encoding.gd")
 const Binary = preload("res://systems/native_data/binary_data.gd")
 const KEYS := preload("res://tools/alloy/cx_note_input.gd").KEYS
+const Icons := preload("res://tools/alloy/quickbar_icons.gd")
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
@@ -169,6 +170,39 @@ func nui_label(strref: int) -> Variant:
 	if not _attached(): return null
 	var entry: Dictionary = ui.text.fetch_reference(strref)
 	return str(entry.text) if entry.get("found", false) else ""
+
+func nui_look_row(base_item: int) -> Variant:
+	if not _attached() or base_item < 0 or base_item > 0xffff: return null
+	var tables: Dictionary = ui.text.tables
+	var bases: Variant = tables.get("baseitems", {}).get("orderedRows")
+	if not bases is Array: return null
+	var known: bool = base_item < bases.size()
+	var icon := ""
+	if known:
+		if not bases[base_item] is Dictionary: return null
+		icon = str(bases[base_item].get("DefaultIcon", ""))
+	var effects: Variant = tables.get("iprp_visualfx", {}).get("orderedRows")
+	var cloaks: Variant = tables.get("cloakmodel", {}).get("orderedRows")
+	return [known, icon, effects.size() if effects is Array else -1, cloaks.size() if cloaks is Array else -1]
+
+# CX has already parsed and validated the look. Keep the same appearance fields
+# as a network item, including the six channels per part in their original order.
+func nui_look_icon(base_item: int, gender: int, visual_effect: int, models: PackedInt32Array,
+		colors: PackedInt32Array, part_colors: PackedInt32Array) -> Variant:
+	if not _attached() or not is_instance_valid(ui.catalog): return null
+	if base_item < 0 or base_item > 0xffff or gender < 0 or gender > 255 or visual_effect < 0 or visual_effect > 255:
+		return null
+	if models.size() != 19 or colors.size() != 6 or part_colors.size() != 114: return null
+	for model in models:
+		if model < 0 or model > 0xffff: return null
+	for values in [colors, part_colors]:
+		for value in values:
+			if value < 0 or value > 255: return null
+	var parts: Array = []
+	for i in 19:
+		parts.append(Array(part_colors.slice(i * 6, (i + 1) * 6)))
+	return Icons.look_icon(ui, {"baseItem":base_item, "parts":Array(models), "colors":Array(colors),
+		"partColors":parts, "field462":visual_effect}, gender)
 
 func blocks_pointer(point: Vector2) -> bool:
 	if not _attached() or (not ui.presentation_enabled and not ui.conversation.opened): return false

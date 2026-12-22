@@ -228,6 +228,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		elif not custom_tlk_female_absent:custom_tlk_load_failed=true
 		publish_custom_native_family()
 	for name in ["racialtypes","classes","baseitems","armor","itempropdef","iprp_costtable","iprp_paramtable","iprp_damagecost","damagetypes","damagetypegroups","effecticons","traps","encumbrance","capart","parts_robe","cloakmodel","iprp_spells","spells","feat","skills","exptable","domains","ranges","actions","ruleset","hen_familiar","hen_companion","spellschools","masterfeats"]: request_startup_table(name)
+	if alloy_party: request_startup_table("iprp_visualfx")
 	layer=CanvasLayer.new(); layer.layer=10; add_child(layer); controls=Control.new(); controls.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); controls.mouse_filter=Control.MOUSE_FILTER_IGNORE; layer.add_child(controls)
 	if not alloy_party:
 		chat=Chat.new(); controls.add_child(chat); chat.setup(); chat.request.connect(func(message):

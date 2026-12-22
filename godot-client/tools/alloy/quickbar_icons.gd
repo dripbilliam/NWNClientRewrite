@@ -71,13 +71,34 @@ static func custom_item(desktop, generation: int, owner: int, view: int, item_id
 	if error.is_empty(): sent[receipt] = key
 	return error
 
+# CX asks for the icon of an appearance while composing a NUI image. This
+# borrows the session's existing tables and catalog without publishing an item.
+static func look_icon(ui, item: Dictionary, gender_byte: int) -> Variant:
+	var tables: Dictionary = ui.text.tables
+	var base := ItemIcon.row(tables, "baseitems", item.baseItem)
+	if base.is_empty(): return null
+	var kind := ItemIcon.number(base.get("ModelType"), -1)
+	if kind == 3:
+		for table in ["capart", "parts_robe"]:
+			if not tables.get(table, {}).get("orderedRows") is Array: return null
+	if item.baseItem == 80 and not tables.get("cloakmodel", {}).get("orderedRows") is Array: return null
+	var decoder := ItemIcon.new()
+	var plan := decoder.plan_appearance(item, tables, gender_byte)
+	if plan.is_empty(): return []
+	var selected := decoder.select_layers(plan, ui.catalog)
+	if selected.is_empty(): return []
+	var names: Array[String] = []
+	var rows := PackedInt32Array()
+	if not _layers(selected, names, rows).is_empty(): return null
+	return [kind, ItemIcon.number(base.get("InvSlotWidth")), ItemIcon.number(base.get("InvSlotHeight")), names, rows]
+
 # Both CX windows attach the same catalog-backed item to RadialIcons.
 static func publish_item(ui, generation: int, owner: int, view: int, item_id: int,
 		item: Dictionary, gender: int, inventory: bool) -> String:
 	var decoder := ItemIcon.new()
 	var plan := decoder.plan(item, ui.text.tables, gender)
 	if plan.is_empty(): return decoder.failure
-	var selected := decoder.select(plan, ui.catalog)
+	var selected := decoder.select_layers(plan, ui.catalog)
 	if selected.is_empty(): return decoder.failure
 	var names: Array[String] = []
 	var rows := PackedInt32Array()

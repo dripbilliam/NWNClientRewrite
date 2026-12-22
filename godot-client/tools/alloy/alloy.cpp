@@ -53,6 +53,9 @@ using TabArea = int (*)(int64_t, uint32_t, TabObject* (*)(int), float*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
+using NuiLookRow = int (*)(int64_t, int, char*, int, int*, int*);
+using NuiLookIcon = int (*)(int64_t, int, int, int, const uint16_t*, const uint8_t*, const uint8_t*,
+                            int*, int*, int*, char*, int, int32_t*, int, int*);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -264,7 +267,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1399,6 +1402,79 @@ struct PackedInput {
  ~PackedInput() { destructor(kind)(data); }
  PackedInput(const PackedInput&) = delete;
 };
+
+int nui_look_row(int64_t view, int base_item, char* default_icon, int capacity,
+                 int* visual_rows, int* cloak_rows) noexcept {
+ try {
+  if (!current_chat(view) || !default_icon || capacity <= 0 || !visual_rows || !cloak_rows) return -1;
+  Variant base(static_cast<int64_t>(base_item));
+  GDExtensionConstVariantPtr args[] = {base.data};
+  Variant result(*chat_owner, "nui_look_row", args, 1);
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(result, "size", nullptr, 0).integer() != 4)
+   return -1;
+  Variant known(result, 0), icon(result, 1);
+  const auto visual = Variant(result, 2).integer(), cloaks = Variant(result, 3).integer();
+  if (type_of(known.data) != GDEXTENSION_VARIANT_TYPE_BOOL || type_of(icon.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+      visual < -1 || visual > INT_MAX || cloaks < -1 || cloaks > INT_MAX) return -1;
+  const bool found = booleanize(known.data);
+  if (found) {
+   const auto text = Text(icon.data).bytes();
+   if (text.size() >= static_cast<size_t>(capacity)) return -1;
+   std::memcpy(default_icon, text.c_str(), text.size() + 1);
+  }
+  *visual_rows = static_cast<int>(visual);
+  *cloak_rows = static_cast<int>(cloaks);
+  return found ? 1 : 0;
+ } catch (...) { return -1; }
+}
+
+int nui_look_icon(int64_t view, int base_item, int gender, int visual_effect,
+                  const uint16_t* models, const uint8_t* colors, const uint8_t* part_colors,
+                  int* kind, int* w, int* h, char* names, int layer_capacity,
+                  int32_t* rows, int row_capacity, int* row_count) noexcept {
+ try {
+  if (!current_chat(view) || !models || !colors || !part_colors || !kind || !w || !h ||
+      !names || layer_capacity <= 0 || row_capacity < 0 || (row_capacity && !rows) || !row_count) return -1;
+  Variant base(static_cast<int64_t>(base_item)), sex(static_cast<int64_t>(gender)),
+          effect(static_cast<int64_t>(visual_effect));
+  Variant parts(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY), dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY),
+          part_dyes(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
+  for (int i = 0; i < 19; ++i) parts.append(Variant(static_cast<int64_t>(models[i])));
+  for (int i = 0; i < 6; ++i) dyes.append(Variant(static_cast<int64_t>(colors[i])));
+  for (int i = 0; i < 114; ++i) part_dyes.append(Variant(static_cast<int64_t>(part_colors[i])));
+  GDExtensionConstVariantPtr args[] = {base.data, sex.data, effect.data, parts.data, dyes.data, part_dyes.data};
+  Variant result(*chat_owner, "nui_look_icon", args, 6);
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto count = Variant(result, "size", nullptr, 0).integer();
+  if (!count) { *row_count = 0; return 0; }
+  if (count != 5) return -1;
+  const auto type = Variant(result, 0).integer(), width = Variant(result, 1).integer(),
+             height = Variant(result, 2).integer();
+  Variant layers(result, 3), palette(result, 4);
+  if (type < INT_MIN || type > INT_MAX || width <= 0 || width > INT_MAX || height <= 0 || height > INT_MAX ||
+      type_of(layers.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
+      type_of(palette.data) != GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) return -1;
+  const auto n = Variant(layers, "size", nullptr, 0).integer();
+  if (n <= 0 || n > layer_capacity) return -1;
+  PackedInput values(palette.data, as_indices);
+  if (values.count > row_capacity) return -1;
+  std::vector<std::array<char, 17>> slots(static_cast<size_t>(n));
+  for (int i = 0; i < n; ++i) {
+   Variant name(layers, i);
+   if (type_of(name.data) != GDEXTENSION_VARIANT_TYPE_STRING) return -1;
+   const auto bytes = Text(name.data).bytes();
+   if (bytes.size() >= slots[i].size()) return -1;
+   std::memcpy(slots[i].data(), bytes.c_str(), bytes.size() + 1);
+  }
+  for (int i = 0; i < n; ++i) std::memcpy(names + 17ull * i, slots[i].data(), 17);
+  if (values.count) std::memcpy(rows, values.indices(), sizeof(int32_t) * values.count);
+  *kind = static_cast<int>(type);
+  *w = static_cast<int>(width);
+  *h = static_cast<int>(height);
+  *row_count = values.count;
+  return static_cast<int>(n);
+ } catch (...) { return -1; }
+}
 
 // The callback fills the player's pinned buffer. No retained object mirrors.
 int mouse_actor(int64_t view, uint8_t* state, uint32_t* target) noexcept {
@@ -3549,7 +3625,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     return "Invalid CX chat owner";
    PackedInput keys(args[3], as_indices);
    chat_owner.emplace(args[2]);
-   rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label);
+   rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
+                             nui_look_row, nui_look_icon);
    if (rc) chat_owner.reset();
    break;
   }

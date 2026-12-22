@@ -1,0 +1,53 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Services.Nui;
+using CX.Services.Radial;
+
+namespace NWNAnalog.AlloyHost;
+
+// The view already owns the active talk table, catalog and item rules.
+// These are synchronous facts for the current CX call only.
+internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput
+{
+    private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int> _lookRow;
+    private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> _lookIcon;
+
+    public NuiItemIcons.LookRow Row(int baseItem)
+    {
+        const int capacity = 256;
+        byte* resource = stackalloc byte[capacity];
+        int effects, cloaks;
+        int known = _lookRow(View, baseItem, resource, capacity, &effects, &cloaks);
+        if (known is not (0 or 1) || effects < -1 || cloaks < -1)
+            throw new InvalidOperationException("Lost active NUI appearance tables.");
+        string name = known == 0 ? "" : Marshal.PtrToStringUTF8((nint)resource)!;
+        return new(known != 0, name, effects, cloaks);
+    }
+
+    public RadialIcons.IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,
+        ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors)
+    {
+        if (models.Length != 19 || colors.Length != 6 || partColors.Length != 114)
+            throw new ArgumentException("Incomplete appearance fields.");
+        const int max = RadialIcons.MaxLayers, stride = RadialIcons.ResRefLen + 1, capacity = max * RadialIcons.PltRows;
+        byte* names = stackalloc byte[max * stride];
+        int* rows = stackalloc int[capacity];
+        int kind, width, height, count, layers;
+        fixed (ushort* m = models)
+        fixed (byte* c = colors, p = partColors)
+            layers = _lookIcon(View, baseItem, gender, effect, m, c, p, &kind, &width, &height,
+                names, max, rows, capacity, &count);
+        if (layers == 0) return null;
+        if ((uint)layers > max || (uint)count > capacity || width <= 0 || height <= 0)
+            throw new InvalidOperationException("Invalid NUI item appearance inputs.");
+        var resources = new string[layers];
+        for (int i = 0; i < layers; ++i)
+        {
+            ReadOnlySpan<byte> text = new(names + i * stride, stride);
+            int n = text.IndexOf((byte)0);
+            if (n <= 0 || !Ascii.IsValid(text[..n])) throw new InvalidDataException("Invalid appearance resref.");
+            resources[i] = Encoding.ASCII.GetString(text[..n]);
+        }
+        return new((IconKind)kind, width, height, resources, new ReadOnlySpan<int>(rows, count).ToArray());
+    }
+}

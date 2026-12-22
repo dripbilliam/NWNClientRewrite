@@ -32,7 +32,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal int Resources { get; private set; }
     internal int Applied { get; private set; }
 
-    internal ServerNuiSession(ExtenderLog log, Func<uint, string> text, Func<uint, bool> disclosed)
+    internal ServerNuiSession(ExtenderLog log, Func<uint, string> text, Func<uint, bool> disclosed,
+        Func<NuiItemIcons.ILookInput>? looks = null)
     {
         _text = text;
         using var ttf = typeof(Program).Assembly.GetManifestResourceStream("DejaVuSans")
@@ -44,7 +45,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         bool attached = false;
         try
         {
-            NuiItemIcons.StartStandalone(context, log, disclosed);
+            NuiItemIcons.StartStandalone(context, log, disclosed, looks);
             attached = true;
             _owner.Bind();
             nk_input_begin(context);

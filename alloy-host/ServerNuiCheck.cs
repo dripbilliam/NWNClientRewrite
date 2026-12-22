@@ -35,11 +35,19 @@ internal sealed class ServerNuiProbe
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
     private string? _boundItem;
-    private int _itemUses, _itemWidth, _itemHeight;
+    private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
     internal void ObserveItem(string name, int width, int height)
     {
-        if (_boundItem == null || name != _boundItem || width <= 1 || height <= 1) return;
+        if (width <= 1 || height <= 1) return;
+        if (name.StartsWith(ImageNames.Look, StringComparison.Ordinal))
+        {
+            ++_lookUses;
+            _lookWidth = width;
+            _lookHeight = height;
+            return;
+        }
+        if (_boundItem == null || name != _boundItem) return;
         ++_itemUses;
         _itemWidth = width;
         _itemHeight = height;
@@ -74,6 +82,7 @@ internal sealed class ServerNuiProbe
     {
         bool hit = NuiHitTest.TryGet(out var h);
         return new { opened = _opened, watched = _watched, points = _points,
+            lookUses = _lookUses, lookWidth = _lookWidth, lookHeight = _lookHeight,
             itemBound = _boundItem != null, itemUses = _itemUses, itemWidth = _itemWidth, itemHeight = _itemHeight,
             hovered = hit ? Encoding.UTF8.GetString(h.Token()) : "", index = hit ? h.Row : -1 };
     }
@@ -129,6 +138,7 @@ internal static class ServerNuiCheck
             bool symbols = SymbolMap.Require(log, "NUI item appearance input", SymbolMap.Rules, SymbolMap.GetBaseItem,
                 SymbolMap.NwcCreateItem, SymbolMap.IdentityVisualTransform);
             using var result = NuiItemIcons.LoadStandalone(context, look, null);
+            if (result != null) throw new InvalidOperationException("An appearance resolved without active table inputs.");
             Console.WriteLine($"NUI look sample parsed table={table.Length} cell={NuiModelTarget.BaseItemCell(57, "DefaultIcon") != null} " +
                 $"symbols={symbols} resolved={result != null} advertised={caps.Any(p => p.Name == "cx_cap_lookicon")}");
             using var absent = Load();

@@ -165,10 +165,12 @@ if(playersFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK
 const journalModule=journalFixture||conversationFixture||identifyFixture||storeFixture;
 const serverNuiFixture=process.env.NWNANALOG_ALLOY_NUI_CHECK==='1';
 const serverNuiItemFixture=process.env.NWNANALOG_ALLOY_NUI_ITEM_CHECK==='1';
+const serverNuiLookFixture=process.env.NWNANALOG_ALLOY_NUI_LOOK_CHECK==='1';
+if(serverNuiLookFixture&&(!serverNuiFixture||!serverNuiItemFixture))throw Error('The NUI look check requires the isolated server NUI and item checks');
 if(serverNuiItemFixture&&!serverNuiFixture)throw Error('The NUI item check requires the isolated server NUI trial');
 if(serverNuiFixture&&(!alloyLiveTrial||process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||
    Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
-    !['NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(key))))
+    !['NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_NUI_LOOK_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(key))))
  throw Error('Use the isolated server NUI fixture separately from other live checks');
 const serverNui=serverNuiFixture?require('./alloy/nui_receipts.cjs'):null;
 const combatTextFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_COMBAT_TEXT_CHECK==='1';
@@ -2062,7 +2064,8 @@ async function finish(reason){
  let associateReader;
  if(hudFixture){
   const fixture=serverNuiFixture?'GodotNui6':combatTextFixture?'GodotFeedback1':playersFixture?'GodotPlayers8':journalModule?'GodotJournal2':effectFixture?'GodotBuffs1':'GodotQuick3';
-  const hash=serverNuiItemFixture?'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa':
+  const hash=serverNuiLookFixture?'43526dc8bce8bff07e62fc42ee0e8753f762419f48e47516953eb95e8d2c0b1d':
+   serverNuiItemFixture?'f173d0448bd5614f0b13a94d88ffee5c1766b8e82826786898900892275b07aa':
    serverNuiFixture?'71623937f71bf943c8437faaeb130280251f2327b2636f4da614a6fc70bd869b':
    combatTextFixture?'0923e003ef612d80e5b1423661b05ab6492cbc4ff95edf7e9857751b3fe2a237':playersFixture?'fb7b70f447e09ecdc292abd498bf71ce1f68bbc936ba23c14bb12e7fc78be451':
    conversationFixture&&process.env.NWNANALOG_ALLOY_CONVERSATION_VARIANT==='overflow'?'9b5c86df0a8feca67449bfbcafa9a6d53e83e36e2a7b7a3aa95a1bc9b3334215':
@@ -2085,6 +2088,7 @@ async function finish(reason){
     throw Error('Unexpected isolated server NUI resource');
   }
   if(serverNuiItemFixture)Object.assign(report,{serverNuiItemFixture,serverNuiItemModuleSha256:hash});
+  if(serverNuiLookFixture)report.serverNuiLookFixture=true;
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
    Object.assign(report,{playersPeer,invitationFixture,playersCommands:[],playersActions:[],playersEvents:[]});

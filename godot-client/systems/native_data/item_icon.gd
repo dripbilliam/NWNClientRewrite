@@ -15,6 +15,10 @@ static func resource_ref(type: int,prefix: String,gender_specific: bool,part: in
 	var digits:="-"+str(-signed).pad_zeros(2) if signed<0 else str(signed).pad_zeros(3)
 	return ("i"+prefix+suffix+"_"+digits).left(16).to_lower()
 func plan(item: Dictionary,tables: Dictionary,gender: int=0) -> Dictionary:
+	return plan_appearance(item,tables,70 if gender==1 else 77)
+
+# An item appearance already carries the original gender.2da GENDER byte.
+func plan_appearance(item: Dictionary,tables: Dictionary,gender_byte: int) -> Dictionary:
 	failure=""
 	var base:=int(item.get("baseItem",-1)); var original:=row(tables,"baseitems",base)
 	var width:=number(original.get("InvSlotWidth")); var height:=number(original.get("InvSlotHeight")); var type:=number(original.get("ModelType"),-1)
@@ -38,22 +42,22 @@ func plan(item: Dictionary,tables: Dictionary,gender: int=0) -> Dictionary:
 			if (index==5 and robe<3) or (index<5 and robe>=3 and (hidden==null or number(hidden)!=0)): layers.append(null); continue
 			var name:=str(row(tables,"capart",armor_parts[index]).get("MDLNAME",""))
 			if name in ["","****"]: failure="Original armor icon part is unavailable"; return {}
-			layers.append({"primary":("ip"+("f" if gender==1 else "m")+"_"+name+str(int(parts[armor_parts[index]])).pad_zeros(3)).left(16).to_lower(),"type":6})
+			layers.append({"primary":("ip"+char(gender_byte)+"_"+name+str(int(parts[armor_parts[index]])).pad_zeros(3)).left(16).to_lower(),"type":6})
 		return {"kind":"armor","width":2,"height":3,"palettes":palettes,"layers":layers,"fallback":"ipm_chest001"}
 	var id:=int(parts[0]); var prefix:=str(original.get("ItemClass","")); var fallback:=str(original.get("DefaultIcon","")); var specific:=number(original.get("GenderSpecific",0))!=0
 	if prefix=="****": prefix=""
 	if fallback=="****": fallback=""
 	if type==1 and base==80: id=number(row(tables,"cloakmodel",id).get("ICON"),id)
-	var primary:=resource_ref(type,prefix,specific,0,id,70 if gender==1 else 77)
+	var primary:=resource_ref(type,prefix,specific,0,id,gender_byte)
 	if type==0 and base==75:
 		for property in item.get("properties",[]):
 			if int(property.type)==15:
 				var icon:=str(row(tables,"iprp_spells",int(property.subtype)).get("Icon",""))
 				if icon not in ["","****"]: primary=icon
 				break
-	for part in (3 if type==2 else 1): layers.append({"primary":resource_ref(type,prefix,specific,part,int(parts[part]),70 if gender==1 else 77) if type==2 else primary,"fallback":fallback,"type":6 if type==1 else 3,"palette":palette if type==1 else null})
+	for part in (3 if type==2 else 1): layers.append({"primary":resource_ref(type,prefix,specific,part,int(parts[part]),gender_byte) if type==2 else primary,"fallback":fallback,"type":6 if type==1 else 3,"palette":palette if type==1 else null})
 	return {"kind":"layered" if type==1 else ("composite" if type==2 else "flat"),"width":width,"height":height,"layers":layers}
-func select(plan_data: Dictionary,catalog) -> Dictionary:
+func select_layers(plan_data: Dictionary,catalog) -> Dictionary:
 	var layers: Array=[]
 	for layer in plan_data.layers:
 		if layer==null: continue
@@ -67,5 +71,10 @@ func select(plan_data: Dictionary,catalog) -> Dictionary:
 		layers.append(selected)
 	if layers.is_empty() and plan_data.kind=="armor": layers.append({"name":plan_data.fallback,"type":6,"palette":plan_data.palettes[0]})
 	var result:=plan_data.duplicate(true); result.layers=layers
-	result.model="gui_icon_armr"+str(layers.size())+"l" if plan_data.kind=="armor" else "gui_icon_%sx%sl%s"%[plan_data.width,plan_data.height,"c" if plan_data.kind=="composite" else ""]
+	return result
+
+func select(plan_data: Dictionary,catalog) -> Dictionary:
+	var result:=select_layers(plan_data,catalog)
+	if result.is_empty(): return {}
+	result.model="gui_icon_armr"+str(result.layers.size())+"l" if plan_data.kind=="armor" else "gui_icon_%sx%sl%s"%[plan_data.width,plan_data.height,"c" if plan_data.kind=="composite" else ""]
 	return result

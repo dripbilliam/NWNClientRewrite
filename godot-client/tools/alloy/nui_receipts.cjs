@@ -79,6 +79,11 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     m.id === 'child' || m.id === 'toolbar' ? p.next && m.format === 1 :
     m.id === 'grandchild' && p.third && m.format === 0 && m.resref === 'godot_nui_jui';
    if (!allowed || p[m.id] || live?.id !== m.id || !positive(live.serial)) reject();
+   if (report.serverNuiLookFixture && m.id === 'root') {
+    const pictures = m.layout.root.children[0]?.children?.filter(child => child.id === 'look_pic');
+    requireStep('lookImage', pictures?.length === 1 && pictures[0].type === 'image' &&
+     /^@look:[0-9a-f]{96}$/.test(pictures[0].value));
+   }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
    for (const {token, bind, value} of m.updates) {
@@ -99,6 +104,13 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
 function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
+ if (report.serverNuiLookFixture) {
+  const look = trial?.look, seen = trial?.receipt?.probe;
+  if (!report.serverNuiItemFixture || !p?.lookImage || !positive(look?.uses) || look.uses < 2 ||
+      !positive(look.width) || !positive(look.height) || look.width <= 1 || look.height <= 1 ||
+      !positive(seen?.lookUses) || seen.lookUses < look.uses || seen.lookWidth !== look.width ||
+      seen.lookHeight !== look.height) return false;
+ }
  if (report.serverNuiItemFixture) {
   const item = trial?.item, seen = trial?.receipt?.probe;
   if (!p?.itemBound || item?.bound !== true || !positive(item.uses) || item.uses < 2 ||

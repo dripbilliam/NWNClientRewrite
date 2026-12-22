@@ -1,6 +1,7 @@
 // In-memory variant of the locally authored GodotNui6 trial. No inventory changes.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openServerResourceContext } from '../../../electron/server_resource_context.mjs';
 import { OracleScript } from '../../../scripts/native-oracle-data.mjs';
@@ -28,7 +29,7 @@ function assemble(source, steps, start, end, body, expectedGuards) {
   return code;
 }
 
-function chat(source, api) {
+function chat(source, api, swordLook) {
   const steps = [...parseNcs(source).instructions.values()];
   const root = steps.findIndex((step, i) => step.value === 'root' && steps[i - 1]?.value === 'godot_nui');
   assert.ok(root > 0);
@@ -38,8 +39,14 @@ function chat(source, api) {
   const row = window.root.children[0];
   assert.equal(row.type, 'row');
   assert.deepEqual(row.children[4], { type: 'spacer' });
+  const size = swordLook ? 64 : 48;
   row.children[4] = { type: 'image', id: 'item_pic', value: { bind: 'real_icon' },
-    width: 48, height: 48, image_aspect: 5 };
+    width: size, height: size, image_aspect: 5 };
+  if (swordLook) {
+    row.height = size;
+    row.children.push({ type: 'image', id: 'look_pic', value: swordLook,
+      width: size, height: size, image_aspect: 5 });
+  }
   const script = new OracleScript(api);
   script.expr(JSON.stringify(window));
   const code = assemble(source, steps, layout.pc, layout.next, Buffer.from(script.code), 1);
@@ -79,15 +86,24 @@ function events(source, api, header) {
   return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
 }
 
-export async function generateNuiItemFixture(bytes) {
+export async function generateNuiItemFixture(bytes, withLook = false) {
   const original = Buffer.from(bytes);
   assert.equal(createHash('sha256').update(original).digest('hex'), originalHash);
+  assert.equal(typeof withLook, 'boolean');
+  let swordLook;
+  if (withLook) {
+    const ladder = new URL('../../../references/cx/tools/live/ladder/cxnui.nss', import.meta.url);
+    const source = await readFile(ladder, 'utf8');
+    const match = /^const string SWORD_LOOK = "([0-9a-f]{96})";$/m.exec(source);
+    assert.ok(match && source.includes('JsonString("@look:" + SWORD_LOOK)'), 'Missing CX ladder sword image');
+    swordLook = '@look:' + match[1];
+  }
   const install = fileURLToPath(new URL('../../../../FullDecomp/NwnRootInstall', import.meta.url));
   const catalog = await openServerResourceContext({ install });
   const header = decodeResourceText(await catalog.getResource('nwscript', 2009));
   const api = parseScriptApi(header);
   const { entries } = parseErf(original);
-  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api));
+  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook));
   entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header));
 
   // Preserve the module header, names and resource order.
