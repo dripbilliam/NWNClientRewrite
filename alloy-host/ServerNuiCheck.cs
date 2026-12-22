@@ -5,6 +5,7 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Services.Nui;
+using CX.Services.Radial;
 using static NWNAnalog.AlloyHost.Nuklear;
 
 namespace NWNAnalog.AlloyHost;
@@ -74,6 +75,36 @@ internal static class ServerNuiCheck
             type == 2083 && string.Equals(name, Path.GetFileNameWithoutExtension(path), StringComparison.Ordinal)
                 ? File.ReadAllBytes(path) : throw new InvalidDataException("Unexpected module resource request.");
         public int StorageKind(string name, ushort type) => throw new InvalidOperationException("Unexpected storage probe.");
+    }
+
+    private static void CheckItemInput(ExtenderLog log)
+    {
+        // The same installed layered helm and palette rows as the inventory
+        // check. Give the real CX lookup a server-form name with a cache suffix.
+        const string key = "@item:2a?1";
+        const uint item = 42u | ImageNames.ServerIdBit;
+        RadialIcons.SetStandaloneItem(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+            [0,256,770,771,1028,1029,1286,1287,1536,1536]);
+        try
+        {
+            while (!TexRegistry.TexturesReady()) Thread.Sleep(1);
+            Span<byte> resref = stackalloc byte[RadialIcons.ResRefLen];
+            resref.Clear();
+            "ihelm_001"u8.CopyTo(resref);
+            var frame = IconFrames.Read(resref, true);
+            if (!ImageNames.TryItem(key, out uint id) || !RadialIcons.StandaloneItemCells(id | ImageNames.ServerIdBit,
+                out int w, out int h) || w != 2 || h != 2 || !frame.Known)
+                throw new InvalidOperationException("Missing installed NUI item data.");
+            bool itemAccess = SymbolMap.Require(log, "NUI item access", SymbolMap.AppManager, SymbolMap.GetGameObject);
+            bool load = SymbolMap.Require(log, "NUI image input", SymbolMap.NkLoadImg);
+            bool get = SymbolMap.Require(log, "NUI image data", SymbolMap.ExoResManGet);
+            bool capable = Capabilities.Collect("0").Any(p => p.Name == "cx_cap_itemicon");
+            Console.WriteLine($"NUI item input cells={w}x{h} sheet={frame.Tw}x{frame.Th} crop={frame.Cw}x{frame.Ch} " +
+                $"object={itemAccess} load={load} get={get} advertised={capable}");
+        }
+        finally { RadialIcons.RemoveStandaloneItem(item); }
+        if (RadialIcons.StandaloneItemCells(item, out _, out _))
+            throw new InvalidOperationException("A retired item retained an icon.");
     }
 
     internal static void Run(VkBackend vk, InstalledScene scene, ExtenderLog log, string jui, string input, string? installedLabel)
@@ -184,6 +215,7 @@ internal static class ServerNuiCheck
         CX.Services.Radial.RadialIcons.BeginStandalone();
         try
         {
+            CheckItemInput(log);
             Receive(6);
             Receive(7);
             session.Update(catalog);

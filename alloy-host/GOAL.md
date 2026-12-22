@@ -407,6 +407,10 @@ Self-approved #56 standalone CxWindows lifecycle and inputs after verifying proj
 
 Limit the standalone change to the real session, original window ID and serial lifetime, authored JSON, ordered bind updates, registration of bind names and refusal event output on that same service. Use the existing CX ownership, headless gate, policy checks, application, release, refusal and queue decisions with the actual standalone window and connection. Keep original game pointers and callbacks confined to the original path. No synthetic game objects, change to client permissions, changes to shaders, solver, model or visual work. The diagnostic does not establish live server behavior.
 
+Proposed #56 standalone NUI item image inputs. In module-91188f, NWNAnalog published the installed ihelm_001 PLT, its ten palette rows and two by two cells to RadialIcons. ImageNames identified the server item with a cache suffix and IconFrames read a 64 by 64 sheet and crop. The AppManager and GetGameObject pair, NkLoadImg and ExoResManGet were all unavailable and CX reported no itemicon capability. NuiItemIcons.Prepare still requires CNWCItem.GuiIcon. Its sources require the game raster and palette pointers and it can only deliver its result by intercepting the game's synchronous resource read. Supplying more layers to the quickbar cannot reach this service.
+
+After a verified pre-change push, limit the standalone exception to this service's lifetime, capability, actual disclosed item and icon source, access to the attached CX catalog and master palette, and delivery and retirement of the plain resource name or generated TGA with its real owner. Keep ImageNames, crop, layer order, composition, transparency for unknown items, hashing, original executable behavior and shaders in CX. No invented game pointers or host composition. No @look, model, solver or other service changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
