@@ -16,7 +16,7 @@ public static unsafe partial class LiveClient
     internal static bool HasGuiRuntime => _ui != 0 ||
         Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1";
 
-    private static Window? _fpsWindow;
+    private static Window? _fpsWindow, _streamingWindow;
 
     internal static void InstallUi(ExtenderLog log)
     {
@@ -43,6 +43,12 @@ public static unsafe partial class LiveClient
         if (UiHost.Windows.Count != before + 1 || UiHost.Windows[before] is not { Focusable: false, DrawContent: not null } fps)
             throw new InvalidOperationException("CX did not register its FPS readout.");
         _fpsWindow = fps;
+        before = UiHost.Windows.Count;
+        new StreamingBarService().Initialize(log, null!);
+        if (UiHost.Windows.Count != before + 1 || UiHost.Windows[before] is not { Focusable: false } bar ||
+            bar.DrawContent?.Method.DeclaringType != typeof(StreamingBarService))
+            throw new InvalidOperationException("CX did not register its streaming bar.");
+        _streamingWindow = bar;
         Theme.Apply();
         // Register the same settings window for the lifetime of this UiHost.
         // Its startup self-check runs before the first viewport and catalog.
@@ -55,6 +61,11 @@ public static unsafe partial class LiveClient
         if (!UiHostService.StandaloneActive) return;
         ServerPing.ReleaseStandalone();
         KnobPanelService.ReleaseStandalone();
+        if (_streamingWindow is { } bar)
+        {
+            UiHost.Unregister(bar);
+            _streamingWindow = null;
+        }
         if (_fpsWindow is { } fps)
         {
             UiHost.Unregister(fps);

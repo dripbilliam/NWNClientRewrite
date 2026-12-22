@@ -102,6 +102,7 @@ public static unsafe partial class LiveClient
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
                 placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(), device = DeviceReceipt(), nui = NuiReceipt(),
+                streamingBar = area?.StreamingBarEvidence,
                 catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart - (_loadingOnly - _loadingAtAreaStart), retired = _retired,
                 loading = _loading?.Stats, loadingOwner = _loadingOwner, loadingEpoch = _loadingEpoch,
@@ -487,6 +488,7 @@ public static unsafe partial class LiveClient
                 else
                 {
                     area.DesktopNoticesPresented();
+                    if (_streamingWindow != null) area.ObserveStreamingBar(_streamingWindow);
                     area.PartyPresented();
                     area.ConversationPresented();
                     if (LevelActive)
