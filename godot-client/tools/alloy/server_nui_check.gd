@@ -254,6 +254,79 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 
 # Use real hit positions and wait for CX to publish each new hit before
 # releasing. No OS mouse movement or focus changes in this test.
+const MENU_IDS := {"clear effects":"inspect", "bad effect":"away", "release shield":"withdraw"}
+
+func _menu_pointer(ui, point: Vector2i, button: int, down: bool, wheel := 0) -> bool:
+	var value: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_pointer", ui.chat.generation,
+			ui.chat.view, button, int(down), point.x, point.y, wheel, 0, 0)
+	if not value is int:
+		_fail("Menu pointer dispatch failed " + str(value))
+		return false
+	return bool(value & 1)
+
+func _menu_click(ui, point: Vector2i) -> bool:
+	if not _menu_pointer(ui, point, 0, false) or not _menu_pointer(ui, point, 1, true): return false
+	return _menu_pointer(ui, point, 1, false)
+
+func _menu_trial(ui, native: Dictionary, id: String) -> bool:
+	var menu: Dictionary = native.probe.menu
+	if result.has("menuReleases") and id in result.menuReleases: return true
+	if not result.has("menus"): result.menus = {}
+	result.menuLast = menu
+	if result.menus.has(id):
+		if menu.open or menu.count != 0 or menu.modal: return false
+		if menu.grabbed:
+			_fail("CX retained a pointer grab after closing " + id)
+			return false
+		if not result.has("menuReleases"): result.menuReleases = []
+		result.menuReleases.append(id)
+		if id == "withdraw": result.menuWithdrawn = true
+		result.erase("menuLast")
+		return true
+	if native.windows != 2 or not menu.open or menu.first != id or not menu.modal or menu.count != 2 \
+			or menu.x <= 0 or menu.top < 0 or menu.bottom <= menu.top or menu.popupFloats <= 0: return false
+	var first := Vector2i(menu.x, roundi(lerpf(menu.top, menu.bottom, 0.25)))
+	var second := Vector2i(menu.x, roundi(lerpf(menu.top, menu.bottom, 0.75)))
+	_submitted = native.submitted
+	if id == "inspect" and not result.has("menuFocusReleased"):
+		if not _menu_pointer(ui, first, 0, false) or not _menu_pointer(ui, first, 1, true):
+			_fail("Failed to start a menu press")
+			return false
+		ui.nui._pointer(first, -3, false)
+		var detached: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_hit", ui.chat.generation,
+				ui.chat.view, first.x, first.y)
+		if not detached is int or detached == 3 or not ui.nui._failure.is_empty():
+			_fail("Focus loss left the popup press live")
+			return false
+		result.menuFocusReleased = true
+		return false
+	result.menus[id] = menu
+	match id:
+		"inspect":
+			if _menu_pointer(ui, first, 1, false):
+				_fail("Reattached popup accepted a stale release")
+				return false
+			if not menu.disabled or not _menu_pointer(ui, first, 0, false, 1) or not _menu_click(ui, second):
+				_fail("The CX menu did not capture the wheel and disabled row")
+				return false
+			var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_hit", ui.chat.generation,
+					ui.chat.view, first.x, first.y)
+			if hit != 3 or not _menu_click(ui, first):
+				_fail("Disabled row closed the menu or CX missed Inspect")
+				return false
+			result.menuDisabled = true
+		"away":
+			var outside := Vector2i(1, 1) if menu.top > 1 else Vector2i(1, menu.bottom + 10)
+			var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_hit", ui.chat.generation,
+					ui.chat.view, outside.x, outside.y)
+			if hit != 3 or not _menu_pointer(ui, outside, 1, true):
+				_fail("Click-away did not reach CX")
+				return false
+			_menu_pointer(ui, outside, 1, false)
+		"withdraw":
+			pass # The server withdraws the live menu without a client action.
+	return false
+
 const GESTURES := ["click", "drop", "escape", "focus"]
 func _drag_trial(ui, native: Dictionary) -> void:
 	if native.submitted <= _submitted: return
@@ -375,6 +448,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if probe.held.active or probe.held.pending or probe.held.cursor != -1 or probe.held.vertices != 0:
 			_fail("The covered NUI retained a hold")
 			return
+		if probe.menu.open or probe.menu.attached or probe.skin != null:
+			_fail("The suspended HUD retained its CX menu window or skin")
+			return
+		result.menuHidden = true
 		result.hiddenSlots = probe.modelSlots
 		result.hiddenSwordTexture = probe.swordTexture
 		session.render_menu.dismiss()
@@ -400,6 +477,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			return
 		if not _hound(probe) or probe.houndUses <= before.houndUses or probe.houndTexture == before.houndTexture: return
 		if not _held_ready(ui, probe, "after cover"): return
+		if not probe.skin is Dictionary or not probe.menu.attached: return
 		result.resumed = native
 		_advance("disconnect")
 		return
@@ -537,6 +615,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		_advance(_responses[_action - 1], 30)
 		return
 	if native.submitted <= _submitted or not points.has(id): return
+	if MENU_IDS.has(step) and not _menu_trial(ui, native, MENU_IDS[step]): return
 	match step:
 		"open root":
 			if not probe.opened or not points.has("original") or native.windows != 1: return
@@ -547,6 +626,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				result.look = {"uses":probe.lookUses, "width":probe.lookWidth, "height":probe.lookHeight}
 				if probe.lookUses < 2: return
 			if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
+				if not probe.skin is Dictionary or not probe.menu.attached: return
 				result.skin = probe.skin
 				if not probe.skin is Dictionary or probe.skin.size <= 0 or probe.skin.bytes <= 0:
 					_fail("The server window has no CX menu font declaration")
@@ -880,7 +960,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 	if step == "effects":
 		if native.windows != 2 or probe.drag.declarations != 0 or probe.drag.picks != 1: return
 		result.dragCleared = probe.drag.duplicate(true)
-	if step == "clear effects":
+	if step == "mirror":
 		if native.windows != 1 or probe.drag.declarations != 0: return
 		result.dragClosed = true
 	var point: Dictionary = points[id]

@@ -443,10 +443,17 @@ internal static class NuiInputCheck
             throw new InvalidOperationException("The installed skin did not name a font.");
         byte[] ttf = TexRegistry.ReadResourceBytes(font, NuiSkinFontLoad.TtfResType, out var why)
             ?? throw new InvalidOperationException("No installed NUI font. " + why);
-        ItemMenuService.Init(log);
-        var menu = ItemMenuService.MenuWindow ?? throw new InvalidOperationException("No native item menu.");
+        using var session = new ServerNuiSession(log,
+            _ => throw new InvalidOperationException("Unexpected menu text lookup."), _ => false);
+        session.StartHeld(log);
+        CX.Ui.Window menu;
+        CX.Services.Radial.RadialIcons.BeginStandalone();
         try
         {
+            session.QueueWindows(1280, 800);
+            menu = ItemMenuService.MenuWindow ?? throw new InvalidOperationException("No native item menu.");
+            if (!CX.Ui.UiHost.Windows.Contains(menu) || !ItemMenuPolicy.Set("rowheight", "26"))
+                throw new InvalidOperationException("The CX menu never attached.");
             bool found = NuiSkinFontLoad.Read(font, NuiSkinFontLoad.TtfResType, out var actual, out string? reason, out var source);
             Console.WriteLine($"NUI menu direct font found={found} source={source} reason={reason}");
             if (!found || actual == null || !actual.AsSpan().SequenceEqual(ttf) || source != NuiSkinFontLoad.SourceOf(TexLoadRead.KindBif))
@@ -455,8 +462,18 @@ internal static class NuiInputCheck
             if (px != 0) throw new InvalidOperationException("Base archive unexpectedly supplied a retail skin.");
             Console.WriteLine($"NUI menu skin={skin.Length} font={font} bytes={ttf.Length} size={size} loaded={px} registered={CX.Ui.UiHost.Windows.Contains(menu)}");
         }
-        finally { CX.Ui.UiHost.Unregister(menu); }
-        Console.WriteLine($"NUI menu after removal attached={CX.Ui.UiHost.Windows.Contains(menu)} retained={ItemMenuService.MenuWindow != null} advertised={Capabilities.Collect("0").Any(p => p.Name == "cx_cap_menu")}");
+        finally
+        {
+            session.ReleaseArea();
+            CX.Services.Radial.RadialIcons.EndStandalone();
+        }
+        if (ItemMenuPolicy.Menu.Look.RowHeight != 26 || ItemMenuService.MenuWindow != null ||
+            CX.Ui.UiHost.Windows.Contains(menu) || ItemMenuService.IsOpen)
+            throw new InvalidOperationException("The hidden menu did not release its window or lost its server style.");
+        session.Dispose();
+        if (ItemMenuPolicy.Menu.Look.RowHeight != 0 || Capabilities.Collect("0").Any(p => p.Name == "cx_cap_menu"))
+            throw new InvalidOperationException("The retired menu kept its style or availability.");
+        Console.WriteLine("NUI menu after removal attached=False retained=False advertised=False");
     }
 
     // Exercise two consecutive native connections, including CX's own
@@ -475,15 +492,18 @@ internal static class NuiInputCheck
             {
                 session.StartHeld(log);
                 List<(string, int)> sent = [];
-                List<int> drag = [];
+                List<int> drag = [], menus = [];
                 try
                 {
                     Capabilities.Advertise((name, value) =>
                     {
                         if (Held(name)) sent.Add((name, value));
                         if (name == "cx_cap_drag") drag.Add(value);
+                        if (name == "cx_cap_menu") menus.Add(value);
                     });
                     Console.WriteLine($"NUI drag admission={i + 1} armed={NuiHitTest.Armed} announced=[{string.Join(",", drag)}]");
+                    if (menus.Count != 1 || menus[0] != 1)
+                        throw new InvalidOperationException("Expected one native menu capability per admission.");
                     if (drag.Count != 1 || drag[0] != 1)
                         throw new InvalidOperationException("Expected one native drag capability per admission.");
                     if (!knob.Enforce("0")) throw new InvalidOperationException("Held-image hold rejected.");
@@ -500,7 +520,7 @@ internal static class NuiInputCheck
                     if (knob.Enforced) knob.Release();
                 }
             }
-            if (Capabilities.Collect("0").Any(p => Held(p.Name) || p.Name == "cx_cap_drag"))
+            if (Capabilities.Collect("0").Any(p => Held(p.Name) || p.Name is "cx_cap_drag" or "cx_cap_menu"))
                 throw new InvalidOperationException("Retired NUI session retained a held-image capability.");
         }
         Console.WriteLine("NUI heldpick/heldimage: two admissions, each 2/3, 0/0, 2/3, disconnected.");

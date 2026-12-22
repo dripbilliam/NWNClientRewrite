@@ -5,6 +5,7 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Services.Nui;
+using CX.Services.NuiItems;
 using CX.Services.Radial;
 using static NWNAnalog.AlloyHost.Nuklear;
 
@@ -567,26 +568,55 @@ internal sealed class ServerNuiProbe
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
     }
 
-    private object? _skin;
-
-    private static object CheckSkin()
+    // Observe only what CX has already declared and baked. Never create or
+    // release a face here. A covered HUD must have no menu resources.
+    private static object? CheckSkin()
     {
-        // The private area, unlike the single-key preview, owns the whole
-        // connection catalog. Only CX may load and declare the menu font.
-        try
+        string name = NuiSkinFontLoad.FaceName;
+        var face = CX.Ui.FontRegistry.All.SingleOrDefault(f => f.Name == name);
+        if (face?.Bytes is not { Length: > 0 } bytes) return null;
+        for (int size = CX.Ui.TextRig.MinFontPx; size <= CX.Ui.TextRig.AtlasMaxPx; ++size)
+            if (CX.Ui.TextRig.BakedFace(name, size) != null)
+                return new { size, bytes = bytes.Length, source = face.Source };
+        return null;
+    }
+
+    // Find the live two-row fixture with the menu's actual window hit. This
+    // observes the CX popup, including repositioning near a viewport edge.
+    private static object CheckMenu()
+    {
+        var window = ItemMenuService.MenuWindow;
+        bool attached = window != null && CX.Ui.UiHost.Windows.Contains(window);
+        bool open = ItemMenuService.IsOpen;
+        int x = -1, top = -1, bottom = -1;
+        if (attached && open)
         {
-            float size = CX.Services.NuiItems.NuiSkinFontLoad.Ensure(null);
-            string name = CX.Services.NuiItems.NuiSkinFontLoad.FaceName;
-            var face = CX.Ui.FontRegistry.All.Single(f => f.Name == name);
-            if (size <= 0 || face.Bytes == null || face.Bytes.Length == 0)
-                throw new InvalidOperationException("CX did not declare a menu typeface.");
-            return new { size, bytes = face.Bytes.Length, source = face.Source };
+            int w = CX.Ui.TextRig.ViewportW, h = CX.Ui.TextRig.ViewportH;
+            for (int py = 0; py < h && top < 0; py += 12)
+            for (int px = 0; px < w; px += 12)
+            {
+                if (!window!.Hit(px, py)) continue;
+                int left = px, right = px;
+                while (left > 0 && window.Hit(left - 1, py)) --left;
+                while (right < w - 1 && window.Hit(right + 1, py)) ++right;
+                x = (left + right) / 2;
+                top = bottom = py;
+                while (top > 0 && window.Hit(x, top - 1)) --top;
+                while (bottom < h - 1 && window.Hit(x, bottom + 1)) ++bottom;
+                break;
+            }
         }
-        finally
-        {
-            CX.Ui.FontRegistry.Undeclare(CX.Services.NuiItems.NuiSkinFontLoad.FaceName);
-            CX.Services.NuiItems.NuiSkinFontLoad.Reset();
-        }
+        var keys = CX.Services.Inventory.InventoryService.StandaloneInput;
+        var model = ItemMenuPolicy.Menu;
+        var rows = model.Rows();
+        return new { open, attached, modal = window?.SuppressChords == true, x, top, bottom,
+            grabbed = CX.Ui.UiHost.HasPointerGrab,
+            count = rows.Length, first = rows.Length > 0 ? rows[0].Id : "", icon = rows.Length > 0 ? rows[0].Icon : "",
+            disabled = rows.Length > 1 && !rows[1].Enabled, pointer = model.AtPointer,
+            popupFloats = CX.Ui.UiHostService.Windows(CX.Ui.UiLayer.Popup).VertN,
+            keys = keys == null ? null : new[] { keys.Escape, keys.Return, keys.KpEnter },
+            standard = keys == null ? null : new[] { CX.Ui.CascadeMenu.Takes(keys.Escape),
+                CX.Ui.CascadeMenu.Takes(keys.Return), CX.Ui.CascadeMenu.Takes(keys.KpEnter) } };
     }
 
     internal void ReadBindings(IEnumerable<ServerNuiBody> windows)
@@ -595,7 +625,6 @@ internal sealed class ServerNuiProbe
         {
             var root = body.Document;
             if (root.Id != "root") continue;
-            _skin ??= CheckSkin();
             var ground = root.ReadBinding("ground_icon");
             _groundIcon = ground.ValueKind == JsonValueKind.String ? ground.GetString() : null;
             var worn = root.ReadBinding("worn_icon");
@@ -803,7 +832,7 @@ internal sealed class ServerNuiProbe
             cursor = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : -1, x = carry.X, y = carry.Y, vertices = carry.Vertices };
         var drag = new { active = CX.Services.NuiItems.ItemDragService.Dragging,
             declarations = CX.Services.NuiItems.ItemDragPolicy.Count, picks = HeldPicks.Count };
-        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held, drag, skin = _skin,
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held, drag, skin = CheckSkin(), menu = CheckMenu(),
             ground = new { target = swordTarget, icon = _groundIcon,
                 bound = LiveClient.FrameArea?.NuiTrialGroundSource(groundId) == true,
                 iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,

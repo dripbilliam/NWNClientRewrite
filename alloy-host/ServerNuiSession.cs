@@ -46,11 +46,21 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
     }
     private (int X, int Y) _windowPointer;
-    internal void WindowPointer(int x, int y) => _windowPointer = (x, y);
+    internal void WindowPointer(int x, int y)
+    {
+        _windowPointer = (x, y);
+        if (_heldSession) ItemMenuService.OnPointer(x, y);
+    }
 
     internal void StartHeld(ExtenderLog log)
     {
         HeldImageService.StartStandalone(_owner.Live.Context, log, () => _windowPointer, LiveArea.LoadNuiImage);
+        try { ItemMenuService.StartStandalone(_owner.Live.Context, log); }
+        catch
+        {
+            HeldImageService.StopStandalone(_owner.Live.Context);
+            throw;
+        }
         _heldSession = true;
         // Like CX's normal startup, install its policy handler, press
         // predicate and capability once. Gestures belong to the connection.
@@ -244,7 +254,20 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal void QueueWindows(int width, int height, bool visible = true)
     {
         if (!visible) { Suspend(); return; }
-        if (!_visible && _heldSession) HeldImageService.ShowStandalone(_owner.Live.Context);
+        if (!_visible && _heldSession)
+        {
+            HeldImageService.ShowStandalone(_owner.Live.Context);
+            try { ItemMenuService.ShowStandalone(_owner.Live.Context); }
+            catch
+            {
+                HeldImageService.HideStandalone(_owner.Live.Context);
+                throw;
+            }
+        }
+        else if (_heldSession && ItemMenuService.MenuWindow == null)
+        {
+            ItemMenuService.ShowStandalone(_owner.Live.Context);
+        }
         _visible = true;
         var ctx = _owner.Live.Context;
         // The native button reads down && clicked. Deliver rapid down/up edges
@@ -308,6 +331,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
         if (button == -3)
         {
+            // Revoke the popup's pending press as well as the Nuklear
+            // transitions. Keep the server declaration for the next draw.
+            if (_heldSession && ItemMenuService.IsOpen) ItemMenuService.HideStandalone(ctx);
             // On focus loss drop the transitions too. A synthetic mouse-up
             // must never activate a control on the next visible frame.
             _edges.Clear();
@@ -365,7 +391,11 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (!_visible) return;
         Pointer(_mouseX, _mouseY, -3, false, 0);
         _visible = false;
-        if (_heldSession) HeldImageService.HideStandalone(_owner.Live.Context);
+        if (_heldSession)
+        {
+            try { ItemMenuService.HideStandalone(_owner.Live.Context); }
+            finally { HeldImageService.HideStandalone(_owner.Live.Context); }
+        }
         foreach (var body in _windows.Values) body.ReleaseModels();
         LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
     }
@@ -386,7 +416,11 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 if (_heldSession)
                 {
                     try { ItemDragService.OnCancel(); }
-                    finally { HeldImageService.StopStandalone(_owner.Live.Context); }
+                    finally
+                    {
+                        try { ItemMenuService.StopStandalone(_owner.Live.Context); }
+                        finally { HeldImageService.StopStandalone(_owner.Live.Context); }
+                    }
                 }
             }
             finally { foreach (var body in _windows.Values) body.Dispose(); }

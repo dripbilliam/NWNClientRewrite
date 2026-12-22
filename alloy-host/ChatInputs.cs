@@ -6,6 +6,7 @@ using System.Text;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
 using CX.Services.Dialog;
+using CX.Services.NuiItems;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
@@ -266,11 +267,26 @@ public static unsafe partial class LiveClient
             bool press = InputBit(down);
             CX.Services.Camera.TabTargetFrame.StandalonePointer(x, y);
             bool hasPanel = DialogService.StandaloneStock && chat.Foreground == true;
-            if (hasPanel && _area!.ConversationCaptured && (button == 0 || button == 1 && !press))
+            if (hasPanel && _area!.ConversationCaptured && wheel == 0 && (button == 0 || button == 1 && !press))
             {
                 // Keep the drag until its actual release, even over a different window.
                 _area.ConversationPointer(x, y, button, press);
                 *result = 1 | (ChatService.WantsKey ? 2 : 0);
+                return 0;
+            }
+            // Click-away can close on button-down. The matching release
+            // still belongs to CX's grab, including during a focus change.
+            if (ItemMenuService.IsOpen || (!press && wheel == 0 && button > 0 && UiHost.HasPointerGrab))
+            {
+                if (ItemMenuService.IsOpen) ItemMenuService.OnPointer(x, y);
+                // CX's popup pass precedes focus changes and covered controls.
+                var under = new UiInputService.PointerUnder(chat.NuiCovers(x, y), InputBit(stockGui),
+                    UiInputService.MenuWindowAt(x, y));
+                var outcome = wheel != 0 ? UiInputService.RouteWheel(wheel, x, y, under)
+                    : button == 0 ? UiInputService.RouteMotion(x, y, under)
+                    : press ? UiInputService.RoutePress(checked((byte)button), x, y, under)
+                    : UiInputService.RouteRelease(checked((byte)button), x, y, under);
+                *result = (outcome == UiInputService.PointerOutcome.Taken ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
                 return 0;
             }
             int row = hasPanel ? _area!.ConversationHit(x, y) : -2;
@@ -308,7 +324,9 @@ public static unsafe partial class LiveClient
             var chat = Chat(generation, view);
             var hit = CX.Framework.GameGate.InGame ? UiHost.HitTest(x, y) : null;
             // Identify CX's own voice hit for the active game menu lease.
-            *result = hit != null && hit == chat.VoiceWindow ? 2 :
+            // A server menu also captures a click outside its own rectangle.
+            *result = CX.Framework.GameGate.InGame && ItemMenuService.IsOpen ? 3 :
+                hit != null && hit == chat.VoiceWindow ? 2 :
                 ChatService.OwnsStandaloneWindow(hit) || hit != null && (hit == DialogService.StandaloneWindow ||
                     hit == CX.Services.Camera.TabTargetFrame.StandaloneWindow) ||
                 DialogService.StandaloneStock && (_area!.ConversationCaptured || _area.ConversationHit(x, y) != -2) ? 1 : 0;

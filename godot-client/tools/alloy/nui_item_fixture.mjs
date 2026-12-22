@@ -202,6 +202,14 @@ class EquipmentScript extends OracleScript {
   }
 
   assign(player, body) {
+    this.continuation('AssignCommand', 'object', player, body);
+  }
+
+  delay(seconds, body) {
+    this.continuation('DelayCommand', 'float', { float: seconds }, body);
+  }
+
+  continuation(name, type, arg, body) {
     this.byte(NCS_OP.STORESTATE, 16);
     this.i32(0);
     this.i32(0);
@@ -211,9 +219,9 @@ class EquipmentScript extends OracleScript {
     body();
     this.byte(NCS_OP.RETN, 0);
     this.patchBranch(skip, this.code.length);
-    this.expr(player);
-    const action = this.api.get('AssignCommand');
-    assert.deepEqual(action.args.map(arg => arg.type), ['object', 'action']);
+    this.expr(arg);
+    const action = this.api.get(name);
+    assert.deepEqual(action.args.map(arg => arg.type), [type, 'action']);
     this.byte(NCS_OP.ACTION, 0, action.id >>> 8, action.id & 255, 2);
   }
 }
@@ -294,12 +302,21 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
   }
   function stage(previous, body) {
     script.whenEqual(call('GetLocalInt', module, watchKey), previous, 0x20, () => {
-      body(() => script.statement(call('SetLocalInt', module, watchKey, previous + 1)));
+      body(() => {
+        const step = previous + 1;
+        script.statement(call('SetLocalInt', module, watchKey, step));
+        if (step >= 12 && step <= 14) openMenu(step);
+        if (step === 15) closeCarrier();
+      });
     });
   }
   // A headless policy is session-scoped. Release its keys a separate watch
   // before destroying the carrier, so CX applies the release while it is live.
   const dragWindow = call('NuiFindWindow', player, 'drag56');
+  const ownerKey = 'godot_nui56_drag_owner';
+  const tokenKey = 'godot_nui56_drag_token';
+  const rootKey = 'godot_nui56_drag_root';
+  const advertised = name => ({ ge: [call('GetPlayerDeviceProperty', player, name), 1] });
   function dragPolicy(active) {
     // CX's hit carries at most 96 bytes. The server's full appearance
     // belongs in its declared pick. The item ID fits in the hit as drawn.
@@ -308,15 +325,57 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
     script.statement(call('NuiSetBind', player, dragWindow, 'drag_policy', call('JsonParse', JSON.stringify(policy))));
   }
   function openDragPolicy() {
-    const advertised = name => ({ ge: [call('GetPlayerDeviceProperty', player, name), 1] });
     script.whenEqual(dragWindow, 0, 0x20, () => {
       script.ifThen(advertised('cx_cap_drag'), () => {
         script.ifThen(advertised('cx_cap_policy'), () => {
           const layout = JSON.stringify({ cx_policy: { bind: 'drag_policy' } });
           const token = call('NuiCreate', player, call('JsonParse', layout), 'drag56', '');
-          script.ifThen({ ge: [token, 1] }, () => dragPolicy(true));
+          script.statement(call('SetLocalInt', module, tokenKey, token));
+          script.ifThen({ ge: [call('GetLocalInt', module, tokenKey), 1] }, () => {
+            script.statement(call('SetLocalObject', module, ownerKey, player));
+            script.statement(call('SetLocalInt', module, rootKey, call('NuiGetEventWindow')));
+            dragPolicy(true);
+          });
         });
       });
+    });
+  }
+  function withCarrier(pc, body) {
+    const token = call('GetLocalInt', module, tokenKey);
+    script.whenEqual(pc, call('GetLocalObject', module, ownerKey), 0x22, () => {
+      script.ifThen({ ge: [token, 1] }, () => {
+        script.whenEqual(call('NuiFindWindow', pc, 'root'), call('GetLocalInt', module, rootKey), 0x20, () => {
+          script.whenEqual(call('NuiFindWindow', pc, 'drag56'), token, 0x20, () => body(token));
+        });
+      });
+    });
+  }
+  // Reuse the existing headless carrier. The server supplies whole PolicySet
+  // strings so the rows precede the open and each change is a distinct bind.
+  function openMenu(step) {
+    const id = ['inspect', 'away', 'withdraw'][step - 12];
+    const lines = [`menu.row.1=${id};Inspect;is_light;1`, 'menu.row.2=disabled;Unavailable;;0;1', 'menu.open=pointer'];
+    withCarrier(player, token => {
+      script.ifThen(advertised('cx_cap_menu'), () => {
+        script.bindText(player, 'drag_policy', lines.join('\n'), token);
+        if (id !== 'withdraw') return;
+        // A modal menu owns the pointer. Withdraw it on the server without
+        // another UI press. Never consult a later NUI event from this action.
+        script.assign(player, () => script.delay(3, () => {
+          const pc = { self: true };
+          script.whenEqual(call('GetLocalInt', module, watchKey), step, 0x20, () => {
+            withCarrier(pc, live => script.bindText(pc, 'drag_policy', 'menu.*=', live));
+          });
+        }));
+      });
+    });
+  }
+  function closeCarrier() {
+    withCarrier(player, token => {
+      script.statement(call('NuiDestroy', player, token));
+      script.statement(call('DeleteLocalInt', module, tokenKey));
+      script.statement(call('DeleteLocalInt', module, rootKey));
+      script.statement(call('DeleteLocalObject', module, ownerKey));
     });
   }
   const tag = row => 'godot_nui56_fx_' + row;
@@ -406,7 +465,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(10, advance => equipped(() => {
-        script.ifThen({ ge: [dragWindow, 1] }, () => dragPolicy(false));
+        withCarrier(player, () => dragPolicy(false));
         script.bindText(player, 'actor_fx', effects);
         advance();
       }));
@@ -486,7 +545,6 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(11, advance => equipped(() => {
-        script.ifThen({ ge: [dragWindow, 1] }, () => script.statement(call('NuiDestroy', player, dragWindow)));
         script.bindText(player, 'actor_fx', '');
         advance();
       }));

@@ -6,6 +6,8 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
 const mirrorEvents = ['A147','A408','D147','D408','A153','D153'];
+const menuIds = ['inspect','away','withdraw'];
+const menuSends = ['menu;inspect','menu;'];
 const mirrorClearStep = 16 + mirrorEvents.length;
 const missingSword = 'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101';
 
@@ -213,13 +215,23 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
  // The device announces before the area and the first fixture request. Keep
  // only successful sends from this admission, including zero withdrawals.
- const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick','cx_cap_drag','cx_cap_policy'];
+ const properties = ['CX_ENABLED','cx_cap_itemicon','cx_cap_heldimage','cx_cap_heldpick','cx_cap_drag','cx_cap_menu','cx_cap_policy'];
  p.announcements = [];
  const send = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
   const major = bytes[1], minor = bytes[2];
   if (bytes[0] === 112 && major === 54 && minor === 72 && report.serverNuiModelFixture) {
    const event = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).subarray(3);
+   if (event.subarray(0,5).toString('latin1') === 'menu;') {
+    const index = p.menuSends?.length;
+    if (!scoped() || !p.dragReleased || !owns('drag56',p.dragToken) || index >= menuSends.length ||
+        p.menuBinds?.length !== index + 1 || p.checkValues.length !== 12 + index ||
+        !event.equals(Buffer.from(menuSends[index]))) reject();
+    const result = await send(bytes, ...options);
+    if (!scoped() || p.menuSends.length !== index) reject();
+    p.menuSends.push(event.toString('latin1'));
+    return result;
+   }
    if (event.subarray(0,5).toString('latin1') === 'drop;') {
     if (!scoped() || !p.dragBound || p.dragReleased || p.checkValues.length !== 10 ||
         !owns('drag56',p.dragToken) || event.length > 64 || p.drops.length >= 3) reject();
@@ -419,13 +431,26 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     requireStep('fxBound', preview.vfx?.bind === 'actor_fx' && preview.vfxmute?.bind === 'actor_mute');
     requireStep('actorWearBound', row.find(child => child.id === 'model_missing_sword').cx.model.wear?.bind === 'actor_wear');
    }
-   if (m.id === 'drag56') { p.dragToken = m.token; p.drops = []; }
+   if (m.id === 'drag56') { p.dragToken = m.token; p.drops = []; p.menuSends = []; p.menuBinds = []; }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
    for (const {token, bind, value} of m.updates) {
     if (bind === 'drag_policy') {
-     if (!report.serverNuiModelFixture || !owns('drag56', token) || token !== p.dragToken ||
-         !value || Object.keys(value).length !== 3) reject();
+     if (!report.serverNuiModelFixture || !owns('drag56', token) || token !== p.dragToken) reject();
+     if (typeof value === 'string') {
+      const n = p.menuBinds.length;
+      if (!p.dragReleased || p.menuWithdrawn) reject();
+      if (value === 'menu.*=') {
+       requireStep('menuWithdrawn', p.checkValues.length === 14 && n === 3 && p.menuSends.length === 2);
+      } else {
+       const id = menuIds[n];
+       if (!id || p.checkValues.length !== n + 12 || p.menuSends.length !== n ||
+           value !== `menu.row.1=${id};Inspect;is_light;1\nmenu.row.2=disabled;Unavailable;;0;1\nmenu.open=pointer`) reject();
+       p.menuBinds.push(id);
+      }
+      continue;
+     }
+     if (!value || Object.keys(value).length !== 3) reject();
      const on = p.checkValues.length === 10;
      requireStep(on ? 'dragBound' : 'dragReleased',
       (on || (p.checkValues.length === 11 && p.dragBound && p.drops.length === 3)) &&
@@ -571,7 +596,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'echo_check' && value === true && p.check) p.echoCheck = true;
    }
   } else if (m.minor === 2 && m.kind === 'nui-destroy' && p.dragToken && m.token === p.dragToken) {
-   requireStep('dragDestroyed', p.dragReleased && p.checkValues.length === 12 && !world.nui.windows.has(m.token));
+   requireStep('dragDestroyed', p.dragReleased && p.menuWithdrawn && p.checkValues.length === 15 && !world.nui.windows.has(m.token));
   } else if (m.minor === 5 && m.kind === 'nui-layout' && m.element === 'replace') {
    requireStep('replaced', p.row && owns('root', m.token) && m.layout?.id === 'replaced' &&
     m.layout.type === 'label' && m.layout.value === 'Native group replacement accepted');
@@ -731,10 +756,30 @@ function verifyDrag(p,trial) {
  return true;
 }
 
+function verifyMenus(p, trial) {
+ const menus = trial.menus;
+ if (p.menuWithdrawn !== true || !Array.isArray(p.menuBinds) || !Array.isArray(p.menuSends) ||
+     p.menuBinds.length !== menuIds.length || p.menuSends.length !== menuSends.length ||
+     !p.menuBinds.every((id,i) => id === menuIds[i]) || !p.menuSends.every((v,i) => v === menuSends[i]) ||
+     !Array.isArray(trial.menuReleases) || trial.menuReleases.length !== menuIds.length ||
+     !trial.menuReleases.every((id,i) => id === menuIds[i]) ||
+     trial.menuFocusReleased !== true || trial.menuDisabled !== true || trial.menuWithdrawn !== true || trial.menuHidden !== true ||
+     !menus || Object.keys(menus).length !== menuIds.length) return false;
+ for (const id of menuIds) {
+  const m = menus[id];
+  if (!m || m.open !== true || m.modal !== true || m.attached !== true || m.first !== id || m.count !== 2 || m.grabbed !== false ||
+      m.icon !== 'is_light' || m.disabled !== true || m.pointer !== true || !positive(m.popupFloats) ||
+      !positive(m.x) || !Number.isSafeInteger(m.top) || m.top < 0 || !positive(m.bottom) || m.bottom <= m.top ||
+      !Array.isArray(m.keys) || m.keys.length !== 3 || !m.keys.every(positive) || new Set(m.keys).size !== 3) return false;
+ }
+ return [trial.receipt?.probe?.menu,trial.resumed?.probe?.menu].every(m =>
+  m?.open === false && m.attached === true && m.modal === false && m.count === 0);
+}
+
 function verifyHeld(p, trial) {
  const caps = p?.announcements;
- if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 6 ||
-     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_policy',1]].every(
+ if (!Array.isArray(caps) || p.announcementsOverflow || caps.length !== 7 ||
+     ![['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_policy',1]].every(
       ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
  const flags = ['heldPolicy','heldInitial','heldPick','heldConfirmed','heldPickCleared','heldReleased',
   'heldItem','heldLook','heldModel','heldCleared','heldSpare','heldAfterClear','heldCloak','heldCloakClear','heldCover',
@@ -780,7 +825,7 @@ function verify(report, value) {
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;
-  if (!verifyHeld(p, trial) || !verifyDrag(p,trial)) return false;
+  if (!verifyHeld(p, trial) || !verifyDrag(p,trial) || !verifyMenus(p,trial)) return false;
   const skin = trial.skin;
   if (!skin || !positive(skin.bytes) || !Number.isFinite(skin.size) || skin.size <= 0 ||
       typeof skin.source !== 'string' || !skin.source.includes('.ttf') ||

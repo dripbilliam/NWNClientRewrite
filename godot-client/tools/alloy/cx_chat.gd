@@ -838,6 +838,21 @@ func _input(event: InputEvent) -> void:
 				and ui.alloy_interact.press(-button, false):
 			get_viewport().set_input_as_handled()
 		return
+	# The server menu has a modal CX popup, including click-away. Give
+	# it the event before the bar, inventory, or a stock dialog can act.
+	if not voice_only and not inventory_only and not dialog_only and event is InputEventMouse:
+		var pixel := Vector2i((get_viewport().get_final_transform() * event.position).floor())
+		var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_hit", generation, view, pixel.x, pixel.y)
+		if not hit is int:
+			_failure = str(hit)
+			return
+		if hit == 3:
+			var stock := down and _stock_gui_hit(event.position, wheel != 0)
+			var taken: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
+				button, int(down), pixel.x, pixel.y, wheel, int(event.shift_pressed), int(stock))
+			if not taken is int: _failure = str(taken)
+			elif taken & 1: get_viewport().set_input_as_handled()
+			return
 	var dispatched: Variant
 	var bar = null if voice_only or inventory_only or dialog_only else ui.desktop.quickbar_frame.cx_bar
 	var spells = null if voice_only or inventory_only or dialog_only else ui.desktop.alloy_spells
