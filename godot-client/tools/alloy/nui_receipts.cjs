@@ -5,6 +5,8 @@
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
+const mirrorEvents = ['A147','A408','D147','D408','A153','D153'];
+const mirrorClearStep = 16 + mirrorEvents.length;
 const missingSword = 'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101';
 
 const helmLook = '@look:001100000001' + '0000'.repeat(18) + '010203040506';
@@ -18,7 +20,6 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  const groundCreates = new Set();
  const cloakCreates = new Set();
  let mirrorOwner;
- const mirrorEvents = ['A147','A408','D147','D408'];
  if (report.serverNuiModelFixture) p.checkValues = [];
  const armorState = () => {
   if (!itemImage) return null;
@@ -96,7 +97,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  const modelCheck = (live, value) => {
   const step = p.checkValues.length + 1;
   const checks = live.layout.root.children[0].children.filter(e => e.id === 'check');
-  if (p.row || step > 20 || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
+  if (p.row || step > mirrorClearStep || value !== (step % 2 === 1) || checks.length !== 1 || checks[0].type !== 'check' ||
       checks[0].value?.bind !== 'check' || live.bindings.get('check') !== value) reject();
   if (step === 1) {
    requireStep('check', p.actorWearEmpty && p.dollWearEmpty && p.initialBadSword && p.initialAbsent &&
@@ -247,7 +248,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (type === 'click') {
      if (element === 'row') {
       if (report.serverNuiModelFixture && (!p.actorWearRestored || !p.sampleRestored || !p.dollWearRestored ||
-          p.checkValues.length !== 20 || !p.mirrorCleared || !currentSource(mirrorOwner) || !p.badFxCleared || !p.fxCleared || live.bindings.get('actor_fx') !== '' ||
+          p.checkValues.length !== mirrorClearStep || !p.mirrorCleared || !currentSource(mirrorOwner) || !p.badFxCleared || !p.fxCleared || live.bindings.get('actor_fx') !== '' ||
           !p.cloakCleared || live.bindings.get('doll_wear') !== '' || !chestHeld() || !swordHeld())) reject();
       requireStep('row', live.id === 'root' && p.echoCheck && index >= 0 && index < p.count);
       p.rowIndex = index;
@@ -276,7 +277,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    for (const row of m.records ?? []) {
     if (row.id === actor && mirrorOwner) {
      for (const change of row.state?.visualEffects ?? []) {
-      if (![147,408].includes(change.visualId)) continue;
+      if (![147,408,153].includes(change.visualId)) continue;
       const event = change.action + change.visualId;
       if (!currentSource(mirrorOwner) || !p.mirrorBound || p.checkValues.length !== 16 + p.mirrorEvents.length ||
           event !== mirrorEvents[p.mirrorEvents.length] || row.objectType !== 5) reject();
@@ -412,7 +413,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,65000');
      else if (p.checkValues.length === 14) requireStep('badFxCleared', p.badFxRetained && value === '');
      else if (p.checkValues.length === 15) requireStep('mirrorBound', p.mirrorRequested && value === 'all');
-     else requireStep('mirrorCleared', p.checkValues.length === 20 && p.mirrorBound && p.mirrorEvents.length === 4 && value === '');
+     else requireStep('mirrorCleared', p.checkValues.length === mirrorClearStep && p.mirrorBound && p.mirrorEvents.length === mirrorEvents.length && value === '');
     }
     if (bind === 'actor_wear') {
      if (!report.serverNuiModelFixture || !p.actorWearBound) reject();
@@ -482,21 +483,25 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 // Check the private wizard's actual physical effects against CX's ordered
 // preview writes, scene objects and releases across each server change.
 function verifyMirror(stages, initial) {
- const order = [[175,243], [175,243,147], [175,243,147,408], [175,243,408], [175,243], [175,243]];
+ const order = [[175,243], [175,243,147], [175,243,147,408], [175,243,408],
+                [175,243], [175,243,153], [175,243], [175,243]];
+ const lights = new Map([[175,'white_15m'], [243,'low_light_vision'], [153,'blue_5m']]);
  if (!Array.isArray(stages) || stages.length !== order.length || initial.mirrored !== null ||
      initial.retiredMirrorObjects !== 0) return false;
  const owners = new Map(), shells = new Set();
  let prior = initial;
  for (const [step, expected] of order.entries()) {
   const {rows, actor} = stages[step] ?? {};
-  const clear = step === 5, shield = expected.includes(147), glow = expected.includes(408);
+  const clear = step === order.length - 1, shield = expected.includes(147), glow = expected.includes(408);
+  const blue = expected.includes(153), append = step === 1 || step === 2 || blue;
   if (!Array.isArray(rows) || rows.length !== expected.length || actor?.kind !== 'Player' ||
       actor.rendered !== true || actor.originalCreature !== false || actor.effects !== (clear ? '' : 'all') ||
       actor.texture !== initial.texture || actor.viewIndex !== initial.viewIndex || actor.retired !== initial.retired ||
       actor.pieces !== initial.pieces || actor.live !== initial.live || actor.effectRows !== initial.effectRows ||
       !positive(actor.uses) || actor.uses <= prior.uses + 3 || actor.mounted !== shield || actor.releasedEffect !== !shield ||
       !Array.isArray(actor.extras) || actor.extras.length !== Number(shield) || (shield && actor.extras[0] !== 'vdr_eleshield') ||
-      actor.retiredMirrorObjects !== [0,0,0,3,5,7][step] ||
+      actor.retiredMirrorObjects !== [0,0,0,3,5,5,8,10][step] ||
+      !Array.isArray(actor.lightStates) || actor.lightStates.length !== (clear ? 0 : blue ? 3 : 2) ||
       (glow ? !Array.isArray(actor.shiftWrite) || actor.shiftWrite.join() !== '0.25,0.25,1,0.5' : actor.shiftWrite !== null) ||
       (clear ? actor.mirrored !== null || actor.listedRows !== null :
        !Array.isArray(actor.mirrored) || actor.mirrored.length !== expected.length ||
@@ -509,12 +514,13 @@ function verifyMirror(stages, initial) {
        ![2.2,1.5,1,0,0,2.2].every((v,i) => Math.abs(pose[i]-v) < 1e-5)) return false;
   } else if (actor.effectPose !== null) return false;
   for (const [i, row] of expected.entries()) {
-   const source = rows[i], light = i < 2;
+   const source = rows[i], light = lights.has(row);
+   const attached = row === (blue ? 153 : 175);
    if (source?.row !== row || !positive(source.id) || source.shown !== 1 || source.lasting !== 1 ||
        source.source !== 0x7f000000 || source.node !== 'handconjure' || source.count !== 1 ||
        !Array.isArray(source.keys) || source.keys.length !== 1 || source.keys[0] !== 0 ||
        source.scope !== 0 || source.declaredBytes !== 640 || source.hasMap !== true ||
-       source.light !== light || source.attached !== (light ? Number(i === 0) : null)) return false;
+       source.light !== light || source.attached !== (light ? Number(attached) : null)) return false;
    if (!owners.has(row)) owners.set(row,source.id);
    if (owners.get(row) !== source.id || new Set(owners.values()).size !== owners.size) return false;
    if (clear) continue;
@@ -522,8 +528,15 @@ function verifyMirror(stages, initial) {
    if (actor.listedRows[i] !== row || item?.row !== row || item.id !== source.id ||
        item.shifted !== (row === 408) || item.declared !== (row !== 408) ||
        item.model !== (light ? 'fx_light_clr' : row === 147 ? 'vdr_eleshield' : null) ||
-       item.clip !== (light ? ['white_15m','low_light_vision'][i] : null) ||
-       item.attached !== (row === 175 || row === 147) || item.detached !== (row === 243)) return false;
+       item.clip !== (light ? lights.get(row) : null) ||
+       item.attached !== (row === 175 || row === 147 || row === 153) || item.detached !== (row === 243)) return false;
+   if (light) {
+    // mirrored records admission. The new equal-priority blue light detaches
+    // white in place, and removing blue must restore white when CX rebuilds the effect set.
+    const current = actor.lightStates[i];
+    if (current?.id !== source.id || current.shell !== item.shell ||
+        current.attached !== attached || current.detached !== !attached) return false;
+   }
    if (row === 408) {
     if (item.transform !== null) return false;
    } else {
@@ -538,7 +551,7 @@ function verifyMirror(stages, initial) {
    if (row === 408) {
     if (item.shell !== 0) return false;
    } else if (!positive(item.shell)) return false;
-   else if ((step === 1 || step === 2) && i < prior.mirrored.length) {
+   else if (append && i < prior.mirrored.length) {
     // An append keeps previous objects. Removing a row releases the whole set.
     if (item.shell !== prior.mirrored[i].shell) return false;
    } else {
@@ -656,8 +669,8 @@ function verify(report, value) {
    image.matches && image.moving && image.clip && image.clip === image.idle && image.rendered &&
    image.liveRight?.join() === npcSword && image.rightModels?.join() === right &&
    image.bound === hasItem && image.handEmpty === !hasItem && image.held === hasItem && image.disclosed === hasItem;
-  if (!Array.isArray(p.checkValues) || p.checkValues.length !== 20 || !p.checkValues.every((v,i) => v === (i % 2 === 0)) ||
-      !p.mirrorRequested || !p.mirrorBound || !p.mirrorCleared || p.mirrorEvents?.join() !== 'A147,A408,D147,D408' ||
+  if (!Array.isArray(p.checkValues) || p.checkValues.length !== mirrorClearStep || !p.checkValues.every((v,i) => v === (i % 2 === 0)) ||
+      !p.mirrorRequested || !p.mirrorBound || !p.mirrorCleared || p.mirrorEvents?.join() !== mirrorEvents.join() ||
       !p.badFxRequested || !p.badFxReceived || !p.badFxRefused || !p.badFxRetained || !p.badFxCleared ||
       !p.fxBound || !p.fxEmpty || !p.fxRequested || !p.fxApplied || !p.fxRetained || !p.fxCleared || !p.dollWearBound || !p.dollWearEmpty ||
       !p.chestHeld || !p.dollWearChest || !p.chestRetained || !p.dollWearRestored || p.chestRefused ||

@@ -52,13 +52,7 @@ internal sealed partial class LiveArea
         {
             if (!SceneDb.Objects.Valid(current.Object) || current.Parent != parent)
                 throw new InvalidOperationException($"Stale parent for view effect {effect}.");
-            bool joined = SceneDb.ObjScene[current.Object.Index] == Scene;
-            if (attached && !joined) Attach(current.Object);
-            if (!attached && joined)
-            {
-                ObjectSlots.Detach(current.Object);
-                ObjectSlots.JoinScene(current.Object, Facade.ObjectShell(current.Object), default, 0);
-            }
+            SyncViewLight(current.Object, parent, Scene, anchor, head, offset, attached);
             if (current.Program != program)
             {
                 // Type 4 to type 4 keeps the original procedural object.
@@ -78,7 +72,7 @@ internal sealed partial class LiveArea
             SceneDb.ObjPos[o] = Vector3.Zero;
             SceneDb.ObjRot[o] = Quaternion.Identity;
             BuildObjectTree(obj);
-            Attach(obj);
+            AttachViewLight(obj, parent, Scene, anchor, head, offset);
             PlayAnimation(obj, clip, speed, 3, 0);
             _viewLights.Add(effect, (obj, program, parent));
         }
@@ -87,8 +81,19 @@ internal sealed partial class LiveArea
             DestroyModelObject(obj);
             throw;
         }
+    }
 
-        void Attach(DbId rider) => AttachViewLight(rider, parent, Scene, anchor, head, offset);
+    private static void SyncViewLight(DbId rider, DbId parent, DbId scene, string anchor, string head,
+        Vector3 offset, bool attached)
+    {
+        if (!SceneDb.Objects.Valid(rider)) throw new InvalidOperationException("Stale view light.");
+        bool joined = SceneDb.ObjScene[rider.Index] == scene;
+        if (attached && !joined) AttachViewLight(rider, parent, scene, anchor, head, offset);
+        if (!attached && joined)
+        {
+            ObjectSlots.Detach(rider);
+            ObjectSlots.JoinScene(rider, Facade.ObjectShell(rider), default, 0);
+        }
     }
 
     private static void AttachViewLight(DbId rider, DbId parent, DbId scene, string anchor, string head, Vector3 offset)

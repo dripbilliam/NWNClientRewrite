@@ -57,7 +57,7 @@ internal sealed class ServerNuiProbe
     // Keep the CX write separate from its later KeepShown opacity decision.
     private readonly Dictionary<DbId, List<int>> _effectWrites = new();
     private readonly Dictionary<DbId, float[]> _shifted = new();
-    private readonly Dictionary<DbId, List<(DbId Object, bool Light, object Receipt)>> _mirrored = new();
+    private readonly Dictionary<DbId, List<(DbId Object, int LightId, object Receipt)>> _mirrored = new();
     private int _retiredMirrorObjects;
     internal void ObservedEffect(DbId owner, ushort row, bool shifted, NuiModelVfx.SourceEffect? source, DbId obj)
     {
@@ -90,7 +90,7 @@ internal sealed class ServerNuiProbe
             }
             string? clip = present && DbAnim.RunCount(obj) > 0
                 ? new CX.Services.Anim.RunRef(DbAnim.RunSlot(obj, 0)).Clip?.Name : null;
-            items.Add((obj, input.Light.HasValue, new { id = input.Id, row, shell = obj.Value, attached, detached, declared, transform,
+            items.Add((obj, input.Light.HasValue ? input.Id : 0, new { id = input.Id, row, shell = obj.Value, attached, detached, declared, transform,
                 model = present ? SceneDb.ObjModel[obj.Index]?.Name : null, clip, shifted }));
         }
         if (!shifted) return;
@@ -175,6 +175,7 @@ internal sealed class ServerNuiProbe
         string effects = ServerPolicy.Str("model." + key + ".vfx", "");
         var extras = new List<string>();
         float[]? effectPose = null;
+        var lightStates = new List<object>();
         bool originalCreature = false, mounted = false;
         float[]? dollTint = null, worldTint = null;
         static float[] Color(DbId obj)
@@ -240,6 +241,18 @@ internal sealed class ServerNuiProbe
                 if (live.Length != 0) worldTint = Color(live[0]);
                 var scene = SceneDb.ObjScene[pieces[0].Index];
                 if (!SceneDb.Scenes.Valid(scene)) throw new InvalidDataException("Detached player preview.");
+                if (_mirrored.TryGetValue(pieces[0], out var applied))
+                {
+                    foreach (var (rider, id, _) in applied)
+                    {
+                        if (id == 0) continue;
+                        if (!SceneDb.Objects.Valid(rider)) throw new InvalidDataException("Retired preview light.");
+                        int light = rider.Index;
+                        lightStates.Add(new { id, shell = rider.Value,
+                            attached = SceneDb.ObjAttachTo[light] == pieces[0] && SceneDb.ObjScene[light] == scene,
+                            detached = SceneDb.ObjAttachTo[light].IsNull && SceneDb.ObjScene[light].IsNull });
+                    }
+                }
                 for (int i = 1; i < SceneDb.Objects.High; i++)
                 {
                     if (!SceneDb.Objects.LiveAt(i) || SceneDb.ObjScene[i] != scene) continue;
@@ -247,7 +260,7 @@ internal sealed class ServerNuiProbe
                     if (SceneDb.Objects.Valid(obj) && !pieces.Contains(obj) && SceneDb.ObjModel[i] is { } extra)
                     {
                         if (_mirrored.TryGetValue(pieces[0], out var effectsOnBody) &&
-                            effectsOnBody.Any(e => e.Object == obj && e.Light)) continue;
+                            effectsOnBody.Any(e => e.Object == obj && e.LightId != 0)) continue;
                         extras.Add(extra.Name);
                         mounted = SceneDb.ObjAttachTo[i] == pieces[0] && SceneDb.ObjPartCount[i] > 0 &&
                             SceneDb.ObjAttachPart[i] == CX.Alloy.Seam.ObjectSlots.PartByName(pieces[0], "root");
@@ -379,7 +392,7 @@ internal sealed class ServerNuiProbe
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
             live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
-            effects, originalCreature, extras, effectPose, effectRows = target.Kind == TargetKind.Player
+            effects, originalCreature, extras, effectPose, lightStates, effectRows = target.Kind == TargetKind.Player
                 ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
             listedRows = check.Parts.Length > 0 ? _effectWrites.GetValueOrDefault(check.Parts[0]) : null,
             mirrored = check.Parts.Length > 0 ? _mirrored.GetValueOrDefault(check.Parts[0])?.Select(e =>

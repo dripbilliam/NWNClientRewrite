@@ -54,10 +54,11 @@ internal sealed partial class LiveArea
         return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows, layered);
     }
 
-    internal static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, uint id, int width, int height,
+    private static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, Body owner, int width, int height,
         int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
         NuiModelGear.Dressing? armor)
     {
+        uint id = owner.ActorId;
         nint dressed = 0;
         try
         {
@@ -66,7 +67,7 @@ internal sealed partial class LiveArea
             if (count < 0 || (armor != null && dressed == 0))
                 throw new InvalidDataException("Invalid NUI creature piece source.");
             return new ServerNuiViewport(NuiModelSource(width, height), default, width, height,
-                creature: (chat, id, count, appearance, dressed), right: right, left: left, helmet: helmet);
+                creature: (chat, owner, count, appearance, dressed), right: right, left: left, helmet: helmet);
         }
         finally
         {
@@ -81,7 +82,8 @@ internal sealed partial class LiveArea
     {
         private readonly IResourceSource _source;
         private readonly DbId _scene, _camera, _model, _head;
-        private readonly Body? _body;
+        private readonly Body? _body, _owner;
+        private readonly Dictionary<int, DbId> _lights = new();
         private readonly List<DbId> _effects = [];
         private readonly Dictionary<DbId, NuiCurveOwner> _curves = new();
         private Vector4? _unshifted;
@@ -89,7 +91,7 @@ internal sealed partial class LiveArea
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
             ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false,
-            (ChatConnection Chat, uint Id, int Count, int Appearance, nint Dressed)? creature = null,
+            (ChatConnection Chat, Body Owner, int Count, int Appearance, nint Dressed)? creature = null,
             NuiItemIcons.WearModel? right = null, NuiItemIcons.WearModel? left = null, NuiItemIcons.WearModel? helmet = null)
         {
             _source = source;
@@ -100,7 +102,8 @@ internal sealed partial class LiveArea
                 if (creature is { } actor)
                 {
                     _body = new Body();
-                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count, actor.Appearance, actor.Dressed, right, left, helmet);
+                    _owner = actor.Owner;
+                    _head = AddCreature(_body, actor.Chat, actor.Owner.ActorId, actor.Count, actor.Appearance, actor.Dressed, right, left, helmet);
                     _model = _body.Root;
                 }
                 else if (pieces.IsEmpty)
@@ -291,14 +294,17 @@ internal sealed partial class LiveArea
             bool complete = false, orient = false;
             try
             {
-                if (source?.Light is { } light)
+                if (source is { Light: { } light } physical)
                 {
+                    if (_owner == null) throw new InvalidOperationException("Missing NUI light owner.");
                     var rider = Create(light.Model);
                     if (rider.IsNull) return false;
                     if (light.Attached)
                         AttachViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up));
                     PlayAnimation(rider, light.Clip, light.Speed, 3, 0);
                     LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, false, source, rider);
+                    _lights.Add(physical.Id, rider);
+                    if (_lights.Count == 1) _owner.LightState += OnLightState;
                     complete = true;
                     return true;
                 }
@@ -357,6 +363,12 @@ internal sealed partial class LiveArea
             }
         }
 
+        private void OnLightState(int id, NuiModelVfx.SourceLight light)
+        {
+            if (!_lights.TryGetValue(id, out var rider)) return;
+            SyncViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), light.Attached);
+        }
+
         private void Shift(Vector3 tint, float alpha)
         {
             nint shell = Facade.ObjectShell(_model);
@@ -380,6 +392,11 @@ internal sealed partial class LiveArea
 
         public void ClearEffects()
         {
+            if (_lights.Count != 0)
+            {
+                _owner!.LightState -= OnLightState;
+                _lights.Clear();
+            }
             RemoveEffects(0);
             if (_curves.Count != 0) throw new InvalidOperationException("Retired NUI preview retained effect curves.");
             LiveClient.NuiTrialProbe?.EffectsCleared(_model);

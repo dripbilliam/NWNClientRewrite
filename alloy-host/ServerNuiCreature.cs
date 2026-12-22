@@ -21,13 +21,24 @@ internal sealed partial class LiveArea
             ReferenceEquals(this, LiveClient.FrameArea?.AdmittedNuiCreature(ActorId, chat)) ? chat : null;
 
         int NuiModelView.ICreature.Appearance => Motion.Appearance;
-        NuiModelVfx.SourceEffect[] NuiModelView.ICreature.Effects() =>
-            CurrentSource?.NuiEffectSources(ActorId) ?? throw new InvalidOperationException("Retired NUI effect source.");
+        internal event Action<int, NuiModelVfx.SourceLight>? LightState;
+
+        NuiModelVfx.SourceEffect[] NuiModelView.ICreature.Effects()
+        {
+            var effects = CurrentSource?.NuiEffectSources(ActorId) ??
+                throw new InvalidOperationException("Retired NUI effect source.");
+            // Physical attachment can change without a change to CX's row,
+            // part or transform. Only already-admitted riders listen here.
+            if (LightState is { } publish)
+                foreach (ref readonly var effect in effects.AsSpan())
+                    if (effect.Light is { } light) publish(effect.Id, light);
+            return effects;
+        }
         string? NuiModelView.ICreature.Idle => CurrentSource?.NuiCreatureIdle(ActorId);
         NuiModelView.IViewport? NuiModelView.ICreature.Open(int width, int height,
             NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
             NuiModelGear.Dressing? armor) =>
-            CurrentSource is { } chat ? OpenNuiCreatureViewport(chat, ActorId, width, height,
+            CurrentSource is { } chat ? OpenNuiCreatureViewport(chat, this, width, height,
                 Motion.Appearance, right, left, helmet, armor) : null;
     }
 

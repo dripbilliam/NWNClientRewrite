@@ -358,6 +358,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(18, advance => equipped(() => script.removeTagged(player, tag(408), advance)));
+      stage(20, advance => equipped(() => script.removeTagged(player, tag(153), advance)));
       stage(12, advance => equipped(() => {
         script.bindText(player, 'actor_fx', '147,65000');
         advance();
@@ -420,6 +421,11 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       }));
       stage(17, advance => equipped(() => script.removeTagged(player, tag(147), advance)));
       stage(19, advance => equipped(() => {
+        // Same priority as the player's white light. Both source effects remain live.
+        apply(153);
+        advance();
+      }));
+      stage(21, advance => equipped(() => {
         script.bindText(player, 'actor_fx', '');
         advance();
       }));
