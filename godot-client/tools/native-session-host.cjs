@@ -103,6 +103,10 @@ const localOnly=process.argv.includes('--local-only');
 // Keep the regular gameplay policy. The host reserves *-check for isolated fixtures.
 const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 const alloyRenderer=process.argv.includes('--alloy-renderer');
+const movieTrial=process.env.NWNANALOG_ALLOY_MOVIE_CHECK==='1';
+if(movieTrial&&(!menuExitCheck||!alloyRenderer||arg('server')||arg('player-name')||portableData||
+   process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
+ throw Error('Installed movie check requires the offline, untimed Alloy Exit trial');
 const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
 const loginTrial=process.env.NWNANALOG_ALLOY_LOGIN_CHECK;
 if(loginTrial&&(!['locked','draft'].includes(loginTrial)||!preMainTrial||arg('server')||arg('player-name')||portableData))
@@ -1925,6 +1929,14 @@ async function finish(reason){
   if(value.runtime_features?.valid===false){report.success=false;report.failure='Native feature configuration rejected: '+(value.runtime_features.errors??[]).join('; ');if(startupFeatureManifest){startupFeatureManifest.nativeStartup=value.runtime_features;startupFeatureManifest.verification={status:'rejected',errors:value.runtime_features.errors??[]};await fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify(startupFeatureManifest,null,2)+'\n');}}
   if(directHandoffCheck){await directHandoffHarness.flushDiagnostics();directHandoffHarness.terminal({nativeExit:report.nativeExit,disconnected:!session||session.closed===true,workersRemaining:value.workers_remaining,forcedStop:Boolean(report.forcedNativeStop)});report.directHandoff=directHandoffHarness.snapshot();report.directHandoffProof=directHandoffHarness.evaluate();if(!report.directHandoffProof.success||!value.success||value.protocol_finish_ack!==true||report.failure){report.success=false;report.failure??='Current direct-route handoff evidence rejected';}directHandoffHarness.close();}
   if(creationApplyDiagnostic){report.creationNativeRuntimeTrace=value.creation_runtime_trace??null;if(!require('./native-creation-apply-diagnostic.cjs').runtimeTraceReady(report.creationNativeRuntimeTrace)){report.success=false;report.failure??='Owned native diagnostic trace did not retain valid armed evidence';}}
+  if(movieTrial){
+   const movie=report.movie=value.startup_movie;
+   if(!movie?.released||!movie.legacyIdle||!movie.workerGone||!movie.clips?.some(c=>c.maxPcm>0)||movie.retired!==4||movie.clips?.length!==4||movie.drawn<8||
+      !(movie.menuIssued>0)||value.workers_remaining!==0||value.protocol_finish_ack!==true){
+    report.success=false;
+    report.failure??=value.failure??'Incomplete CX startup movie lifetime';
+   }
+  }
   if(menuExitCheck){report.menuExitCheck=value.menu_exit_check;report.success=report.success&&value.menu_exit_check?.success===true&&value.clean_exit===true&&value.gameplay_success===false;}
   if(actionCheck&&(!report.actions?.success||!report.exportedCharacter||!creationCheck&&!headlessPlayersCheck&&!report.characterPreviewProof?.success))report.success=false;
  if(actionNuiObserverCheck&&nuiObserverLogStart&&report.actions?.success){
@@ -3783,6 +3795,7 @@ async function finish(reason){
   const activePlan=await activeModPlan(startup.settings);
   if(activePlan)preworkSources.modProfilePlan=activePlan;
  }
+ if(movieTrial)Object.assign(preworkSources,{movieCheck:true,movieRuntimeHome:path.join(temporary,'decoder')});
  const ticket=path.join(temporary,'ticket.json');await fs.writeFile(ticket,JSON.stringify({host:'127.0.0.1',port:server.address().port,token,preworkSources,featureSelection:performanceOptions.requested,localCharacterRoots:[path.join(install,'data/lcv'),path.join(vault.directory,'blobs')]}),{flag:'wx'});
  // Debug ordinary gameplay with the same engine selected for gameplay. Owned probes keep their existing engine selection.
  const useInstalledClient=Boolean(portableData)||!performanceOptions.nativeRuntime.explicit&&!nativeOverheadClocks&&(!performanceOptions.policy.isolated||(startupFeatureCheck&&!debuggerCheck));
@@ -3827,6 +3840,11 @@ async function finish(reason){
  if(renderConfiguration.summary.maximum_lights!==undefined)report.nativeMaximumLights=renderConfiguration.summary.maximum_lights;
  report.nativeSurfaceOutput=renderConfiguration.summary.surface_output;
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
+ if(movieTrial){
+  const prefs=path.join(project,'reports',run+'.settings.cfg');
+  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=true\n[graphics.movies]\nenabled=true\n[graphics.movies.intro]\nenabled=true\n',{flag:'wx'});
+  nativeArgs.unshift('--audio-driver','Dummy');
+ }
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
  if(serverNuiModelFixture||(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1'))nativeArgs.unshift('--audio-driver','Dummy');
@@ -3903,7 +3921,7 @@ async function finish(reason){
  const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
  if(alloyRenderer){
   // CX owns both files. Each isolated trial gets a separate empty profile.
-  nativeEnvironment.NWNANALOG_ALLOY_PROFILE=loginTrial?path.join(startup.settingsDirectory,'alloy'):alloyLiveTrial||preMainTrial
+  nativeEnvironment.NWNANALOG_ALLOY_PROFILE=loginTrial?path.join(startup.settingsDirectory,'alloy'):alloyLiveTrial||preMainTrial||movieTrial
    ?path.join(root,'.cache','alloy-host','trial-profiles',run)
    :path.join(startup.settingsDirectory,'alloy');
  }
@@ -4146,6 +4164,6 @@ async function finish(reason){
  // The isolated profile trial also exercises the local settings editor,
  // two overlay lifetimes and browser-store rejection and recovery. Keep
  // each step's existing timeout and the ordinary menu watchdog intact.
- if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),loginTrial?60000:20000);deadline.unref();}
+ if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),loginTrial||movieTrial?60000:20000);deadline.unref();}
  if(localCheck){const deadline=setTimeout(()=>void finish('Native localhost check timed out'),(directHandoffCheck||actionCheck||creationCheck||levelSourceCheck||scriptFloatingOwned?360000:120000)*localCycles);deadline.unref();}
 })().catch(error=>void finish(error.message));

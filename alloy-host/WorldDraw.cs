@@ -83,6 +83,10 @@ public sealed unsafe partial class AlloyRenderer
         if (!FrameRegistry.Global.Register(FramePhase.Start, 9, Mdl.ModelCache.Pump, "ModelCache.pump", log))
             throw new InvalidOperationException("CX refused model cache maintenance.");
         WindowInputs.BindGui(log);
+        new MovieService().Initialize(log, null!);
+        if (FrameRegistry.Global.Names(FramePhase.PrePresent).Count(n => n == "Movie.frame") != 1 ||
+            FrameRegistry.Global.Names(FramePhase.PostPresent).Count(n => n == "Movie.onscreen") != 1)
+            throw new InvalidOperationException("Missing CX movie callbacks.");
         FrameRegistry.Global.EnableStandaloneCallbackGuard();
         FrameRegistry.Global.Seal();
         if (!FrameRegistry.Global.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)
@@ -165,7 +169,11 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static void CloseDevice()
     {
-        try { AlloyDevice.Forget(); }
+        try
+        {
+            try { MovieService.ReleaseStandalone(shutdown: true); }
+            finally { AlloyDevice.Forget(); }
+        }
         finally
         {
             FramePump.Available = false;

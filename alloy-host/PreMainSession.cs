@@ -17,6 +17,52 @@ namespace NWNAnalog.AlloyHost;
 // Nothing from the last module, even a camera, is valid here.
 public static unsafe partial class LiveClient
 {
+    // Movie playback precedes catalog admission. It has a window and an
+    // actual decode, but no menu, area, or fabricated scene to submit.
+    private static int _moviesRetired;
+    private static object MovieStats => new
+    {
+        active = MovieFrame.StandaloneRows.Ok, onscreen = MovieService.OnScreen,
+        drawn = MovieService.StandaloneDraws, retired = _moviesRetired,
+        width = MovieFrame.StandaloneRows.Width, height = MovieFrame.StandaloneRows.Height,
+        staged = MovieFrame.StandaloneRows.Ok
+    };
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int MovieDraw(int width, int height, double delta, double scale, int w, int h, byte* rgba, int bytes)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _resources != null || _area != null || GameGate.InModule || rgba == null || bytes <= 0)
+                throw new InvalidOperationException("Invalid startup movie admission.");
+            var vk = _vk!;
+            int status = BeginPanelFrame(vk, ref width, ref height, delta, scale, false, movie: true);
+            if (status != 0) return status;
+            int before = MovieService.StandaloneDraws;
+            MovieService.ShowStandalone(new ReadOnlySpan<byte>(rgba, bytes), w, h);
+            int frames = PresentPanelFrame(vk, false, false, before);
+            EndPanelFrame(vk, frames);
+            return _window!.TryPlaceBelow(ref width, ref height, true) ? 0 : 3;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int MovieClose()
+    {
+        try
+        {
+            RequireOwner();
+            if (MovieFrame.StandaloneRows.Ok) ++_moviesRetired;
+            MovieService.ReleaseStandalone();
+            if (MovieService.OnScreen || MovieFrame.StandaloneRows.Ok)
+                throw new InvalidOperationException("CX kept a withdrawn movie.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
     private static LiveArea.PreMainPanel? _preMain;
     private static LiveArea.StartupSplash? _startupSplash;
 
@@ -45,7 +91,7 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_ui == 0 || _preMain != null || _preBrowser != null || _resources != null || _area != null || _settingsIcons != null ||
+            if (_ui == 0 || MovieFrame.StandaloneRows.Ok || _preMain != null || _preBrowser != null || _resources != null || _area != null || _settingsIcons != null ||
                 GameGate.InModule || view <= Math.Max(_preMainRetired, Math.Max(_preBrowserRetired, _preNoticeRetired)) || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
             if (role is not (>= 0 and <= 10 or 12 or 13 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 28 or 29 or 30 or 31 or 33 or 34 or LoadingRole)) throw new InvalidOperationException("Invalid pregame role.");
@@ -92,11 +138,13 @@ public static unsafe partial class LiveClient
 
     // Menu and area loading both submit real GuiPass views on the active
     // presentation surface. Neither requires a world camera or actor.
-    private static int BeginPanelFrame(VkBackend vk, ref int width, ref int height, double delta, double guiScale, bool main)
+    private static int BeginPanelFrame(VkBackend vk, ref int width, ref int height, double delta, double guiScale, bool main, bool movie = false)
     {
         AttachSurface(vk, width, height);
         if (!_window!.TryPlaceBelow(ref width, ref height, false)) return 3;
-        if (!TexRegistry.TexturesReady()) return 2;
+        // The movie's decoded rows precede all catalog-backed views.
+        if (movie) FrameRegistry.Global.Run(FramePhase.Start);
+        else if (!TexRegistry.TexturesReady()) return 2;
         EnsureTarget(width, height);
         if (!GuiPass.Capturing || AlloyGate.Failed || vk.HostFrameHeld || !vk.HostWindowAttached ||
             RenderSnapshot.Building.ViewCount != 0 || DbFeed.ViewCount != 0)
@@ -106,13 +154,18 @@ public static unsafe partial class LiveClient
         return 0;
     }
 
-    private static int PresentPanelFrame(VkBackend vk, bool main, bool inModule)
+    private static int PresentPanelFrame(VkBackend vk, bool main, bool inModule, int? previousMovieDraws = null)
     {
         int frames = AlloyRenderer.FrameSeq;
         long presents = vk.Presents;
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX panel frame.");
         FrameRegistry.Global.Run(FramePhase.PrePresent);
-        if (!vk.HostFrameHeld || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
+        // GUI batches are held until present. CX's movie pass submits its
+        // own list in DrawPending, which also drains the held GUI list.
+        bool ready = previousMovieDraws is int previous
+            ? MovieService.OnScreen && MovieService.StandaloneDraws == previous + 1
+            : vk.HostFrameHeld;
+        if (!ready || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
             !ScreenOwner.Present(_window!.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
             throw new InvalidOperationException($"Alloy panel present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
         return frames;

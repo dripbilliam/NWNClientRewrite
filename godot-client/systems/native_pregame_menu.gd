@@ -84,7 +84,7 @@ func configure(source: Dictionary,cache: String,layout: String,settings,splash_s
 	if DisplayServer.get_name() != "headless" and MoviePlayer.supports_sources(sources):
 		startup_movies = MoviePlayer.new()
 		add_child(startup_movies)
-		startup_movies.configure(sources)
+		startup_movies.configure(sources, alloy_renderer)
 		startup_movies.finished.connect(finish_startup_movies)
 	loader=Loader.new(); add_child(loader); loader.completed.connect(catalog_ready); loader.start(sources)
 	get_viewport().size_changed.connect(place)

@@ -113,7 +113,7 @@ public static unsafe partial class LiveClient
                 loginProfiles = _loginPanel?.Stats, loginRetired = _loginRetired,
                 preBrowser = _preBrowser?.Stats, preBrowserRetired = _preBrowserRetired,
                 preNotice = _preNotice?.Stats, preNoticeRetired = _preNoticeRetired,
-                startupSplash = _startupSplash?.Stats, preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
+                movie = MovieStats, startupSplash = _startupSplash?.Stats, preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
                 preMainRetired = _preMainRetired, preMainGrab = _preMain != null && CX.Ui.UiHost.HasPointerGrab,
                 preMainGear = _preMain == null ? null : SpellbookCheck.OptionsGear(),
                 preMainSettings = _preMain == null ? null : SpellbookCheck.SettingsPanel(),

@@ -84,7 +84,7 @@ func configure(viewport: Window) -> String:
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
-			&"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
+			&"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"pre_login_open", &"pre_login_place", &"pre_login_drop",
@@ -406,6 +406,33 @@ func release_chooser(chooser, gameplay) -> void:
 	if not is_instance_valid(_dialog): return
 	var front = gameplay.creator.source_frontend if is_instance_valid(gameplay) and is_instance_valid(gameplay.creator) else null
 	if _dialog == chooser or (is_instance_valid(front) and _dialog.get_parent() == front): _close_main()
+
+# The decoder's clock drives startup, even before a menu catalog exists.
+# An unavailable surface consumes no CX frame. The next decode can try again.
+func movie_frame(rows: PackedByteArray, width: int, height: int, delta: float) -> bool:
+	if not _fault.is_empty() or not _ensure_started(): return false
+	var size := _root.size
+	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
+		_root.transparent_bg = false
+		return false
+	if not _root.transparent:
+		_root.transparent = true
+		if not _root.transparent: return _accept("The movie window refused transparency")
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"movie_draw", size.x, size.y,
+		delta, _root.content_scale_factor, width, height, rows)
+	if reply in ["textures_pending", "window_pending"]:
+		_root.transparent_bg = false
+		return false
+	_root.transparent_bg = _accept(reply)
+	return _root.transparent_bg
+
+func movie_close() -> void:
+	if not _started: return
+	_root.transparent_bg = false
+	_accept(ClassDB.class_call_static(BACKEND, &"movie_close"))
+
+func movie_failed(reason: String) -> void:
+	_accept("Movie playback failed • " + reason)
 
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")

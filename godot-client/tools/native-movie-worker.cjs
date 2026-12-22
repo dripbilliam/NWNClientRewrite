@@ -14,6 +14,7 @@ const token=argument('transport-token');
 const clips=(argument('clips')??'').split(',');
 const gain=Number(argument('volume')??'1');
 const verifyAudio=argument('verify-audio')==='true';
+const alloyRgba=argument('alloy-rgba')==='true';
 if(!install||!path.isAbsolute(install)||!profile||!path.isAbsolute(profile)||!Number.isInteger(port)||port<1||port>65535||
  !/^[a-f0-9]{64}$/.test(token??'')||clips.length>20||
  clips.some(clip=>!/^[a-z0-9_]{1,32}$/.test(clip))||!Number.isFinite(gain))process.exit(2);
@@ -28,6 +29,7 @@ app.commandLine.appendSwitch('force-device-scale-factor','1');
 protocol.registerSchemesAsPrivileged([{scheme:'nwn-movie',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 
 let window,rendering=false,frameInFlight=false,stopping=false,clipActive=false,skipPending=false;
+let acknowledgeFrame;
 const transport=createConnection({host:'127.0.0.1',port},()=>transport.write(token));
 transport.setNoDelay(true);
 function packet(kind,payload,size) {
@@ -46,7 +48,11 @@ function status(value){packet(2,Buffer.from(JSON.stringify(value)));}
 transport.on('error',()=>shutdown(1));
 transport.on('end',()=>shutdown(0));
 transport.on('data',bytes=>{
- if(bytes.includes(97))frameInFlight=false;
+ if(bytes.includes(97)&&frameInFlight){
+  frameInFlight=false;
+  acknowledgeFrame?.();
+  acknowledgeFrame=undefined;
+ }
  if(bytes.includes(115)&&clipActive){
   skipPending=true;
   if(window?.webContents)void window.webContents.executeJavaScript('globalThis.skipMovie?.()').catch(()=>{});
@@ -64,7 +70,7 @@ function shutdown(code,flush=false){
 }
 
 const html=`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self'; style-src 'unsafe-inline'">
-<style>html,body,video{margin:0;width:100%;height:100%;background:#000}video{display:block;object-fit:contain}</style><video playsinline></video>`;
+${alloyRgba?'':'<style>html,body,video{margin:0;width:100%;height:100%;background:#000}video{display:block;object-fit:contain}</style>'}<video playsinline></video>`;
 
 async function browserOpen(){
  window=new BrowserWindow({width:640,height:480,show:false,focusable:false,useContentSize:true,
@@ -85,7 +91,7 @@ async function browserOpen(){
  });
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  window.webContents.on('will-navigate',event=>event.preventDefault());
- window.webContents.on('paint',(_event,_dirty,image)=>{
+ if(!alloyRgba)window.webContents.on('paint',(_event,_dirty,image)=>{
   if(!rendering||frameInFlight)return;
   const size=image.getSize();
   if(size.width<1||size.height<1||size.width>1280||size.height>720)return;
@@ -119,13 +125,19 @@ function configureClip(index){
  })`);
 }
 
-function playClip(){
- return window.webContents.executeJavaScript(`new Promise(async resolve=>{
+async function playClip(){
+ let result=await window.webContents.executeJavaScript(`new Promise(async resolve=>{
   const video=document.querySelector('video');
   let frames=0,maxPcm=0,complete=false,frameCallback=0,stallTimer;
   const audio=globalThis.movieAudio;
+  const direct=${alloyRgba};
+  // The first request comes with play(). A new request arrives only after
+  // the client has consumed the previous frame. The media clock never waits.
+  let requested=resolve,copying=false,ending=false;
+  if(direct)globalThis.nextMovieFrame=()=>new Promise(take=>{requested=take;});
   function finish(outcome){
    if(complete)return;
+   if(outcome==='ended'&&copying){ending=true;return;}
    complete=true;
    clearTimeout(stallTimer);
    if(frameCallback)video.cancelVideoFrameCallback(frameCallback);
@@ -133,7 +145,32 @@ function playClip(){
    video.onended=null;
    video.onerror=null;
    globalThis.skipMovie=null;
-   resolve({outcome,frames,maxPcm,mediaTime:video.currentTime});
+   const end={outcome,frames,maxPcm,mediaTime:video.currentTime};
+   if(direct)globalThis.nextMovieFrame=requested?null:()=>end;
+   requested?.(end);
+   requested=null;
+  }
+  async function deliver(){
+   copying=true;
+   let frame;
+   try{
+    frame=new VideoFrame(video);
+    const {width,height}=frame.visibleRect;
+    if(!width||!height||width>65535||height>65535||width*height*4+5>0xffffffff)
+     throw Error('Invalid movie dimensions');
+    const rgba=new ArrayBuffer(width*height*4);
+    const planes=await frame.copyTo(rgba,{format:'RGBA',layout:[{offset:0,stride:width*4}]});
+    if(complete)return;
+    if(planes.length!==1||planes[0].offset!==0||planes[0].stride!==width*4)
+     throw Error('Invalid movie rows');
+    requested({width,height,rgba});
+    requested=null;
+   }catch{finish('failed');}
+   finally{
+    frame?.close();
+    copying=false;
+    if(ending)finish('ended');
+   }
   }
   function armTimeout(){clearTimeout(stallTimer);stallTimer=setTimeout(()=>finish('failed'),8000);}
   function presented(){
@@ -145,6 +182,7 @@ function playClip(){
    }
    armTimeout();
    frameCallback=video.requestVideoFrameCallback(presented);
+   if(direct&&requested&&!copying)void deliver();
   }
   globalThis.skipMovie=()=>finish('skipped');
   video.onended=()=>finish('ended');
@@ -158,6 +196,24 @@ function playClip(){
    await video.play();
   }catch{finish('failed');}
  })`,true);
+ if(!alloyRgba)return result;
+ // The renderer settles with either one decoded plane or the clip's final
+ // status. Drain even the last ACK before allowing the next clip to load.
+ let decoded;
+ while(!result.outcome&&!stopping){
+  if(!skipPending){
+   const {width,height,rgba}=result;
+   if(!(rgba instanceof ArrayBuffer)||rgba.byteLength!==width*height*4||frameInFlight)
+    throw Error('Invalid decoded movie frame');
+   decoded??={rowWidth:width,rowHeight:height};
+   frameInFlight=true;
+   packet(1,Buffer.from(rgba),{width,height});
+   await new Promise(resolve=>{acknowledgeFrame=resolve;});
+  }
+  if(stopping)return;
+  result=await window.webContents.executeJavaScript('globalThis.nextMovieFrame()');
+ }
+ return {...result,...decoded};
 }
 
 async function run(){
@@ -182,8 +238,10 @@ async function run(){
   if(stopping)return;
   let result={outcome:skipPending||metadata?.skipped?'skipped':'failed',frames:0,maxPcm:0};
   if(metadata?.width>0&&metadata.height>0&&!skipPending){
-   const scale=Math.min(1,1280/metadata.width,720/metadata.height);
-   window.setContentSize(Math.max(1,Math.round(metadata.width*scale)),Math.max(1,Math.round(metadata.height*scale)));
+   if(!alloyRgba){
+    const scale=Math.min(1,1280/metadata.width,720/metadata.height);
+    window.setContentSize(Math.max(1,Math.round(metadata.width*scale)),Math.max(1,Math.round(metadata.height*scale)));
+   }
    status({event:'playing',name,...metadata});
    rendering=true;
    result=await playClip();
@@ -191,6 +249,8 @@ async function run(){
   }
   clipActive=false;
   if(!stopping)status({event:'clip-ended',name,...result});
+  if(alloyRgba&&!stopping&&(result.outcome==='failed'||(result.outcome==='ended'&&!result.frames)))
+   throw Object.assign(Error('Movie decoder unavailable'),{code:'MOVIE_DECODE_FAILED'});
  }
  if(!stopping){packet(3,Buffer.alloc(0));shutdown(0,true);}
 }

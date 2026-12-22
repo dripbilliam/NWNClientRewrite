@@ -23,6 +23,11 @@ var task := -1
 var mailbox := Mutex.new()
 var stopped := false
 var ended := false
+var alloy := false
+var _renderer
+var _rows := PackedByteArray()
+var _complete := false
+var _movie_check := false
 var pending_frame: Image
 var pending_events: Array[Dictionary] = []
 var surface: TextureRect
@@ -59,12 +64,20 @@ static func supports_sources(sources: Dictionary) -> bool:
 		and FileAccess.file_exists(program) and FileAccess.file_exists(script) \
 		and DirAccess.dir_exists_absolute(game.path_join("data/mov"))
 
-func configure(sources: Dictionary) -> void:
+func configure(sources: Dictionary, renderer = null) -> void:
+	_renderer = renderer
+	alloy = is_instance_valid(renderer)
+	_movie_check = alloy and sources.get("movieCheck",false)
 	executable = str(sources.get("movieExecutable",""))
 	worker = str(sources.get("movieScript",""))
 	install = str(sources.get("install",""))
 	home = str(sources.get("movieRuntimeHome",ProjectSettings.globalize_path("user://native-movie-player")))
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if alloy:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_process(false)
+		hide()
+		return
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var background := ColorRect.new()
 	background.color = Color.BLACK
@@ -91,7 +104,10 @@ func available() -> bool:
 func start_intro(movies_enabled: bool, intro_enabled: bool, volume: float=1.0) -> bool:
 	if intro_started: return false
 	intro_started = true
-	return movies_enabled and intro_enabled and play(INTRO,volume)
+	if not movies_enabled or not intro_enabled: return false
+	var started := play(INTRO,volume,_movie_check)
+	if alloy and not started: _renderer.movie_failed("Cannot start the installed decoder")
+	return started
 
 func play(clips: Array, volume: float=1.0, verify_audio: bool=false) -> bool:
 	if active or task >= 0 or clips.is_empty() or not available(): return false
@@ -101,6 +117,7 @@ func play(clips: Array, volume: float=1.0, verify_audio: bool=false) -> bool:
 	var arguments := PackedStringArray([worker,"--install="+install,"--clips="+",".join(clips),
 		"--runtime-home="+home,"--volume="+str(clampf(volume,0.0,1.0)),
 		"--transport-port="+str(listener.get_local_port()),"--transport-token="+token])
+	if alloy: arguments.append("--alloy-rgba=true")
 	if verify_audio: arguments.append("--verify-audio=true")
 	child_pid = OS.create_process(executable,arguments,false)
 	if child_pid <= 0:
@@ -114,8 +131,10 @@ func play(clips: Array, volume: float=1.0, verify_audio: bool=false) -> bool:
 	skip_waiting = false
 	skip_requested = false
 	frame_received = false
-	show()
-	move_to_front()
+	_complete = false
+	if not alloy:
+		show()
+		move_to_front()
 	set_process(true)
 	task = WorkerThreadPool.add_task(receive.bind(listener,token,child_pid),false,"Receive installed movie")
 	return true
@@ -185,19 +204,35 @@ func accept_movie(listener: TCPServer, token: String, pid: int) -> StreamPeerTCP
 func receive(listener: TCPServer, token: String, pid: int) -> void:
 	var peer := accept_movie(listener,token,pid)
 	listener.stop()
+	var complete := false
+	# The independently selected Godot worker bounds its painted window.
+	# CX receives the codec's full rows, including the installed HD intros.
+	var packet_limit := 4096 * 2160 * 4 + FRAME_HEADER if alloy else MAX_PACKET
 	while peer != null and not stopping(peer):
 		var deadline := Time.get_ticks_msec() + 18000
 		var header := exact(peer,5,deadline,true)
 		if header.size() != 5: break
 		var length := int(header.decode_u32(0)) - 1
-		if length < 0 or length > MAX_PACKET: break
+		if length < 0 or length > packet_limit: break
 		var payload := exact(peer,length,deadline,true)
-		if payload.size() != length or header[4] == 3: break
+		if payload.size() != length: break
+		if header[4] == 3:
+			complete = length == 0
+			break
 		if header[4] == 1:
 			if length < FRAME_HEADER: break
 			var width := int(payload.decode_u16(0))
 			var height := int(payload.decode_u16(2))
-			if width < 1 or height < 1 or width > MAX_WIDTH or height > MAX_HEIGHT or length != FRAME_HEADER + width * height * 4: break
+			if width < 1 or height < 1 or length != FRAME_HEADER + width * height * 4: break
+			if alloy:
+				# A clip cannot end or replace these rows before their ACK.
+				mailbox.lock()
+				var occupied := not _rows.is_empty()
+				if not occupied: _rows = payload
+				mailbox.unlock()
+				if occupied: break
+				continue
+			if width > MAX_WIDTH or height > MAX_HEIGHT: break
 			# NativeImage's Windows bitmap is BGRA. The canvas shader swaps the
 			# red and blue channels when it draws, without a CPU copy or re-encode.
 			var frame := Image.create_from_data(width,height,false,Image.FORMAT_RGBA8,payload.slice(FRAME_HEADER))
@@ -212,13 +247,16 @@ func receive(listener: TCPServer, token: String, pid: int) -> void:
 				mailbox.unlock()
 	if peer != null: peer.disconnect_from_host()
 	mailbox.lock()
+	_complete = complete
 	ended = true
 	mailbox.unlock()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	mailbox.lock()
 	var frame := pending_frame
 	var events := pending_events
+	var rows := _rows
+	var complete := _complete
 	var done := ended
 	pending_frame = null
 	pending_events = []
@@ -226,12 +264,26 @@ func _process(_delta: float) -> void:
 	mailbox.unlock()
 	for event in events:
 		if event.get("event") in ["loading","clip-ended"]: skip_waiting = false
-		if event.get("event") == "loading":
+		if alloy:
+			if event.get("event") == "clip-ended": _renderer.movie_close()
+			if event.get("event") == "worker-error" or event.get("outcome") == "failed":
+				close()
+				_renderer.movie_failed(str(event.get("code",event.get("name","decoder refused the clip"))))
+				return
+		elif event.get("event") == "loading":
 			surface.texture = null
 			picture = null
 		clip_changed.emit(event)
 		if not active: return
-	if frame != null and not frame.is_empty():
+	if alloy and not rows.is_empty():
+		if not skip_waiting and _renderer.movie_frame(rows.slice(FRAME_HEADER),rows.decode_u16(0),rows.decode_u16(2),delta):
+			first_frame = true
+			presented_frames += 1
+		mailbox.lock()
+		_rows = PackedByteArray()
+		frame_received = true
+		mailbox.unlock()
+	elif frame != null and not frame.is_empty():
 		if picture == null or Vector2i(picture.get_size()) != frame.get_size():
 			picture = ImageTexture.create_from_image(frame)
 			surface.texture = picture
@@ -240,6 +292,9 @@ func _process(_delta: float) -> void:
 		presented_frames += 1
 	if done:
 		close()
+		if alloy and not complete:
+			_renderer.movie_failed("Incomplete or invalid decoder stream")
+			return
 		finished.emit()
 
 func close() -> void:
@@ -251,8 +306,12 @@ func close() -> void:
 	if task >= 0: WorkerThreadPool.wait_for_task_completion(task)
 	task = -1
 	child_pid = -1
-	surface.texture = null
-	picture = null
+	if alloy:
+		_rows = PackedByteArray()
+		if is_instance_valid(_renderer): _renderer.movie_close()
+	else:
+		surface.texture = null
+		picture = null
 	pending_frame = null
 	pending_events.clear()
 	hide()

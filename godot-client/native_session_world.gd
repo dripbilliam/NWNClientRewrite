@@ -2421,7 +2421,19 @@ func open_startup_menu() -> void:
 	if is_instance_valid(world): return
 	if server_browser.wanted: server_browser.close()
 	character_lobby.panel.hide(); render_menu.open(false); label.text=""
-	var ui=render_menu.pregame; var deadline:=Time.get_ticks_msec()+10000
+	var ui=render_menu.pregame
+	if is_instance_valid(ui) and ui.sources.get("movieCheck",false):
+		var probe = preload("res://tools/alloy/startup_movie_check.gd").new()
+		await probe.run(self, ui)
+		if closing: return
+		if not probe.failure.is_empty():
+			fail(probe.failure)
+			return
+	# The menu readiness deadline starts when the decoder gives up the screen.
+	while not closing and is_instance_valid(ui) and is_instance_valid(ui.startup_movies) and ui.startup_movies.active:
+		await process_frame
+	if closing: return
+	var deadline:=Time.get_ticks_msec()+10000
 	# The isolated NUI visit uses a new client directory with no startup cache.
 	if OS.get_cmdline_user_args().has("--alloy-live-check") and OS.get_environment("NWNANALOG_ALLOY_NUI_CHECK") == "1":
 		deadline = Time.get_ticks_msec() + 60000

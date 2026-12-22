@@ -170,6 +170,8 @@ struct Client {
  int (*loading_art_ready)(int, int, int*);
  int (*loading_pick)(int, int, int, int, int*);
  int (*loading_close)(int, int);
+ int (*movie_draw)(int, int, double, double, int, int, const uint8_t*, int);
+ int (*movie_close)();
  int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, int);
  int (*pre_main_select)(int, int, int);
  int (*pre_keys_open)(int, int);
@@ -694,6 +696,8 @@ void bind_client() {
  bind("LoadingArtReady", api.loading_art_ready);
  bind("LoadingPick", api.loading_pick);
  bind("LoadingClose", api.loading_close);
+ bind("MovieDraw", api.movie_draw);
+ bind("MovieClose", api.movie_close);
  bind("PreMainOpen", api.pre_main_open);
  bind("PreMainSelect", api.pre_main_select);
  bind("PreKeysOpen", api.pre_keys_open);
@@ -2608,7 +2612,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
-                PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
+                MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
@@ -2681,6 +2685,8 @@ Method methods[] = {
  {Op::LoadingArtReady, "loading_art_ready", "ii", {"owner", "epoch"}},
  {Op::LoadingPick, "loading_pick", "iiii", {"owner", "epoch", "x", "y"}},
  {Op::LoadingClose, "loading_close", "ii", {"owner", "epoch"}},
+ {Op::MovieDraw, "movie_draw", "iiffiiB", {"width", "height", "delta", "gui_scale", "frame_width", "frame_height", "rgba"}},
+ {Op::MovieClose, "movie_close", "", {}},
  {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "role"}},
  {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
  {Op::PreKeysOpen, "pre_keys_open", "ii", {"parent_view", "view"}},
@@ -3370,6 +3376,18 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::LoadingClose:
    rc = client.loading_close(integers[0], integers[1]);
+   break;
+  case Op::MovieDraw: {
+   Variant data(args[6]);
+   const auto length = Variant(data, "size", nullptr, 0).integer();
+   if (length <= 0 || length > INT32_MAX) return "Invalid CX movie rows";
+   PackedBytes storage(data);
+   rc = client.movie_draw(integers[0], integers[1], numbers[2], numbers[3], integers[4], integers[5],
+                          byte_at(storage.data, 0), static_cast<int>(length));
+   break;
+  }
+  case Op::MovieClose:
+   rc = client.movie_close();
    break;
   case Op::PreMainOpen:
    invocation.bind(args[1]);
@@ -5400,7 +5418,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if ((method.op == Op::CastGround || method.op == Op::PickWorld || method.op == Op::CastSight) && rc == 2) return "miss";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
  if ((method.op == Op::LoadingDraw || method.op == Op::PreMainDraw) && rc == 4) return "art_pending";
- if (method.op == Op::Draw || method.op == Op::PreMainDraw || method.op == Op::LoadingDraw) {
+ if (method.op == Op::Draw || method.op == Op::PreMainDraw || method.op == Op::LoadingDraw || method.op == Op::MovieDraw) {
   if (rc == 2) return "textures_pending";
   if (rc == 3) return "window_pending";
  }
