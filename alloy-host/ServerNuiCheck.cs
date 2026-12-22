@@ -35,6 +35,14 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    // A flush resets the list cursors, but the frame's records remain in
+    // place. Restrict the inspection to the new layers and draws.
+    internal static (long Layers, long Draws, long Submits) NuiTrialDraws()
+    {
+        string[] counts = GuiCapture.Stats().Split(' ', 4);
+        return (long.Parse(counts[0]), long.Parse(counts[2]), GuiTotals().Submits);
+    }
+
     internal long[] NuiTrialWorldLightShells() => _viewLights.OrderBy(entry => entry.Key)
         .Select(entry => SceneDb.Objects.Valid(entry.Value.Object) ? (long)entry.Value.Object.Value
             : throw new InvalidOperationException("Retired world light still registered.")).ToArray();
@@ -286,6 +294,50 @@ internal sealed class ServerNuiProbe
     }
 
     private readonly ActorCheck _player = new(), _npc = new();
+
+    private (long Layers, long Draws, long Submits) _before;
+    private Bounds _actorRect;
+
+    private object? ViewDraws(uint texture, DbId effect, bool mounted)
+    {
+        if (texture == 0) return null;
+        var after = LiveArea.NuiTrialDraws();
+        long layers = after.Layers - _before.Layers, draws = after.Draws - _before.Draws;
+        if (after.Submits <= _before.Submits || layers <= 0 || layers > GuiCapture.Layers.Length ||
+            draws <= 0 || draws > GuiCapture.Draws.Length) return null;
+        int emitters = 0, effectDraws = 0, blue = 0, issued = 0;
+        var ranges = new HashSet<(int Vertex, long Offset, int Count)>();
+        if (mounted && SceneDb.Objects.Valid(effect))
+        {
+            int first = SceneDb.ObjPartFirst[effect.Index], end = first + SceneDb.ObjPartCount[effect.Index];
+            for (int p = first; p < end; ++p)
+            {
+                if (!SceneDb.Parts.LiveAt(p)) continue;
+                if (SceneDb.PartKindOf[p] == PartKind.Emitter) ++emitters;
+                if (SceneDb.PartMeshDef[p] is not { Render: true }) continue;
+                int recipe = SceneDb.PartRecipe[p];
+                if (recipe < 0) continue;
+                int range = DrawRecipe.Range(recipe);
+                if (range >= 0 && MeshArena.Draw(range, 0, out int vertex, out nint offset, out int indices, out _) && indices > 0)
+                    ranges.Add((vertex, offset, indices));
+            }
+        }
+        foreach (ref readonly var layer in GuiCapture.Layers.AsSpan(0, (int)layers))
+        {
+            if (layer.Target != texture || layer.First + layer.Count > draws) continue;
+            for (int i = layer.First; i < layer.First + layer.Count; ++i)
+            {
+                ref readonly var draw = ref GuiCapture.Draws[i];
+                if (!draw.Arena || draw.Count <= 0) continue;
+                ++issued;
+                if (ranges.Contains((draw.BaseVertex, draw.Offset, draw.Count))) ++effectDraws;
+                var e = GuiCapture.Records[i].Emissive;
+                if (e.Z > e.X && e.Z > e.Y) ++blue;
+            }
+        }
+        return new { issued, effectDraws, emitters, blue, rect = new[] { _actorRect.X, _actorRect.Y, _actorRect.W, _actorRect.H } };
+    }
+
 
     // Hold a real source across a same-ID equipment rebuild, as CX can do
     // when reading a policy change before it refreshes the creature.
@@ -636,6 +688,8 @@ internal sealed class ServerNuiProbe
             effects, originalCreature, extras, effectPose, lightStates, effectRows = target.Kind == TargetKind.Player
                 ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
             previewDiffuse, worldDiffuse,
+            previewDraws = target.Kind == TargetKind.Player && effects == "all"
+                ? ViewDraws(texture, check.LastEffect, mounted) : null,
             modelClips = check.Parts.Length != 0 && _modelClips.TryGetValue(check.Parts[0], out var clips)
                 ? clips.Select(item => SceneDb.Objects.Valid(item.Rider) ? item.Receipt :
                     throw new InvalidOperationException("Retired animation rider on a current preview.")).ToArray()
@@ -768,6 +822,8 @@ internal sealed class ServerNuiProbe
 
     internal void Begin()
     {
+        _before = LiveArea.NuiTrialDraws();
+        _actorRect = default;
         _points.Clear();
         _inspectChange = false;
         _matchingSource = false;
@@ -782,7 +838,7 @@ internal sealed class ServerNuiProbe
         }
         if (id == "model_missing" && ++_missingVisits == 1)
             (_blankType, _blankBody, _blankIdle) = LiveClient.NuiTrialBlank(6);
-        if (id == "model_missing_sword") ++_missingSwordVisits;
+        if (id == "model_missing_sword") { ++_missingSwordVisits; _actorRect = b; }
         if (id == "model_equipped") ++_equippedVisits;
         if (id == "model_hound")
         {

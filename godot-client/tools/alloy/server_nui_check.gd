@@ -1420,6 +1420,15 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _preview_audio(ui, 1 if index == 0 else 2, index in [1, 2]): return
 			if not probe.actor.has("colorPulse") or probe.actor.colorPulse != null: return
 			if not _shield_clips(probe.actor, 2 if index < 3 else 3, wanted.has(147)): return
+			# Inspect only the player view. An attached effect or a tint write
+			# alone does not establish a mesh or emissive draw in this layer.
+			if index < 7:
+				var draws: Variant = probe.actor.get("previewDraws")
+				if not draws is Dictionary or draws.issued <= 0 or draws.rect[2] <= 0 or draws.rect[3] <= 0 \
+						or (draws.effectDraws > 0) != wanted.has(147) or (draws.blue > 0) != wanted.has(408):
+					if probe.actor.uses > previous.uses + 90:
+						_fail("CX preview draw mismatch at %s (expected %s, observed %s)" % [step, wanted, draws])
+					return
 			result.mirror.append(result.mirrorProbe)
 			if index == 7:
 				result.beforeMove = _item_state(probe)
