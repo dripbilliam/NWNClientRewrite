@@ -518,6 +518,17 @@ function verifyMirror(stages, initial) {
        item.clip !== (light ? ['white_15m','low_light_vision'][i] : null) ||
        item.attached !== (row === 175 || row === 147) || item.detached !== (row === 243)) return false;
    if (row === 408) {
+    if (item.transform !== null) return false;
+   } else {
+    const t = item.transform;
+    const sourcePose = light ? [1,0,0] : [2.2,1.5,90];
+    if (!Array.isArray(t) || t.length !== 7 || !t.every(Number.isFinite) ||
+        t[0] !== sourcePose[0] || t[1] !== sourcePose[1] || t[4] !== sourcePose[2] ||
+        t[2] !== t[0] || t[3] !== t[1] ||
+        Math.abs(t[5] - (light ? 0 : Math.SQRT1_2)) > 1e-6 ||
+        Math.abs(t[6] - (light ? 1 : Math.SQRT1_2)) > 1e-6) return false;
+   }
+   if (row === 408) {
     if (item.shell !== 0) return false;
    } else if (!positive(item.shell)) return false;
    else if ((step === 1 || step === 2) && i < prior.mirrored.length) {

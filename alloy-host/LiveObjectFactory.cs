@@ -17,6 +17,10 @@ public static unsafe partial class LiveClient
         Facade.Log = log;
         ObjectBridge.ObjectDestroy = ObjectSlots.DestroyRecord;
         ObjectBridge.ObjectSceneDestroyed = ObjectSlots.LeaveDeadScene;
+        ObjectBridge.ObjectVisualAdjust = static (DbId obj, ref System.Numerics.Vector3 position,
+            ref System.Numerics.Quaternion orientation, ref float scale, out bool lerping) =>
+            VisualXform.Adjust(Facade.ObjectShell(obj), ref position, ref orientation, ref scale, out lerping);
+        ObjectBridge.ObjectVisualScale = static obj => VisualXform.Scale(Facade.ObjectShell(obj));
         SceneSlots.Attach(log);
         SeamService.RegisterSkinnedMeshQuery();
         SeamBridge.ObjectBounds = ObjectSlots.PartRangeBounds;

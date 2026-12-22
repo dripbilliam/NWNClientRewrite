@@ -291,9 +291,10 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
     });
   }
   const tag = row => 'godot_nui56_fx_' + row;
-  function apply(row) {
-    const zero = call('Vector', {float:0}, {float:0}, {float:0});
-    const effect = call('EffectVisualEffect', row, 0, {float:1}, zero, zero);
+  function apply(row, scale = 1, height = 0, yaw = 0) {
+    const rotation = call('Vector', {float:yaw}, {float:0}, {float:0});
+    const offset = call('Vector', {float:0}, {float:0}, {float:height});
+    const effect = call('EffectVisualEffect', row, 0, {float:scale}, offset, rotation);
     script.statement(call('ApplyEffectToObject', 1, call('TagEffect', effect, tag(row)), player, {float:120}));
   }
   // The client checks actual receipt of the same NPC and weapon before
@@ -413,7 +414,8 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         });
       }));
       stage(15, advance => equipped(() => {
-        apply(147);
+        // Use the original CX vfxxform showcase's scaled and raised case.
+        apply(147, 2.2, 1.5, 90);
         advance();
       }));
       stage(17, advance => equipped(() => script.removeTagged(player, tag(147), advance)));

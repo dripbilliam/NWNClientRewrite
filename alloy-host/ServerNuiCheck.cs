@@ -70,11 +70,18 @@ internal sealed class ServerNuiProbe
             bool attached = present && SceneDb.ObjAttachTo[obj.Index] == owner &&
                 SceneDb.ObjScene[obj.Index] == SceneDb.ObjScene[owner.Index];
             bool detached = present && SceneDb.ObjAttachTo[obj.Index].IsNull && SceneDb.ObjScene[obj.Index].IsNull;
+            float[]? transform = null;
             bool declared = present && input.Count == 1 && input.FirstScope == 0;
             if (declared)
             {
                 var data = CX.Alloy.Seam.VisualXform.Of(CX.Alloy.Seam.Facade.ObjectShell(obj));
                 int stride = CX.Alloy.Seam.VisualXform.Stride;
+                var position = System.Numerics.Vector3.Zero;
+                var orientation = System.Numerics.Quaternion.Identity;
+                float scale = 1;
+                ObjectBridge.ObjectVisualAdjust!(obj, ref position, ref orientation, ref scale, out _);
+                transform = [new CX.Engine.LerpFloat(data).Value, new CX.Engine.LerpFloat(data + 8 * stride).Value,
+                    scale, position.Z, new CX.Engine.LerpFloat(data + 3 * stride).Value, orientation.Z, orientation.W];
                 for (int i = 0; i < CX.Alloy.Seam.VisualXform.Count; ++i)
                 {
                     var bytes = new CX.Engine.LerpFloat(data + i * stride).Declared;
@@ -83,7 +90,7 @@ internal sealed class ServerNuiProbe
             }
             string? clip = present && DbAnim.RunCount(obj) > 0
                 ? new CX.Services.Anim.RunRef(DbAnim.RunSlot(obj, 0)).Clip?.Name : null;
-            items.Add((obj, input.Light.HasValue, new { id = input.Id, row, shell = obj.Value, attached, detached, declared,
+            items.Add((obj, input.Light.HasValue, new { id = input.Id, row, shell = obj.Value, attached, detached, declared, transform,
                 model = present ? SceneDb.ObjModel[obj.Index]?.Name : null, clip, shifted }));
         }
         if (!shifted) return;
