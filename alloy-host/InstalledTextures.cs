@@ -9,7 +9,7 @@ internal static unsafe partial class TexRegistry
         set
         {
             _catalogFailure = null;
-            Catalog = value == null ? null : new StandaloneCatalog(ReadRasterResource, RasterWinner);
+            Catalog = value == null ? null : new StandaloneCatalog(ReadRasterResource, RasterWinner, value.StorageKind);
             ShaderResource.FreshLooseOverride = value == null ? null : value.Read;
             _sessionSource = value;
         }

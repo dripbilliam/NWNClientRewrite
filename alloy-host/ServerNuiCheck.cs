@@ -567,12 +567,35 @@ internal sealed class ServerNuiProbe
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
     }
 
+    private object? _skin;
+
+    private static object CheckSkin()
+    {
+        // The private area, unlike the single-key preview, owns the whole
+        // connection catalog. Only CX may load and declare the menu font.
+        try
+        {
+            float size = CX.Services.NuiItems.NuiSkinFontLoad.Ensure(null);
+            string name = CX.Services.NuiItems.NuiSkinFontLoad.FaceName;
+            var face = CX.Ui.FontRegistry.All.Single(f => f.Name == name);
+            if (size <= 0 || face.Bytes == null || face.Bytes.Length == 0)
+                throw new InvalidOperationException("CX did not declare a menu typeface.");
+            return new { size, bytes = face.Bytes.Length, source = face.Source };
+        }
+        finally
+        {
+            CX.Ui.FontRegistry.Undeclare(CX.Services.NuiItems.NuiSkinFontLoad.FaceName);
+            CX.Services.NuiItems.NuiSkinFontLoad.Reset();
+        }
+    }
+
     internal void ReadBindings(IEnumerable<ServerNuiBody> windows)
     {
         foreach (var body in windows)
         {
             var root = body.Document;
             if (root.Id != "root") continue;
+            _skin ??= CheckSkin();
             var ground = root.ReadBinding("ground_icon");
             _groundIcon = ground.ValueKind == JsonValueKind.String ? ground.GetString() : null;
             var worn = root.ReadBinding("worn_icon");
@@ -780,7 +803,7 @@ internal sealed class ServerNuiProbe
             cursor = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : -1, x = carry.X, y = carry.Y, vertices = carry.Vertices };
         var drag = new { active = CX.Services.NuiItems.ItemDragService.Dragging,
             declarations = CX.Services.NuiItems.ItemDragPolicy.Count, picks = HeldPicks.Count };
-        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held, drag,
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, held, drag, skin = _skin,
             ground = new { target = swordTarget, icon = _groundIcon,
                 bound = LiveClient.FrameArea?.NuiTrialGroundSource(groundId) == true,
                 iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,

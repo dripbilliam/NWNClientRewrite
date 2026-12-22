@@ -781,6 +781,10 @@ function verify(report, value) {
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;
   if (!verifyHeld(p, trial) || !verifyDrag(p,trial)) return false;
+  const skin = trial.skin;
+  if (!skin || !positive(skin.bytes) || !Number.isFinite(skin.size) || skin.size <= 0 ||
+      typeof skin.source !== 'string' || !skin.source.includes('.ttf') ||
+      ![seen?.skin,resumed?.skin].every(s => s?.size === skin.size && s.bytes === skin.bytes && s.source === skin.source)) return false;
   if (input?.hit !== 'model_pic' || input.spot !== true || input.wheels !== 1 ||
       input.neighbor !== 'model_portrait' || input.drag !== '1' || input.zoom !== '1,5' ||
       seen?.modelWheels !== 1 || resumed?.modelWheels !== 1) return false;

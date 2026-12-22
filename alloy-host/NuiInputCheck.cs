@@ -447,9 +447,12 @@ internal static class NuiInputCheck
         var menu = ItemMenuService.MenuWindow ?? throw new InvalidOperationException("No native item menu.");
         try
         {
-            bool found = NuiSkinFontLoad.Read(font, NuiSkinFontLoad.TtfResType, out _, out string? reason, out _);
-            Console.WriteLine($"NUI menu direct font found={found} reason={reason}");
+            bool found = NuiSkinFontLoad.Read(font, NuiSkinFontLoad.TtfResType, out var actual, out string? reason, out var source);
+            Console.WriteLine($"NUI menu direct font found={found} source={source} reason={reason}");
+            if (!found || actual == null || !actual.AsSpan().SequenceEqual(ttf) || source != NuiSkinFontLoad.SourceOf(TexLoadRead.KindBif))
+                throw new InvalidOperationException("The NUI skin reader lost the installed font.");
             float px = NuiSkinFontLoad.Ensure(log);
+            if (px != 0) throw new InvalidOperationException("Base archive unexpectedly supplied a retail skin.");
             Console.WriteLine($"NUI menu skin={skin.Length} font={font} bytes={ttf.Length} size={size} loaded={px} registered={CX.Ui.UiHost.Windows.Contains(menu)}");
         }
         finally { CX.Ui.UiHost.Unregister(menu); }

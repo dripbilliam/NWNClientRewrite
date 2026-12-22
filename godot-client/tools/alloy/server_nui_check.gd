@@ -547,6 +547,10 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				result.look = {"uses":probe.lookUses, "width":probe.lookWidth, "height":probe.lookHeight}
 				if probe.lookUses < 2: return
 			if OS.get_environment("NWNANALOG_ALLOY_NUI_MODEL_CHECK") == "1":
+				result.skin = probe.skin
+				if not probe.skin is Dictionary or probe.skin.size <= 0 or probe.skin.bytes <= 0:
+					_fail("The server window has no CX menu font declaration")
+					return
 				result.model = {"uses":probe.modelUses, "width":probe.modelWidth, "height":probe.modelHeight,
 					"portraitUses":probe.portraitUses, "portraitTexture":probe.portraitTexture,
 					"portraitWidth":probe.portraitWidth, "portraitHeight":probe.portraitHeight,
