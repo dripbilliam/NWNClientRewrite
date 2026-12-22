@@ -1194,6 +1194,17 @@ internal static class ServerNuiCheck
         CX.Services.Radial.RadialIcons.BeginStandalone();
         try
         {
+            // Isolated diagnostic before the first server policy. Stock CX
+            // does not read the hooks argument in this service.
+            new HeldImageService().Initialize(log, null!);
+            unsafe
+            {
+                var caps = Capabilities.Collect("0");
+                Console.WriteLine($"NUI hold admission host={CX.Ui.UiHostService.StandaloneActive} " +
+                    $"icons={RadialIcons.Standalone} hits={NuiHitTest.Armed} pointer={CX.Engine.EngineFn.SdlGetMouseState != null} " +
+                    $"enabled={NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V} " +
+                    $"image={caps.Any(p => p.Name == "cx_cap_heldimage")} pick={caps.Any(p => p.Name == "cx_cap_heldpick")}");
+            }
             CheckItemInput(log, session.Owner.Live.Context, disclosed);
             CheckModelInput(log, session.Owner.Live.Context, scene);
             CheckStandin(log, session.Owner.Live.Context, () => Step(false));
