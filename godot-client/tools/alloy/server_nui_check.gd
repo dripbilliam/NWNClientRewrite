@@ -199,6 +199,17 @@ func _mirror_source(ui) -> Array:
 			"attached":null if light.is_empty() else light[7]})
 	return rows
 
+# Wait for the native duration request on the actual admitted shield.
+static func _shield_clips(actor: Dictionary, retired: int, shield: bool) -> bool:
+	var runs: Variant = actor.get("modelClips")
+	if not runs is Array or actor.get("retiredClipRiders") != retired: return false
+	if not shield: return runs.is_empty()
+	if runs.size() != 2 or runs[0].shell <= 0 or runs[0].shell != runs[1].shell: return false
+	for i in 2:
+		var name: String = ["impact", "duration"][i]
+		if not runs[i].played or runs[i].authored != name or runs[i].clip != name or runs[i].length <= 0: return false
+	return true
+
 # lightStates reads current scene attachment. The mirrored receipt records
 # the shell at admission, before a later light can displace that attachment.
 static func _mirror_lights(actor: Dictionary, rows: Array, index: int, previous: Dictionary) -> bool:
@@ -1198,6 +1209,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 					or probe.npc.dressed or probe.npc.waiting or probe.npc.rejectedWear or not probe.itemWorn: return
 			if not probe.actor.previewDiffuse is Array or probe.actor.previewDiffuse.is_empty() or not probe.actor.worldDiffuse is Array or probe.actor.worldDiffuse.is_empty(): return
 			if not _listed_lights(probe.actor, [], 0): return
+			if not _shield_clips(probe.actor, 0, false): return
 			result.beforeEffects = probe.actor
 		"effects":
 			result.firstParams = [probe.npc.bodyParams, probe.npc.headParams]
@@ -1212,11 +1224,13 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				_fail("Incorrect player preview or live tint after CX effect bind")
 				return
 			if not _listed_lights(probe.actor, [175,243,153], 0, result.beforeEffects): return
+			if not _shield_clips(probe.actor, 0, true): return
 			if not _preview_audio(ui, 0, false): return
 		"clear effects":
 			result.nextParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.clearEffects = probe.actor
 			if not _listed_lights(probe.actor, [], 3, result.beforeEffects): return
+			if not _shield_clips(probe.actor, 1, false): return
 			if probe.actor.previewDiffuse != result.beforeEffects.previewDiffuse: return
 			if probe.actor.effects != "" or probe.actor.extras != result.beforeEffects.extras \
 					or not probe.actor.releasedEffect or probe.actor.dollTint != result.beforeEffects.dollTint \
@@ -1231,6 +1245,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not probe.actor.previewDiffuse is Array or not probe.actor.previewDiffuse.has("vdu_tex_ice"): return
 			if not _same_rows(probe.actor.listedRows, [147,295,465,175]) \
 					or not _listed_lights(probe.actor, [175], 3, result.beforeEffects, result.effects): return
+			if not _shield_clips(probe.actor, 1, true): return
 			# The installed quick pulse reaches its authored minimum before rising again.
 			var pulse: Variant = probe.actor.pulse
 			if pulse == null or not is_equal_approx(pulse.lowest, 0.3) or pulse.last <= 0.4: return
@@ -1238,6 +1253,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		"release shield":
 			result.releaseShield = probe.actor
 			if not _listed_lights(probe.actor, [], 4, result.beforeEffects): return
+			if not _shield_clips(probe.actor, 2, false): return
 			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
 					or probe.actor.uses <= result.badEffect.uses + 2: return
 			if probe.actor.previewDiffuse != result.beforeEffects.previewDiffuse: return
@@ -1277,6 +1293,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				if probe.actor.uses > previous.uses + 90: _fail("CX did not mirror the player's active effect rows at " + step)
 				return
 			if not _preview_audio(ui, 1 if index == 0 else 2, index in [1, 2]): return
+			if not _shield_clips(probe.actor, 2 if index < 3 else 3, wanted.has(147)): return
 			result.mirror.append(result.mirrorProbe)
 			if index == 7:
 				result.beforeMove = _item_state(probe)

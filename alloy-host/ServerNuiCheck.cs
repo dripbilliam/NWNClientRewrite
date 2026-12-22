@@ -102,6 +102,32 @@ internal sealed class ServerNuiProbe
     }
 
     private readonly Dictionary<DbId, List<(DbId Object, int LightId, object Receipt)>> _mirrored = new();
+    private readonly Dictionary<DbId, List<(DbId Rider, object Receipt)>> _modelClips = new();
+    private int _retiredClipRiders;
+
+    internal void ObservedModelClip(DbId owner, DbId rider, string clip, bool played, float length)
+    {
+        if (!SceneDb.Objects.Valid(owner) || !SceneDb.Objects.Valid(rider) || owner == rider)
+            throw new InvalidOperationException("Invalid NUI effect animation owner.");
+        var scene = SceneDb.ObjScene[owner.Index];
+        if (!SceneDb.Scenes.Valid(scene) || SceneDb.SceneIsWorld[scene.Index] ||
+            SceneDb.ObjScene[rider.Index] != scene || SceneDb.ObjAttachTo[rider.Index] != owner)
+            throw new InvalidOperationException("Effect animation did not belong to the NUI preview.");
+
+        // Sample immediately. A one-shot can end before the next receipt,
+        // and a prior clip can still occupy a run while fading out.
+        string? actual = null;
+        for (int i = 0; i < DbAnim.RunCount(rider); ++i)
+        {
+            string? name = new CX.Services.Anim.RunRef(DbAnim.RunSlot(rider, i)).Clip?.Name;
+            if (!string.Equals(name, clip, StringComparison.OrdinalIgnoreCase)) continue;
+            actual = name;
+            break;
+        }
+        if (!_modelClips.TryGetValue(owner, out var clips)) _modelClips.Add(owner, clips = []);
+        clips.Add((rider, new { shell = rider.Value, authored = clip, played, length, clip = actual }));
+    }
+
     private int _retiredMirrorObjects;
     internal void ObservedEffect(DbId owner, ushort row, bool shifted, NuiModelVfx.SourceEffect? source, DbId obj)
     {
@@ -144,6 +170,12 @@ internal sealed class ServerNuiProbe
 
     internal void EffectsCleared(DbId owner)
     {
+        if (_modelClips.Remove(owner, out var clips))
+            foreach (var rider in clips.Select(item => item.Rider).Distinct())
+            {
+                if (SceneDb.Objects.Valid(rider)) throw new InvalidOperationException("A cleared NUI animation rider remained live.");
+                ++_retiredClipRiders;
+            }
         if (_listedLights.Remove(owner, out var lights))
             foreach (var (_, rider, _) in lights)
             {
@@ -519,6 +551,11 @@ internal sealed class ServerNuiProbe
             effects, originalCreature, extras, effectPose, lightStates, effectRows = target.Kind == TargetKind.Player
                 ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
             previewDiffuse, worldDiffuse,
+            modelClips = check.Parts.Length != 0 && _modelClips.TryGetValue(check.Parts[0], out var clips)
+                ? clips.Select(item => SceneDb.Objects.Valid(item.Rider) ? item.Receipt :
+                    throw new InvalidOperationException("Retired animation rider on a current preview.")).ToArray()
+                : Array.Empty<object>(),
+            retiredClipRiders = _retiredClipRiders,
             listedLights, retiredListedLights = _retiredListedLights,
             worldLightShells = LiveClient.FrameArea?.NuiTrialWorldLightShells(),
             listedRows = check.Parts.Length > 0 ? _effectWrites.GetValueOrDefault(check.Parts[0]) : null,

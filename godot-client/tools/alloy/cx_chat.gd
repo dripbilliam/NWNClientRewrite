@@ -218,6 +218,31 @@ func nui_effect(appearance: int, row: int, part: int, mute: bool, prior: PackedI
 	return VisualDefinition.new().preview(appearance, row, mute, tables,
 		{"quality64":int(effects.high_quality_visuals), "violence40":effects.blood.gore()}, prior)
 
+# CX plays both clips and submits the scene. A mounted lasting effect only
+# needs the game's remaining impact time and fractional clock until expiry.
+class ModelPhase extends RefCounted:
+	var _remaining: int
+	var _elapsed_ms := 0.0
+
+	func _init(remaining: int) -> void:
+		_remaining = remaining
+
+	func advance(delta_seconds: float) -> Variant:
+		if _remaining == 0 or not is_finite(delta_seconds) or delta_seconds < 0.0: return null
+		var elapsed := VisualDefinition.Clock.accumulate_ms(_elapsed_ms, delta_seconds)
+		if not is_finite(elapsed): return null
+		var step := VisualDefinition.Clock.whole_step(floorf(elapsed), floorf(_elapsed_ms))
+		_elapsed_ms = elapsed
+		_remaining = VisualDefinition.Phases.model_time_left(_remaining, step)
+		return _remaining == 0
+
+func nui_model_phase(played: bool, length: float) -> Variant:
+	if not is_finite(length) or (played and length < 0.0): return null
+	if VisualDefinition.Phases.starts_in_duration(played, 1): return true
+	var remaining := VisualDefinition.Phases.impact_time(played, length)
+	if remaining == 0: return false
+	return ModelPhase.new(remaining)
+
 # The effect's one-shot completes independently. Only its duration source
 # follows the preview and is retired by CX's ClearEffects.
 class EffectAudio extends RefCounted:

@@ -191,8 +191,52 @@ internal sealed unsafe class NuiPulseOwner : IDisposable
     }
 }
 
+// Lifetime follows one mounted model. CX owns playback, the game owns the
+// delay between the impact request and its duration request.
+internal sealed unsafe class NuiModelPhaseOwner(nint owner, delegate* unmanaged<nint, float, int> step,
+    delegate* unmanaged<nint, int> release) : IDisposable
+{
+    private nint _owner = owner;
+
+    internal bool Advance(float seconds)
+    {
+        ObjectDisposedException.ThrowIf(_owner == 0, this);
+        return step(_owner, seconds) switch
+        {
+            0 => false,
+            1 => true,
+            _ => throw new InvalidOperationException("Invalid NUI model phase step.")
+        };
+    }
+
+    public void Dispose()
+    {
+        if (_owner == 0) return;
+        if (release(_owner) != 1) throw new InvalidOperationException("NUI model phase release failed.");
+        _owner = 0;
+    }
+}
+
 internal sealed unsafe partial class ChatConnection
 {
+    private readonly delegate* unmanaged<long, int, float, nint*, int> _modelPhase;
+    private readonly delegate* unmanaged<nint, float, int> _modelStep;
+
+    internal NuiModelPhaseOwner? NuiModelPhase(bool played, float length, out bool duration)
+    {
+        if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
+            throw new InvalidOperationException("Retired NUI model effect owner.");
+        nint owner = 0;
+        int result = _modelPhase(View, played ? 1 : 0, length, &owner);
+        if (result is not (0 or 1) || result == 1 && owner != 0)
+        {
+            if (owner != 0) _curveRelease(owner);
+            throw new InvalidOperationException("Invalid NUI model phase start.");
+        }
+        duration = result == 1;
+        return owner == 0 ? null : new NuiModelPhaseOwner(owner, _modelStep, _curveRelease);
+    }
+
     private readonly delegate* unmanaged<long, int, nint> _effectCurves;
     private readonly delegate* unmanaged<nint, int, float*, int> _curveSample;
     private readonly delegate* unmanaged<nint, int> _curveRelease;

@@ -123,6 +123,40 @@ func _check_pulses(input, tables: Dictionary, settings: Dictionary) -> void:
 	_check(old.get_ref() == null and other.advance(0.0) == Definition.Phases.f32(0.999) and other.published(),
 		"Retirement retained a pulse or disturbed its sibling")
 
+func _check_model_phase(chat) -> void:
+	# The world also has instant effects. Its failed impact keeps one second
+	# unless the low duration byte is exactly one.
+	_check(Definition.Phases.starts_in_duration(false, 257) \
+		and not Definition.Phases.starts_in_duration(false, 2) \
+		and not Definition.Phases.starts_in_duration(false, 0) \
+		and not Definition.Phases.starts_in_duration(true, 1) \
+		and Definition.Phases.impact_time(false, 0.0) == 1000, "World impact result changed")
+	_check(Definition.Phases.model_time_left(0xffffffff, 1) == 0xfffffffe \
+		and Definition.Phases.model_time_left(1000, 1001) == 0, "World impact countdown changed")
+	_check(chat.nui_model_phase(false, -1.0) == true and chat.nui_model_phase(false, 0.5) == true,
+		"Missing impact did not request immediate duration")
+	_check(chat.nui_model_phase(true, 0.0) == false and chat.nui_model_phase(true, 0.0009) == false,
+		"Zero-millisecond impact requested duration")
+	_check(chat.nui_model_phase(true, -1.0) == null, "Negative played impact length accepted")
+	for invalid in [NAN, INF, -INF]:
+		_check(chat.nui_model_phase(true, invalid) == null and chat.nui_model_phase(false, invalid) == null,
+			"Nonfinite impact length accepted")
+	var first = chat.nui_model_phase(true, 0.001)
+	var second = chat.nui_model_phase(true, 0.001)
+	if not first is RefCounted or not second is RefCounted or first == second:
+		_check(false, "Mounted effects did not receive independent impact timers")
+		return
+	for invalid in [-1.0, NAN, INF, -INF]:
+		_check(first.advance(invalid) == null, "Invalid impact delta accepted")
+	_check(first.advance(0.0) == false and first.advance(0.0005) == false \
+		and first.advance(0.0005) == true, "Fractional impact expiry changed")
+	_check(first.advance(0.0) == null and first.advance(1.0) == null, "Duration requested twice")
+	_check(second.advance(0.0005) == false and second.advance(1.0) == true, "Independent impact overrun failed")
+	var unmounted = chat.nui_model_phase(true, 0.5)
+	var old: WeakRef = weakref(unmounted)
+	unmounted = null
+	_check(old.get_ref() == null, "Unmount retained an impact timer")
+
 func _check_listed_lights() -> void:
 	var input := Definition.new()
 	var settings := {"quality64":1, "violence40":2}
@@ -180,6 +214,7 @@ func _check_listed_lights() -> void:
 
 func _init() -> void:
 	var chat := Chat.new()
+	_check_model_phase(chat)
 	_check(chat.nui_effect_rows() == -2 and chat.nui_effect(0, 0, 0, true) == null, "Stale chat accepted a preview")
 	_check(chat.nui_effect_sources(1) == null, "Stale chat supplied an effect list")
 	_check(chat.nui_effect_curves(1) == null and chat.nui_effect_curves(0) == null, "Stale chat supplied curves")

@@ -99,7 +99,9 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<nint, float, float, float, int> audioMove,
         delegate* unmanaged<nint, int> audioRelease,
         delegate* unmanaged<nint, float, float*, int> pulseAdvance,
-        delegate* unmanaged<nint, int> pulsePublished)
+        delegate* unmanaged<nint, int> pulsePublished,
+        delegate* unmanaged<long, int, float, nint*, int> modelPhase,
+        delegate* unmanaged<nint, float, int> modelStep)
     {
         try
         {
@@ -110,7 +112,7 @@ public static unsafe partial class LiveClient
                 armor == null || releaseArmor == null || materialParams == null || effectRows == null || effect == null || effectSources == null ||
                 effectCurves == null || curveSample == null || curveRelease == null ||
                 effectAudio == null || audioMove == null || audioRelease == null ||
-                pulseAdvance == null || pulsePublished == null ||
+                pulseAdvance == null || pulsePublished == null || modelPhase == null || modelStep == null ||
                 sizeof(NuiWorldItemInput) != 104 || sizeof(NuiEffectSourceInput) != 88 || sizeof(NuiListedLightInput) != 72)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
@@ -119,7 +121,7 @@ public static unsafe partial class LiveClient
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
                     appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem, armor, releaseArmor, materialParams, effectRows, effect, effectSources,
                     effectCurves, curveSample, curveRelease, effectAudio, audioMove, audioRelease,
-                    pulseAdvance, pulsePublished);
+                    pulseAdvance, pulsePublished, modelPhase, modelStep);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -425,7 +427,9 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<nint, float, float, float, int> audioMove,
         delegate* unmanaged<nint, int> audioRelease,
         delegate* unmanaged<nint, float, float*, int> pulseAdvance,
-        delegate* unmanaged<nint, int> pulsePublished)
+        delegate* unmanaged<nint, int> pulsePublished,
+        delegate* unmanaged<long, int, float, nint*, int> modelPhase,
+        delegate* unmanaged<nint, float, int> modelStep)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -453,6 +457,8 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _audioRelease = audioRelease;
         _pulseAdvance = pulseAdvance;
         _pulsePublished = pulsePublished;
+        _modelPhase = modelPhase;
+        _modelStep = modelStep;
         _area = area;
         _label = label;
     }

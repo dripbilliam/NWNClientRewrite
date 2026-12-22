@@ -100,6 +100,7 @@ internal sealed partial class LiveArea
         private readonly Dictionary<int, DbId> _lights = new();
         private readonly List<(ushort Row, int Scope, DbId Rider, NuiModelVfx.SourceLight Input)> _listedLights = [];
         private readonly List<DbId> _effects = [];
+        private readonly List<(DbId Rider, NuiModelPhaseOwner Timer)> _modelPhases = [];
         private readonly Dictionary<DbId, NuiCurveOwner> _curves = new();
         private readonly List<NuiAudioOwner> _sounds = new();
         private readonly List<NuiPulseOwner> _pulses = [];
@@ -452,8 +453,28 @@ internal sealed partial class LiveArea
                 ObjectSlots.AttachAt(effect, Facade.ObjectShell(effect), _model, at, ObjectSlots.Mode(orient ? 0 : 3));
                 if (SceneDb.ObjScene[effect.Index] != _scene || SceneDb.ObjAttachTo[effect.Index] != _model)
                     throw new InvalidOperationException("Unattached NUI effect.");
+                bool played = PlayEffectClip(effect, "impact\0"u8, 1, out float length);
+                var timer = chat.NuiModelPhase(played, length, out bool duration);
+                if (timer != null) _modelPhases.Add((effect, timer));
+                if (duration) PlayEffectClip(effect, "duration\0"u8, 0, out _);
                 return true;
             }
+        }
+
+        // The Aurora slot applies this rider's animation-speed transform.
+        // A missing optional clip is a normal result for an effect model.
+        private unsafe bool PlayEffectClip(DbId rider, ReadOnlySpan<byte> name, int flags, out float length)
+        {
+            if (!SceneDb.Objects.Valid(rider) || SceneDb.ObjAttachTo[rider.Index] != _model ||
+                SceneDb.ObjScene[rider.Index] != _scene)
+                throw new InvalidOperationException("Retired NUI effect animation target.");
+            var gob = new CX.Engine.Gob(Facade.ObjectShell(rider));
+            bool played;
+            fixed (byte* text = name) played = gob.PlayAnimation((nint)text, 1, flags, 0) != 0;
+            string clip = System.Text.Encoding.UTF8.GetString(name[..^1]);
+            DbAnim.GetAnimation(rider, clip, out _, out length);
+            LiveClient.NuiTrialProbe?.ObservedModelClip(_model, rider, clip, played, length);
+            return played;
         }
 
         private void OnLightState(int id, NuiModelVfx.SourceLight light)
@@ -476,6 +497,11 @@ internal sealed partial class LiveArea
             while (_effects.Count > start)
             {
                 var model = _effects[^1];
+                if (_modelPhases.Count > 0 && _modelPhases[^1].Rider == model)
+                {
+                    _modelPhases[^1].Timer.Dispose();
+                    _modelPhases.RemoveAt(_modelPhases.Count - 1);
+                }
                 if (_curves.Remove(model, out var curves))
                 {
                     try { VisualXform.ReleasePreview(Facade.ObjectShell(model), curves.Sample); }
@@ -508,7 +534,8 @@ internal sealed partial class LiveArea
             _listedLights.Clear();
             RemoveEffects(0);
             if (releaseError != null) throw new InvalidOperationException("NUI effect release failed.", releaseError);
-            if (_curves.Count != 0) throw new InvalidOperationException("Retired NUI preview retained effect curves.");
+            if (_curves.Count != 0 || _modelPhases.Count != 0)
+                throw new InvalidOperationException("Retired NUI preview retained effect curves or model phases.");
             // CX retires the previous list as a unit and wears any remaining
             // effects again. Only this doll owns these appearance inputs.
             if (_textureProgram)
@@ -551,6 +578,13 @@ internal sealed partial class LiveArea
                 Shift(new(current.X, current.Y, current.Z), alpha);
                 pulse.Published();
                 LiveClient.NuiTrialProbe?.ObservedPulse(_model);
+            }
+            for (int i = 0; i < _modelPhases.Count;)
+            {
+                var phase = _modelPhases[i];
+                if (!phase.Timer.Advance(delta)) { i++; continue; }
+                _modelPhases.RemoveAt(i);
+                using (phase.Timer) PlayEffectClip(phase.Rider, "duration\0"u8, 0, out _);
             }
             ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(Scene, delta);
             foreach (var curves in _curves.Values) curves.RequireValid();

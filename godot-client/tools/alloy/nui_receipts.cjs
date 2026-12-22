@@ -709,6 +709,16 @@ function verifyListedLights(base, fx, reset, bad, done) {
 
 // Check the private wizard's actual physical effects against CX's ordered
 // preview writes, scene objects and releases across each server change.
+function verifyShieldClips(actor, retired, shield) {
+ const runs = actor?.modelClips;
+ if (!Array.isArray(runs) || actor.retiredClipRiders !== retired) return false;
+ if (!shield) return runs.length === 0;
+ return runs.length === 2 && positive(runs[0]?.shell) && runs[1]?.shell === runs[0].shell &&
+    ['impact', 'duration'].every((name,i) => runs[i].authored === name && runs[i].played === true &&
+      runs[i].clip === name && Number.isFinite(runs[i].length) &&
+      Math.abs(runs[i].length - [0.966667,1][i]) < 1e-5);
+}
+
 function verifyMirror(stages, initial) {
  const order = [[175,243], [175,243,147], [175,243,147,408], [175,243,408],
                 [175,243], [175,243,153], [175,243], [175,243]];
@@ -721,6 +731,7 @@ function verifyMirror(stages, initial) {
   const {rows, actor} = stages[step] ?? {};
   const clear = step === order.length - 1, shield = expected.includes(147), glow = expected.includes(408);
   const blue = expected.includes(153), append = step === 1 || step === 2 || blue;
+  if (!verifyShieldClips(actor, step < 3 ? 2 : 3, shield)) return false;
   if (!Array.isArray(rows) || rows.length !== expected.length || actor?.kind !== 'Player' ||
       actor.rendered !== true || actor.originalCreature !== false || actor.effects !== (clear ? '' : 'all') ||
       actor.texture !== initial.texture || actor.viewIndex !== initial.viewIndex || actor.retired !== initial.retired ||
@@ -755,7 +766,9 @@ function verifyMirror(stages, initial) {
    if (actor.listedRows[i] !== row || item?.row !== row || item.id !== source.id ||
        item.shifted !== (row === 408) || item.declared !== (row !== 408) ||
        item.model !== (light ? 'fx_light_clr' : row === 147 ? 'vdr_eleshield' : null) ||
-       item.clip !== (light ? lights.get(row) : null) ||
+       item.clip !== (light ? lights.get(row) : row === 147 ? 'impact' : null) ||
+       (row === 147 && (item.shell !== actor.modelClips[0].shell ||
+         (step === 2 && !isDeepStrictEqual(actor.modelClips,prior.modelClips)))) ||
        item.attached !== (row === 175 || row === 147 || row === 153) || item.detached !== (row === 243)) return false;
    if (light) {
     // mirrored records admission. The new equal-priority blue light detaches
@@ -1175,6 +1188,9 @@ function verify(report, value) {
       ![pulse.first, pulse.lowest, pulse.last].every(Number.isFinite) ||
       Math.abs(pulse.first - 0.8) > 1e-6 || Math.abs(pulse.lowest - 0.3) > 1e-6 ||
       pulse.last <= 0.4 || pulse.last > 0.800001) return false;
+  if (!verifyShieldClips(base,0,false) || !verifyShieldClips(fx,0,true) || !verifyShieldClips(reset,1,false) ||
+      !verifyShieldClips(bad,1,true) || !verifyShieldClips(done,2,false) ||
+      bad.modelClips[0].shell === fx.modelClips[0].shell) return false;
   if (!verifyListedLights(base, fx, reset, bad, done) ||
       !verifyMirror(trial.mirror, done) || !verifyAudio(trial.audio, trial.mirror) ||
       !trial.mirror.every(s => s.actor.pulse === null)) return false;

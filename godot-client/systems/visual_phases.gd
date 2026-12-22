@@ -35,6 +35,17 @@ static func milliseconds_long(seconds: float) -> int:
 static func milliseconds(seconds: float) -> int:
 	return milliseconds_long(seconds) & 0xffffffff
 
+# Per-slot lifetime. A missing impact on a lasting effect starts duration
+# immediately. A played impact that rounds down to zero has no expiry tick.
+static func starts_in_duration(played: bool, duration: int) -> bool:
+	return not played and (duration & 255) == 1
+
+static func impact_time(played: bool, length: float) -> int:
+	return milliseconds(length) if played else 1000
+
+static func model_time_left(remaining: int, delta: int) -> int:
+	return ((remaining - delta) & 0xffffffff) if remaining > delta else 0
+
 func _call(method: String, args: Array = []) -> Variant:
 	assert(providers.has(method), "Native visual provider unavailable: " + method)
 	return providers[method].callv(args)
@@ -69,16 +80,17 @@ func start() -> void:
 		var model: Variant = state.models88[index]
 		if model == null:
 			continue
-		if _call("playAnimation", [model, "impact", 1, 1, 0]):
-			state.modelStates68[index] = 1
-			var info: Dictionary = _call("animationInfo", [state.models88[index], "impact"])
-			state.modelRemaining5c[index] = milliseconds(float(info.length))
-		elif (int(state.durationFc) & 255) == 1:
+		var played := bool(_call("playAnimation", [model, "impact", 1, 1, 0]))
+		if starts_in_duration(played, int(state.durationFc)):
 			state.modelStates68[index] = 2
 			_call("playAnimation", [state.models88[index], "duration", 1, 0, 0])
 		else:
 			state.modelStates68[index] = 1
-			state.modelRemaining5c[index] = 1000
+			var length := 0.0
+			if played:
+				var info: Dictionary = _call("animationInfo", [state.models88[index], "impact"])
+				length = float(info.length)
+			state.modelRemaining5c[index] = impact_time(played, length)
 	state.programPhaseFa = 0
 	for index in 3:
 		if _word(index) != 65535:
@@ -231,10 +243,9 @@ func finish_program_step(delta: int, render: Variant, direct_sound_position: boo
 		if remaining == 0:
 			continue
 		state.finishedF4 = 0
-		if remaining > delta:
-			state.modelRemaining5c[index] = (remaining - delta) & 0xffffffff
+		state.modelRemaining5c[index] = model_time_left(remaining, delta)
+		if state.modelRemaining5c[index] != 0:
 			continue
-		state.modelRemaining5c[index] = 0
 		var model_state := int(state.modelStates68[index]) & 65535
 		if model_state == 1 and (int(state.durationFc) & 255) != 0:
 			state.modelStates68[index] = 2
