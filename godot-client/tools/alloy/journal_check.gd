@@ -77,6 +77,10 @@ func _header(current: Dictionary) -> String:
 		if button.model != MODELS[i] or button.button == 0 or button.index != i or button.clip != expected \
 				or button.parent != (current.panel if i < 2 else current.buttons[i-1].button):
 			return "Invalid journal attachment " + str(button)
+	for radio in current.body.buttons:
+		var localized: String = _skin.text_owner.raw({"strRef":int(radio.labelRef)})
+		if localized.is_empty() or radio.caption != localized:
+			return "CX clipped a journal sort caption " + str([radio.caption, localized])
 	if _receipt.pages.is_empty():
 		for field in ["view","scene","panel","title","titleRef","caption","presents","buttons"]: _receipt[field] = current[field]
 	elif current.scene != _receipt.scene or current.panel != _receipt.panel or current.title != _receipt.title:

@@ -196,9 +196,29 @@ internal sealed partial class LiveArea
         var label = _journalPageLabels[index - 7];
         var payload = PanelTextBytes(text);
         TextSlots.SetText(label, payload);
-        if (!EditSelect.Joined(TextObjects.Of(label)!).SequenceEqual(payload))
+        var doc = TextObjects.Of(label)!;
+        if (!EditSelect.Joined(doc).SequenceEqual(payload))
             throw new InvalidDataException($"Incomplete CX journal label {index}.");
         TextSlots.RefreshDisplay(label);
+        // Some radio boxes were sized for a narrower font. Let CX measure a
+        // clipped caption and use only the free space up to the next control.
+        if (index > 7 && doc.AlignH == 0 && doc.LineCount == 1 && doc.Lines[0].VisibleLength < payload.Length)
+        {
+            int next = index - 7 + 1;
+            float right = next < JournalButtonCount
+                ? SceneDb.HitObjBMin[_journalPageButtons[next].Index].X
+                : (_journalExtent.X + _journalExtent.Z) * TextObjects.UnitPerPixel;
+            float available = right - SceneDb.ObjPos[label.Index].X;
+            float authored = doc.MaxWidth;
+            if (available > authored)
+            {
+                TextSlots.SetMaxWidth(label, 0);
+                TextSlots.RefreshDisplay(label);
+                float measured = TextSlots.GetLinePixelWidth(label, 0) * TextObjects.UnitPerPixel;
+                TextSlots.SetMaxWidth(label, Math.Clamp(measured, authored, available));
+                TextSlots.RefreshDisplay(label);
+            }
+        }
         DbAnim.ComposeFor(label);
     }
 
