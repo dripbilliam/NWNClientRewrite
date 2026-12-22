@@ -190,7 +190,7 @@ internal sealed unsafe partial class ChatConnection
     private readonly delegate* unmanaged<nint, float, float*, int> _pulseAdvance;
     private readonly delegate* unmanaged<nint, int> _pulsePublished;
     private readonly delegate* unmanaged<long, int> _effectRows;
-    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> _effect;
+    private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, nint*, int> _effect;
 
     private readonly delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> _effectSources;
 
@@ -261,7 +261,7 @@ internal sealed unsafe partial class ChatConnection
     }
 
     internal bool TryNuiEffect(int appearance, ushort row, byte part, bool mute,
-        out string root, out string impact, out string head, out float? alpha, out Vector3? tint, out bool orient, out NuiPulseOwner? pulse)
+        out string root, out string impact, out string head, out string texture, out float? alpha, out Vector3? tint, out bool orient, out NuiPulseOwner? pulse)
     {
         if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
             throw new InvalidOperationException("Retired NUI effect owner.");
@@ -270,15 +270,16 @@ internal sealed unsafe partial class ChatConnection
         byte* rootModel = stackalloc byte[capacity];
         byte* impactModel = stackalloc byte[capacity];
         byte* headModel = stackalloc byte[capacity];
+        byte* programTexture = stackalloc byte[capacity];
         float* color = stackalloc float[3];
         float opacity;
         int hasAlpha, hasVector, oriented;
         nint owner = 0;
         int status = _effect(View, appearance, row, part, mute ? 1 : 0, rootModel, impactModel, headModel,
-            capacity, &hasAlpha, &opacity, &hasVector, color, &oriented, &owner);
+            programTexture, capacity, &hasAlpha, &opacity, &hasVector, color, &oriented, &owner);
         if (status == 0)
         {
-            root = impact = head = "";
+            root = impact = head = texture = "";
             alpha = null;
             tint = null;
             orient = false;
@@ -291,6 +292,7 @@ internal sealed unsafe partial class ChatConnection
             root = Marshal.PtrToStringUTF8((nint)rootModel)!;
             impact = Marshal.PtrToStringUTF8((nint)impactModel)!;
             head = Marshal.PtrToStringUTF8((nint)headModel)!;
+            texture = Marshal.PtrToStringUTF8((nint)programTexture)!;
             alpha = hasAlpha != 0 ? opacity : null;
             tint = hasVector != 0 ? new Vector3(color[0], color[1], color[2]) : null;
             orient = oriented != 0;

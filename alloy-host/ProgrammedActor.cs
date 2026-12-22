@@ -14,10 +14,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, id);
             var obj = area.AnimationOwner((uint)id, index);
-            string resref = Text(name);
-            if (string.IsNullOrWhiteSpace(resref) || resref.AsSpan().IndexOfAny('.', '/', '\\') >= 0)
-                throw new InvalidDataException($"Invalid programmed texture for {id}.");
-            if (!DbAnim.Grafted(obj.Index)) area.ReplaceActorTexture(obj, resref);
+            area.ReplaceActorTexture(obj, Text(name));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -30,16 +27,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, id);
             var obj = area.AnimationOwner((uint)id, index);
-            string appearance = Text(bitmap);
-            bool plt = Flag(isPlt);
-            if (plt && string.IsNullOrWhiteSpace(appearance))
-                throw new InvalidDataException($"Missing appearance palette for {id}.");
-            // Restore traverses the original Gob and its grafts. It returns
-            // them to mesh defaults. Reissue the actual appearance inputs in
-            // their original admission order, including the grafts' bitmaps.
-            if (!DbAnim.Grafted(obj.Index)) ObjectTex.Restore(obj);
-            if (appearance.Length != 0) LiveArea.ApplyBitmap(obj, appearance, plt);
-            TexRegistry.CheckCatalogAccess();
+            LiveArea.RestoreProgramTexture(obj, Text(bitmap), Flag(isPlt));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -66,8 +54,24 @@ internal sealed partial class LiveArea
 
     internal void ReplaceActorTexture(DbId obj, string resref)
     {
-        // A material can reserve slot zero. CX decides which parts match.
-        if (ObjectTex.Replace(obj, null, resref) > 0) _pendingProgramTextures.Add(obj);
+        if (string.IsNullOrWhiteSpace(resref) || resref.AsSpan().IndexOfAny('.', '/', '\\') >= 0)
+            throw new InvalidDataException("Invalid programmed texture.");
+        // CX traverses the grafts of the original Gob itself. A material
+        // may reserve slot zero, so only CX can decide which parts change.
+        if (DbAnim.Grafted(obj.Index)) return;
+        int count = ObjectTex.Replace(obj, null, resref);
+        TexRegistry.CheckCatalogAccess();
+        if (count > 0) _pendingProgramTextures.Add(obj);
+    }
+
+    internal static void RestoreProgramTexture(DbId obj, string appearance, bool plt)
+    {
+        if (plt && string.IsNullOrWhiteSpace(appearance))
+            throw new InvalidDataException("Missing appearance palette.");
+        // Restore resets to the mesh defaults. Replay the character's own
+        // appearance inputs in admission order, including graft bitmaps.
+        if (!DbAnim.Grafted(obj.Index)) ObjectTex.Restore(obj);
+        if (appearance.Length != 0) ApplyBitmap(obj, appearance, plt);
         TexRegistry.CheckCatalogAccess();
     }
 

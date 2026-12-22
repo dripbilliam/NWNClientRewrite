@@ -93,6 +93,8 @@ internal sealed partial class LiveArea
         private readonly Body? _body, _owner;
         private readonly InventoryAppearance? _previewHelmet;
         private bool _equippedHelmet;
+        private bool _textureProgram;
+        private readonly List<(DbId Piece, string Bitmap, bool IsPlt, string ItemPalette)> _primary = [];
         private List<DbId>? _materialRiders;
         private byte[] _bodyValues = [], _helmetValues = [];
         private readonly Dictionary<int, DbId> _lights = new();
@@ -169,7 +171,7 @@ internal sealed partial class LiveArea
             // The live appearance owns the piece order, attachment indices and palettes.
             // Only this viewport owns the newly admitted objects.
             void Write(string model, string anchor, float scale, bool follow, string bitmap, bool isPlt,
-                string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope, int equipmentSlot, bool optionalAnchor)
+                string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope, int equipmentSlot, bool optionalAnchor, bool primary)
             {
                 if (source == 0 && rowModel != null && !string.Equals(model, rowModel, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("NUI dressing changed the appearance root.");
@@ -212,6 +214,7 @@ internal sealed partial class LiveArea
                 DbId piece = body.Pieces[^1];
                 SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
                 if (itemPalette.Length != 0) ItemPaletteSlots(piece, itemPalette);
+                if (primary) _primary.Add((piece, bitmap, isPlt, itemPalette));
                 if (!rows.IsEmpty) SetDyeRows(piece, rows);
                 // The bare head and an equipped helmet use different visual
                 // selectors. A weapon may reuse either selector on another anchor.
@@ -249,7 +252,9 @@ internal sealed partial class LiveArea
                         secondary ? first : 0, false);
                     DbId piece = body.Pieces[^1];
                     SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
-                    if (hand.Layered && _source.StorageKind(model, 6) != 0) ItemPaletteSlots(piece, model);
+                    string palette = hand.Layered && _source.StorageKind(model, 6) != 0 ? model : "";
+                    if (palette.Length != 0) ItemPaletteSlots(piece, palette);
+                    _primary.Add((piece, "", false, palette));
                     if (hand.Rows.Length > 0) SetDyeRows(piece, hand.Rows);
                 }
                 return body.Pieces[first];
@@ -340,8 +345,15 @@ internal sealed partial class LiveArea
                     return true;
                 }
                 if (!chat.TryNuiEffect(appearance, row, part, mute, out string root, out string impact,
-                    out string head, out float? alpha, out Vector3? tint, out orient, out pulse)) return false;
+                    out string head, out string texture, out float? alpha, out Vector3? tint, out orient, out pulse)) return false;
                 if (!Mount(root, "root") || !Mount(impact, "impact") || !Mount(head, "head")) return false;
+                if (texture.Length != 0)
+                {
+                    var area = LiveClient.FrameArea ?? throw new InvalidOperationException("NUI effect outside a live area.");
+                    _textureProgram = true;
+                    if (_primary.Count == 0) area.ReplaceActorTexture(_model, texture);
+                    else foreach (var target in _primary) area.ReplaceActorTexture(target.Piece, texture);
+                }
                 // A timed program can publish its first alpha only at the first step.
                 if (pulse != null) _unshifted ??= SceneDb.ObjTint[_model.Index];
                 if (alpha.HasValue || tint.HasValue)
@@ -459,6 +471,18 @@ internal sealed partial class LiveArea
             RemoveEffects(0);
             if (releaseError != null) throw new InvalidOperationException("NUI effect release failed.", releaseError);
             if (_curves.Count != 0) throw new InvalidOperationException("Retired NUI preview retained effect curves.");
+            // CX retires the previous list as a unit and wears any remaining
+            // effects again. Only this doll owns these appearance inputs.
+            if (_textureProgram)
+            {
+                if (_primary.Count == 0) RestoreProgramTexture(_model, "", false);
+                else foreach (var target in _primary)
+                {
+                    RestoreProgramTexture(target.Piece, target.Bitmap, target.IsPlt);
+                    if (target.ItemPalette.Length != 0) ItemPaletteSlots(target.Piece, target.ItemPalette);
+                }
+                _textureProgram = false;
+            }
             LiveClient.NuiTrialProbe?.EffectsCleared(_model);
             if (_unshifted is not { } original) return;
             Shift(new(original.X, original.Y, original.Z), original.W);

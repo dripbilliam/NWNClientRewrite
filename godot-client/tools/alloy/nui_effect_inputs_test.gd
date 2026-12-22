@@ -100,12 +100,12 @@ func _check_audio() -> void:
 func _check_pulses(input, tables: Dictionary, settings: Dictionary) -> void:
 	var first = input.preview(0, 4, false, tables, settings)
 	var second = input.preview(0, 4, true, tables, settings)
-	if not first is Array or not second is Array or first.size() != 11 or second.size() != 11:
+	if not first is Array or not second is Array or first.size() != 12 or second.size() != 12:
 		_check(false, "Missing Type 5 preview pulse")
 		return
-	_check(first.slice(0,10) == ["","","",0,1.0,1,0.25,0.5,1.0,0], "Timed attach did not preserve the vector")
-	var pulse = first[10]
-	var other = second[10]
+	_check(first.slice(0,11) == ["","","",0,1.0,1,0.25,0.5,1.0,0,""], "Timed attach did not preserve the vector")
+	var pulse = first[11]
+	var other = second[11]
 	_check(pulse is RefCounted and other is RefCounted and pulse != other, "Shared pulse owner")
 	_check(not pulse.published() and pulse.advance(-1) == null and pulse.advance(INF) == null \
 		and pulse.advance(NAN) == null and not pulse.published(), "Invalid pulse input advanced the clock")
@@ -153,15 +153,15 @@ func _init() -> void:
 	var settings := {"quality64":1, "violence40":2}
 	for appearance in 3:
 		var models: Variant = input.preview(appearance, 0, true, tables, settings)
-		_check(models == [["medium","large","huge"][appearance], "impact", "head", 0, 1.0, 0, 1.0, 1.0, 1.0, 1], "Model slots or orientation changed")
+		_check(models == [["medium","large","huge"][appearance], "impact", "head", 0, 1.0, 0, 1.0, 1.0, 1.0, 1, ""], "Model slots or orientation changed")
 	_check(input.preview(0, 0, false, tables, settings) == input.preview(0, 0, true, tables, settings), "Sound changed the model selection")
 	var sounds := Definition.start_sounds(tables.visualeffects, 0)
 	_check(not sounds.SoundImpact.found and sounds.SoundDuration.found and sounds.SoundDuration.value == "loop", "Duration name lost")
 	_check(input.preview(0, 0, true, tables, {"quality64":0,"violence40":2}).slice(0,3) == ["reduced","reduced","reduced"], "Low quality selection")
 	# The ordinary medium-root lookup only fills an empty root slot on its second pass.
 	_check(input.preview(0, 0, true, tables, {"quality64":1,"violence40":1}).slice(0,3) == ["medium","soft","cap"], "Low violence selection")
-	_check(input.preview(0, 2, false, tables, settings) == ["","","",1,0.5,1,0.25,0.5,1.0,0], "Constant alpha and vector")
-	_check(input.preview(0, 3, false, tables, settings) == ["","","",1,1.0,0,1.0,1.0,1.0,0], "Absent vector")
+	_check(input.preview(0, 2, false, tables, settings) == ["","","",1,0.5,1,0.25,0.5,1.0,0,""], "Constant alpha and vector")
+	_check(input.preview(0, 3, false, tables, settings) == ["","","",1,1.0,0,1.0,1.0,1.0,0,""], "Absent vector")
 	_check_pulses(input, tables, settings)
 	for row in [5,6,7,8]:
 		_check(input.preview(0, row, true, tables, settings) == -1, "Unsupported program or empty effect was accepted")
@@ -169,7 +169,14 @@ func _init() -> void:
 	for column in ["SoundImpact", "SoundDuration"]:
 		tables.visualeffects.orderedRows[8] = {column:"sound"}
 		for muted in [false, true]:
-			_check(input.preview(0, 8, muted, tables, settings) == ["","","",0,1.0,0,1.0,1.0,1.0,0], "Sound-only admission")
+			_check(input.preview(0, 8, muted, tables, settings) == ["","","",0,1.0,0,1.0,1.0,1.0,0,""], "Sound-only admission")
 	tables.visualeffects.orderedRows[8] = {"SoundImpact":"****", "SoundDuration":"", "SoundCessation":"end"}
 	_check(input.preview(0, 8, false, tables, settings) == -1, "Cessation started a preview")
+	tables.visualeffects.orderedRows.append({"ProgFX_Duration":"5"})
+	tables.progfx.orderedRows.append({"Type":"1", "param1":"vdu_tex_stone"})
+	var stone: Variant = input.preview(0, 9, true, tables, settings)
+	_check(stone == ["","","",0,1.0,0,1.0,1.0,1.0,0,"vdu_tex_stone"], "Texture-only program needs its authored resource")
+	tables.visualeffects.orderedRows.append({"ProgFX_Duration":"6"})
+	tables.progfx.orderedRows.append({"Type":"1"})
+	_check(input.preview(0, 10, true, tables, settings) == -1, "A texture program without a texture was admitted")
 	quit(1 if failed else 0)

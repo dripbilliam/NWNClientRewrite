@@ -16,6 +16,7 @@ const Rules := preload("res://systems/native_data/game_ui_rules.gd")
 const Animations := preload("res://systems/native_data/animation_lookup.gd")
 const CreatureStream := preload("res://systems/native_render/creature_stream.gd")
 const EntityLifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const ActorAlpha = preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd")
 const VisualDefinition := preload("res://systems/native_data/visual_definition.gd")
 const VisualCurve := preload("res://systems/native_data/visual_curve.gd")
 const EffectTransform := preload("res://systems/native_data/effect_transform.gd")
@@ -622,7 +623,7 @@ func nui_creature_piece(id: Variant, index: int, dressed: Array = []) -> Variant
 		piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")), piece.parent_model,
 		int(piece.get("graft", false)), piece.get("itemPalette", ""), piece.get("plt_rows", []),
 		int(piece.get("nativeVisualScope", -1)), int(piece.get("equipmentSlot", 0)),
-		int(piece.get("optional_appearance_anchor", false))]
+		int(piece.get("optional_appearance_anchor", false)), int(ActorAlpha.primary_model(index, piece))]
 
 func nui_look_row(base_item: int) -> Variant:
 	if not _attached() or base_item < 0 or base_item > 0xffff: return null

@@ -6,6 +6,7 @@ const Clock=preload("res://systems/visual_clock.gd")
 const Numbers=preload("res://systems/native_data/combat_actor.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const EffectTransform=preload("res://systems/native_data/effect_transform.gd")
+const ActorProgram := preload("res://systems/native_data/actor_gore_program.gd")
 const AlphaProgram := preload("res://systems/native_render/visibility/alpha_program.gd")
 var failure:=""
 # Scoped to the world's decoded ProgFX table. Only parsed table cells are
@@ -145,7 +146,7 @@ class PreviewPulse extends RefCounted:
 		return true
 
 # CX controls whether the preview starts its sounds when the effect is worn.
-# Only Type 5 duration programs have a preview publication path here.
+# Duration programs supply the actor texture or the native alpha inputs.
 func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, settings: Dictionary) -> Variant:
 	var table: Dictionary = tables.get("visualeffects", {})
 	if visual < 0 or visual >= table.get("orderedRows", []).size() or appearance < 0 \
@@ -155,7 +156,7 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 	if _program_id(programs[0]) != 65535 or _program_id(programs[2]) != 65535: return -1
 	var names: Array = chosen.names
 	var output := [str(names[0]).to_lower(), str(names[1]).to_lower(), str(names[2]).to_lower(),
-		0, 1.0, 0, 1.0, 1.0, 1.0, chosen.orient]
+		0, 1.0, 0, 1.0, 1.0, 1.0, chosen.orient, ""]
 	var duration := _program_id(programs[1])
 	if duration == 65535:
 		if names == ["", "", ""]:
@@ -165,7 +166,17 @@ func preview(appearance: int, visual: int, _mute: bool, tables: Dictionary, sett
 	var program_table: Dictionary = tables.get("progfx", {})
 	if duration >= program_table.get("orderedRows", []).size(): return -1
 	var program := _program(program_table, duration)
-	if not program.type.found or (int(program.type.value) & 255) != 5: return -1
+	if not program.type.found: return -1
+	var kind := int(program.type.value) & 255
+	if kind == 1:
+		var state := ActorProgram.empty()
+		ActorProgram.activate(state, program, true)
+		var texture: String = state.texture
+		if not program.string.param1.found or texture.strip_edges().is_empty() \
+				or "." in texture or "/" in texture or "\\" in texture: return -1
+		output[10] = texture
+		return output
+	if kind != 5: return -1
 	var parameters := AlphaProgram.duration_parameters(program)
 	if parameters.is_empty(): return -1
 	var initial := Phases.constructor_state()

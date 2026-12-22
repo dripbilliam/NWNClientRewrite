@@ -235,12 +235,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
    requireStep('fxRequested', p.cloakCleared && p.fxEmpty && live.bindings.get('actor_fx') === '' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 12) {
-   requireStep('fxRetained', p.fxApplied && p.muted && live.bindings.get('actor_mute') === 1 && live.bindings.get('actor_fx') === '147,408' &&
+   requireStep('fxRetained', p.fxApplied && p.muted && live.bindings.get('actor_mute') === 1 && live.bindings.get('actor_fx') === '147,408,351' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 13) {
    requireStep('badFxRequested', p.fxCleared && live.bindings.get('actor_fx') === '' && chestHeld() && swordHeld());
   } else if (step === 14) {
-   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,295,65000' &&
+   requireStep('badFxRetained', p.badFxReceived && p.unmuted && live.bindings.get('actor_mute') === 0 && p.badFxRefused && live.bindings.get('actor_fx') === '147,295,465,65000' &&
     live.bindings.get('actor_target') === 'player' && chestHeld() && swordHeld());
   } else if (step === 15) {
    mirrorOwner = witness(world.registry.get(actor));
@@ -331,7 +331,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
         payload[1] === 'model.missing_sword.vfx') {
      requireStep('badFxRefused', live.id === 'root' && element === 'cx' && index === -1 && payload.length === 4 &&
-      payload[0] === 'model' && payload[2] === '147,295,65000' && p.checkValues.length === 13 && p.badFxReceived &&
+      payload[0] === 'model' && payload[2] === '147,295,465,65000' && p.checkValues.length === 13 && p.badFxReceived &&
       payload[3] === "65000: past the 10100 rows of the client's visualeffects.2da");
     }
     if (type === 'refused' && report.serverNuiModelFixture && Array.isArray(payload) &&
@@ -610,9 +610,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'actor_fx') {
      if (!report.serverNuiModelFixture || !p.fxBound || p.row) reject();
      if (!p.check) requireStep('fxEmpty', value === '');
-     else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408');
+     else if (p.checkValues.length === 11) requireStep('fxApplied', p.fxRequested && value === '147,408,351');
      else if (p.checkValues.length === 12) requireStep('fxCleared', p.fxRetained && value === '');
-     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,295,65000');
+     else if (p.checkValues.length === 13) requireStep('badFxReceived', p.badFxRequested && value === '147,295,465,65000');
      else if (p.checkValues.length === 14) requireStep('badFxCleared', p.badFxRetained && value === '');
      else if (p.checkValues.length === 15) requireStep('mirrorBound', p.mirrorRequested && value === 'all');
      else requireStep('mirrorCleared', p.checkValues.length === mirrorClearStep && p.mirrorBound && p.mirrorEvents.length === mirrorEvents.length && value === '');
@@ -1120,6 +1120,16 @@ function verify(report, value) {
       clearCloak.wear !== '' || clearCloak.requested !== false || clearCloak.waiting !== false ||
       !(clearCloak.uses > withdrawCloak.uses) || !(seen.npc.retired > clearCloak.retired)) return false;
   const {beforeEffects:base, effects:fx, clearEffects:reset, badEffect:bad, releaseShield:done} = trial;
+  const diffuse = names => Array.isArray(names) && names.every(n => typeof n === 'string') && names.some(n => n.length > 0);
+  if (!diffuse(base?.previewDiffuse) || !diffuse(base?.worldDiffuse) ||
+      ![fx,reset,bad,done].every(v => diffuse(v?.previewDiffuse) && v.previewDiffuse.length === base.previewDiffuse.length &&
+       isDeepStrictEqual(v.worldDiffuse,base.worldDiffuse)) ||
+      !isDeepStrictEqual(reset.previewDiffuse,base.previewDiffuse) ||
+      !isDeepStrictEqual(done.previewDiffuse,base.previewDiffuse)) return false;
+  for (const [view,name] of [[fx,'vdu_tex_stone'],[bad,'vdu_tex_ice']]) {
+   if (base.previewDiffuse.includes(name) || base.worldDiffuse.includes(name) ||
+       !view.previewDiffuse.every(n => n === name)) return false;
+  }
   const rgba = value => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
   if (![base,fx,reset,bad,done].every(v => v?.kind === 'Player' && v.rendered === true && v.originalCreature === false &&
        v.viewIndex === base.viewIndex && positive(v.texture) && v.texture === base.texture &&
@@ -1127,15 +1137,15 @@ function verify(report, value) {
        v.effectRows === 10100 && Array.isArray(v.extras) && rgba(v.dollTint) && rgba(v.worldTint) &&
        v.worldTint.join() === base.worldTint.join()) ||
       base.effects !== '' || base.extras.length || base.releasedEffect !== false || base.mounted !== false ||
-      fx.effects !== '147,408' || fx.mounted !== true || fx.extras.length !== 1 || fx.extras[0] !== 'vdr_eleshield' ||
-      !rgba(fx.shiftWrite) || fx.shiftWrite.join() !== '0.25,0.25,1,0.5' || fx.listedRows?.join() !== '147,408' ||
+      fx.effects !== '147,408,351' || fx.mounted !== true || fx.extras.length !== 1 || fx.extras[0] !== 'vdr_eleshield' ||
+      !rgba(fx.shiftWrite) || fx.shiftWrite.join() !== '0.25,0.25,1,0.5' || fx.listedRows?.join() !== '147,408,351' ||
       fx.dollTint.join() !== '1,1,1,1' || base.shiftWrite !== null || base.listedRows !== null ||
       reset.shiftWrite !== null || reset.listedRows !== null ||
       fx.releasedEffect !== false || !(fx.uses > base.uses + 3) ||
       reset.effects !== '' || reset.extras.length || reset.mounted !== false || reset.releasedEffect !== true ||
       reset.dollTint.join() !== base.dollTint.join() || !(reset.uses > fx.uses + 2)) return false;
-  if (bad.effects !== '147,295,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
-      bad.listedRows?.join() !== '147,295' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
+  if (bad.effects !== '147,295,465,65000' || bad.mounted !== true || bad.extras.length !== 1 || bad.extras[0] !== 'vdr_eleshield' ||
+      bad.listedRows?.join() !== '147,295,465' || bad.shiftWrite !== null || done.listedRows !== null || done.shiftWrite !== null ||
       bad.dollTint.join() !== base.dollTint.join() || bad.releasedEffect !== false || !(bad.uses > reset.uses + 3) ||
       done.effects !== '' || done.extras.length || done.mounted !== false || done.releasedEffect !== true ||
       done.dollTint.join() !== base.dollTint.join() || !(done.uses > bad.uses + 2)) return false;

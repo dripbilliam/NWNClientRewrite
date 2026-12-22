@@ -100,10 +100,10 @@ using NuiAudioMove = int (*)(void*, float, float, float);
 using NuiAudioRelease = int (*)(void*);
 using NuiPulseAdvance = int (*)(void*, float, float*);
 using NuiPulsePublished = int (*)(void*);
-using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, int, int*, float*, int*, float*, int*, void**);
+using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, char*, int, int*, float*, int*, float*, int*, void**);
 using NuiArmor = int (*)(int64_t, const uint32_t*, int, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, const uint32_t*, const void*, int, char*, char*, float*, int*, char*, int*, char*,
-                                 int*, int*, char*, int, int32_t*, int*, int*, int*, int*);
+                                 int*, int*, char*, int, int32_t*, int*, int*, int*, int*, int*);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -1480,11 +1480,11 @@ int nui_effect_rows(int64_t view) noexcept {
 }
 
 int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mute,
-               char* root, char* impact, char* head, int capacity, int* has_alpha, float* alpha,
+               char* root, char* impact, char* head, char* texture, int capacity, int* has_alpha, float* alpha,
                int* has_vector, float* tint, int* orient, void** pulse) noexcept {
  try {
   if (!current_chat(view) || appearance < 0 || appearance > UINT16_MAX || (mute != 0 && mute != 1) ||
-      !root || !impact || !head || capacity <= 0 || !has_alpha || !alpha || !has_vector || !tint || !orient || !pulse || *pulse) return -1;
+      !root || !impact || !head || !texture || capacity <= 0 || !has_alpha || !alpha || !has_vector || !tint || !orient || !pulse || *pulse) return -1;
   Variant actor(static_cast<int64_t>(appearance)), index(static_cast<int64_t>(row)),
           slot(static_cast<int64_t>(part)), muted(mute != 0);
   GDExtensionConstVariantPtr args[] = {actor.data, index.data, slot.data, muted.data};
@@ -1492,8 +1492,8 @@ int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mut
   if (type_of(result.data) == GDEXTENSION_VARIANT_TYPE_INT && result.integer() == -1) return 0;
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
   const auto fields = Variant(result, "size", nullptr, 0).integer();
-  if (fields != 10 && fields != 11) return -1;
-  auto model = [&](int field, char* dst) {
+  if (fields != 11 && fields != 12) return -1;
+  auto resource = [&](int field, char* dst) {
    Variant name(result, field);
    dst[0] = 0;
    const int length = window_text(name, dst, capacity);
@@ -1514,10 +1514,11 @@ int nui_effect(int64_t view, int appearance, uint16_t row, uint8_t part, int mut
    *dst = static_cast<float>(n);
    return true;
   };
-  if (!model(0, root) || !model(1, impact) || !model(2, head) || !flag(3, has_alpha) || !scalar(4, alpha) ||
+  if (!resource(0, root) || !resource(1, impact) || !resource(2, head) || !resource(10, texture) ||
+      !flag(3, has_alpha) || !scalar(4, alpha) ||
       !flag(5, has_vector) || !scalar(6, tint) || !scalar(7, tint + 1) || !scalar(8, tint + 2) || !flag(9, orient)) return -1;
-  if (fields == 11) {
-   auto owner = std::make_unique<Variant>(result, 10);
+  if (fields == 12) {
+   auto owner = std::make_unique<Variant>(result, 11);
    if (type_of(owner->data) != GDEXTENSION_VARIANT_TYPE_OBJECT) return -1;
    auto object = object_from_id(object_id(owner->data));
    if (!object || !cast_object(object, class_tag(Name("RefCounted").data))) return -1;
@@ -1582,18 +1583,20 @@ void release_nui_armor(void* rows) noexcept { delete static_cast<Variant*>(rows)
 
 int nui_creature_piece(int64_t view, const uint32_t* id, const void* dressed, int index, char* model, char* anchor, float* scale,
                        int* follow, char* bitmap, int* is_plt, char* envmap, int* parent, int* graft,
-                       char* item_palette, int capacity, int32_t* rows, int* row_count, int* scope, int* equipment_slot, int* optional_anchor) noexcept {
+                       char* item_palette, int capacity, int32_t* rows, int* row_count, int* scope, int* equipment_slot, int* optional_anchor, int* primary) noexcept {
  try {
   if (!current_chat(view) || index < 0 || !model || !anchor || !scale || !follow || !bitmap || !is_plt ||
-      !envmap || !parent || !graft || !item_palette || capacity <= 0 || !rows || !row_count || !scope || !equipment_slot || !optional_anchor) return -1;
+      !envmap || !parent || !graft || !item_palette || capacity <= 0 || !rows || !row_count || !scope || !equipment_slot || !optional_anchor || !primary) return -1;
   Variant oid(id);
   Variant part(static_cast<int64_t>(index));
   GDExtensionConstVariantPtr args[] = {oid.data, part.data, dressed ? static_cast<const Variant*>(dressed)->data : nullptr};
   Variant result(*chat_owner, "nui_creature_piece", args, dressed ? 3 : 2);
   if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
-      Variant(result, "size", nullptr, 0).integer() != 14) return -1;
+      Variant(result, "size", nullptr, 0).integer() != 15) return -1;
   const auto optional = Variant(result, 13).integer();
-  if (optional < 0 || optional > 1) return -1;
+  const auto core = Variant(result, 14).integer();
+  if (optional < 0 || optional > 1 || core < 0 || core > 1) return -1;
+  *primary = static_cast<int>(core);
   *optional_anchor = static_cast<int>(optional);
   auto text = [&](int field, char* output) {
    Variant value(result, field);

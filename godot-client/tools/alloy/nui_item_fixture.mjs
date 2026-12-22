@@ -514,13 +514,13 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       stage(12, advance => equipped(() => {
         materials(2);
         script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'actor_mute', call('JsonInt', 0)));
-        script.bindText(player, 'actor_fx', '147,295,65000');
+        script.bindText(player, 'actor_fx', '147,295,465,65000');
         advance();
       }));
       stage(10, advance => equipped(() => {
         materials(0);
         withCarrier(player, () => dragPolicy(false));
-        script.bindText(player, 'actor_fx', effects);
+        script.bindText(player, 'actor_fx', effects + ',351');
         advance();
       }));
       stage(8, advance => equipped(() => withMarkedCloak(() => {

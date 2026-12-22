@@ -1173,15 +1173,17 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			result.clearCloak = probe.npc
 			if not _redressed(probe.npc, "Creature", result.cloakNpc) or probe.npc.wear != "" \
 					or probe.npc.dressed or probe.npc.waiting or probe.npc.rejectedWear or not probe.itemWorn: return
+			if not probe.actor.previewDiffuse is Array or probe.actor.previewDiffuse.is_empty() or not probe.actor.worldDiffuse is Array or probe.actor.worldDiffuse.is_empty(): return
 			result.beforeEffects = probe.actor
 		"effects":
 			result.firstParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.effects = probe.actor
-			if probe.actor.effects != "147,408" or probe.actor.uses <= result.beforeEffects.uses + 3: return
+			if probe.actor.effects != "147,408,351" or probe.actor.uses <= result.beforeEffects.uses + 3: return
+			if not probe.actor.previewDiffuse is Array or not probe.actor.previewDiffuse.has("vdu_tex_stone"): return
 			if not probe.actor.mounted or probe.actor.extras != ["vdr_eleshield"]:
 				_fail("CX received the effect list without the elemental shield on the player preview")
 				return
-			if probe.actor.shiftWrite != [0.25, 0.25, 1.0, 0.5] or probe.actor.listedRows != [147.0, 408.0] \
+			if probe.actor.shiftWrite != [0.25, 0.25, 1.0, 0.5] or probe.actor.listedRows != [147.0, 408.0, 351.0] \
 					or probe.actor.dollTint != [1.0, 1.0, 1.0, 1.0] or probe.actor.worldTint != result.beforeEffects.worldTint:
 				_fail("Incorrect player preview or live tint after CX effect bind")
 				return
@@ -1189,16 +1191,18 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		"clear effects":
 			result.nextParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.clearEffects = probe.actor
+			if probe.actor.previewDiffuse != result.beforeEffects.previewDiffuse: return
 			if probe.actor.effects != "" or probe.actor.extras != result.beforeEffects.extras \
 					or not probe.actor.releasedEffect or probe.actor.dollTint != result.beforeEffects.dollTint \
 					or probe.actor.worldTint != result.beforeEffects.worldTint or probe.actor.uses <= result.effects.uses + 2: return
 		"bad effect":
 			result.resetParams = [probe.npc.bodyParams, probe.npc.headParams]
 			result.badEffect = probe.actor
-			if probe.actor.effects != "147,295,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
+			if probe.actor.effects != "147,295,465,65000" or not probe.actor.mounted or probe.actor.uses <= result.clearEffects.uses + 3: return
 			if probe.actor.extras != ["vdr_eleshield"] or probe.actor.dollTint != result.beforeEffects.dollTint:
 				_fail("Invalid effect row interfered with the valid shield")
 				return
+			if not probe.actor.previewDiffuse is Array or not probe.actor.previewDiffuse.has("vdu_tex_ice"): return
 			# The installed quick pulse reaches its authored minimum before rising again.
 			var pulse: Variant = probe.actor.pulse
 			if pulse == null or not is_equal_approx(pulse.lowest, 0.3) or pulse.last <= 0.4: return
@@ -1207,6 +1211,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			result.releaseShield = probe.actor
 			if probe.actor.effects != "" or not probe.actor.releasedEffect or not probe.actor.extras.is_empty() \
 					or probe.actor.uses <= result.badEffect.uses + 2: return
+			if probe.actor.previewDiffuse != result.beforeEffects.previewDiffuse: return
 			if probe.actor.pulse != null:
 				_fail("Preview alpha program survived the clear")
 				return

@@ -11,7 +11,7 @@ namespace NWNAnalog.AlloyHost;
 
 internal delegate void NuiPieceWriter(string model, string anchor, float scale, bool follow,
     string bitmap, bool isPlt, string envmap, int parentIndex, bool graft, string itemPalette,
-    ReadOnlySpan<int> rows, int scope, int equipmentSlot, bool optionalAnchor);
+    ReadOnlySpan<int> rows, int scope, int equipmentSlot, bool optionalAnchor, bool primary);
 
 // The view already owns the active talk table, catalog and item rules.
 // These are synchronous facts for the current CX call only.
@@ -26,7 +26,7 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     private readonly delegate* unmanaged<long, uint, int> _creatureCount;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _creatureIdle;
     private readonly delegate* unmanaged<long, uint*, nint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
-        int*, int*, byte*, int, int*, int*, int*, int*, int*, int> _creaturePiece;
+        int*, int*, byte*, int, int*, int*, int*, int*, int*, int*, int> _creaturePiece;
 
     private readonly delegate* unmanaged<long, uint*, int, ushort*, byte*, byte*, int, ushort*, nint*, int> _armor;
     private readonly delegate* unmanaged<nint, void> _releaseArmor;
@@ -136,17 +136,17 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         byte* palette = stackalloc byte[capacity];
         int* rows = stackalloc int[RadialIcons.PltRows];
         float scale;
-        int follow, isPlt, parent, graft, count, scope, slot, optionalAnchor;
+        int follow, isPlt, parent, graft, count, scope, slot, optionalAnchor, primary;
         uint actor = id.GetValueOrDefault();
         if (_creaturePiece(View, id.HasValue ? &actor : null, dressed, index, model, anchor, &scale, &follow, bitmap, &isPlt, envmap,
-                &parent, &graft, palette, capacity, rows, &count, &scope, &slot, &optionalAnchor) != 1 ||
+                &parent, &graft, palette, capacity, rows, &count, &scope, &slot, &optionalAnchor, &primary) != 1 ||
             (count != 0 && count != RadialIcons.PltRows))
             throw new InvalidOperationException("Invalid or retired NUI creature piece.");
         // The read has returned before the viewport consumes any fields.
         write(Marshal.PtrToStringUTF8((nint)model)!, Marshal.PtrToStringUTF8((nint)anchor)!, scale,
             follow != 0, Marshal.PtrToStringUTF8((nint)bitmap)!, isPlt != 0,
             Marshal.PtrToStringUTF8((nint)envmap)!, parent, graft != 0,
-            Marshal.PtrToStringUTF8((nint)palette)!, new ReadOnlySpan<int>(rows, count), scope, slot, optionalAnchor != 0);
+            Marshal.PtrToStringUTF8((nint)palette)!, new ReadOnlySpan<int>(rows, count), scope, slot, optionalAnchor != 0, primary != 0);
     }
 
     public string? AppearanceIdle(int row) => AppearanceResource(row, body: false);

@@ -26,16 +26,21 @@ var visibility_opacity_writes := 0
 static func primary_model_indices(pieces: Array) -> Array[int]:
 	var result: Array[int]=[]
 	for index in pieces.size():
-		var body_part: Variant=pieces[index].get("partIndex")
-		var visual_scope: Variant=pieces[index].get("nativeVisualScope")
-		var equipment_slot: Variant=pieces[index].get("equipmentSlot")
-		var helmet: bool=equipment_slot is int and equipment_slot==0 and pieces[index].get("anchor")=="head_g" and pieces[index].get("attachment")=="pq"
-		# Native Append puts0..17 in the primary Gob; robe18 is a separate
-		# attached Gob whose constructor propagate1c is true. The same explicit
-		# construction/attachment proof covers cloak, wings, tail, head and Wield.
-		# Never infer membership from follow or arbitrary descendant traversal.
-		if index==0 or body_part is int and body_part>=0 and body_part<=18 or visual_scope is int and visual_scope in [243,252,253,254] or equipment_slot is int and equipment_slot in [16,32] or helmet:result.append(index)
+		if primary_model(index, pieces[index]): result.append(index)
 	return result
+
+static func primary_model(index: int, piece: Dictionary) -> bool:
+	var body_part: Variant = piece.get("partIndex")
+	var visual_scope: Variant = piece.get("nativeVisualScope")
+	var equipment_slot: Variant = piece.get("equipmentSlot")
+	var helmet: bool = equipment_slot is int and equipment_slot == 0 and piece.get("anchor") == "head_g" and piece.get("attachment") == "pq"
+	# Native Append puts 0..17 in the primary Gob; robe 18 is a separate
+	# attached Gob whose constructor propagate1c is true. The same explicit
+	# construction/attachment proof covers cloak, wings, tail, head and Wield.
+	# Never infer membership from follow or arbitrary descendant traversal.
+	return index == 0 or body_part is int and body_part >= 0 and body_part <= 18 \
+		or visual_scope is int and visual_scope in [243, 252, 253, 254] \
+		or equipment_slot is int and equipment_slot in [16, 32] or helmet
 func begin_model(model_index: int) -> bool:
 	if closed or model_index<0:return false
 	if not models.has(model_index):

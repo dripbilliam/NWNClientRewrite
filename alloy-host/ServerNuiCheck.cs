@@ -180,6 +180,38 @@ internal sealed class ServerNuiProbe
             seededSpecular = seeded.Specularity, seededRough = seeded.Roughness, seededMetal = seeded.Metallicness };
     }
 
+    // Keep piece and mesh order, including untextured meshes. A pending
+    // recipe or upload cannot establish replacement or restoration.
+    private static string[]? ActorDiffuse(ReadOnlySpan<DbId> pieces)
+    {
+        var names = new List<string>();
+        foreach (var piece in pieces)
+        {
+            if (!SceneDb.Objects.Valid(piece)) return null;
+            int first = SceneDb.ObjPartFirst[piece.Index];
+            int end = first + SceneDb.ObjPartCount[piece.Index];
+            for (int p = first; p < end; p++)
+            {
+                if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p] || SceneDb.PartMerged[p] ||
+                    SceneDb.PartMeshDef[p] is not { Render: true, Indices.Length: > 0 }) continue;
+                int recipe = SceneDb.PartRecipe[p];
+                if (recipe < 0) return null;
+                var texture = SceneDb.PartTex(p, recipe, 0);
+                if (texture.IsNull)
+                {
+                    if (DrawRecipe.TexName(recipe, 0).Length != 0) return null;
+                    names.Add("");
+                    continue;
+                }
+                if (!TexRegistry.Resident(texture)) return null;
+                string name = TexRegistry.ResrefOf(texture);
+                if (name.Length == 0) return null;
+                names.Add(name);
+            }
+        }
+        return names.Count == 0 ? null : names.ToArray();
+    }
+
     private object ActorReceipt(ActorCheck check, string key, int width)
     {
         var target = NuiModelTarget.Parse(ServerPolicy.Str("model." + key + ".target", ""));
@@ -211,6 +243,7 @@ internal sealed class ServerNuiProbe
         var lightStates = new List<object>();
         bool originalCreature = false, mounted = false;
         float[]? dollTint = null, worldTint = null;
+        string[]? previewDiffuse = null, worldDiffuse = null;
         static float[] Color(DbId obj)
         {
             var color = SceneDb.ObjTint[obj.Index];
@@ -274,6 +307,11 @@ internal sealed class ServerNuiProbe
             {
                 dollTint = Color(pieces[0]);
                 if (live.Length != 0) worldTint = Color(live[0]);
+                if (slot.Rendered)
+                {
+                    previewDiffuse = ActorDiffuse(pieces);
+                    worldDiffuse = ActorDiffuse(live);
+                }
                 var scene = SceneDb.ObjScene[pieces[0].Index];
                 if (!SceneDb.Scenes.Valid(scene)) throw new InvalidDataException("Detached player preview.");
                 if (_mirrored.TryGetValue(pieces[0], out var applied))
@@ -431,6 +469,7 @@ internal sealed class ServerNuiProbe
             uses = check.Uses, retired = check.Retired, usesSinceBuild = check.Uses - check.UsesAtBuild, viewIndex,
             effects, originalCreature, extras, effectPose, lightStates, effectRows = target.Kind == TargetKind.Player
                 ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
+            previewDiffuse, worldDiffuse,
             listedRows = check.Parts.Length > 0 ? _effectWrites.GetValueOrDefault(check.Parts[0]) : null,
             mirrored = check.Parts.Length > 0 ? _mirrored.GetValueOrDefault(check.Parts[0])?.Select(e =>
                 e.Object.IsNull || SceneDb.Objects.Valid(e.Object) ? e.Receipt :
