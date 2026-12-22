@@ -2,6 +2,7 @@ extends RefCounted
 ## Opt-in, first visit only. Use the regular sheet hotkey, CX hits and
 ## server begin/cancel. Never submit changes to the uploaded character.
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+const PAGES := ["attributes", "skills", "feats", "spells", "domains"]
 const Sheet = preload("res://tools/alloy/sheet_check.gd")
 const AttributeText = preload("res://systems/native_data/creation_attributes_text.gd")
 const SkillText = preload("res://systems/native_data/creation_skill_text.gd")
@@ -223,6 +224,11 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 		var draw: Dictionary = session._alloy_renderer.stats()
 		var panel: Variant = draw.get("levelPanel")
 		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
+		# A window redraw need not present another CX view. Arrow presses
+		# synchronously change the draft and retain capture for key repeat.
+		if panel.presents == evidence.get("presents", -1) and pane._values_dirty:
+			evidence.awaitingEdit = int(evidence.get("awaitingEdit", 0)) + 1
+			continue
 		if pane is Control or "icons" in pane or "ranks" in pane or pane.level_stage != "skills" \
 				or not pane.modal_lease.admits() or not draw.levelShown or draw.get("preBrowser") != null \
 				or panel.role != 24 or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.issued <= 0 \
@@ -233,6 +239,10 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 		if not model.get("ready", false) or model != draft.skills.compose(draft.tables, draft.text) \
 				or native.points != str(int(model.points)) or native.cost != pane.cost or native.selected != pane.selected \
 				or not _skill_rows(model, native):
+			evidence.mismatch = {"current":panel.presents, "dirty":pane._values_dirty,
+					"ready":model.get("ready",false), "matches":model == draft.skills.compose(draft.tables, draft.text),
+					"points":[native.points, model.get("points")], "cost":[native.cost,pane.cost],
+					"selection":[native.selected,pane.selected]}
 			return "Level Skills rows, selection, cost or points differ from the live draft"
 		var controls := {}
 		for control in panel.controls: controls[int(control.slot)] = control
@@ -321,7 +331,7 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 					evidence.step = "recommend"
 	return "Level Skills interrupted"
 
-static func _after_skills(check, world, visit: Dictionary, owner, before: Array, skills, spells: bool) -> String:
+static func _after_skills(check, world, visit: Dictionary, owner, before: Array, skills, stage: String) -> String:
 	var session = check.session
 	var runtime = owner.source_runtime
 	var draft = runtime.source_owner
@@ -330,9 +340,13 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 	var captured: Dictionary = draft.snapshot()
 	if not captured.get("ready", false) or not skills._is_button(0):
 		return "The current Skills draft is incomplete"
-	var stage := "spells" if spells else "feats"
+	var role: int = {"spells":28, "domains":29, "feats":25}[stage]
+	var title_ref: int = {"spells":368, "domains":5982, "feats":397}[stage]
 	var ranks: Array = draft.skills.ranks.duplicate()
-	if spells:
+	if stage == "domains":
+		if proof.chosen != 2 or proof.attributes.recommended != 4 or captured.source.normal != 0 or captured.source.bonus != 0:
+			return "Cleric Domains needs the accepted Wisdom increase and zero feat slots"
+	elif stage == "spells":
 		if proof.chosen != proof.recommended or proof.chosen != 10 or proof.attributes.recommended != 3 \
 				or captured.source.normal != 0 or captured.source.bonus != 0:
 			return "Wizard Spells needs the accepted Intelligence increase and zero feat slots"
@@ -343,8 +357,11 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 	proof.skills.step = "accepted"
 	proof.step = stage
 	if not session.probe_browser_click(skills, "okbutton", 0): return "Level Skills OK missed"
-	var probe = preload("res://tools/alloy/level_spells_check.gd").new() if spells \
-			else preload("res://tools/alloy/level_feats_check.gd").new()
+	var probe
+	match stage:
+		"domains": probe = preload("res://tools/alloy/level_domains_check.gd").new()
+		"spells": probe = preload("res://tools/alloy/level_spells_check.gd").new()
+		"feats": probe = preload("res://tools/alloy/level_feats_check.gd").new()
 	while check.is_processing() and not session.closing:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or session.closing or owner.token != proof.token \
@@ -353,7 +370,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 			return "Level %s lost the original request or changed the actor" % stage
 		if front.stage != stage or not draft.current(front.ticket) or draft.class_id != proof.chosen \
 				or draft.attributes.selected != proof.attributes.recommended or ranks != draft.skills.ranks \
-				or (not spells and draft.feats.private_ranks != ranks):
+				or (stage == "feats" and draft.feats.private_ranks != ranks):
 			return "Level %s lost the accepted Class, Attributes, Skills or ticket" % stage
 		var pane = front.alloy_dialog()
 		if pane == null or pane.busy or draft.recommendation_pending: continue
@@ -361,34 +378,38 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 		var panel: Variant = draw.get("levelPanel")
 		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
 		if pane is Control or pane.level_stage != stage or "assets" in pane or "icons" in pane \
-				or panel.role != (28 if spells else 25) or panel.scene <= 0 or panel.panel <= 0 or panel.camera <= 0 \
+				or panel.role != role or panel.scene <= 0 or panel.panel <= 0 or panel.camera <= 0 \
 				or not panel.get(stage) is Dictionary or draw.get("preBrowser") != null \
 				or (evidence.has("view") and pane.view != evidence.view):
 			return "Level %s lost its CX panel" % stage
-		if spells:
+		if stage == "domains":
+			if not draft.selected_domains.is_empty() or not draft.domain_grants.is_empty():
+				return "Level Domains committed choices before acceptance"
+		elif stage == "spells":
 			if not pane.model.get("ready", false) or pane.model != draft.spells.model(draft.tables):
 				return "Level Spells eligibility diverged from the accepted draft"
 		elif not pane.model.get("ready", false) or pane.model != draft.feats.model(draft.tables, draft.text) \
 				or pane.model.selected != draft.feats.selected:
 			return "Level Feats eligibility or selection diverged from the accepted draft"
 		if front.alloy_notice() != null:
+			if stage == "domains": return "Unexpected Level Domains notice"
 			var issue: String = probe.modal(session, pane, draw, evidence)
 			if not issue.is_empty(): return issue
 			continue
 		if not pane.available() or panel.issued <= 0: continue
-		if spells:
-			if pane.modal_lease.active or front.modal_order.has_live_top(): return "Level Spells unexpectedly claimed a modal"
+		if stage != "feats":
+			if pane.modal_lease.active or front.modal_order.has_live_top(): return "Level %s unexpectedly claimed a modal" % stage
 		elif not pane.modal_lease.admits(): return "Level Feats lost its modal"
 		if not draw.levelShown or draw.levelNotice != null \
 				or panel.pending or skills.view > 0 or skills.presented or skills.modal_lease.active:
 			return "Skills or a child retained Level %s input" % stage
 		var controls := {}
 		for control in panel.controls: controls[int(control.slot)] = control
-		if not controls[4].drawn or not controls[5].drawn: continue
+		if not controls[4].drawn or (stage != "domains" and not controls[5].drawn): continue
 		if evidence.step == "opening":
 			if pane.view == proof.skills.view or not _stale(proof.skills.view):
 				return "Skills did not retire under %s" % stage
-			var title_issue := _title(runtime, pane, panel, controls, evidence, 368 if spells else 397)
+			var title_issue := _title(runtime, pane, panel, controls, evidence, title_ref)
 			if not title_issue.is_empty(): return title_issue
 			evidence.merge({"view":pane.view, "skillsStale":true, "titleBytes":panel.titleBytes})
 		evidence.presents = panel.presents
@@ -523,19 +544,23 @@ static func run(check, world, visit: Dictionary) -> String:
 					if classes.size() != 1 or classes[0].level != 15 or classes[0].id != proof.recommended \
 							or not pane.state.can_accept() or pane.view != proof.view:
 						return "The Class recommendation does not match the installed Wizard"
-					if "-attributes-skills-feats-" in route:
-						var fighter := -1
+					var stage := ""
+					for child in ["feats", "spells", "domains"]:
+						if ("-attributes-skills-" + child + "-") in route: stage = child
+					if stage in ["feats", "domains"]:
+						var wanted_class := 2 if stage == "domains" else 4
+						var choice := -1
 						for index in rows.size():
-							if rows[index].id == 4 and rows[index].enabled: fighter = index
-						if fighter < 0: return "No server-approved Fighter choice"
-						issue = await _select(session, pane, fighter)
+							if rows[index].id == wanted_class and rows[index].enabled: choice = index
+						if choice < 0: return "No server-approved class for " + stage
+						issue = await _select(session, pane, choice)
 						if not issue.is_empty(): return issue
 						await RenderingServer.frame_post_draw
 						while check.is_processing() and not session.closing and pane.is_current() and not pane.available():
 							await RenderingServer.frame_post_draw
 						if not pane.available() or pane.view != proof.view or not pane.state.can_accept() \
-								or pane.state.selected_class() != 4 or renderer.stats().levelPanel.classChoice.selected != fighter:
-							return "CX did not select the approved Fighter for a bonus feat"
+								or pane.state.selected_class() != wanted_class or renderer.stats().levelPanel.classChoice.selected != choice:
+							return "CX did not select the approved class for " + stage
 						proof.chosen = pane.state.selected_class()
 					proof.step = "attributes"
 					if not session.probe_browser_click(pane, "okbutton", 0): return "Level Class OK missed"
@@ -555,9 +580,8 @@ static func run(check, world, visit: Dictionary) -> String:
 						pane = front.alloy_dialog()
 						if pane == null or not pane.available() or pane.view != proof.skills.view:
 							return "Skills did not retain its current view"
-						var spells := "-attributes-skills-spells-" in route
-						if spells or "-attributes-skills-feats-" in route:
-							issue = await _after_skills(check, world, visit, owner, before, pane, spells)
+						if not stage.is_empty():
+							issue = await _after_skills(check, world, visit, owner, before, pane, stage)
 							if not issue.is_empty(): return issue
 							pane = front.alloy_dialog()
 							if pane == null or not pane.available() or pane.view != proof[proof.step].view:
@@ -573,33 +597,22 @@ static func run(check, world, visit: Dictionary) -> String:
 				proof.step = "retired"
 			"retired":
 				if panel != null: continue
-				var retired: int = proof.attributes.view if proof.has("attributes") else proof.view
-				if proof.has("skills"): retired = proof.skills.view
-				if proof.has("feats"): retired = proof.feats.view
-				if proof.has("spells"): retired = proof.spells.view
+				var retired: int = proof.view
+				for page in PAGES:
+					if proof.has(page): retired = proof[page].view
 				if draw.levelRetired != retired or draw.levelShown or draw.get("levelNotice") != null or not _stale(retired):
 					return "Expected retired Level Up view %s, got %s" % [retired, draw.levelRetired]
-				if proof.has("attributes"):
-					proof.attributes.staleRejected = true
-					proof.attributes.step = "retired"
-				if proof.has("skills"):
-					proof.skills.staleRejected = true
-					proof.skills.step = "retired"
-				if proof.has("feats"):
-					proof.feats.staleRejected = true
-					proof.feats.step = "retired"
-				if proof.has("spells"):
-					proof.spells.staleRejected = true
-					proof.spells.step = "retired"
+				for page in PAGES:
+					if proof.has(page):
+						proof[page].staleRejected = true
+						proof[page].step = "retired"
 				proof.staleRejected = true
 				if sheet.wanted and not _record_key(desktop, window): return "Character sheet lost key binding"
 				proof.step = "closed"
 			"closed":
 				if sheet.wanted or draw.get("characterSheet") != null: continue
-				if proof.has("attributes"): proof.attributes.success = true
-				if proof.has("skills"): proof.skills.success = true
-				if proof.has("feats"): proof.feats.success = true
-				if proof.has("spells"): proof.spells.success = true
+				for page in PAGES:
+					if proof.has(page): proof[page].success = true
 				proof.success = true
 				return ""
 	return "Level Up interrupted"

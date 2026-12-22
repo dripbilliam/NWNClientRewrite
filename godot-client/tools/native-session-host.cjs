@@ -1048,11 +1048,18 @@ async function finish(reason){
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
    if(report.levelClassTrial){
     const e=report.levelClassTrial,begin=e.operations[0],cancel=e.operations[1];
-    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills,feats=level?.feats,spells=level?.spells;
+    const level=first?.levelClass,attributes=level?.attributes,skills=level?.skills,feats=level?.feats,spells=level?.spells,domains=level?.domains;
     const shownChild=(parent,child,role)=>child?.view>parent.view&&child.role===role&&child.presents>0&&
       child.covered===true&&child.stale===true;
     report.levelClassVerified=!!(functionalOnly&&level?.success===true&&level.staleRejected===true&&
      (!levelStockTrial||e.stock===true&&(!run.includes('-feats-')||feats?.groupAvailable===true&&feats.emptyGroup===false&&feats.featLayer==='key'))&&
+     (!run.includes('-domains-')||skills?.success===true&&level.chosen===2&&level.recommended===10&&
+      domains?.success===true&&domains.normal===0&&domains.bonus===0&&domains.skillsStale===true&&domains.staleRejected===true&&
+      domains.view>skills.view&&domains.titleBytes>0&&domains.presents>0&&domains.rows>2&&domains.helpBytes>0&&
+      Number.isInteger(domains.first)&&Number.isInteger(domains.second)&&domains.first!==domains.second&&
+      domains.fullBlocked===true&&domains.removed===true&&domains.baselineProtected===true&&
+      (domains.canRecommend===false||domains.canRecommend===true&&domains.recommended?.length===2&&
+       domains.recommended[0]!==domains.recommended[1]))&&
      (!run.includes('-spells-')||skills?.success===true&&level.chosen===10&&level.recommended===level.chosen&&
       spells?.success===true&&spells.normal===0&&spells.bonus===0&&spells.skillsStale===true&&spells.staleRejected===true&&
       spells.view>skills.view&&spells.titleBytes>0&&spells.presents>0&&spells.available>0&&spells.known===0&&

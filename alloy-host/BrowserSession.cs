@@ -175,7 +175,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            RequireBrowser(view).Place(x, y, pressed, hover, -1, enabled, false,
+            RequireBrowser(view, allowLevel: true).Place(x, y, pressed, hover, -1, enabled, false,
                 domains: (oneId, twoId, availableIndex, chosenIndex));
             return 0;
         }

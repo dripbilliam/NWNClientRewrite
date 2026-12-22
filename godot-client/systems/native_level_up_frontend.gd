@@ -23,7 +23,8 @@ const ALLOY_PAGES = {
 	"attributes": preload("res://tools/alloy/cx_creation_attributes.gd"),
 	"skills": preload("res://tools/alloy/cx_creation_skills.gd"),
 	"feats": preload("res://tools/alloy/cx_creation_feats.gd"),
-	"spells": preload("res://tools/alloy/cx_creation_spells.gd")
+	"spells": preload("res://tools/alloy/cx_creation_spells.gd"),
+	"domains": preload("res://tools/alloy/cx_creation_domains.gd")
 }
 var alloy_owner
 var painter
@@ -82,7 +83,7 @@ func configure_owners(order,surfaces) -> void:
 # 8e36d0 and 9c69a0 activate an ordinary panel. Its own child
 # window can still require a modal lease.
 func level_panel_only(key: String,pane) -> bool:
-	return key in ["attributes","spells"] and panes.get(key) == pane
+	return key in ["attributes","spells","domains"] and panes.get(key) == pane
 
 func bind_modal(key: String,pane) -> void:
 	if alloy_owner != null and level_panel_only(key,pane):
@@ -124,6 +125,9 @@ func ensure_pane(key: String):
 			"skills","feats","spells":
 				pane.finished.connect(middle_result.bind(key))
 				pane.action_requested.connect(middle_action.bind(key))
+			"domains":
+				pane.finished.connect(child_result.bind(key))
+				pane.recommendation_requested.connect(post_recommendation.bind(key))
 		surface.add_child(pane)
 		panes[key] = pane
 		pane.setup(alloy_owner,self,text,catalog)
@@ -228,6 +232,10 @@ func present_child(key: String,model: Dictionary,recommended: bool,active_text,a
 	if pane==null:return
 	#9c69a0 activates these post-feat children through CGuiPanel::Activate;
 	# they do not receive a fabricated modal-array registration here.
+	if alloy_owner != null and ALLOY_PAGES.has(key):
+		pane.set_context(model,recommended,active_text,ticket)
+		pane.open_choice()
+		return
 	if key=="domains":pane.set_context(model,recommended,active_text,art,ticket)
 	elif key=="school":pane.set_context(model,recommended,active_text,ticket)
 	else:pane.set_context(model,active_text,art,ticket)

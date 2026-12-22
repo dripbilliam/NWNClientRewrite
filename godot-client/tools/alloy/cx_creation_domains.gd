@@ -2,6 +2,7 @@ extends "res://tools/alloy/cx_creation_choice_list.gd"
 ## CG_DOMAIN keeps one row per physical domain. The draft supplies the
 ## ordered choices and CX moves those rows between the list and its hooks.
 signal finished(accepted: bool, selected: Array, ticket: Array)
+signal recommendation_requested(ticket: Array)
 
 const DOMAINS := 29
 const DOMAIN_ADD := 2000
@@ -9,6 +10,9 @@ const DOMAIN_REMOVE := 3000
 const TAGS := ["okbutton", "cancelbutton", "recommendbutton", "", "title",
 		"domainname", "domaindesc", "domainlistbox", "cg_domain"]
 const State = preload("res://systems/native_data/creation_domains_state.gd")
+const Post = preload("res://systems/native_data/level_up_post_recommendation.gd")
+
+var busy := false
 
 func _init() -> void:
 	state = State.new()
@@ -19,8 +23,35 @@ func setup(creator, frontend, text, base_catalog) -> void:
 func set_context(value: Dictionary, recommended: bool, active_text, ticket: Array, preserve := false) -> void:
 	if _closed: return
 	bind_list(recommended, active_text, ticket)
-	catalog = _creator.ui.catalog
+	if level_stage.is_empty(): catalog = _creator.ui.catalog
 	state.rebind(value, preserve)
+
+func dismiss() -> void:
+	busy = false
+	super.dismiss()
+
+func begin_recommendation() -> bool:
+	if level_stage != "domains" or not is_current() or not _is_button(2): return false
+	# Level Up clears begun choices before the package lookup. Keep the
+	# physical CX rows mounted while the owner loads the recommendation.
+	Post.begin_domains(state)
+	_lists[1].top = 0
+	presented = false
+	return true
+
+func apply_recommendation(value: Dictionary) -> Dictionary:
+	if level_stage != "domains" or not is_current() or not busy or not state.model.get("ready", false):
+		return {"ready":false, "reason":"The domain pane retired."}
+	var applied := Post.apply("domains", value, state)
+	_lists[1].top = 0
+	presented = false
+	return applied
+
+func set_busy(value: bool, _message: String = "") -> void:
+	if level_stage != "domains" or not is_current() or value == busy: return
+	retire_input()
+	busy = value
+	presented = false
 
 func _catalog_current() -> bool:
 	return is_instance_valid(catalog) and is_instance_valid(_creator) and is_instance_valid(_creator.ui) \
@@ -70,11 +101,14 @@ func _list_index(slot: int) -> int:
 	return super._list_index(slot)
 
 func _is_button(slot: int) -> bool:
-	if not state.model.get("ready", false): return false
+	if level_stage == "domains" and slot == 1: return true
+	if busy or not state.model.get("ready", false): return false
 	match slot:
 		0: return state.can_accept()
 		1: return true
-		2: return can_recommend and state.can_recommend()
+		2:
+			if level_stage == "domains": return can_recommend and not recommendation_requested.get_connections().is_empty()
+			return can_recommend and state.can_recommend()
 	if slot < ROW or slot >= DOMAIN_REMOVE + ROW: return false
 	var id := slot % ROW
 	if slot >= DOMAIN_REMOVE: return state.chosen.has(id)
@@ -87,6 +121,9 @@ func _activate(slot: int) -> void:
 		complete(slot == 0)
 		return
 	if slot == 2:
+		if level_stage == "domains":
+			recommendation_requested.emit(scope.duplicate())
+			return
 		state.recommend()
 	else:
 		var id := slot % ROW
@@ -101,7 +138,7 @@ func _activate(slot: int) -> void:
 	_lists[1].top = 0
 
 func complete(accepted: bool) -> void:
-	if not available() or (accepted and not state.can_accept()): return
+	if not available() or (accepted and not _is_button(0)): return
 	var choices: Array = state.chosen.duplicate()
 	var ticket := release_ticket()
 	if ticket.is_empty(): return
