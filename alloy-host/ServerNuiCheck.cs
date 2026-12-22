@@ -98,6 +98,10 @@ internal sealed class ServerNuiProbe
         uint texture = 0;
         bool matches = false, rendered = false, headBound = false;
         int rightHandParts = 0;
+        string wear = ServerPolicy.Str("model." + key + ".wear", "");
+        string? forearmModel = null;
+        int forearmParts = 0;
+        ushort[]? forearmRows = null;
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (!slot.Claimed || slot.TargetW != width || slot.Doll.Standalone is not { } view) continue;
@@ -108,10 +112,11 @@ internal sealed class ServerNuiProbe
             if (check.Parts.Length == 0) check.Parts = pieces.ToArray();
             texture = slot.TargetTex;
             rendered = slot.Rendered;
-            matches = pieces.Length == live.Length;
+            matches = pieces.Length == live.Length + (wear.Length == 0 ? 0 : 1);
             var head = view.Head == 0 ? default : CX.Alloy.Seam.Facade.ObjectId(view.Head);
             int headAnchor = DbAnim.PartByName(pieces[0], "head_g");
             int rightAnchor = DbAnim.PartByName(pieces[0], "rhand");
+            int forearm = DbAnim.PartByName(pieces[0], "lforearm");
             for (int i = 0; i < pieces.Length; ++i)
             {
                 DbId copy = pieces[i];
@@ -124,7 +129,13 @@ internal sealed class ServerNuiProbe
                     if (copy == head) throw new InvalidOperationException("The player head resolved to a weapon part.");
                     ++rightHandParts;
                 }
-                if (!matches) continue;
+                if (forearm >= 0 && SceneDb.ObjAttachTo[copy.Index] == pieces[0] && SceneDb.ObjAttachPart[copy.Index] == forearm)
+                {
+                    ++forearmParts;
+                    forearmModel = SceneDb.ObjModel[copy.Index]?.Name;
+                    forearmRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(copy, layer)).ToArray();
+                }
+                if (!matches || i >= live.Length) continue;
                 DbId original = live[i];
                 if (!SceneDb.Objects.Valid(original) || SceneDb.ObjScene[copy.Index] == SceneDb.ObjScene[original.Index] ||
                     !ReferenceEquals(SceneDb.ObjModel[copy.Index], SceneDb.ObjModel[original.Index])) matches = false;
@@ -143,7 +154,7 @@ internal sealed class ServerNuiProbe
             }
         }
         return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
-            live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts,
+            live = live.Length, pieces = check.Parts.Length, texture, rendered, matches, headBound, rightHandParts, wear, forearmParts, forearmModel, forearmRows,
             uses = check.Uses, retired = check.Retired };
     }
 

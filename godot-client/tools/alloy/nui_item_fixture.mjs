@@ -70,7 +70,7 @@ function chat(source, api, swordLook, withModel) {
         cx: { model: { target: 'item:' + swordLook, size: '48x96' } } });
       row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: { bind: 'actor_target' }, size: '48x96' } } });
+        cx: { model: { target: { bind: 'actor_target' }, wear: { bind: 'actor_wear' }, size: '48x96' } } });
       const helm = 'item:@look:001100000001' + '0000'.repeat(18) + '010203040506';
       row.children.push({ type: 'image', id: 'model_helm', value: '@model:helm',
         width: 24, height: 32, image_aspect: 5,
@@ -180,6 +180,7 @@ function equipmentClick(script, player, chest, element) {
   const saved = call('GetLocalObject', module, chestKey);
   const worn = call('GetItemInSlot', chest, player);
   script.whenEqual(call('NuiGetEventWindow'), call('NuiFindWindow', player, 'root'), 0x20, () => {
+    if (element === 'row') script.bindText(player, 'actor_wear', '');
     script.bindText(player, 'hound_pose', element === 'row' ? '1' : 'ctaunt');
     script.bindText(player, 'doll_target', element === 'row' ? 'app:6' : 'model:nwn_absent_56');
     script.ifThen(call('GetIsObjectValid', saved), () => {
@@ -204,7 +205,7 @@ function equipmentClick(script, player, chest, element) {
   });
 }
 
-function events(source, api, header, missingSword) {
+function events(source, api, header, missingSword, shieldLook) {
   const steps = [...parseNcs(source).instructions.values()];
   // Only the original root open event publishes the initial bindings.
   const root = steps.findIndex(step => step.value === 'root');
@@ -240,6 +241,7 @@ function events(source, api, header, missingSword) {
   script.bindText(player, 'hound_pose', 'ctaunt');
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
   script.bindText(player, 'actor_target', missingSword);
+  script.bindText(player, 'actor_wear', '');
   const index = slots.findIndex(([, name]) => name === 'CHEST');
   const armor = /^int\s+BASE_ITEM_ARMOR\s*=\s*(\d+);/m.exec(header);
   assert.ok(index >= 0 && armor);
@@ -274,6 +276,7 @@ function events(source, api, header, missingSword) {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
         event.ifThen(call('JsonGetInt', call('NuiGetBind', player, eventWindow, 'check')), () => {
           event.bindText(player, 'actor_target', 'player');
+          event.bindText(player, 'actor_wear', shieldLook);
           event.withSpeaker(player, Number(creature[1]), speaker => {
             event.bindText(player, 'doll_target', call('ObjectToString', speaker));
           });
@@ -303,7 +306,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   assert.equal(typeof withLook, 'boolean');
   assert.equal(typeof withModel, 'boolean');
   assert.ok(!withModel || withLook, 'The model fixture requires the original look and item images');
-  let swordLook, missingSword;
+  let swordLook, missingSword, shieldLook;
   if (withLook) {
     const ladder = new URL('../../../references/cx/tools/live/ladder/cxnui.nss', import.meta.url);
     const source = await readFile(ladder, 'utf8');
@@ -316,6 +319,10 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
     const match = /^model\.miss\.target=(item:@look:[0-9a-f]{96})$/m.exec(await readFile(hostile, 'utf8'));
     assert.ok(match && match[1] !== 'item:' + swordLook, 'Missing CX showcase unavailable item model');
     missingSword = match[1];
+    const wear = new URL('../../../references/cx/tools/live/ladder/model-wear.policy', import.meta.url);
+    const shield = /^model\.me\.wear=(@look:[0-9a-f]{96})$/m.exec(await readFile(wear, 'utf8'));
+    assert.ok(shield, 'Missing CX ladder shield preview');
+    shieldLook = shield[1];
   }
   const install = fileURLToPath(new URL('../../../../FullDecomp/NwnRootInstall', import.meta.url));
   const catalog = await openServerResourceContext({ install });
@@ -324,7 +331,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   const { entries } = parseErf(original);
   if (withModel) await prepareSpeaker(entries, catalog, header);
   entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
-  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword));
+  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword, shieldLook));
 
   // Preserve the module header, names and resource order.
   const table = original.readUInt32LE(28);

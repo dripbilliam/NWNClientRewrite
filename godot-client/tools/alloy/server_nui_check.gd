@@ -60,7 +60,7 @@ func _item_state(probe: Dictionary) -> Dictionary:
 		"admissions":probe.itemAdmissions, "created":probe.createdEquippedPieces, "uses":probe.currentUses}
 
 func _actor_image(actor: Dictionary, kind: String, previous: Dictionary = {}) -> bool:
-	return actor.kind == kind and actor.live > 1 and actor.pieces == actor.live and actor.matches \
+	return actor.kind == kind and actor.live > 1 and actor.pieces == actor.live + actor.forearmParts and actor.matches \
 			and actor.moving and actor.clip and actor.clip == actor.idle and actor.rendered and actor.texture > 0 \
 			and actor.retired > previous.get("retired", -1) and actor.uses > previous.get("uses", 0)
 
@@ -316,9 +316,10 @@ func _interact(ui, native: Dictionary) -> void:
 						_fail("Missing NPC preview, distinct head or three weapon parts")
 					return
 				result.actorWorn = probe.actor
-				if not _actor_image(probe.actor, "Player"):
+				if not _actor_image(probe.actor, "Player") or not probe.actor.wear.begins_with("@look:") \
+						or probe.actor.forearmParts != 1 or not probe.actor.forearmModel:
 					if probe.houndVisits > result.appearance.visits + 100:
-						_fail("Missing player preview from the live equipped appearance")
+						_fail("Missing preview-only shield on the equipped player")
 					return
 				result.beforeMove = _item_state(probe)
 				if probe.actor.texture == probe.npc.texture or probe.actor.appearance == probe.npc.appearance:
@@ -355,6 +356,7 @@ func _interact(ui, native: Dictionary) -> void:
 				result.actorRemoved = probe.actor
 				if probe.itemWorn or not probe.equippedBound: return
 				if not _actor_image(probe.actor, "Player", result.actorWorn) or probe.actor.originalOutfit: return
+				if probe.actor.wear != "" or probe.actor.forearmParts != 0: return
 				if probe.retiredEquippedPieces <= result.beforeMove.retired: return
 				if probe.itemDisclosed:
 					if probe.itemAdmissions <= result.beforeMove.admissions or probe.currentUses < 2 or not _item_models(probe): return

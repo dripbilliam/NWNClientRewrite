@@ -7,6 +7,8 @@ const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
 const missingSword = 'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101';
 
+const shieldLook = '@look:00390000000b' + '0000'.repeat(18) + '010101010101';
+
 function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
@@ -146,6 +148,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      !Object.hasOwn(equipped[0].cx.model, 'standin'));
     requireStep('swordImage', p.lookImage && itemModel('sword', 'item:' + row.find(child => child.id === 'look_pic').value));
     requireStep('missingSwordImage', itemModel('missing_sword', 'actor_target'));
+    requireStep('actorWearBound', row.find(child => child.id === 'model_missing_sword').cx.model.wear?.bind === 'actor_wear');
    }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
@@ -156,6 +159,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
     if (bind === 'real_icon') itemImage = value;
+    if (bind === 'actor_wear') {
+     if (!report.serverNuiModelFixture || !p.actorWearBound) reject();
+     if (!p.check) requireStep('actorWearEmpty', value === '');
+     else if (!p.row) requireStep('actorWearShield', p.actorWearEmpty && value === shieldLook);
+     else requireStep('actorWearCleared', !p.next && p.actorWearShield && value === '');
+    }
     if (bind === 'actor_target') {
      if (!report.serverNuiModelFixture || !p.missingSwordImage) reject();
      if (!p.check) requireStep('initialBadSword', value === missingSword);
@@ -249,10 +258,12 @@ function verify(report, value) {
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
-  const actor = (v, kind, prior) => v?.kind === kind && v.live > 1 && v.pieces === v.live && v.matches &&
+  const actor = (v, kind, prior, shield = false) => v?.kind === kind && v.live > 1 && v.matches &&
+   v.wear === (shield ? shieldLook : '') && v.pieces === v.live + Number(shield) &&
+   v.forearmParts === Number(shield) && (shield ? !!v.forearmModel : v.forearmModel === null) &&
    v.moving && v.idle && v.clip === v.idle && v.rendered && positive(v.texture) &&
    v.retired > (prior?.retired ?? -1) && v.uses > (prior?.uses ?? 0);
-  if (!p.equipmentTarget || !actor(trial?.actorWorn, 'Player') || !actor(trial.actorRemoved, 'Player', trial.actorWorn) ||
+  if (!p.actorWearCleared || !p.equipmentTarget || !actor(trial?.actorWorn, 'Player', null, true) || !actor(trial.actorRemoved, 'Player', trial.actorWorn) ||
       !actor(trial.actorBack, 'Creature', trial.actorRemoved) || !trial.actorWorn.originalOutfit ||
       trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
       ![seen,resumed].every(v => v?.actor?.kind === 'Creature' && v.actor.equipmentTarget === true && !v.actor.rendered && v.actor.texture === 0 &&
