@@ -5,6 +5,7 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Services.Nui;
+using CX.Services.NuiItems;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -420,6 +421,7 @@ internal static class NuiInputCheck
                 CheckHeldAnnouncements(log);
                 ServerNuiCheck.CheckDragLifetime(vk, scene, log, juiPath,
                     Path.Combine(Path.GetDirectoryName(childPath)!, "session.json"));
+                CheckItemMenuInput(log, keyPath);
             }
             if (policyRuns != 2) throw new InvalidOperationException($"Expected two CX window policy runs, got {policyRuns}.");
         }
@@ -428,6 +430,30 @@ internal static class NuiInputCheck
             NuiFlush.StandaloneLive || FrameDelta.Ready)
             throw new InvalidOperationException("The NUI preview retained its device or window.");
         return "NUI verified for two native owners with CX window policy, widget hits, one native button press, a submitted resource label and an empty frame each.";
+    }
+
+    private static void CheckItemMenuInput(ExtenderLog log, string keyPath)
+    {
+        // The test preview opens only nwn_base. The installed skin is in
+        // nwn_retail, and its named font is in the preview's actual catalog.
+        using var retail = new CX.MdlCheck.KeyBif(Path.Combine(Path.GetDirectoryName(keyPath)!, "nwn_retail.key"));
+        byte[] skin = retail.Read("nui_skin", 2076)
+            ?? throw new InvalidOperationException("No installed NUI skin.");
+        if (!NuiSkinFont.Parse(System.Text.Encoding.UTF8.GetString(skin), out string font, out float size))
+            throw new InvalidOperationException("The installed skin did not name a font.");
+        byte[] ttf = TexRegistry.ReadResourceBytes(font, NuiSkinFontLoad.TtfResType, out var why)
+            ?? throw new InvalidOperationException("No installed NUI font. " + why);
+        ItemMenuService.Init(log);
+        var menu = ItemMenuService.MenuWindow ?? throw new InvalidOperationException("No native item menu.");
+        try
+        {
+            bool found = NuiSkinFontLoad.Read(font, NuiSkinFontLoad.TtfResType, out _, out string? reason, out _);
+            Console.WriteLine($"NUI menu direct font found={found} reason={reason}");
+            float px = NuiSkinFontLoad.Ensure(log);
+            Console.WriteLine($"NUI menu skin={skin.Length} font={font} bytes={ttf.Length} size={size} loaded={px} registered={CX.Ui.UiHost.Windows.Contains(menu)}");
+        }
+        finally { CX.Ui.UiHost.Unregister(menu); }
+        Console.WriteLine($"NUI menu after removal attached={CX.Ui.UiHost.Windows.Contains(menu)} retained={ItemMenuService.MenuWindow != null} advertised={Capabilities.Collect("0").Any(p => p.Name == "cx_cap_menu")}");
     }
 
     // Exercise two consecutive native connections, including CX's own

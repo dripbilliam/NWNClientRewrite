@@ -503,6 +503,10 @@ Self-approved #56 preserving the standalone drag registration through NUI reconn
 
 After a verified pre-change push, retain just the existing process-wide DragOwns delegate in the two fresh standalone HeldState allocations at start and stop, as HideStandalone already does. NWNAnalog will call stock ItemDragService.Init once, send actual press, motion, release and cancellation inputs, and release any gesture on input loss. Keep per-connection policy, item state and window teardown separate. No changes to the original executable path, gesture rules, capability versions, menu, drawing or pinned source.
 
+Proposed #56 server-menu skin and font resource input. The first private menu-aa1 test used only the base key, which contains the typeface but not the skin. In menu-aa2 CX KeyBif opened the actual retail skin (4905 bytes), CX parsed fnt_maintext at 17 px, and the base catalog returned that exact font (790424 bytes). The original NuiSkinFontLoad.Read still returned false for the same font, specifically requiring g_pExoResMan, g_pExoBase, CExoResMan::GetKeyEntry or CExoAliasList::ResolveFileName. Ensure returned zero. Registering or baking the font ourselves would bypass the CX loader.
+
+After a verified pre-change push, let the standalone resource catalog expose the existing resref and type storage-kind input along with its byte reader to NuiSkinFontLoad.Read. Use CX's existing SourceOf with that kind. Keep source priority, parsing, declaration, size, baking and original-game resource access unchanged. No new font choice, alternate face or menu lifecycle changes in this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
