@@ -57,10 +57,9 @@ func _hound(probe: Dictionary) -> bool:
 func _item_state(probe: Dictionary) -> Dictionary:
 	return {"worn":probe.itemWorn, "disclosed":probe.itemDisclosed, "bound":probe.equippedBound,
 		"texture":probe.equippedTexture, "retired":probe.retiredEquippedPieces,
-		"admissions":probe.itemAdmissions, "uses":probe.currentUses}
+		"admissions":probe.itemAdmissions, "created":probe.createdEquippedPieces, "uses":probe.currentUses}
 
-func _actor_image(probe: Dictionary, kind: String, previous: Dictionary = {}) -> bool:
-	var actor: Dictionary = probe.actor
+func _actor_image(actor: Dictionary, kind: String, previous: Dictionary = {}) -> bool:
 	return actor.kind == kind and actor.live > 1 and actor.pieces == actor.live and actor.matches \
 			and actor.moving and actor.clip and actor.clip == actor.idle and actor.rendered and actor.texture > 0 \
 			and actor.retired > previous.get("retired", -1) and actor.uses > previous.get("uses", 0)
@@ -117,7 +116,8 @@ func _interact(ui, native: Dictionary) -> void:
 		if native.windows != 4 or probe.jarTexture != 0 or probe.portraitTexture != 0 or probe.swordTexture != 0:
 			_fail("The suspended windows retained a model or lost their server owner")
 			return
-		if probe.retiredEquippedPieces != result.receipt.probe.retiredEquippedPieces + 1 or probe.helmTexture != 0 or probe.equippedTexture != 0:
+		if probe.retiredEquippedPieces != result.receipt.probe.retiredEquippedPieces + 1 \
+				or probe.retiredEquippedPieces != probe.createdEquippedPieces or probe.helmTexture != 0 or probe.equippedTexture != 0:
 			_fail("An item view outlived its NUI window")
 			return
 		if probe.houndRetired != result.receipt.probe.houndRetired + 1 or probe.houndTexture != 0:
@@ -286,6 +286,9 @@ func _interact(ui, native: Dictionary) -> void:
 					if probe.equippedVisits < 20: return
 					_fail("Missing server NUI helmet palette or equipped item preview")
 					return
+				if probe.blankTarget != "model:nwn_absent_56" or probe.blankUses != 0 or probe.blankTexture != 0 or probe.npc.uses != 0:
+					_fail("Invalid initial absent target")
+					return
 				result.appearance = {"visits":probe.houndVisits, "uses":probe.houndUses, "rows":probe.houndRows,
 					"target":probe.houndTarget, "anim":probe.houndAnim, "race":probe.houndRace, "mesh":probe.houndMesh,
 					"clip":probe.houndClip, "moved":probe.houndMoved, "texture":probe.houndTexture}
@@ -307,14 +310,19 @@ func _interact(ui, native: Dictionary) -> void:
 			if not probe.watched: return
 			if result.has("model"):
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
+				result.actorNpc = probe.npc
+				if not _actor_image(probe.npc, "Creature"):
+					if probe.houndVisits > result.appearance.visits + 100:
+						_fail("Missing separate server NPC in the second preview")
+					return
 				result.actorWorn = probe.actor
-				if not _actor_image(probe, "Player"):
+				if not _actor_image(probe.actor, "Player"):
 					if probe.houndVisits > result.appearance.visits + 100:
 						_fail("Missing player preview from the live equipped appearance")
 					return
 				result.beforeMove = _item_state(probe)
-				if probe.blankTarget != "model:nwn_absent_56" or probe.blankUses != 0 or probe.blankTexture != 0:
-					_fail("Invalid initial absent target")
+				if probe.actor.texture == probe.npc.texture or probe.actor.appearance == probe.npc.appearance:
+					_fail("Actor previews shared the same target")
 					return
 				result.beforeMove.houndVisits = probe.houndVisits
 				result.beforeMove.retiredHounds = probe.houndRetired
@@ -343,9 +351,10 @@ func _interact(ui, native: Dictionary) -> void:
 					if probe.houndVisits > result.beforeMove.houndVisits + 80:
 						_fail("Invalid blank modular appearance or premature image")
 					return
+				if probe.npc.pieces != 0 or probe.npc.retired <= result.actorNpc.retired: return
 				result.actorRemoved = probe.actor
 				if probe.itemWorn or not probe.equippedBound: return
-				if not _actor_image(probe, "Player", result.actorWorn) or probe.actor.originalOutfit: return
+				if not _actor_image(probe.actor, "Player", result.actorWorn) or probe.actor.originalOutfit: return
 				if probe.retiredEquippedPieces <= result.beforeMove.retired: return
 				if probe.itemDisclosed:
 					if probe.itemAdmissions <= result.beforeMove.admissions or probe.currentUses < 2 or not _item_models(probe): return
@@ -354,7 +363,7 @@ func _interact(ui, native: Dictionary) -> void:
 			if native.windows != 3 or not points.has("toolbar_0"): return
 			if result.has("model"):
 				result.actorBack = probe.actor
-				if not _actor_image(probe, "Creature", result.actorRemoved) or not probe.actor.originalOutfit: return
+				if not _actor_image(probe.actor, "Creature", result.actorRemoved) or not probe.actor.originalOutfit: return
 				result.afterReturn = _item_state(probe)
 				if probe.blankTarget != "model:nwn_absent_56" or probe.blankTexture != 0 or probe.blankRetired <= result.blank.retired: return
 				if not _hound(probe) or probe.houndRetired <= result.idle.retired: return
@@ -362,7 +371,7 @@ func _interact(ui, native: Dictionary) -> void:
 				if probe.currentUses < 2 or probe.itemAdmissions < result.afterRemoval.admissions: return
 				if probe.itemAdmissions == result.afterRemoval.admissions:
 					if not result.afterRemoval.disclosed or probe.currentUses <= result.afterRemoval.uses: return
-				if probe.retiredEquippedPieces < probe.itemAdmissions - 1: return
+				if probe.retiredEquippedPieces + probe.equippedParts.size() != probe.createdEquippedPieces: return
 		_:
 			_fail("Unexpected trial step")
 			return

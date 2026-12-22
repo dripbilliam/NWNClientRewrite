@@ -95,6 +95,22 @@ class EquipmentScript extends OracleScript {
     this.statement(call('NuiSetBind', player, window, name, call('JsonString', value)));
   }
 
+  bindSpeaker(player, creatureType) {
+    const speaker = call('GetObjectByTag', 'native_speaker', 0);
+    const area = call('GetArea', player);
+    this.ifThen(call('GetIsObjectValid', speaker), () => {
+      this.whenEqual(call('GetObjectType', speaker), creatureType, 0x20, () => {
+        this.whenEqual(call('GetIsPC', speaker), 0, 0x20, () => {
+          this.ifThen(call('GetIsObjectValid', area), () => {
+            this.whenEqual(call('GetArea', speaker), area, 0x22, () => {
+              this.bindText(player, 'doll_target', call('ObjectToString', speaker));
+            });
+          });
+        });
+      });
+    });
+  }
+
   whenEqual(left, right, type, body) {
     this.expr(left);
     this.expr(right);
@@ -219,11 +235,14 @@ function events(source, api, header, missingSword) {
   const opened = assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
   const eventWindow = call('NuiGetEventWindow');
   const rootWindow = call('NuiFindWindow', player, 'root');
+  const creature = /^int\s+OBJECT_TYPE_CREATURE\s*=\s*(\d+);/m.exec(header);
+  assert.ok(creature);
   const watched = handler(opened, api, 'watch', event => {
     event.whenEqual(eventWindow, rootWindow, 0x20, () => {
       event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
         event.ifThen(call('JsonGetInt', call('NuiGetBind', player, eventWindow, 'check')), () => {
           event.bindText(player, 'actor_target', 'player');
+          event.bindSpeaker(player, Number(creature[1]));
         });
       });
     });

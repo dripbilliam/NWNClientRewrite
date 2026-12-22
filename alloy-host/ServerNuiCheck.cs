@@ -49,56 +49,62 @@ internal sealed class ServerNuiProbe
     private string? _houndRace, _idleClip;
     private float? _houndTime;
     private bool _houndMoved;
-    private int _helmUses, _equippedUses, _equippedVisits, _retiredItems;
+    private int _helmUses, _equippedUses, _equippedVisits, _retiredItems, _createdItemPieces;
     private WeakReference<InventoryAppearance>? _shownItem;
     private int _admissions, _lastAdmissionUses;
     private int _portraitUses, _portraitWidth, _portraitHeight;
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
-    private DbId[] _actorParts = [];
-    private string[]? _wornModels;
-    private int _actorUses, _actorRetired;
-    private bool _actorMoving;
-    private float? _actorTime;
+    private sealed class ActorCheck
+    {
+        internal DbId[] Parts = [];
+        internal string[]? WornModels;
+        internal int Uses, Retired;
+        internal bool Moving;
+        internal float? Time;
+    }
+
+    private readonly ActorCheck _player = new(), _npc = new();
 
     private bool IsEquipmentTarget(Target target) => target.Kind == TargetKind.Creature &&
         _boundItem != null && ImageNames.TryItem(_boundItem, out uint item) &&
         (target.Id | ImageNames.ServerIdBit) == (item | ImageNames.ServerIdBit);
 
-    private object ActorReceipt()
+    private object ActorReceipt(ActorCheck check, string key, int width)
     {
-        var target = NuiModelTarget.Parse(ServerPolicy.Str("model.missing_sword.target", ""));
-        if (_actorParts.Length > 0 && !SceneDb.Objects.Valid(_actorParts[0]))
+        var target = NuiModelTarget.Parse(ServerPolicy.Str("model." + key + ".target", ""));
+        if (check.Parts.Length > 0 && !SceneDb.Objects.Valid(check.Parts[0]))
         {
-            foreach (var part in _actorParts)
+            foreach (var part in check.Parts)
                 if (SceneDb.Objects.Valid(part)) throw new InvalidOperationException("A former preview still owns an actor attachment.");
-            _actorParts = [];
-            _actorTime = null;
-            _actorMoving = false;
-            ++_actorRetired;
+            check.Parts = [];
+            check.Time = null;
+            check.Moving = false;
+            ++check.Retired;
         }
         bool equipmentTarget = IsEquipmentTarget(target);
         if (equipmentTarget && LiveClient.NuiAppearances()?.Creature(target.Id | ImageNames.ServerIdBit) != null)
             throw new InvalidOperationException("CX received armor as a creature.");
-        var (live, appearance, idle) = target.FollowsCreature && !equipmentTarget ? LiveArea.NuiTrialPlayer() : (Array.Empty<DbId>(), -1, null);
+        var (live, appearance, idle) = target.FollowsCreature && !equipmentTarget ?
+            LiveArea.NuiTrialCreature(target.Kind == TargetKind.Player ? null : target.Id | ImageNames.ServerIdBit) : (Array.Empty<DbId>(), -1, null);
         // Compare to the actual admitted outfit, without retaining a scene object
         // or assuming which race, equipment or models the test character wears.
         var names = live.Select(part => SceneDb.ObjModel[part.Index]?.Name
             ?? throw new InvalidDataException("Missing equipped model.")).ToArray();
-        if (target.Kind == TargetKind.Player && names.Length > 0) _wornModels ??= names;
-        bool originalOutfit = _wornModels != null && names.SequenceEqual(_wornModels);
+        if (target.Kind == TargetKind.Player && names.Length > 0) check.WornModels ??= names;
+        bool originalOutfit = check.WornModels != null && names.SequenceEqual(check.WornModels);
         string? clip = null;
         uint texture = 0;
         bool matches = false, rendered = false;
         foreach (var slot in NuiModelDoll.Slots)
         {
-            if (!slot.Claimed || slot.Doll.Standalone is not { } view) continue;
+            if (!slot.Claimed || slot.TargetW != width || slot.Doll.Standalone is not { } view) continue;
             var pieces = LiveArea.NuiCreaturePieces(view);
             if (pieces.IsEmpty) continue;
-            if (texture != 0 || _actorParts.Length > 0 && !pieces.SequenceEqual(_actorParts))
+            if (texture != 0 || check.Parts.Length > 0 && !pieces.SequenceEqual(check.Parts))
                 throw new InvalidOperationException("Overlapping player preview admissions.");
-            if (_actorParts.Length == 0) _actorParts = pieces.ToArray();
+            if (check.Parts.Length == 0) check.Parts = pieces.ToArray();
             texture = slot.TargetTex;
             rendered = slot.Rendered;
             matches = pieces.Length == live.Length;
@@ -120,14 +126,14 @@ internal sealed class ServerNuiProbe
                 clip = run.Clip?.Name;
                 if (!string.IsNullOrEmpty(clip) && clip == idle)
                 {
-                    _actorTime ??= run.Time;
-                    _actorMoving |= _actorTime != run.Time;
+                    check.Time ??= run.Time;
+                    check.Moving |= check.Time != run.Time;
                 }
             }
         }
-        return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = _actorMoving, originalOutfit,
-            live = live.Length, pieces = _actorParts.Length, texture, rendered, matches,
-            uses = _actorUses, retired = _actorRetired };
+        return new { kind = target.Kind.ToString(), equipmentTarget, appearance, idle, clip, moving = check.Moving, originalOutfit,
+            live = live.Length, pieces = check.Parts.Length, texture, rendered, matches,
+            uses = check.Uses, retired = check.Retired };
     }
 
     internal void ObserveItem(string name, int width, int height)
@@ -155,7 +161,7 @@ internal sealed class ServerNuiProbe
             var target = NuiModelTarget.Parse(ServerPolicy.Str("model.missing_sword.target", ""));
             if (!target.FollowsCreature || IsEquipmentTarget(target) || width != 48 || height != 96)
                 throw new InvalidOperationException("Invalid creature target supplied a preview image.");
-            ++_actorUses;
+            ++_player.Uses;
             return;
         }
         if (name == "@model:sword")
@@ -166,9 +172,11 @@ internal sealed class ServerNuiProbe
         }
         if (name == "@model:absent")
         {
-            if (ServerPolicy.Str("model.absent.target", "") != "app:6" || width != 32 || height != 32)
-                throw new InvalidOperationException("An absent asset supplied a model image.");
-            ++_blankUses;
+            var target = NuiModelTarget.Parse(ServerPolicy.Str("model.absent.target", ""));
+            if (width != 32 || height != 32) throw new InvalidOperationException("Unexpected NPC image dimensions.");
+            if (target.Kind == TargetKind.Creature) ++_npc.Uses;
+            else if (target.Kind == TargetKind.Appearance) ++_blankUses;
+            else throw new InvalidOperationException("An absent asset supplied a model image.");
             return;
         }
         if (width <= 1 || height <= 1) return;
@@ -292,7 +300,8 @@ internal sealed class ServerNuiProbe
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
-            if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body)
+            if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body &&
+                LiveArea.NuiCreaturePieces(body).IsEmpty)
             {
                 DbId root = CX.Alloy.Seam.Facade.ObjectId(body.Model);
                 if (!SceneDb.Objects.Valid(root) || (!_blank.IsNull && _blank != root))
@@ -354,11 +363,18 @@ internal sealed class ServerNuiProbe
                     helmPlt |= TexRegistry.KindOf(tex) == TexKind.Plt && TexRegistry.ResrefOf(tex) == "helm_001";
                 }
             }
-            if (slot.Rendered && slot.TargetW == 72 && slot.TargetH == 88 && slot.Doll.Standalone is { } current)
+            if (slot.Claimed && slot.TargetW == 72 && slot.TargetH == 88 && slot.Doll.Standalone is { } current)
             {
-                equippedTexture = slot.TargetTex;
+                if (slot.Rendered) equippedTexture = slot.TargetTex;
                 var parts = current.ItemPieces;
-                if (_equippedPieces.Length == 0) _equippedPieces = parts.ToArray();
+                // An inventory admission can be superseded before PrePresent.
+                // Account for every actual CX piece, even before its first draw.
+                if (_equippedPieces.Length == 0)
+                {
+                    if (parts.IsEmpty) throw new InvalidOperationException("Empty NUI equipment viewport.");
+                    _equippedPieces = parts.ToArray();
+                    _createdItemPieces += parts.Length;
+                }
                 else if (!parts.SequenceEqual(_equippedPieces)) throw new InvalidOperationException("Replaced a live equipped copy.");
                 equippedParts = new string[parts.Length];
                 for (int i = 0; i < parts.Length; i++)
@@ -395,6 +411,9 @@ internal sealed class ServerNuiProbe
             if (slot.Claimed && !slot.Rendered && slot.TargetW == 256 && slot.TargetH == 400 &&
                 GuiPassVk.HasStandin(slot.TargetTex)) portraitTexture = slot.TargetTex;
         }
+        if (_createdItemPieces != _retiredItems + _equippedPieces.Length ||
+            (modelSlots == 0 && _createdItemPieces != _retiredItems))
+            throw new InvalidOperationException("An equipped preview outlived its slot.");
         if (modelSlots == 0 && _swordPieces.Length > 0)
         {
             foreach (var id in _swordPieces)
@@ -405,8 +424,9 @@ internal sealed class ServerNuiProbe
             if (SceneDb.Objects.Valid(_helm)) throw new InvalidOperationException("A withdrawn helm still has a scene.");
             if (_equippedPieces.Length != 0) throw new InvalidOperationException("An equipped image retained a mesh.");
         }
-        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, actor = ActorReceipt(),
-            retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems,
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
+            actor = ActorReceipt(_player, "missing_sword", 48), npc = ActorReceipt(_npc, "absent", 32),
+            retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems, createdEquippedPieces = _createdItemPieces,
             blankTarget = ServerPolicy.Str("model.absent.target", ""), blankType = _blankType,
             blankBody = _blankBody, blankIdle = _blankIdle, blankMesh, blankClip, blankTexture,
             blankNodes, blankMeshes, blankRendered,

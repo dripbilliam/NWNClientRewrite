@@ -39,11 +39,11 @@ internal sealed partial class LiveArea
         return body;
     }
 
-    internal static (DbId[] Parts, int Row, string? Idle) NuiTrialPlayer()
+    internal static (DbId[] Parts, int Row, string? Idle) NuiTrialCreature(uint? requested)
     {
         if (LiveClient.FrameArea is not { } area || LiveClient.NuiAppearances() is not { } chat ||
-            area.AdmittedNuiCreature(null, chat) is not { } player)
+            area.AdmittedNuiCreature(requested, chat) is not { } actor)
             return ([], -1, null);
-        return (player.Pieces.ToArray(), player.Motion.Appearance, chat.NuiCreatureIdle(player.ActorId));
+        return (actor.Pieces.ToArray(), actor.Motion.Appearance, chat.NuiCreatureIdle(actor.ActorId));
     }
 }

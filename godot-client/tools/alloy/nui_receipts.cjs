@@ -168,8 +168,13 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     }
     if (bind === 'doll_target') {
      if (!report.serverNuiModelFixture || !p.missingImage) reject();
-     if (!p.row) requireStep('initialAbsent', value === 'model:nwn_absent_56');
-     else if (!p.next) requireStep('blankRow', p.initialAbsent && value === 'app:6');
+     if (!p.check) requireStep('initialAbsent', value === 'model:nwn_absent_56');
+     else if (!p.row) {
+      const id = (Number.parseInt(value, 16) | 0x80000000) >>> 0;
+      requireStep('npcTarget', p.initialAbsent && typeof value === 'string' && /^[0-9a-f]{1,8}$/i.test(value) &&
+       id !== actor && !!world.registry.get(id));
+     }
+     else if (!p.next) requireStep('blankRow', p.npcTarget && value === 'app:6');
      else requireStep('restoredAbsent', p.blankRow && value === 'model:nwn_absent_56');
     }
     if (bind === 'hound_pose') {
@@ -232,7 +237,10 @@ function verify(report, value) {
       removed?.worn !== false || !removed.bound || !(removed.retired > before.retired) ||
       (removed.disclosed ? !positive(removed.texture) || removed.uses < 2 || !p.afterRemoval.stored : removed.texture !== 0) ||
       !back?.worn || !back.disclosed || !back.bound || back.admissions < removed.admissions ||
-      back.uses < 2 || back.retired < back.admissions - 1 || !positive(back.texture)) return false;
+      back.uses < 2 || !positive(back.texture) || back.created <= before.created ||
+      before.created !== before.retired + 1 || removed.created !== removed.retired + Number(removed.disclosed) ||
+      back.created !== back.retired + 1 || seen.createdEquippedPieces !== seen.retiredEquippedPieces + 1 ||
+      resumed.createdEquippedPieces !== resumed.retiredEquippedPieces + 1) return false;
   // A closed inventory can keep the same disclosed backpack record across
   // the equipment acknowledgement. Require the exact server identity.
   if (back.admissions === removed.admissions && (!removed.disclosed || !p.afterReturn.sameAdmission ||
@@ -249,6 +257,9 @@ function verify(report, value) {
       trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
       ![seen,resumed].every(v => v?.actor?.kind === 'Creature' && v.actor.equipmentTarget === true && !v.actor.rendered && v.actor.texture === 0 &&
        v.actor.pieces === 0 && v.actor.retired > trial.actorBack.retired) || resumed.actor.uses !== seen.actor.uses) return false;
+  if (!actor(trial.actorNpc, 'Creature') || trial.actorNpc.texture === trial.actorWorn.texture ||
+      trial.actorNpc.appearance === trial.actorWorn.appearance || ![seen,resumed].every(v => v.npc?.pieces === 0 &&
+       v.npc.retired > trial.actorNpc.retired && v.npc.texture === 0) || seen.npc.uses !== resumed.npc.uses) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||
