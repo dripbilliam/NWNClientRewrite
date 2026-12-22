@@ -22,9 +22,9 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int DmCreatorWindow(int generation, int view, int x, int y, int pressed, int hover, int enabled)
+    public static int DmCreatorWindow(int generation, int view, int x, int y, int pressed, int hover, int enabled, int height)
     {
-        try { DmCreatorArea(generation, view).PlaceDmCreator(x, y, pressed, hover, InputBit(enabled)); return 0; }
+        try { DmCreatorArea(generation, view).PlaceDmCreator(x, y, pressed, hover, InputBit(enabled), height); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 

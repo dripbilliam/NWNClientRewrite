@@ -4,6 +4,32 @@ extends RefCounted
 const BACKEND := &"NwnAlloy"
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
 
+class ResizeBar extends HudButton:
+	signal dragged(height: int)
+	var _start_y := 0.0
+	var _start_height := 0
+
+	func _ready() -> void:
+		set_process_input(false)
+
+	func begin(point: Vector2, height: int) -> void:
+		_start_y = point.y
+		_start_height = height
+		set_process_input(true)
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouseMotion:
+			if not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+				set_process_input(false)
+				return
+			dragged.emit(_start_height + roundi(event.position.y - _start_y))
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			set_process_input(false)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT: set_process_input(false)
+
 class Rows extends "res://tools/alloy/cx_character_details.gd":
 	func _begin_scroll(time: float) -> Variant:
 		return ClassDB.class_call_static(BACKEND, &"dm_creator_span", _generation, _view, time)
@@ -32,6 +58,9 @@ var _generation := -1
 var _publication := 0
 var _request := -1
 var _buttons: Array[HudButton] = []
+var _resize := ResizeBar.new()
+var _height := -1
+var _placed_height := -1
 var _pressed := -1
 var _hover := -1
 var _pixel: Callable
@@ -55,6 +84,29 @@ func _init(frame, owner_ui) -> void:
 		button.button_up.connect(_up.bind(slot))
 		button.mouse_entered.connect(_enter.bind(slot))
 		button.mouse_exited.connect(_exit.bind(slot))
+
+	_resize.slot = 4
+	_resize.hit = pick
+	_resize.disabled = true
+	_resize.gui_input.connect(_resize_input)
+	_resize.dragged.connect(_set_height)
+	panel.alloy_inputs.add_child(_resize)
+
+func _resize_input(event: InputEvent) -> void:
+	if not _current() or not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: return
+	if event.pressed:
+		panel.move_to_front()
+		_resize.begin(_resize.get_global_transform_with_canvas() * event.position, roundi(panel.size.y))
+	_resize.accept_event()
+
+func _set_height(height: int) -> void:
+	if not _current():
+		_resize.set_process_input(false)
+		return
+	var origin: Vector2 = panel.get_global_transform_with_canvas().origin
+	var minimum := roundi(panel.custom_minimum_size.y)
+	var maximum := roundi(panel.get_viewport_rect().size.y) - roundi(origin.y)
+	_height = clampi(height, minimum, maxi(minimum, maximum))
 
 func reset(message := "") -> void:
 	cancel_input()
@@ -103,6 +155,9 @@ func _current() -> bool:
 			and panel.scope[0] == _generation and panel.can_interact()
 
 func cancel_input() -> void:
+	if is_instance_valid(_resize):
+		_resize.set_process_input(false)
+		_resize.disabled = true
 	_pressed = -1
 	_hover = -1
 	_row_hover = -1
@@ -191,21 +246,29 @@ func _open(generation: int) -> String:
 		if slot == 1: panel.set_caption(caption)
 	issue = _publish()
 	if not issue.is_empty(): return issue
-	for slot in 4:
-		var rect: Variant = _bounds(slot)
-		if not rect is Rect2: return str(rect)
-		if not rect.is_finite() or not rect.has_area(): return "Invalid CX Creator bounds " + str(slot)
-		if slot == 3:
-			panel.custom_minimum_size = rect.size
-			panel.size = rect.size
-		else:
-			_buttons[slot].position = rect.position
-			_buttons[slot].size = rect.size
-	panel._clamp()
+	var authored: Variant = _bounds(3)
+	var minimum: Variant = _bounds(5)
+	if not authored is Rect2: return str(authored)
+	if not minimum is Rect2: return str(minimum)
+	if not authored.is_finite() or not authored.has_area() or not minimum.is_finite() or not minimum.has_area() \
+			or minimum.size.y > authored.size.y: return "Invalid CX Creator resize bounds"
+	panel.custom_minimum_size = Vector2(authored.size.x, minimum.size.y)
+	if _height < 0: _height = roundi(authored.size.y)
+	_placed_height = -1
 	rows = Rows.new(self, generation, view, pick, _bounds, true, false, offsets)
 	rows._key = "tree"
 	rows.body.gui_input.connect(_row_input)
 	rows.body.mouse_exited.connect(_leave_rows)
+	return ""
+
+func _layout(height: int) -> String:
+	for button: HudButton in [_buttons[0], _buttons[1], _buttons[2], _resize]:
+		var rect: Variant = _bounds(button.slot)
+		if not rect is Rect2: return str(rect)
+		if not rect.is_finite() or not rect.has_area(): return "Invalid CX Creator bounds " + str(button.slot)
+		button.position = rect.position
+		button.size = rect.size
+	_placed_height = height
 	return ""
 
 func sync(generation: int, pixel: Callable) -> String:
@@ -226,10 +289,17 @@ func sync(generation: int, pixel: Callable) -> String:
 	_buttons[0].disabled = false
 	_buttons[1].disabled = false
 	_buttons[2].disabled = not enabled
+	_resize.disabled = false
+	var viewport := roundi(panel.get_viewport_rect().size.y)
+	var height := maxi(roundi(panel.custom_minimum_size.y), mini(_height, viewport))
+	if height != _placed_height:
+		panel.size = Vector2(panel.custom_minimum_size.x, height)
+		panel._clamp()
 	var origin: Vector2 = panel.get_global_transform_with_canvas().origin
-	var bottom := roundi(panel.get_viewport_rect().size.y) - roundi(origin.y) - roundi(panel.size.y)
+	var bottom := viewport - roundi(origin.y) - height
 	issue = ClassDB.class_call_static(BACKEND, &"dm_creator_window", generation, view,
-			roundi(origin.x), bottom, _pressed, _hover, int(enabled))
+			roundi(origin.x), bottom, _pressed, _hover, int(enabled), height)
+	if issue.is_empty() and height != _placed_height: issue = _layout(height)
 	if issue.is_empty(): issue = rows.sync()
 	if issue.is_empty(): _pixel = pixel
 	return issue

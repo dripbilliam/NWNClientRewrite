@@ -62,6 +62,41 @@ func _wheel(window: Window, point: Vector2, down: bool) -> void:
 	release.pressed = false
 	window.push_input(release, true)
 
+func _drag_bar(pilot, visit: Dictionary, panel, start: Vector2, end: Vector2) -> Dictionary:
+	var window: Window = pilot.session.root
+	if not start.is_finite() or not end.is_finite() or not window.has_focus() or panel.alloy.pick(start) != 4: return {}
+	Pointer._move(window, start)
+	Pointer._edge(window, start, true)
+	Pointer._move(window, end, end - start)
+	var held := await _creator(pilot, visit, panel)
+	if is_instance_valid(window): Pointer._edge(window, end, false)
+	if held.is_empty() or held.view != visit.dmPrompt.creator.view or held.resizeRecipe < 0: return {}
+	var released := await _creator(pilot, visit, panel)
+	if released.is_empty() or released.view != held.view or released.resizeRecipe < 0 \
+			or released.height != held.height or released.viewportHeight != held.viewportHeight \
+			or panel.alloy.pick(start) == 4 or not _point(panel, 4).is_finite(): return {}
+	return released
+
+func _resize(pilot, visit: Dictionary, panel, first: Dictionary) -> String:
+	var start := _point(panel, 4)
+	if not start.is_finite() or first.resizeRecipe < 0 or first.viewportHeight <= 0: return "Missing CX Creator resize bar"
+	var proof := {"success":false, "recipe":first.resizeRecipe, "height":first.height, "viewportHeight":first.viewportHeight}
+	visit.dmPrompt.creator.resize = proof
+	var smaller := await _drag_bar(pilot, visit, panel, start, start + Vector2.UP * 60.0)
+	if smaller.is_empty() or smaller.height >= first.height or smaller.viewportHeight <= 0 \
+			or smaller.viewportHeight >= first.viewportHeight: return "Creator resize did not shorten the panel and its viewport"
+	proof.smallerHeight = smaller.height
+	proof.smallerViewportHeight = smaller.viewportHeight
+	var bar := _point(panel, 4)
+	var restored := await _drag_bar(pilot, visit, panel, bar, start)
+	if restored.is_empty() or restored.height != first.height or restored.viewportHeight != first.viewportHeight \
+			or restored.top != first.top or panel.alloy.pick(start) != 4: return "Creator resize did not restore the original bounds"
+	proof.restoredHeight = restored.height
+	proof.restoredViewportHeight = restored.viewportHeight
+	proof.staleRejected = true
+	proof.success = true
+	return ""
+
 func _tree(pilot, visit: Dictionary, panel) -> String:
 	var window: Window = pilot.session.root
 	var first := await _creator(pilot, visit, panel)
@@ -71,6 +106,8 @@ func _tree(pilot, visit: Dictionary, panel) -> String:
 		"recipe":first.recipe, "lines":first.lines, "vertices":first.vertices, "roots":roots.size(),
 		"clicks":0, "retained":0, "scrollable":false, "scrollTop":0, "restoredTop":0}
 	visit.dmPrompt.creator = proof
+	var resize_issue := await _resize(pilot, visit, panel, first)
+	if not resize_issue.is_empty(): return resize_issue
 	# Follow an actual folder and its largest branch (normally Standard).
 	# Collapse in reverse so every click still addresses its original row.
 	var opened: Array[int] = []

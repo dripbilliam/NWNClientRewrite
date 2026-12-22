@@ -12,6 +12,8 @@ internal sealed partial class LiveArea
     // The installed Creator tree is one StringGob. The palette supplies
     // entries. CX owns the line breaks, clipping, hits and selection model.
     private DbId _creatorScene, _creatorCamera, _creatorPanel, _creatorTree, _creatorClose, _creatorMake;
+    private DbId _creatorResizeScene, _creatorResizeCamera, _creatorResizeBar;
+    private int _creatorMinHeight;
     private DbId _creatorRows, _creatorClipCamera, _creatorDocument, _creatorHighlight;
     private DbId _creatorTitle, _creatorButtonText;
     private readonly SheetRail _creatorRail = new();
@@ -30,6 +32,7 @@ internal sealed partial class LiveArea
     {
         if (view != _creatorView || !HasPlayerPanel(_creatorOwner) ||
             !Camera(_creatorScene, _creatorCamera) || !Camera(_creatorRows, _creatorClipCamera) ||
+            !Camera(_creatorResizeScene, _creatorResizeCamera) || !Child(_creatorResizeBar, _creatorResizeScene, _creatorPanel) ||
             !Child(_creatorPanel, _creatorScene, default) ||
             !Child(_creatorMake, _creatorScene, _creatorPanel) || !Child(_creatorClose, _creatorScene, _creatorPanel) ||
             !Child(_creatorTree, _creatorScene, _creatorPanel) || !Child(_creatorTitle, _creatorScene, _creatorPanel) ||
@@ -57,6 +60,11 @@ internal sealed partial class LiveArea
             string model = JournalName(root, "Obj_ResRef"), tag = JournalName(root, "Obj_Tag");
             (_creatorScene, _creatorCamera) = MapScene(model);
             _creatorPanel = PartyControl(model, _creatorScene);
+            // The original bar keeps the panel attachment after its model
+            // is taken by the dedicated resize viewport.
+            (_creatorResizeScene, _creatorResizeCamera) = MapScene("DMCreator_ResizebarViewport");
+            _creatorResizeBar = PartyControl("ctl_chrsht_resiz", _creatorScene, _creatorPanel, "resizebar");
+            ObjectSlots.JoinScene(_creatorResizeBar, Facade.ObjectShell(_creatorResizeBar), _creatorResizeScene, SceneDb.SceneFacade[_creatorResizeScene.Index]);
             var close = Control("XButton", 1);
             var make = Control("CreateButton", 9);
             var title = Control("Title", 5);
@@ -80,13 +88,17 @@ internal sealed partial class LiveArea
             ConfigureDialogText(_creatorDocument, tree, Caption(tree), _creatorTree, false, false);
             TextSlots.SetColorSelected(_creatorDocument, 1, 1, 0, 1);
             HitFeed.Fold();
-            Vector3 a = PanelHook(_creatorTree, "text0"), b = PanelHook(_creatorTree, "text1");
-            _creatorViewport = SheetBox(Vector3.Min(a, b), Vector3.Max(a, b));
+            _creatorViewport = CreatorViewport();
             var frame = SheetBox(SceneDb.HitObjBMin[_creatorPanel.Index], SceneDb.HitObjBMax[_creatorPanel.Index]);
             // Only the header is a mesh. The list backing is taller than the
             // screen and must stop at the installed bottom anchor.
             float bottom = -PanelHook(_creatorTree, "bottom").Y / TextObjects.UnitPerPixel;
             _creatorExtent = new(MathF.Round(frame.X), 0, MathF.Round(frame.Z), MathF.Round(bottom));
+            // Leave space for both arrows and a thumb between the two rail hooks.
+            float rail = (PanelHook(_creatorTree, "scrollmin").Y - PanelHook(_creatorTree, "scrollmax").Y) / TextObjects.UnitPerPixel;
+            float inset = _creatorViewport.W - rail;
+            _creatorMinHeight = (int)MathF.Ceiling(_creatorExtent.W - rail + inset);
+            if (rail <= inset || inset <= 0) throw new InvalidDataException("Invalid Creator tree rail.");
             RequireDmCreator(view);
 
             GffStruct Control(string name, int type)
@@ -198,6 +210,7 @@ internal sealed partial class LiveArea
     internal Vector4 DmCreatorBounds(int slot)
     {
         if (slot == 3) return new(0, 0, _creatorExtent.Z, _creatorExtent.W);
+        if (slot == 5) return new(0, 0, _creatorExtent.Z, _creatorMinHeight);
         HitFeed.Sync();
         Vector4 box;
         if (slot == 1)
@@ -211,6 +224,7 @@ internal sealed partial class LiveArea
             var button = slot == 0 ? _creatorClose : _creatorMake;
             box = SheetBox(SceneDb.HitObjBMin[button.Index], SceneDb.HitObjBMax[button.Index]);
         }
+        else if (slot == 4) box = CreatorResizeBox();
         else if (slot == 16) box = _creatorViewport;
         else if (slot is >= 17 and <= 22) box = _creatorRail.Bounds(_creatorTree, slot - 17);
         else if (slot >= 32 && slot - 32 < CreatorText.LineCount)
@@ -224,15 +238,47 @@ internal sealed partial class LiveArea
         return box;
     }
 
-    internal void PlaceDmCreator(int x, int y, int pressed, int hover, bool enabled)
+    private Vector4 CreatorViewport()
+    {
+        Vector3 a = PanelHook(_creatorTree, "text0"), b = PanelHook(_creatorTree, "text1");
+        return SheetBox(Vector3.Min(a, b), Vector3.Max(a, b));
+    }
+
+    private Vector4 CreatorResizeBox() =>
+        SheetBox(SceneDb.HitObjBMin[_creatorResizeBar.Index], SceneDb.HitObjBMax[_creatorResizeBar.Index]);
+
+    private void ResizeCreator(int height)
+    {
+        const float unit = TextObjects.UnitPerPixel;
+        if (height < _creatorMinHeight) throw new InvalidDataException("Invalid Creator height.");
+        float dy = (_creatorExtent.W - height) * unit;
+        Move(_creatorPanel, "resizebar");
+        Move(_creatorTree, "text1");
+        Move(_creatorTree, "scrollmax");
+        DbAnim.ComposeFor(_creatorResizeBar);
+        if (TextSlots.AttachCornersToObjects(_creatorDocument, _creatorTree, "text0", "text1") == 0 ||
+            CreatorText is not { MaxWidth: > 0, MaxHeight: > 0 })
+            throw new InvalidOperationException("CX refused the resized Creator tree.");
+        DbAnim.ComposeFor(_creatorDocument);
+        HitFeed.Fold();
+        _creatorExtent.W = height;
+        _creatorViewport = CreatorViewport();
+
+        void Move(DbId model, string name) => SetSheetHookY(model, name, PanelHook(model, name).Y + dy);
+    }
+
+    internal void PlaceDmCreator(int x, int y, int pressed, int hover, bool enabled, int height)
     {
         if (_creatorLabels != 6 || _creatorUpdating || CreatorText.LineCount == 0 ||
             pressed is not (-1 or 0 or 2) || hover is not (-1 or 0 or 2))
             throw new InvalidOperationException("Incomplete Creator window or invalid button state.");
-        if (!_creatorPlaced || x != SceneDb.CamViewX[_creatorCamera.Index] || y != SceneDb.CamViewY[_creatorCamera.Index])
+        bool resized = height != _creatorExtent.W;
+        if (resized) ResizeCreator(height);
+        if (resized || !_creatorPlaced || x != SceneDb.CamViewX[_creatorCamera.Index] || y != SceneDb.CamViewY[_creatorCamera.Index])
         {
             Place(_creatorCamera, _creatorExtent);
             Place(_creatorClipCamera, _creatorViewport);
+            Place(_creatorResizeCamera, CreatorResizeBox());
             _creatorPresents = 0;
         }
         SetScrollClip(_creatorClose, pressed == 0 ? "down" : "up");
@@ -253,6 +299,7 @@ internal sealed partial class LiveArea
     internal int PickDmCreator(int x, int y)
     {
         if (!_creatorPlaced || _creatorPresents == 0 || _creatorUpdating) return -1;
+        if (CastPanel(_creatorResizeScene, _creatorResizeCamera, x, y, out _) == _creatorResizeBar) return 4;
         DbId hit = CastPanel(_creatorScene, _creatorCamera, x, y, out int part);
         int rail = _creatorRail.Pick(hit, part);
         if (rail >= 0) return 18 + rail;
@@ -280,17 +327,22 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("Incomplete Creator tree or missing selection.");
         RequestGuiView(_creatorScene, _creatorCamera);
         _creatorClip = default;
-        if (!TextQuads.Build(CreatorText) && CreatorText.AttachedCount == 0) return;
-        RequestGuiView(_creatorRows, _creatorClipCamera);
-        var frame = RenderSnapshot.Building;
-        ref readonly var view = ref frame.Views[frame.ViewCount - 1];
-        _creatorClip = new(view.X, view.Y, view.W, view.H);
+        if (TextQuads.Build(CreatorText) || CreatorText.AttachedCount > 0)
+        {
+            RequestGuiView(_creatorRows, _creatorClipCamera);
+            var frame = RenderSnapshot.Building;
+            ref readonly var view = ref frame.Views[frame.ViewCount - 1];
+            _creatorClip = new(view.X, view.Y, view.W, view.H);
+        }
+        RequestGuiView(_creatorResizeScene, _creatorResizeCamera);
     }
 
     internal object? DmCreatorStats => !_creatorPlaced ? null : new
     {
         owner = _creatorOwner, view = _creatorView, presents = _creatorPresents,
         recipe = _creatorPresents > 0 ? ResidentPanelRecipe(_creatorPanel) : -1,
+        resizeRecipe = _creatorPresents > 0 ? ResidentPanelRecipe(_creatorResizeBar) : -1,
+        height = SceneDb.CamViewH[_creatorCamera.Index], viewportHeight = SceneDb.CamViewH[_creatorClipCamera.Index],
         lines = CreatorText.LineCount, vertices = CreatorText.QuadVerts, selected = _creatorSelected,
         highlight = _creatorSelected >= 0 && TextSlots.GetAttachedModel(_creatorDocument, _creatorSelected) == _creatorHighlight,
         top = DocumentMetrics(CreatorText, 0, 0).Y
@@ -310,6 +362,10 @@ internal sealed partial class LiveArea
         if (SceneDb.Objects.Valid(_creatorTree)) DestroyModelObject(_creatorTree);
         if (SceneDb.Objects.Valid(_creatorClose)) DestroyModelObject(_creatorClose);
         if (SceneDb.Objects.Valid(_creatorMake)) DestroyModelObject(_creatorMake);
+        if (SceneDb.Cameras.Valid(_creatorResizeCamera)) DestroySceneCamera(_creatorResizeCamera);
+        if (SceneDb.Objects.Valid(_creatorResizeBar)) DestroyModelObject(_creatorResizeBar);
+        if (SceneDb.Scenes.Valid(_creatorResizeScene)) DestroyScene(_creatorResizeScene);
+        _creatorResizeScene = _creatorResizeCamera = _creatorResizeBar = default;
         if (SceneDb.Objects.Valid(_creatorPanel)) DestroyModelObject(_creatorPanel);
         if (SceneDb.Cameras.Valid(_creatorCamera)) DestroySceneCamera(_creatorCamera);
         if (SceneDb.Scenes.Valid(_creatorScene)) DestroyScene(_creatorScene);

@@ -58,6 +58,10 @@ try {
     $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
     $trial = $live.visits[0].dmPrompt
     $tree = $trial.creator
+    $resize = $tree.resize
+    if (!$resize.success -or !$resize.staleRejected -or $resize.recipe -lt 0 -or $resize.smallerHeight -ge $resize.height -or
+        $resize.smallerViewportHeight -ge $resize.viewportHeight -or $resize.restoredHeight -ne $resize.height -or
+        $resize.restoredViewportHeight -ne $resize.viewportHeight){throw 'Missing native Creator resize evidence.'}
     if (!$tree.success -or !$tree.collapsed -or !$tree.retired -or !$tree.staleRejected -or
         $tree.clicks -ne 5 -or $tree.retained -ne 4 -or $tree.expandedRows -le $tree.roots -or
         $tree.vertices -le 0 -or $tree.recipe -lt 0 -or ($tree.scrollable -and ($tree.scrollTop -le 0 -or $tree.restoredTop -ne 0)) -or

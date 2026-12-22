@@ -430,7 +430,7 @@ struct Client {
  decltype(pvp_bounds) dm_creator_bounds;
  decltype(pvp_ref) dm_creator_ref;
  decltype(pvp_label) dm_creator_label, dm_creator_line;
- int (*dm_creator_window)(int, int, int, int, int, int, int);
+ int (*dm_creator_window)(int, int, int, int, int, int, int, int);
  decltype(pvp_pick) dm_creator_pick;
  decltype(pvp_close) dm_creator_close;
  int (*dm_creator_select)(int, int, int, int, int);
@@ -3011,7 +3011,7 @@ Method methods[] = {
  {Op::DmCreatorBounds, "dm_creator_bounds", "iii", {"generation", "view", "slot"}},
  {Op::DmCreatorRef, "dm_creator_ref", "iii", {"generation", "view", "slot"}},
  {Op::DmCreatorLabel, "dm_creator_label", "iiis", {"generation", "view", "slot", "caption"}},
- {Op::DmCreatorWindow, "dm_creator_window", "iiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "enabled"}},
+ {Op::DmCreatorWindow, "dm_creator_window", "iiiiiiii", {"generation", "view", "x", "y", "pressed", "hover", "enabled", "height"}},
  {Op::DmCreatorPick, "dm_creator_pick", "iiii", {"generation", "view", "x", "y"}},
  {Op::DmCreatorClose, "dm_creator_close", "ii", {"generation", "view"}},
  {Op::DmCreatorLine, "dm_creator_line", "iiis", {"generation", "view", "index", "caption"}},
@@ -5049,7 +5049,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
          method.op == Op::KeysOpen ? client.keys_open : client.pvp_open)(integers[0], integers[1], object_ids[2]);
    break;
   case Op::DmCreatorWindow:
-   rc = client.dm_creator_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6]);
+   rc = client.dm_creator_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], integers[7]);
    break;
   case Op::DmCreatorSelect:
    rc = client.dm_creator_select(integers[0], integers[1], integers[2], integers[3], integers[4]);
