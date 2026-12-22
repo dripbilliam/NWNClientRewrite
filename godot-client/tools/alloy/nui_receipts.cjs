@@ -132,7 +132,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const hounds = row.filter(child => child.id === 'model_hound');
     const pet = hounds[0]?.cx?.model;
     requireStep('houndImage', hounds.length === 1 && hounds[0].value === '@model:hound' &&
-     pet?.target === 'app:179' && pet.size === '280x300' && pet.anim === 'ctaunt' &&
+     pet?.target === 'app:179' && pet.size === '280x300' && pet.anim?.bind === 'hound_pose' &&
      pet.yaw === 290 && pet.pitch === 8 && Math.abs(pet.fit - 1.3) < 0.000001 && !Object.hasOwn(pet, 'standin'));
     const helm = row.filter(child => child.id === 'model_helm');
     const equipped = row.filter(child => child.id === 'model_equipped');
@@ -155,6 +155,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
     if (bind === 'real_icon') itemImage = value;
+    if (bind === 'hound_pose') {
+     if (!report.serverNuiModelFixture || !p.houndImage) reject();
+     if (!p.row) requireStep('houndNamed', value === 'ctaunt');
+     else if (!p.next) requireStep('houndIdle', p.houndNamed && value === '1');
+     else requireStep('houndRestored', p.houndIdle && value === 'ctaunt');
+    }
     if (bind === 'equipped_model') requireStep('equippedBound', report.serverNuiModelFixture && p.itemBound &&
      itemImage === '@' + value);
     if (bind === 'check' && value === false && !p.check) p.initialCheck = true;
@@ -221,7 +227,10 @@ function verify(report, value) {
   const hound = v => v?.houndTarget === 'app:179' && v.houndAnim === 'ctaunt' && v.houndRows > 179 &&
    v.houndRace === 'c_hellhound' && v.houndMesh === v.houndRace && v.houndClip === 'ctaunt' &&
    v.houndMoved === true && positive(v.houndTexture) && positive(v.houndUses);
-  if (!p.houndImage || !hound(seen) || !hound(resumed) || resumed.houndRetired !== 1 ||
+  if (!p.houndNamed || !p.houndIdle || !p.houndRestored || trial.idle?.pose !== '1' ||
+      trial.idle.expected !== 'cpause1' || trial.idle.clip !== trial.idle.expected || !trial.idle.moved ||
+      !positive(trial.idle.texture) || !positive(trial.idle.retired) || !(seen.houndRetired > trial.idle.retired)) return false;
+  if (!p.houndImage || !hound(seen) || !hound(resumed) || resumed.houndRetired !== seen.houndRetired + 1 ||
       resumed.houndTexture === seen.houndTexture || resumed.houndUses <= seen.houndUses) return false;
   if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 8 || !positive(seen.jarTexture) ||
       resumed?.modelSlots !== 8 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||

@@ -112,7 +112,7 @@ func _interact(ui, native: Dictionary) -> void:
 		if probe.retiredEquippedPieces != result.receipt.probe.retiredEquippedPieces + 1 or probe.helmTexture != 0 or probe.equippedTexture != 0:
 			_fail("An item view outlived its NUI window")
 			return
-		if probe.houndRetired != 1 or probe.houndTexture != 0:
+		if probe.houndRetired != result.receipt.probe.houndRetired + 1 or probe.houndTexture != 0:
 			_fail("The hound outlived the NUI view")
 			return
 		if probe.retiredSwordPieces != 3:
@@ -300,10 +300,19 @@ func _interact(ui, native: Dictionary) -> void:
 			if result.has("model"):
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				result.beforeMove = _item_state(probe)
+				result.beforeMove.houndVisits = probe.houndVisits
+				result.beforeMove.retiredHounds = probe.houndRetired
 		"replacement":
 			if not points.has("replaced") or points.has("original"): return
 			if result.has("model"):
 				result.afterRemoval = _item_state(probe)
+				result.idle = {"pose":probe.houndAnim, "expected":probe.idleClip, "clip":probe.houndClip,
+					"moved":probe.houndMoved, "texture":probe.houndTexture, "retired":probe.houndRetired}
+				if probe.houndAnim != "1" or probe.idleClip != "cpause1" or probe.houndClip != probe.idleClip \
+						or not probe.houndMoved or probe.houndRetired <= result.beforeMove.retiredHounds or probe.houndTexture <= 0:
+					if probe.houndVisits > result.beforeMove.houndVisits + 80:
+						_fail("Missing CX preview idle after the server pose change")
+					return
 				if probe.itemWorn or not probe.equippedBound: return
 				if probe.retiredEquippedPieces <= result.beforeMove.retired: return
 				if probe.itemDisclosed:
@@ -313,6 +322,7 @@ func _interact(ui, native: Dictionary) -> void:
 			if native.windows != 3 or not points.has("toolbar_0"): return
 			if result.has("model"):
 				result.afterReturn = _item_state(probe)
+				if not _hound(probe) or probe.houndRetired <= result.idle.retired: return
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				if probe.currentUses < 2 or probe.itemAdmissions < result.afterRemoval.admissions: return
 				if probe.itemAdmissions == result.afterRemoval.admissions:

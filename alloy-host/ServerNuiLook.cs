@@ -13,6 +13,19 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     private readonly delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> _lookIcon;
     private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
     private readonly delegate* unmanaged<long, int, byte*, byte*, int, int> _appearance;
+    private readonly delegate* unmanaged<long, int, byte*, int, int> _appearanceIdle;
+
+    public string? AppearanceIdle(int row)
+    {
+        if (row < 0) return null;
+        const int capacity = 128;
+        byte* clip = stackalloc byte[capacity];
+        int length = _appearanceIdle(View, row, clip, capacity);
+        if (length == -1) return null;
+        if (length <= 0 || length > capacity)
+            throw new InvalidOperationException("Invalid NUI appearance animation input.");
+        return Encoding.UTF8.GetString(clip, length);
+    }
 
     public int AppearanceRows()
     {

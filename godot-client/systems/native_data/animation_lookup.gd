@@ -11,11 +11,16 @@ func equipped(object: Dictionary,slot: int) -> Dictionary:
 		if int(entry.slot)==slot: return entry.get("item",{})
 	return {}
 func context(object: Dictionary,tables: Dictionary) -> Dictionary:
-	var appearance_id:=int(object.get("appearance",{}).get("appearance",-1)); var rows: Array=tables.get("appearance",{}).get("orderedRows",[])
+	var appearance_id:=int(object.get("appearance",{}).get("appearance",-1))
+	return appearance_context(appearance_id,tables,equipped(object,16),equipped(object,32))
+
+# The display-only appearance has an actual table row and no equipped items.
+func appearance_context(appearance_id: int,tables: Dictionary,right: Dictionary={},left: Dictionary={}) -> Dictionary:
+	var rows: Array=tables.get("appearance",{}).get("orderedRows",[])
 	if appearance_id<0 or appearance_id>=rows.size(): failure="Original animation appearance is absent"; return {}
 	var model_type:=str(rows[appearance_id].get("MODELTYPE",""))
 	var body:=preload("res://systems/native_data/animation_body_type.gd").classify(model_type)
-	var right:=equipped(object,16); var left:=equipped(object,32); var style:=1; var weapon_type:=0
+	var style:=1; var weapon_type:=0
 	if right.is_empty():
 		if not left.is_empty() and field(tables,"baseitems",int(left.baseItem),"WeaponWield")==7: style=2
 		weapon_type=2

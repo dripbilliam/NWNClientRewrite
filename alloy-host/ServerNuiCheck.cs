@@ -42,7 +42,7 @@ internal sealed class ServerNuiProbe
     private DbId[] _swordPieces = [], _equippedPieces = [];
     private DbId _helm, _hound;
     private int _houndVisits, _houndUses, _houndRows, _houndRetired;
-    private string? _houndRace;
+    private string? _houndRace, _idleClip;
     private float? _houndTime;
     private bool _houndMoved;
     private int _helmUses, _equippedUses, _equippedVisits, _retiredItems;
@@ -126,7 +126,7 @@ internal sealed class ServerNuiProbe
         if (id == "model_missing_sword") ++_missingSwordVisits;
         if (id == "model_equipped") ++_equippedVisits;
         if (id == "model_hound" && ++_houndVisits == 1)
-            (_houndRows, _houndRace) = LiveClient.NuiTrialAppearance(179);
+            (_houndRows, _houndRace, _idleClip) = LiveClient.NuiTrialAppearance(179);
         if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
@@ -171,6 +171,13 @@ internal sealed class ServerNuiProbe
             ++_admissions;
             _lastAdmissionUses = _equippedUses;
         }
+        if (!_hound.IsNull && !SceneDb.Objects.Valid(_hound))
+        {
+            ++_houndRetired;
+            _hound = default;
+            _houndTime = null;
+            _houndMoved = false;
+        }
         if (_equippedPieces.Length != 0 && !SceneDb.Objects.Valid(_equippedPieces[0]))
         {
             foreach (var id in _equippedPieces)
@@ -185,7 +192,9 @@ internal sealed class ServerNuiProbe
             if (slot.Claimed) ++modelSlots;
             if (slot.Rendered && slot.TargetW == 280 && slot.TargetH == 300 && slot.Doll.Standalone is { } creature)
             {
-                _hound = CX.Alloy.Seam.Facade.ObjectId(creature.Model);
+                var currentHound = CX.Alloy.Seam.Facade.ObjectId(creature.Model);
+                if (!_hound.IsNull && _hound != currentHound) throw new InvalidOperationException("Replaced a live NUI creature.");
+                _hound = currentHound;
                 if (!SceneDb.Objects.Valid(_hound)) throw new InvalidOperationException("Retired NUI creature submitted.");
                 houndTexture = slot.TargetTex;
                 houndMesh = SceneDb.ObjModel[_hound.Index]?.Name;
@@ -193,7 +202,7 @@ internal sealed class ServerNuiProbe
                 {
                     var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(_hound, 0));
                     houndClip = run.Clip?.Name;
-                    if (houndClip == "ctaunt")
+                    if (houndClip is "ctaunt" or "cpause1")
                     {
                         _houndTime ??= run.Time;
                         _houndMoved |= _houndTime != run.Time;
@@ -266,20 +275,13 @@ internal sealed class ServerNuiProbe
                 if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("Retired NUI item still owns a mesh.");
             _retiredSwordPieces += _swordPieces.Length;
             _swordPieces = [];
-            if (!_hound.IsNull)
-            {
-                if (SceneDb.Objects.Valid(_hound)) throw new InvalidOperationException("The NUI creature viewport leaked a model.");
-                ++_houndRetired;
-                _hound = default;
-                _houndTime = null;
-                _houndMoved = false;
-            }
+            if (!_hound.IsNull) throw new InvalidOperationException("The NUI creature viewport leaked a model.");
             if (SceneDb.Objects.Valid(_helm)) throw new InvalidOperationException("A withdrawn helm still has a scene.");
             if (_equippedPieces.Length != 0) throw new InvalidOperationException("An equipped image retained a mesh.");
         }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
             retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems,
-            houndTexture, houndMesh, houndClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
+            houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
             houndVisits = _houndVisits, houndUses = _houndUses, houndRows = _houndRows, houndRace = _houndRace,
             houndTarget = ServerPolicy.Str("model.hound.target", ""), houndAnim = ServerPolicy.Str("model.hound.anim", ""),
             helmTexture, helmPlt, helmRows, helmUses = _helmUses, equippedTexture, equippedParts, equippedBound,

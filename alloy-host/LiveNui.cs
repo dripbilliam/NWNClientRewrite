@@ -29,10 +29,16 @@ public static unsafe partial class LiveClient
 
     internal static NuiModelTarget.IAppearanceTable? NuiAppearances() => _chat;
 
-    internal static (int Rows, string? Model) NuiTrialAppearance(int row)
+    internal static (int Rows, string? Model, string? Idle) NuiTrialAppearance(int row)
     {
-        if (_chat == null) return (-1, null);
-        return (_chat.AppearanceRows(), _chat.AppearanceCell(row, "RACE"));
+        if (_chat == null) return (-1, null, null);
+        // CX's hostile.policy names the maximum row. This trial uses the
+        // installed table, so a parsed row and an available one differ.
+        var absent = NuiModelTarget.Parse("app:65535");
+        if (absent.Kind != TargetKind.Appearance || absent.Row != NuiModelTarget.MaxRow ||
+            NuiModelTarget.AppearanceKnown(absent.Row, _chat) || _chat.AppearanceCell(absent.Row, "RACE") != null)
+            throw new InvalidDataException("CX accepted an unavailable appearance row.");
+        return (_chat.AppearanceRows(), _chat.AppearanceCell(row, "RACE"), _chat.AppearanceIdle(row));
     }
 
     internal static bool NuiTrialWorn(uint item) => item != NuiModelDoll.InvalidId &&

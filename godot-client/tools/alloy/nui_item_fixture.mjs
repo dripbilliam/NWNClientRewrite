@@ -78,7 +78,7 @@ function chat(source, api, swordLook, missingSword) {
       // Appearance, pose and framing from CX tools/live/showcase/creatures.policy.
       row.children.push({ type: 'image', id: 'model_hound', value: '@model:hound',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: 'app:179', size: '280x300', pitch: 8, yaw: 290, anim: 'ctaunt', fit: 1.3 } } });
+        cx: { model: { target: 'app:179', size: '280x300', pitch: 8, yaw: 290, anim: { bind: 'hound_pose' }, fit: 1.3 } } });
     }
   }
   const script = new OracleScript(api);
@@ -91,6 +91,10 @@ function chat(source, api, swordLook, missingSword) {
 // Same zero-local AssignCommand continuation as the authored server fixture.
 // The delayed action reads only the saved object, never a later NUI event.
 class EquipmentScript extends OracleScript {
+  houndPose(player, pose) {
+    this.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'hound_pose', call('JsonString', pose)));
+  }
+
   whenEqual(left, right, type, body) {
     this.expr(left);
     this.expr(right);
@@ -132,6 +136,7 @@ function equipmentClick(source, api, player, chest, element) {
   const saved = call('GetLocalObject', module, chestKey);
   const worn = call('GetItemInSlot', chest, player);
   script.whenEqual(call('NuiGetEventWindow'), call('NuiFindWindow', player, 'root'), 0x20, () => {
+    script.houndPose(player, element === 'row' ? '1' : 'ctaunt');
     script.ifThen(call('GetIsObjectValid', saved), () => {
       script.whenEqual(call('GetItemPossessor', saved, 1), player, 0x22, () => {
         if (element === 'row') {
@@ -156,7 +161,7 @@ function equipmentClick(source, api, player, chest, element) {
 
 function events(source, api, header, withModel) {
   const steps = [...parseNcs(source).instructions.values()];
-  // The two image binds belong only to the original root open event.
+  // Only the original root open event publishes the initial bindings.
   const root = steps.findIndex(step => step.value === 'root');
   assert.equal(steps[0].value, 'open');
   assert.equal(api[steps[1].command].name, 'NuiGetEventType');
@@ -187,6 +192,7 @@ function events(source, api, header, withModel) {
     bindFirst(0);
     return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
   }
+  script.houndPose(player, 'ctaunt');
   const index = slots.findIndex(([, name]) => name === 'CHEST');
   const armor = /^int\s+BASE_ITEM_ARMOR\s*=\s*(\d+);/m.exec(header);
   assert.ok(index >= 0 && armor);
