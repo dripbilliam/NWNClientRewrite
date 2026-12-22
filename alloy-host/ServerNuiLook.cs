@@ -50,7 +50,8 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput
             if (special[0] == 0) return null;
             names = new[] { Marshal.PtrToStringUTF8((nint)special)! };
         }
-        return LiveArea.OpenNuiItemViewport(names, new ReadOnlySpan<int>(rows, count), width, height);
+        return LiveArea.OpenNuiItemViewport(names, new ReadOnlySpan<int>(rows, count),
+            count != 0 && Row(baseItem).ModelType == 1, width, height);
     }
 
     public RadialIcons.IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,

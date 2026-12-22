@@ -10,7 +10,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
  const p = report.serverNuiProof = {connection, writes:0, sent:0, rangeEvents:0};
  const {world} = session;
- let actor;
+ let actor, itemImage;
  const scoped = () => current() && !session.closed && world === session.world && world.players.size === 1 &&
   report.fixtureRequests === 1 && p.generation === session.areaGeneration && p.areaId === world.areaId &&
   actor === world.localObjectId;
@@ -109,6 +109,14 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
       image.width === 24 && image.height === 32 && model?.target === target && model.size === '48x96' &&
       !Object.hasOwn(model, 'standin');
     };
+    const helm = row.filter(child => child.id === 'model_helm');
+    const equipped = row.filter(child => child.id === 'model_equipped');
+    requireStep('helmImage', helm.length === 1 && helm[0].value === '@model:helm' &&
+     helm[0].cx?.model?.target === 'item:@look:001100000001' + '0000'.repeat(18) + '010203040506' &&
+     helm[0].cx.model.size === '60x60' && !Object.hasOwn(helm[0].cx.model, 'standin'));
+    requireStep('equippedImage', equipped.length === 1 && equipped[0].value === '@model:equipped' &&
+     equipped[0].cx?.model?.target?.bind === 'equipped_model' && equipped[0].cx.model.size === '72x88' &&
+     !Object.hasOwn(equipped[0].cx.model, 'standin'));
     requireStep('swordImage', p.lookImage && itemModel('sword', 'item:' + row.find(child => child.id === 'look_pic').value));
     requireStep('missingSwordImage', itemModel('missing_sword',
      'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101'));
@@ -121,6 +129,9 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'count' && value === 2000) p.count = value;
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
+    if (bind === 'real_icon') itemImage = value;
+    if (bind === 'equipped_model') requireStep('equippedBound', report.serverNuiModelFixture && p.itemBound &&
+     itemImage === '@' + value);
     if (bind === 'check' && value === false && !p.check) p.initialCheck = true;
     if (bind === 'echo_check' && value === true && p.check) p.echoCheck = true;
    }
@@ -162,8 +173,16 @@ function verify(report, value) {
       seen.swordUses < model.swordUses || seen.missingSwordVisits < model.missingSwordVisits ||
       resumed.swordUses <= seen.swordUses || resumed.missingSwordVisits <= seen.missingSwordVisits ||
       trial.hiddenSwordTexture !== 0 || resumed.swordTexture === seen.swordTexture) return false;
-  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 5 || !positive(seen.jarTexture) ||
-      resumed?.modelSlots !== 5 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
+  const items = image => positive(image?.helmTexture) && positive(image.helmUses) && image.helmPlt === true &&
+   image.helmRows?.join(',') === '0,256,517,774,1027,1028,1281,1282,1536,1536' &&
+   positive(image.equippedTexture) && positive(image.equippedUses) && image.equippedBound === true &&
+   [1,3].includes(image.equippedParts?.length) && image.equippedTexture !== image.helmTexture;
+  if (!p.helmImage || !p.equippedImage || !p.equippedBound || !items(model) || !items(seen) || !items(resumed) ||
+      resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.equippedParts.length ||
+      resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
+      resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
+  if (trial?.hiddenSlots !== 0 || seen?.modelSlots !== 7 || !positive(seen.jarTexture) ||
+      resumed?.modelSlots !== 7 || !positive(resumed.jarTexture) || resumed.jarTexture === seen.jarTexture ||
       resumed.modelWidth !== 64 || resumed.modelHeight !== 64 ||
       trial.resumed.windows !== 4 || !(resumed.modelUses > seen.modelUses)) return false;
   if (!report.serverNuiLookFixture || !p?.modelImage || !p.missingImage || !p.modelWindowBind ||

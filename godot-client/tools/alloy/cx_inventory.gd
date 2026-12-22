@@ -219,17 +219,22 @@ func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender
 		error = _remove(id)
 		if not error.is_empty(): return error
 	if not _published.has(id) or previous[1] != item or previous[6] != gender:
-		error = Icons.publish_item(ui, generation, player, view, id, item, gender, true)
+		error = Icons.publish_item(ui, generation, player, view, id, item, 0 if gender == -1 else gender, true)
 		if not error.is_empty(): return "CX inventory item %d: %s" % [id, error]
 	var base := Items.row(ui.text.tables, "baseitems", int(item.baseItem))
 	var properties := PackedInt32Array()
 	for property in item.get("properties", []): properties.append(int(property.type))
+	# Keep the exact model and colour counts disclosed on this item. The
+	# inventory appearance record has no colour bytes on simple/composite items.
+	var models := PackedInt32Array(item.get("parts", []))
+	var colors := PackedInt32Array(item.get("colors", []))
 	error = ClassDB.class_call_static(BACKEND, &"cx_inv_item", generation, player, view, id, possessor,
 			int(cell.get("x", -1)), int(cell.get("y", -1)), int(item.baseItem),
 			int(item.get("stackSize", item.get("field454", 1))), int(item.get("ghost", false)),
 			int(item.canUse), int(item.identified), int(cell.get("channel") in ["C", "c"]),
 			Items.number(base.get("EquipableSlots")) & 0xffffffff, Items.number(base.get("Stacking")) & 0xffff,
-			int(Items.number(base.get("Container")) != 0), properties, ui.text.resolve(item.get("name", {}), player))
+			int(Items.number(base.get("Container")) != 0), properties, ui.text.resolve(item.get("name", {}), player),
+			int(item.get("gender", gender)), models, colors)
 	if error.is_empty(): _published[id] = key
 	return error
 
@@ -249,7 +254,7 @@ func _publish(actor: Dictionary) -> String:
 	var grid := PackedInt32Array()
 	grid.resize(7 * 5)
 	grid.fill(INVALID)
-	var gender := int(actor.get("appearance", {}).get("gender", 0))
+	var gender := int(actor.get("appearance", {}).get("gender", -1))
 	var container_id := int(inventory.containers.get("C", INVALID))
 	inventory.container_page = int(inventory.inventories.get("c" if _associate else "C", {}).get("panel", 0))
 	var channels := ["i", "r", "c"] if _associate else ["I", "R", "C", "A", "B"]

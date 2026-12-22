@@ -39,13 +39,27 @@ internal sealed class ServerNuiProbe
     private bool? _modelOnPolicyChange;
     internal int ModelWheels;
     private int _swordUses, _missingSwordVisits, _retiredSwordPieces;
-    private DbId[] _swordPieces = [];
+    private DbId[] _swordPieces = [], _equippedPieces = [];
+    private DbId _helm;
+    private int _helmUses, _equippedUses, _equippedVisits, _retiredItems;
     private int _portraitUses, _portraitWidth, _portraitHeight;
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
     internal void ObserveItem(string name, int width, int height)
     {
+        if (name == "@model:helm")
+        {
+            if (width != 60 || height != 60) throw new InvalidOperationException("Unexpected helm dimensions.");
+            ++_helmUses;
+            return;
+        }
+        if (name == "@model:equipped")
+        {
+            if (width != 72 || height != 88) throw new InvalidOperationException("Unexpected equipped item dimensions.");
+            ++_equippedUses;
+            return;
+        }
         if (name == "@model:missing_sword") throw new InvalidOperationException("CX admitted an item with a missing model.");
         if (name == "@model:sword")
         {
@@ -98,6 +112,7 @@ internal sealed class ServerNuiProbe
         }
         if (id == "model_missing") ++_missingVisits;
         if (id == "model_missing_sword") ++_missingSwordVisits;
+        if (id == "model_equipped") ++_equippedVisits;
         if (id is not ("check" or "row" or "next" or "third" or "original" or "replaced" or "toolbar_0" or "model_pic" or "model_portrait")) return;
         if (b.W > 0 && b.H > 0)
             _points.TryAdd(id, new { x = b.X + b.W / 2, y = b.Y + b.H / 2, row });
@@ -125,12 +140,51 @@ internal sealed class ServerNuiProbe
         bool hit = NuiHitTest.TryGet(out var h);
         int modelSlots = 0;
         uint jarTexture = 0, portraitTexture = 0, swordTexture = 0;
-        string[] swordParts = [];
+        string[] swordParts = [], equippedParts = [];
+        uint helmTexture = 0, equippedTexture = 0;
+        int[] helmRows = [];
+        bool helmPlt = false;
+        bool equippedBound = _boundItem?.StartsWith(ImageNames.Item, StringComparison.Ordinal) == true &&
+            ServerPolicy.Str("model.equipped.target", "") == "item:" + _boundItem[ImageNames.Item.Length..];
+        var actual = equippedBound && ImageNames.TryItem(_boundItem, out uint serverId)
+            ? LiveClient.NuiItemAppearance(serverId | ImageNames.ServerIdBit) : null;
         bool jarSpot = false;
         float[]? jarEye = null;
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
+            if (slot.Rendered && slot.TargetW == 60 && slot.TargetH == 60 && slot.Doll.Standalone is { } helmet)
+            {
+                var parts = helmet.ItemPieces;
+                if (parts.Length != 1 || !SceneDb.Objects.Valid(parts[0]) || SceneDb.ObjModel[parts[0].Index]?.Name != "helm_001")
+                    throw new InvalidOperationException("Wrong CX helmet model.");
+                _helm = parts[0];
+                helmTexture = slot.TargetTex;
+                helmRows = new int[PltColors.Layers];
+                for (int i = 0; i < helmRows.Length; i++) helmRows[i] = PltColors.Row(_helm, i);
+                int first = SceneDb.ObjPartFirst[_helm.Index];
+                int end = first + SceneDb.ObjPartCount[_helm.Index];
+                for (int p = first; p < end; p++)
+                {
+                    int raw = SceneDb.PartTexId[p * CX.Alloy.Seam.PartSlots.Slots];
+                    if (raw == 0) continue;
+                    var tex = new TexId((uint)raw);
+                    helmPlt |= TexRegistry.KindOf(tex) == TexKind.Plt && TexRegistry.ResrefOf(tex) == "helm_001";
+                }
+            }
+            if (slot.Rendered && slot.TargetW == 72 && slot.TargetH == 88 && slot.Doll.Standalone is { } current)
+            {
+                equippedTexture = slot.TargetTex;
+                var parts = current.ItemPieces;
+                if (_equippedPieces.Length == 0) _equippedPieces = parts.ToArray();
+                equippedParts = new string[parts.Length];
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    if (!SceneDb.Objects.Valid(parts[i]) || (i != 0 && SceneDb.ObjAttachTo[parts[i].Index] != parts[0]))
+                        throw new InvalidOperationException("Missing native equipped piece.");
+                    equippedParts[i] = SceneDb.ObjModel[parts[i].Index]?.Name ?? throw new InvalidOperationException("Missing item mesh.");
+                }
+            }
             if (slot.Rendered && slot.TargetW == 48 && slot.TargetH == 96 && slot.Doll.Standalone is { } sword)
             {
                 if (swordTexture != 0) throw new InvalidOperationException("Unexpected second rendered sword.");
@@ -164,9 +218,17 @@ internal sealed class ServerNuiProbe
                 if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("Retired NUI item still owns a mesh.");
             _retiredSwordPieces += _swordPieces.Length;
             _swordPieces = [];
+            if (SceneDb.Objects.Valid(_helm)) throw new InvalidOperationException("A withdrawn helm still has a scene.");
+            foreach (var id in _equippedPieces)
+                if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("An equipped image retained a mesh.");
+            _retiredItems += _equippedPieces.Length;
+            _equippedPieces = [];
         }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
-            retiredSwordPieces = _retiredSwordPieces,
+            retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems,
+            helmTexture, helmPlt, helmRows, helmUses = _helmUses, equippedTexture, equippedParts, equippedBound,
+            equippedUses = _equippedUses, equippedVisits = _equippedVisits, suppliedModels = actual?.Models.Length,
+            suppliedColors = actual?.Colors.Length, suppliedBase = actual?.BaseItem,
             swordTexture, swordParts, swordUses = _swordUses, missingSwordVisits = _missingSwordVisits,
             jarSpot, jarEye, modelWheels = ModelWheels,
             jarDrag = ServerPolicy.Str("model.jar.drag", ""), jarZoom = ServerPolicy.Str("model.jar.zoom", ""),

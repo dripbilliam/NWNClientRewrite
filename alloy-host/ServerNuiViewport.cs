@@ -39,12 +39,12 @@ internal sealed partial class LiveArea
     }
 
     internal static NuiModelView.IViewport? OpenNuiItemViewport(ReadOnlySpan<string> names,
-        ReadOnlySpan<int> rows, int width, int height)
+        ReadOnlySpan<int> rows, bool layered, int width, int height)
     {
         if (names.IsEmpty) return null;
         if (names.Length is not (1 or 3) || (!rows.IsEmpty && rows.Length != PltColors.Layers))
             throw new InvalidDataException("Invalid NUI item parts or palette.");
-        return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows);
+        return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows, layered);
     }
 
     private sealed class ServerNuiViewport : NuiModelView.IViewport
@@ -55,7 +55,7 @@ internal sealed partial class LiveArea
         private bool _disposed;
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
-            ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default)
+            ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false)
         {
             _source = source;
             _model = model;
@@ -79,6 +79,7 @@ internal sealed partial class LiveArea
                             pieces[i], "", 1f, false, "", false, "", i == 0 ? -1 : 0, false);
                         DbId piece = _item.Pieces[i];
                         SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
+                        if (layered && source.StorageKind(pieces[i], 6) != 0) ItemPaletteSlots(piece, pieces[i]);
                         if (!rows.IsEmpty) SetDyeRows(piece, rows);
                         DbAnim.ComposeFor(piece);
                     }

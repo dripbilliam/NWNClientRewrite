@@ -292,7 +292,8 @@ struct Client {
  int (*cx_inv_show)(int, uint32_t, int64_t, int, int);
  int (*cx_inv_stats)(int, uint32_t, int64_t, int, int, const char*, const char*);
  int (*cx_inv_icon)(int, uint32_t, int64_t, uint32_t, int, int, int, int, const char**, int, const int32_t*, int);
- int (*cx_inv_item)(int, uint32_t, int64_t, uint32_t, uint32_t, int, int, int, int, int, int, int, int, uint32_t, int, int, const int32_t*, int, const char*);
+ int (*cx_inv_item)(int, uint32_t, int64_t, uint32_t, uint32_t, int, int, int, int, int, int, int, int, uint32_t, int, int, const int32_t*, int, const char*,
+                    int, const int32_t*, int, const int32_t*, int);
  int (*cx_inv_remove)(int, uint32_t, int64_t, uint32_t);
  int (*cx_inv_equipment)(int, uint32_t, int64_t, const int32_t*, int, const int32_t*, int);
  int (*cx_inv_add)(int, uint32_t, int64_t, uint32_t, int);
@@ -1981,7 +1982,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
-constexpr uint32_t MaxArgs = 20;
+constexpr uint32_t MaxArgs = 21;
 struct Method {
  Op op;
  const char* name;
@@ -2245,7 +2246,7 @@ Method methods[] = {
  {Op::CxInvShow, "cx_inv_show", "iulii", {"generation", "owner", "view", "show", "notify"}},
  {Op::CxInvStats, "cx_inv_stats", "iuliiss", {"generation", "owner", "view", "gold", "weight_tenths", "armor_class", "max_weight"}},
  {Op::CxInvIcon, "cx_inv_icon", "iuluiiiiaI", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows"}},
- {Op::CxInvItem, "cx_inv_item", "iuluuiiiiiiiiuiiIs", {"generation", "owner", "view", "item", "possessor", "repo_x", "repo_y", "base_item", "stack", "ghost", "usable", "identified", "in_container", "slot_mask", "stacking", "container", "properties", "name"}},
+ {Op::CxInvItem, "cx_inv_item", "iuluuiiiiiiiiuiiIsiII", {"generation", "owner", "view", "item", "possessor", "repo_x", "repo_y", "base_item", "stack", "ghost", "usable", "identified", "in_container", "slot_mask", "stacking", "container", "properties", "name", "gender", "models", "colors"}},
  {Op::CxInvRemove, "cx_inv_remove", "iulu", {"generation", "owner", "view", "item"}},
  {Op::CxInvEquipment, "cx_inv_equipment", "iulII", {"generation", "owner", "view", "slots", "worn"}},
  {Op::CxInvAdd, "cx_inv_add", "iului", {"generation", "owner", "view", "item", "repo_y"}},
@@ -3847,9 +3848,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CxInvItem: {
    PackedInput properties(args[16], as_indices);
+   PackedInput models(args[19], as_indices), colors(args[20], as_indices);
    rc = client.cx_inv_item(integers[0], object_ids[1], signed64, object_ids[3], object_ids[4], integers[5],
        integers[6], integers[7], integers[8], integers[9], integers[10], integers[11],
-       integers[12], object_ids[13], integers[14], integers[15], properties.indices(), properties.count, text[0].c_str());
+       integers[12], object_ids[13], integers[14], integers[15], properties.indices(), properties.count, text[0].c_str(),
+       integers[18], models.indices(), models.count, colors.indices(), colors.count);
    break;
   }
   case Op::CxInvRemove: {

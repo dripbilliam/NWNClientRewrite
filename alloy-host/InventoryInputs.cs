@@ -81,6 +81,7 @@ internal sealed partial class LiveArea
         try { InventoryService.ReleaseAssociate(); }
         finally
         {
+            AssociateInventory.Appearances.Clear();
             AssociateInventory.Icons.Dispose();
             AssociateInventory = null;
         }
@@ -93,15 +94,19 @@ internal sealed partial class LiveArea
         try { Inventory.CloseMenu(); InventoryService.ResetStandalone(); }
         finally
         {
+            Inventory.Appearances.Clear();
             Inventory.Icons.Dispose();
             Inventory = null;
         }
     }
 }
 
+internal sealed record InventoryAppearance(int BaseItem, byte Gender, ushort[] Models, byte[] Colors);
+
 internal sealed class InventoryConnection
 {
     internal readonly InventoryInput Input;
+    internal readonly Dictionary<uint, InventoryAppearance> Appearances = new();
     internal readonly PlayerItemIcons Icons;
     internal readonly long View;
     internal readonly uint Owner;
@@ -145,7 +150,27 @@ internal sealed class InventoryConnection
         if (Menu is { InventoryItem: true } menu && menu.Target == item) RadialService.CloseStandalone();
         Window.WithdrawStandaloneItem(item);
         Input.Items.Remove(item);
+        Appearances.Remove(item);
         Icons.Remove(item);
+    }
+
+    // The publisher withdraws a replaced admission before sending the next
+    // item with the same ID. Movement and stack changes keep this identity.
+    internal void SetAppearance(uint item, int baseItem, int gender, ReadOnlySpan<int> models, ReadOnlySpan<int> colors)
+    {
+        if (gender == -1 || models.IsEmpty)
+        {
+            Appearances.Remove(item);
+            return;
+        }
+        byte disclosed = checked((byte)gender);
+        Span<ushort> parts = stackalloc ushort[models.Length];
+        Span<byte> dyes = stackalloc byte[colors.Length];
+        for (int i = 0; i < models.Length; ++i) parts[i] = checked((ushort)models[i]);
+        for (int i = 0; i < colors.Length; ++i) dyes[i] = checked((byte)colors[i]);
+        if (Appearances.TryGetValue(item, out var old) && old.BaseItem == baseItem && old.Gender == disclosed &&
+            parts.SequenceEqual(old.Models) && dyes.SequenceEqual(old.Colors)) return;
+        Appearances[item] = new InventoryAppearance(baseItem, disclosed, parts.ToArray(), dyes.ToArray());
     }
 
     internal void Emit(string kind, uint oid = 0, int x = 0, int y = 0, WorldHit world = default)
@@ -394,19 +419,24 @@ public static unsafe partial class LiveClient
     public static int CxInvItem(int generation, uint owner, long view, uint item, uint possessor,
         int repoX, int repoY, int baseItem, int stack, int ghost,
         int usable, int identified, int inContainer, uint slotMask, int stacking,
-        int container, int* properties, int propertiesCount, byte* name)
+        int container, int* properties, int propertiesCount, byte* name,
+        int gender, int* models, int modelCount, int* colors, int colorCount)
     {
         try
         {
-            var input = ActiveInventory(generation, owner, view).Input;
+            var inv = ActiveInventory(generation, owner, view);
             if (propertiesCount < 0 || propertiesCount > 0 && properties == null ||
+                modelCount is not (0 or 1 or 3 or 19) || modelCount > 0 && models == null ||
+                colorCount is not (0 or 6) || colorCount > 0 && colors == null ||
                 !RadialIcons.StandaloneItemCells(item, out int width, out int height))
                 throw new InvalidDataException($"Incomplete CX inventory item {item}.");
             var active = new ushort[propertiesCount];
             for (int n = 0; n < active.Length; ++n) active[n] = checked((ushort)properties[n]);
-            input.Items[item] = new InventoryItem(possessor, repoX, repoY, baseItem, stack,
+            var record = new InventoryItem(possessor, repoX, repoY, baseItem, stack,
                 InputBit(ghost), InputBit(usable), InputBit(identified), InputBit(inContainer),
                 width, height, slotMask, stacking, InputBit(container), active, Text(name));
+            inv.SetAppearance(item, baseItem, gender, new ReadOnlySpan<int>(models, modelCount), new ReadOnlySpan<int>(colors, colorCount));
+            inv.Input.Items[item] = record;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

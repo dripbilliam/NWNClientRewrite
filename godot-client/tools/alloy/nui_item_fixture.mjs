@@ -68,6 +68,13 @@ function chat(source, api, swordLook, missingSword) {
       row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
         width: 24, height: 32, image_aspect: 5,
         cx: { model: { target: missingSword, size: '48x96' } } });
+      const helm = 'item:@look:001100000001' + '0000'.repeat(18) + '010203040506';
+      row.children.push({ type: 'image', id: 'model_helm', value: '@model:helm',
+        width: 24, height: 32, image_aspect: 5,
+        cx: { model: { target: helm, size: '60x60' } } });
+      row.children.push({ type: 'image', id: 'model_equipped', value: '@model:equipped',
+        width: 24, height: 32, image_aspect: 5,
+        cx: { model: { target: { bind: 'equipped_model' }, size: '72x88' } } });
     }
   }
   const script = new OracleScript(api);
@@ -77,7 +84,7 @@ function chat(source, api, swordLook, missingSword) {
   return code;
 }
 
-function events(source, api, header) {
+function events(source, api, header, withModel) {
   const steps = [...parseNcs(source).instructions.values()];
   // Insert only inside the original "open" and root window checks.
   const root = steps.findIndex(step => step.value === 'root');
@@ -103,6 +110,10 @@ function events(source, api, header) {
     script.ifThen(call('GetIsObjectValid', item), () => {
       const token = { concat: ['@item:', call('ObjectToString', item)] };
       script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'real_icon', call('JsonString', token)));
+      if (withModel) {
+        const target = { concat: ['item:', call('ObjectToString', item)] };
+        script.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'equipped_model', call('JsonString', target)));
+      }
     }, index < last ? () => bindFirst(index + 1) : null);
   }
   bindFirst(0);
@@ -135,7 +146,7 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   const api = parseScriptApi(header);
   const { entries } = parseErf(original);
   entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, missingSword));
-  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header));
+  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, withModel));
 
   // Preserve the module header, names and resource order.
   const table = original.readUInt32LE(28);

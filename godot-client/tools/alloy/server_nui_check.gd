@@ -49,6 +49,12 @@ func _sword(probe: Dictionary) -> bool:
 			and probe.swordTexture != probe.jarTexture and probe.swordTexture != probe.portraitTexture \
 			and probe.swordParts == ["wswls_b_061", "wswls_m_011", "wswls_t_011"]
 
+func _item_models(probe: Dictionary) -> bool:
+	return probe.helmPlt and probe.helmTexture > 0 and probe.helmUses > 0 \
+			and probe.helmRows == [0, 256, 517, 774, 1027, 1028, 1281, 1282, 1536, 1536] \
+			and probe.equippedBound and probe.equippedTexture > 0 and probe.equippedUses > 0 \
+			and probe.equippedParts.size() in [1, 3] and probe.equippedTexture != probe.helmTexture
+
 func _interact(ui, native: Dictionary) -> void:
 	var probe: Dictionary = native.probe
 	var points: Dictionary = probe.points
@@ -63,7 +69,7 @@ func _interact(ui, native: Dictionary) -> void:
 		result.receipt = native
 		result.transport = ui.nui.snapshot()
 		if result.has("model"):
-			if probe.modelOnPolicyChange != true or probe.modelSlots != 5 or probe.jarTexture <= 0:
+			if probe.modelOnPolicyChange != true or probe.modelSlots != 7 or probe.jarTexture <= 0:
 				_fail("The jar lost its rendered image on the server background change")
 				return
 			if not _portrait(probe) or probe.portraitUses < result.model.portraitUses:
@@ -71,6 +77,9 @@ func _interact(ui, native: Dictionary) -> void:
 				return
 			if not _sword(probe) or probe.swordUses < result.model.swordUses or probe.missingSwordVisits < result.model.missingSwordVisits:
 				_fail("Lost the server NUI sword or missing-part receipt")
+				return
+			if not _item_models(probe):
+				_fail("Lost the helmet or equipped preview on a server change")
 				return
 			session.open_game_options()
 			_advance("cover model", 20)
@@ -81,6 +90,9 @@ func _interact(ui, native: Dictionary) -> void:
 		if not session.render_menu.modal_lease.active or probe.modelSlots != 0: return
 		if native.windows != 4 or probe.jarTexture != 0 or probe.portraitTexture != 0 or probe.swordTexture != 0:
 			_fail("The suspended windows retained a model or lost their server owner")
+			return
+		if probe.retiredEquippedPieces != result.model.equippedParts.size() or probe.helmTexture != 0 or probe.equippedTexture != 0:
+			_fail("An item view outlived its NUI window")
 			return
 		if probe.retiredSwordPieces != 3:
 			_fail("CX did not release all three sword pieces with the model slots")
@@ -94,7 +106,7 @@ func _interact(ui, native: Dictionary) -> void:
 		var before: Dictionary = result.receipt.probe
 		if session.render_menu.modal_lease.active or probe.modelUses <= before.modelUses or probe.portraitUses <= before.portraitUses: return
 		if probe.swordUses <= before.swordUses or probe.missingSwordVisits <= before.missingSwordVisits: return
-		if native.windows != 4 or probe.modelSlots != 5 or probe.jarTexture <= 0 or probe.jarTexture == before.jarTexture \
+		if native.windows != 4 or probe.modelSlots != 7 or probe.jarTexture <= 0 or probe.jarTexture == before.jarTexture \
 				or probe.modelWidth != 64 or probe.modelHeight != 64:
 			_fail("NUI did not reacquire the original model through a fresh CX image")
 			return
@@ -103,6 +115,10 @@ func _interact(ui, native: Dictionary) -> void:
 			return
 		if not _sword(probe) or probe.swordTexture == before.swordTexture:
 			_fail("NUI did not reacquire the three-part sword through a fresh CX image")
+			return
+		if probe.helmUses <= before.helmUses or probe.equippedUses <= before.equippedUses: return
+		if not _item_models(probe) or probe.helmTexture == before.helmTexture or probe.equippedTexture == before.equippedTexture:
+			_fail("Expected fresh helmet and equipped previews")
 			return
 		result.resumed = native
 		_advance("disconnect")
@@ -221,16 +237,24 @@ func _interact(ui, native: Dictionary) -> void:
 					"portraitUses":probe.portraitUses, "portraitTexture":probe.portraitTexture,
 					"portraitWidth":probe.portraitWidth, "portraitHeight":probe.portraitHeight,
 					"jarTexture":probe.jarTexture, "swordTexture":probe.swordTexture, "swordUses":probe.swordUses,
-					"swordParts":probe.swordParts, "missingSwordVisits":probe.missingSwordVisits}
+					"swordParts":probe.swordParts, "missingSwordVisits":probe.missingSwordVisits,
+					"helmTexture":probe.helmTexture, "helmUses":probe.helmUses, "helmPlt":probe.helmPlt, "helmRows":probe.helmRows,
+					"equippedBound":probe.equippedBound, "equippedTexture":probe.equippedTexture, "equippedParts":probe.equippedParts,
+					"equippedVisits":probe.equippedVisits, "equippedUses":probe.equippedUses,
+					"suppliedBase":probe.suppliedBase, "suppliedModels":probe.suppliedModels, "suppliedColors":probe.suppliedColors}
 				if probe.modelUses <= 0 or probe.portraitUses <= 0 or probe.swordUses <= 0 or probe.missingSwordVisits <= 0: return
 				if probe.modelWidth != 64 or probe.modelHeight != 64:
 					_fail("Unexpected size for the server NUI jar model")
 					return
-				if not _portrait(probe) or probe.modelSlots != 5:
-					_fail("Expected five server NUI model slots with the original portrait crop")
+				if not _portrait(probe) or probe.modelSlots != 7:
+					_fail("Expected seven server NUI model slots with the original portrait crop")
 					return
 				if not _sword(probe):
 					_fail("Expected the three installed sword parts and rejection of the missing part")
+					return
+				if not _item_models(probe):
+					if probe.equippedVisits < 20: return
+					_fail("Missing server NUI helmet palette or equipped item preview")
 					return
 				if not result.has("modelInput"):
 					if not points.has("model_pic"): return

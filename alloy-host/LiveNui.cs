@@ -9,6 +9,15 @@ public static unsafe partial class LiveClient
 {
     private static ServerNuiSession? _nui;
 
+    internal static InventoryAppearance? NuiItemAppearance(uint item)
+    {
+        if (_area?.Inventory is { } player && player.Input.Items.ContainsKey(item))
+            return player.Appearances.GetValueOrDefault(item);
+        if (_area?.AssociateInventory is { } associate && associate.Input.Items.ContainsKey(item))
+            return associate.Appearances.GetValueOrDefault(item);
+        return null;
+    }
+
     private static ServerNuiSession Nui(long connection)
     {
         RequireDevice(connection);
