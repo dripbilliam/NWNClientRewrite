@@ -27,7 +27,7 @@ func refresh(chooser) -> void:
 	var lobby = chooser.owner_ui
 	if _font.is_empty():
 		var options = lobby.dialog_font_options
-		var large: bool = is_instance_valid(options) and options.values.get(DialogFont.KEY, DialogFont.DEFAULT)
+		var large: bool = options.large_dialog_font if is_instance_valid(options) else DialogFont.DEFAULT
 		_font = DialogFont.font_name(large)
 	var subscribed := int(lobby.state.get("lobbyPage", 0)) == PLAYERS
 	if not subscribed: _leaving_players = false

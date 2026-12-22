@@ -25,7 +25,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     // Each admitted element keeps a distinct identity for this connection.
     private int _lastElement;
     private int NextElement() => checked(++_lastElement);
-    private bool _closed, _visible, _layoutChanged;
+    private bool _closed, _visible, _layoutChanged, _lent;
     private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
     private int _mouseX, _mouseY;
     private bool _heldSession;
@@ -53,6 +53,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private (int X, int Y) _windowPointer;
     internal void WindowPointer(int x, int y)
     {
+        if (_lent) return;
         _windowPointer = (x, y);
         if (_heldSession) ItemMenuService.OnPointer(x, y);
     }
@@ -91,7 +92,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal ServerNuiBody? Find(int token) => _windows.GetValueOrDefault(token);
     internal int Count => _windows.Count;
     internal int Pending => _incoming.Count;
-    internal bool Editing => _windows.Values.Any(body => body.Editing);
+    internal bool Editing => !_lent && _windows.Values.Any(body => body.Editing);
     internal int Submitted { get; private set; }
     internal ServerNuiProbe? Probe { get; init; }
     internal int Resources { get; private set; }
@@ -101,11 +102,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         Func<NuiItemIcons.ILookInput>? looks = null)
     {
         _text = text;
-        using var ttf = typeof(Program).Assembly.GetManifestResourceStream("DejaVuSans")
-            ?? throw new InvalidDataException("The NUI font is missing.");
-        byte[] font = new byte[checked((int)ttf.Length)];
-        ttf.ReadExactly(font);
-        _owner = new NuklearContext(log, font, 16);
+        _owner = NuklearContext.FromEmbeddedFont(log);
         nint context = _owner.Live.Context;
         bool attached = false;
         try
@@ -185,7 +182,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         _leftDown = false;
         NuiModelView.OnRelease();
         _edges.Clear();
-        nwn_nui_cancel_pointer(_owner.Live.Context, _mouseX, _mouseY);
+        // A server replacement must not clear the local editor's input.
+        if (!_lent) nwn_nui_cancel_pointer(_owner.Live.Context, _mouseX, _mouseY);
     }
 
     private void Apply(JsonElement message, IResourceSource catalog)
@@ -279,6 +277,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
 
     internal void QueueWindows(int width, int height, bool visible = true)
     {
+        if (_lent) throw new InvalidOperationException("Server windows queued during Game Options.");
         if (!visible) { Suspend(); return; }
         if (!_visible && _heldSession)
         {
@@ -350,6 +349,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal bool Pointer(int x, int y, int button, bool down, int scroll)
     {
         if (button is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
+        if (_lent) return false;
         if (button == -1) return Covers(x, y);
         if (Probe != null && button == Left && down) Probe.PressStarted = Environment.TickCount64;
         if (button != -3) WindowPointer(x, y);
@@ -410,6 +410,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
 
     internal bool Key(int key, bool down, int codepoint, int modifiers)
     {
+        if (_lent) return false;
         bool editing = Editing;
         if (!editing && down) return false;
         if ((uint)key >= 43 || !Rune.IsValid(codepoint)) throw new InvalidDataException("Invalid NUI keyboard event.");
@@ -419,6 +420,18 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             nk_input_unicode(ctx, (uint)codepoint);
         return editing;
     }
+
+    internal void LendToConfig()
+    {
+        ObjectDisposedException.ThrowIf(_closed, this);
+        if (_lent) throw new InvalidOperationException("NUI context already lent to Game Options.");
+        // Clear even a hidden window's pending key releases and pointer edges.
+        if (_visible) Suspend();
+        else Pointer(_mouseX, _mouseY, -3, false, 0);
+        _lent = true;
+    }
+
+    internal void ReturnFromConfig() => _lent = false;
 
     // End model views with the visible window. A loading screen may also
     // present without a world tick, so it explicitly suspends the same owner.

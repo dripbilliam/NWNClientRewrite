@@ -465,7 +465,10 @@ public static unsafe partial class LiveClient
             timing?.Camera();
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             timing?.Fold();
-            _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible);
+            if (_config != null)
+                _config.Queue(width, height, _loading != null || area.OptionsShown || _loginPanel != null);
+            else
+                _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible);
             AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale);
             timing?.Present();
             long previous = vk.Presents;
@@ -556,8 +559,12 @@ public static unsafe partial class LiveClient
             {
                 try
                 {
-                    try { ReleaseLoading(); }
-                    finally { DropLogin(); }
+                    try { CloseConfig(); }
+                    finally
+                    {
+                        try { ReleaseLoading(); }
+                        finally { DropLogin(); }
+                    }
                     // Window registration and font faces belong to the UI host.
                     // Only its active input and native artwork belong to this area.
                     CX.Ui.KnobPanelService.Close();

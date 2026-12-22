@@ -101,6 +101,7 @@ var script_floating_object_delta_query:=Callable()
 var overhead_popup_source
 var overhead_popup_registry
 var popup_options
+var _font_settings
 var popup_preferences:={"mode":2,"largeFont":true}
 var native_connection_query:=Callable()
 var overhead_anchor_query:=Callable()
@@ -251,10 +252,15 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	skin_owner=UiSkin.new(); add_child(skin_owner); skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme()); skin_owner.configure(catalog,cache_path)
 	if not alloy_party:
 		popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
-	popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout,alloy_party)
-	popup_preferences=_popup_preferences(popup_options.values)
+		popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout)
+		popup_preferences=_popup_preferences(popup_options.values)
 	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,catalog,cache_path,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
-	popup_options.settings_changed.connect(popup_preferences_changed)
+	if alloy_party:
+		_font_settings = get_tree().get("render_settings")
+		_font_settings.large_dialog_font_changed.connect(_alloy_font_changed)
+		_alloy_font_changed(_font_settings.large_dialog_font)
+	else:
+		popup_options.settings_changed.connect(popup_preferences_changed)
 	if not alloy_party:
 		overhead_popup_source=preload("res://systems/native_nameplate_resources.gd").new();add_child(overhead_popup_source);overhead_popup_source.configure(catalog,cache_path)
 		var speech_overlay:=Control.new();controls.add_child(speech_overlay);controls.move_child(speech_overlay,0);speech_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -884,6 +890,13 @@ func overhead_source(id: int) -> Dictionary:return text.objects.get(id,{})
 static func popup_settings_from(value: Dictionary)->Dictionary:
 	var cleaned:=ChatPreferences.clean(value)
 	return {"mode":cleaned[ChatPreferences.TEXT_BUBBLE_KEY],"largeFont":cleaned[DialogFont.KEY]}
+func _alloy_font_changed(large: bool) -> void:
+	if closed: return
+	var values := {DialogFont.KEY:large}
+	desktop.party_frame.apply_dialog_preferences(values)
+	desktop.quickbar_frame.apply_dialog_preferences(values)
+	popup_preferences_changed(values)
+
 func _popup_preferences(values: Dictionary) -> Dictionary:
 	if alloy_party: return {"largeFont":values[DialogFont.KEY]}
 	return popup_settings_from(values)
@@ -1502,6 +1515,9 @@ func close() -> void:
 	speech_text_logging_enabled=Callable()
 	if is_instance_valid(popup_options) and popup_options.settings_changed.is_connected(popup_preferences_changed):popup_options.settings_changed.disconnect(popup_preferences_changed)
 	popup_options=null
+	if is_instance_valid(_font_settings) and _font_settings.large_dialog_font_changed.is_connected(_alloy_font_changed):
+		_font_settings.large_dialog_font_changed.disconnect(_alloy_font_changed)
+	_font_settings = null
 	native_connection_query=Callable();overhead_anchor_query=Callable()
 	script_floating_anchor_query=Callable();script_floating_object_delta_query=Callable()
 	if is_instance_valid(script_floating):script_floating.close()

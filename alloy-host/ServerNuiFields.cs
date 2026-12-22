@@ -14,28 +14,16 @@ internal sealed unsafe partial class ServerNuiBody
     [StructLayout(LayoutKind.Sequential)]
     private struct FieldColorF { public float R, G, B, A; }
 
-    [DllImport(NuklearContext.Library)] private static extern int nk_checkbox_label(nint ctx,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string label, int* active);
     [DllImport(NuklearContext.Library)] private static extern int nk_selectable_label(nint ctx,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string label, uint alignment, int* active);
     [DllImport(NuklearContext.Library)] private static extern int nk_option_label(nint ctx,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string label, int active);
     [DllImport(NuklearContext.Library)] private static extern int nk_slider_int(nint ctx, int min, int* value, int max, int step);
-    [DllImport(NuklearContext.Library)] private static extern int nk_slider_float(nint ctx, float min, float* value, float max, float step);
     [DllImport(NuklearContext.Library)] private static extern int nk_progress(nint ctx, nuint* value, nuint max, int modifiable);
-    [DllImport(NuklearContext.Library)] private static extern int nk_combo_begin_label(nint ctx,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string label, Scroll size);
     [DllImport(NuklearContext.Library)] private static extern int nk_combo_begin_color(nint ctx, FieldColor color, Scroll size);
-    [DllImport(NuklearContext.Library)] private static extern int nk_combo_item_label(nint ctx,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string label, uint alignment);
-    [DllImport(NuklearContext.Library)] private static extern void nk_combo_end(nint ctx);
-    [DllImport(NuklearContext.Library)] private static extern uint nk_edit_string(nint ctx, uint flags,
-        byte* buffer, int* length, int max, nint filter);
-    [DllImport(NuklearContext.Library)] private static extern void nk_edit_unfocus(nint ctx);
     [DllImport(NuklearContext.Library)] private static extern int nk_color_pick(nint ctx, FieldColorF* color, int format);
     [DllImport(NuklearContext.Library)] private static extern FieldColorF nk_color_cf(FieldColor color);
     [DllImport(NuklearContext.Library)] private static extern FieldColor nk_rgba_cf(FieldColorF color);
-    [DllImport(NuklearContext.Library)] private static extern Bounds nk_window_get_content_region(nint ctx);
     [DllImport(NuklearContext.Library)] private static extern int nk_widget_is_mouse_clicked(nint ctx, int button);
 
     private const uint FieldCentered = 0x12; // NK_TEXT_CENTERED

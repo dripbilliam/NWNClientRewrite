@@ -37,7 +37,7 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_ui == 0 || connection < 0 || _deviceConnection >= 0)
+            if (_ui == 0 || connection < 0 || _deviceConnection >= 0 || _config != null)
                 throw new InvalidOperationException("Invalid CX server link admission.");
             if (minors == null || count != sizeof(MouseLookService.FeedbackMinors))
                 throw new InvalidDataException("Incomplete CX player request IDs.");
@@ -126,7 +126,11 @@ public static unsafe partial class LiveClient
             try { HotkeyHandshakeService.StopStandalone(); }
             finally
             {
-                try { _nui?.Dispose(); }
+                try
+                {
+                    try { CloseConfig(); }
+                    finally { _nui?.Dispose(); }
+                }
                 finally
                 {
                     _nui = null;

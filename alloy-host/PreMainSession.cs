@@ -77,6 +77,7 @@ public static unsafe partial class LiveClient
             var previous = RequirePreMain(view);
             if (previous.Multiplayer || nextView <= view) throw new InvalidOperationException("Stale pregame page admission.");
             bool openOptions = InputBit(options);
+            CloseConfig();
             // The session, catalog, gear and window input outlive a page.
             // Only the current page can submit a view or accept a hit.
             var next = new LiveArea.PreMainPanel(_resources!, nextView, openOptions);
@@ -150,6 +151,9 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Invalid pregame Options child presentation.");
             var vk = _vk!;
             bool splash = InputBit(splashActive);
+            if (_config != null && (_config.PreMainView != view || menu?.Options != true ||
+                show || keysView != 0 || videoView != 0 || splash))
+                throw new InvalidOperationException("Invalid pregame Game Options presentation.");
             if (splash)
             {
                 if (menu is not { Multiplayer: false } || dialog != null || notice != null || _loginPanel != null ||
@@ -171,6 +175,7 @@ public static unsafe partial class LiveClient
             dialog?.RequestView();
             notice?.RequestView();
             bool profiles = RequestLoginView(null);
+            _config?.Queue(width, height, blocked || profiles);
             _startupSplash?.RequestView((float)splashAlpha);
             int frames = PresentPanelFrame(vk, main, false);
             // DbGui.LastIssued belongs to the last submitted view.
@@ -321,7 +326,8 @@ public static unsafe partial class LiveClient
         {
             try
             {
-                CancelPreMainInput();
+                try { CloseConfig(); }
+                finally { CancelPreMainInput(); }
                 KnobPanelService.Close();
                 KnobPanelService.StandalonePanel?.ReleaseStandaloneArt();
                 UiHostService.SetStandaloneState(false, false, false, 1f, false, atMainMenu: false);

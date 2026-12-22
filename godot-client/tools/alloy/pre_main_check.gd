@@ -4,6 +4,7 @@ extends RefCounted
 const Main := preload("res://tools/alloy/cx_pre_main.gd")
 const Pointer := preload("res://tools/alloy/hud_tooltip_check.gd")
 const Keyboard := preload("res://tools/alloy/chat_check.gd")
+const Config := preload("res://tools/alloy/config_check.gd")
 const TAGS := ["newbutton", "loadbutton", "multibutton", "moviesbutton", "optionsbutton", "exitbutton", "reponewsbutton"]
 const REFS := [72, 194, 76, 77, 195, 78, -1]
 const ENABLED := (1 << 2) | (1 << 4) | (1 << 5)
@@ -405,55 +406,48 @@ static func check_capture(session) -> String:
 		return await _settings_profiles(session, ui)
 	return ""
 
-static func _settings_click(window: Window, control: Button) -> bool:
-	if not control.is_visible_in_tree() or control.disabled: return false
-	var point := control.get_global_transform_with_canvas() * (control.size * 0.5)
-	if not window.get_visible_rect().has_point(point): return false
-	Pointer._button(window, point, true)
-	Pointer._button(window, point, false)
-	return true
-
 static func _settings_profiles(session, ui) -> String:
 	var settings = session.stock_options
 	var panel = session.login_profiles
 	var window: Window = session.root
 	if not session.probe_pre_main_click(ui, "gamebutton"): return "Client Settings shortcut missed"
 	await RenderingServer.frame_post_draw
-	if ui.page != "client-settings" or not settings.is_visible_in_tree() or panel.visible:
-		return "Client Settings failed to open under Options"
+	if ui.page != "client-settings" or panel.visible: return "Client Settings failed to open under Options"
+	var issue := await Config.wait_for(session, settings, "@search")
+	if not issue.is_empty(): return issue
+	var active: int = settings.view
 	var original: Dictionary = settings.preferences.stock_edit_originals.duplicate(true)
-	var colour: Color = settings.modulate
-	# Exercise both shortcuts through the ordinary tab and scrolling controls.
+	if original.is_empty(): return "Client Settings did not begin a transaction"
+	# Use both registered shortcuts on separate isolated login trials.
 	var client := OS.get_environment("NWNANALOG_ALLOY_LOGIN_CHECK") == "locked"
-	var button: Button = settings.preferences.client_option_nodes.login_profiles_button if client else settings.controls.login_profiles
-	var tabs: TabContainer = settings.controls.categories
-	for index in tabs.get_tab_count():
-		if tabs.get_tab_control(index).is_ancestor_of(button):
-			if not _settings_click(window, settings.category_buttons[index]): return "Settings category missed"
-			await RenderingServer.frame_post_draw
-			var page := tabs.get_tab_control(index) as ScrollContainer
-			page.ensure_control_visible(button)
-			break
-	await RenderingServer.frame_post_draw
-	if original.is_empty() or not _settings_click(window, button): return "Client Settings profile shortcut missed"
+	var shortcut := "client/login_profiles" if client else "login_profiles"
+	issue = await Config.find(session, settings, shortcut)
+	if not issue.is_empty(): return issue
+	issue = await Config.click(session, settings, shortcut)
+	if not issue.is_empty(): return issue
 	if not await _await_empty_profiles(session): return "Missing isolated profile window under Client Settings"
 	var view: int = panel.view
 	var state: Dictionary = session._alloy_renderer.stats()
 	var login: Variant = state.loginProfiles
 	if not login is Dictionary or login.role != 11 or login.view != view or not login.masked or login.issued <= 0 \
-			or state.preBrowser != null or settings.modulate != Color.TRANSPARENT or not settings.is_visible_in_tree():
+			or state.preBrowser != null or not settings.visible or settings.view != active \
+			or settings.bounds("").has_area() or settings.bounds(shortcut).has_area():
 		return "Client Settings did not yield to CX profiles"
 	Keyboard._key(window, KEY_ESCAPE)
-	await RenderingServer.frame_post_draw
+	issue = await Config.wait_for(session, settings, shortcut)
+	if not issue.is_empty(): return issue
 	state = session._alloy_renderer.stats()
 	if panel.visible or state.loginRetired != view or state.loginProfiles != null or not _retired_browser(view) \
-			or not button.is_visible_in_tree() or settings.modulate != colour or ui.page != "client-settings" \
+			or settings.view != active or ui.page != "client-settings" \
 			or settings.preferences.stock_edit_originals != original:
 		return "Closing profiles did not restore the active settings transaction"
-	if not _settings_click(window, settings.controls.cancel) or not await session.await_pregame_page(ui, ui.options, "options"):
+	issue = await Config.click(session, settings, "@cancel")
+	if not issue.is_empty(): return issue
+	if settings.visible or settings.view != 0 or not settings.preferences.stock_edit_originals.is_empty() \
+			or not await session.await_pregame_page(ui, ui.options, "options"):
 		return "Client Settings Cancel failed to return to Options"
 	session.report.pre_main_check.options.profiles = {"view":view,"role":login.role,"masked":true,"client":client,
-		"issued":login.issued,"restored":true,"retired":true}
+		"issued":login.issued,"restored":true,"retired":true,"configView":active,"shortcut":shortcut}
 	return ""
 
 static func _await_empty_profiles(session) -> bool:

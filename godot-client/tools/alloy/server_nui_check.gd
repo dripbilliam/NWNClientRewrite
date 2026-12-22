@@ -548,6 +548,145 @@ func _menu_event(ui, event: InputEventKey, key: Key) -> bool:
 	return ui.nui._menu_keys.has(key) == event.pressed and not ui.chat.keyboard \
 			and not ui.playing_options_active and not session.keyboard.moving
 
+const LocalCheck = preload("res://tools/alloy/config_check.gd")
+const MenuPointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+
+func _local_options(pregame: bool) -> String:
+	var child = session.stock_options
+	var owner = session.render_settings
+	var menu = session.render_menu
+	var window: Window = session.root
+	var field := "show_pregenerated" if pregame else "client/block_gameplay_input_in_options"
+	if child is Control or not owner.native_config or not owner.client_option_nodes.is_empty() \
+			or is_instance_valid(owner.content) or child.visible or not owner.stock_edit_originals.is_empty():
+		return "Competing Game Options controls or transaction"
+	if pregame:
+		var ui = menu.pregame
+		if not session.probe_pre_main_click(ui, "optionsbutton") or not await session.await_pregame_page(ui, ui.options, "options"):
+			return "Missing pregame Options parent"
+		if not session.probe_pre_main_click(ui, "gamebutton"): return "Pregame Game Options missed"
+	else:
+		var panel = menu.native_frame
+		for i in 90:
+			if session.closing: return "Lost Options parent"
+			if panel.presented and panel.button_admitted("gamebutton"): break
+			await RenderingServer.frame_post_draw
+		var target: Rect2 = panel.bounds("gamebutton")
+		var at := target.get_center()
+		if not target.has_area() or panel.pick(at) != 1: return "Missing native Game Options hit"
+		MenuPointer.Tips._move(window, at)
+		MenuPointer._button(window, at, true)
+		MenuPointer._button(window, at, false)
+	var issue := await LocalCheck.wait_for(session, child, "@search")
+	if not issue.is_empty(): return issue
+	var view: int = child.view
+	var original: Dictionary = owner.stock_edit_originals
+	var fact := field.trim_prefix("client/")
+	if view <= 0 or not original.has(fact) or not original[fact] is bool:
+		return "No draft of " + fact
+	var before: bool = original[fact]
+	var submitted := -1
+	var commands := -1
+	if pregame:
+		if session.world != null or child._pre != session._alloy_renderer._main_view or child._pre <= 0 or child._connection != -1:
+			return "Missing local pregame context"
+	else:
+		var live: Dictionary = session._alloy_renderer.stats().nui
+		submitted = live.submitted
+		commands = live.commands
+		if child._pre != 0 or child._connection != session.session_connection or not live.live \
+				or live.windows != 4 or live.probe.modelSlots != 0 or view <= result.config.pregame.view:
+			return "Local settings lost the active session or covered models"
+	if pregame:
+		var preset: Dictionary = owner.window_appearance.duplicate(true)
+		issue = await LocalCheck.find(session, child, "client/window_appearance")
+		if not issue.is_empty(): return issue
+		issue = await LocalCheck.click(session, child, "client/window_appearance")
+		if not issue.is_empty(): return issue
+		issue = await LocalCheck.click(session, child, "appearance/enabled")
+		if not issue.is_empty(): return issue
+		if child._appearance == null or child._appearance.fields()[0].value == preset.enabled:
+			return "No utility appearance preview"
+		issue = await LocalCheck.click(session, child, "@cancel")
+		if not issue.is_empty(): return issue
+		if child._appearance != null or owner.window_appearance != preset or child.view != view \
+				or not is_same(original, owner.stock_edit_originals):
+			return "Utility preset closed or changed its owner"
+		issue = await LocalCheck.click(session, child, "@licences")
+		if not issue.is_empty(): return issue
+		if not child.licences_open(): return "Missing native licence window"
+		issue = await LocalCheck.click(session, child, "@back")
+		if not issue.is_empty(): return issue
+		if child.licences_open() or child.view != view or not is_same(original, owner.stock_edit_originals):
+			return "Licences replaced the settings owner"
+		result.utility = {"edited":true, "cancelled":true, "parent":view, "licences":true}
+	issue = await LocalCheck.find(session, child, field)
+	if not issue.is_empty(): return issue
+	issue = await LocalCheck.click(session, child, field)
+	if not issue.is_empty(): return issue
+	for tick in 30:
+		if owner.stock_values()[fact] != before: break
+		await session.process_frame
+	var preview: bool = owner.stock_values()[fact]
+	if preview == before or (not pregame and session.playing_options_blocks_gameplay() != preview):
+		return "The native setting did not preview " + fact
+	var water: Dictionary
+	if not pregame:
+		water = session._alloy_renderer.stats().waterNoise
+		if owner.water_quality_editable() or not owner.stock_shiny_water_available or water.shiny != owner.stock_shiny_water \
+				or not water.resident or water.failed or session._stock_water_factory != null or session._stock_water_installed_profile:
+			return "Missing native water before preview"
+		issue = await LocalCheck.find(session, child, "stock_shiny_water")
+		if not issue.is_empty(): return issue
+		issue = await LocalCheck.click(session, child, "stock_shiny_water")
+		if not issue.is_empty(): return issue
+		var changed: Dictionary = session._alloy_renderer.stats().waterNoise
+		if changed.shiny == water.shiny or changed.shiny != owner.stock_shiny_water or changed.id != water.id \
+				or changed.failed or not changed.resident: return "Missing live water preview"
+		result.settingWater = {"before":water.shiny, "preview":changed.shiny, "id":water.id}
+	issue = await LocalCheck.click(session, child, "@cancel")
+	if not issue.is_empty(): return issue
+	for tick in 90:
+		if not child.visible: break
+		await session.process_frame
+	if child.visible or child.view != 0 or not owner.stock_edit_originals.is_empty() or owner.stock_values()[fact] != before:
+		return "Game Options did not roll back " + fact
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"config_flags", view)
+	if not stale is String or not "Stale local Game Options" in stale: return "Retired settings accepted input"
+	if pregame:
+		var ui = menu.pregame
+		if not await session.await_pregame_page(ui, ui.options, "options") or not session.probe_pre_main_click(ui,"closebutton") \
+				or not await session.await_pregame_page(ui, ui.main, "main"):
+			return "Missing pregame parent after transaction"
+	else:
+		for tick in 90:
+			if menu.modal_lease.active and menu.native_frame.presented: break
+			await RenderingServer.frame_post_draw
+		var live: Dictionary = session._alloy_renderer.stats().nui
+		if not menu.modal_lease.active or not menu.native_frame.presented or live.windows != 4 \
+				or live.probe.modelSlots != 0 or live.pending != 0 or live.commands <= commands or live.submitted != submitted:
+			return "Server windows received local input or lost their owner"
+		var back: Dictionary = session._alloy_renderer.stats().waterNoise
+		if back.shiny != water.shiny or back.shiny != owner.stock_shiny_water or back.id != water.id \
+				or back.failed or not back.resident: return "Missing live water rollback"
+		result.settingWater.restored = back.shiny
+		result.settingWater.restoredId = back.id
+	result.config["pregame" if pregame else "playing"] = {"field":field, "view":view, "before":before,
+		"preview":preview, "restored":owner.stock_values()[fact], "stale":true, "serverWindows":0 if pregame else 4}
+	return ""
+
+func _check_local(pregame: bool) -> void:
+	_advance("config pregame" if pregame else "config playing", 35)
+	var issue := await _local_options(pregame)
+	if not issue.is_empty():
+		_fail(issue)
+		return
+	if pregame:
+		_advance("main menu")
+	else:
+		session.render_menu.dismiss()
+		_advance("resume model", 20)
+
 func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 	if step.begins_with("editor "):
 		_edit_trial(ui, native)
@@ -626,6 +765,9 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		result.menuHidden = true
 		result.hiddenSlots = probe.modelSlots
 		result.hiddenSwordTexture = probe.swordTexture
+		if _focused_trial:
+			_check_local(false)
+			return
 		session.render_menu.dismiss()
 		_advance("resume model", 20)
 		return
@@ -1223,6 +1365,22 @@ func _finish_nui() -> void:
 
 func _process(delta: float) -> void:
 	if session.closing: return
+	if step.begins_with("config "):
+		if Time.get_ticks_msec() >= deadline: _fail("Timeout in " + step)
+		return
+	if _focused_trial and step == "main menu" and not result.has("config") \
+			and session.report.get("startup_menu", {}).get("ready", false):
+		var menu = session.render_menu
+		if is_instance_valid(menu) and is_instance_valid(menu.pregame) and is_instance_valid(menu.pregame.main) \
+				and menu.pregame.main.is_visible_in_tree() and menu.pregame.main.button_admitted("optionsbutton"):
+			if not session.root.has_focus():
+				if Time.get_ticks_msec() >= deadline: _fail("No focus for private settings check")
+				session.root.unfocusable = false
+				session.root.grab_focus()
+				return
+			result.config = {}
+			_check_local(true)
+			return
 	if step in ["main menu", "multiplayer", "direct connect", "character chooser", "disconnect"]:
 		super._process(delta)
 		return

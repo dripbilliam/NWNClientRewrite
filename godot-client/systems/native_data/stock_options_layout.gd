@@ -179,36 +179,51 @@ const DEFAULTS := {
 	"mouse_scale": MouseCursor.SCALE_DEFAULT
 }
 
-static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false) -> Array:
+const HOST_PVP_INDEX := 1
+const PLAYER_NAME_MAX := 32
+
+# The declarations below are shared. Register field facts at the source of
+# each setting, before the optional Godot panel and its controls are built.
+var _register := false
+var _fields: Array = []
+var _page_start := 0
+var _section := ""
+var _section_id := ""
+
+func registrations(alloy_spellbook: bool, alloy_nameplates: bool) -> Array:
+	_register = true
+	_fields = []
+	_page_start = 0
+	pages(alloy_spellbook, alloy_nameplates)
+	_register = false
+	return _fields
+
+func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false) -> Array:
 	# The stock ConfigWindow registers values 1–4. A connected client
 	# has no in-process server for the stock change callback to update.
 	var difficulty := choice("host_difficulty", [["Easy", 1], ["Normal", 2], ["D&D Hardcore Rules", 3], ["Very Difficult", 4]])
 	difficulty.properties.disabled = true
 	var language := edit_row("Language", choice("language_override", GameLanguage.OPTIONS,
-		{"tooltip_text": "Applies when the client restarts."}))
-	language.children[0].id = "language_caption"
+		{"tooltip_text": "Applies when the client restarts."}), "language_caption")
 	var anti_aliasing := edit_row("Anti Aliasing", choice("msaa_samples",
-		WindowSettings.MSAA_SAMPLES.map(func(samples: int): return [str(samples), samples])))
-	anti_aliasing.children[0].id = "msaa_caption"
-	return [
+		WindowSettings.MSAA_SAMPLES.map(func(samples: int): return [str(samples), samples])), "msaa_caption")
+	var categories := [
 		page("Game", [
-			label("General"),
+			heading("General"),
 			setting("game.language.override", language, "Language"),
 			host_setting("ruleset.difficulty", "Difficulty", difficulty),
 			setting("game.gore", edit_row("Violence Level", choice("gore", ClientOptionsLayout.VIOLENCE_LABELS)), "Violence Level"),
 			setting("game.character-generation.show-pregenerated", edit_row("Show Pregenerated Characters",
 				check("show_pregenerated", "")), "Show Pregenerated Characters"),
-			setting("game.auto-pause.on-focus-loss.enabled", control("column", "", {}, [
-				control("check", "focus_loss", {"text": "Auto Pause on Focus Loss", "disabled": true}),
-				control("label", "focus_loss_reason", {"text": SINGLEPLAYER_REQUIRED})
-			]), "Auto Pause on Focus Loss", "", "singleplayer_only"),
+			setting("game.auto-pause.on-focus-loss.enabled", focus_loss_row(),
+				"Auto Pause on Focus Loss", "", "singleplayer_only"),
 			check("advanced_game", "Advanced"),
-			control("column", "advanced_game_controls", {}, [
+			group("advanced_game_controls", [
 				setting("game.language.codepage", edit_row("Codepage Override", choice("legacy_codepage",
 					[["", 0], ["cp1250", 1250], ["cp1251", 1251], ["cp1252", 1252]],
 					{"tooltip_text": "Applies when the client restarts."})), "Codepage Override")
 			]),
-			label("Ruleset"),
+			heading("Ruleset"),
 			host_setting("ruleset.show-challenge-ratings", "Show Challenge Ratings",
 				control("check", "host_challenge_ratings", {"disabled": true, "button_pressed": true})),
 			host_setting("ruleset.show-active-effects", "Show Active Effects",
@@ -222,7 +237,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			host_setting("ruleset.combat.sticky-modes", "Combat Sticky Modes",
 				control("check", "host_sticky_combat_modes", {"disabled": true})),
 			check("advanced_ruleset", "Advanced"),
-			control("column", "advanced_ruleset_controls", {}, [
+			group("advanced_ruleset_controls", [
 				host_setting("ruleset.encounters.always-reset", "Encounters Always Reset", check("host_encounters_always_reset", "")),
 				host_setting("ruleset.validate-spells", "Validate Spells", control("check", "host_validate_spells", {"button_pressed": true})),
 				host_integer("ruleset.combat.max-attack-bonus", "Combat Max Attack Bonus", "host_combat_max_attack_bonus", 20, 0, 255),
@@ -232,7 +247,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 				host_integer("ruleset.combat.max-ability-penalty", "Combat Max Ability Penalty", "host_combat_max_ability_penalty", 30, 0, 255),
 				host_integer("ruleset.combat.max-skill-bonus", "Combat Max Skill Bonus", "host_combat_max_skill_bonus", 50, 0, 255)
 			]),
-			label("Logging"),
+			heading("Logging"),
 			setting("game.log.chat.text.enabled", edit_row("Game Log Chat Text", check("log_speech_text", "")), "Game Log Chat Text", "Logging"),
 			setting("game.log.chat.all.enabled", edit_row("Game Log Chat All", check("log_chat_window", "")), "Game Log Chat All", "Logging"),
 			setting("game.log.chat.emotes.enabled", edit_row("Game Log Chat Emotes", check("log_emotes", "")), "Game Log Chat Emotes", "Logging"),
@@ -242,7 +257,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			host_setting("game.log.debug.scriptvm", "Game Log Debug Scriptvm",
 				check("host_debug_scriptvm", ""), "Debug Scriptvm"),
 			check("advanced_logging", "Advanced"),
-			control("column", "advanced_logging_controls", {}, [
+			group("advanced_logging_controls", [
 				host_setting("server.log.creature-deaths.enabled", "Server Log Creature Deaths", check("host_log_creature_deaths", ""),
 					"Log Creature Deaths Enabled"),
 				setting("server.log.rotation.enabled", edit_row("Server Log Rotation", check("log_rotation_enabled", "")),
@@ -252,17 +267,17 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 				setting("game.log.resman.lookup-failures.enabled", edit_row("Resman Lookup Failures Enabled",
 					check("log_resource_lookup_failures", "")), "Resman Lookup Failures Enabled", "Logging")
 			]),
-			label("Scripts"),
+			heading("Scripts"),
 			check("advanced_scripts", "Advanced"),
-			control("column", "advanced_scripts_controls", {}, [
+			group("advanced_scripts_controls", [
 				host_setting("nwscript.debugger.enabled", "Enabled", check("host_debugger_enabled", ""), "Nwscript Debugger Enabled"),
 				host_setting("nwscript.debugger.address", "Address",
 					control("edit", "host_debugger_address", {"text": "127.0.0.1", "custom_minimum_size": Vector2(190, 0)}), "Nwscript Debugger Address"),
 				host_integer("nwscript.debugger.port", "Port", "host_debugger_port", 5122, 1, 65535, "Nwscript Debugger Port")
 			]),
-			control("label", "sqlite_tracing_group", {"text": "SQLite Tracing"}),
+			heading("SQLite Tracing", "sqlite_tracing_group"),
 			check("advanced_sqlite_tracing", "Advanced"),
-			control("column", "advanced_sqlite_tracing_controls", {}, [
+			group("advanced_sqlite_tracing_controls", [
 				setting("sqlite3.trace.profile.enabled", edit_row("Sqlite3 Trace Profile Enabled",
 					check("sqlite_trace_profile_enabled", "")), "Sqlite3 Trace Profile Enabled", "SQLite Tracing"),
 				setting("sqlite3.trace.profile.threshold-msec", bounded_row("Sqlite3 Trace Profile Threshold Msec",
@@ -271,14 +286,14 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 				setting("sqlite3.trace.stmt.enabled", edit_row("Sqlite3 Trace Stmt Enabled",
 					check("sqlite_trace_statement_enabled", "")), "Sqlite3 Trace Stmt Enabled", "SQLite Tracing")
 			]),
-			control("label", "stock_tracy_group", {"text": "Tracy 0.10 (requires restart)"}),
+			heading("Tracy 0.10 (requires restart)", "stock_tracy_group"),
 			setting("instrumentation.tracy.enabled", edit_row("Enabled", check("stock_tracy_enabled", "")),
 				"Enabled", "Tracy"),
 			setting("instrumentation.tracy.port", edit_row("Port", number("stock_tracy_port", 1, 65535, 1)),
 				"Port", "Tracy"),
-			label("System"),
+			heading("System"),
 			check("advanced_system", "Advanced"),
-			control("column", "advanced_system_controls", {}, [
+			group("advanced_system_controls", [
 				host_setting("campaigndb.storage.compression.enabled", "Campaigndb Storage Compression",
 					control("check", "host_campaigndb_compression", {"button_pressed": true}), "Campaigndb Storage Compression Enabled"),
 				setting("taskmanager.threadpool.max-size", bounded_row("Max Threadpool Size",
@@ -288,9 +303,8 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			])
 		]),
 		page("Graphics", [
-			label("Graphics"),
-			control("row", "graphics_presets", {}, GraphicsPresets.IDS.map(func(preset: int):
-				return button("graphics_preset_%d" % preset, GRAPHICS_PRESET_CAPTIONS[preset], true))),
+			heading("Graphics"),
+			graphics_presets(),
 			setting("graphics.video.anti-aliasing.mode", anti_aliasing, "Anti Aliasing"),
 			setting("graphics.video.anisotropic-filtering.mode", edit_row("Video Anisotropic Filtering Mode",
 				choice("anisotropy", Anisotropy.LEVELS.map(func(value: int): return [str(value), value]))),
@@ -298,28 +312,26 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			setting("graphics.window.mode", edit_row("Window Mode",
 				choice("window_mode", [["Exclusive", WindowSettings.EXCLUSIVE],["Borderless", WindowSettings.BORDERLESS],["Windowed", WindowSettings.WINDOWED]])),
 				"Window Mode", "Graphics"),
-			setting("graphics.video.vsync.mode", control("column", "", {}, [
+			setting("graphics.video.vsync.mode", with_note(
 				edit_row("VSync Mode", choice("vsync_mode", [["Off", 0], ["On", 1], ["Adaptive", 2]])),
-				control("label", "vsync_fallback")
-			]), "VSync Mode"),
+				"vsync_fallback"), "VSync Mode"),
 			setting("graphics.gamma", bounded_row("Gamma", "gamma",
 				GammaPreference.MINIMUM, GammaPreference.MAXIMUM, GammaPreference.STEP)),
 			setting("graphics.exposure.value", bounded_row("Exposure", "exposure",
 				RenderSettings.EXPOSURE_MIN, RenderSettings.EXPOSURE_MAX, 0.01), "Exposure", "Graphics"),
 			setting("graphics.tonemap.mode", edit_row("Tone mapping",
 				choice("tone_mapping_mode", RenderSettings.TONE_MAPPING_LABELS)), "Tone mapping", "Graphics"),
-			control("label", "texture_animations_group", {"text": "Textures"}),
+			heading("Textures", "texture_animations_group"),
 			setting("graphics.texture-animations.enabled", edit_row("Enable Texture Animations(water,lava,etc.)",
 				check("texture_animations", ""), "texture_animations_caption"),
 				"Enable Texture Animations(water,lava,etc.)", "Textures"),
-			label("Lighting"),
+			heading("Lighting"),
 			setting("graphics.lighting.max-lights", edit_row("Lighting Max Lights",
 				choice("maximum_dynamic_lights", LightPolicy.MAXIMUM_LIGHT_CHOICES.map(func(value: int): return [str(value), value]))),
 				"Lighting Max Lights", "Lighting"),
-			setting("graphics.general.shader-quality", control("column", "", {}, [
+			setting("graphics.general.shader-quality", with_note(
 				edit_row("Shader Quality", choice("shader_quality", range(ShaderQuality.QUALITY_NAMES.size()).map(func(i: int): return [ShaderQuality.QUALITY_NAMES[i], i]))),
-				control("label", "shader_quality_capability")
-			]), "Shader Quality", "Lighting"),
+				"shader_quality_capability"), "Shader Quality", "Lighting"),
 			setting("graphics.effects.creature-environment-mapping", edit_row("Creature Environment Mapping",
 				check("creature_environment_mapping", ""), "creature_environment_mapping_label"), "Creature Environment Mapping", "Lighting"),
 			setting("graphics.shadows.environment.enabled", edit_row("Enable Environment Shadows",
@@ -333,8 +345,8 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			setting("graphics.effects.high-quality", edit_row("Visual Effects High Enabled",
 				check("high_quality_visuals", "")), "Visual Effects High Enabled", "Lighting"),
 			check("advanced_lighting", "Advanced Lighting"),
-			control("column", "advanced_lighting_controls", {}, advanced_lighting_rows()),
-			label("Tweaks"),
+			group("advanced_lighting_controls", advanced_lighting_rows()),
+			heading("Tweaks"),
 			setting("graphics.water.shiny", edit_row("Enable Shiny Water", check("stock_shiny_water", "")),
 				"Enable Shiny Water", "Tweaks"),
 			setting("debug.panel.visible", edit_row("Debug Panel Visibility", check("debug_selector_visible", "")),
@@ -354,7 +366,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			setting("graphics.tile-borders.enabled", edit_row("Enable Tile Border",
 				control("check", "tile_borders", {"tooltip_text": "Takes effect the next time an area loads."})), "Enable Tile Border"),
 			check("advanced_graphics", "Advanced"),
-			control("column", "advanced_graphics_controls", {}, [
+			group("advanced_graphics_controls", [
 				setting("graphics.experimental.render-cloaks", edit_row("Visible Cloaks", control("check", "render_cloaks", {
 					"tooltip_text": "Applies when a character model is built."})), "Visible Cloaks", "Render Cloaks"),
 				setting("graphics.experimental.render-grass-sorted", edit_row("Render Grass Sorted", check("stock_grass_sorted", "")),
@@ -362,39 +374,39 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 				setting("graphics.experimental.generate-plt-with-shaders", edit_row("Generate Plt With Shaders",
 					check("generate_plt_with_shaders", "")), "Generate Plt With Shaders", "Experimental")
 			]),
-			control("check", "advanced_framebuffer", {"text": "Advanced Frame-Buffer Effects"}),
-			control("column", "advanced_framebuffer_controls", {}, framebuffer_rows()),
-			control("column", "stock_lod_group", {}, [
-				label("LOD"),
+			heading("Advanced Frame-Buffer Effects", "advanced_framebuffer", true),
+			group("advanced_framebuffer_controls", framebuffer_rows()),
+			group("stock_lod_group", [
+				heading("LOD"),
 				setting("graphics.lod.enabled", edit_row("Enabled", check("lod_enabled", "")), "LOD Enabled", "LOD"),
 				setting("graphics.lod.scale-factor", bounded_row("Scale Factor", "lod_scale",
 					ModelLod.MINIMUM_SCALE, ModelLod.MAXIMUM_SCALE, 0.0), "LOD Scale Factor", "LOD"),
 				control("label", "stock_lod_status", {"autowrap_mode": TextServer.AUTOWRAP_WORD_SMART})
 			]),
-			control("label", "facelifts_group", {"text": "Facelifts"}),
+			heading("Facelifts", "facelifts_group"),
 			setting("graphics.facelifts.mode", edit_row("Facelifts Mode", choice("facelifts_mode", [
 				[Facelifts.NONE, 0], [Facelifts.DEFAULT, 1]
 			])), "Facelifts Mode", "Facelifts"),
-			label("Movies"),
+			heading("Movies"),
 			setting("graphics.movies.enabled", edit_row("Movies Enabled", check("movies_enabled", "")), "Movies Enabled", "Movies"),
 			setting("graphics.movies.intro.enabled", edit_row("Intro Movie", check("intro_movie_enabled", "")), "Intro Movie", "Movies"),
 			setting("graphics.intro.splash.enabled", edit_row("Startup Splash", control("check", "startup_splash", {
 				"tooltip_text": "Applies the next time the client starts."})), "Startup Splash", "Movies"),
-			label("Frame Limiter"),
+			heading("Frame Limiter"),
 			setting("graphics.framelimiter.enabled", edit_row("Frame Limiter Enabled", check("frame_limiter_enabled", "")), "Frame Limiter Enabled", "Frame Limiter"),
 			frame_limit_row("foreground", "Foreground Target FPS", "foreground_fps"),
 			frame_limit_row("background", "Background Target FPS", "background_fps"),
 			frame_limit_row("non-interactive", "Non-interactive Target FPS", "non_interactive_fps")
 		]),
 		page("UI", [
-			label("Mouse Cursor Scale Override"),
+			heading("Mouse Cursor Scale Override"),
 			setting("ui.mouse.scale.enabled", edit_row("Use Override",
 				control("check", "mouse_scale_enabled", {"tooltip_text": "Applies to the hardware cursor."})),
 				"Use Override", "Mouse Cursor Scale Override"),
 			setting("ui.mouse.scale.value", bounded_row("Cursor Scale", "mouse_scale",
 				MouseCursor.SCALE_MIN, MouseCursor.SCALE_MAX, 0.0, MouseCursor.SCALE_STEP), "Cursor Scale", "Mouse Cursor Scale Override"),
 		] + accessibility_rows() + [
-			label("Feedback"),
+			heading("Feedback"),
 			setting("ui.party.invite-popup.enabled", edit_row("Party Invite Popup Enabled",
 				control("check", "party_invite_popup", {"tooltip_text": "Applies when you next join a game."})),
 				"Party Invite Popup Enabled", "Feedback"),
@@ -422,7 +434,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			setting("ui.display-loadscreen-hints-in-chatlog", edit_row("Display Loadscreen Hints In Chatlog",
 				check("display_loadscreen_hints_in_chatlog", "")), "Display Loadscreen Hints In Chatlog", "Feedback"),
 			check("advanced_ui", "Advanced"),
-			control("column", "advanced_ui_controls", {}, [
+			group("advanced_ui_controls", [
 				setting("ui.chat.swear-filter.enabled", edit_row("Chat Swear Filter Enabled",
 					control("check", "chat_swear_filter_enabled", {"tooltip_text": "The connected server receives this preference."})),
 					"Chat Swear Filter Enabled", "Feedback"),
@@ -434,17 +446,17 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 					edit_row("Floating Damage Totals Color", control("edit", "damage_totals_color",
 						{"custom_minimum_size": Vector2(104, 0), "tooltip_text": "Enter an opaque RGB code such as #9999ff, then press Enter."})))
 			]),
-			label("Tooltips"),
+			heading("Tooltips"),
 			setting("ui.tooltip-delay", bounded_row("Tool Tip Delay", "tooltip_delay",
 				TooltipPreferences.MIN_USEC, TooltipPreferences.MAX_USEC, 1), "Tool Tip Delay"),
-			label("Sorting"),
+			heading("Sorting"),
 			setting("ui.chargen.sort-classes", edit_row("Sort Character Creation Classes",
 				check("sort_creation_classes", "")), "Sort Character Creation Classes", "Sorting"),
 		] + ([] if alloy_spellbook else [
 			setting("ui.spellbook.sort-spells", edit_row("Sort Spellbook Spells",
 				check("sort_spellbook_spells", "")), "Sort Spellbook Spells", "Sorting"),
 		]) + [
-			control("label", "radial_menu_group", {"text": "Radial Menu"}),
+			heading("Radial Menu", "radial_menu_group"),
 			setting("ui.radial.spellcasting.always-show-as-subradial", edit_row("Spellcasting Always Show As Subradial",
 				check("group_spells", "")), "Spellcasting Always Show As Subradial", "Radial Menu"),
 			setting("ui.radial.class-abilities.always-show-as-subradial", edit_row("Class Abilities Always Show As Subradial",
@@ -458,7 +470,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			setting("sound.3d.bias", bounded_row("2D/3D Bias", "sound_3d_bias", SoundOptions.MIN_BIAS, SoundOptions.MAX_BIAS, 0.0, 0.01), "2D/3D Bias")
 		]),
 		page("Input", [
-			label("Camera"),
+			heading("Camera"),
 			# Stock registration 0x1406b8a88 and dialog.tlk 7966, 7968, 5194, 7969.
 			setting("camera.mode", edit_row("Camera Mode:",
 				choice("camera_mode", [["Top Down", 1], ["Chase Cam", 0], ["Driving Camera Mode", 2]])), "Camera Mode:"),
@@ -471,32 +483,32 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 			setting("camera.dialog-zoom", edit_row("Enable Dialog Zoom",
 				check("dialog_zoom", "")), "Enable Dialog Zoom"),
 			check("advanced_camera", "Advanced"),
-			control("column", "advanced_camera_controls", {}, [
+			group("advanced_camera_controls", [
 				camera_limit_row("minPitch"),
 				camera_limit_row("maxPitch"),
 				camera_limit_row("minDist"),
 				camera_limit_row("maxDist")
 			]),
-			label("Mouse"),
+			heading("Mouse"),
 			setting("input.mouse.hardware-pointer", edit_row("Use Hardware Mouse Pointer",
 				check("hardware_mouse_pointer", "")), "Use Hardware Mouse Pointer"),
-			label("Keyboard"),
+			heading("Keyboard"),
 			setting("input.keyboard.shift-walk-mode-inverted", edit_row("Shift Walk Mode Inverted",
 				check("invert_shift_walk", "")), "Shift Walk Mode Inverted", "Invert Shift Walk/Run"),
 			check("advanced_input", "Advanced"),
-			control("column", "advanced_input_controls", {}, [
+			group("advanced_input_controls", [
 				setting("input.keyboard.tooltip-doubletap-threshold",
 					bounded_row("Tooltip Double-Tap Threshold", "tooltip_doubletap",
 						TooltipPreferences.Highlight.MIN_MS, TooltipPreferences.Highlight.MAX_MS, 1))
 			])
 		]),
 		page("Multiplayer", [
-			label("Client"),
+			heading("Client"),
 			setting("client.identity.name", edit_row("Player Name",
 				control("edit", "player_name", {"custom_minimum_size": Vector2(190, 0),
 					"tooltip_text": "Default name for new connections. A selected login profile or launch override supplies its own name."})), "Player Name"),
-			button("login_profiles", "Login Profiles…"),
-			label("Server"),
+			action("login_profiles", "Login Profiles…"),
+			heading("Server"),
 			label(HOST_REQUIRED),
 			host_setting("server.identity.name", "Server Name",
 				control("edit", "host_server_name", {"text": "Server", "editable": false,
@@ -528,7 +540,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 					"value": 40, "editable": false, "focus_mode": Control.FOCUS_NONE,
 					"custom_minimum_size": Vector2(110, 0)})),
 			check("advanced_multiplayer", "Advanced"),
-			control("column", "advanced_multiplayer_controls", {}, [
+			group("advanced_multiplayer_controls", [
 				host_setting("server.disallow-shouting", "Server Disallow Shouting",
 					control("check", "host_disallow_shouting", {"disabled": true, "button_pressed": false})),
 				host_setting("server.show-dm-join-messages", "Server Show Dm Join Messages",
@@ -561,7 +573,7 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 				host_integer("server.tweaks.game-obj-update-interval-loading", "Server Tweaks Game Obj Update Interval Loading",
 					"host_object_update_interval_loading", 20000, 0, 500000)
 			]),
-			label("Login"),
+			heading("Login"),
 			host_setting("server.login.player-password", "Player Password:",
 				control("edit", "host_player_password", {"custom_minimum_size": Vector2(190, 0)})),
 			host_setting("server.login.dm-password", "DM Password:",
@@ -570,21 +582,24 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 				control("number", "host_max_players", {"min_value": 1, "max_value": 255, "step": 1,
 					"value": 6, "editable": false, "focus_mode": Control.FOCUS_NONE,
 					"custom_minimum_size": Vector2(110, 0)})),
-			label("Autosave"),
+			heading("Autosave"),
 			host_setting("server.autosave.enabled", "Enabled", check("host_autosave_enabled", ""), "Autosave Enabled"),
 			host_integer("server.autosave.interval", "Interval", "host_autosave_interval", 5, 1, 30, "Autosave Interval"),
-			label("Vault Characters"),
+			heading("Vault Characters"),
 			host_setting("server.vault.mode", "Vault Characters",
 				choice("host_vault_mode", [["Server", 1], ["Local", 0]])),
 			check("advanced_vault", "Advanced"),
-			control("column", "advanced_vault_controls", {}, [
+			group("advanced_vault_controls", [
 				host_setting("server.vault.suppress-base", "Suppress Base", check("host_vault_suppress_base", ""), "Vault Suppress Base"),
 				host_setting("server.vault.sticky-player-names", "Sticky Player Names", check("host_vault_sticky_player_names", ""), "Vault Sticky Player Names"),
 				host_setting("server.vault.by-player-name", "By Player Name", check("host_vault_by_player_name", ""), "Vault By Player Name"),
 				host_setting("server.vault.backup-server-characters", "Backup Server Characters", check("host_vault_backup_server_characters", ""),
 					"Vault Backup Server Characters")
 			])
-		]),
+		])
+	]
+	if _register: return []
+	return categories + [
 		control("scroll", "", {"name": "Client Options", "horizontal_scroll_mode": ScrollContainer.SCROLL_MODE_DISABLED}, [
 			control("column", "client_options", {"size_flags_horizontal": Control.SIZE_EXPAND_FILL}, [
 				label("Client-only settings apply immediately.")
@@ -593,7 +608,43 @@ static func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false)
 		control("scroll", "debug_page", {"name": "Debug", "horizontal_scroll_mode": ScrollContainer.SCROLL_MODE_DISABLED})
 	]
 
-static func advanced_lighting_rows() -> Array:
+func heading(caption: String, id: String = "", toggle: bool = false) -> Dictionary:
+	if _register:
+		_section = caption
+		_section_id = id
+		return {}
+	if id.is_empty(): return label(caption)
+	return control("check" if toggle else "label", id, {"text": caption})
+
+func group(id: String, rows: Array) -> Dictionary:
+	return {} if _register else control("column", id, {}, rows)
+
+func action(id: String, caption: String, disabled: bool = false) -> Dictionary:
+	if _register:
+		_fields.append({"id":id, "kind":"action", "label":caption, "section":_section,
+			"section_id":_section_id, "search_fields":[caption]})
+		return {}
+	return button(id, caption, disabled)
+
+static func preset_action(preset: int) -> String:
+	return "graphics_preset_%d" % preset
+
+func graphics_presets() -> Dictionary:
+	var buttons: Array = []
+	for preset: int in GraphicsPresets.IDS:
+		buttons.append(action(preset_action(preset), GRAPHICS_PRESET_CAPTIONS[preset], true))
+	return {} if _register else control("row", "graphics_presets", {}, buttons)
+
+func focus_loss_row() -> Dictionary:
+	var caption := "Auto Pause on Focus Loss"
+	var editor := control("check", "focus_loss", {"text":caption, "disabled":true})
+	if _register: return edit_row(caption, editor)
+	return control("column", "", {}, [editor, control("label", "focus_loss_reason", {"text": SINGLEPLAYER_REQUIRED})])
+
+func with_note(row: Dictionary, note: String) -> Dictionary:
+	return row if _register else control("column", "", {}, [row, control("label", note)])
+
+func advanced_lighting_rows() -> Array:
 	var rows: Array = []
 	for field in ["light_cutoff_range", "light_max_intensity", "light_intensity_at_range"]:
 		var row: Dictionary = LightPolicy.CURVE_OPTIONS[field]
@@ -604,7 +655,7 @@ static func advanced_lighting_rows() -> Array:
 		edit_row(caption, check("stock_cast_all_shadow_types", "")), caption, "Advanced Lighting"))
 	return rows
 
-static func framebuffer_rows() -> Array:
+func framebuffer_rows() -> Array:
 	var result: Array = []
 	for field in ["hdr_bloom_enabled", "ssao_enabled", "contrast_enabled", "vibrance_enabled", "dof_enabled", "sharpen_enabled", "toon_enabled",
 		"contrast_intensity", "contrast_midpoint", "vibrance_amount", "dof_amount", "dof_deadzone",
@@ -620,9 +671,9 @@ static func framebuffer_rows() -> Array:
 		result.append(setting(row.section + "." + row.key, widget, row.label, "Advanced Frame-Buffer Effects"))
 	return result
 
-static func accessibility_rows() -> Array:
+func accessibility_rows() -> Array:
 	var rows := [
-		label("Accessibility"),
+		heading("Accessibility"),
 		setting(LargeDialogFont.KEY, edit_row("Use high resolution font", check("large_dialog_font", ""), "large_dialog_font_caption"),
 			"Use high resolution font", "Accessibility"),
 		setting(SecondStory.KEY, edit_row("Hide Second Story Tiles:", choice("second_story_mode", SecondStory.LABELS)),
@@ -658,21 +709,22 @@ static func accessibility_rows() -> Array:
 		var editor := control("edit", "spell_target_color_" + role,
 			{"custom_minimum_size":Vector2(104,0),"tooltip_text":"Enter #RRGGBB or #RRGGBBAA, then press Enter."})
 		colors.append(setting("graphics.spell-targeting-effect.color." + role, edit_row(caption,editor), caption, "Accessibility"))
-	rows.append(control("column", "advanced_accessibility_controls", {}, colors))
+	rows.append(group("advanced_accessibility_controls", colors))
 	return rows
 
-static func keyhole_row(field: String) -> Dictionary:
+func keyhole_row(field: String) -> Dictionary:
 	var row: Array = KEYHOLE_ROWS[field]
 	var caption: String = row[1]
 	var bounds: Vector2 = KeyholePolicy.BOUNDS.get(row[0], Vector2.ZERO)
 	var widget := edit_row(caption, check(field, "")) if bounds == Vector2.ZERO else bounded_row(caption, field, bounds.x, bounds.y, 0.0, 0.01)
 	return setting("graphics.keyholing." + row[0], widget, caption, "Accessibility")
 
-static func camera_limit_row(field: String) -> Dictionary:
+func camera_limit_row(field: String) -> Dictionary:
 	var entry: Dictionary=CameraLimits.DEFINITIONS[field]
 	return setting(entry.key,bounded_row(entry.label,field,entry.minimum,entry.maximum,0.0,0.01),entry.label)
 
-static func host_setting(key: String, caption: String, widget: Dictionary, search_caption: String = "") -> Dictionary:
+func host_setting(key: String, caption: String, widget: Dictionary, search_caption: String = "") -> Dictionary:
+	if _register: return setting(key, edit_row(caption, widget), caption, search_caption, "host_only")
 	widget.properties.tooltip_text = HOST_REQUIRED
 	widget.properties.focus_mode = Control.FOCUS_NONE
 	if widget.kind in ["edit", "number"]:
@@ -684,7 +736,7 @@ static func host_setting(key: String, caption: String, widget: Dictionary, searc
 		widget
 	]), caption, search_caption, "host_only")
 
-static func host_integer(key: String, caption: String, id: String, initial: int, minimum: int, maximum: int, search_caption: String = "") -> Dictionary:
+func host_integer(key: String, caption: String, id: String, initial: int, minimum: int, maximum: int, search_caption: String = "") -> Dictionary:
 	return host_setting(key, caption, control("number", id, {
 		"min_value": minimum, "max_value": maximum, "step": 1,
 		"value": initial, "custom_minimum_size": Vector2(110, 0)
@@ -729,8 +781,8 @@ static func definition(category_pages: Array) -> Array:
 	]
 
 # ConfigWindow uses the key, optional caption override, and translated caption.
-static func setting(key: String, widget: Dictionary, caption: String = "", caption_override: String = "", applicability: String = "client") -> Dictionary:
-	widget.id = key
+func setting(key: String, widget: Dictionary, caption: String = "", caption_override: String = "", applicability: String = "client") -> Dictionary:
+	if not _register: widget.id = key
 	widget.search_fields = [key, caption_override, caption]
 	widget.applicability = applicability
 	match applicability:
@@ -738,15 +790,46 @@ static func setting(key: String, widget: Dictionary, caption: String = "", capti
 		"singleplayer_only": widget.applicability_reason = SINGLEPLAYER_REQUIRED
 	if UNIMPLEMENTED_ROWS.has(key):
 		widget.unimplemented_reason = UNIMPLEMENTED_ROWS[key]
+	if _register:
+		widget.section = _section
+		widget.section_id = _section_id
+		_fields.append(widget)
+		return {}
 	return widget
 
-static func page(title: String, rows: Array) -> Dictionary:
+func page(title: String, rows: Array) -> Dictionary:
+	if _register:
+		for index in range(_page_start, _fields.size()):
+			_fields[index].page = title
+		_page_start = _fields.size()
+		_section = ""
+		_section_id = ""
+		return {}
 	return control("scroll", "", {"name": title, "horizontal_scroll_mode": ScrollContainer.SCROLL_MODE_DISABLED}, [
 		control("column", "", {"size_flags_horizontal": Control.SIZE_EXPAND_FILL}, rows)
 	])
 
-static func edit_row(caption: String, widget: Dictionary, caption_id: String = "") -> Dictionary:
+func edit_row(caption: String, widget: Dictionary, caption_id: String = "") -> Dictionary:
 	var field: String = widget.id
+	if _register:
+		var props: Dictionary = widget.properties
+		var fact := {"id":field, "label":caption, "caption_id":caption_id, "kind":widget.kind,
+			"help":props.get("tooltip_text", "")}
+		match widget.kind:
+			"edit":
+				fact.kind = "text"
+				fact.value = props.get("text", "")
+				if field == "player_name": fact.max = PLAYER_NAME_MAX
+			"check": fact.value = props.get("button_pressed", false)
+			"choice":
+				fact.choices = widget.items
+				fact.initial_index = HOST_PVP_INDEX if field == "host_pvp_mode" else 0
+			"number":
+				fact.min = float(props.min_value)
+				fact.max = float(props.max_value)
+				fact.step = float(props.step)
+				fact.value = props.get("value", 0)
+		return fact
 	return control("row", "", {}, [
 		control("label", caption_id, {"text": caption, "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
 		widget,
@@ -754,14 +837,17 @@ static func edit_row(caption: String, widget: Dictionary, caption_id: String = "
 		control("button", field + "_reset", {"text": "Reset", "tooltip_text": "Reset to default"})
 	])
 
-static func opaque_row(caption: String, field: String) -> Dictionary:
+func opaque_row(caption: String, field: String) -> Dictionary:
 	return edit_row(caption, control("edit", field,
 		{"custom_minimum_size": Vector2(104, 0), "tooltip_text": "Enter an opaque RGB code such as #4cffff, then press Enter."}))
 
-static func bounded_row(caption: String, id: String, minimum: float, maximum: float, step: float, drag_step: float = 0.0,
+func bounded_row(caption: String, id: String, minimum: float, maximum: float, step: float, drag_step: float = 0.0,
 		caption_id: String = "") -> Dictionary:
 	var widget := edit_row(caption, number(id, minimum, maximum, step), caption_id)
 	var stock_drag := drag_step > 0.0
+	if _register:
+		if stock_drag: widget.step = drag_step
+		return widget
 	if stock_drag: widget.children[1].properties.custom_arrow_step = drag_step
 	var slider := control("stock_slider" if stock_drag else "slider", id + "_slider", {
 		"min_value": minimum,
@@ -777,6 +863,6 @@ static func bounded_row(caption: String, id: String, minimum: float, maximum: fl
 static func number(id: String, minimum: float, maximum: float, step: float) -> Dictionary:
 	return control("number", id, {"min_value": minimum, "max_value": maximum, "step": step, "custom_minimum_size": Vector2(110, 0)})
 
-static func frame_limit_row(state: String, caption: String, field: String) -> Dictionary:
+func frame_limit_row(state: String, caption: String, field: String) -> Dictionary:
 	return setting("graphics.framelimiter." + state + ".target-fps",
 		bounded_row(caption, field, WindowSettings.FRAME_LIMIT_MIN, WindowSettings.FRAME_LIMIT_MAX, 1), caption, "Frame Limiter")

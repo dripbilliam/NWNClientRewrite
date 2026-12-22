@@ -566,6 +566,128 @@ internal static class NuiInputCheck
         Console.WriteLine("NUI heldpick/heldimage: two admissions, each 2/3, 0/0, 2/3, disconnected.");
     }
 
+    private static void CheckConfig(VkBackend vk, InstalledScene scene, NuklearContext owner, int view)
+    {
+        // The two stock Game registrations are local. No JsonWindow or server
+        // token participates in changing the draft or requesting cancellation.
+        const string field = "show_pregenerated", locked = "host_challenge_ratings";
+        static string Settings(bool value, bool covered = false, bool notices = false) => JsonSerializer.Serialize(new {
+            fields = new[] {
+                new { id = field, page = "Game", section = "General", label = "Show Pregenerated Characters",
+                      kind = "check", value, disabled = false, reset = true },
+                new { id = locked, page = "Game", section = "Ruleset", label = "Show Challenge Ratings",
+                      kind = "check", value = true, disabled = true, reset = false }
+            },
+            canSave = true, canCancel = true, covered,
+            licences = notices ? new { names = new[] { "Nuklear" }, body = "", selected = -1, external = false } : null
+        });
+
+        var window = new ConfigWindow();
+        nint ctx = owner.Live.Context;
+        string name = "ConfigWindow/" + view;
+        if (!GuiPass.Screen(out int width, out int height) || nk_window_find(ctx, name) != 0 ||
+            window.Flags != 0 || window.Next() != null)
+            throw new InvalidOperationException("Inherited a local settings window or event.");
+
+        void Draw()
+        {
+            window.DeliverInput(ctx);
+            nk_input_end(ctx);
+            try { window.Draw(ctx, width, height); }
+            finally { nk_input_begin(ctx); }
+            LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
+            if ((window.Flags & 1) == 0 || nk_window_find(ctx, name) == 0)
+                throw new InvalidOperationException("Missing native ConfigWindow after submission.");
+        }
+
+        (int X, int Y) Point(string id)
+        {
+            var b = window.BoundsFor(id);
+            int x = (int)(b.X + b.W / 2), y = (int)(b.Y + b.H / 2);
+            if (b.W <= 0 || b.H <= 0 || !window.Pointer(ctx, x, y, -1, false, 0))
+                throw new InvalidOperationException($"No native Game Options hit for {id}.");
+            return (x, y);
+        }
+
+        void Click(string id)
+        {
+            var (x, y) = Point(id);
+            foreach (bool down in new[] { true, false })
+            {
+                if (!window.Pointer(ctx, x, y, Left, down, 0))
+                    throw new InvalidOperationException($"Game Options lost {id} input.");
+                Draw();
+            }
+        }
+
+        void Expect(string id, JsonValueKind kind)
+        {
+            using var message = JsonDocument.Parse(window.Next() ??
+                throw new InvalidOperationException($"Missing Game Options {id} event."));
+            var root = message.RootElement;
+            if (root.GetProperty("id").GetString() != id || root.GetProperty("value").ValueKind != kind ||
+                window.Next() != null)
+                throw new InvalidOperationException($"Unexpected or duplicate Game Options event for {id}.");
+        }
+
+        void RetireInput()
+        {
+            window.CancelInput(ctx);
+            LiveArea.CheckNuiSubmission(vk, scene, owner, populated: false);
+            if (window.Flags != 0 || window.BoundsFor(field).W != 0 || window.Next() != null ||
+                nk_input_is_mouse_down(nwn_nui_input(ctx), Left) != 0 || nk_window_find(ctx, name) != 0)
+                throw new InvalidOperationException("The local settings window retained stale input or a native window.");
+        }
+
+        nk_input_begin(ctx);
+        window.Accept(ctx, view, Settings(true));
+        Draw();
+        if (window.Next() != null || window.Pointer(ctx, 0, 0, -1, false, 0))
+            throw new InvalidOperationException("Game Options activated on admission or captured an outside hit.");
+        Click(locked);
+        if (window.Next() != null) throw new InvalidOperationException("A host-only setting changed.");
+        Click(field);
+        Expect(field, JsonValueKind.False);
+        window.Accept(ctx, view, Settings(false));
+        Draw();
+
+        // Cover between receiving a press and submitting it to Nuklear.
+        var (x, y) = Point("@reset/" + field);
+        if (!window.Pointer(ctx, x, y, Left, true, 0) || (window.Flags & 4) == 0)
+            throw new InvalidOperationException("No captured settings reset press.");
+        window.Accept(ctx, view, Settings(false, covered: true));
+        if (!window.Covered) throw new InvalidOperationException("Game Options ignored coverage.");
+        RetireInput();
+        if (window.Pointer(ctx, x, y, Left, false, 0))
+            throw new InvalidOperationException("A covered settings window accepted a release.");
+        window.Accept(ctx, view, Settings(false));
+        Draw();
+        if (window.Next() != null) throw new InvalidOperationException("Covered reset replayed after uncovering.");
+        // Revoke a submitted action not yet received by the preferences owner.
+        Click("@save");
+        window.CancelInput(ctx);
+        if (window.Next() != null) throw new InvalidOperationException("Save survived input cancellation.");
+        Draw();
+        (x, y) = Point("@licences");
+        if (!window.Pointer(ctx, x, y, Left, true, 0)) throw new InvalidOperationException("Missing notices hit.");
+        Draw();
+        if (nk_input_is_mouse_down(nwn_nui_input(ctx), Left) == 0)
+            throw new InvalidOperationException("Missing delivered native press.");
+        Expect("@licences", JsonValueKind.Null);
+        window.Accept(ctx, view, Settings(false, notices: true));
+        if (nk_input_is_mouse_down(nwn_nui_input(ctx), Left) != 0 || window.Flags != 0)
+            throw new InvalidOperationException("Notices inherited a native press.");
+        Draw();
+        Click("@back");
+        Expect("@back", JsonValueKind.Null);
+        window.Accept(ctx, view, Settings(false));
+        Draw();
+        Click("@cancel");
+        Expect("@cancel", JsonValueKind.Null);
+        RetireInput();
+        Console.WriteLine($"NUI ConfigWindow view={view} change=1 disabled=0 covered-reset=0 inherited-press=0 notices=1 cancel=1 retired=clean");
+    }
+
     private static void VerifyOwners(VkBackend vk, InstalledScene scene, JsonDocument jui, JsonDocument child,
                                      NuklearContext first, NuklearContext second)
     {
@@ -587,6 +709,7 @@ internal static class NuiInputCheck
             if (NuiHitTest.TryGet(out _) || !NuiHitTest.TakeWindowGone())
                 throw new InvalidOperationException("CX retained the previous window or pointer hit.");
             LiveArea.CheckNuiSubmission(vk, scene, owner, populated: false);
+            CheckConfig(vk, scene, owner, owner == first ? 1 : 2);
             owner.Dispose();
             if (RustHost.NuiCxArmed || ServerPolicy.Count != 0 ||
                 Capabilities.Collect("0").Any(p => p.Name == "cx_cap_policy"))

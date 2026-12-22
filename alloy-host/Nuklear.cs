@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace NWNAnalog.AlloyHost;
 
 // Direct calls into our Nuklear input context. CX consumes the native queue.
-internal static class Nuklear
+internal static unsafe class Nuklear
 {
     private const string Lib = NuklearContext.Library;
     internal const uint Border = 1, Movable = 2, Scalable = 4, Closable = 8, Minimizable = 16, Title = 64;
@@ -54,6 +54,18 @@ internal static class Nuklear
     [DllImport(Lib)] internal static extern void nk_layout_row_template_end(nint context);
     [DllImport(Lib)] internal static extern int nk_group_begin(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, uint flags);
     [DllImport(Lib)] internal static extern void nk_group_end(nint context);
+    [DllImport(Lib)] internal static extern int nk_checkbox_label(nint ctx,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string label, int* active);
+    [DllImport(Lib)] internal static extern int nk_slider_float(nint ctx, float min, float* value, float max, float step);
+    [DllImport(Lib)] internal static extern int nk_combo_begin_label(nint ctx,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string label, Scroll size);
+    [DllImport(Lib)] internal static extern int nk_combo_item_label(nint ctx,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string label, uint alignment);
+    [DllImport(Lib)] internal static extern void nk_combo_end(nint ctx);
+    [DllImport(Lib)] internal static extern uint nk_edit_string(nint ctx, uint flags,
+        byte* buffer, int* length, int max, nint filter);
+    [DllImport(Lib)] internal static extern void nk_edit_unfocus(nint ctx);
+    [DllImport(Lib)] internal static extern Bounds nk_window_get_content_region(nint ctx);
     [DllImport(Lib)] internal static extern void nk_spacer(nint context);
     [DllImport(Lib)] internal static extern void nk_widget_disable_begin(nint context);
     [DllImport(Lib)] internal static extern void nk_widget_disable_end(nint context);

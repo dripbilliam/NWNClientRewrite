@@ -3,21 +3,7 @@ extends "res://systems/draggable_panel.gd"
 signal applied(value: Dictionary)
 
 const Preset = preload("res://systems/native_data/window_appearance.gd")
-const LABELS = {
-	"dialogue": {
-		"width": "Width", "height": "Maximum height",
-		"placement": ["Placement", ["Remember last position", "Top left", "Top center", "Center", "Bottom center"]],
-		"portrait": ["Portrait", ["Left", "Compact", "Hidden", "Right"]],
-		"numbers": "Show reply numbers", "gutter": "Reply number gutter", "reply_gap": "Reply spacing",
-		"outline": "Text outline", "transition": "Fade in when opening",
-	},
-	"windows": {
-		"palette": ["Palette", ["Original", "Slate", "High contrast", "Amber"]],
-		"font": ["Font", ["Original", "Sans serif", "Serif", "Monospace"]],
-		"opacity": "Panel opacity (%)", "snap": "Snap spacing (0 disables)",
-		"tooltip_delay": "Tooltip delay (ms, -1 uses the current delay)",
-	},
-}
+const LABELS = Preset.LABELS
 var fields: Dictionary = {}
 var enabled: CheckBox
 var preset_text: TextEdit
@@ -34,7 +20,7 @@ func setup(path: String) -> void:
 	scroll.add_child(fields_host)
 
 	enabled = CheckBox.new()
-	enabled.text = "Enable custom window appearance"
+	enabled.text = Preset.ENABLE_LABEL
 	fields_host.add_child(enabled)
 	for section in ["dialogue", "windows"]:
 		var title := Label.new()

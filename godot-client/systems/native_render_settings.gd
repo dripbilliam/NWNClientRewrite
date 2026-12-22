@@ -648,12 +648,16 @@ var profile_toggle: CheckBox
 var performance: RichTextLabel
 var sections: VBoxContainer
 var client_option_nodes: Dictionary
+const ClientActions = preload("res://systems/native_data/client_option_actions.gd")
+var native_config := false
+var combined_backpack_available := false
+var reduced_flash_available := true
 
 func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
 	preference_path=preferences
 	stock_offline_replay=offline_replay
 	var arguments:=OS.get_cmdline_user_args()
-	var combined_backpack_available:=arguments.has("--combined-backpack=on") or arguments.has("--combined-backpack")
+	combined_backpack_available = arguments.has("--combined-backpack=on") or arguments.has("--combined-backpack")
 	var config:=ConfigFile.new(); config.load(preference_path)
 	var saved_tracy: Variant = config.get_value("instrumentation.tracy", "enabled", false)
 	var saved_tracy_port: Variant = config.get_value("instrumentation.tracy", "port", 8086)
@@ -945,6 +949,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	gamma_value = GammaPreference.clean(config.get_value("rendering", "gamma", GammaPreference.DEFAULT))
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
+	if native_config: fov_degrees = roundf(fov_degrees)
 	var saved_shadows: Variant=config.get_value("rendering","creature_shadow_detail",2)
 	creature_shadow_detail=int(saved_shadows) if (saved_shadows is int or saved_shadows is float) and is_finite(float(saved_shadows)) and saved_shadows in [0,1,2] else 2
 	for key in radial_preferences:
@@ -1048,6 +1053,11 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("rendering","compact_scenery",false)
 	compact_scenery_enabled=value if value is bool else false
 	if static_parts_requested in ["compact","separate"]: compact_scenery_enabled=static_parts_requested=="compact"
+	if native_config:
+		settings_path = layout
+		hide()
+		return
+	var actions := ClientActions.register(self)
 	configure("Client Options","native-render-settings",Vector2(220,100),layout)
 	apply_native_theme(MenuStyle.base_theme())
 	# The standalone owner scrolls this same content. Game Options moves the
@@ -1065,43 +1075,34 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	client_option_nodes = built.nodes
 	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
 	input_block_toggle.set_pressed_no_signal(block_gameplay_input_in_options)
-	input_block_toggle.toggled.connect(set_block_gameplay_input_in_options)
+	input_block_toggle.toggled.connect(actions.block_gameplay_input_in_options)
 	var dust_light_bounds_toggle: CheckBox = built.nodes.show_dust_light_bounds_toggle
 	dust_light_bounds_toggle.set_pressed_no_signal(show_dust_light_bounds)
-	dust_light_bounds_toggle.toggled.connect(set_show_dust_light_bounds)
+	dust_light_bounds_toggle.toggled.connect(actions.show_dust_light_bounds)
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
 		if _cx_owns_toggle(key): continue
 		var toggle: CheckBox = built.nodes[key + "_toggle"]
 		toggle.set_pressed_no_signal(bool(get(key)))
-		toggle.toggled.connect(_set_client_feature_toggle.bind(key))
-	built.nodes.arelith_door_block_pick_toggle.toggled.connect(set_arelith_door_block_pick)
-	built.nodes.arelith_door_block_bash_toggle.toggled.connect(set_arelith_door_block_bash)
+		toggle.toggled.connect(actions[key])
+	built.nodes.arelith_door_block_pick_toggle.toggled.connect(actions.arelith_door_block_pick)
+	built.nodes.arelith_door_block_bash_toggle.toggled.connect(actions.arelith_door_block_bash)
 	_refresh_arelith_door_character_controls()
 	var hilite_style_select: OptionButton = built.nodes.hilite_style_select
 	hilite_style_select.select(HILITE_STYLE_VALUES.find(hilite_style))
-	hilite_style_select.item_selected.connect(func(index: int): set_hilite_style(HILITE_STYLE_VALUES[index]))
-	built.nodes.window_appearance_button.pressed.connect(func(): window_appearance_requested.emit())
+	hilite_style_select.item_selected.connect(func(index: int): actions.hilite_style.call(HILITE_STYLE_VALUES[index]))
+	built.nodes.window_appearance_button.pressed.connect(actions.window_appearance)
 	var spatial_mode: OptionButton = built.nodes.spatial_audio_mode_select
 	spatial_mode.select(spatial_mode.get_item_index(spatial_audio_mode))
-	spatial_mode.item_selected.connect(func(index: int):
-		spatial_audio_mode = spatial_mode.get_item_id(index)
-		persist("spatial_audio_mode", spatial_audio_mode, "enhancements")
-		area_mix_changed.emit())
+	spatial_mode.item_selected.connect(func(index: int): actions.spatial_audio_mode.call(spatial_mode.get_item_id(index)))
 	for field: String in spatial_audio_effects:
 		var control: CheckBox = built.nodes["spatial_audio_" + field]
 		control.set_pressed_no_signal(spatial_audio_effects[field])
-		control.toggled.connect(func(enabled: bool):
-			spatial_audio_effects[field] = enabled
-			persist("spatial_audio_" + field, enabled, "enhancements")
-			area_mix_changed.emit())
+		control.toggled.connect(actions["spatial_audio_" + field])
 	var crossfade_control: SpinBox = built.nodes.audio_crossfade_duration_control
 	crossfade_control.suffix = " s"
 	crossfade_control.get_line_edit().tooltip_text = crossfade_control.tooltip_text
 	crossfade_control.set_value_no_signal(audio_crossfade_duration)
-	crossfade_control.value_changed.connect(func(duration: float):
-		audio_crossfade_duration = duration
-		persist("audio_crossfade_duration", duration, "enhancements")
-		area_mix_changed.emit())
+	crossfade_control.value_changed.connect(actions.audio_crossfade_duration)
 	if not alloy_interact:
 		nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
 		target_options.bind(built.nodes, target_selection, set_target_selection, alloy_spellbook)
@@ -1122,18 +1123,12 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	ambience_control.suffix = "%"
 	ambience_control.get_line_edit().tooltip_text = ambience_control.tooltip_text
 	ambience_control.set_value_no_signal(roundf(audio_ambience_gain * 100.0))
-	ambience_control.value_changed.connect(func(percent: float):
-		audio_ambience_gain = percent / 100.0
-		persist("audio_ambience_gain", audio_ambience_gain, "enhancements")
-		area_mix_changed.emit())
+	ambience_control.value_changed.connect(actions.audio_ambience_gain)
 	var spacing_control: SpinBox = built.nodes.quickbar_slot_spacing_control
 	spacing_control.suffix = " px"
 	spacing_control.get_line_edit().tooltip_text = spacing_control.tooltip_text
 	spacing_control.set_value_no_signal(quickbar_slot_spacing)
-	spacing_control.value_changed.connect(func(spacing: float):
-		quickbar_slot_spacing = spacing
-		persist("quickbar_slot_spacing", spacing, "enhancements")
-		quickbar_layout_changed.emit(quickbar_banks, quickbar_side_by_side))
+	spacing_control.value_changed.connect(actions.quickbar_slot_spacing)
 	sections = built.nodes.sections
 	var headings: Array[Label] = []
 	sections.add_theme_constant_override("separation", 12)
@@ -1145,46 +1140,46 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		if key=="submenu_previews": continue # Migrate the former Boolean, no duplicate control.
 		if radial_preferences[key] is int:
 			var choice: OptionButton=built.nodes["radial_"+str(key)]; choice.select(int(radial_preferences[key])); radial_choices[key]=choice
-			choice.item_selected.connect(set_radial_preference.bind(key)); continue
+			choice.item_selected.connect(actions["radial_" + key]); continue
 		var toggle: CheckBox=built.nodes["radial_"+str(key)]; toggle.set_pressed_no_signal(bool(radial_preferences[key]))
 		radial_toggles[key]=toggle
-		toggle.toggled.connect(set_radial_preference.bind(key))
+		toggle.toggled.connect(actions["radial_" + key])
 	tooltip_delay_control=built.nodes.tooltip_delay_control; tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
-	tooltip_delay_control.value_changed.connect(set_tooltip_delay)
+	tooltip_delay_control.value_changed.connect(actions.tooltip_delay)
 	tooltip_doubletap_control=built.nodes.tooltip_doubletap_control; tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
-	tooltip_doubletap_control.value_changed.connect(set_tooltip_doubletap)
+	tooltip_doubletap_control.value_changed.connect(actions.tooltip_doubletap)
 	hide_host_and_single_player_options_toggle = built.nodes.hide_host_and_single_player_options_toggle
 	hide_host_and_single_player_options_toggle.set_pressed_no_signal(hide_host_and_single_player_options)
-	hide_host_and_single_player_options_toggle.toggled.connect(set_hide_host_and_single_player_options)
+	hide_host_and_single_player_options_toggle.toggled.connect(actions.hide_host_and_single_player_options)
 	native_window_placement_toggle = built.nodes.native_window_placement_toggle
 	native_window_placement_toggle.set_pressed_no_signal(native_window_placement)
-	native_window_placement_toggle.toggled.connect(set_native_window_placement)
+	native_window_placement_toggle.toggled.connect(actions.native_window_placement)
 	manual_minimap_placement_toggle = built.nodes.manual_minimap_placement_toggle
 	manual_minimap_placement_toggle.set_pressed_no_signal(manual_minimap_placement)
 	manual_minimap_placement_toggle.disabled = not native_window_placement
-	manual_minimap_placement_toggle.toggled.connect(set_manual_minimap_placement)
+	manual_minimap_placement_toggle.toggled.connect(actions.manual_minimap_placement)
 	show_world_while_loading_toggle = built.nodes.show_world_while_loading_toggle
 	show_world_while_loading_toggle.set_pressed_no_signal(show_world_while_loading)
-	show_world_while_loading_toggle.toggled.connect(set_show_world_while_loading)
+	show_world_while_loading_toggle.toggled.connect(actions.show_world_while_loading)
 	built.nodes.show_world_while_loading_reset.pressed.connect(set_show_world_while_loading.bind(DEFAULT_SHOW_WORLD_WHILE_LOADING))
 	client_ui_scale_select = built.nodes.client_ui_scale_select
-	client_ui_scale_select.item_selected.connect(func(index: int): set_client_ui_scale(float(client_ui_scale_select.get_item_id(index)) / 1000.0))
+	client_ui_scale_select.item_selected.connect(func(index: int): actions.client_ui_scale.call(float(client_ui_scale_select.get_item_id(index)) / 1000.0))
 	refresh_client_ui_scale()
 	dialog_text_shadow_toggle = built.nodes.dialog_text_shadow_toggle
 	dialog_text_shadow_toggle.set_pressed_no_signal(dialog_text_shadow)
 	dialog_text_shadow_thickness_select = built.nodes.dialog_text_shadow_thickness_select
 	dialog_text_shadow_thickness_select.select(dialog_text_shadow_thickness_select.get_item_index(dialog_text_shadow_thickness))
 	dialog_text_shadow_thickness_select.disabled = not dialog_text_shadow
-	dialog_text_shadow_toggle.toggled.connect(func(enabled: bool): set_dialog_text_shadows(enabled, dialog_text_shadow_thickness))
+	dialog_text_shadow_toggle.toggled.connect(actions.dialog_text_shadow)
 	dialog_text_shadow_thickness_select.item_selected.connect(func(index: int):
-		set_dialog_text_shadows(dialog_text_shadow, dialog_text_shadow_thickness_select.get_item_id(index)))
+		actions.dialog_text_shadow_thickness.call(dialog_text_shadow_thickness_select.get_item_id(index)))
 	gamma_control=built.nodes.gamma_control; gamma_control.set_value_no_signal(gamma_value)
-	gamma_control.value_changed.connect(set_gamma)
+	gamma_control.value_changed.connect(actions.gamma)
 	fov_value=built.nodes.fov_value;fov_reset=built.nodes.fov_reset
 	fov_control=HSlider.new();fov_control.min_value=CameraFov.MIN_DEGREES;fov_control.max_value=CameraFov.MAX_DEGREES;fov_control.step=1;fov_control.size_flags_horizontal=Control.SIZE_EXPAND_FILL;fov_control.custom_minimum_size.x=120;fov_control.tooltip_text="Vertical angle. Original gameplay camera:45°. Wider angles show more of the world."
 	built.nodes.fov_row.add_child(fov_control);built.nodes.fov_row.move_child(fov_control,1)
 	fov_control.set_value_no_signal(fov_degrees);fov_degrees=fov_control.value;fov_value.text="%d°"%roundi(fov_degrees)
-	fov_control.value_changed.connect(set_fov_degrees)
+	fov_control.value_changed.connect(actions.fov_degrees)
 	fov_reset.pressed.connect(func():set_fov_degrees(CameraFov.DEFAULT_DEGREES))
 	particles_toggle=built.nodes.particles_toggle
 	tile_borders_toggle=built.nodes.tile_borders_toggle
@@ -1192,19 +1187,19 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	gore_select=built.nodes.gore_select
 	profile_toggle=built.nodes.profile_toggle
 	entity_inspector_button=built.nodes.entity_inspector_button
-	built.nodes.login_profiles_button.pressed.connect(func():login_profiles_requested.emit())
-	built.nodes.chat_settings_button.pressed.connect(func():chat_settings_requested.emit())
-	var portable_launcher:=OS.get_environment("NWN_PORTABLE_LAUNCHER")
-	if not portable_launcher.is_empty() and FileAccess.file_exists(portable_launcher):
+	built.nodes.login_profiles_button.pressed.connect(actions.login_profiles)
+	built.nodes.chat_settings_button.pressed.connect(actions.chat_settings)
+	if ClientActions.backup_available():
 		var backup_button:=Button.new()
 		backup_button.text="Back up NWN Documents…"
 		var settings_column: Node=built.nodes.login_profiles_button.get_parent()
 		settings_column.add_child(backup_button)
 		settings_column.move_child(backup_button,built.nodes.chat_settings_button.get_index()+1)
 		backup_button.pressed.connect(func():
-			if OS.create_process(portable_launcher,PackedStringArray(["--backup"]),false)<0:
+			var failure := ClientActions.backup()
+			if not failure.is_empty():
 				var dialog:=AcceptDialog.new()
-				dialog.dialog_text="Could not open the backup window."
+				dialog.dialog_text=failure
 				dialog.confirmed.connect(dialog.queue_free)
 				dialog.canceled.connect(dialog.queue_free)
 				add_child(dialog)
@@ -1216,118 +1211,75 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	var pickup_toggle: CheckBox=built.nodes.inventory_click_pickup_toggle
 	pickup_toggle.set_pressed_no_signal(inventory_click_pickup)
 	pickup_toggle.tooltip_text="Click an item to hold it. Click a backpack tab to switch pages while holding it. Right-click or Esc cancels."
-	pickup_toggle.toggled.connect(func(enabled: bool):
-		inventory_click_pickup=enabled
-		var saved:=ConfigFile.new()
-		saved.load(preference_path)
-		saved.set_value("interface","inventory_click_pickup",enabled)
-		saved.save(preference_path)
-		inventory_click_pickup_changed.emit(enabled))
+	pickup_toggle.toggled.connect(actions.inventory_click_pickup)
 	if combined_backpack_available:
 		var backpack_toggle: CheckBox=built.nodes.combined_backpack_toggle
 		var loot_choice: OptionButton=built.nodes.loot_placement
 		loot_choice.select(loot_placement)
 		loot_choice.disabled=not combined_backpack
-		loot_choice.item_selected.connect(func(placement: int):
-			loot_placement=placement
-			var saved:=ConfigFile.new()
-			saved.load(preference_path)
-			saved.set_value("enhancements","loot_placement",placement)
-			saved.save(preference_path)
-			loot_placement_changed.emit(placement))
+		loot_choice.item_selected.connect(actions.loot_placement)
 		backpack_toggle.set_pressed_no_signal(combined_backpack)
 		backpack_toggle.tooltip_text="Opening inventory shows all six backpack pages together, with collapsible equipment."
 		backpack_toggle.toggled.connect(func(enabled: bool):
-			combined_backpack=enabled
-			loot_choice.disabled=not enabled
-			var saved:=ConfigFile.new()
-			saved.load(preference_path)
-			saved.set_value("enhancements","combined_backpack",enabled)
-			saved.save(preference_path)
-			combined_backpack_changed.emit(enabled))
+			loot_choice.disabled = not enabled
+			actions.combined_backpack.call(enabled))
 	var drawer_toggle: CheckBox=built.nodes.drawer_context_menu_toggle
 	drawer_toggle.set_pressed_no_signal(drawer_context_menu)
 	drawer_toggle.tooltip_text="List right-click actions in a drawer. Click an action with an arrow to open its submenu."
-	drawer_toggle.toggled.connect(func(enabled: bool):
-		drawer_context_menu=enabled
-		var saved:=ConfigFile.new()
-		saved.load(preference_path)
-		saved.set_value("enhancements","drawer_context_menu",enabled)
-		saved.save(preference_path)
-		drawer_context_menu_changed.emit(enabled))
+	drawer_toggle.toggled.connect(actions.drawer_context_menu)
 	var quickbar_banks_select: OptionButton=built.nodes.quickbar_banks_select
 	var quickbar_side_toggle: CheckBox=built.nodes.quickbar_side_by_side_toggle
 	quickbar_banks_select.select(quickbar_banks_select.get_item_index(quickbar_banks))
 	quickbar_side_toggle.set_pressed_no_signal(quickbar_side_by_side)
 	quickbar_side_toggle.disabled=quickbar_banks==1
 	quickbar_banks_select.item_selected.connect(func(index: int):
-		quickbar_banks=quickbar_banks_select.get_item_id(index)
-		quickbar_side_toggle.disabled=quickbar_banks==1
-		persist("quickbar_banks",quickbar_banks,"enhancements")
-		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
-	quickbar_side_toggle.toggled.connect(func(enabled: bool):
-		quickbar_side_by_side=enabled
-		persist("quickbar_side_by_side",enabled,"enhancements")
-		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+		var count := quickbar_banks_select.get_item_id(index)
+		quickbar_side_toggle.disabled = count == 1
+		actions.quickbar_banks.call(count))
+	quickbar_side_toggle.toggled.connect(actions.quickbar_side_by_side)
 	var quickbar_labels_select: OptionButton=built.nodes.quickbar_labels_select
 	quickbar_labels_select.select(quickbar_labels_select.get_item_index(1 if quickbar_labels_always else 0))
 	quickbar_labels_select.item_selected.connect(func(index: int):
-		quickbar_labels_always=quickbar_labels_select.get_item_id(index)==1
-		persist("quickbar_labels_always",quickbar_labels_always,"enhancements")
-		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+		actions.quickbar_labels_always.call(quickbar_labels_select.get_item_id(index)))
 	var quickbar_scale_control: SpinBox=built.nodes.quickbar_scale_control
 	quickbar_scale_control.suffix="%"
 	quickbar_scale_control.get_line_edit().tooltip_text = quickbar_scale_control.tooltip_text
 	quickbar_scale_control.set_value_no_signal(roundf(quickbar_scale*100.0))
-	quickbar_scale_control.value_changed.connect(func(percent: float):
-		quickbar_scale=percent/100.0
-		persist("quickbar_scale",quickbar_scale,"enhancements")
-		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	quickbar_scale_control.value_changed.connect(actions.quickbar_scale)
 	var quickbar_lock_slots_toggle: CheckBox=built.nodes.quickbar_lock_slots_toggle
 	quickbar_lock_slots_toggle.set_pressed_no_signal(quickbar_lock_slots)
-	quickbar_lock_slots_toggle.toggled.connect(func(enabled: bool):
-		quickbar_lock_slots=enabled
-		persist("quickbar_lock_slots",enabled,"enhancements")
-		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	quickbar_lock_slots_toggle.toggled.connect(actions.quickbar_lock_slots)
 	var quickbar_position_lock_toggle: CheckBox=built.nodes.quickbar_position_lock_toggle
 	quickbar_position_lock_toggle.set_pressed_no_signal(quickbar_position_locked)
-	quickbar_position_lock_toggle.toggled.connect(func(enabled: bool):
-		quickbar_position_locked=enabled
-		persist("quickbar_position_locked",enabled,"enhancements")
-		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	quickbar_position_lock_toggle.toggled.connect(actions.quickbar_position_locked)
 	quickbar_position_reset=built.nodes.quickbar_position_reset
 	quickbar_position_reset.disabled=not _has_quickbar_position()
-	quickbar_position_reset.pressed.connect(_reset_quickbar_position)
+	quickbar_position_reset.pressed.connect(actions.quickbar_position_reset)
 	inventory_background_select=built.nodes.inventory_background_select
 	inventory_background_select.select(inventory_background_select.get_item_index(inventory_background))
 	inventory_opacity_control=built.nodes.inventory_opacity_control
 	inventory_opacity_control.set_value_no_signal(inventory_opacity)
 	inventory_opacity_control.editable=inventory_background==InventoryBackground.ADJUSTABLE
 	inventory_background_select.item_selected.connect(func(index: int):
-		set_menu_background(inventory_background_select.get_item_id(index), inventory_opacity))
-	inventory_opacity_control.value_changed.connect(func(amount: float):
-		if inventory_background!=InventoryBackground.ADJUSTABLE: return
-		set_menu_background(inventory_background, roundi(amount)))
+		actions.inventory_background.call(inventory_background_select.get_item_id(index)))
+	inventory_opacity_control.value_changed.connect(actions.inventory_opacity)
 	particles_toggle.set_pressed_no_signal(particles_enabled)
 	tile_borders_toggle.set_pressed_no_signal(tile_borders_enabled)
 	show_blockers_toggle.set_pressed_no_signal(show_blockers_enabled)
 	profile_toggle.set_pressed_no_signal(profiling_enabled); creature_toggle.set_pressed_no_signal(creature_slots)
 	gore_select.select(gore)
-	particles_toggle.toggled.connect(func(on): particles_enabled=on; persist("particles_enabled",on); particles_changed.emit(on))
-	tile_borders_toggle.toggled.connect(set_tile_borders_enabled)
-	show_blockers_toggle.toggled.connect(func(on):show_blockers_enabled=on;persist("show_blockers",on);show_blockers_changed.emit(on))
-	gore_select.item_selected.connect(set_gore)
-	profile_toggle.toggled.connect(func(on): profiling_enabled=on; persist("profiling_enabled",on); profiling_changed.emit(on))
-	entity_inspector_button.pressed.connect(func():entity_inspector_requested.emit())
-	creature_toggle.toggled.connect(func(on):
-		creature_slots=on
-		var saved:=ConfigFile.new(); saved.load(preference_path); saved.set_value("interface","creature_slots",on); saved.save(preference_path)
-		creature_slots_changed.emit(on))
+	particles_toggle.toggled.connect(actions.particles_enabled)
+	tile_borders_toggle.toggled.connect(actions.tile_borders_enabled)
+	show_blockers_toggle.toggled.connect(actions.show_blockers_enabled)
+	gore_select.item_selected.connect(actions.gore)
+	profile_toggle.toggled.connect(actions.profiling_enabled)
+	entity_inspector_button.pressed.connect(actions.entity_inspector)
+	creature_toggle.toggled.connect(actions.creature_slots)
 	hide()
 func set_gore(value: int) -> void:
 	if gore == value: return
 	gore=value
-	gore_select.select(value)
+	if not native_config: gore_select.select(value)
 	if stock_edit_originals.is_empty(): persist("gore",value)
 	gore_changed.emit(value)
 	stock_values_changed.emit()
@@ -1336,7 +1288,7 @@ func set_gamma(value: float) -> void:
 	value = GammaPreference.clean(value)
 	if gamma_value == value: return
 	gamma_value=value
-	gamma_control.set_value_no_signal(value)
+	if not native_config: gamma_control.set_value_no_signal(value)
 	if stock_edit_originals.is_empty(): persist("gamma",value)
 	gamma_changed.emit(value)
 	stock_values_changed.emit()
@@ -1345,13 +1297,13 @@ func set_tooltip_delay(value: float) -> void:
 func set_tooltip_delay_usec(usec: int) -> void:
 	if TooltipPreferences.clean(usec) == tooltip_delay_usec: return
 	tooltip_delay_usec=TooltipPreferences.apply(usec) if not stock_edit_originals.is_empty() else TooltipPreferences.save(preference_path,usec)
-	tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
+	if not native_config: tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
 	stock_values_changed.emit()
 func set_tooltip_doubletap(value: float) -> void:
 	var msec := roundi(value)
 	if TooltipPreferences.clean_doubletap(msec) == tooltip_doubletap_ms: return
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(msec) if not stock_edit_originals.is_empty() else TooltipPreferences.save_doubletap(preference_path,msec)
-	tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
+	if not native_config: tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
 	stock_values_changed.emit()
 func set_text_bubble_mode(mode: int) -> void:
 	if alloy_nameplates: return
@@ -1373,9 +1325,10 @@ func set_dialog_text_shadows(enabled: bool, thickness: int) -> void:
 	if not enabled_changed and not thickness_changed: return
 	dialog_text_shadow = enabled
 	dialog_text_shadow_thickness = thickness
-	dialog_text_shadow_toggle.set_pressed_no_signal(enabled)
-	dialog_text_shadow_thickness_select.select(dialog_text_shadow_thickness_select.get_item_index(thickness))
-	dialog_text_shadow_thickness_select.disabled = not enabled
+	if not native_config:
+		dialog_text_shadow_toggle.set_pressed_no_signal(enabled)
+		dialog_text_shadow_thickness_select.select(dialog_text_shadow_thickness_select.get_item_index(thickness))
+		dialog_text_shadow_thickness_select.disabled = not enabled
 	if stock_edit_originals.is_empty():
 		if enabled_changed: persist("dialog_text_shadow", enabled, "interface")
 		if thickness_changed: persist("dialog_text_shadow_thickness", thickness, "interface")
@@ -1385,22 +1338,23 @@ func set_dialog_text_shadows(enabled: bool, thickness: int) -> void:
 func set_hide_host_and_single_player_options(enabled: bool) -> void:
 	if hide_host_and_single_player_options == enabled: return
 	hide_host_and_single_player_options = enabled
-	hide_host_and_single_player_options_toggle.set_pressed_no_signal(enabled)
+	if not native_config: hide_host_and_single_player_options_toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty(): persist("hide_host_and_single_player_options", enabled, "interface")
 	option_applicability_filter_changed.emit(enabled)
 
 func set_native_window_placement(enabled: bool) -> void:
 	if native_window_placement == enabled: return
 	native_window_placement = enabled
-	native_window_placement_toggle.set_pressed_no_signal(enabled)
-	manual_minimap_placement_toggle.disabled = not enabled
+	if not native_config:
+		native_window_placement_toggle.set_pressed_no_signal(enabled)
+		manual_minimap_placement_toggle.disabled = not enabled
 	if stock_edit_originals.is_empty(): persist("native_window_placement", enabled, "interface")
 	native_window_placement_changed.emit(enabled)
 
 func set_manual_minimap_placement(enabled: bool) -> void:
 	if manual_minimap_placement == enabled: return
 	manual_minimap_placement = enabled
-	manual_minimap_placement_toggle.set_pressed_no_signal(enabled)
+	if not native_config: manual_minimap_placement_toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty(): persist("manual_minimap_placement", enabled, "interface")
 	manual_minimap_placement_changed.emit(enabled)
 
@@ -1843,22 +1797,29 @@ func set_ui_scale_unconstrained(enabled: bool) -> void:
 	refresh_client_ui_scale()
 	stock_values_changed.emit()
 
-func refresh_client_ui_scale() -> void:
-	if not is_instance_valid(client_ui_scale_select): return
-	client_ui_scale_select.disabled = not is_instance_valid(window_settings) or not is_instance_valid(window_settings.window)
-	client_ui_scale_select.clear()
-	if client_ui_scale_select.disabled: return
-	var requested := window_settings.written_scale
-	var active := window_settings.applied_scale
+func client_scale_choices() -> Array:
+	if not is_instance_valid(window_settings) or not is_instance_valid(window_settings.window): return []
 	var dimensions := window_settings.window.size
 	var maximum := WindowSettings.Policy.desired_scale(dimensions.x, dimensions.y, window_settings.unconstrained)
+	var items: Array = []
+	var id := roundi(window_settings.written_scale * 1000.0)
 	for percent in range(100, roundi(maximum * 100.0) + 1, 10):
-		client_ui_scale_select.add_item("%d%%" % percent, percent * 10)
-	var id := roundi(requested * 1000.0)
-	if client_ui_scale_select.get_item_index(id) < 0:
-		client_ui_scale_select.add_item("%.1f%%" % (float(id) / 10.0), id)
+		items.append(["%d%%" % percent, percent * 10])
+	if not items.any(func(item: Array): return item[1] == id):
+		items.append(["%.1f%%" % (float(id) / 10.0), id])
+	return items
+
+func refresh_client_ui_scale() -> void:
+	if not is_instance_valid(client_ui_scale_select): return
+	var items := client_scale_choices()
+	client_ui_scale_select.disabled = items.is_empty()
+	client_ui_scale_select.clear()
+	if items.is_empty(): return
+	for item: Array in items:
+		client_ui_scale_select.add_item(item[0], item[1])
+	var id := roundi(window_settings.written_scale * 1000.0)
 	client_ui_scale_select.select(client_ui_scale_select.get_item_index(id))
-	client_ui_scale_select.tooltip_text = "Current scale is %d%%. The window size limits available scales." % roundi(active * 100.0)
+	client_ui_scale_select.tooltip_text = "Current scale is %d%%. The window size limits available scales." % roundi(window_settings.applied_scale * 100.0)
 
 func set_client_ui_scale(value: float) -> void:
 	if not is_instance_valid(window_settings) or not window_settings.set_requested_ui_scale(value): return
@@ -2127,6 +2088,8 @@ func set_stock_tracy_port(port: int) -> void:
 	stock_values_changed.emit()
 
 func disable_reduced_flash_control() -> void:
+	reduced_flash_available = false
+	if native_config: return
 	var toggle: CheckBox = client_option_nodes.reduced_flash_enabled_toggle
 	toggle.disabled = true
 	toggle.tooltip_text = "Available with a RenderingDevice renderer such as Forward+. Your saved setting is kept."
@@ -2223,7 +2186,7 @@ func save_party_invite_popup_now(enabled: bool) -> Error:
 func set_tile_borders_enabled(enabled: bool) -> void:
 	if tile_borders_enabled==enabled: return
 	tile_borders_enabled=enabled
-	tile_borders_toggle.set_pressed_no_signal(enabled)
+	if not native_config: tile_borders_toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty(): persist("tile_borders_enabled",enabled)
 	tile_borders_changed.emit(enabled)
 	stock_values_changed.emit()
@@ -2960,8 +2923,12 @@ func write_stock_config(saved: ConfigFile) -> Error:
 	return error
 func set_fov_degrees(value: float) -> void:
 	if not CameraFov.valid(value):return
-	fov_control.set_value_no_signal(value);fov_degrees=fov_control.value
-	fov_value.text="%d°"%roundi(fov_degrees)
+	if native_config:
+		fov_degrees = roundf(value)
+	else:
+		fov_control.set_value_no_signal(value)
+		fov_degrees = fov_control.value
+		fov_value.text = "%d°" % roundi(fov_degrees)
 	persist("fov_degrees",fov_degrees);fov_changed.emit(fov_degrees)
 func inventory_backdrop_opacity() -> float:
 	match inventory_background:
@@ -2975,9 +2942,10 @@ func set_menu_background(mode: int, opacity: int) -> void:
 	if inventory_background == mode and inventory_opacity == opacity: return
 	inventory_background = mode
 	inventory_opacity = opacity
-	inventory_background_select.select(inventory_background_select.get_item_index(mode))
-	inventory_opacity_control.set_value_no_signal(opacity)
-	inventory_opacity_control.editable = mode == InventoryBackground.ADJUSTABLE
+	if not native_config:
+		inventory_background_select.select(inventory_background_select.get_item_index(mode))
+		inventory_opacity_control.set_value_no_signal(opacity)
+		inventory_opacity_control.editable = mode == InventoryBackground.ADJUSTABLE
 	if stock_edit_originals.is_empty() and not preference_path.is_empty():
 		var config := ConfigFile.new()
 		config.load(preference_path)
@@ -3001,6 +2969,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
+	if native_config and key in ["nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
 	if alloy_nameplates and key == "overhead_enhancements_enabled": return true
 	if alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]: return true
 	return alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES
@@ -3130,7 +3099,10 @@ func _quickbar_position_changed() -> void:
 	quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side)
 
 func update_performance(profile: Dictionary) -> void:
-	if not content.is_visible_in_tree(): return
+	if native_config or not content.is_visible_in_tree(): return
+	performance.text = performance_summary(profile)
+
+func performance_summary(profile: Dictionary) -> String:
 	var lines: Array[String]=["Particles: "+("on" if particles_enabled else "off")]
 	lines.append("Particle shadows: "+("on" if particle_shadows_enabled else "off"))
 	lines.append("Particle collision: "+("on" if particle_collision_enabled else "off"))
@@ -3198,4 +3170,4 @@ func update_performance(profile: Dictionary) -> void:
 		if drive_group_cell_size>0 and float(group_tests.get("mean",0.0))>0.0:
 			lines.append("Prediction group grid tests: %.1f/frame (p95 %.0f)"%[float(group_tests.mean),float(group_tests.p95)])
 		lines.append("Full breakdown, memory and queue counts are in the session log.")
-	performance.text="\n".join(lines)
+	return "\n".join(lines)

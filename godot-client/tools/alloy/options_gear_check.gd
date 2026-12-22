@@ -5,6 +5,7 @@ const VideoOptionsCheck = preload("res://tools/alloy/video_options_check.gd")
 const KeyBindings = preload("res://systems/native_key_bindings.gd")
 const Keyboard = preload("res://tools/alloy/chat_check.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
+const Config = preload("res://tools/alloy/config_check.gd")
 
 static func _current(ctx: Dictionary) -> bool:
 	var session = ctx.check.session
@@ -518,9 +519,14 @@ static func _game_options(ctx: Dictionary) -> String:
 	var checked := []
 	var issue := _click(ctx, "gamebutton", 1)
 	if not issue.is_empty(): return issue
+	issue = await Config.wait_for(session, child, "@search")
+	if not issue.is_empty(): return issue
+	var settings_view: int = child.view
+	var policy := "client/block_gameplay_input_in_options"
 	for frame in 180:
 		await RenderingServer.frame_post_draw
-		if not _current(ctx) or session.stock_options != child or session.render_settings != preferences:
+		if not session.root.has_focus(): return "Game Options lost client focus during the input-policy check"
+		if not _current(ctx) or session.stock_options != child or session.render_settings != preferences or child.view != settings_view:
 			return "Lost the current Game Options session"
 		var state: Dictionary = ctx.renderer.stats()
 		if state.presents < before + 2 or not ctx.renderer.world_presented(ctx.world, ctx.visit.epoch): continue
@@ -546,20 +552,27 @@ static func _game_options(ctx: Dictionary) -> String:
 			return "CX quickbar did not follow Game Options gameplay admission"
 		checked.append(blocked)
 		if checked.size() == 1:
-			before = state.presents
-			preferences.set_block_gameplay_input_in_options(not original)
+			if blocked != original: return "Opening Game Options changed the input policy"
+			issue = await Config.find(session, child, policy)
+			if not issue.is_empty(): return issue
+			if not _current(ctx) or child.view != settings_view or preferences.block_gameplay_input_in_options != original:
+				return "Game Options changed owner or input policy while searching"
+			issue = await Config.click(session, child, policy)
+			if not issue.is_empty(): return issue
+			before = ctx.renderer.stats().presents
 			continue
 		if blocked == original: return "Game Options did not preview the alternate input policy"
 		Keyboard._key(session.root, KEY_ESCAPE)
 		issue = await _sample(ctx, "returned", true, false, false, false)
 		if not issue.is_empty(): return issue
-		if child.visible or not preferences.stock_edit_originals.is_empty() or not ctx.menu.child_return_scope.is_empty() \
+		if child.visible or child.view != 0 or not preferences.stock_edit_originals.is_empty() or not ctx.menu.child_return_scope.is_empty() \
 				or preferences.block_gameplay_input_in_options != original or ctx.views.has(ctx.frame.view) \
 				or saved != VideoOptionsCheck._file(preferences.preference_path):
 			return "Escape did not restore a fresh Options parent with unchanged preferences"
 		ctx.views.append(ctx.frame.view)
 		ctx.proof.gameMenuAdmission = {"retired":retired, "restored":ctx.frame.view, "staleRejected":true,
-			"inputPolicy":checked, "parentReleased":true, "escaped":true, "unchanged":true}
+			"inputPolicy":checked, "parentReleased":true, "escaped":true, "unchanged":true,
+			"configView":settings_view, "policyField":policy}
 		return ""
 	return "No live presentation while Game Options owned the transaction"
 
@@ -691,6 +704,7 @@ static func run(check, world, visit: Dictionary) -> Dictionary:
 			or not check._same_visit(world, visit):
 		return {"failure":"Options gear needs the isolated live functional visit"}
 	var session = check.session
+	if not session.root.has_focus(): return {"failure":"Options gear checks require the focused client window"}
 	var ui = session.gameplay_ui
 	var menu = session.render_menu
 	var cx = ui.desktop.alloy_spells

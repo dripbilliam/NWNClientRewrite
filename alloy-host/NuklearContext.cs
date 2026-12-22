@@ -58,6 +58,15 @@ internal sealed unsafe class NuklearContext : IDisposable
     internal uint Atlas => _atlas;
     internal nuint Queued => nwn_nui_queued(_owner);
 
+    internal static NuklearContext FromEmbeddedFont(ExtenderLog log)
+    {
+        using var ttf = typeof(Program).Assembly.GetManifestResourceStream("DejaVuSans")
+            ?? throw new InvalidDataException("The NUI font is missing.");
+        byte[] font = new byte[checked((int)ttf.Length)];
+        ttf.ReadExactly(font);
+        return new NuklearContext(log, font, 16);
+    }
+
     internal NuklearContext(ExtenderLog log, ReadOnlySpan<byte> font, float height)
     {
         if (font.IsEmpty || !float.IsFinite(height) || height <= 0) throw new ArgumentException("Missing NUI font.");

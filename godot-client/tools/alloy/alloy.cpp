@@ -129,6 +129,14 @@ struct Client {
  int (*nui_editing)(int64_t, int*);
  int (*nui_menu_key)(int64_t, int, int, int*);
  int (*nui_key)(int64_t, int, int, int, int, int*);
+ int (*config_open)(int, int, int64_t, const char*);
+ int (*config_sync)(int, const char*);
+ int (*config_event)(int, void*, void (*)(void*, const char*));
+ int (*config_close)(int);
+ int (*config_pointer)(int, int, int, int, int, int, int*);
+ int (*config_key)(int, int, int, int, int, int*);
+ int (*config_flags)(int, int*);
+ int (*config_bounds)(int, const char*, float*);
  int (*check_server_nui)(const char*, const char*, const char*, const char*);
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
@@ -645,6 +653,14 @@ void bind_client() {
  bind("NuiEditing", api.nui_editing);
  bind("NuiMenuKey", api.nui_menu_key);
  bind("NuiKey", api.nui_key);
+ bind("ConfigOpen", api.config_open);
+ bind("ConfigSync", api.config_sync);
+ bind("ConfigEvent", api.config_event);
+ bind("ConfigClose", api.config_close);
+ bind("ConfigPointer", api.config_pointer);
+ bind("ConfigKey", api.config_key);
+ bind("ConfigFlags", api.config_flags);
+ bind("ConfigBounds", api.config_bounds);
  bind("CheckServerNui", api.check_server_nui);
  bind("StartOffscreenCheck", api.start_offscreen_check);
  bind("PrimaryModel", api.primary_model);
@@ -2491,7 +2507,9 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey, CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
+                ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
+                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
@@ -2562,6 +2580,14 @@ Method methods[] = {
  {Op::NuiEditing, "nui_editing", "l", {"connection"}},
  {Op::NuiMenuKey, "nui_menu_key", "lii", {"connection", "key", "modifiers"}},
  {Op::NuiKey, "nui_key", "liiii", {"connection", "key", "down", "unicode", "modifiers"}},
+ {Op::ConfigOpen, "config_open", "iils", {"view", "pre", "connection", "settings"}},
+ {Op::ConfigSync, "config_sync", "is", {"view", "settings"}},
+ {Op::ConfigEvent, "config_event", "i", {"view"}},
+ {Op::ConfigClose, "config_close", "i", {"view"}},
+ {Op::ConfigPointer, "config_pointer", "iiiiii", {"view", "x", "y", "button", "down", "scroll"}},
+ {Op::ConfigKey, "config_key", "iiiii", {"view", "key", "down", "unicode", "modifiers"}},
+ {Op::ConfigFlags, "config_flags", "i", {"view"}},
+ {Op::ConfigBounds, "config_bounds", "is", {"view", "field"}},
  {Op::CheckServerNui, "check_server_nui", "ssss", {"jui", "key", "child", "label"}},
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
@@ -3124,22 +3150,39 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.nui_receive(signed64, byte_at(storage.data, 0), static_cast<int>(length));
    break;
   }
+  case Op::ConfigOpen:
+   rc = client.config_open(integers[0], integers[1], signed64, text[0].c_str());
+   break;
+  case Op::ConfigSync: rc = client.config_sync(integers[0], text[0].c_str()); break;
+  case Op::ConfigClose: rc = client.config_close(integers[0]); break;
+  case Op::ConfigFlags: {
+   int flags{};
+   rc = client.config_flags(integers[0], &flags);
+   if (!rc) result.emplace(static_cast<int64_t>(flags));
+   break;
+  }
+  case Op::ConfigEvent:
   case Op::NuiEvent: {
    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
    struct Output { Variant* values; bool received{}, failed{}; } output{&*result};
-   rc = client.nui_event(signed64, &output, [](void* out, const char* json) noexcept {
+   auto emit = [](void* out, const char* json) noexcept {
     auto& event = *static_cast<Output*>(out);
     if (!json || event.received) { event.failed = true; return; }
     event.received = true;
     try { event.values->append(Variant(json)); }
     catch (...) { event.failed = true; }
-   });
+   };
+   rc = method.op == Op::ConfigEvent ? client.config_event(integers[0], &output, emit)
+                                     : client.nui_event(signed64, &output, emit);
    if (!rc && output.failed) return "Cannot read CX NUI event";
    break;
   }
+  case Op::ConfigPointer:
   case Op::NuiPointer: {
    int covered{};
-   rc = client.nui_pointer(signed64, integers[1], integers[2], integers[3], integers[4], integers[5], &covered);
+   rc = method.op == Op::ConfigPointer
+       ? client.config_pointer(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], &covered)
+       : client.nui_pointer(signed64, integers[1], integers[2], integers[3], integers[4], integers[5], &covered);
    if (!rc) result.emplace(static_cast<int64_t>(covered));
    break;
   }
@@ -3170,9 +3213,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(consumed));
    break;
   }
+  case Op::ConfigKey:
   case Op::NuiKey: {
    int consumed{};
-   rc = client.nui_key(signed64, integers[1], integers[2], integers[3], integers[4], &consumed);
+   rc = method.op == Op::ConfigKey
+       ? client.config_key(integers[0], integers[1], integers[2], integers[3], integers[4], &consumed)
+       : client.nui_key(signed64, integers[1], integers[2], integers[3], integers[4], &consumed);
    if (!rc) result.emplace(static_cast<int64_t>(consumed));
    break;
   }
@@ -3437,11 +3483,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreMainPlace:
    rc = client.pre_main_place(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
    break;
+  case Op::ConfigBounds:
   case Op::PreBrowserBounds:
   case Op::PreMainBounds: {
    auto bounds = method.op == Op::PreBrowserBounds ? client.pre_browser_bounds : client.pre_main_bounds;
    std::array<float, 4> rect{};
-   rc = bounds(integers[0], integers[1], rect.data());
+   rc = method.op == Op::ConfigBounds ? client.config_bounds(integers[0], text[0].c_str(), rect.data())
+                                      : bounds(integers[0], integers[1], rect.data());
    if (!rc) result.emplace(rect);
    break;
   }
@@ -5371,6 +5419,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||
        method.op == Op::NuiEvent || method.op == Op::NuiPointer || method.op == Op::NuiCursor || method.op == Op::NuiEscape ||
        method.op == Op::NuiEditing || method.op == Op::NuiMenuKey || method.op == Op::NuiKey ||
+       method.op == Op::ConfigEvent || method.op == Op::ConfigPointer || method.op == Op::ConfigKey ||
+       method.op == Op::ConfigFlags || method.op == Op::ConfigBounds ||
        method.op == Op::CxMenuHit || method.op == Op::CxMenuEvent ||
        method.op == Op::CxInvKey ||
        method.op == Op::CxInvHit ||

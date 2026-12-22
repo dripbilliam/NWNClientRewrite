@@ -10,6 +10,7 @@ const PartyMemberCheck = preload("res://tools/alloy/party_member_check.gd")
 const PartyTipCheck = preload("res://tools/alloy/party_tooltip_check.gd")
 const PartyLayout = preload("res://systems/native_data/party_bar_layout.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
+const Config = preload("res://tools/alloy/config_check.gd")
 const ENDPOINTS := ["127.0.0.1:5123", "127.0.0.1:5135"]
 const CHARACTER := "installed:wizard.bic"
 const CLERIC := "installed:cleric.bic"
@@ -650,18 +651,21 @@ func _check_water_changes(visit: Dictionary) -> bool:
 	var panel = session.stock_options
 	_advance("shiny water settings", 15)
 	session.open_render_settings()
-	var toggle: BaseButton = panel.controls.stock_shiny_water
-	var issue := ""
+	var issue := await Config.find(session, panel, "stock_shiny_water")
 	visit.waterChanges = []
-	if not panel.visible or toggle.disabled or toggle.button_pressed != original \
-			or not panel.controls.water_wave_quality.disabled or not panel.controls.water_reflection_quality.disabled:
-		issue = "Expected CX Shiny Water without Godot water quality controls"
+	var settings_view: int = panel.view
+	if issue.is_empty() and (not session.render_settings.stock_shiny_water_available \
+			or session.render_settings.stock_shiny_water != original or session.render_settings.water_quality_editable() \
+			or session.render_settings.stock_edit_originals.is_empty()):
+		issue = "Expected native Shiny Water and no editable Godot water quality controls"
 	for enabled: bool in [not original, original]:
 		if not issue.is_empty(): break
-		if enabled == original:
-			panel.controls.cancel.pressed.emit()
-		else:
-			toggle.button_pressed = enabled
+		if session.closing or not _same_visit(world, visit) or renderer != session._alloy_renderer \
+				or panel.view != settings_view or panel != session.stock_options:
+			issue = "Area or native Game Options changed before the water setting click"
+			break
+		issue = await Config.click(session, panel, "@cancel" if enabled == original else "stock_shiny_water")
+		if not issue.is_empty(): break
 		var start: int = renderer.stats().presents
 		for i in 90:
 			await get_tree().process_frame
@@ -673,14 +677,17 @@ func _check_water_changes(visit: Dictionary) -> bool:
 			var noise: Dictionary = state.waterNoise
 			if noise.shiny != enabled or session.render_settings.stock_shiny_water != enabled \
 					or noise.id != visit.waterNoise.id or not noise.resident or noise.failed \
+					or session.render_settings.water_quality_editable() \
 					or session._stock_water_factory != null or session._stock_water_installed_profile:
 				issue = "Live water setting or ownership changed unexpectedly " + str(noise)
 			else:
 				visit.waterChanges.append(noise)
 			break
-	if is_instance_valid(panel) and panel.visible: panel.request_cancel()
+	if not issue.is_empty() and is_instance_valid(panel) and panel.visible and panel.view == settings_view:
+		panel.request_cancel()
 	if session.closing or not is_processing(): return false
-	if issue.is_empty() and (visit.waterChanges.size() != 2 or panel.visible):
+	if issue.is_empty() and (visit.waterChanges.size() != 2 or panel.visible or panel.view != 0 \
+			or not session.render_settings.stock_edit_originals.is_empty()):
 		issue = "Shiny Water toggle and Cancel did not both reach the live area"
 	if not issue.is_empty():
 		_fail(issue)

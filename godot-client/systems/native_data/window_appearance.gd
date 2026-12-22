@@ -7,6 +7,22 @@ const META = &"nwn_window_appearance"
 const DELAY_META = &"nwn_window_tooltip_delay"
 const DIALOGUE_DEFAULTS = {"width": 540, "height": 430, "placement": 0, "portrait": 0, "numbers": true, "gutter": 24, "reply_gap": 4, "outline": 0, "transition": false}
 const WINDOWS_DEFAULTS = {"palette": 0, "font": 0, "opacity": 100, "snap": 0, "tooltip_delay": -1}
+const ENABLE_LABEL = "Enable custom window appearance"
+const LABELS = {
+	"dialogue": {
+		"width": "Width", "height": "Maximum height",
+		"placement": ["Placement", ["Remember last position", "Top left", "Top center", "Center", "Bottom center"]],
+		"portrait": ["Portrait", ["Left", "Compact", "Hidden", "Right"]],
+		"numbers": "Show reply numbers", "gutter": "Reply number gutter", "reply_gap": "Reply spacing",
+		"outline": "Text outline", "transition": "Fade in when opening",
+	},
+	"windows": {
+		"palette": ["Palette", ["Original", "Slate", "High contrast", "Amber"]],
+		"font": ["Font", ["Original", "Sans serif", "Serif", "Monospace"]],
+		"opacity": "Panel opacity (%)", "snap": "Snap spacing (0 disables)",
+		"tooltip_delay": "Tooltip delay (ms, -1 uses the current delay)",
+	},
+}
 const PALETTES = [
 	[Color("090a08f5"), Color("ac824a"), Color("eee6d2"), Color("9db9ec")],
 	[Color("141d2cf5"), Color("788bb6"), Color("ecf2ff"), Color("a9d8ff")],

@@ -40,7 +40,7 @@ var session_telemetry: SessionTelemetry
 var graphics_statistics: GraphicsStatistics
 var screenshot_canvas_visibility: Dictionary = {}
 var area_audio_handoff: AreaAudioHandoff
-var stock_options: StockOptions
+var stock_options
 var pregame_pointer
 var camera_fov_binding=preload("res://systems/native_render/camera_fov_binding.gd").new()
 var keyhole_policy := RenderSettings.KeyholePolicy.new()
@@ -1855,6 +1855,7 @@ func run() -> void:
 	render_settings.alloy_spellbook = is_instance_valid(_alloy_renderer)
 	render_settings.alloy_interact = is_instance_valid(_alloy_renderer)
 	render_settings.alloy_nameplates = is_instance_valid(_alloy_renderer)
+	render_settings.native_config = is_instance_valid(_alloy_renderer)
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and not StockShadowSessionView.renderer_supported(args):
 		render_settings.configure_forward_plus_point_shadows(_apply_native_point_shadow_limit, args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
@@ -1941,8 +1942,10 @@ func run() -> void:
 	render_settings.invert_shift_walk_changed.connect(func(inverted: bool): invert_shift_walk=inverted)
 	render_settings.hardware_mouse_pointer_changed.connect(set_hardware_mouse_pointer)
 	render_settings.mouse_scale_changed.connect(set_mouse_scale_override)
-	var chat_options=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),render_settings.settings_path,render_settings.alloy_nameplates)
-	chat_options.bind_stock_preferences(render_settings)
+	var chat_options
+	if not render_settings.native_config:
+		chat_options = preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(), render_settings.settings_path)
+		chat_options.bind_stock_preferences(render_settings)
 	window_settings=WindowSettings.new(); host.add_child(window_settings); window_settings.configure(root,render_settings.preference_path,stock_frame_limit_context,sound_profile)
 	window_settings.changed.connect(publish_ui_scale)
 	if not is_instance_valid(_alloy_renderer): window_settings.msaa_changed.connect(stock_water_msaa_changed)
@@ -1979,7 +1982,12 @@ func run() -> void:
 		and native_clock_runtime != null and native_clock_runtime.ready)
 	render_settings.creature_wind_changed.connect(func(mode: int):
 		if is_instance_valid(world): world.set_creature_wind_mode(mode))
-	stock_options=StockOptions.new(); render_settings_layer.add_child(stock_options)
+	if is_instance_valid(_alloy_renderer):
+		stock_options = load("res://tools/alloy/cx_config.gd").new()
+		root.add_child(stock_options)
+	else:
+		stock_options=StockOptions.new()
+		render_settings_layer.add_child(stock_options)
 	stock_options.setup(render_settings, str(args.get("menu-layout","user://native-menu-layout.cfg")))
 	bind_stock_hdr_bloom_option_events()
 	bind_stock_ambient_occlusion_option_events()
@@ -2166,9 +2174,10 @@ func run() -> void:
 	server_browser=Browser.new(is_instance_valid(_alloy_renderer)); host.add_child(server_browser)
 	server_browser.login_profiles_requested.connect(open_login_profiles)
 	render_settings.login_profiles_requested.connect(open_login_profiles)
-	render_settings.chat_settings_requested.connect(open_chat_settings)
+	if not render_settings.native_config:
+		render_settings.chat_settings_requested.connect(open_chat_settings)
+		render_settings.window_appearance_requested.connect(open_window_appearance)
 	render_settings.development_assets_changed.connect(request_development_watch)
-	render_settings.window_appearance_requested.connect(open_window_appearance)
 	render_settings.window_appearance_changed.connect(apply_window_appearance)
 	if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(server_browser.configure_native.bind(render_menu.play_menu_click, _alloy_renderer))
 	character_lobby=Lobby.new()
@@ -2182,7 +2191,7 @@ func run() -> void:
 		character_lobby.connect_status=load("res://tools/alloy/cx_connect_status.gd").new()
 		character_lobby.add_child(character_lobby.connect_status)
 		character_lobby.connect_status.setup(self, render_menu.pregame, _alloy_renderer)
-	character_lobby.dialog_font_options=chat_options
+	character_lobby.dialog_font_options = render_settings if character_lobby.alloy else chat_options
 	character_lobby.local_catalog.configure(ticket.get("localCharacterRoots",[]))
 	# Keep isolated profiles independent unless they supply an isolated previous chooser file.
 	var previous_lobby_preferences:=str(args.get("lobby-preferences","" if args.has("render-preferences") else "user://native-character-lobby.cfg"))
@@ -2381,7 +2390,7 @@ var _profile_cover: Dictionary = {}
 func _profile_visibility_changed() -> void:
 	if login_profiles.visible:
 		for surface in [stock_options,render_settings]:
-			if is_instance_valid(surface) and surface.is_visible_in_tree() and not _profile_cover.has(surface):
+			if surface is CanvasItem and is_instance_valid(surface) and surface.is_visible_in_tree() and not _profile_cover.has(surface):
 				_profile_cover[surface]=surface.modulate
 				surface.modulate=Color.TRANSPARENT
 		_alloy_renderer.pre_main_press_lost()
@@ -2549,7 +2558,7 @@ func _profile_tick() -> void:
 	if not closing and is_instance_valid(gameplay_ui) and gameplay_ui.desktop.level_owner!=null and not gameplay_ui.desktop.level_owner.source_configured and is_instance_valid(render_menu):
 		var level_pregame=render_menu.pregame
 		if is_instance_valid(level_pregame) and is_instance_valid(level_pregame.painter) and level_pregame.catalog!=null:gameplay_ui.desktop.level_owner.configure_source(level_pregame.painter,level_pregame.text,level_pregame.catalog,level_pregame.cache_path)
-	if is_instance_valid(stock_options) and stock_options.visible and render_settings.content.is_visible_in_tree() and Time.get_ticks_msec()-settings_at>=500:
+	if is_instance_valid(stock_options) and stock_options.visible and is_instance_valid(render_settings.content) and render_settings.content.is_visible_in_tree() and Time.get_ticks_msec()-settings_at>=500:
 		settings_at=Time.get_ticks_msec(); var began:=FrameProfile.begin()
 		render_settings.update_performance(frame_profile.snapshot() if is_instance_valid(frame_profile) else {})
 		FrameProfile.finish("settings_update",began)
@@ -2861,7 +2870,7 @@ func receive_profiled(message: Dictionary) -> void:
 			if args.get("settings-check","")!="true": return
 			probe_native_desktop()
 		"probe-render-settings":
-			if args.get("settings-check","")!="true": return
+			if args.get("settings-check","")!="true" or is_instance_valid(_alloy_renderer): return
 			probe_render_settings()
 		"raw-world-begin":
 			if snapshot_preparation.active and snapshot_wire_depth==0:fail("Native snapshot preparation cannot mix direct and wire messages");return
@@ -3378,7 +3387,7 @@ func probe_native_desktop() -> void:
 func probe_render_settings() -> void:
 	var before: bool=particle_visibility.enabled; var objects: int=world.instances.size()
 	render_menu.choose("options")
-	var opened := stock_options.visible
+	var opened: bool = stock_options.visible
 	render_settings.particles_toggle.button_pressed=true
 	for frame in 3: await process_frame
 	render_settings.particles_toggle.button_pressed=false

@@ -938,7 +938,19 @@ function verify(report, value) {
        p.editorWrite.length !== 13 || p.editorWrite.replace('w','') !== 'Native draft' || p.editorEcho !== p.editorWrite ||
        !isDeepStrictEqual(trial?.editor,{focused:true, binding:90, down:false, blocked:true, captured:true,
         moved:false, released:true, restored:true, escape:true, enter:true, keypad:true})) return false;
-  } else if (trial?.editor) return false;
+   let previous = 0;
+   for (const [key,field,serverWindows] of [['pregame','show_pregenerated',0],['playing','client/block_gameplay_input_in_options',4]]) {
+    const local = trial.config?.[key];
+    if (!Number.isSafeInteger(local?.view) || local.view <= previous || typeof local.before !== 'boolean' ||
+        !isDeepStrictEqual(local,{field, view:local.view, before:local.before, preview:!local.before,
+         restored:local.before, stale:true, serverWindows})) return false;
+    previous = local.view;
+   }
+   if (!isDeepStrictEqual(trial.utility,{edited:true,cancelled:true,parent:trial.config.pregame.view,licences:true})) return false;
+   const water = trial.settingWater;
+   if (typeof water?.before !== 'boolean' || !positive(water.id) || water.id !== water.restoredId ||
+       water.preview !== !water.before || water.restored !== water.before) return false;
+  } else if (trial?.editor || trial?.config || trial?.utility || trial?.settingWater) return false;
   const model = trial?.model, seen = trial?.receipt?.probe;
   const resumed = trial?.resumed?.probe;
   const input = trial?.modelInput;
