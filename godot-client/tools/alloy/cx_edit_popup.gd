@@ -29,7 +29,7 @@ var _prompt := -1
 var _notice := ""
 var _text_revision := -1
 var _bound := -1
-# Both forms publish into the same modal editor on the current CX scene.
+# All forms publish into the same modal editor on the current CX scene.
 static var _publication := 0
 var _generation := -1
 var _pressed := -1
@@ -89,7 +89,10 @@ func open_stage(value: String, prompt: int, ticket: Array) -> void:
 	_ticket = ticket.duplicate()
 	_prompt = prompt
 	_seed = value
-	if _current() and _available(): modal_lease.activate([serial])
+	if _current() and _available(): _activate()
+
+func _activate() -> void:
+	modal_lease.activate([serial])
 
 func pause_input() -> void:
 	_cancel_input()
@@ -216,7 +219,8 @@ func sync_frame(generation: int, pixel: Callable) -> String:
 	if not _current(): return release(generation)
 	if generation != _ui.generation or generation != _scope_generation(): return "Stale CX editor generation"
 	if not _available(): return suspend(generation)
-	if not modal_lease.active: modal_lease.activate([serial])
+	if not modal_lease.active: _activate()
+	if not wanted: return _retire(generation)
 	if modal_lease.ticket.is_empty(): return "Missing CX editor modal ownership"
 	if not modal_lease.admits(): return _save_and_retire(generation)
 	if view >= 0 and _bound != serial:

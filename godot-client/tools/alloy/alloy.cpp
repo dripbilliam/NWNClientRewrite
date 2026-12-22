@@ -434,6 +434,7 @@ struct Client {
  int (*invite_pick)(int, int, int, int, int*);
  int (*invite_close)(int, int);
  int (*edit_popup_open)(int, int, int64_t, int, int);
+ decltype(edit_popup_open) dm_popup_open;
  int (*stack_popup_open)(int, int, int64_t, int64_t, int);
  decltype(cx_inv_add) inventory_split;
  decltype(invite_bounds) edit_popup_bounds;
@@ -1013,6 +1014,7 @@ void bind_client() {
  bind("VideoWindow", api.video_window);
  bind("VideoRail", api.video_rail);
  bind("EditPopupOpen", api.edit_popup_open);
+ bind("DmPopupOpen", api.dm_popup_open);
  bind("StackPopupOpen", api.stack_popup_open);
  bind("InventorySplit", api.inventory_split);
  bind("EditPopupBounds", api.edit_popup_bounds);
@@ -2625,7 +2627,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
                 VideoOpen, VideoRef, VideoLabel, VideoBounds, VideoPick, VideoClose, VideoModes, VideoWindow, VideoRail,
-                EditPopupOpen, StackPopupOpen, InventorySplit, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
+                EditPopupOpen, DmPopupOpen, StackPopupOpen, InventorySplit, EditPopupBounds, EditPopupRef, EditPopupLabel, EditPopupWindow, EditPopupPick, EditPopupClose, EditPopupInput, EditPopupPointer, EditPopupText,
                 BarterOpen, BarterLabel, BarterPortrait, BarterItem, BarterWindow, BarterDrag, BarterBounds, BarterPick, BarterRef, BarterCell, BarterGold, BarterReturn, BarterClose,
                 StoreOpen, StoreLabel, StoreItem, StoreWindow, StoreDrag, StoreBounds, StorePick, StoreClose, StoreMetrics, StoreSpan, StoreScroll,
                 ExamineOpen, ExamineBounds, ExamineRef, ExamineLabel, ExamineImage, ExamineWindow,
@@ -3016,6 +3018,7 @@ Method methods[] = {
  {Op::StackPopupOpen, "stack_popup_open", "iiuui", {"generation", "view", "owner", "item", "serial"}},
  {Op::InventorySplit, "inventory_split", "iului", {"generation", "owner", "view", "item", "amount"}},
  {Op::EditPopupOpen, "edit_popup_open", "iiuii", {"generation", "view", "owner", "slot", "serial"}},
+ {Op::DmPopupOpen, "dm_popup_open", "iiuii", {"generation", "view", "owner", "object_type", "serial"}},
  {Op::EditPopupBounds, "edit_popup_bounds", "iii", {"generation", "view", "slot"}},
  {Op::EditPopupRef, "edit_popup_ref", "iii", {"generation", "view", "slot"}},
  {Op::EditPopupLabel, "edit_popup_label", "iiis", {"generation", "view", "slot", "caption"}},
@@ -4913,6 +4916,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::InventorySplit:
    rc = client.inventory_split(integers[0], object_ids[1], signed64, object_ids[3], integers[4]);
+   break;
+  case Op::DmPopupOpen:
+   rc = client.dm_popup_open(integers[0], integers[1], object_ids[2], integers[3], integers[4]);
    break;
   case Op::EditPopupOpen:
    rc = client.edit_popup_open(integers[0], integers[1], object_ids[2], integers[3], integers[4]);

@@ -1,0 +1,76 @@
+# Exercise the installed Creator text controls against a disposable one-player
+# DensePerf instance. No placement clicks, saves or public listing.
+param([ValidatePattern('^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$')]
+      [string]$Run = ('alloy-join-functional-gui39notice-dm-' + [guid]::NewGuid().ToString('N').Substring(0,10)))
+$ErrorActionPreference = 'Stop'
+$client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$root = Split-Path $client -Parent
+$homePath = Join-Path $root "runtime-logs/dm-creator-trials/$Run"
+$profilePath = Join-Path $root ".cache/alloy-host/trial-profiles/$Run"
+$modulePath = Join-Path $homePath 'modules/DensePerf.mod'
+$exe = (Resolve-Path (Join-Path $root '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe')).Path
+if ($Run -cnotmatch '^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$' -or
+    (Test-Path -LiteralPath $homePath) -or (Test-Path -LiteralPath $profilePath) -or
+    (Get-ChildItem -LiteralPath (Join-Path $client 'reports') -Filter "$Run.*")){throw 'Choose a fresh trial name.'}
+if ((Get-NetUDPEndpoint -LocalPort 5135 -ErrorAction SilentlyContinue) -or
+    (Get-Process -Name nwmain,Godot* -ErrorAction SilentlyContinue)){throw 'Expected an idle private trial endpoint and client.'}
+if ((Get-FileHash -LiteralPath $exe).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6'){throw 'Unexpected local server build.'}
+$null = New-Item -ItemType Directory -Path (Split-Path $modulePath),$profilePath
+Copy-Item -LiteralPath (Join-Path $root 'runtime-logs/dense-performance-server/modules/DensePerf.mod') -Destination $modulePath
+@"
+[server.identity]
+name = "Private DM Creator Trial"
+public = false
+[server.net]
+accept-relayed-connections = false
+[server.login.player-dm]
+enabled = true
+"@ | Set-Content -LiteralPath (Join-Path $homePath 'settings.tml') -Encoding utf8
+$previous = @{}
+foreach ($key in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK',
+                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL') {
+    $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+}
+$owned = $null
+try {
+    $env:NWN_DO_NOT_NAT_PUNCH = '1'
+    $temporary = [guid]::NewGuid().ToString('N').Substring(0,24)
+    $arguments = @('-userdirectory', ('"'+$homePath+'"'), '-port', '5135', '-publicserver', '0',
+        '-servername', '"Private DM Creator Trial"', '-maxclients', '1', '-dmpassword', $temporary,
+        '-servervault', '0', '-autosaveinterval', '0', '-module', 'DensePerf')
+    $owned = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    $ticks = $owned.StartTime.ToUniversalTime().Ticks
+    @{processId=$owned.Id;startedUtcTicks=[string]$ticks} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $homePath 'launch.json') -Encoding utf8
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    $logPath = Join-Path $homePath 'logs/nwengineLog.txt'
+    do {
+        if ($owned.HasExited -or [DateTime]::UtcNow -ge $deadline){throw 'Private DM trial startup failed.'}
+        Start-Sleep -Milliseconds 250
+    } until ((Test-Path -LiteralPath $logPath) -and (Select-String -LiteralPath $logPath -SimpleMatch 'Loading Module: DensePerf' -Quiet) -and
+        (Get-NetUDPEndpoint -OwningProcess $owned.Id -LocalPort 5135 -ErrorAction SilentlyContinue))
+    $env:NWNANALOG_ALLOY_DM_TRIAL = $temporary
+    $env:NWNANALOG_ALLOY_DM_CHECK = '1'
+    $env:NWNANALOG_ALLOY_HUD_CHECK = '1'
+    $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK = '1'
+    & (Join-Path $client 'join-native.ps1') -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run $Run
+    if ($LASTEXITCODE){throw "DM popup client failed for $Run."}
+    $hostReport = Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
+    $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
+    $trial = $live.visits[0].dmPrompt
+    if (!$hostReport.success -or !$live.success -or !$hostReport.sourceUnchanged -or $hostReport.publicConnections -or
+        $trial.placements -ne 0 -or $trial.edits.Count -ne 5 -or ($trial.edits.objectType -join ',') -ne '12,15,12,15,12' -or
+        ($trial.edits.armed -join ',') -ne 'False,False,True,True,False' -or !$trial.edits[4].revoked -or
+        ($trial.edits.view | Sort-Object -Unique).Count -ne 5 -or
+        ($trial.edits | Where-Object {!$_.staleRejected -or $_.vertices -le 0 -or $_.recipe -lt 0})){throw 'Missing native DM popup evidence.'}
+} finally {
+    foreach ($key in $previous.Keys){[Environment]::SetEnvironmentVariable($key,$previous[$key],'Process')}
+    if ($null -ne $owned) {
+        if (!$owned.HasExited) {
+            if ($owned.Path -ne $exe -or $ticks -ne (Get-Process -Id $owned.Id).StartTime.ToUniversalTime().Ticks){throw 'Private server identity changed.'}
+            $owned.Kill()
+            if (!$owned.WaitForExit(10000)){throw 'Private server is still running.'}
+        }
+        $owned.Dispose()
+    }
+}
+Write-Output "Verified CX Creator editor and closed private trial for $Run."

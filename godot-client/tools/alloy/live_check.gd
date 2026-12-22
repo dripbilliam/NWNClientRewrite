@@ -1851,6 +1851,13 @@ func _process(_delta: float) -> void:
 					if not issue.is_empty():
 						_fail(issue)
 						return
+				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1":
+					_advance("DM name editor", 90)
+					var issue: String = await preload("res://tools/alloy/dm_popup_check.gd").new().run(self, current)
+					if session.closing or not is_processing(): return
+					if not issue.is_empty():
+						_fail(issue)
+						return
 				_phases = Phases.new(session)
 				_advance("wait for moving NPCs", 30)
 				if not await _phases.wait_for_crowd():

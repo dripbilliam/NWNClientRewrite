@@ -493,10 +493,15 @@ func open_dm_creator_text_prompt(request_id: int,object_type: int) -> void:
 	if not is_instance_valid(dm_creator_text_prompt):
 		var surface: Control=owner_ui.modal_surfaces.create_root(owner_ui.controls,owner_ui.layer)
 		if surface==null:return
-		surface.theme=owner_ui.controls.theme
-		dm_creator_text_prompt=preload("res://systems/native_dm_creator_text_prompt.gd").new()
-		surface.add_child(dm_creator_text_prompt)
-		dm_creator_text_prompt.configure(surface,owner_ui.modal_order,owner_ui.modal_surfaces,owner_ui.text)
+		if owner_ui.alloy_party:
+			dm_creator_text_prompt=preload("res://tools/alloy/cx_dm_popup.gd").new()
+			surface.add_child(dm_creator_text_prompt)
+			dm_creator_text_prompt.setup(surface,owner_ui)
+		else:
+			surface.theme=owner_ui.controls.theme
+			dm_creator_text_prompt=preload("res://systems/native_dm_creator_text_prompt.gd").new()
+			surface.add_child(dm_creator_text_prompt)
+			dm_creator_text_prompt.configure(surface,owner_ui.modal_order,owner_ui.modal_surfaces,owner_ui.text)
 		dm_creator_text_prompt.accepted.connect(arm_dm_named_placement)
 	dm_creator_text_prompt.open(dm_creator_scope(),request_id,object_type)
 func arm_dm_named_placement(request_id: int,object_type: int,value: String) -> void:

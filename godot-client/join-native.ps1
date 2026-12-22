@@ -52,6 +52,15 @@ if($AlloyRenderer -and ($CustomRenderer -or $Headless -or $DenseRendererCheck)){
  throw 'AlloyRenderer requires a graphical client without CustomRenderer or DenseRendererCheck.'
 }
 if($AlloyLiveCheck -and -not $AlloyRenderer){throw 'AlloyLiveCheck requires -AlloyRenderer.'}
+$dmPopupTrial = $env:NWNANALOG_ALLOY_DM_CHECK -ceq '1'
+if($dmPopupTrial -and (-not $AlloyLiveCheck -or -not $LocalOnly -or $Server -cne '127.0.0.1:5135' -or
+   $Run -cnotmatch '^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$' -or
+   $env:NWNANALOG_ALLOY_DM_TRIAL -cnotmatch '^[a-f0-9]{24}$' -or
+   $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
+   $DetailedProfiling -cne 'off' -or $ShadowLights -ne 4 -or
+   (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+      $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_DM_CHECK'
+   }))){throw 'DM naming requires its own isolated solo trial.'}
 $levelClassTrial = $env:NWNANALOG_ALLOY_LEVEL_CHECK -ceq '1'
 $levelSubmitTrial = $env:NWNANALOG_ALLOY_LEVEL_SUBMIT -ceq '1'
 if ($levelSubmitTrial -and (-not $levelClassTrial -or $Run -cnotmatch '^alloy-join-functional-gui39level-attributes-skills-summary-stock-submit-[a-z0-9]+$')) {
@@ -148,6 +157,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  if($isolatedTrial){
   $densePort=5135
   $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
+  if($dmPopupTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/dm-creator-trials/$Run"}
   if($interactTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/interact-trials/$Run"}
   if($combatTextTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/combat-text-trials/$Run"}
   if($serverNuiTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/nui-trials/$Run"}
@@ -169,6 +179,13 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   throw "Renderer checks require the running owned $trialModule server on UDP $densePort."
  }
  $activeHome=[regex]::Match($denseOwners[0].CommandLine,$profilePattern).Groups[1].Value
+ if($dmPopupTrial -and ($denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)' -or
+    $denseOwners[0].CommandLine -notmatch '(?:^|\s)-servervault\s+0(?:\s|$)' -or
+    $denseOwners[0].CommandLine -notmatch '(?:^|\s)-autosaveinterval\s+0(?:\s|$)' -or
+    (Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne
+    (Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash)){
+  throw 'Expected the isolated one-player DensePerf DM trial.'
+ }
  if($levelClassTrial -and ($denseOwners[0].CommandLine -notmatch '(?:^|\s)-servervault\s+0(?:\s|$)' -or
     $denseOwners[0].CommandLine -notmatch '(?:^|\s)-autosaveinterval\s+0(?:\s|$)' -or
     $denseOwners[0].CommandLine -notmatch '(?:^|\s)-servername\s+"DensePerf Renderer Trial"(?:\s|$)' -or

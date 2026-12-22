@@ -1501,6 +1501,10 @@ func _release_hud_strips(ui, suspend := false) -> String:
 		var stack = ui.inventory.stack_dialog
 		var stack_error: String = stack.suspend(_generation) if suspend else stack.release(_generation)
 		if not stack_error.is_empty(): return stack_error
+	var prompt = ui.desktop.dm_creator_text_prompt
+	if is_instance_valid(prompt):
+		var prompt_error: String = prompt.suspend(_generation) if suspend else prompt.release(_generation)
+		if not prompt_error.is_empty(): return prompt_error
 	if is_instance_valid(ui.barter) and is_instance_valid(ui.barter.view):
 		var barter_error: String = ui.barter.view.release(_generation)
 		if not barter_error.is_empty(): return barter_error
@@ -1684,7 +1688,12 @@ func _sync_party_panel(ui, world) -> bool:
 	# Retire the previous CX document before publishing the next modal.
 	var shortcut = ui.desktop.shortcut_dialogs.edit
 	var stack = ui.inventory.stack_dialog
-	for editor in [stack, shortcut] if stack.view >= 0 else [shortcut, stack]:
+	var editors := [stack, shortcut] if stack.view >= 0 else [shortcut, stack]
+	var prompt = ui.desktop.dm_creator_text_prompt
+	if is_instance_valid(prompt):
+		if prompt.view >= 0: editors.push_front(prompt)
+		else: editors.append(prompt)
+	for editor in editors:
 		if not _accept(editor.sync_frame(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 

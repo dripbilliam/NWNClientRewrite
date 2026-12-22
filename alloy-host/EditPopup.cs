@@ -28,6 +28,18 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int DmPopupOpen(int generation, int view, long owner, int objectType, int serial)
+    {
+        try
+        {
+            if (objectType is not (12 or 15)) throw new ArgumentOutOfRangeException(nameof(objectType));
+            PopupArea(generation).OpenEditPopup(view, owner, null, serial, dmType: objectType);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int StackPopupOpen(int generation, int view, long owner, long item, int serial)
     {
         try { PopupArea(generation).OpenEditPopup(view, owner, -1, serial, item); return 0; }
@@ -161,7 +173,8 @@ internal sealed partial class LiveArea
     private DbId _popupScene, _popupCamera, _popupPanel;
     private Vector4 _popupExtent;
     private long _popupOwner = -1;
-    private int _popupSlot, _popupSerial, _popupView = -1, _popupPresents;
+    private int? _popupSlot, _popupDmType;
+    private int _popupSerial, _popupView = -1, _popupPresents;
     private int? _popupIssued;
     private bool _popupPlaced;
     private PanelEditor? _popupEditor;
@@ -189,20 +202,22 @@ internal sealed partial class LiveArea
         }
     }
 
-    internal void OpenEditPopup(int view, long owner, int slot, int serial, long? item = null)
+    internal void OpenEditPopup(int view, long owner, int? slot, int serial, long? item = null, int? dmType = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (item is long id && (slot != -1 || id is <= 0 or > uint.MaxValue ||
             Inventory is not { } inventory || inventory.Owner != owner ||
             !inventory.Input.Items.TryGetValue((uint)id, out var stack) || stack.Ghost || stack.StackSize < 2))
             throw new InvalidOperationException("Invalid inventory stack for split.");
-        if (view < 0 || view <= _popupView || (!item.HasValue && (uint)slot >= 36) ||
+        if (view < 0 || view <= _popupView ||
+            (dmType.HasValue ? slot.HasValue || item.HasValue : !item.HasValue && slot is not (>= 0 and < 36)) ||
             serial < 0 || !HasPlayerPanel(owner) || !GuiPass.Capturing)
             throw new InvalidOperationException("Invalid edit popup admission.");
         ReleaseEditPopup();
         _popupView = view;
         _popupOwner = owner;
         _popupSlot = slot;
+        _popupDmType = dmType;
         _popupSerial = serial;
         _popupItem = item;
         _popupSelectSeed = item.HasValue;
@@ -401,7 +416,7 @@ internal sealed partial class LiveArea
             int Recipe(DbId id) => _popupPresents > 0 ? ResidentPanelRecipe(id) : -1;
             return new
             {
-                owner = _popupOwner, slot = _popupSlot, serial = _popupSerial, view = _popupView,
+                owner = _popupOwner, slot = _popupSlot, dmType = _popupDmType, serial = _popupSerial, view = _popupView,
                 scene = _popupScene.Value, camera = _popupCamera.Value, panel = _popupPanel.Value,
                 model = SceneDb.ObjModel[_popupPanel.Index]?.Name, recipe = Recipe(_popupPanel),
                 presents = _popupPresents, issued = _popupIssued, focused = PopupEditor.Focused,
@@ -447,7 +462,8 @@ internal sealed partial class LiveArea
         _popupScene = _popupCamera = _popupPanel = default;
         _popupPresents = 0;
         _popupIssued = null;
-        _popupSerial = _popupSlot = -1;
+        _popupSerial = -1;
+        _popupSlot = _popupDmType = null;
         _popupOwner = -1;
         _popupItem = null;
         _popupSelectSeed = false;
