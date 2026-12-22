@@ -216,6 +216,38 @@ func nui_appearance_resource(row: int, body: int) -> Variant:
 	if not lookup.failure.is_empty() or clip.is_empty(): return -1
 	return clip
 
+# Read only the current admission. These callbacks run inside CX, so they
+# cannot submit actor operations or start another model lookup.
+func _nui_creature_world(id: int) -> Variant:
+	if not _attached() or not is_inside_tree(): return null
+	var world = get_tree().get("world")
+	if not is_instance_valid(world) or world.generation != generation or world.area_id != ui.area_id: return null
+	var renderer = get_tree().get("_alloy_renderer")
+	if not is_instance_valid(renderer) or not renderer.owns_nui_creature(world, id): return null
+	return world
+
+func nui_creature_count(id: int) -> int:
+	var world = _nui_creature_world(id)
+	return 0 if world == null else world.alloy_creature_models[id].size()
+
+func nui_creature_idle(id: int) -> Variant:
+	var world = _nui_creature_world(id)
+	if world == null: return -1
+	var clip: String = world.instances[id].rigs.clip_name(id, 0)
+	if clip in ["", "null"]: return -1
+	return clip
+
+func nui_creature_piece(id: int, index: int) -> Variant:
+	var world = _nui_creature_world(id)
+	if world == null: return null
+	var pieces: Array = world.alloy_creature_models[id]
+	if index < 0 or index >= pieces.size(): return null
+	var piece: Dictionary = pieces[index]
+	return [piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
+		piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")), piece.parent_model,
+		int(piece.get("graft", false)), piece.get("itemPalette", ""), piece.get("plt_rows", []),
+		int(piece.get("nativeVisualScope", -1))]
+
 func nui_look_row(base_item: int) -> Variant:
 	if not _attached() or base_item < 0 or base_item > 0xffff: return null
 	var tables: Dictionary = ui.text.tables

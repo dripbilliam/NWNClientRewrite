@@ -5,6 +5,10 @@ using CX.Services.Radial;
 
 namespace NWNAnalog.AlloyHost;
 
+internal delegate void NuiPieceWriter(string model, string anchor, float scale, bool follow,
+    string bitmap, bool isPlt, string envmap, int parentIndex, bool graft, string itemPalette,
+    ReadOnlySpan<int> rows, int scope);
+
 // The view already owns the active talk table, catalog and item rules.
 // These are synchronous facts for the current CX call only.
 internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, NuiModelTarget.IAppearanceTable
@@ -14,6 +18,52 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
     private readonly delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> _lookWorld;
     private readonly delegate* unmanaged<long, int, byte*, byte*, int, int> _appearance;
     private readonly delegate* unmanaged<long, int, int, byte*, int, int> _appearanceResource;
+    private readonly delegate* unmanaged<long, uint, int> _creatureCount;
+    private readonly delegate* unmanaged<long, uint, byte*, int, int> _creatureIdle;
+    private readonly delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
+        int*, int*, byte*, int, int*, int*, int*, int> _creaturePiece;
+
+    internal int NuiCreatureCount(uint id)
+    {
+        int count = _creatureCount(View, id);
+        if (count < 0) throw new InvalidOperationException("Invalid NUI creature admission.");
+        return count;
+    }
+
+    internal string? NuiCreatureIdle(uint id)
+    {
+        const int capacity = 128;
+        byte* name = stackalloc byte[capacity];
+        int length = _creatureIdle(View, id, name, capacity);
+        if (length == -1) return null;
+        if (length <= 0 || length > capacity)
+            throw new InvalidOperationException("Invalid NUI creature idle input.");
+        return Encoding.UTF8.GetString(name, length);
+    }
+
+    internal void NuiCreaturePiece(uint id, int index, NuiPieceWriter write)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        const int capacity = 128;
+        byte* model = stackalloc byte[capacity];
+        byte* anchor = stackalloc byte[capacity];
+        byte* bitmap = stackalloc byte[capacity];
+        byte* envmap = stackalloc byte[capacity];
+        byte* palette = stackalloc byte[capacity];
+        int* rows = stackalloc int[RadialIcons.PltRows];
+        float scale;
+        int follow, isPlt, parent, graft, count, scope;
+        if (_creaturePiece(View, id, index, model, anchor, &scale, &follow, bitmap, &isPlt, envmap,
+                &parent, &graft, palette, capacity, rows, &count, &scope) != 1 ||
+            (count != 0 && count != RadialIcons.PltRows))
+            throw new InvalidOperationException("Invalid or retired NUI creature piece.");
+        // The read has returned before the viewport consumes any fields.
+        write(Marshal.PtrToStringUTF8((nint)model)!, Marshal.PtrToStringUTF8((nint)anchor)!, scale,
+            follow != 0, Marshal.PtrToStringUTF8((nint)bitmap)!, isPlt != 0,
+            Marshal.PtrToStringUTF8((nint)envmap)!, parent, graft != 0,
+            Marshal.PtrToStringUTF8((nint)palette)!, new ReadOnlySpan<int>(rows, count), scope);
+    }
 
     public string? AppearanceIdle(int row) => AppearanceResource(row, body: false);
     public string? AppearanceBody(int row) => AppearanceResource(row, body: true);

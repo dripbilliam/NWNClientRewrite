@@ -59,6 +59,9 @@ using NuiLookIcon = int (*)(int64_t, int, int, int, const uint16_t*, const uint8
 using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int, char*, int, int32_t*, int, int*);
 using NuiAppearance = int (*)(int64_t, int, const char*, char*, int);
 using NuiAppearanceResource = int (*)(int64_t, int, int, char*, int);
+using NuiCreatureCount = int (*)(int64_t, uint32_t);
+using NuiCreaturePiece = int (*)(int64_t, uint32_t, int, char*, char*, float*, int*, char*, int*, char*,
+                                 int*, int*, char*, int, int32_t*, int*, int*);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -270,7 +273,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1390,6 +1393,72 @@ int nui_appearance_resource(int64_t view, int row, int body, char* buffer, int c
   Variant name(*chat_owner, "nui_appearance_resource", args, 2);
   return nui_appearance_text(name, buffer, capacity);
  } catch (...) { return -2; }
+}
+
+int nui_creature_count(int64_t view, uint32_t id) noexcept {
+ try {
+  if (!current_chat(view)) return -1;
+  Variant oid(static_cast<int64_t>(id));
+  GDExtensionConstVariantPtr args[] = {oid.data};
+  const auto count = Variant(*chat_owner, "nui_creature_count", args, 1).integer();
+  return count >= 0 && count <= INT32_MAX ? static_cast<int>(count) : -1;
+ } catch (...) { return -1; }
+}
+
+int nui_creature_idle(int64_t view, uint32_t id, char* buffer, int capacity) noexcept {
+ try {
+  if (!current_chat(view) || !buffer || capacity <= 0) return -2;
+  Variant oid(static_cast<int64_t>(id));
+  GDExtensionConstVariantPtr args[] = {oid.data};
+  Variant result(*chat_owner, "nui_creature_idle", args, 1);
+  return nui_appearance_text(result, buffer, capacity);
+ } catch (...) { return -2; }
+}
+
+int nui_creature_piece(int64_t view, uint32_t id, int index, char* model, char* anchor, float* scale,
+                       int* follow, char* bitmap, int* is_plt, char* envmap, int* parent, int* graft,
+                       char* item_palette, int capacity, int32_t* rows, int* row_count, int* scope) noexcept {
+ try {
+  if (!current_chat(view) || index < 0 || !model || !anchor || !scale || !follow || !bitmap || !is_plt ||
+      !envmap || !parent || !graft || !item_palette || capacity <= 0 || !rows || !row_count || !scope) return -1;
+  Variant oid(static_cast<int64_t>(id)), part(static_cast<int64_t>(index));
+  GDExtensionConstVariantPtr args[] = {oid.data, part.data};
+  Variant result(*chat_owner, "nui_creature_piece", args, 2);
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
+      Variant(result, "size", nullptr, 0).integer() != 12) return -1;
+  auto text = [&](int field, char* output) {
+   Variant value(result, field);
+   output[0] = 0;
+   int length = window_text(value, output, capacity);
+   return length >= 0 && length <= capacity;
+  };
+  if (!text(0, model) || !*model || !text(1, anchor) || !text(4, bitmap) ||
+      !text(6, envmap) || !text(9, item_palette)) return -1;
+  Variant size(result, 2), palette(result, 10);
+  if (type_of(size.data) != GDEXTENSION_VARIANT_TYPE_FLOAT ||
+      type_of(palette.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  double value;
+  as_double(&value, size.data);
+  *scale = static_cast<float>(value);
+  const auto follows = Variant(result, 3).integer(), plt = Variant(result, 5).integer(),
+             owner = Variant(result, 7).integer(), grafted = Variant(result, 8).integer(),
+             visual = Variant(result, 11).integer(), count = Variant(palette, "size", nullptr, 0).integer();
+  if (!std::isfinite(*scale) || follows < 0 || follows > 1 || plt < 0 || plt > 1 || grafted < 0 || grafted > 1 ||
+      owner < INT32_MIN || owner > INT32_MAX || visual < INT32_MIN || visual > INT32_MAX ||
+      (count != 0 && count != 10)) return -1;
+  *follow = static_cast<int>(follows);
+  *is_plt = static_cast<int>(plt);
+  *parent = static_cast<int>(owner);
+  *graft = static_cast<int>(grafted);
+  *scope = static_cast<int>(visual);
+  *row_count = static_cast<int>(count);
+  for (int i = 0; i < *row_count; ++i) {
+   const auto row = Variant(palette, i).integer();
+   if (row < INT32_MIN || row > INT32_MAX) return -1;
+   rows[i] = static_cast<int32_t>(row);
+  }
+  return 1;
+ } catch (...) { return -1; }
 }
 
 // A null column asks for the physical row count.
@@ -3699,7 +3768,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    PackedInput keys(args[3], as_indices);
    chat_owner.emplace(args[2]);
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
-                             nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource);
+                             nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource,
+                             nui_creature_count, nui_creature_idle, nui_creature_piece);
    if (rc) chat_owner.reset();
    break;
   }

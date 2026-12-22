@@ -749,6 +749,18 @@ func actor_count() -> int:
 func owns_actor(id: int, owner: Node3D) -> bool:
 	return is_instance_valid(owner) and _actors.has(id) and _actors[id].owner == owner.get_instance_id()
 
+# NUI may borrow the inputs for an admitted world creature, including its
+# equipment. A replacement can already be staged while the old rig is live.
+func owns_nui_creature(world, id: int) -> bool:
+	if not is_instance_valid(world) or world.get_instance_id() != _owner_id or _creatures.get(id) != 5: return false
+	var actor: Variant = world.instances.get(id)
+	if not owns_actor(id, actor) or not _admitted(world, id, actor) or actor.has_meta(GoreModel.BODY_PARTS_REVISION): return false
+	var combat = world.combat
+	return world.desired[id].object.objectType == 5 and _actors[id].key == world.installed[id] \
+		and _actors[id].rigs == actor.rigs and world.motion.objects.has(id) \
+		and is_instance_valid(combat) and is_instance_valid(combat.rigs) and combat.rigs.targets.get(id) == actor.rigs \
+		and not world.alloy_creature_models.get(id, []).is_empty()
+
 func has_actor(id: int) -> bool:
 	return _actors.has(id)
 

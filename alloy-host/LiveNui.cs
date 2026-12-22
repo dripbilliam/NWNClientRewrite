@@ -27,7 +27,7 @@ public static unsafe partial class LiveClient
     internal static bool NuiCovers(float x, float y) =>
         _nui != null && _nui.Covers((int)x, (int)y);
 
-    internal static NuiModelTarget.IAppearanceTable? NuiAppearances() => _chat;
+    internal static ChatConnection? NuiAppearances() => _chat;
 
     internal static (string? Type, string? Body, string? Idle) NuiTrialBlank(int row) =>
         (_chat?.AppearanceCell(row, "MODELTYPE"), _chat?.AppearanceBody(row), _chat?.AppearanceIdle(row));

@@ -56,6 +56,73 @@ internal sealed class ServerNuiProbe
     private int _missingVisits, _modelUses, _modelWidth, _modelHeight;
     private int _itemUses, _itemWidth, _itemHeight, _lookUses, _lookWidth, _lookHeight;
 
+    private DbId[] _actorParts = [];
+    private string[]? _wornModels;
+    private int _actorUses, _actorRetired;
+    private bool _actorMoving;
+    private float? _actorTime;
+
+    private object ActorReceipt()
+    {
+        var target = NuiModelTarget.Parse(ServerPolicy.Str("model.missing_sword.target", ""));
+        if (_actorParts.Length > 0 && !SceneDb.Objects.Valid(_actorParts[0]))
+        {
+            foreach (var part in _actorParts)
+                if (SceneDb.Objects.Valid(part)) throw new InvalidOperationException("A former preview still owns an actor attachment.");
+            _actorParts = [];
+            _actorTime = null;
+            _actorMoving = false;
+            ++_actorRetired;
+        }
+        var (live, appearance, idle) = target.FollowsCreature ? LiveArea.NuiTrialPlayer() : (Array.Empty<DbId>(), -1, null);
+        // Compare to the actual admitted outfit, without retaining a scene object
+        // or assuming which race, equipment or models the test character wears.
+        var names = live.Select(part => SceneDb.ObjModel[part.Index]?.Name
+            ?? throw new InvalidDataException("Missing equipped model.")).ToArray();
+        if (target.Kind == TargetKind.Player && names.Length > 0) _wornModels ??= names;
+        bool originalOutfit = _wornModels != null && names.SequenceEqual(_wornModels);
+        string? clip = null;
+        uint texture = 0;
+        bool matches = false, rendered = false;
+        foreach (var slot in NuiModelDoll.Slots)
+        {
+            if (!slot.Claimed || slot.Doll.Standalone is not { } view) continue;
+            var pieces = LiveArea.NuiCreaturePieces(view);
+            if (pieces.IsEmpty) continue;
+            if (texture != 0 || _actorParts.Length > 0 && !pieces.SequenceEqual(_actorParts))
+                throw new InvalidOperationException("Overlapping player preview admissions.");
+            if (_actorParts.Length == 0) _actorParts = pieces.ToArray();
+            texture = slot.TargetTex;
+            rendered = slot.Rendered;
+            matches = pieces.Length == live.Length;
+            for (int i = 0; i < pieces.Length; ++i)
+            {
+                DbId copy = pieces[i];
+                if (!SceneDb.Objects.Valid(copy) || live.Contains(copy))
+                    throw new InvalidOperationException("The preview borrowed an actor part or kept a retired one.");
+                if (!matches) continue;
+                DbId original = live[i];
+                if (!SceneDb.Objects.Valid(original) || SceneDb.ObjScene[copy.Index] == SceneDb.ObjScene[original.Index] ||
+                    !ReferenceEquals(SceneDb.ObjModel[copy.Index], SceneDb.ObjModel[original.Index])) matches = false;
+                for (int layer = 0; matches && layer < PltColors.Layers; ++layer)
+                    if (PltColors.Row(copy, layer) != PltColors.Row(original, layer)) matches = false;
+            }
+            if (DbAnim.RunCount(pieces[0]) > 0)
+            {
+                var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(pieces[0], 0));
+                clip = run.Clip?.Name;
+                if (!string.IsNullOrEmpty(clip) && clip == idle)
+                {
+                    _actorTime ??= run.Time;
+                    _actorMoving |= _actorTime != run.Time;
+                }
+            }
+        }
+        return new { kind = target.Kind.ToString(), appearance, idle, clip, moving = _actorMoving, originalOutfit,
+            live = live.Length, pieces = _actorParts.Length, texture, rendered, matches,
+            uses = _actorUses, retired = _actorRetired };
+    }
+
     internal void ObserveItem(string name, int width, int height)
     {
         if (name == "@model:hound")
@@ -76,7 +143,14 @@ internal sealed class ServerNuiProbe
             ++_equippedUses;
             return;
         }
-        if (name == "@model:missing_sword") throw new InvalidOperationException("CX admitted an item with a missing model.");
+        if (name == "@model:missing_sword")
+        {
+            if (!NuiModelTarget.Parse(ServerPolicy.Str("model.missing_sword.target", "")).FollowsCreature ||
+                width != 48 || height != 96)
+                throw new InvalidOperationException("CX admitted an item with a missing model.");
+            ++_actorUses;
+            return;
+        }
         if (name == "@model:sword")
         {
             if (width != 48 || height != 96) throw new InvalidOperationException("Unexpected item model dimensions.");
@@ -287,7 +361,7 @@ internal sealed class ServerNuiProbe
                     equippedParts[i] = SceneDb.ObjModel[parts[i].Index]?.Name ?? throw new InvalidOperationException("Missing item mesh.");
                 }
             }
-            if (slot.Rendered && slot.TargetW == 48 && slot.TargetH == 96 && slot.Doll.Standalone is { } sword)
+            if (slot.Rendered && slot.TargetW == 48 && slot.TargetH == 96 && slot.Doll.Standalone is { } sword && !sword.ItemPieces.IsEmpty)
             {
                 if (swordTexture != 0) throw new InvalidOperationException("Unexpected second rendered sword.");
                 swordTexture = slot.TargetTex;
@@ -324,7 +398,7 @@ internal sealed class ServerNuiProbe
             if (SceneDb.Objects.Valid(_helm)) throw new InvalidOperationException("A withdrawn helm still has a scene.");
             if (_equippedPieces.Length != 0) throw new InvalidOperationException("An equipped image retained a mesh.");
         }
-        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
+        return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture, actor = ActorReceipt(),
             retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems,
             blankTarget = ServerPolicy.Str("model.absent.target", ""), blankType = _blankType,
             blankBody = _blankBody, blankIdle = _blankIdle, blankMesh, blankClip, blankTexture,

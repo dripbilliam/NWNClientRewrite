@@ -54,18 +54,24 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
         delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld,
         delegate* unmanaged<long, int, byte*, byte*, int, int> appearance,
-        delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource)
+        delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource,
+        delegate* unmanaged<long, uint, int> creatureCount,
+        delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
+        delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
+            int*, int*, byte*, int, int*, int*, int*, int> creaturePiece)
     {
         try
         {
             RequireOwner();
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
-                lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null)
+                lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null ||
+                creatureCount == null || creatureIdle == null || creaturePiece == null)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
-                _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance, appearanceResource);
+                _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
+                    appearanceResource, creatureCount, creatureIdle, creaturePiece);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -333,7 +339,11 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
         delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld,
         delegate* unmanaged<long, int, byte*, byte*, int, int> appearance,
-        delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource)
+        delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource,
+        delegate* unmanaged<long, uint, int> creatureCount,
+        delegate* unmanaged<long, uint, byte*, int, int> creatureIdle,
+        delegate* unmanaged<long, uint, int, byte*, byte*, float*, int*, byte*, int*, byte*,
+            int*, int*, byte*, int, int*, int*, int*, int> creaturePiece)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -342,6 +352,9 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _lookWorld = lookWorld;
         _appearance = appearance;
         _appearanceResource = appearanceResource;
+        _creatureCount = creatureCount;
+        _creatureIdle = creatureIdle;
+        _creaturePiece = creaturePiece;
         _area = area;
         _label = label;
     }

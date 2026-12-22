@@ -1,3 +1,4 @@
+using System.Numerics;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
@@ -47,22 +48,41 @@ internal sealed partial class LiveArea
         return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows, layered);
     }
 
+    internal static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, uint id, int width, int height)
+    {
+        int count = chat.NuiCreatureCount(id);
+        if (count == 0) return null;
+        if (count < 0) throw new InvalidDataException("Invalid NUI creature piece count.");
+        return new ServerNuiViewport(NuiModelSource(width, height), default, width, height,
+            creature: (chat, id, count));
+    }
+
+    internal static ReadOnlySpan<DbId> NuiCreaturePieces(NuiModelView.IViewport viewport) =>
+        viewport is ServerNuiViewport native ? native.CreaturePieces : default;
+
     private sealed class ServerNuiViewport : NuiModelView.IViewport
     {
         private readonly IResourceSource _source;
-        private readonly DbId _scene, _camera, _model;
-        private readonly Body? _item;
+        private readonly DbId _scene, _camera, _model, _head;
+        private readonly Body? _body;
         private bool _disposed;
 
         internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
-            ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false)
+            ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false,
+            (ChatConnection Chat, uint Id, int Count)? creature = null)
         {
             _source = source;
             _model = model;
             try
             {
                 (_scene, _camera) = MapScene(NuiModelDoll.ViewName);
-                if (pieces.IsEmpty)
+                if (creature is { } actor)
+                {
+                    _body = new Body();
+                    _head = AddCreature(_body, actor.Chat, actor.Id, actor.Count);
+                    _model = _body.Root;
+                }
+                else if (pieces.IsEmpty)
                 {
                     SceneDb.ObjFlags[_model.Index] |= ObjFlag.Gui;
                     ObjectSlots.JoinScene(_model, Facade.ObjectShell(_model), _scene, SceneDb.SceneFacade[_scene.Index]);
@@ -72,23 +92,54 @@ internal sealed partial class LiveArea
                 {
                     // Use the dropped-item assembly and its ownership order. Both
                     // secondary model pieces attach to the first one's root.
-                    _item = new Body { IsItem = true };
+                    _body = new Body { IsItem = true };
                     for (int i = 0; i < pieces.Length; i++)
                     {
-                        AppendPiece(_item, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
+                        AppendPiece(_body, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
                             pieces[i], "", 1f, false, "", false, "", i == 0 ? -1 : 0, false);
-                        DbId piece = _item.Pieces[i];
+                        DbId piece = _body.Pieces[i];
                         SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
                         if (layered && source.StorageKind(pieces[i], 6) != 0) ItemPaletteSlots(piece, pieces[i]);
                         if (!rows.IsEmpty) SetDyeRows(piece, rows);
                         DbAnim.ComposeFor(piece);
                     }
-                    _model = _item.Root;
+                    _model = _body.Root;
                 }
                 DbCamera.SetViewPort(_camera, 0, 0, width, height);
                 RequireLive();
             }
             catch { Dispose(); throw; }
+        }
+
+        private DbId AddCreature(Body body, ChatConnection chat, uint id, int count)
+        {
+            DbId head = default;
+            // The live appearance owns the piece order, attachment indices and palettes.
+            // Only this viewport owns the newly admitted objects.
+            void Write(string model, string anchor, float scale, bool follow, string bitmap, bool isPlt,
+                string envmap, int parentIndex, bool graft, string itemPalette, ReadOnlySpan<int> rows, int scope)
+            {
+                AppendPiece(body, id, _scene, SceneDb.SceneFacade[_scene.Index], model, anchor, scale, follow,
+                    bitmap, isPlt, envmap, parentIndex, graft);
+                DbId piece = body.Pieces[^1];
+                SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
+                if (itemPalette.Length != 0) ItemPaletteSlots(piece, itemPalette);
+                if (!rows.IsEmpty) SetDyeRows(piece, rows);
+                if (scope == 254)
+                {
+                    if (!head.IsNull) throw new InvalidDataException("Duplicate NUI creature head.");
+                    head = piece;
+                }
+            }
+
+            for (int i = 0; i < count; ++i)
+            {
+                chat.NuiCreaturePiece(id, i, Write);
+                if (body.Pieces.Count != i + 1)
+                    throw new InvalidDataException("Incomplete NUI creature appearance.");
+            }
+            PoseBody(body, Vector3.Zero, Quaternion.Identity);
+            return head;
         }
 
         private void RequireLive()
@@ -113,7 +164,30 @@ internal sealed partial class LiveArea
             get
             {
                 RequireLive();
-                return _item == null ? default : System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_item.Pieces);
+                return _body is { IsItem: true } body
+                    ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(body.Pieces) : default;
+            }
+        }
+
+        public ReadOnlySpan<DbId> CreaturePieces
+        {
+            get
+            {
+                RequireLive();
+                return _body is { IsItem: false } body
+                    ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(body.Pieces) : default;
+            }
+        }
+
+        public nint Head
+        {
+            get
+            {
+                RequireLive();
+                if (_head.IsNull) return 0;
+                if (!SceneDb.Objects.Valid(_head) || Facade.ObjectId(Facade.ObjectShell(_head)) != _head)
+                    throw new InvalidOperationException("Stale NUI creature head.");
+                return Facade.ObjectShell(_head);
             }
         }
 
@@ -129,7 +203,7 @@ internal sealed partial class LiveArea
             _disposed = true;
             try
             {
-                if (_item != null) FreePieces(_item);
+                if (_body != null) FreePieces(_body);
                 else if (SceneDb.Objects.Valid(_model)) DestroyModelObject(_model);
             }
             finally

@@ -29,7 +29,7 @@ function assemble(source, steps, start, end, body, expectedGuards) {
   return code;
 }
 
-function chat(source, api, swordLook, missingSword) {
+function chat(source, api, swordLook, withModel) {
   const steps = [...parseNcs(source).instructions.values()];
   const root = steps.findIndex((step, i) => step.value === 'root' && steps[i - 1]?.value === 'godot_nui');
   assert.ok(root > 0);
@@ -46,7 +46,7 @@ function chat(source, api, swordLook, missingSword) {
     row.height = size;
     row.children.push({ type: 'image', id: 'look_pic', value: swordLook,
       width: size, height: size, image_aspect: 5 });
-    if (missingSword) {
+    if (withModel) {
       // The server toggles this binding in response to the checkbox click.
       // The jar already has a rendered target when the reply arrives.
       window.cx = { ...window.cx, background: { bind: 'echo_check' } };
@@ -67,7 +67,7 @@ function chat(source, api, swordLook, missingSword) {
         cx: { model: { target: 'item:' + swordLook, size: '48x96' } } });
       row.children.push({ type: 'image', id: 'model_missing_sword', value: '@model:missing_sword',
         width: 24, height: 32, image_aspect: 5,
-        cx: { model: { target: missingSword, size: '48x96' } } });
+        cx: { model: { target: { bind: 'actor_target' }, size: '48x96' } } });
       const helm = 'item:@look:001100000001' + '0000'.repeat(18) + '010203040506';
       row.children.push({ type: 'image', id: 'model_helm', value: '@model:helm',
         width: 24, height: 32, image_aspect: 5,
@@ -91,8 +91,8 @@ function chat(source, api, swordLook, missingSword) {
 // Same zero-local AssignCommand continuation as the authored server fixture.
 // The delayed action reads only the saved object, never a later NUI event.
 class EquipmentScript extends OracleScript {
-  bindText(player, name, value) {
-    this.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), name, call('JsonString', value)));
+  bindText(player, name, value, window = call('NuiGetEventWindow')) {
+    this.statement(call('NuiSetBind', player, window, name, call('JsonString', value)));
   }
 
   whenEqual(left, right, type, body) {
@@ -123,15 +123,21 @@ class EquipmentScript extends OracleScript {
   }
 }
 
-const chestKey = 'godot_nui56_chest';
-function equipmentClick(source, api, player, chest, element) {
+function handler(source, api, element, write) {
   const steps = [...parseNcs(source).instructions.values()];
+  const watch = element === 'watch';
   const i = steps.findIndex(s => s.value === element);
-  assert.ok(i > 0 && api[steps[i + 1].command].name === 'NuiGetEventElement');
+  assert.ok(i > 0 && api[steps[i + 1].command].name === (watch ? 'NuiGetEventType' : 'NuiGetEventElement'));
   assert.equal(steps[i + 2].op, NCS_OP.EQUAL);
   const guard = steps[i + 3];
   assert.equal(guard.op, NCS_OP.JZ);
   const script = new EquipmentScript(api);
+  write(script);
+  return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), watch ? 1 : 2);
+}
+
+const chestKey = 'godot_nui56_chest';
+function equipmentClick(script, player, chest, element) {
   const module = call('GetModule');
   const saved = call('GetLocalObject', module, chestKey);
   const worn = call('GetItemInSlot', chest, player);
@@ -148,6 +154,7 @@ function equipmentClick(source, api, player, chest, element) {
           assert.equal(element, 'next');
           // Never displace another item if the player changed equipment.
           script.whenEqual(call('GetIsObjectValid', worn), 0, 0x20, () => {
+            script.bindText(player, 'actor_target', call('ObjectToString', player));
             script.assign(player, () => {
               script.statement(call('ActionEquipItem', saved, chest));
               script.statement(call('DeleteLocalObject', module, chestKey));
@@ -157,10 +164,9 @@ function equipmentClick(source, api, player, chest, element) {
       });
     });
   });
-  return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
 }
 
-function events(source, api, header, withModel) {
+function events(source, api, header, missingSword) {
   const steps = [...parseNcs(source).instructions.values()];
   // Only the original root open event publishes the initial bindings.
   const root = steps.findIndex(step => step.value === 'root');
@@ -189,12 +195,13 @@ function events(source, api, header, withModel) {
     const item = call('GetItemInSlot', Number(slots[index][2]), player);
     script.ifThen(call('GetIsObjectValid', item), () => bindIcon(item), index < last ? () => bindFirst(index + 1) : null);
   }
-  if (!withModel) {
+  if (!missingSword) {
     bindFirst(0);
     return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
   }
   script.bindText(player, 'hound_pose', 'ctaunt');
   script.bindText(player, 'doll_target', 'model:nwn_absent_56');
+  script.bindText(player, 'actor_target', missingSword);
   const index = slots.findIndex(([, name]) => name === 'CHEST');
   const armor = /^int\s+BASE_ITEM_ARMOR\s*=\s*(\d+);/m.exec(header);
   assert.ok(index >= 0 && armor);
@@ -210,8 +217,26 @@ function events(source, api, header, withModel) {
     });
   });
   const opened = assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
-  const row = equipmentClick(opened, api, player, chest, 'row');
-  return equipmentClick(row, api, player, chest, 'next');
+  const eventWindow = call('NuiGetEventWindow');
+  const rootWindow = call('NuiFindWindow', player, 'root');
+  const watched = handler(opened, api, 'watch', event => {
+    event.whenEqual(eventWindow, rootWindow, 0x20, () => {
+      event.ifThen({ equalString: [call('NuiGetEventElement'), 'check'] }, () => {
+        event.ifThen(call('JsonGetInt', call('NuiGetBind', player, eventWindow, 'check')), () => {
+          event.bindText(player, 'actor_target', 'player');
+        });
+      });
+    });
+  });
+  const row = handler(watched, api, 'row', event => equipmentClick(event, player, chest, 'row'));
+  const next = handler(row, api, 'next', event => equipmentClick(event, player, chest, 'next'));
+  return handler(next, api, 'third', event => {
+    event.whenEqual(eventWindow, call('NuiFindWindow', player, 'child'), 0x20, () => {
+      event.ifThen({ ge: [rootWindow, 1] }, () => {
+        event.bindText(player, 'actor_target', missingSword, rootWindow);
+      });
+    });
+  });
 }
 
 export async function generateNuiItemFixture(bytes, withLook = false, withModel = false) {
@@ -239,8 +264,8 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   const header = decodeResourceText(await catalog.getResource('nwscript', 2009));
   const api = parseScriptApi(header);
   const { entries } = parseErf(original);
-  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, missingSword));
-  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, withModel));
+  entries.set('godot_chat:2010', chat(entries.get('godot_chat:2010'), api, swordLook, withModel));
+  entries.set('godot_nui:2010', events(entries.get('godot_nui:2010'), api, header, missingSword));
 
   // Preserve the module header, names and resource order.
   const table = original.readUInt32LE(28);

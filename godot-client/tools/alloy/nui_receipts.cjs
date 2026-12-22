@@ -5,6 +5,7 @@
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
+const missingSword = 'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101';
 
 function attach(report, session, connection, Reader, readNuiJson, current) {
  if (report.serverNuiProof || report.endpoint !== endpoint) throw Error('Unexpected server NUI trial connection');
@@ -126,7 +127,8 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      const images = row.filter(child => child.id === 'model_' + key);
      const image = images[0], model = image?.cx?.model;
      return images.length === 1 && image.type === 'image' && image.value === '@model:' + key &&
-      image.width === 24 && image.height === 32 && model?.target === target && model.size === '48x96' &&
+      image.width === 24 && image.height === 32 &&
+      (key === 'missing_sword' ? model?.target?.bind === target : model?.target === target) && model.size === '48x96' &&
       !Object.hasOwn(model, 'standin');
     };
     const hounds = row.filter(child => child.id === 'model_hound');
@@ -143,8 +145,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
      equipped[0].cx?.model?.target?.bind === 'equipped_model' && equipped[0].cx.model.size === '72x88' &&
      !Object.hasOwn(equipped[0].cx.model, 'standin'));
     requireStep('swordImage', p.lookImage && itemModel('sword', 'item:' + row.find(child => child.id === 'look_pic').value));
-    requireStep('missingSwordImage', itemModel('missing_sword',
-     'item:@look:000100000001000100010000000000000000000000000000000000000000000000000000000000000000010101010101'));
+    requireStep('missingSwordImage', itemModel('missing_sword', 'actor_target'));
    }
    p[m.id] = live.serial;
   } else if (m.minor === 4 && m.kind === 'nui-binds') {
@@ -155,6 +156,14 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
     if (bind === 'real_icon') itemImage = value;
+    if (bind === 'actor_target') {
+     if (!report.serverNuiModelFixture || !p.missingSwordImage) reject();
+     if (!p.check) requireStep('initialBadSword', value === missingSword);
+     else if (!p.row) requireStep('playerTarget', p.initialBadSword && value === 'player');
+     else if (p.next && !p.third) requireStep('creatureTarget', p.playerTarget && typeof value === 'string' &&
+      /^[0-9a-f]{1,8}$/i.test(value) && ((Number.parseInt(value, 16) | 0x80000000) >>> 0) === actor);
+     else requireStep('endBadSword', p.third && p.creatureTarget && value === missingSword);
+    }
     if (bind === 'doll_target') {
      if (!report.serverNuiModelFixture || !p.missingImage) reject();
      if (!p.row) requireStep('initialAbsent', value === 'model:nwn_absent_56');
@@ -230,6 +239,14 @@ function verify(report, value) {
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
+  const actor = (v, kind, prior) => v?.kind === kind && v.live > 1 && v.pieces === v.live && v.matches &&
+   v.moving && v.idle && v.clip === v.idle && v.rendered && positive(v.texture) &&
+   v.retired > (prior?.retired ?? -1) && v.uses > (prior?.uses ?? 0);
+  if (!p.endBadSword || !actor(trial?.actorWorn, 'Player') || !actor(trial.actorRemoved, 'Player', trial.actorWorn) ||
+      !actor(trial.actorBack, 'Creature', trial.actorRemoved) || !trial.actorWorn.originalOutfit ||
+      trial.actorRemoved.originalOutfit !== false || !trial.actorBack.originalOutfit ||
+      ![seen,resumed].every(v => v?.actor?.kind === 'Item' && !v.actor.rendered && v.actor.texture === 0 &&
+       v.actor.pieces === 0 && v.actor.retired > trial.actorBack.retired) || resumed.actor.uses !== seen.actor.uses) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||

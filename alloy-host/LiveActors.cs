@@ -8,8 +8,9 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
-    private sealed class Body
+    private sealed partial class Body
     {
+        internal uint ActorId { get; init; }
         internal bool IsItem { get; init; }
         internal readonly List<DbId> Pieces = new();
         internal DbId Root => Pieces.Count == 0 ? default : Pieces[0];
@@ -100,7 +101,7 @@ internal sealed partial class LiveArea
         }
     }
 
-    internal void Actor(uint id, bool admitting = false) => AddBody(id, new Body { AdmissionOpen = admitting });
+    internal void Actor(uint id, bool admitting = false) => AddBody(id, new Body { ActorId = id, AdmissionOpen = admitting });
     internal void Item(uint id) => AddBody(id, new Body { IsItem = true, AdmissionOpen = true });
 
     private void AddBody(uint id, Body body)
