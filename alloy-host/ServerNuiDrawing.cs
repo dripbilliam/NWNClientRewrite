@@ -197,8 +197,6 @@ internal sealed unsafe partial class ServerNuiBody
 
     [DllImport(NuklearContext.Library)] private static extern nint nk_window_get_canvas(nint ctx);
     [DllImport(NuklearContext.Library)] private static extern int nk_widget_is_hovered(nint ctx);
-    [DllImport(NuklearContext.Library)] private static extern nint nwn_nui_input(nint ctx);
-    [DllImport(NuklearContext.Library)] private static extern int nk_input_is_mouse_down(nint input, int button);
     [DllImport(NuklearContext.Library)] private static extern Bounds nwn_nui_scissor(nint canvas, Bounds bounds);
     [DllImport(NuklearContext.Library)] private static extern void nk_push_scissor(nint canvas, Bounds bounds);
     [DllImport(NuklearContext.Library)] private static extern void nk_fill_polygon(nint canvas, float* points, int count, FieldColor color);

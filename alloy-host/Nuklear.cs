@@ -13,6 +13,9 @@ internal static class Nuklear
     [StructLayout(LayoutKind.Sequential)]
     internal struct Bounds { public float X, Y, W, H; }
 
+    [DllImport(Lib)] internal static extern nint nwn_nui_input(nint ctx);
+    [DllImport(Lib)] internal static extern void nwn_nui_cancel_pointer(nint ctx, int x, int y);
+    [DllImport(Lib)] internal static extern int nk_input_is_mouse_down(nint input, int button);
     [DllImport(Lib)] internal static extern void nk_input_begin(nint context);
     [DllImport(Lib)] internal static extern void nk_input_motion(nint context, int x, int y);
     [DllImport(Lib)] internal static extern void nk_input_button(nint context, int button, int x, int y, int down);

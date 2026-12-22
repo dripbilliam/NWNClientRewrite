@@ -91,7 +91,7 @@ internal static class ServerNuiCheck
         public int StorageKind(string name, ushort type) => throw new InvalidOperationException("Unexpected storage probe.");
     }
 
-    private static void CheckItemInput(nint context, HashSet<uint> disclosed)
+    private static void CheckItemInput(ExtenderLog log, nint context, HashSet<uint> disclosed)
     {
         // The same installed layered helm and palette rows as the inventory
         // check. Give the real CX lookup a server-form name with a cache suffix.
@@ -117,6 +117,20 @@ internal static class ServerNuiCheck
 
             NuiItemIcons.StandaloneImage Load(NuiItemIcons.StandaloneImage? held = null) =>
                 NuiItemIcons.LoadStandalone(context, key, held) ?? throw new InvalidOperationException("Missing NUI item image.");
+            // CX's shipped nuiheld.nss sample has a declared appearance and
+            // no game object. Do not call MintLook with no executable rules.
+            const string look = "@look:003900000001000000000000000000000000000000000000000000000000000000000000000000000000010101010101";
+            Span<byte> partColors = stackalloc byte[114];
+            if (!NuiItemIcons.ReadLookPartColors(look, partColors) || partColors.ContainsAnyExcept((byte)0xff) ||
+                NuiItemIcons.ReadLookPartColors(look + "f", partColors))
+                throw new InvalidOperationException("CX appearance parser refused the shipped input or accepted extra data.");
+            var table = TexRegistry.ReadResourceBytes("baseitems", 2017, out string? reason);
+            if (table == null || table.Length == 0) throw new InvalidOperationException(reason ?? "Missing baseitems.2da.");
+            bool symbols = SymbolMap.Require(log, "NUI item appearance input", SymbolMap.Rules, SymbolMap.GetBaseItem,
+                SymbolMap.NwcCreateItem, SymbolMap.IdentityVisualTransform);
+            using var result = NuiItemIcons.LoadStandalone(context, look, null);
+            Console.WriteLine($"NUI look sample parsed table={table.Length} cell={NuiModelTarget.BaseItemCell(57, "DefaultIcon") != null} " +
+                $"symbols={symbols} resolved={result != null} advertised={caps.Any(p => p.Name == "cx_cap_lookicon")}");
             using var absent = Load();
             if (absent.Known || absent.Name != "cxnoitem" || absent.Resolve(out int aw, out int ah) == 0 || aw != 1 || ah != 1)
                 throw new InvalidOperationException("Shortcut-only icon disclosed to NUI.");
@@ -220,17 +234,26 @@ internal static class ServerNuiCheck
         // delayed destroy from the old serial may affect the new document.
         Press(true);
         Press(false);
-        // A second down arrives between the last draw and token reuse.
+        // The first edge reached Nuklear. The pending release cannot be
+        // discarded while leaving the native button held across token reuse.
         session.Pointer(x, y, Left, true, 0);
+        session.Pointer(x, y, Left, false, 0);
+        Step();
+        bool Down() => nk_input_is_mouse_down(nwn_nui_input(session.Owner.Live.Context), Left) != 0;
+        if (!Down()) throw new InvalidOperationException("Expected an active native press before replacement.");
         Receive(2);
         Receive(3);
         Receive(2);
+        session.Drain(catalog);
+        if (Down() || !session.Covers(x, y)) throw new InvalidOperationException("Stale press or lost cover before replacement.");
+        session.Pointer(x, y, Left, true, 0);
+        session.Pointer(x, y, Left, false, 0);
         Step();
         var next = session.Find(11) ?? throw new InvalidOperationException("A stale destroy removed the new owner.");
         if (next.Document.Serial <= before || session.Count != 2) throw new InvalidOperationException("Window identity reused.");
         Event("open", "_window_", 11, next.Document.Serial);
         if (session.Next() != null) throw new InvalidOperationException("A stale click survived token reuse.");
-        session.Pointer(x, y, Left, false, 0);
+        if (Down()) throw new InvalidOperationException("A native press survived token reuse.");
         Step();
         // Press and release between draws. A single click must survive.
         session.Pointer(x, y, Left, true, 0);
@@ -245,9 +268,18 @@ internal static class ServerNuiCheck
         Step();
         if (session.Next() != null || !session.Covers(x, y))
             throw new InvalidOperationException("Restoring the HUD sent a spurious event or left it inactive.");
+        session.Pointer(x, y, Left, true, 0);
+        session.Pointer(x, y, Left, false, 0);
+        Step();
+        Event("click", "third", 11, next.Document.Serial);
+        if (!Down()) throw new InvalidOperationException("Expected a held press before local close.");
         nk_window_close(session.Owner.Live.Context, "JsonWindow::grandchild");
         Step();
         Event("close", "_window_", 12, resource.Document.Serial);
+        session.Pointer(x, y, Left, true, 0);
+        Step();
+        if (Down() || session.Next() != null)
+            throw new InvalidOperationException("Reused pre-close hit before a fresh window draw.");
         if (session.Count != 1 || session.Find(12) != null)
             throw new InvalidOperationException("A local close is still waiting for a server destroy.");
         Receive(4);
@@ -265,7 +297,7 @@ internal static class ServerNuiCheck
         CX.Services.Radial.RadialIcons.BeginStandalone();
         try
         {
-            CheckItemInput(session.Owner.Live.Context, disclosed);
+            CheckItemInput(log, session.Owner.Live.Context, disclosed);
             Receive(6);
             Receive(7);
             session.Update(catalog);

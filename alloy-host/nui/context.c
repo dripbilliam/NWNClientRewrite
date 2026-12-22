@@ -74,6 +74,18 @@ API const struct nk_input *nwn_nui_input(const struct nk_context *ctx)
     return &ctx->input;
 }
 
+/* A server layout change retires button edges and wheel input against
+ * the old bounds. Keep the focused editor's pending text and key events. */
+API void nwn_nui_cancel_pointer(struct nk_context *ctx, int x, int y)
+{
+    struct nk_keyboard keyboard = ctx->input.keyboard;
+    for (int i = 0; i < NK_BUTTON_MAX; ++i)
+        nk_input_button(ctx, (enum nk_buttons)i, x, y, nk_false);
+    nk_input_end(ctx);
+    nk_input_begin(ctx);
+    ctx->input.keyboard = keyboard;
+}
+
 API struct nk_rect nwn_nui_scissor(struct nk_command_buffer *canvas, struct nk_rect bounds)
 {
     struct nk_rect previous = canvas->clip, clip;

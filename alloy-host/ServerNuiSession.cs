@@ -19,7 +19,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private readonly Func<uint, string> _text;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private long _lastSerial;
-    private bool _closed, _visible;
+    private bool _closed, _visible, _layoutChanged;
     private readonly Queue<(int Button, bool Down, int X, int Y)> _edges = [];
     private int _mouseX, _mouseY;
     internal NuklearContext Owner => _owner;
@@ -80,6 +80,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             {
                 // The original sender withdraws a client-closed window
                 // itself. A second destroy is not guaranteed on the wire.
+                LayoutChanged();
                 _windows.Remove(entry.Token);
                 owner.Dispose();
             }
@@ -106,6 +107,17 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         long serial = item.GetProperty("nativeSerial").GetInt64();
         if (token == 0 || serial is <= 0 or > 9007199254740991) throw new InvalidDataException("Missing NUI window identity.");
         return (token, serial);
+    }
+
+    // Structural messages can be drained before the next frame, including
+    // while reading an outbound event. Previous hits still cover the world,
+    // but presses on those old bounds must not reach the incoming controls.
+    private void LayoutChanged()
+    {
+        if (_layoutChanged) return;
+        _layoutChanged = true;
+        _edges.Clear();
+        nwn_nui_cancel_pointer(_owner.Live.Context, _mouseX, _mouseY);
     }
 
     private void Apply(JsonElement message, IResourceSource catalog)
@@ -135,7 +147,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                     0 => ReadJui(catalog, message.GetProperty("resref").GetString()!),
                     _ => throw new InvalidDataException("Unknown server NUI document format.")
                 };
-                _edges.Clear();
+                LayoutChanged();
                 if (_windows.Remove(token, out var old)) old.Dispose();
                 var window = new ServerNuiWindow(_owner.Live.Context, token, serial, id, json,
                     (body, close) => _outbound.Enqueue((token, serial, body, close)));
@@ -146,7 +158,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             case ("nui-destroy", 2):
                 if (Current(token, serial) is { } closing)
                 {
-                    _edges.Clear();
+                    LayoutChanged();
                     _windows.Remove(token);
                     closing.Dispose();
                 }
@@ -154,7 +166,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             case ("nui-layout", 5):
                 if (Current(token, serial) is { } target)
                 {
-                    _edges.Clear();
+                    LayoutChanged();
                     // Other controls still hold this window's images. Sweep only
                     // the unused references once the updated body has run.
                     target.Document.Replace(message.GetProperty("element").GetString()!, message.GetProperty("layout"));
@@ -213,6 +225,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 }
                 if (body.Draw(ctx, width, height)) ++Submitted;
             }
+            _layoutChanged = false;
         }
         finally { nk_input_begin(ctx); }
     }
@@ -245,6 +258,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
         nk_input_motion(ctx, _mouseX = x, _mouseY = y);
         bool over = Covers(x, y);
+        if (_layoutChanged) return over;
         if (button >= 0 && (over || !down) && _visible && _windows.Count > 0)
             _edges.Enqueue((button, down, x, y));
         if (scroll != 0 && over) nk_input_scroll(ctx, new Scroll { Y = scroll });
