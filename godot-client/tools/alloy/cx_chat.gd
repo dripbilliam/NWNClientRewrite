@@ -14,6 +14,7 @@ const Icons := preload("res://tools/alloy/quickbar_icons.gd")
 const ItemAppearance := preload("res://systems/native_data/item_appearance.gd")
 const Rules := preload("res://systems/native_data/game_ui_rules.gd")
 const Animations := preload("res://systems/native_data/animation_lookup.gd")
+const CreatureStream := preload("res://systems/native_render/creature_stream.gd")
 
 var ui
 var dialog = preload("res://tools/alloy/cx_conversation.gd").new()
@@ -176,11 +177,15 @@ func nui_label(strref: int) -> Variant:
 
 # Borrow the active area's installed table. A missing table or cell (-1)
 # is distinct from a retired connection (null).
-func _appearance_tables() -> Variant:
+func _appearance_tables(body := false) -> Variant:
 	if not _attached() or not is_inside_tree(): return null
 	var world = get_tree().get("world")
 	if not is_instance_valid(world) or world.closed or world.retiring or world.generation != generation \
 			or world.area_id != ui.area_id: return null
+	if body:
+		if not is_instance_valid(ui.catalog) or world.catalog != ui.catalog: return null
+		if not CreatureStream.has_resident_actor_rules(world.catalog): return {}
+		return world.catalog.get_meta(CreatureStream.ACTOR_RULES_META).tables
 	if not is_instance_valid(world.effects) or world.effects.world != world: return {}
 	return world.effects.tables
 
@@ -196,9 +201,14 @@ func nui_appearance(row: int, column: String) -> Variant:
 	if value == null or value in ["", "****"]: return -1
 	return value
 
-func nui_appearance_idle(row: int) -> Variant:
-	var tables: Variant = _appearance_tables()
+func nui_appearance_resource(row: int, body: int) -> Variant:
+	if body not in [0, 1]: return null
+	var tables: Variant = _appearance_tables(body == 1)
 	if tables == null: return null
+	if body == 1:
+		var model: String = CreatureStream.Appearance.new().blank_body(row, tables, ui.catalog)
+		if model.is_empty(): return -1
+		return model
 	var lookup := Animations.new()
 	var context := lookup.appearance_context(row, tables)
 	if context.is_empty(): return -1

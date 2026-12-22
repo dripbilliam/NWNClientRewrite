@@ -114,7 +114,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const missing = m.layout.root.children[0]?.children?.find(child => child.id === 'model_missing');
     requireStep('modelWindowBind', m.layout.cx?.background?.bind === 'echo_check');
     requireStep('missingImage', missing?.value === '@model:absent' &&
-     missing.cx?.model?.target === 'model:nwn_absent_56' && missing.cx.model.size === '32x32' &&
+     missing.cx?.model?.target?.bind === 'doll_target' && missing.cx.model.size === '32x32' &&
      !Object.hasOwn(missing.cx.model, 'standin'));
     const portraits = m.layout.root.children[0]?.children?.filter(child => child.id === 'model_portrait');
     const portrait = portraits?.[0], policy = portrait?.cx?.model;
@@ -155,6 +155,12 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     if (bind === 'real_icon') requireStep('itemBound', report.serverNuiItemFixture === true &&
      typeof value === 'string' && /^@item:[0-9a-f]{1,8}$/i.test(value));
     if (bind === 'real_icon') itemImage = value;
+    if (bind === 'doll_target') {
+     if (!report.serverNuiModelFixture || !p.missingImage) reject();
+     if (!p.row) requireStep('initialAbsent', value === 'model:nwn_absent_56');
+     else if (!p.next) requireStep('blankRow', p.initialAbsent && value === 'app:6');
+     else requireStep('restoredAbsent', p.blankRow && value === 'model:nwn_absent_56');
+    }
     if (bind === 'hound_pose') {
      if (!report.serverNuiModelFixture || !p.houndImage) reject();
      if (!p.row) requireStep('houndNamed', value === 'ctaunt');
@@ -224,6 +230,12 @@ function verify(report, value) {
       resumed.retiredSwordPieces !== 3 || resumed.retiredEquippedPieces !== seen.retiredEquippedPieces + seen.equippedParts.length ||
       resumed.helmTexture === seen.helmTexture || resumed.equippedTexture === seen.equippedTexture ||
       resumed.helmUses <= seen.helmUses || resumed.equippedUses <= seen.equippedUses) return false;
+  const blank = trial?.blank;
+  if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
+      !blank.body || blank.mesh !== blank.body || !blank.expected || blank.clip !== blank.expected ||
+      blank.moved !== true || !positive(blank.texture) || blank.uses < 2 || blank.retired !== 0 ||
+      ![seen, resumed].every(v => v?.blankTarget === 'model:nwn_absent_56' && v.blankTexture === 0 &&
+       v.blankRetired === 1 && v.blankUses >= blank.uses) || resumed.blankUses !== seen.blankUses) return false;
   const hound = v => v?.houndTarget === 'app:179' && v.houndAnim === 'ctaunt' && v.houndRows > 179 &&
    v.houndRace === 'c_hellhound' && v.houndMesh === v.houndRace && v.houndClip === 'ctaunt' &&
    v.houndMoved === true && positive(v.houndTexture) && positive(v.houndUses);

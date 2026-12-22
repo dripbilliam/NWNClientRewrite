@@ -58,7 +58,7 @@ using NuiLookIcon = int (*)(int64_t, int, int, int, const uint16_t*, const uint8
                             int*, int*, int*, char*, int, int32_t*, int, int*);
 using NuiLookWorld = int (*)(int64_t, int, const uint16_t*, const uint8_t*, int, char*, int, int32_t*, int, int*);
 using NuiAppearance = int (*)(int64_t, int, const char*, char*, int);
-using NuiAppearanceIdle = int (*)(int64_t, int, char*, int);
+using NuiAppearanceResource = int (*)(int64_t, int, int, char*, int);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -270,7 +270,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceIdle);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -1382,13 +1382,13 @@ int nui_appearance_text(Variant& result, char* buffer, int capacity) {
  return static_cast<int>(bytes.size());
 }
 
-int nui_appearance_idle(int64_t view, int row, char* buffer, int capacity) noexcept {
+int nui_appearance_resource(int64_t view, int row, int body, char* buffer, int capacity) noexcept {
  try {
-  if (!current_chat(view) || row < 0 || !buffer || capacity <= 0) return -2;
-  Variant index(static_cast<int64_t>(row));
-  GDExtensionConstVariantPtr args[] = {index.data};
-  Variant clip(*chat_owner, "nui_appearance_idle", args, 1);
-  return nui_appearance_text(clip, buffer, capacity);
+  if (!current_chat(view) || row < 0 || (body != 0 && body != 1) || !buffer || capacity <= 0) return -2;
+  Variant index(static_cast<int64_t>(row)), kind(static_cast<int64_t>(body));
+  GDExtensionConstVariantPtr args[] = {index.data, kind.data};
+  Variant name(*chat_owner, "nui_appearance_resource", args, 2);
+  return nui_appearance_text(name, buffer, capacity);
  } catch (...) { return -2; }
 }
 
@@ -3699,7 +3699,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    PackedInput keys(args[3], as_indices);
    chat_owner.emplace(args[2]);
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
-                             nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_idle);
+                             nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource);
    if (rc) chat_owner.reset();
    break;
   }

@@ -300,6 +300,9 @@ func _interact(ui, native: Dictionary) -> void:
 			if result.has("model"):
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				result.beforeMove = _item_state(probe)
+				if probe.blankTarget != "model:nwn_absent_56" or probe.blankUses != 0 or probe.blankTexture != 0:
+					_fail("Invalid initial absent target")
+					return
 				result.beforeMove.houndVisits = probe.houndVisits
 				result.beforeMove.retiredHounds = probe.houndRetired
 		"replacement":
@@ -315,6 +318,14 @@ func _interact(ui, native: Dictionary) -> void:
 					if probe.houndVisits > result.beforeMove.houndVisits + 80:
 						_fail("Missing CX preview idle after the server pose change")
 					return
+				result.blank = {"target":probe.blankTarget, "type":probe.blankType, "body":probe.blankBody,
+					"mesh":probe.blankMesh, "expected":probe.blankIdle, "clip":probe.blankClip, "moved":probe.blankMoved,
+					"texture":probe.blankTexture, "uses":probe.blankUses, "retired":probe.blankRetired}
+				if probe.blankTarget != "app:6" or probe.blankType != "P" or not probe.blankBody or probe.blankMesh != probe.blankBody \
+						or not probe.blankMoved or probe.blankClip != probe.blankIdle or probe.blankTexture <= 0 or probe.blankUses < 2:
+					if probe.houndVisits > result.beforeMove.houndVisits + 80:
+						_fail("Missing native modular appearance preview")
+					return
 				if probe.itemWorn or not probe.equippedBound: return
 				if probe.retiredEquippedPieces <= result.beforeMove.retired: return
 				if probe.itemDisclosed:
@@ -324,6 +335,7 @@ func _interact(ui, native: Dictionary) -> void:
 			if native.windows != 3 or not points.has("toolbar_0"): return
 			if result.has("model"):
 				result.afterReturn = _item_state(probe)
+				if probe.blankTarget != "model:nwn_absent_56" or probe.blankTexture != 0 or probe.blankRetired <= result.blank.retired: return
 				if not _hound(probe) or probe.houndRetired <= result.idle.retired: return
 				if not probe.itemWorn or not probe.itemDisclosed or not _item_models(probe): return
 				if probe.currentUses < 2 or probe.itemAdmissions < result.afterRemoval.admissions: return

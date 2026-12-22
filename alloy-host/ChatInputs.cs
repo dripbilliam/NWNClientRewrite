@@ -54,18 +54,18 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
         delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld,
         delegate* unmanaged<long, int, byte*, byte*, int, int> appearance,
-        delegate* unmanaged<long, int, byte*, int, int> appearanceIdle)
+        delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource)
     {
         try
         {
             RequireOwner();
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
-                lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceIdle == null)
+                lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
-                _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance, appearanceIdle);
+                _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance, appearanceResource);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -333,7 +333,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, int, int, int, ushort*, byte*, byte*, int*, int*, int*, byte*, int, int*, int, int*, int> lookIcon,
         delegate* unmanaged<long, int, ushort*, byte*, int, byte*, int, int*, int, int*, int> lookWorld,
         delegate* unmanaged<long, int, byte*, byte*, int, int> appearance,
-        delegate* unmanaged<long, int, byte*, int, int> appearanceIdle)
+        delegate* unmanaged<long, int, int, byte*, int, int> appearanceResource)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -341,7 +341,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _lookIcon = lookIcon;
         _lookWorld = lookWorld;
         _appearance = appearance;
-        _appearanceIdle = appearanceIdle;
+        _appearanceResource = appearanceResource;
         _area = area;
         _label = label;
     }

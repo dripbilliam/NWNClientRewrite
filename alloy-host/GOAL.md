@@ -455,6 +455,10 @@ Self-approved #56 standalone NUI appearance idle input after verifying project c
 
 After a verified pre-change push, allow standalone NuiModelView to read just the blank appearance's own idle clip from the existing session appearance input at first build of an idle doll. Play it through NuiModelPose on the real slot, reject absent input and retire a failed build. Preserve the original pose mode, ordinary named and still paths, scene tick, game startup, shaders and pinned checkout. No actor, gear, policy, AI or capability changes.
 
+Proposed #56 standalone NUI modular blank body input. In gui39nui-model-j1 with CX 218d8484 the local server changed a missing target to app:6. The existing native actor rules and primary catalog returned MODELTYPE P, pmh0 and pause1. The same live lookup produced cpause1 for app:179. CX rejected the modular target with zero image uses and no clip (live-54676). The standalone Blank explicitly rejects P. Original Blank clears the appearance record except for row and invalid helm. BuildFromInfo still needs game-only creature registration. Sending the name as a model target would bypass the existing appearance guard, idle and BodyBox framing.
+
+After a verified pre-change push, let the same standalone Blank read the primary root model for a modular row from the current session's existing actor appearance producer. Supply the raw row cells to CX's existing BodyBox before mesh bounds. Preserve the blank record semantics with no invented head, equipment, colour, other body parts or world identity. Keep the original row and name checks, target, pose and lifetime, original game behavior, shaders and pinned checkout. This does not cover live creature targets, wear, effects or a capability announcement.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

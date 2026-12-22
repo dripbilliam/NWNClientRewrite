@@ -56,7 +56,7 @@ function chat(source, api, swordLook, missingSword) {
           drag: 1, dragrange: '-45,45', dist: 3, zoom: '1,5', zoomstep: 0.25 } } });
       row.children.push({ type: 'image', id: 'model_missing', value: '@model:absent',
         width: 32, height: 32, image_aspect: 5,
-        cx: { model: { target: 'model:nwn_absent_56', size: '32x32' } } });
+        cx: { model: { target: { bind: 'doll_target' }, size: '32x32' } } });
       // Same unavailable target, separate key. With no model size override,
       // CX's model-standin-crop.policy supplies the native image dimensions.
       row.children.push({ type: 'image', id: 'model_portrait', value: '@model:portrait',
@@ -91,8 +91,8 @@ function chat(source, api, swordLook, missingSword) {
 // Same zero-local AssignCommand continuation as the authored server fixture.
 // The delayed action reads only the saved object, never a later NUI event.
 class EquipmentScript extends OracleScript {
-  houndPose(player, pose) {
-    this.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), 'hound_pose', call('JsonString', pose)));
+  bindText(player, name, value) {
+    this.statement(call('NuiSetBind', player, call('NuiGetEventWindow'), name, call('JsonString', value)));
   }
 
   whenEqual(left, right, type, body) {
@@ -136,7 +136,8 @@ function equipmentClick(source, api, player, chest, element) {
   const saved = call('GetLocalObject', module, chestKey);
   const worn = call('GetItemInSlot', chest, player);
   script.whenEqual(call('NuiGetEventWindow'), call('NuiFindWindow', player, 'root'), 0x20, () => {
-    script.houndPose(player, element === 'row' ? '1' : 'ctaunt');
+    script.bindText(player, 'hound_pose', element === 'row' ? '1' : 'ctaunt');
+    script.bindText(player, 'doll_target', element === 'row' ? 'app:6' : 'model:nwn_absent_56');
     script.ifThen(call('GetIsObjectValid', saved), () => {
       script.whenEqual(call('GetItemPossessor', saved, 1), player, 0x22, () => {
         if (element === 'row') {
@@ -192,7 +193,8 @@ function events(source, api, header, withModel) {
     bindFirst(0);
     return assemble(source, steps, guard.next, guard.next, Buffer.from(script.code), 2);
   }
-  script.houndPose(player, 'ctaunt');
+  script.bindText(player, 'hound_pose', 'ctaunt');
+  script.bindText(player, 'doll_target', 'model:nwn_absent_56');
   const index = slots.findIndex(([, name]) => name === 'CHEST');
   const armor = /^int\s+BASE_ITEM_ARMOR\s*=\s*(\d+);/m.exec(header);
   assert.ok(index >= 0 && armor);

@@ -158,9 +158,21 @@ static func body_pieces(body: Dictionary, native_materials: bool) -> Array:
 		pieces.append(piece)
 	return pieces
 
-static func available_model(piece: Dictionary, catalog, native_materials: bool) -> String:
+# A blank appearance has only its row. The normal planner supplies the
+# zero-valued fields. The caller can own exactly one model and no attachments.
+func blank_body(appearance_id: int, tables: Dictionary, catalog) -> String:
+	var body := plan({"appearance":{"appearance":appearance_id}}, tables, false, true)
+	if body.is_empty(): return ""
+	var pieces := body_pieces(body, true)
+	if pieces.size() != 1 or not body.attachments.is_empty() or not warnings.is_empty():
+		failure = "Blank appearance requires additional pieces"
+		return ""
+	return available_model(pieces[0], catalog, true, false)
+
+static func available_model(piece: Dictionary, catalog, native_materials: bool, allow_fallback := true) -> String:
 	var name := str(piece.model)
 	if not Items.model_available(catalog, name, native_materials):
+		if not allow_fallback: return ""
 		name = str(piece.get("fallbackModel", ""))
 		if name.is_empty() or not Items.model_available(catalog, name, native_materials): return ""
 	return name

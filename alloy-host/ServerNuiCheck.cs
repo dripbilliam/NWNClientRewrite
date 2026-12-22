@@ -40,7 +40,11 @@ internal sealed class ServerNuiProbe
     internal int ModelWheels;
     private int _swordUses, _missingSwordVisits, _retiredSwordPieces;
     private DbId[] _swordPieces = [], _equippedPieces = [];
-    private DbId _helm, _hound;
+    private DbId _helm, _hound, _blank;
+    private int _blankUses, _blankRetired;
+    private string? _blankType, _blankBody, _blankIdle;
+    private float? _blankTime;
+    private bool _blankMoved;
     private int _houndVisits, _houndUses, _houndRows, _houndRetired;
     private string? _houndRace, _idleClip;
     private float? _houndTime;
@@ -79,7 +83,13 @@ internal sealed class ServerNuiProbe
             ++_swordUses;
             return;
         }
-        if (name == "@model:absent") throw new InvalidOperationException("An absent asset supplied a model image.");
+        if (name == "@model:absent")
+        {
+            if (ServerPolicy.Str("model.absent.target", "") != "app:6" || width != 32 || height != 32)
+                throw new InvalidOperationException("An absent asset supplied a model image.");
+            ++_blankUses;
+            return;
+        }
         if (width <= 1 || height <= 1) return;
         if (name == "@model:portrait")
         {
@@ -122,7 +132,8 @@ internal sealed class ServerNuiProbe
             _inspectChange = true;
             _modelOnPolicyChange = false;
         }
-        if (id == "model_missing") ++_missingVisits;
+        if (id == "model_missing" && ++_missingVisits == 1)
+            (_blankType, _blankBody, _blankIdle) = LiveClient.NuiTrialBlank(6);
         if (id == "model_missing_sword") ++_missingSwordVisits;
         if (id == "model_equipped") ++_equippedVisits;
         if (id == "model_hound" && ++_houndVisits == 1)
@@ -158,7 +169,15 @@ internal sealed class ServerNuiProbe
         uint helmTexture = 0, equippedTexture = 0;
         int[] helmRows = [];
         bool helmPlt = false;
-        uint houndTexture = 0;
+        uint houndTexture = 0, blankTexture = 0;
+        string? blankMesh = null, blankClip = null;
+        if (!_blank.IsNull && !SceneDb.Objects.Valid(_blank))
+        {
+            ++_blankRetired;
+            _blank = default;
+            _blankTime = null;
+            _blankMoved = false;
+        }
         string? houndClip = null, houndMesh = null;
         bool equippedBound = _boundItem?.StartsWith(ImageNames.Item, StringComparison.Ordinal) == true &&
             ServerPolicy.Str("model.equipped.target", "") == "item:" + _boundItem[ImageNames.Item.Length..];
@@ -190,6 +209,25 @@ internal sealed class ServerNuiProbe
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
+            if (slot.Rendered && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body)
+            {
+                DbId root = CX.Alloy.Seam.Facade.ObjectId(body.Model);
+                if (!SceneDb.Objects.Valid(root) || (!_blank.IsNull && _blank != root))
+                    throw new InvalidOperationException("Invalid or overlapping modular NUI preview.");
+                _blank = root;
+                blankTexture = slot.TargetTex;
+                blankMesh = SceneDb.ObjModel[root.Index]?.Name;
+                if (DbAnim.RunCount(root) > 0)
+                {
+                    var run = new CX.Services.Anim.RunRef(DbAnim.RunSlot(root, 0));
+                    blankClip = run.Clip?.Name;
+                    if (!string.IsNullOrEmpty(blankClip) && blankClip == _blankIdle)
+                    {
+                        _blankTime ??= run.Time;
+                        _blankMoved |= _blankTime != run.Time;
+                    }
+                }
+            }
             if (slot.Rendered && slot.TargetW == 280 && slot.TargetH == 300 && slot.Doll.Standalone is { } creature)
             {
                 var currentHound = CX.Alloy.Seam.Facade.ObjectId(creature.Model);
@@ -275,12 +313,15 @@ internal sealed class ServerNuiProbe
                 if (SceneDb.Objects.Valid(id)) throw new InvalidOperationException("Retired NUI item still owns a mesh.");
             _retiredSwordPieces += _swordPieces.Length;
             _swordPieces = [];
-            if (!_hound.IsNull) throw new InvalidOperationException("The NUI creature viewport leaked a model.");
+            if (!_hound.IsNull || !_blank.IsNull) throw new InvalidOperationException("The NUI creature viewport leaked a model.");
             if (SceneDb.Objects.Valid(_helm)) throw new InvalidOperationException("A withdrawn helm still has a scene.");
             if (_equippedPieces.Length != 0) throw new InvalidOperationException("An equipped image retained a mesh.");
         }
         return new { opened = _opened, watched = _watched, points = _points, modelSlots, jarTexture,
             retiredSwordPieces = _retiredSwordPieces, retiredEquippedPieces = _retiredItems,
+            blankTarget = ServerPolicy.Str("model.absent.target", ""), blankType = _blankType,
+            blankBody = _blankBody, blankIdle = _blankIdle, blankMesh, blankClip, blankTexture,
+            blankMoved = _blankMoved, blankUses = _blankUses, blankRetired = _blankRetired,
             houndTexture, houndMesh, houndClip, idleClip = _idleClip, houndMoved = _houndMoved, houndRetired = _houndRetired,
             houndVisits = _houndVisits, houndUses = _houndUses, houndRows = _houndRows, houndRace = _houndRace,
             houndTarget = ServerPolicy.Str("model.hound.target", ""), houndAnim = ServerPolicy.Str("model.hound.anim", ""),

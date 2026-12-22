@@ -29,6 +29,9 @@ public static unsafe partial class LiveClient
 
     internal static NuiModelTarget.IAppearanceTable? NuiAppearances() => _chat;
 
+    internal static (string? Type, string? Body, string? Idle) NuiTrialBlank(int row) =>
+        (_chat?.AppearanceCell(row, "MODELTYPE"), _chat?.AppearanceBody(row), _chat?.AppearanceIdle(row));
+
     internal static (int Rows, string? Model, string? Idle) NuiTrialAppearance(int row)
     {
         if (_chat == null) return (-1, null, null);
