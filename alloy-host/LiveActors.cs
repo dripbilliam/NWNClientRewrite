@@ -202,9 +202,10 @@ internal sealed partial class LiveArea
                 if (SceneDb.ObjAttachPart[previous.Index] == at &&
                     ReferenceEquals(SceneDb.ObjModel[previous.Index], def))
                     throw new InvalidDataException($"Duplicate Alloy piece {id} ({model}, '{anchor}').");
-            // A loose item is an ordinary model Gob, including its B/M/T attachments.
-            // Only a creature and its worn equipment carry the character markers.
-            SceneDb.ObjFlags[o] = body.IsItem ? ObjFlag.None : ObjFlag.Creature;
+            // Kind belongs to the game object. CX walks from an attached
+            // mesh to that one receiver for lighting and shadow ownership.
+            if (root.IsNull && !body.IsItem)
+                ((delegate* unmanaged<nint, int, void>)GobSlot(shell, 34))(shell, CX.Framework.EngineLayout.GobKindCreature);
             if (!body.IsItem) ObjectSlots.Flag(obj, SeamFlag.Character, true);
             if (ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
                 throw new InvalidDataException($"CX refused scale for {model}.mdl.");

@@ -62,10 +62,11 @@ public static unsafe partial class LiveClient
                 DbId owner = SceneDb.PartObj[p];
                 if (!SceneDb.Objects.Valid(owner)) throw new InvalidDataException("Stale camera draw owner.");
                 ObjFlag flags = SceneDb.ObjFlags[owner.Index];
-                if ((flags & ObjFlag.Creature) != 0) actors++;
+                bool character = AlloyRenderer.SlotCreatureObj(slot) >= 0;
+                if (character) actors++;
                 if ((flags & ObjFlag.Tile) != 0) tiles++;
                 if (SceneDb.PartDissolve[p] == 1) continue;
-                if ((flags & (ObjFlag.Tile | ObjFlag.Static)) == 0 || (flags & ObjFlag.Creature) != 0 ||
+                if ((flags & (ObjFlag.Tile | ObjFlag.Static)) == 0 || character ||
                     SceneDb.PartDissolve[p] != 0 || AlloyRenderer._oBox[slot].Max.Z <= camera.KeyholeCut)
                     throw new InvalidDataException($"Unexpected CX dissolve on {flags} part {p}.");
                 cuts++;
