@@ -325,13 +325,6 @@ internal sealed partial class LiveArea
         if (!_barterPlaced) return;
         RequireBarter(_barterView);
         RequestGuiView(_barterScene, _barterCamera);
-        if (_barterDragScene.IsNull) return;
-        int index = RenderSnapshot.Building.ViewCount;
-        RequestGuiView(_barterDragScene, _barterDragCamera);
-        ref var view = ref RenderSnapshot.Building.Views[index];
-        if (view.DepthNear != DbCamera.GuiFrontNear || view.DepthFar != DbCamera.GuiFrontFar ||
-            view.CamPos != DbCamera.PosOf(_barterDragCamera))
-            throw new InvalidOperationException("CX did not admit the barter drag to the front overlay.");
     }
 
     internal object? BarterStats

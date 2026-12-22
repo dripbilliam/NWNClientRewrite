@@ -119,7 +119,7 @@ func configure(viewport: Window) -> String:
 			&"sheet_open", &"sheet_character", &"sheet_field", &"sheet_details", &"sheet_entries", &"sheet_description",
 			&"sheet_row", &"sheet_rows", &"sheet_row_span", &"sheet_row_scroll", &"sheet_drag", &"sheet_detail_metrics",
 			&"sheet_detail_span", &"sheet_detail_scroll", &"sheet_bounds", &"sheet_window", &"sheet_pick", &"sheet_close",
-			&"hud_text_inputs", &"map_panel", &"map_bounds", &"map_drag", &"map_viewport", &"map_tile", &"map_button",
+			&"cursor_pixels", &"software_pointer", &"hud_text_inputs", &"map_panel", &"map_bounds", &"map_drag", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"cx_options_pointer", &"cx_options_press_lost",
 			&"options_open", &"options_ref", &"options_label", &"options_window", &"options_pick", &"options_bounds",
@@ -134,6 +134,26 @@ func configure(viewport: Window) -> String:
 	_root.disable_3d = true
 	process_priority = 999999
 	return ""
+
+var _pointer_active := false
+
+# The pointer belongs to the same catalog as this frame, including the
+# two sides of a loading transition. A movie has no catalog-backed scene.
+func _sync_software_pointer(owner: int) -> bool:
+	var session := get_tree()
+	var ui = session.gameplay_ui
+	var pointer = ui.mouse_cursor if is_instance_valid(ui) else session.pregame_pointer
+	var rect := _root.get_visible_rect()
+	var active: bool = is_instance_valid(pointer) and pointer.cx_visible and pointer.publishing \
+			and not pointer.hardware_enabled and not pointer.closed and rect.has_point(pointer.cx_point) \
+			and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+	if not active and not _pointer_active: return true
+	var point: Vector2i = pointer.cx_point if active else Vector2i.ZERO
+	var name: String = pointer.cx_resource if active else ""
+	if not _accept(ClassDB.class_call_static(BACKEND, &"software_pointer", owner, name,
+			int(active and pointer.cx_centered), point.x, point.y, roundi(rect.size.x), roundi(rect.size.y))): return false
+	_pointer_active = active
+	return true
 
 func _accept(reply: Variant) -> bool:
 	if reply is String and reply.is_empty(): return true
@@ -683,6 +703,7 @@ func _main_frame(session, delta: float) -> void:
 		else: video_view = active.view
 	if not browsing and not _accept(MenuKeys.state(_main_view, _root)): return
 	if not _sync_profiles(_main_view, false): return
+	if not _sync_software_pointer(_main_view): return
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
 		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view),
@@ -2109,6 +2130,7 @@ func _loading_frame(delta: float) -> void:
 		if not _root.transparent:
 			_accept("The game UI window refused transparency")
 			return
+	if not _sync_software_pointer(_loading_owner): return
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"loading_draw", _loading_owner, _loading_epoch,
 			size.x, size.y, delta, _root.content_scale_factor)
 	if reply == "textures_pending" and _loading_size == size: return
@@ -2440,6 +2462,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		if not _sync_options_tooltip(active): return false
 	if not _sync_level(epoch, controlled_id): return false
 	if not _sync_profiles(epoch, true): return false
+	if not _sync_software_pointer(-1 - epoch): return false
 	_presenting = true
 	var options_shown := options_active and _login_view < 0 and _options_parent(menu)
 	var ticket: Dictionary = menu.modal_lease.ticket if options_shown else {}

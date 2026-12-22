@@ -2,7 +2,8 @@
 # DensePerf instance. No placement clicks, saves or public listing.
 param([ValidatePattern('^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$')]
       [string]$Run = ('alloy-join-functional-gui39notice-dm-' + [guid]::NewGuid().ToString('N').Substring(0,10)),
-      [ValidateSet('Skip','On','Off')][string]$Streaming = 'Skip')
+      [ValidateSet('Skip','On','Off')][string]$Streaming = 'Skip',
+      [switch]$Pointer)
 $ErrorActionPreference = 'Stop'
 $client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Split-Path $client -Parent
@@ -29,11 +30,12 @@ enabled = true
 "@ | Set-Content -LiteralPath (Join-Path $homePath 'settings.tml') -Encoding utf8
 $previous = @{}
 foreach ($key in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK',
-                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL','NWNANALOG_STREAM_TRIAL') {
+                  'NWNANALOG_ALLOY_DM_CHECK','NWNANALOG_ALLOY_DM_TRIAL','NWNANALOG_STREAM_TRIAL','NWNANALOG_MOUSE_TRIAL') {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $owned = $null
 try {
+    $env:NWNANALOG_MOUSE_TRIAL = if ($Pointer) { '1' } else { '0' }
     $env:NWNANALOG_STREAM_TRIAL = $Streaming.ToLowerInvariant()
     if ($Streaming -eq 'Off') {
         $null = New-Item -ItemType File -Path (Join-Path $profilePath 'cx.cfg') -Value "ui.streaming=0`n"
@@ -61,6 +63,21 @@ try {
     if ($LASTEXITCODE){throw "DM popup client failed for $Run."}
     $hostReport = Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
     $live = Get-Content -LiteralPath (Join-Path $client "reports/$Run.native.alloy.json") -Raw | ConvertFrom-Json -Depth 100
+    if ($Pointer) {
+        foreach ($scope in $live.menuPointer,$live.visits[0]) {
+            $mouse = $scope.mouseViews
+            if ($mouse.Count -ne 4 -or !$mouse[3].released -or
+                ($mouse[0..2].icon -join ',') -ne 'gui_mp_defaultu,gui_mp_pickupd,gui_mp_defaultd' -or
+                ($mouse[0..2].clip -join ',') -ne 'default,center,default' -or
+                ($mouse[0..2] | Where-Object {$_.issued -ne 1 -or $_.scene -ne $mouse[0].scene -or $_.image -ne $mouse[0].image}) -or
+                !$scope.hardwareMouse.badRejected -or $scope.hardwareMouse.decoded -lt 1 -or
+                $scope.hardwareMouse.width -ne 32 -or $scope.hardwareMouse.height -ne 32) {throw 'Missing CX cursor proof.'}
+        }
+        if ($live.menuPointer.mouseViews[0].owner -le 0 -or
+            $live.visits[0].mouseViews[0].owner -ne -1 - $live.visits[0].epoch -or $live.final.pointer) {
+            throw 'Missing pointer catalog separation or retirement.'
+        }
+    }
     if ($Streaming -ne 'Skip') {
         $proof = $live.visits[0].streamingResult
         if (!$proof.admitted -or $proof.enabled -ne ($Streaming -eq 'On') -or $proof.requested -lt 128 -or

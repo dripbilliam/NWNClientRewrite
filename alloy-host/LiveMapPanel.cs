@@ -525,7 +525,6 @@ internal sealed partial class LiveArea
         RequestGuiView(_mapScene, _mapCamera);
         if (_mapTiles.Count > 0 || _mapPins.Count > 0 || !_mapPlayer.IsNull)
             RequestGuiView(_mapBoard, _mapEye);
-        RequestMapDrag();
     }
 
     internal void ReleaseMapPanel()

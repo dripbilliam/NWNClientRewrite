@@ -265,7 +265,6 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException($"Detached character sheet control {i}.");
         }
         RequireDetails(_sheetPage, false);
-        RequestSheetDrag();
         RequestGuiView(_sheetScene, _sheetCamera);
         // SeamDraw visits views in submission order. Put the clipped text
         // over its parent page, as for the board in the map panel.

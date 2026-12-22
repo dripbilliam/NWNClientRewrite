@@ -151,6 +151,7 @@ struct Client {
  int (*check_server_nui)(const char*, const char*, const char*, const char*);
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
+ int (*cursor_pixels)(const uint8_t*, int, uint8_t*, int, int*, int*);
  int (*check_tile_pixels)();
  int (*check_party_panel)(int, int, int, int, int, int, int, int, const char*, const char*, double);
  int (*check_tile_motion)();
@@ -586,6 +587,7 @@ struct Client {
  int (*sheet_close)(int, int);
  int (*map_panel)(int, int, int64_t, const char*, int, int, int);
  int (*map_bounds)(int, int, const char*, float*);
+ int (*software_pointer)(int, const char*, int, int, int, int, int);
  int (*map_drag)(int, int, int, int, int, int);
  int (*map_viewport)(int, int, int, int, int, int);
  int (*map_tile)(int, int, int, const char*, int);
@@ -693,6 +695,7 @@ void bind_client() {
  bind("CheckServerNui", api.check_server_nui);
  bind("StartOffscreenCheck", api.start_offscreen_check);
  bind("PrimaryModel", api.primary_model);
+ bind("CursorPixels", api.cursor_pixels);
  bind("CheckTilePixels", api.check_tile_pixels);
  bind("CheckPartyPanel", api.check_party_panel);
  bind("CheckTileMotion", api.check_tile_motion);
@@ -1121,6 +1124,7 @@ void bind_client() {
  bind("SheetClose", api.sheet_close);
  bind("MapPanel", api.map_panel);
  bind("MapBounds", api.map_bounds);
+ bind("SoftwarePointer", api.software_pointer);
  bind("MapDrag", api.map_drag);
  bind("MapViewport", api.map_viewport);
  bind("MapTile", api.map_tile);
@@ -1189,6 +1193,8 @@ GDExtensionInterfaceVariantBooleanize booleanize;
 GDExtensionInterfaceVariantGetIndexed get_indexed;
 GDExtensionInterfaceVariantSetIndexed set_indexed;
 GDExtensionInterfacePackedByteArrayOperatorIndexConst byte_at;
+GDExtensionInterfacePackedByteArrayOperatorIndex writable_byte_at;
+GDExtensionVariantGetInternalPtrFunc packed_byte_ptr;
 GDExtensionInterfacePackedVector3ArrayOperatorIndexConst vertex_at;
 GDExtensionInterfacePackedFloat32ArrayOperatorIndexConst scalar_at;
 GDExtensionInterfacePackedInt32ArrayOperatorIndexConst index_at;
@@ -2615,7 +2621,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
+enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
                 CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
@@ -2664,7 +2670,7 @@ enum class Op { PrimaryModel, Start, DeviceOpen, DeviceReceive, DeviceEvent, Dev
                 SheetRow, SheetRows, SheetRowSpan, SheetRowScroll, SheetDrag,
                 SheetDescription, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
-                HudTextInputs, MapPanel, MapBounds, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
+                HudTextInputs, MapPanel, MapBounds, SoftwarePointer, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -2701,6 +2707,7 @@ Method methods[] = {
  {Op::CheckServerNui, "check_server_nui", "ssss", {"jui", "key", "child", "label"}},
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
+ {Op::CursorPixels, "cursor_pixels", "B", {"tga"}},
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
  {Op::CheckPartyPanel, "check_party_panel", "iiiiiiiissf", {"generation", "screen_w", "screen_h", "x", "y", "width", "height", "step", "portrait", "clip", "sample"}},
  {Op::CheckTileMotion, "check_tile_motion", "", {}},
@@ -3137,6 +3144,7 @@ Method methods[] = {
  {Op::SheetClose, "sheet_close", "ii", {"generation", "view"}},
  {Op::MapPanel, "map_panel", "iilsiii", {"generation", "view", "owner", "frame", "columns", "rows", "pixels"}},
  {Op::MapBounds, "map_bounds", "iis", {"generation", "view", "model"}},
+ {Op::SoftwarePointer, "software_pointer", "isiiiii", {"owner", "resource", "centered", "x", "y", "width", "height"}},
  {Op::MapDrag, "map_drag", "iiiiii", {"generation", "view", "x", "y", "width", "height"}},
  {Op::MapViewport, "map_viewport", "iiiiii", {"generation", "view", "x", "y", "pan_x", "pan_y"}},
  {Op::MapTile, "map_tile", "iiisi", {"generation", "view", "index", "texture", "orientation"}},
@@ -3360,6 +3368,35 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.start_offscreen_check(integers[0]);
    if (!rc) started = true;
    break;
+  case Op::CursorPixels: {
+   // A pregame pointer can precede the renderer. Keep both packed arrays
+   // local to this call and let CX alone interpret the installed TGA.
+   Variant data(args[0]);
+   const auto length = Variant(data, "size", nullptr, 0).integer();
+   if (length <= 0 || length > INT32_MAX) return "Invalid cursor TGA length";
+   PackedBytes storage(data);
+   constexpr int limit = 256, capacity = limit * limit * 4;
+   Variant pixels(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
+   const auto resize = [&](int bytes_needed) {
+    Variant size(static_cast<int64_t>(bytes_needed));
+    GDExtensionConstVariantPtr values[] = {size.data};
+    return Variant(pixels, "resize", values, 1).integer() == 0;
+   };
+   if (!resize(capacity)) return "Cannot allocate cursor RGBA storage";
+   auto* bytes = packed_byte_ptr(pixels.data);
+   if (!bytes) return "Missing cursor RGBA storage";
+   int width{}, height{};
+   rc = client.cursor_pixels(byte_at(storage.data, 0), static_cast<int>(length),
+                             writable_byte_at(bytes, 0), capacity, &width, &height);
+   if (rc) break;
+   if (width < 1 || width > limit || height < 1 || height > limit) return "Invalid CX cursor dimensions";
+   if (!resize(width * height * 4)) return "Cannot size cursor RGBA storage";
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   result->append(Variant(static_cast<int64_t>(width)));
+   result->append(Variant(static_cast<int64_t>(height)));
+   result->append(pixels);
+   break;
+  }
   case Op::PrimaryModel: {
    // A model request can precede begin_area. Never replace the active
    // catalog or bind the caller's catalog beyond this synchronous read.
@@ -5377,6 +5414,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(rect);
    break;
   }
+  case Op::SoftwarePointer:
+   rc = client.software_pointer(integers[0], text[0].c_str(), integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
   case Op::MapDrag:
    rc = client.map_drag(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
    break;
@@ -5587,7 +5627,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   }
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
-  if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
+  if (method.op == Op::CursorPixels || method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
        method.op == Op::NoteBounds ||
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::EditPopupInput || method.op == Op::EditPopupText ||
@@ -5675,6 +5715,7 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  library = lib;
  GDExtensionInterfaceGetVariantFromTypeConstructor from_type;
  GDExtensionInterfaceGetVariantToTypeConstructor to_type;
+ GDExtensionInterfaceGetVariantGetInternalPtrFunc internal_getter;
 #define LOAD(field, symbol) field = reinterpret_cast<decltype(field)>(address(symbol)); if (!field) return false
  LOAD(register_class, "classdb_register_extension_class6");
  LOAD(register_method, "classdb_register_extension_class_method");
@@ -5689,6 +5730,8 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(get_indexed, "variant_get_indexed");
  LOAD(set_indexed, "variant_set_indexed");
  LOAD(byte_at, "packed_byte_array_operator_index_const");
+ LOAD(writable_byte_at, "packed_byte_array_operator_index");
+ LOAD(internal_getter, "variant_get_ptr_internal_getter");
  LOAD(vertex_at, "packed_vector3_array_operator_index_const");
  LOAD(scalar_at, "packed_float32_array_operator_index_const");
  LOAD(index_at, "packed_int32_array_operator_index_const");
@@ -5711,6 +5754,8 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  as_double = to_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
  as_string = to_type(GDEXTENSION_VARIANT_TYPE_STRING);
  as_bytes = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
+ packed_byte_ptr = internal_getter(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
+ if (!packed_byte_ptr) return false;
  as_vector3 = to_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
  as_vertices = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY);
  as_scalars = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY);

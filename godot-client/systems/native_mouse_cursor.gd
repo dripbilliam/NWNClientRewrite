@@ -8,6 +8,12 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 const SpellTargetVisual=preload("res://systems/native_render/native_target_preview_shader.gd")
 var publisher: Callable
 var cx_cursor: Callable
+var alloy_pointer := false
+var cx_resource := ""
+var cx_centered := false
+var cx_point := Vector2i.ZERO
+var cx_visible := false
+var cx_decoded := 0
 var _unpublished_cursors := {}
 # Isolated test seam. Production leaves this empty and uses Input directly.
 var hardware_publisher: Callable
@@ -39,8 +45,14 @@ var closed:=false
 var stamp:=""
 var failures: Array=[]
 var publications:=0
-func configure(owner,catalog,cache_path: String,menu_only: bool=false) -> void:
+func configure(owner,catalog,cache_path: String,menu_only: bool=false,native_pointer: bool=false) -> void:
+	alloy_pointer=native_pointer
 	ui=owner; assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(catalog); assets.cache_directory=cache_path; assets.completed.connect(prepared)
+	# CX software cursors take the catalog name directly. Request only the
+	# hardware shape in use, after the session applies its mouse setting.
+	if alloy_pointer:
+		if not menu_only: jobs[assets.request("cursors",2017,"2da",{"immutable_source":true})]=-1
+		return
 	if menu_only:
 		ensure(1)
 		ensure(2)
@@ -50,11 +62,12 @@ func configure(owner,catalog,cache_path: String,menu_only: bool=false) -> void:
 	# Custom00..99 remain demand loaded from the active catalog.
 	for id in range(1,93): ensure(id)
 func ensure(id: int) -> void:
+	if alloy_pointer and not hardware_enabled: return
 	if closed or images.has(id) or missing.has(id) or jobs.values().has(id): return
 	var name:=Policy.resource(id)
 	if name.is_empty(): return
 	if not assets.catalog.has_resource(name,3): missing[id]=true; return
-	var job: int=assets.request(name,3,"raster")
+	var job: int=assets.request(name,3,"bytes" if alloy_pointer else "raster")
 	if job>=0: jobs[job]=id
 func prepared(job: int,result: Dictionary) -> void:
 	if closed or not jobs.has(job): return
@@ -62,17 +75,29 @@ func prepared(job: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty():
 		failures.append({"id":id,"error":result.error}); missing[id]=true; return
 	if id==-1: cursors=result.value; return
-	var raster: Dictionary=result.get("value",{})
 	var bytes: PackedByteArray=result.get("bytes",PackedByteArray())
-	if bytes.size()<18 or bytes[16]!=32 or raster.get("format","")!="rgba8" or raster.get("mips",[]).is_empty() or int(raster.get("width",0))>256 or int(raster.get("height",0))>256:
-		missing[id]=true; failures.append({"id":id,"error":"Cursor raster requires bounded RGBA data"}); return
-	var image:=Image.create_from_data(int(raster.width),int(raster.height),false,Image.FORMAT_RGBA8,raster.mips[0].data)
+	var image: Image
+	if alloy_pointer:
+		if not hardware_enabled: return
+		var decoded: Variant=ClassDB.class_call_static(&"NwnAlloy",&"cursor_pixels",bytes)
+		if not decoded is Array or decoded.size()!=3:
+			missing[id]=true
+			failures.append({"id":id,"error":str(decoded)})
+			push_error("CX hardware cursor %s: %s"%[Policy.resource(id),decoded])
+			return
+		image=Image.create_from_data(decoded[0],decoded[1],false,Image.FORMAT_RGBA8,decoded[2])
+		cx_decoded+=1
+	else:
+		var raster: Dictionary=result.get("value",{})
+		if bytes.size()<18 or bytes[16]!=32 or raster.get("format","")!="rgba8" or raster.get("mips",[]).is_empty() or int(raster.get("width",0))>256 or int(raster.get("height",0))>256:
+			missing[id]=true; failures.append({"id":id,"error":"Cursor raster requires bounded RGBA data"}); return
+		image=Image.create_from_data(int(raster.width),int(raster.height),false,Image.FORMAT_RGBA8,raster.mips[0].data)
 	# Original hardware cursor14083b3e0 reverses CResTGA rows before SDL upload.
 	image.flip_y(); images[id]=image
 	if id==Policy.variant(int(desired.id),bool(desired.allow_pressed),pressed): stamp=""
 func select(value: Dictionary,down: bool=false) -> void:
 	desired=value; pressed=down
-	ensure(Policy.variant(int(desired.id),bool(desired.allow_pressed),pressed))
+	if not alloy_pointer: ensure(Policy.variant(int(desired.id),bool(desired.allow_pressed),pressed))
 func world_pointer(hit: Dictionary,blocked: bool) -> void:
 	if closed: return
 	# Gameplay visibility disables this input owner during area loading.
@@ -186,6 +211,7 @@ func cursor_step() -> void:
 	if Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE:
 		if not is_instance_valid(ui) or ui.get("alloy_interact") == null or not ui.alloy_interact.mouse.action:
 			clear_target_preview_hover()
+		cx_visible=false
 		if is_instance_valid(software_pointer): software_pointer.hide()
 		return
 	publish_for_pointer(value,get_viewport().gui_get_drag_data(),float(window.content_scale_factor))
@@ -200,6 +226,10 @@ func set_hardware_enabled(enabled: bool) -> void:
 	if hardware_enabled==enabled: return
 	release()
 	hardware_enabled=enabled
+	if alloy_pointer and not enabled:
+		images.clear()
+		cursor_images.clear()
+		texture_order.clear()
 func set_scale_override(enabled: bool,value: float) -> void:
 	scale_override_enabled=enabled
 	# The native configuration callback stores the constrained double as float32.
@@ -209,7 +239,12 @@ func anchor_software_pointer(point: Vector2) -> void:
 	software_anchor=point
 	place_software_pointer(point)
 func place_software_pointer(point: Vector2) -> void:
-	if hardware_enabled or not installed or not is_instance_valid(software_pointer): return
+	if hardware_enabled or not installed: return
+	if alloy_pointer:
+		cx_point=Vector2i(point)
+		cx_visible=true
+		return
+	if not is_instance_valid(software_pointer): return
 	software_pointer.position=point+software_origin
 	software_pointer.show()
 func publish_for_pointer(value: Dictionary,drag: Variant,scale: float) -> void:
@@ -219,8 +254,29 @@ func publish(value: Dictionary,down: bool,scale: float,item_drag: bool=false) ->
 	if closed or not publishing: return
 	var requested:=Policy.variant(int(value.id),bool(value.allow_pressed),down)
 	var id:int=cx_cursor.call(requested) if cx_cursor.is_valid() else requested
-	if id!=requested and id<0: return
-	ensure(id)
+	if alloy_pointer:
+		var icon:=Policy.resource(id)
+		var center:=id==requested and bool(value.centered)
+		if not hardware_enabled and installed and icon==cx_resource and center==cx_centered: return
+		if hardware_enabled: ensure(id)
+		if icon.is_empty() or (missing.has(id) if hardware_enabled else not assets.catalog.raster_type(icon)):
+			_withdraw_pointer()
+			if not _unpublished_cursors.has(id):
+				_unpublished_cursors[id]=true
+				failures.append({"id":id,"error":"CX cursor resource unavailable"})
+				push_warning("Cannot publish CX cursor %d. No matching artwork is available."%id)
+			return
+		if not hardware_enabled:
+			if not installed: blank_system_pointer()
+			cx_resource=icon
+			cx_centered=center
+			installed=true
+			publications+=1
+			return
+		if not images.has(id): return
+	else:
+		if id!=requested and id<0: return
+		ensure(id)
 	if id!=requested:
 		# CX changed the final cursor ID. Its setter clears the hotspot.
 		# A custom cursor may still be loading. Never substitute the arrow.
@@ -253,7 +309,7 @@ func publish(value: Dictionary,down: bool,scale: float,item_drag: bool=false) ->
 	# Physical cursor publication keeps CPU pixels on CPU. The legacy injected
 	# publisher owns the only TextureRect consumer and receives its texture lazily.
 	var packet:={"id":present,"requested_id":id,"name":Policy.resource(present),"hotspot":Vector2(geometry.hotspot),"size":geometry.size,"image":cursor_images[texture_key]}
-	if publisher.is_valid():
+	if publisher.is_valid() and not alloy_pointer:
 		if not textures.has(texture_key):textures[texture_key]=ImageTexture.create_from_image(cursor_images[texture_key])
 		packet.texture=textures[texture_key];publisher.call(packet)
 	elif hardware_enabled:
@@ -271,13 +327,13 @@ func publish_software(texture: Texture2D,centered: bool) -> void:
 		software_pointer.centered=false
 		layer.add_child(software_pointer)
 		software_pointer.hide()
-	if not installed:
-		# Replacing the system shapes with transparent pixels preserves both
-		# physical input and the camera controller's independent capture mode.
-		if blank_cursor==null: blank_cursor=Image.create_empty(1,1,false,Image.FORMAT_RGBA8)
-		publish_system_shapes(blank_cursor)
+	if not installed: blank_system_pointer()
 	software_pointer.texture=texture
 	software_origin=Policy.software_origin(centered)
+func blank_system_pointer() -> void:
+	# Preserve physical input and the camera's independent capture mode.
+	if blank_cursor==null: blank_cursor=Image.create_empty(1,1,false,Image.FORMAT_RGBA8)
+	publish_system_shapes(blank_cursor)
 func publish_system_shapes(image: Image) -> void:
 	for shape in range(Input.CURSOR_ARROW,Input.CURSOR_HELP+1):
 		set_hardware_shape(image,shape,Vector2.ZERO)
@@ -297,11 +353,15 @@ func set_hardware_shape(image: Image,shape: Input.CursorShape,hotspot: Vector2) 
 func release() -> void:
 	clear_target_preview_hover()
 	software_anchor=null
+	_withdraw_pointer()
+func _withdraw_pointer() -> void:
+	cx_visible=false
+	cx_resource=""
 	if installed:
-		if publisher.is_valid(): publisher.call({"reset":true})
+		if publisher.is_valid() and not alloy_pointer: publisher.call({"reset":true})
 		elif hardware_enabled: publish_hardware(null,Vector2.ZERO)
 		else:
-			software_pointer.hide()
+			if not alloy_pointer: software_pointer.hide()
 			publish_system_shapes(null)
 	installed=false; stamp=""
 func snapshot() -> Dictionary:

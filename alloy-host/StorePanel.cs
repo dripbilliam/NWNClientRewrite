@@ -444,15 +444,6 @@ internal sealed partial class LiveArea
             RequestGuiView(_storeConfirmScene, _storeConfirmCamera);
             RequestGuiView(_storeTextScene, _storeTextCamera);
         }
-        if (!_storeDragScene.IsNull)
-        {
-            int index = RenderSnapshot.Building.ViewCount;
-            RequestGuiView(_storeDragScene, _storeDragCamera);
-            ref var view = ref RenderSnapshot.Building.Views[index];
-            if (view.DepthNear != DbCamera.GuiFrontNear || view.DepthFar != DbCamera.GuiFrontFar ||
-                view.CamPos != DbCamera.PosOf(_storeDragCamera))
-                throw new InvalidOperationException("CX did not admit the merchant drag to the front overlay.");
-        }
     }
 
     internal object? StoreStats

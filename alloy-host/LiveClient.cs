@@ -102,7 +102,7 @@ public static unsafe partial class LiveClient
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
                 placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(), waterNoise = WaterNoiseStats(), device = DeviceReceipt(), nui = NuiReceipt(),
-                streamingBar = area?.StreamingBarEvidence,
+                streamingBar = area?.StreamingBarEvidence, pointer = _pointer?.Evidence(),
                 catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart - (_loadingOnly - _loadingAtAreaStart), retired = _retired,
                 loading = _loading?.Stats, loadingOwner = _loadingOwner, loadingEpoch = _loadingEpoch,
@@ -646,6 +646,7 @@ public static unsafe partial class LiveClient
             _area = null;
             try
             {
+                ReleasePointer();
                 AlloyEnvMap.DisconnectStandalone();
                 // Release the outgoing bitmap font while its registry and source are live.
                 TextAtlas.ContentEdge();

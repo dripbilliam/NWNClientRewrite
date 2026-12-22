@@ -84,6 +84,7 @@ internal static unsafe partial class WindowInputs
         if (frame.ViewCount == 0 || !frame.Views[0].World) return;
         if (frame.Views[0].Scene != area.Scene || frame.Views[0].Camera != area.Camera)
             throw new InvalidOperationException("Stale world view for the native HUD.");
+        area.RequestMouseViews();
         area.RequestDesktopNotices();
         area.RequestPartyView();
         area.RequestConversationView();

@@ -151,6 +151,7 @@ public static unsafe partial class LiveClient
             throw new InvalidOperationException($"No CX panel frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
                 $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
         WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: main);
+        if (!movie) RequestPointer();
         return 0;
     }
 
@@ -419,6 +420,7 @@ public static unsafe partial class LiveClient
         {
             try
             {
+                ReleasePointer();
                 TextAtlas.ContentEdge();
                 // CX's own periodic report can acquire solid_noise even
                 // without a world. Retire that lease before the catalog.

@@ -162,6 +162,124 @@ func _stream_portraits(current: Dictionary, enabled: bool) -> bool:
 		return false
 	return true
 
+func _pointer_trial(current: Dictionary, pregame := false) -> bool:
+	var window: Window = session.root
+	var viewport := window.get_visible_rect().size
+	var owner: int = session._alloy_renderer._main_view if pregame else -1 - int(current.epoch)
+	const CursorPolicy = preload("res://systems/native_data/mouse_cursor.gd")
+	var pointer = session.pregame_pointer if pregame else session.gameplay_ui.mouse_cursor
+	if not is_instance_valid(pointer) or not pointer.alloy_pointer or not pointer.publishing or not pointer.is_processing():
+		_fail("Missing active CX pointer owner")
+		return false
+	var hardware: bool = pointer.hardware_enabled
+	var rejected: Variant = ClassDB.class_call_static(&"NwnAlloy",&"cursor_pixels",PackedByteArray([1,2,3]))
+	if not (rejected is String and rejected.contains("cursor TGA")):
+		_fail("Invalid CX pointer input accepted " + str(rejected))
+		return false
+	# This trial owns its own window. Keep the physical pointer still and
+	# supply the same logical coordinates used by keyboard targeting.
+	pointer.set_process(false)
+	pointer.set_hardware_enabled(false)
+	var software_ok := await _mouse_shapes(current, pointer, viewport, owner)
+	if session.closing or not is_processing(): return false
+	pointer.set_hardware_enabled(true)
+	pointer.set_process(true)
+	if not software_ok: return false
+	var decoded_before: int = pointer.cx_decoded
+	pointer.ensure(1)
+	var end := Time.get_ticks_msec() + 5000
+	while not pointer.images.has(1) and Time.get_ticks_msec() < end:
+		await get_tree().process_frame
+		if session.closing or not is_processing(): return false
+	if not pointer.images.has(1) or pointer.cx_decoded == decoded_before or not pointer.textures.is_empty():
+		_fail("CX hardware cursor decode failed " + str(pointer.failures))
+		return false
+	pointer.publish(CursorPolicy.selection(), false, 1.0)
+	if not pointer.installed or pointer.publications < 1 or pointer.cx_visible or pointer.software_pointer != null \
+			or not pointer.cursor_images.has("1:32") or not pointer.textures.is_empty():
+		_fail("Unexpected hardware pointer owner")
+		return false
+	var image: Image = pointer.images[1]
+	current.hardwareMouse = {"resource":CursorPolicy.resource(1), "decoded":pointer.cx_decoded-decoded_before,
+		"width":image.get_width(),"height":image.get_height(),"badRejected":true}
+	pointer.set_hardware_enabled(hardware)
+	return true
+
+func _mouse_shapes(current: Dictionary, pointer, viewport: Vector2, owner: int) -> bool:
+	const CursorPolicy = preload("res://systems/native_data/mouse_cursor.gd")
+	current.mouseViews = []
+	var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"software_pointer", owner+1 if owner > 0 else owner-1,
+			CursorPolicy.resource(1), 0, 1, 1, int(viewport.x), int(viewport.y))
+	if not (denied is String and denied.contains("Stale")):
+		_fail("Expected a stale CX mouse owner rejection " + str(denied))
+		return false
+	for id in [1, 92, 2, 0]:
+		var icon: String = CursorPolicy.resource(id)
+		var point := Vector2i(viewport * 0.5) + Vector2i(id, 3)
+		var before: int = session._alloy_renderer.stats().presents
+		if id == 0 and owner > 0:
+			var old_errors: int = pointer.failures.size()
+			for attempt in 2: pointer.publish(CursorPolicy.selection(293), false, 1.0)
+			if pointer.installed or pointer.failures.size() != old_errors + 1:
+				_fail("Unavailable pointer was retained or repeatedly published")
+				return false
+			current.missingWithdrawn = true
+		elif id == 0:
+			pointer.release()
+		else:
+			pointer.publish(CursorPolicy.selection(91 if id == 92 else 1, id == 92), id != 1, 1.0)
+			pointer.anchor_software_pointer(point)
+		if is_instance_valid(pointer.software_pointer) or not pointer.textures.is_empty() or not pointer.images.is_empty() \
+				or not pointer.cursor_images.is_empty() or pointer.cx_visible != (id != 0):
+			_fail("Godot pointer art or missing CX input during software cursor trial")
+			return false
+		var deadline := Time.get_ticks_msec() + 5000
+		while is_processing() and not session.closing and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+			if session.closing or not is_processing(): return false
+			var result: Dictionary = session._alloy_renderer.stats()
+			if result.presents <= before: continue
+			if owner > 0 and (result.preMain.view != owner or result.preMain.issued < 2):
+				_fail("The pointer displaced the main menu's receipt")
+				return false
+			var item = result.get("pointer")
+			if id == 0 and item == null:
+				current.mouseViews.append({"released":true})
+				break
+			if item == null or item.owner != owner or item.sceneName != "sceneGUI_MouseOverlay" \
+					or str(item.model).to_lower() != "gui_mouse" or item.icon != icon or item.recipe < 0 or item.issued < 1 \
+					or item.clip != ("center" if id == 92 else "default") or item.x != point.x or item.y != point.y:
+				_fail("Wrong CX pointer view " + str(item))
+				return false
+			current.mouseViews.append(item)
+			if id == 2 and owner > 0:
+				var menu = session.render_menu.pregame
+				current.mousePages = [owner]
+				for page in ["options", "main"]:
+					var tag := "optionsbutton" if page == "options" else "closebutton"
+					if not session.probe_pre_main_click(menu, tag) or not await session.await_pregame_page(
+							menu, menu.options if page == "options" else menu.main, page):
+						_fail("Cannot change pregame page with a CX cursor")
+						return false
+					var state: Dictionary = session._alloy_renderer.stats()
+					if state.preMain.view <= owner or state.preMain.issued < 2 or state.pointer == null \
+							or state.pointer.owner != state.preMain.view or state.pointer.scene != item.scene \
+							or state.pointer.image != item.image or state.pointer.issued != 1:
+						_fail("CX cursor or menu lost during page change")
+						return false
+					var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"software_pointer", owner,
+							"", 0, 0, 0, 0, 0)
+					if not (stale is String and stale.contains("Stale")):
+						_fail("Retired page dismissed the CX pointer")
+						return false
+					owner = int(state.preMain.view)
+					current.mousePages.append(owner)
+			break
+	if current.mouseViews.size() != 4:
+		_fail("Missing CX MouseOverlay receipts")
+		return false
+	return true
+
 func _advance(next: String, seconds := 75) -> void:
 	step = next
 	result.step = step
@@ -1354,6 +1472,11 @@ func _process(_delta: float) -> void:
 			if not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree():
 				return
 			if _startup_probe != null and not _startup_probe.menu_ready(menu.pregame): return
+			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1" \
+					and OS.get_environment("NWNANALOG_MOUSE_TRIAL") == "1" and not result.has("menuPointer"):
+				result.menuPointer = {}
+				_advance("menu mouse overlay", 30)
+				if not await _pointer_trial(result.menuPointer, true): return
 			prior_view = browser.view_id
 			profile_submitted = false
 			_advance("multiplayer")
@@ -1894,6 +2017,9 @@ func _process(_delta: float) -> void:
 					if bar_trial in ["on", "off"]:
 						_advance("streaming portraits", 45)
 						if not await _stream_portraits(current, bar_trial == "on"): return
+					if OS.get_environment("NWNANALOG_MOUSE_TRIAL") == "1":
+						_advance("CX mouse overlay", 30)
+						if not await _pointer_trial(current): return
 					_advance("DM name editor", 90)
 					var issue: String = await preload("res://tools/alloy/dm_popup_check.gd").new().run(self, current)
 					if session.closing or not is_processing(): return

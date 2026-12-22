@@ -109,6 +109,7 @@ public static unsafe partial class LiveClient
             _loadingEpoch != -2 && _loadingEpoch != _area.Generation)
             throw new InvalidOperationException("Missing loading panel for the world view.");
         _loadingShown = false;
+        RequestPointer();
         _loading.RequestView();
     }
 

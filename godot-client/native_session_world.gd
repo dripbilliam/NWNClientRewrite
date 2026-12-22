@@ -3447,7 +3447,7 @@ func configure_pregame_pointer(_painter,_text,source,cache_path: String) -> void
 	pregame_pointer.set_publishing(not is_instance_valid(gameplay_ui))
 	pregame_pointer.set_hardware_enabled(render_settings.hardware_mouse_pointer)
 	pregame_pointer.set_scale_override(render_settings.mouse_scale_enabled,render_settings.mouse_scale)
-	pregame_pointer.configure(null,source,cache_path,true)
+	pregame_pointer.configure(null,source,cache_path,true,is_instance_valid(_alloy_renderer))
 func configure_gameplay_pointer(pointer) -> void:
 	if is_instance_valid(pregame_pointer): pregame_pointer.set_publishing(false)
 	pointer.set_hardware_enabled(render_settings.hardware_mouse_pointer)
