@@ -4140,6 +4140,9 @@ async function finish(reason){
  },200);
  console.log('DIRECT NATIVE GODOT · protocol-only host · no automatic server connection');
  report.bootStage='native-launched';clearInterval(startupStatus);
- if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),20000);deadline.unref();}
+ // The isolated profile trial also exercises the local settings editor,
+ // two overlay lifetimes and browser-store rejection and recovery. Keep
+ // each step's existing timeout and the ordinary menu watchdog intact.
+ if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),loginTrial?60000:20000);deadline.unref();}
  if(localCheck){const deadline=setTimeout(()=>void finish('Native localhost check timed out'),(directHandoffCheck||actionCheck||creationCheck||levelSourceCheck||scriptFloatingOwned?360000:120000)*localCycles);deadline.unref();}
 })().catch(error=>void finish(error.message));
