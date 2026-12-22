@@ -213,6 +213,94 @@ func nui_effect(appearance: int, row: int, part: int, mute: bool) -> Variant:
 	return VisualDefinition.new().preview(appearance, row, mute, tables,
 		{"quality64":int(effects.high_quality_visuals), "violence40":effects.blood.gore()})
 
+# The wire and the native LerpFloat agree on the declared fields, but the
+# second half of each 64-byte entry holds private model clocks. Do not start
+# those clocks here or substitute the model's sampled pose for the source.
+static func _effect_i32(value: Variant) -> bool:
+	return (value is int or (value is float and is_finite(value) and floor(value) == value)) \
+		and value >= -2147483648 and value <= 2147483647
+
+static func _effect_transform(source: Variant) -> Variant:
+	if source == null: return [0, 0, PackedByteArray()]
+	if not source is Dictionary: return null
+	var key := 0
+	var leaf: Variant
+	if source.has("legacy"):
+		if source.has("entries") or source.has("keys"): return null
+		leaf = source.legacy
+	else:
+		var entries: Variant = source.get("entries")
+		var keys: Variant = source.get("keys")
+		# The first native tree node is unambiguous only for a single scope.
+		if not entries is Array or not keys is Array or keys.size() != entries.size() or entries.size() > 1: return null
+		if entries.is_empty(): return [0, 0, PackedByteArray()]
+		var entry: Variant = entries[0]
+		if not entry is Dictionary or not _effect_i32(entry.get("key")) or keys[0] != entry.key: return null
+		key = int(entry.key)
+		leaf = entry.get("value")
+	if not leaf is Dictionary: return null
+	var declared := PackedByteArray()
+	declared.resize(640)
+	declared.fill(0)
+	if leaf.get("identity", false) == true:
+		if leaf.has("channels"): return null
+		for i in [0, 1, 2, 9]:
+			declared.encode_float(i * 64 + 4, 1.0)
+			declared.encode_float(i * 64 + 8, 1.0)
+	else:
+		var channels: Variant = leaf.get("channels")
+		if not channels is Array or channels.size() != 10: return null
+		for i in 10:
+			var c: Variant = channels[i]
+			if not c is Dictionary or not c.has("value"): return null
+			var base := i * 64
+			for field in ["type", "duration", "field18", "field1c"]:
+				if not _effect_i32(c.get(field, 0)): return null
+			for field in ["value", "target", "parameter", "progress"]:
+				var value: Variant = c.get(field, 0)
+				if not (value is float or value is int) or not is_finite(float(value)): return null
+			declared.encode_s32(base, int(c.get("type", 0)))
+			declared.encode_float(base + 4, float(c.value))
+			declared.encode_float(base + 8, float(c.get("target", c.value)))
+			declared.encode_s32(base + 12, int(c.get("duration", 0)))
+			declared.encode_float(base + 16, float(c.get("parameter", 0)))
+			declared.encode_float(base + 20, float(c.get("progress", 0)))
+			declared.encode_s32(base + 24, int(c.get("field18", 0)))
+			declared.encode_s32(base + 28, int(c.get("field1c", 0)))
+	return [1, key, declared]
+
+# Borrow the current physical list, in the owner's order, for this read only.
+# CX decides which effects to wear and whether a change requires a rebuild.
+func nui_effect_sources(id: int) -> Variant:
+	var world = _nui_actor_world(id)
+	if world == null or world.closed or world.retiring or world.catalog != ui.catalog: return null
+	var effects = world.effects
+	if not is_instance_valid(effects) or effects.closed or effects.world != world \
+			or effects.world_scope.get("ticket") != generation: return null
+	var result := []
+	for entry: Dictionary in effects._selection_entries(id, 0):
+		var runtime = entry.runtime
+		var physical := int(entry.id)
+		if physical <= 0 or not is_instance_valid(runtime) or runtime.closed or runtime.manager != effects \
+				or runtime.effect_id != physical or runtime.state.target54 != id or entry.binding != world.instances[id]:
+			return null
+		var record: Dictionary = effects.records[physical].record
+		var transform: Variant = _effect_transform(record.get("networkTransform"))
+		if transform == null: return null
+		var state: Dictionary = runtime.state
+		var light := []
+		if effects.alloy_view_lights.has(physical):
+			if effects.alloy_view_lights[physical] != runtime: return null
+			var program: Variant = runtime.definition.get("alloy_view_programs", {}).get(runtime.current_program())
+			var host: Variant = runtime.definition.hosts.get(str(id))
+			if program == null or host == null or host.id != id or program.get("resource", "").is_empty(): return null
+			var offset: Vector2 = runtime.type4_offset(host)
+			light = [program.resource, program.string.param1.value, float(program.float.param2.value),
+				runtime._slot_anchor(host, 0), runtime.type4_head(host), offset.x, offset.y, int(state.attached114)]
+		result.append([physical, int(state.visualF8), int(state.updateProgramD8), int(state.durationFc),
+			int(state.source58), state.sourceAnchor28, transform[0], transform[1], transform[2], light])
+	return result
+
 func nui_appearance(row: int, column: String) -> Variant:
 	var tables: Variant = _appearance_tables()
 	if tables == null: return null

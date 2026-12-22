@@ -479,6 +479,60 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
  });
 }
 
+// Check the private wizard's actual physical effects against CX's ordered
+// preview writes, scene objects and releases across each server change.
+function verifyMirror(stages, initial) {
+ const order = [[175,243], [175,243,147], [175,243,147,408], [175,243,408], [175,243], [175,243]];
+ if (!Array.isArray(stages) || stages.length !== order.length || initial.mirrored !== null ||
+     initial.retiredMirrorObjects !== 0) return false;
+ const owners = new Map(), shells = new Set();
+ let prior = initial;
+ for (const [step, expected] of order.entries()) {
+  const {rows, actor} = stages[step] ?? {};
+  const clear = step === 5, shield = expected.includes(147), glow = expected.includes(408);
+  if (!Array.isArray(rows) || rows.length !== expected.length || actor?.kind !== 'Player' ||
+      actor.rendered !== true || actor.originalCreature !== false || actor.effects !== (clear ? '' : 'all') ||
+      actor.texture !== initial.texture || actor.viewIndex !== initial.viewIndex || actor.retired !== initial.retired ||
+      actor.pieces !== initial.pieces || actor.live !== initial.live || actor.effectRows !== initial.effectRows ||
+      !positive(actor.uses) || actor.uses <= prior.uses + 3 || actor.mounted !== shield || actor.releasedEffect !== !shield ||
+      !Array.isArray(actor.extras) || actor.extras.length !== Number(shield) || (shield && actor.extras[0] !== 'vdr_eleshield') ||
+      actor.retiredMirrorObjects !== [0,0,0,3,5,7][step] ||
+      (glow ? !Array.isArray(actor.shiftWrite) || actor.shiftWrite.join() !== '0.25,0.25,1,0.5' : actor.shiftWrite !== null) ||
+      (clear ? actor.mirrored !== null || actor.listedRows !== null :
+       !Array.isArray(actor.mirrored) || actor.mirrored.length !== expected.length ||
+       !Array.isArray(actor.listedRows) || actor.listedRows.length !== expected.length)) return false;
+  for (const [i, row] of expected.entries()) {
+   const source = rows[i], light = i < 2;
+   if (source?.row !== row || !positive(source.id) || source.shown !== 1 || source.lasting !== 1 ||
+       source.source !== 0x7f000000 || source.node !== 'handconjure' || source.count !== 1 ||
+       !Array.isArray(source.keys) || source.keys.length !== 1 || source.keys[0] !== 0 ||
+       source.scope !== 0 || source.declaredBytes !== 640 || source.hasMap !== true ||
+       source.light !== light || source.attached !== (light ? Number(i === 0) : null)) return false;
+   if (!owners.has(row)) owners.set(row,source.id);
+   if (owners.get(row) !== source.id || new Set(owners.values()).size !== owners.size) return false;
+   if (clear) continue;
+   const item = actor.mirrored[i];
+   if (actor.listedRows[i] !== row || item?.row !== row || item.id !== source.id ||
+       item.shifted !== (row === 408) || item.declared !== (row !== 408) ||
+       item.model !== (light ? 'fx_light_clr' : row === 147 ? 'vdr_eleshield' : null) ||
+       item.clip !== (light ? ['white_15m','low_light_vision'][i] : null) ||
+       item.attached !== (row === 175 || row === 147) || item.detached !== (row === 243)) return false;
+   if (row === 408) {
+    if (item.shell !== 0) return false;
+   } else if (!positive(item.shell)) return false;
+   else if ((step === 1 || step === 2) && i < prior.mirrored.length) {
+    // An append keeps previous objects. Removing a row releases the whole set.
+    if (item.shell !== prior.mirrored[i].shell) return false;
+   } else {
+    if (shells.has(item.shell)) return false;
+    shells.add(item.shell);
+   }
+  }
+  prior = actor;
+ }
+ return true;
+}
+
 function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
  if (report.serverNuiModelFixture) {
@@ -665,6 +719,7 @@ function verify(report, value) {
       bad.dollTint.join() !== base.dollTint.join() || bad.releasedEffect !== false || !(bad.uses > reset.uses + 3) ||
       done.effects !== '' || done.extras.length || done.mounted !== false || done.releasedEffect !== true ||
       done.dollTint.join() !== base.dollTint.join() || !(done.uses > bad.uses + 2)) return false;
+  if (!verifyMirror(trial.mirror, done)) return false;
   const blank = trial?.blank;
   if (!p.restoredAbsent || blank?.target !== 'app:6' || blank.type !== 'P' ||
       blank.body !== 'pmh0' || blank.mesh !== blank.body || blank.expected !== 'pause1' || blank.clip !== blank.expected ||

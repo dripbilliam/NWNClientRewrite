@@ -92,18 +92,41 @@ func _item_models(probe: Dictionary) -> bool:
 			and probe.suppliedBase == 16 and probe.suppliedModels == 19 and probe.suppliedColors == 6 \
 			and probe.equippedParts == ["gi_armor01"] and probe.equippedTexture != probe.helmTexture
 
-func _mirror_source() -> Array:
+# CX stats arrive through JSON. Compare scalar numbers exactly, without
+# truncating fractions or relying on equal Variant types inside two arrays.
+static func _same_rows(actual: Variant, expected: Array) -> bool:
+	if not actual is Array or actual.size() != expected.size(): return false
+	for i in expected.size():
+		if not (actual[i] is int or actual[i] is float) or actual[i] != expected[i]: return false
+	return true
+
+func _mirror_source(ui) -> Array:
 	var rows := []
 	var world = session.world
 	var effects = world.effects
-	for entry in effects._selection_entries(world.controlled_id, 0):
+	var sources: Variant = ui.chat.nui_effect_sources(world.controlled_id)
+	if not sources is Array: return []
+	var entries: Array = effects._selection_entries(world.controlled_id, 0)
+	if sources.size() != entries.size(): return []
+	for i in entries.size():
+		var entry: Dictionary = entries[i]
 		var data: Dictionary = entry.runtime.state
 		var raw: Variant = effects.records[entry.id].record.get("networkTransform")
 		var keys: Array = raw.get("keys", []) if raw is Dictionary else []
 		var map_count: int = raw.get("entries", []).size() if raw is Dictionary else 0
-		rows.append({"id":int(entry.id), "row":int(data.visualF8), "shown":int(data.updateProgramD8),
-			"lasting":int(data.durationFc), "source":int(data.source58), "node":str(data.sourceAnchor28),
-			"keys":keys, "count":map_count, "hasMap":raw != null})
+		if raw is Dictionary and raw.has("legacy"): map_count = 1
+		var source: Array = sources[i]
+		if source.size() != 10 or source[0] != entry.id or source[1] != data.visualF8 \
+				or source[2] != data.updateProgramD8 or source[3] != data.durationFc \
+				or source[4] != data.source58 or source[5] != data.sourceAnchor28 or source[6] != map_count \
+				or source[7] != (keys[0] if not keys.is_empty() else 0) \
+				or source[8].size() != map_count * 640: return []
+		var light: Array = source[9]
+		if not light.is_empty() and (light.size() != 8 or light[7] != data.attached114): return []
+		rows.append({"id":source[0], "row":source[1], "shown":source[2], "lasting":source[3],
+			"source":source[4], "node":source[5], "keys":keys, "count":source[6], "hasMap":raw != null,
+			"scope":source[7], "declaredBytes":source[8].size(), "light":not light.is_empty(),
+			"attached":null if light.is_empty() else light[7]})
 	return rows
 
 func _interact(ui, native: Dictionary, inventory: Variant) -> void:
@@ -519,16 +542,30 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			var index := states.find(step)
 			if index == 0: result.mirror = []
 			var previous: Dictionary = result.releaseShield if index == 0 else result.mirror[index - 1].actor
-			var rows := _mirror_source()
+			var rows := _mirror_source(ui)
 			result.mirrorProbe = {"actor":probe.actor, "rows":rows}
 			if probe.actor.effects != ("" if index == 5 else "all") or probe.actor.uses <= previous.uses + 3: return
 			# The private wizard already has two lights. Observe those before adding the test effects.
 			var wanted: Array = [[175,243], [175,243,147], [175,243,147,408], [175,243,408], [175,243], [175,243]][index]
-			if rows.map(func(v): return v.row) != wanted: return
-			if rows.any(func(v): return not v.shown or not v.lasting or v.source != 0x7f000000): return
-			var listed: Array = [] if probe.actor.listedRows == null else probe.actor.listedRows.map(func(v): return int(v))
-			if index > 0 and (listed != ([] if index == 5 else wanted) or probe.actor.mounted != wanted.has(147)):
-				if probe.actor.uses > previous.uses + 90: _fail("CX did not mirror the player's active effect rows")
+			if not _same_rows(rows.map(func(v): return v.row), wanted): return
+			var ids := {}
+			for source: Dictionary in rows:
+				if source.shown != 1 or source.lasting != 1 or source.source != 0x7f000000 or source.node.is_empty(): return
+				if source.id <= 0 or ids.has(source.id):
+					_fail("Invalid or duplicate physical effect identity")
+					return
+				ids[source.id] = true
+				if index > 0:
+					for retained: Dictionary in result.mirror[index - 1].rows:
+						if retained.row == source.row and retained.id != source.id:
+							_fail("A retained player effect changed identity")
+							return
+			# Clearing the binding withdraws the writes from the preview, while
+			# both original effects remain on the real actor.
+			var matches: bool = probe.actor.has("listedRows") and (probe.actor.listedRows == null if index == 5 \
+					else _same_rows(probe.actor.listedRows, wanted))
+			if not matches or probe.actor.mounted != wanted.has(147):
+				if probe.actor.uses > previous.uses + 90: _fail("CX did not mirror the player's active effect rows at " + step)
 				return
 			result.mirror.append(result.mirrorProbe)
 			if index == 5:

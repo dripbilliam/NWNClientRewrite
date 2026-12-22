@@ -1,12 +1,73 @@
 using System.Numerics;
+using CX.Services.Nui;
 using System.Runtime.InteropServices;
 
 namespace NWNAnalog.AlloyHost;
+
+// One physical effect per synchronous callback. A null Model denotes no light.
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NuiEffectSourceInput
+{
+    internal int Id;
+    internal ushort Row;
+    internal byte Shown, Lasting;
+    internal uint Source;
+    internal int Count, FirstScope, DeclaredSize;
+    internal byte* Node, Declared;
+    internal byte* Model, Clip, Anchor, Head;
+    internal float Speed, Forward, Up;
+    internal int Attached;
+}
 
 internal sealed unsafe partial class ChatConnection
 {
     private readonly delegate* unmanaged<long, int> _effectRows;
     private readonly delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> _effect;
+
+    private readonly delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> _effectSources;
+
+    [UnmanagedCallersOnly]
+    private static int ReadNuiEffectSource(nint context, NuiEffectSourceInput* input)
+    {
+        try
+        {
+            var rows = (List<NuiModelVfx.SourceEffect>)GCHandle.FromIntPtr(context).Target!;
+            if (input == null || rows.Count >= 512 || input->Id <= 0 || input->Node == null ||
+                input->Count < 0 || input->DeclaredSize != (input->Count == 0 ? 0 : 640) ||
+                (input->Declared == null) != (input->DeclaredSize == 0)) return -1;
+            NuiModelVfx.SourceLight? light = null;
+            if (input->Model != null)
+            {
+                if (input->Clip == null || input->Anchor == null || input->Head == null ||
+                    input->Attached is not (0 or 1) || !float.IsFinite(input->Speed) ||
+                    !float.IsFinite(input->Forward) || !float.IsFinite(input->Up)) return -1;
+                light = new NuiModelVfx.SourceLight(Marshal.PtrToStringUTF8((nint)input->Model)!,
+                    Marshal.PtrToStringUTF8((nint)input->Clip)!, input->Speed,
+                    Marshal.PtrToStringUTF8((nint)input->Anchor)!, Marshal.PtrToStringUTF8((nint)input->Head)!,
+                    input->Forward, input->Up, input->Attached != 0);
+            }
+            rows.Add(new(input->Id, input->Row, input->Shown, input->Lasting, input->Source,
+                Marshal.PtrToStringUTF8((nint)input->Node)!, input->Count, input->FirstScope,
+                new ReadOnlySpan<byte>(input->Declared, input->DeclaredSize).ToArray(), light));
+            return 0;
+        }
+        catch { return -1; }
+    }
+
+    internal NuiModelVfx.SourceEffect[] NuiEffectSources(uint id)
+    {
+        if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
+            throw new InvalidOperationException("Retired NUI effect source owner.");
+        var rows = new List<NuiModelVfx.SourceEffect>();
+        var handle = GCHandle.Alloc(rows);
+        try
+        {
+            if (_effectSources(View, id, GCHandle.ToIntPtr(handle), &ReadNuiEffectSource) != rows.Count)
+                throw new InvalidOperationException("Invalid or retired NUI effect sources.");
+            return rows.ToArray();
+        }
+        finally { handle.Free(); }
+    }
 
     public int VisualEffectRows()
     {

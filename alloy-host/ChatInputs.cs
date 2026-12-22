@@ -88,7 +88,8 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, int> effectRows,
-        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> effect)
+        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> effect,
+        delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources)
     {
         try
         {
@@ -96,13 +97,14 @@ public static unsafe partial class LiveClient
             if (_area?.Generation != generation || _ui == 0 || view == 0 || keys == null || count != 19 || nuiLabel == null || area == null || label == null ||
                 lookRow == null || lookIcon == null || lookWorld == null || appearance == null || appearanceResource == null ||
                 creatureCount == null || creatureIdle == null || creaturePiece == null || hand == null || worldItem == null ||
-                armor == null || releaseArmor == null || effectRows == null || effect == null || sizeof(NuiWorldItemInput) != 104)
+                armor == null || releaseArmor == null || effectRows == null || effect == null || effectSources == null ||
+                sizeof(NuiWorldItemInput) != 104 || sizeof(NuiEffectSourceInput) != 88)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
             if (_chat == null)
             {
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
-                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem, armor, releaseArmor, effectRows, effect);
+                    appearanceResource, creatureCount, creatureIdle, creaturePiece, hand, worldItem, armor, releaseArmor, effectRows, effect, effectSources);
                 try
                 {
                     ChatService.InstallStandalone(_log!, _chat);
@@ -381,7 +383,8 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         delegate* unmanaged<long, uint, ushort*, byte*, byte*, int, ushort*, nint*, int> armor,
         delegate* unmanaged<nint, void> releaseArmor,
         delegate* unmanaged<long, int> effectRows,
-        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> effect)
+        delegate* unmanaged<long, int, ushort, byte, int, byte*, byte*, byte*, int, int*, float*, int*, float*, int*, int> effect,
+        delegate* unmanaged<long, uint, nint, delegate* unmanaged<nint, NuiEffectSourceInput*, int>, int> effectSources)
     {
         View = view;
         _nuiLabel = nuiLabel;
@@ -399,6 +402,7 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
         _releaseArmor = releaseArmor;
         _effectRows = effectRows;
         _effect = effect;
+        _effectSources = effectSources;
         _area = area;
         _label = label;
     }

@@ -256,7 +256,15 @@ if($PSBoundParameters.ContainsKey('ShadowLights')){$nativeStart.ArgumentList.Add
 if($nativeRuntime-eq'release'){$nativePackage=& (Join-Path $PSScriptRoot 'tools/prepare-release-test.ps1');$nativeStart.ArgumentList.Add('--native-runtime-package='+$nativePackage.selection)}
 if(-not$Headless){
  . (Join-Path $PSScriptRoot 'tools/native-window-screen.ps1')
- try { $nativeSecondaryScreen=Get-NativeSecondaryScreen }
+ try {
+  $nativeSecondaryScreen=Get-NativeSecondaryScreen
+  # A private, unfocused NUI visit can use another secondary when a player is on the largest one.
+  if($serverNuiTrial -and $env:NWNANALOG_NUI_TRIAL_SCREEN -cmatch '^(0|[1-9][0-9]?)$'){
+   foreach($screen in (Get-NativeScreenTopology | ConvertFrom-Json)){
+    if(!$screen.primary -and $screen.index -eq [int]$env:NWNANALOG_NUI_TRIAL_SCREEN){$nativeSecondaryScreen=$screen.index}
+   }
+  }
+ }
  catch {
   if(-not $AlloyRenderer){throw}
   Write-Warning 'Display discovery failed. Using the default display for Alloy.'

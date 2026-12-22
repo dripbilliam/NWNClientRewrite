@@ -57,10 +57,35 @@ internal sealed class ServerNuiProbe
     // Keep the CX write separate from its later KeepShown opacity decision.
     private readonly Dictionary<DbId, List<int>> _effectWrites = new();
     private readonly Dictionary<DbId, float[]> _shifted = new();
-    internal void ObservedEffect(DbId owner, ushort row, bool shifted)
+    private readonly Dictionary<DbId, List<(DbId Object, bool Light, object Receipt)>> _mirrored = new();
+    private int _retiredMirrorObjects;
+    internal void ObservedEffect(DbId owner, ushort row, bool shifted, NuiModelVfx.SourceEffect? source, DbId obj)
     {
         if (!_effectWrites.TryGetValue(owner, out var rows)) _effectWrites.Add(owner, rows = []);
         rows.Add(row);
+        if (source is { } input)
+        {
+            if (!_mirrored.TryGetValue(owner, out var items)) _mirrored.Add(owner, items = []);
+            bool present = SceneDb.Objects.Valid(obj);
+            bool attached = present && SceneDb.ObjAttachTo[obj.Index] == owner &&
+                SceneDb.ObjScene[obj.Index] == SceneDb.ObjScene[owner.Index];
+            bool detached = present && SceneDb.ObjAttachTo[obj.Index].IsNull && SceneDb.ObjScene[obj.Index].IsNull;
+            bool declared = present && input.Count == 1 && input.FirstScope == 0;
+            if (declared)
+            {
+                var data = CX.Alloy.Seam.VisualXform.Of(CX.Alloy.Seam.Facade.ObjectShell(obj));
+                int stride = CX.Alloy.Seam.VisualXform.Stride;
+                for (int i = 0; i < CX.Alloy.Seam.VisualXform.Count; ++i)
+                {
+                    var bytes = new CX.Engine.LerpFloat(data + i * stride).Declared;
+                    declared &= bytes.SequenceEqual(input.Declared.AsSpan(i * stride, bytes.Length));
+                }
+            }
+            string? clip = present && DbAnim.RunCount(obj) > 0
+                ? new CX.Services.Anim.RunRef(DbAnim.RunSlot(obj, 0)).Clip?.Name : null;
+            items.Add((obj, input.Light.HasValue, new { id = input.Id, row, shell = obj.Value, attached, detached, declared,
+                model = present ? SceneDb.ObjModel[obj.Index]?.Name : null, clip, shifted }));
+        }
         if (!shifted) return;
         var color = SceneDb.ObjTint[owner.Index];
         _shifted[owner] = [color.X, color.Y, color.Z, color.W];
@@ -68,6 +93,13 @@ internal sealed class ServerNuiProbe
 
     internal void EffectsCleared(DbId owner)
     {
+        if (_mirrored.Remove(owner, out var items))
+            foreach (var (obj, _, _) in items)
+            {
+                if (obj.IsNull) continue;
+                if (SceneDb.Objects.Valid(obj)) throw new InvalidOperationException("A cleared NUI effect remained live.");
+                ++_retiredMirrorObjects;
+            }
         _effectWrites.Remove(owner);
         _shifted.Remove(owner);
     }
@@ -206,6 +238,8 @@ internal sealed class ServerNuiProbe
                     var obj = SceneDb.Objects.IdAt(i);
                     if (SceneDb.Objects.Valid(obj) && !pieces.Contains(obj) && SceneDb.ObjModel[i] is { } extra)
                     {
+                        if (_mirrored.TryGetValue(pieces[0], out var effectsOnBody) &&
+                            effectsOnBody.Any(e => e.Object == obj && e.Light)) continue;
                         extras.Add(extra.Name);
                         mounted = SceneDb.ObjAttachTo[i] == pieces[0] && SceneDb.ObjPartCount[i] > 0 &&
                             SceneDb.ObjAttachPart[i] == CX.Alloy.Seam.ObjectSlots.PartByName(pieces[0], "root");
@@ -337,6 +371,10 @@ internal sealed class ServerNuiProbe
             effects, originalCreature, extras, effectRows = target.Kind == TargetKind.Player
                 ? LiveClient.NuiAppearances()?.VisualEffectRows() : null, mounted, dollTint, worldTint,
             listedRows = check.Parts.Length > 0 ? _effectWrites.GetValueOrDefault(check.Parts[0]) : null,
+            mirrored = check.Parts.Length > 0 ? _mirrored.GetValueOrDefault(check.Parts[0])?.Select(e =>
+                e.Object.IsNull || SceneDb.Objects.Valid(e.Object) ? e.Receipt :
+                    throw new InvalidOperationException("Retired object on a current preview.")).ToArray() : null,
+            retiredMirrorObjects = _retiredMirrorObjects,
             shiftWrite = check.Parts.Length > 0 ? _shifted.GetValueOrDefault(check.Parts[0]) : null,
             releasedEffect = !check.LastEffect.IsNull && !SceneDb.Objects.Valid(check.LastEffect),
             armorBound, armorModels, wearerModels, cloakBound, cloakSlot, cloakModel,

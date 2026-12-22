@@ -72,6 +72,25 @@ using NuiAppearance = int (*)(int64_t, int, const char*, char*, int);
 using NuiAppearanceResource = int (*)(int64_t, int, int, char*, int);
 using NuiCreatureCount = int (*)(int64_t, uint32_t);
 using NuiEffectRows = int (*)(int64_t);
+// The model names and declared lerps are borrowed only during emit().
+struct NuiEffectSourceInput {
+ int32_t id;
+ uint16_t row;
+ uint8_t shown, lasting;
+ uint32_t source;
+ int32_t count, first_scope, declared_size;
+ const char* node;
+ const uint8_t* declared;
+ const char* model;
+ const char* clip;
+ const char* anchor;
+ const char* head;
+ float speed, forward, up;
+ int32_t attached;
+};
+static_assert(sizeof(NuiEffectSourceInput) == 88);
+using NuiEffectEmit = int (*)(void*, const NuiEffectSourceInput*);
+using NuiEffectSources = int (*)(int64_t, uint32_t, void*, NuiEffectEmit);
 using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, char*, int, int*, float*, int*, float*, int*);
 using NuiArmor = int (*)(int64_t, uint32_t, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, uint32_t, const void*, int, char*, char*, float*, int*, char*, int*, char*,
@@ -287,7 +306,7 @@ struct Client {
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_withdraw)(int, uint32_t, int64_t, int64_t);
  int (*cx_plate_speakers)(int, void*, void (*)(void*, uint32_t));
- int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiEffectRows, NuiEffect);
+ int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiEffectRows, NuiEffect, NuiEffectSources);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
@@ -2009,6 +2028,87 @@ struct PackedBytes {
  ~PackedBytes() { destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(data); }
  PackedBytes(const PackedBytes&) = delete;
 };
+
+int nui_effect_sources(int64_t view, uint32_t actor, void* context, NuiEffectEmit emit) noexcept {
+ try {
+  if (!current_chat(view) || !context || !emit) return -1;
+  Variant id(static_cast<int64_t>(actor));
+  GDExtensionConstVariantPtr args[] = {id.data};
+  Variant sources(*chat_owner, "nui_effect_sources", args, 1);
+  if (type_of(sources.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  const auto count = Variant(sources, "size", nullptr, 0).integer();
+  if (count < 0 || count > 512) return -1;
+  auto text = [](const Variant& fields, int at) {
+   Variant value(fields, at);
+   if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_STRING)
+    throw std::runtime_error("Invalid NUI source string");
+   return Text(value.data).bytes();
+  };
+  auto scalar = [](const Variant& fields, int at) {
+   Variant value(fields, at);
+   if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_FLOAT)
+    throw std::runtime_error("Invalid NUI light scalar");
+   double n;
+   as_double(&n, value.data);
+   if (!std::isfinite(n) || std::abs(n) > FLT_MAX)
+    throw std::runtime_error("Invalid NUI light value");
+   return static_cast<float>(n);
+  };
+  for (int i = 0; i < count; ++i) {
+   Variant fields(sources, i);
+   if (type_of(fields.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
+       Variant(fields, "size", nullptr, 0).integer() != 10) return -1;
+   const auto serial = Variant(fields, 0).integer(), row = Variant(fields, 1).integer(),
+              shown = Variant(fields, 2).integer(), lasting = Variant(fields, 3).integer(),
+              source = Variant(fields, 4).integer(), transforms = Variant(fields, 6).integer(),
+              scope = Variant(fields, 7).integer();
+   if (serial <= 0 || serial > INT32_MAX || row < 0 || row > UINT16_MAX ||
+       shown < 0 || shown > UINT8_MAX || lasting < 0 || lasting > UINT8_MAX ||
+       source < 0 || source > UINT32_MAX || transforms < 0 || transforms > INT32_MAX ||
+       scope < INT32_MIN || scope > INT32_MAX) return -1;
+   const auto node = text(fields, 5);
+   Variant declared(fields, 8), light(fields, 9);
+   if (type_of(declared.data) != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY ||
+       type_of(light.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+   const auto size = Variant(declared, "size", nullptr, 0).integer();
+   if (size != (transforms ? 640 : 0)) return -1;
+   PackedBytes data(declared);
+   NuiEffectSourceInput input{};
+   input.id = static_cast<int32_t>(serial);
+   input.row = static_cast<uint16_t>(row);
+   input.shown = static_cast<uint8_t>(shown);
+   input.lasting = static_cast<uint8_t>(lasting);
+   input.source = static_cast<uint32_t>(source);
+   input.count = static_cast<int32_t>(transforms);
+   input.first_scope = static_cast<int32_t>(scope);
+   input.declared_size = static_cast<int32_t>(size);
+   input.node = node.c_str();
+   input.declared = size ? byte_at(data.data, 0) : nullptr;
+   if (size && !input.declared) return -1;
+   std::string model, clip, anchor, head;
+   const auto light_count = Variant(light, "size", nullptr, 0).integer();
+   if (light_count != 0) {
+    if (light_count != 8) return -1;
+    const auto attached = Variant(light, 7).integer();
+    if (attached != 0 && attached != 1) return -1;
+    model = text(light, 0);
+    clip = text(light, 1);
+    anchor = text(light, 3);
+    head = text(light, 4);
+    input.model = model.c_str();
+    input.clip = clip.c_str();
+    input.anchor = anchor.c_str();
+    input.head = head.c_str();
+    input.speed = scalar(light, 2);
+    input.forward = scalar(light, 5);
+    input.up = scalar(light, 6);
+    input.attached = static_cast<int32_t>(attached);
+   }
+   if (emit(context, &input)) return -1;
+  }
+  return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
 
 // Storage belongs to this read. A synchronous call borrows it from the
 // invocation, a scheduled call from the worker stack until CompleteRead returns.
@@ -3957,7 +4057,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.cx_chat_begin(integers[0], signed64, keys.indices(), keys.count, nui_label, chat_area, chat_label,
                              nui_look_row, nui_look_icon, nui_look_world, nui_appearance, nui_appearance_resource,
                              nui_creature_count, nui_creature_idle, nui_creature_piece, nui_hand, nui_world_item,
-                             nui_armor, release_nui_armor, nui_effect_rows, nui_effect);
+                             nui_armor, release_nui_armor, nui_effect_rows, nui_effect, nui_effect_sources);
    if (rc) chat_owner.reset();
    break;
   }

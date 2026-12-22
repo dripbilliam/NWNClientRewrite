@@ -281,18 +281,28 @@ internal sealed partial class LiveArea
 
         // NuiModelVfx owns the list. These are the game-side operations on
         // the preview's real scene and never touch the world actor.
-        public bool AddEffect(int appearance, ushort row, byte part, bool mute)
+        public bool AddEffect(int appearance, ushort row, byte part, bool mute, NuiModelVfx.SourceEffect? source)
         {
             RequireLive();
             if (LiveClient.NuiAppearances() is not { } chat)
                 throw new InvalidOperationException("No owner for the NUI effect.");
-            if (!chat.TryNuiEffect(appearance, row, part, mute, out string root, out string impact,
-                out string head, out float? alpha, out Vector3? tint, out bool orient)) return false;
-
             int start = _effects.Count;
-            bool complete = false;
+            bool complete = false, orient = false;
             try
             {
+                if (source?.Light is { } light)
+                {
+                    var rider = Create(light.Model);
+                    if (rider.IsNull) return false;
+                    if (light.Attached)
+                        AttachViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up));
+                    PlayAnimation(rider, light.Clip, light.Speed, 3, 0);
+                    LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, false, source, rider);
+                    complete = true;
+                    return true;
+                }
+                if (!chat.TryNuiEffect(appearance, row, part, mute, out string root, out string impact,
+                    out string head, out float? alpha, out Vector3? tint, out orient)) return false;
                 if (!Mount(root, "root") || !Mount(impact, "impact") || !Mount(head, "head")) return false;
                 if (alpha.HasValue || tint.HasValue)
                 {
@@ -300,7 +310,8 @@ internal sealed partial class LiveArea
                     _unshifted ??= prior;
                     Shift(tint ?? new Vector3(prior.X, prior.Y, prior.Z), alpha ?? prior.W);
                 }
-                LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, alpha.HasValue || tint.HasValue);
+                LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, alpha.HasValue || tint.HasValue, source,
+                    _effects.Count > start ? _effects[start] : default);
                 complete = true;
                 return true;
             }
@@ -309,15 +320,30 @@ internal sealed partial class LiveArea
                 if (!complete) RemoveEffects(start);
             }
 
+            unsafe DbId Create(string resource)
+            {
+                DbId effect = NewNuiModel(resource);
+                if (effect.IsNull) return default;
+                _effects.Add(effect);
+                SceneDb.ObjFlags[effect.Index] |= ObjFlag.Gui;
+                if (source is { Count: 1, FirstScope: 0 } input)
+                {
+                    if (input.Declared.Length != VisualXform.Size)
+                        throw new InvalidDataException("Invalid NUI effect transform.");
+                    nint shell = Facade.ObjectShell(effect);
+                    fixed (byte* data = input.Declared)
+                        ((delegate* unmanaged<nint, nint, void>)GobSlot(shell, 28))(shell, (nint)data);
+                }
+                return effect;
+            }
+
             bool Mount(string resource, string anchor)
             {
                 if (resource.Length == 0) return true;
                 int at = ObjectSlots.PartByName(_model, anchor);
                 if (at < 0) return false;
-                DbId effect = NewNuiModel(resource);
+                DbId effect = Create(resource);
                 if (effect.IsNull) return false;
-                _effects.Add(effect);
-                SceneDb.ObjFlags[effect.Index] |= ObjFlag.Gui;
                 ObjectSlots.AttachAt(effect, Facade.ObjectShell(effect), _model, at, ObjectSlots.Mode(orient ? 0 : 3));
                 if (SceneDb.ObjScene[effect.Index] != _scene || SceneDb.ObjAttachTo[effect.Index] != _model)
                     throw new InvalidOperationException("Unattached NUI effect.");

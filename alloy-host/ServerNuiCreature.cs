@@ -21,6 +21,8 @@ internal sealed partial class LiveArea
             ReferenceEquals(this, LiveClient.FrameArea?.AdmittedNuiCreature(ActorId, chat)) ? chat : null;
 
         int NuiModelView.ICreature.Appearance => Motion.Appearance;
+        NuiModelVfx.SourceEffect[] NuiModelView.ICreature.Effects() =>
+            CurrentSource?.NuiEffectSources(ActorId) ?? throw new InvalidOperationException("Retired NUI effect source.");
         string? NuiModelView.ICreature.Idle => CurrentSource?.NuiCreatureIdle(ActorId);
         NuiModelView.IViewport? NuiModelView.ICreature.Open(int width, int height,
             NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,

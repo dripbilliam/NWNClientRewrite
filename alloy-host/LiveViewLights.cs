@@ -88,21 +88,23 @@ internal sealed partial class LiveArea
             throw;
         }
 
-        void Attach(DbId rider)
-        {
-            int at = ObjectSlots.PartByName(parent, anchor);
-            if (at < 0) throw new InvalidDataException($"View effect {effect} requires {anchor} on {id}.");
-            // NWN type 4 starts from its target's local head socket. CX owns
-            // the part transforms, attachment, clip and light controllers.
-            int source = ObjectSlots.PartByName(parent, head), root = Root(rider);
-            SceneDb.PartPos[root] = offset + (source >= 0 ? SceneDb.PartPos[source] : Vector3.Zero);
-            SceneDb.PartRot[root] = source >= 0 ? SceneDb.PartRot[source] : Quaternion.Identity;
-            SceneDb.Touch(rider, Dirty.Anim | Dirty.Xform);
-            DbAnim.PoseWritten(rider);
-            ObjectSlots.AttachAt(rider, Facade.ObjectShell(rider), parent, at, ObjectSlots.Mode(0));
-            if (SceneDb.ObjScene[rider.Index] != Scene)
-                throw new InvalidOperationException($"Unattached view effect {effect} on {id}.");
-        }
+        void Attach(DbId rider) => AttachViewLight(rider, parent, Scene, anchor, head, offset);
+    }
+
+    private static void AttachViewLight(DbId rider, DbId parent, DbId scene, string anchor, string head, Vector3 offset)
+    {
+        int at = ObjectSlots.PartByName(parent, anchor);
+        if (at < 0) throw new InvalidDataException($"View effect {rider.Value} requires {anchor} on {parent.Value}.");
+        // NWN type 4 starts from its target's local head socket. CX owns
+        // the part transforms, attachment, clip and light controllers.
+        int source = ObjectSlots.PartByName(parent, head), root = Root(rider);
+        SceneDb.PartPos[root] = offset + (source >= 0 ? SceneDb.PartPos[source] : Vector3.Zero);
+        SceneDb.PartRot[root] = source >= 0 ? SceneDb.PartRot[source] : Quaternion.Identity;
+        SceneDb.Touch(rider, Dirty.Anim | Dirty.Xform);
+        DbAnim.PoseWritten(rider);
+        ObjectSlots.AttachAt(rider, Facade.ObjectShell(rider), parent, at, ObjectSlots.Mode(0));
+        if (SceneDb.ObjScene[rider.Index] != scene)
+            throw new InvalidOperationException($"Unattached view effect {rider.Value} on {parent.Value}.");
     }
 
     internal void SelectViewLight(int effect)
