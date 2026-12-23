@@ -546,6 +546,11 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				if int(ui.stats.examines) <= result.examineBefore or not ui.examine.is_visible_in_tree(): continue
 				if int(ui.examine.state.get("targetId", -1)) != int(result.menuHit.item):
 					return "Examine arrived for a different inventory item"
+				var record: Dictionary = ui.examine.state
+				if record.get("inventoryAdmission") != result.hits.Cell.admission or not ui.examine_skin.current_inventory_item(record):
+					return "Examine arrived for a different inventory admission or player"
+				result.examineAdmission = record.inventoryAdmission
+				result.examineActorLifetime = record.actorLifetime
 				result.examined = int(ui.examine.state.targetId)
 				result.examineView = {}
 				var examine_issue: String = await preload("res://tools/alloy/examine_check.gd").close(

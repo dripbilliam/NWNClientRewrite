@@ -58,6 +58,16 @@ func item_identity(target: int) -> Array:
 	var source: Dictionary = owner_ui.inventory.objects.get(target, {})
 	return [source.get("nativeLifetime"), source.get("clientKnownLifetime"), source.get("inventoryAdmission")]
 
+func current_inventory_item(message: Dictionary) -> bool:
+	var inv = owner_ui.inventory
+	var actor: Dictionary = inv.objects.get(owner_ui.controlled_id, {})
+	var item: Dictionary = inv.objects.get(int(message.targetId), {})
+	return message.get("actorId") == owner_ui.controlled_id and message.get("actorLifetime") != null \
+			and actor.get("clientKnownLifetime") == message.actorLifetime and not actor.get("replicationRemoved", false) \
+			and not actor.get("destroyed", false) and not item.get("replicationRemoved", false) \
+			and item.get("inventoryLocationStatus") == "current" and message.get("inventoryAdmission") != null \
+			and item.get("inventoryAdmission") == message.inventoryAdmission
+
 func current_merchant_item(target: int, admission: int) -> bool:
 	var inv = owner_ui.inventory
 	if not inv.store.get("open", false) or [owner_ui.generation, inv.store.generation] == _retired_store: return false
@@ -69,6 +79,7 @@ func _same_item() -> bool:
 	if panel.state.get("type") != "item": return true
 	var target := int(panel.state.targetId)
 	if panel.state.has("merchantAdmission") and not current_merchant_item(target, panel.state.merchantAdmission): return false
+	if panel.state.has("inventoryAdmission") and not current_inventory_item(panel.state): return false
 	var source: Dictionary = owner_ui.inventory.objects.get(target, {})
 	return source.get("item") is Dictionary and not source.get("replicationRemoved", false) \
 			and panel.state.item_identity == item_identity(target)

@@ -121,7 +121,7 @@ function completeCheck(){
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
-function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false){
+function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false,traceHudTravel=false){
  const finish=host.slice(host.indexOf('async function finish('));
  // The pregame checks between these two blocks await files and do not
  // execute in this trial. Exercise just the two production guards.
@@ -141,7 +141,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
  if(display)env.NWNANALOG_ALLOY_DISPLAY_CHECK='1';
  if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
- runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,
+ runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,traceHudTravel,
   flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
   levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
   voiceMenuTrial:false,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
@@ -373,6 +373,9 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  const accepts=(check,enabled=true)=>receipt({alloy_live_check:check},true,{},enabled).success;
  assert.equal(accepts(functionalCheck()),true);
  assert.equal(accepts(functionalCheck(),false),false);
+ const noInventory=receipt({alloy_live_check:functionalCheck()},true,{},true,false,false,false,false,true);
+ assert.equal(noInventory.success,false);
+ assert.equal(noInventory.alloyBackpackCheck.stage,'entry');
  const withChat=functionalCheck();
  const chatVisit=(view)=>({view,cancelled:true,godotArt:false,quickbarBlocked:true,quickbarRestored:true,sent:0,
   focusEvents:2,length:1,textCommands:1,skinCommands:1,delivered:2,lines:2,staleRejected:true,unsupportedKey:true,completion:[22,21,12]});

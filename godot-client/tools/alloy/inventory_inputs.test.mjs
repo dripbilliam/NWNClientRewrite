@@ -70,7 +70,7 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
  // session. Calling the session methods alone would bypass this ownership gate.
  const host=readFileSync(new URL('../native-session-host.cjs',import.meta.url),'utf8');
  const start=host.indexOf('  const scope={areaId:message.areaId,areaGeneration:message.generation};');
- const stop=host.indexOf("  else if(message.kind==='walk')",start);
+ const stop=host.indexOf("  else if(message.kind==='chat')",start);
  assert.ok(start>=0&&stop>start,'native action dispatch boundaries');
  const actions=host.slice(start,stop);
  const sheetTrial=host.match(/^const sheetTrial=.+;$/m)?.[0];
@@ -78,6 +78,7 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
  const dispatch=compileFunction(`
   ${sheetTrial}
   const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false,levelSourceCheck=false;
+  const levelClassTrial=false,levelSubmitTrial=false,voiceMenuTrial=false,actionRadialCheck=false,invitationFixture=false;
   return async message=>{${actions}};
  `,['session','send','report','alloyLiveTrial','alloyRenderer','macro','lobby'],{filename:'actual-native-action-dispatch.cjs'});
  return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial,alloyRenderer,macro,lobby);
@@ -406,6 +407,75 @@ test('a CX purchase needs the same disclosed merchant membership, cell, cost and
  assert.notEqual(cell().inventoryAdmission,fresh.inventoryAdmission);
  await assert.rejects(buy(fresh),/stock selection changed/);
  assert.equal(sent.length,2);
+});
+
+test('CX Examine keeps the clicked inventory cell across dispatch, server reply and reuse',async t=>{
+ const {s,deliver,sent}=harness(),id=0x80000118,w=s.world,received=[];
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ const dispatch=nativeActions(s,[],{},false,true);
+ const actor=w.registry.get(PC),lifetimes=w.entityDisclosures;
+ const add={action:'inventory',operation:'A',id,channel:'R',x:1,y:0,item:{baseItem:16,identified:false,canUse:false}};
+ const remove={action:'inventory',operation:'D',id,channel:'R'};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const click=()=>({kind:'examine',generation:s.areaGeneration,areaId:AREA,actorId:PC,actorLifetime:lifetimes.token(actor),targetId:id,
+  sourceCell:{channel:'R',ownerId:PC,x:1,y:0,stack:1,inventoryAdmission:w.registry.get(id).inventoryAdmission}});
+ const response={kind:'examine',targetId:id,type:'item',actorId:PC,identified:true,canUse:true};
+ s.on('message',({message})=>{if(message.kind==='examine')received.push(message);});
+ await update(add);
+ const old=click();
+ await update(remove,add);
+ const current=click();
+ assert.notEqual(current.sourceCell.inventoryAdmission,old.sourceCell.inventoryAdmission);
+ await assert.rejects(dispatch(old),/selection changed/);
+ for(const fields of [{x:2},{stack:2},{ownerId:0},{inventoryAdmission:null},{inventoryAdmission:undefined}])
+  await assert.rejects(dispatch({...current,sourceCell:{...current.sourceCell,...fields}}),/selection changed/);
+ assert.deepEqual(sent,[]);
+ // A repeated page receipt leaves the same cell and admission intact.
+ await update(add);
+ await dispatch(current);
+ assert.deepEqual(sent,[[...examineRequest({targetId:id})]]);
+ await update(remove,add);
+ const replacement=click();
+ await dispatch(replacement);
+ await deliver(response);
+ assert.deepEqual(received,[]);
+ assert.equal(w.registry.get(id).item.identified,false);
+ await deliver(response);
+ assert.deepEqual(received.pop(),{...response,inventoryAdmission:replacement.sourceCell.inventoryAdmission,actorLifetime:replacement.actorLifetime});
+ await dispatch(replacement);
+ lifetimes.observeAccepted([{action:'delete',id:PC}],w.registry);
+ assert.notEqual(click().actorLifetime,replacement.actorLifetime);
+ await assert.rejects(dispatch(replacement),/selection changed/);
+ await deliver(response);
+ assert.deepEqual(received,[]);
+ assert.equal(sent.length,3);
+});
+
+test('CX Examine checks worn slots and container openings while ordinary Godot keeps its packet',async t=>{
+ const {s,sent,deliver}=harness(),id=0x80000142,bag=id+1;
+ t.after(()=>s.disconnect());
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const add={action:'inventory',operation:'A',id,channel:'I',slot:2,item:{baseItem:1}};
+ const command={kind:'examine',generation:s.areaGeneration,areaId:AREA,targetId:id};
+ await update(add);
+ await nativeActions(s,[])(command);
+ assert.deepEqual(sent,[[...examineRequest({targetId:id})]]);
+ s.world.cxInventory=true;
+ await update(add);
+ const dispatch=nativeActions(s,[],{},false,true);
+ const actorLifetime=s.world.entityDisclosures.token(s.world.registry.get(PC));
+ const examine=sourceCell=>dispatch({...command,actorId:PC,actorLifetime,sourceCell});
+ const admission=()=>s.world.registry.get(id).inventoryAdmission;
+ const worn={channel:'I',ownerId:PC,slot:2,stack:1,inventoryAdmission:admission()};
+ await assert.rejects(examine({...worn,slot:8}),/selection changed/);
+ await examine(worn);
+ await deliver({kind:'container-status',primary:1,targetId:bag});
+ await update({action:'inventory',operation:'A',channel:'C',id,x:1,y:3,item:{baseItem:1}});
+ const inside={channel:'C',ownerId:bag,x:1,y:3,stack:1,inventoryAdmission:admission(),receipt:s.world.inventories.get('C').receipt};
+ await assert.rejects(examine({...inside,receipt:inside.receipt+1}),/selection changed/);
+ await examine(inside);
+ assert.deepEqual(sent,Array(3).fill([...examineRequest({targetId:id})]));
 });
 
 test('merchant Examine replies follow the issued stock admission through page, panel and close',async t=>{

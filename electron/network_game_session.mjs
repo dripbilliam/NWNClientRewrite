@@ -285,6 +285,11 @@ export class NetworkGameSession extends EventEmitter {
      if(this.world.merchantAdmission(message.targetId)!==request.admission)return;
      message={...message,merchantAdmission:request.admission};
     }else if((this.world.registry.get(message.targetId)?.inventoryAdmission??null)!==request.admission)return;
+    if(request.actorLifetime!==undefined){
+     const actor=this.world.registry.get(request.actorId);
+     if(this.world.entityDisclosures.existingToken(actor)!==request.actorLifetime)return;
+     message={...message,inventoryAdmission:request.admission,actorLifetime:request.actorLifetime};
+    }
    }
   }
   const nativeNuiLayout=message.major===55&&(message.minor===1&&message.kind==='nui-create'&&message.format===1||
@@ -902,8 +907,18 @@ export class NetworkGameSession extends EventEmitter {
   }else throw Error('Invalid level-up operation');
   return new Promise((resolve,reject)=>{const pending={operation,actorId,areaId,areaGeneration,resolve,reject};this.pendingLevelUp=pending;pending.timer=setTimeout(()=>{if(this.pendingLevelUp!==pending)return;this.levelUpUncertain=true;reject(Error('The server has not confirmed level-up; waiting for its reply'));},15000);Promise.resolve().then(async()=>{if(operation==='begin')await this.peer.sendGameMessage(characterSheetRequest({targetId:actor.id,page:0}));await this.peer.sendGameMessage(packet);}).catch(error=>{if(this.pendingLevelUp!==pending)return;clearTimeout(pending.timer);this.pendingLevelUp=null;reject(error);});});
  }
- async examine({areaId,areaGeneration,actorId,targetId,merchantAdmission}){
+ async examine({areaId,areaGeneration,actorId,targetId,merchantAdmission,sourceCell,actorLifetime}){
   const actor=this.controlledActor(areaId,areaGeneration),target=this.world.registry.get(targetId);if(actor.id!==actorId||!target||target.replicationRemoved||![5,6,7,9,10].includes(target.objectType)||!(target.areaId===areaId||target.objectType===6&&(target.inventoryLocation?.ownerId===actor.id||target.equipmentOwnerId===actor.id||target.inventoryLocation?.channel==='C'&&target.inventoryLocation.ownerId===this.world.containers.get('C')||target.inventoryLocation?.channel==='M'&&this.world.store?.open&&this.world.inventories.get('M')?.entries.some(v=>v.id===targetId)||this.world.barter?.open&&['A','B'].includes(target.inventoryLocation?.channel)&&this.world.inventories.get(target.inventoryLocation.channel)?.entries.some(v=>v.id===targetId))))throw new Error('Native examination target is stale or unavailable');
+  // A menu click may wait behind another command. Validate its original
+  // cell before queuing a reply for the object now carrying this ID.
+  const fromInventory=this.world.cxInventory&&(sourceCell!==undefined||actorLifetime!==undefined);
+  if(fromInventory){
+   if(merchantAdmission!==undefined||!Number.isSafeInteger(actorLifetime)||actorLifetime<=0||
+      this.world.entityDisclosures.existingToken(actor)!==actorLifetime||
+      sourceCell?.inventoryAdmission===undefined||sourceCell.stack===undefined||
+      target.inventoryLocationStatus!=='current')throw Error('Inventory selection changed');
+   this.requireInventoryCell(targetId,sourceCell,actorId);
+  }
   if(!this.world.cxInventory||target.objectType!==6){
    if(this.world.cxInventory&&merchantAdmission!==undefined)throw Error('Merchant examination selection changed');
    await this.peer.sendGameMessage(examineRequest({targetId}));return{sent:true};
@@ -913,6 +928,7 @@ export class NetworkGameSession extends EventEmitter {
   if((stock&&admission===null)||(merchantAdmission!==undefined&&(!stock||merchantAdmission!==admission)))
    throw Error('Merchant examination selection changed');
   const pending=this.#itemExamines.get(targetId)??[],request={admission,actorId,stock};
+  if(fromInventory)request.actorLifetime=actorLifetime;
   pending.push(request);
   this.#itemExamines.set(targetId,pending);
   try{await this.peer.sendGameMessage(examineRequest({targetId}));return{sent:true};}

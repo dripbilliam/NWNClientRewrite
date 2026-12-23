@@ -116,4 +116,37 @@ function observeExit(exit, world, connection, generation, records) {
   }
 }
 
-module.exports = {recordLocalDisconnect, checkAreaVisits, beginExit, observeExit};
+// Only the private HUD trial opens the same backpack menu twice after a
+// page return. Match the CX hits to the requested item and the server reply.
+function checkBackpackVisits(host, native) {
+  const visits = native.alloy_live_check?.visits;
+  const first = visits?.[0];
+  const positive = n => Number.isSafeInteger(n) && n > 0;
+  for (const [stage, view] of [['entry', first], ['travel', first?.travel], ['rejoin', visits?.[1]]]) {
+    const fail = reason => ({complete:false, stage, reason});
+    const row = view?.hudTooltips?.item;
+    const cell = row?.hits?.Cell;
+    if (row?.success !== true || !positive(cell?.item) || !positive(cell.admission) ||
+        !positive(row.departure) || !positive(row.returned) || row.returned <= row.departure ||
+        ![row.firstPage, row.secondPage].every(page => Number.isSafeInteger(page) && page >= 0) ||
+        row.firstPage === row.secondPage || row.dragCancelled !== true)
+      return fail('Missing fresh backpack page receipt or drag cancellation');
+    if (row.menuCleared !== 2 || !Array.isArray(row.menuCells) || row.menuCells.length !== 2 ||
+        !row.menuCells.every(hit => hit?.presented === true && hit.owned === true && hit.channel === 'R' &&
+          hit.admission === cell.admission && positive(hit.addSerial) && hit.addSerial >= row.returned) ||
+        ![row.menuHit, row.menu, row.child].every(menu => menu?.item === cell.item) || row.examined !== cell.item)
+      return fail('Both CX menu openings must use the returned backpack item');
+    const actor = view.controlled?.id;
+    const identity = view.partyInput?.identity;
+    if (!positive(actor) || !Array.isArray(identity) || identity[0] !== actor || !positive(identity[2]) ||
+        row.examineActorLifetime !== identity[2] || row.examineAdmission !== cell.admission ||
+        !Array.isArray(host.alloyInventoryExamines) ||
+        !host.alloyInventoryExamines.some(reply => reply?.connection === view.connection &&
+          reply.generation === view.generation && reply.areaId === view.area_id && reply.actorId === actor &&
+          reply.actorLifetime === identity[2] && reply.item === cell.item && reply.admission === cell.admission))
+      return fail('Missing matching server Examine response for the current player and item');
+  }
+  return {complete:true};
+}
+
+module.exports = {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, beginExit, observeExit};

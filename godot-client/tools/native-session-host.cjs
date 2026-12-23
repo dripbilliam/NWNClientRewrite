@@ -1191,6 +1191,7 @@ async function finish(reason){
     tab?.resident===true&&Number.isSafeInteger(tab.roots)&&tab.roots>=2&&Number.isSafeInteger(tab.quads)&&tab.quads>=2;
    const pick=first?.trigger_pick,exit=report.alloyTriggerSends?.[0];
    report.alloyAreaCheck=require('./alloy/session_link.cjs').checkAreaVisits(report,value);
+   if(traceHudTravel)report.alloyBackpackCheck=require('./alloy/session_link.cjs').checkBackpackVisits(report,value);
    const traveled=report.alloyAreaCheck.complete&&Number.isSafeInteger(first?.trigger)&&first.trigger>0&&pick?.id===first.trigger&&
     report.alloyTriggerSends?.length===1&&exit?.sent===true&&exit.targetId===pick.id&&
     exit.connection===first.connection&&exit.areaId===first.area_id&&exit.generation===first.generation&&
@@ -1970,7 +1971,7 @@ async function finish(reason){
        c.covered&&c.stale&&c.unchanged&&a?.connection===p.connection&&a.requestId===p.requestId&&a.installed&&a.preview;
      }));
    }
-   const complete=(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=(!traceHudTravel||report.alloyBackpackCheck.complete)&&(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -2752,6 +2753,11 @@ async function finish(reason){
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
    if(levelClassTrial&&current.world.players.size>1){void finish('Level Class requires a solo server');return;}
    if(inventoryReopen?.owner===current)current.observePrimaryInventoryReopen(inventoryReopen.scope,message,areaGeneration);
+   if(traceHudTravel&&message.kind==='examine'&&message.type==='item'&&message.inventoryAdmission!==undefined){
+    const replies=report.alloyInventoryExamines??=[];
+    replies.push({connection,generation:areaGeneration,areaId:current.world.areaId,actorId:message.actorId,
+     actorLifetime:message.actorLifetime,item:message.targetId,admission:message.inventoryAdmission});
+   }
    if(message.kind==='object-updates'&&report.alloyTriggerSends?.length&&traceHudTravel){
     require('./alloy/session_link.cjs').observeExit(report.alloyTriggerSends.at(-1),current.world,connection,areaGeneration,message.records);
    }
@@ -3928,8 +3934,12 @@ async function finish(reason){
    }else await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
    if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,true);
   }
-  else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId,
-    merchantAdmission:alloyRenderer?message.merchantAdmission:undefined});
+  else if(message.kind==='examine'){
+   const selected=alloyRenderer&&(message.sourceCell!==undefined||message.actorLifetime!==undefined);
+   await session.examine({...scope,actorId:selected?message.actorId:session.world.localObjectId,targetId:message.targetId,
+    merchantAdmission:alloyRenderer?message.merchantAdmission:undefined,
+    sourceCell:selected?message.sourceCell:undefined,actorLifetime:selected?message.actorLifetime:undefined});
+  }
   else if(message.kind==='chat'){
    if(interactTrial){
     const steps=flightTrial?['-limit53','-watch53','-self53','-fight53','-rest53']:['-lock46','-unlock46','-off46','-on46'];

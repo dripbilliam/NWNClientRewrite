@@ -1046,6 +1046,7 @@ func _profile_process(_delta: float) -> void:
 	if int(next.generation)!=generation: stats.stale_messages+=1; return
 	if next.has("examine_scope") and (next.examine_scope!=[area_id,controlled_id] or \
 			next.has("examine_item") and next.examine_item!=examine_skin.item_identity(int(next.message.targetId)) or \
+			next.message.has("inventoryAdmission") and not examine_skin.current_inventory_item(next.message) or \
 			next.message.has("merchantAdmission") and not examine_skin.current_merchant_item(int(next.message.targetId),int(next.message.merchantAdmission))):
 		stats.stale_messages+=1
 		return
@@ -1404,6 +1405,10 @@ func present_examine(message: Dictionary) -> void:
 	if alloy_party:
 		output.cx_title=title
 		if message.has("merchantAdmission"): output.merchantAdmission=message.merchantAdmission
+		if message.has("inventoryAdmission"):
+			output.inventoryAdmission = message.inventoryAdmission
+			output.actorId = message.actorId
+			output.actorLifetime = message.actorLifetime
 	else: output.name=Rich.parse(title)
 	if message.has("description") and not (alloy_party and message.type=="item"):
 		output.description=_examine_text(text.resolve(message.description,id))

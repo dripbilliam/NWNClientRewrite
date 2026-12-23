@@ -11,6 +11,58 @@ func check(ok: bool, label: String) -> void:
 func _initialize() -> void:
 	call_deferred("_run")
 
+func _inventory_examine(ui, panel, skin, actor: Dictionary) -> void:
+	var inventory := preload("res://systems/native_inventory.gd").new()
+	var cx := preload("res://tools/alloy/cx_inventory.gd").new()
+	var window := preload("res://systems/server_inventory.gd").new()
+	ui.inventory = inventory
+	ui.examine_skin = skin
+	ui.bindings_installed = true
+	ui.tables_ready = true
+	ui.hud_ready = true
+	ui.speech_text_revision = ui.text.revision
+	ui.text.tables.baseitems = {"orderedRows":[{"InvSlotWidth":"1","InvSlotHeight":"1"}]}
+	inventory.controlled_id = actor.id
+	inventory.text_owner = ui.text
+	inventory.ui = window
+	inventory.alloy_session = true
+	inventory.alloy_inventory = cx
+	window.wanted = true
+	var id := 0x80000041
+	var item := {"id":id,"objectType":6,"nativeLifetime":6,"clientKnownLifetime":9,"inventoryAdmission":13,
+		"inventoryLocation":{"channel":"R","ownerId":actor.id,"x":2,"y":1,"addSerial":8},
+		"inventoryLocationStatus":"current","item":{"baseItem":0,"stackSize":1}}
+	inventory.objects = {actor.id:actor, id:item}
+	inventory.inventories = {"R":{"entries":[{"id":id,"x":2,"y":1}]}}
+	var sends := []
+	inventory.request.connect(func(command): sends.append(command))
+	inventory.item_action({"viewId":inventory.view_serial,"entryId":id,"operation":"examine"})
+	check(sends.size() == 1 and sends[0].kind == "examine" and sends[0].actorId == actor.id and
+		sends[0].actorLifetime == actor.clientKnownLifetime and sends[0].sourceCell == inventory._action_cell(id), "Examine lost its clicked cell")
+	var reply := {"kind":"examine","type":"item","targetId":id,"actorId":actor.id,"actorLifetime":actor.clientKnownLifetime,
+		"inventoryAdmission":13,"name":{"text":"Inventory test"},"identified":false}
+	# The replacement can arrive before the old reply even reaches the UI queue.
+	item.inventoryAdmission = 14
+	ui.receive(reply, ui.generation)
+	ui._profile_process(0.0)
+	check(panel.state.is_empty() and ui.stats.stale_messages == 1, "Stale reply attached to a replacement item")
+	reply.inventoryAdmission = 14
+	ui.receive(reply, ui.generation)
+	actor.clientKnownLifetime += 1
+	ui._profile_process(0.0)
+	check(panel.state.is_empty() and ui.stats.stale_messages == 2, "Queued reply outlived the player")
+	reply.actorLifetime = actor.clientKnownLifetime
+	ui.receive(reply, ui.generation)
+	item.inventoryLocation.addSerial += 1
+	ui._profile_process(0.0)
+	check(panel.state.get("inventoryAdmission") == 14 and skin._same_item(), "Repeated page receipt lost a current reply")
+	actor.clientKnownLifetime += 1
+	check(not skin._same_item(), "Displayed item survived player replacement")
+	panel.reset()
+	window.free()
+	cx.free()
+	inventory.free()
+
 func _run() -> void:
 	var ui = preload("res://systems/native_gameplay_ui.gd").new()
 	var desktop = preload("res://systems/native_game_desktop.gd").new()
@@ -87,6 +139,7 @@ func _run() -> void:
 	ui.text.mark_changed()
 	panel.refresh_information()
 	check(panel.state.is_empty(), "Spell page survived same-ID replacement")
+	_inventory_examine(ui, panel, skin, actor)
 	panel.free()
 	skin.free()
 	dialogs.free()

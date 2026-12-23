@@ -1468,6 +1468,11 @@ func item_action(message: Dictionary) -> void:
 		var request_item := {"kind":"examine","targetId":id}
 		if alloy_session and row.channel == "M":
 			request_item.merchantAdmission = objects[id].inventoryAdmission
+		elif alloy_session:
+			# Keep the cell selected by CX through the local command queue.
+			request_item.sourceCell = _action_cell(id)
+			request_item.actorId = controlled_id
+			request_item.actorLifetime = objects.get(controlled_id, {}).get("clientKnownLifetime")
 		send_command(request_item)
 		return
 	if pending.has(id): return

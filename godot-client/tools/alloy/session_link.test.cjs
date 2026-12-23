@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {recordLocalDisconnect, checkAreaVisits, beginExit, observeExit} = require('./session_link.cjs');
+const {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, beginExit, observeExit} = require('./session_link.cjs');
 
 test('a travel timeout or orderly close alone does not imply link loss', () => {
   const host = {success:false, failure:'Timed out', nativeSocketEvents:[{kind:'end'}, {kind:'close'}]};
@@ -146,6 +146,32 @@ function trip() {
   native.alloy_live_check.visits.push(first, visit(3, 1, 51, 40));
   return {host, native};
 }
+
+test('the private HUD requires both CX backpack hits and the right Examine reply on every visit', () => {
+  const {host, native} = trip();
+  const [first, rejoin] = native.alloy_live_check.visits;
+  host.alloyInventoryExamines = [];
+  for (const visit of [first, first.travel, rejoin]) {
+    const actorId = visit.controlled.id, item = 0x80000107;
+    visit.partyInput = {identity:[actorId, 1, 2]};
+    visit.hudTooltips = {item:{success:true, firstPage:0, secondPage:1, dragCancelled:true, departure:7, returned:8,
+      hits:{Cell:{item, admission:4}}, menuHit:{item}, menu:{item}, child:{item}, menuCleared:2,
+      menuCells:[8, 9].map(addSerial => ({presented:true, owned:true, channel:'R', admission:4, addSerial})),
+      examined:item, examineAdmission:4, examineActorLifetime:2}};
+    host.alloyInventoryExamines.push({connection:visit.connection, generation:visit.generation,
+      areaId:visit.area_id, actorId, actorLifetime:2, item, admission:4});
+  }
+  assert.deepEqual(checkBackpackVisits(host, native), {complete:true});
+  for (const edit of [r=>r.menuCells[1].admission++, r=>r.menuCells[0].presented=false,
+      r=>r.menuCells.pop(), r=>r.child.item++, r=>r.examined++, r=>r.returned=r.departure,
+      r=>r.examineActorLifetime++, r=>r.examineAdmission++, r=>delete r.secondPage]) {
+    const copy = structuredClone(native);
+    edit(copy.alloy_live_check.visits[0].travel.hudTooltips.item);
+    assert.equal(checkBackpackVisits(host, copy).stage, 'travel');
+  }
+  host.alloyInventoryExamines.pop();
+  assert.equal(checkBackpackVisits(host, native).stage, 'rejoin');
+});
 
 test('a new connection may reuse area, player and generation IDs, never the old receipts', () => {
   const {host, native} = trip();
