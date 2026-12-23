@@ -69,7 +69,6 @@ signal tone_mapping_changed
 signal maximum_dynamic_lights_changed(value: int)
 signal enhanced_light_curve_changed(value: Vector3)
 signal scene_render_scale_changed
-signal shader_quality_changed(value: int)
 signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
 signal flexible_mesh_wind_changed
@@ -110,7 +109,6 @@ const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
 const ModelLod = preload("res://systems/native_data/native_model_lod_data.gd")
 const SecondStory = preload("res://systems/native_data/stock_second_story_preferences.gd")
 const PltRenderPool = preload("res://systems/native_render/resource_pool.gd")
-const ShaderQuality = preload("res://systems/native_render/native_stock_vertex_light.gd")
 const StockGraphicsPresets = preload("res://systems/native_data/stock_graphics_presets.gd")
 const EXPOSURE_MIN := 0.25
 const EXPOSURE_MAX := 4.0
@@ -163,7 +161,6 @@ const STOCK_CONFIG_KEYS := {
 	"maximum_dynamic_lights": ["graphics.lighting", "max-lights"],
 	"stock_shadow_light_limit": ["graphics.shadows", "max-casting-lights"],
 	"stock_cast_all_shadow_types": ["graphics.shadows", "all-types-can-cast-dynamic"],
-	"shader_quality": ["graphics.general", "shader-quality"],
 	"high_quality_visuals": ["graphics.effects", "high-quality"],
 	"stock_shiny_water": ["graphics.water", "shiny"],
 	"atmosphere_enabled": ["graphics.atmosphere", "enabled"],
@@ -301,9 +298,6 @@ var stock_shadow_light_limit := POINT_SHADOW_DEFAULT
 var shadow_light_limit_overridden := false
 var stock_cast_all_shadow_types := true
 var _stock_cast_all_shadow_types_scope: Callable
-var shader_quality := ShaderQuality.DEFAULT_QUALITY
-var shader_quality_available := false
-var shader_quality_editable := false
 var anisotropy_available := false
 var anisotropy := Anisotropy.DEFAULT
 var texture_animations_enabled := true
@@ -602,10 +596,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	texture_animations_available = TextureCycleView.native_cycle_version() == 1 and TextureArturoView.native_version() == 1
 	if texture_animations_available:
 		_apply_texture_animations()
-	var saved_quality: Variant = config.get_value("graphics.general", "shader-quality", ShaderQuality.QUALITY_NAMES[ShaderQuality.DEFAULT_QUALITY])
-	if saved_quality is String:
-		# Stock string constraints fall back to the first registered choice.
-		shader_quality = maxi(0, ShaderQuality.QUALITY_NAMES.find(saved_quality))
 	var saved_maximum: Variant = config.get_value("graphics.lighting", "max-lights", LightPolicy.DEFAULT_MAXIMUM)
 	if LightPolicy.valid_maximum(saved_maximum): maximum_dynamic_lights = saved_maximum
 	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", POINT_SHADOW_DEFAULT)
@@ -1388,7 +1378,6 @@ func stock_values() -> Dictionary:
 		"maximum_dynamic_lights": maximum_dynamic_lights,
 		"stock_shadow_light_limit": stock_shadow_light_limit,
 		"stock_cast_all_shadow_types": stock_cast_all_shadow_types,
-		"shader_quality": shader_quality,
 		"high_quality_visuals": high_quality_visuals,
 		"stock_shiny_water": stock_shiny_water,
 		"atmosphere_enabled": atmosphere_enabled,
@@ -2001,11 +1990,6 @@ func enhanced_light_curve() -> Vector3:
 	return Vector3(enhanced_light_curve_values.light_cutoff_range,
 		enhanced_light_curve_values.light_intensity_at_range, enhanced_light_curve_values.light_max_intensity)
 
-func set_shader_quality_available(available: bool) -> void:
-	if shader_quality_available == available: return
-	shader_quality_available = available
-	stock_values_changed.emit()
-
 func set_atmosphere_available(available: bool) -> void:
 	if atmosphere_available == available:
 		return
@@ -2125,16 +2109,6 @@ func apply_stock_shiny_water(enabled: bool) -> void:
 	stock_shiny_water_changed.emit(enabled)
 	stock_values_changed.emit()
 
-func set_shader_quality(value: int) -> void:
-	if shader_quality_editable and not stock_edit_originals.is_empty():
-		apply_shader_quality(value)
-
-func apply_shader_quality(value: int) -> void:
-	if value == shader_quality or value < 0 or value >= ShaderQuality.QUALITY_NAMES.size(): return
-	shader_quality = value
-	shader_quality_changed.emit(value)
-	stock_values_changed.emit()
-
 func set_enhanced_light_curve_value(value: float, field: String, allow_unavailable: bool = false) -> void:
 	if stock_edit_originals.is_empty() or (not allow_unavailable and not enhanced_light_curve_available) or not is_finite(value):
 		return
@@ -2199,7 +2173,6 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 		"graphics.fbo.dof.enabled": _apply_postprocess_preference.bind("dof_enabled"),
 		"graphics.fbo.hdr-bloom.enabled": _apply_postprocess_preference.bind("hdr_bloom_enabled"),
 		"graphics.fbo.sharpen.enabled": _apply_postprocess_preference.bind("sharpen_enabled"),
-		"graphics.general.shader-quality": _apply_stock_preset_shader_quality,
 		"graphics.grass.mode": set_stock_grass_mode.bind(true),
 		"graphics.lighting.cutoff-range-multiplier": set_enhanced_light_curve_value.bind("light_cutoff_range", true),
 		"graphics.lighting.max-lights": set_maximum_dynamic_lights.bind(true),
@@ -2227,9 +2200,6 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 		return ERR_UNCONFIGURED
 	_apply_postprocess_preference(values[STOCK_PRESET_AO], "ssao_enabled")
 	return OK
-
-func _apply_stock_preset_shader_quality(name: String) -> void:
-	apply_shader_quality(ShaderQuality.QUALITY_NAMES.find(name))
 
 func set_resource_memory_fraction(value: float) -> void:
 	if stock_edit_originals.is_empty() or stock_offline_replay or not is_finite(value): return
@@ -2325,7 +2295,6 @@ func cancel_stock_edit() -> void:
 	set_language_override(stock_edit_originals.language_override)
 	set_gamma(stock_edit_originals.gamma)
 	_apply_tone_mapping(stock_edit_originals.exposure, stock_edit_originals.tone_mapping_mode)
-	apply_shader_quality(stock_edit_originals.shader_quality)
 	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
 	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
 		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
@@ -2474,7 +2443,6 @@ func commit_stock_edit() -> Error:
 			if field=="vsync_mode": value=WindowSettings.VSYNC_NAMES[value]
 			if field=="window_mode": value=WindowSettings.WINDOW_MODE_NAMES[value]
 			if field=="facelifts_mode": value=Facelifts.VALUES[value]
-			if field=="shader_quality": value=ShaderQuality.QUALITY_NAMES[value]
 			if field == "tone_mapping_mode": value = TONE_MAPPING_MODES[value]
 			saved.set_value(entry[0], entry[1], value)
 		for field: String in PostprocessPreferences.ROWS:

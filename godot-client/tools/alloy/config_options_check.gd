@@ -65,6 +65,7 @@ func _run() -> void:
 	seed.set_value("graphics.shadows", "point-distance", 175.0)
 	seed.set_value("graphics.experimental", "render-grass-sorted", false)
 	seed.set_value("graphics.materials", "detail", 2)
+	seed.set_value("graphics.general", "shader-quality", "Minimal")
 	seed.set_value("graphics.grass", "mode", Settings.StockGrass.FULL)
 	seed.set_value("graphics.grass", "render-distance", 2500.0)
 	seed.set_value("graphics.stats", "enabled", true)
@@ -112,6 +113,13 @@ func _run() -> void:
 			and "material_detail_available" not in owner and not owner.has_signal("material_detail_changed")
 			and not owner.has_method("set_material_detail") and not owner.has_method("_apply_material_detail"),
 			"Retired Godot material shading option still registered")
+	_expect(not fields.has("shader_quality") and not draft.defaults.has("shader_quality")
+			and not draft.setters.has("shader_quality") and not Settings.STOCK_CONFIG_KEYS.has("shader_quality")
+			and not owner.stock_edit_originals.has("shader_quality") and "shader_quality" not in owner
+			and "shader_quality_available" not in owner and "shader_quality_editable" not in owner
+			and not owner.has_signal("shader_quality_changed") and not owner.has_method("set_shader_quality")
+			and not owner.has_method("apply_shader_quality") and not owner.has_method("set_shader_quality_available"),
+			"Retired Godot shader quality option still registered")
 	for key in ["stock_environment_shadows", "creature_shadow_detail"]:
 		_expect(not fields.has(key) and not draft.defaults.has(key) and not draft.setters.has(key)
 				and not owner.stock_edit_originals.has(key), "Retired shadow control " + key)
@@ -120,6 +128,8 @@ func _run() -> void:
 			"A retired creature shadow input or receiver remains")
 	for preset in Settings.StockGraphicsPresets.IDS:
 		var changes := Settings.StockGraphicsPresets.changes(preset)
+		_expect(not changes.has("graphics.general.shader-quality") and changes.has("graphics.effects.high-quality"),
+				"Incorrect shader or visual effects preset controls")
 		_expect(not changes.has("graphics.shadows.environment.enabled") and not changes.has("graphics.shadows.creatures.mode")
 				and changes.has("graphics.shadows.max-casting-lights"), "Incorrect preset shadow controls")
 	for key in ["weather_surfaces_enabled", "weather_surfaces_low_cost"]:
@@ -248,6 +258,7 @@ func _run() -> void:
 			and seed.get_value("graphics.weather-surfaces", "low-cost", false)
 			and seed.get_value("graphics.experimental", "render-grass-sorted", true) == false
 			and seed.get_value("graphics.materials", "detail", -1) == 2
+			and seed.get_value("graphics.general", "shader-quality", "") == "Minimal"
 			and seed.get_value("graphics.water", "wave-quality", -1) == 2
 			and seed.get_value("graphics.water", "reflection-quality", -1) == 3
 			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming")

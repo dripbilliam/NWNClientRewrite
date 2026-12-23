@@ -58,8 +58,6 @@ func begin_actor_storage_copy(source: Material) -> bool:
 	# yet. Stateful, reflected and garment programs keep their current copy.
 	if _configuring_shader or source.shader==null:
 		return false
-	if not source._stock_vertex_light.is_empty() or not source._stock_normal.is_empty() or source._stock_legacy_actor_lights!=null:
-		return false
 	if source.uses_godot_surface() or source.named_reflection():
 		return false
 	_configuring_shader=true
@@ -98,7 +96,6 @@ func update_selection_hull(budget: OutlineHull, channel: int, alpha: float, draw
 	if budget == null or channel < 1 or not draw or alpha != 1.0 or not _selection_outline_bound \
 			or transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or scissor or programmed_two_sided \
 			or not garment_blend.is_empty() or uses_godot_surface() or stock_keyhole_terrain \
-			or _stock_legacy_actor_palette != null or not _stock_vertex_light.is_empty() \
 			or (next_pass != null and next_pass != selection_hull_pass):
 		clear_selection_hull()
 		return

@@ -193,12 +193,6 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 	_rule(rules, "stock_grass_mode", grass_available, grass_hint)
 	_rule(rules, "stock_grass_distance", grass_available,
 		"Distance from the camera where authored grass fades out." if grass_available else grass_hint)
-	var quality_status := "Applies to supported terrain materials."
-	if not preferences.shader_quality_editable:
-		quality_status = "Requires Forward+ with enhanced lighting and light history."
-	elif not preferences.shader_quality_available:
-		quality_status = "High Quality stays active until compatible area lighting is available."
-	_rule(rules, "shader_quality", preferences.shader_quality_editable, quality_status)
 	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
 		var available := preferences.enhanced_light_curve_available
 		_rule(rules, field, available, "" if available else "Requires the enhanced lighting renderer.")

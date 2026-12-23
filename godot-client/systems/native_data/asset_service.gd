@@ -1,5 +1,4 @@
 extends Node
-const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const EnhancedMaterialSource := preload("res://systems/native_data/enhanced_material_source.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 # Native worker jobs ordinarily own only data/FileAccess/RefCounted parsers.
@@ -34,9 +33,6 @@ const Prework=preload("res://systems/native_data/prework_store.gd")
 const GuiTextureInfo=preload("res://systems/native_data/gui_texture_info.gd")
 const TextureController=preload("res://systems/native_data/native_texture_controller.gd")
 const ArturoSource=preload("res://systems/native_data/native_texture_arturo_source.gd")
-const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
-const StockVertexReflection=preload("res://systems/native_render/native_stock_reflection_quality.gd")
-const StockNormalMaterial=preload("res://systems/native_data/native_stock_normal_material_source.gd")
 const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
 const SharedAnimation=preload("res://systems/native_data/shared_animation_preparation.gd")
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
@@ -206,7 +202,7 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 			failure = "Alloy actor materials require a live Alloy rig request"
 			return -1
 		for field in ["plt_candidates", "palette_colors", "item_plt", "metal_palette", "texture_overrides",
-				"garment_material_txi", "reflection_alpha", "reflection_map", HeldReflection.SOURCE,
+				"garment_material_txi", "reflection_alpha", "reflection_map", "stock_held_weapon_reflection_v1",
 				"stock_dynamic_shadow_topology", "stock_static_gob_shadow", "stock_bow_shadow_source_revision", "stock_effect_shadow_source_revision"]:
 			if owned_options.has(field):
 				failure = "Godot material option on an Alloy actor request: " + field
@@ -314,7 +310,6 @@ func _work(job: Dictionary) -> void:
 		neutral_options = job.options.duplicate()
 		neutral_options.erase(Palette.SHADER_OPTION)
 	var check_neutral: bool = neutral_options.size() != job.options.size()
-	var stock_quality_revision: String=(StockVertexLight.PLAIN_REVISION+":"+StockNormalMaterial.REVISION) if job.options.get("stock_vertex_plain",false) else ""
 	var named_key:=""
 	var neutral_named_key:=""
 	var named_bundle: Dictionary={}
@@ -330,7 +325,6 @@ func _work(job: Dictionary) -> void:
 			and reader.has_method("has_installed_model_binding") and reader.has_installed_model_binding(job.name):
 		var named_policy: Array=[job.name,job.decoder,job.options,cache_mesh,cache_skin,shared_animation_preparation_enabled,EnvironmentMapping.REVISION,Prework.MODEL_METADATA_REVISION]
 		if job.decoder=="actor-model": named_policy.append(ActorModel.BODY_SCALE_REVISION)
-		if not stock_quality_revision.is_empty(): named_policy.append(stock_quality_revision)
 		if compact_inherited: named_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		named_key="model-name:"+Cache.digest(var_to_bytes(named_policy))
 		named_bundle=job.memory_store.load_data(named_key,int(job.memory_epoch))
@@ -359,7 +353,6 @@ func _work(job: Dictionary) -> void:
 		if job.decoder in ["actor-model","static-model"]:preparation_policy.append(EnvironmentMapping.REVISION)
 		if job.decoder=="actor-model":preparation_policy.append(ActorModel.BODY_SCALE_REVISION)
 		if job.options.get("stock_texture_controllers",false):preparation_policy.append(ArturoSource.LAYOUT_REVISION)
-		if not stock_quality_revision.is_empty():preparation_policy.append(stock_quality_revision)
 		if ascii_model: preparation_policy.append(AsciiAnimation.REVISION)
 		if ascii_static_grass: preparation_policy.append("ascii-static-grass-surfaces-1")
 		if shared_animation_preparation_enabled: preparation_policy.append(SharedAnimation.REVISION)
@@ -386,7 +379,6 @@ func _work(job: Dictionary) -> void:
 			if ascii_model: preparation_revision += ":"+AsciiAnimation.REVISION
 			if ascii_static_grass: preparation_revision += ":ascii-static-grass-surfaces-1"
 			if job.options.get("garment_material_txi",false):preparation_revision+=":"+Prework.GARMENT_MATERIAL_REVISION
-			if not stock_quality_revision.is_empty():preparation_revision+=":"+stock_quality_revision
 			if shared_animation_preparation_enabled: preparation_revision+=":"+SharedAnimation.REVISION
 			if compact_inherited: preparation_revision+=":"+ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION
 			memory_key=Cache.digest(var_to_bytes([preparation_revision,job.decoder,source_sha,job.options,cache_mesh,cache_skin]))
@@ -560,12 +552,6 @@ func _work(job: Dictionary) -> void:
 				if not str(result.error).is_empty(): break
 			if str(result.error).is_empty() and not job.options.has("gui_texture_info"):
 				mark_environment_images(reader,result.value,textures)
-				if job.options.get(HeldReflection.SOURCE,false):
-					prepare_held_reflection(reader,job,result.value,textures,dependencies)
-				if job.decoder=="static-model" and job.options.get("stock_vertex_plain",false) and palette_override.is_empty() and job.options.get("texture_overrides",{}).is_empty() and not job.options.get("reflection_alpha",false):
-					var admitted_companion:=_stock_static_companion.bind(reader,job)
-					result.value=StockVertexLight.prepare_plain_parts(reader,result.value,textures,admitted_companion)
-					result.value=StockNormalMaterial.prepare(reader,result.value,bytes,textures,admitted_companion)
 			if job.options.get("reflection_alpha",false):
 				var reflection_name: String=job.options.get("reflection_map","default")
 				var reflection: Dictionary={}
@@ -608,8 +594,6 @@ func _work(job: Dictionary) -> void:
 		for dependency in result.get("dependencies",[]):
 			if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
 				identities.append(["environment:"+str(dependency.name),false])
-		if not stock_quality_revision.is_empty() and result.value.has("stock_normal_quality_parts"):
-			identities.append(["stock-normal-material",result.value.stock_normal_quality_parts])
 		identities.sort_custom(func(a,b): return str(a[0])<str(b[0]))
 		var identity:=Cache.digest(var_to_bytes([memory_key,result.get("animation_sources",[]),identities]))
 		if not named_key.is_empty(): content.bytes=bytes
@@ -627,7 +611,6 @@ static func palette_mode_independent(bundle: Dictionary) -> bool:
 			return false
 	return true
 func model_raster(reader,job: Dictionary,name: String,fetch_sampler: bool=true) -> Dictionary:
-	var stock_vertex_plain: bool=(job.options.get("stock_vertex_plain",false) or job.options.get(HeldReflection.SOURCE,false)) and job.catalog.recording==null
 	var owned_txi: Variant = null
 	var native_cycle: int = job.options.get("stock_texture_cycle_publication",0)
 	var native_arturo: int = job.options.get("stock_texture_arturo_publication",0)
@@ -658,7 +641,7 @@ func model_raster(reader,job: Dictionary,name: String,fetch_sampler: bool=true) 
 				var raster: Dictionary=saved.result.duplicate()
 				raster.memory_decode_hit=true
 				raster.timings={"named_raster_hit":true,"memory_decode_ms":(Time.get_ticks_usec()-began)/1000.0}
-				if fetch_sampler and not job.options.has("gui_texture_info"):raster=attach_model_txi(reader,name,raster,owned_txi,stock_vertex_plain)
+				if fetch_sampler and not job.options.has("gui_texture_info"):raster=attach_model_txi(reader,name,raster,owned_txi)
 				return {"raster":raster,"read_ms":0.0}
 	var selected: Dictionary=reader.raster_location(name)
 	if selected.is_empty(): return {}
@@ -671,7 +654,7 @@ func model_raster(reader,job: Dictionary,name: String,fetch_sampler: bool=true) 
 	var raster:=decode(pair.bytes,type,"raster",str(job.cache_directory),decoded,false,str(pair.sha256))
 	if bindings!=null and decoded!=null and str(raster.error).is_empty() and job.catalog.has_installed_archive_binding(name,type):
 		bindings.save_data(named_key,named_key,{"type":type,"sha256":raster.sha256},generation,256)
-	if fetch_sampler and not job.options.has("gui_texture_info"):raster=attach_model_txi(reader,name,raster,owned_txi,stock_vertex_plain)
+	if fetch_sampler and not job.options.has("gui_texture_info"):raster=attach_model_txi(reader,name,raster,owned_txi)
 	return {"raster":raster,"read_ms":read_ms}
 func stock_model_texture_source(reader,job: Dictionary,name: String) -> Dictionary:
 	# Basic::Init reads the named TXI before the texture chooses its raster.
@@ -710,7 +693,7 @@ func stock_model_texture_source(reader,job: Dictionary,name: String) -> Dictiona
 		source.reason=raster.unavailable
 		return source
 	if str(raster.get("error","")).is_empty():
-		raster=attach_model_txi(reader,name,raster,txi,(cycle_version==1 or native_arturo) and options.get("stock_vertex_plain",false) and job.catalog.recording==null)
+		raster=attach_model_txi(reader,name,raster,txi)
 		raster.stock_texture_controller=profile
 		var identity: Array = [name.to_lower(),source.txi_sha256,raster.sha256]
 		if cycle_version==1 and controller.kind=="cycle":
@@ -813,13 +796,12 @@ func stock_controller_file_range(reader,job: Dictionary,name: String,count: int)
 	var value:={"width":width,"height":full_height,"mips":[{"width":width,"height":full_height,"data":pixels}],"format":"rgba8","generate_mips":true,"type":3}
 	return {"sha256":Cache.digest(var_to_bytes(hashes)),"cache_hit":cached,"error":"","timings":{},"value":value}
 
-func attach_model_txi(reader,name: String,raster: Dictionary,owned_txi: Variant=null,stock_vertex_plain: bool=false) -> Dictionary:
+func attach_model_txi(reader,name: String,raster: Dictionary,owned_txi: Variant=null) -> Dictionary:
 	if raster.is_empty() or not str(raster.get("error","")).is_empty():return raster
 	var named := EnvironmentMapping.name_basic(raster,name)
 	var txi: Variant=owned_txi
 	if txi==null:
 		if not reader.has_resource(name,2022):
-			if stock_vertex_plain: named.stock_vertex_txi_absent=name
 			return named
 		var previous_failure: String=reader.failure
 		var bytes: PackedByteArray=reader.get_resource(name,2022)
@@ -827,18 +809,8 @@ func attach_model_txi(reader,name: String,raster: Dictionary,owned_txi: Variant=
 		reader.failure=previous_failure
 	if txi!=null and named.has("stock_environment_name") and EnvironmentMapping.txi_marks_basic(txi):
 		named.stock_environment_txi = true
-	if stock_vertex_plain and txi is PackedByteArray:
-		var reflection:=StockVertexReflection.authored_source(name,txi)
-		if not reflection.is_empty(): named.stock_vertex_reflection_source=reflection
 	return GuiTextureInfo.with_stock_anisotropy_flags(named,txi)
 
-func _stock_static_companion(name: String,reader,job: Dictionary) -> Dictionary:
-	# The current direct profiles have no companion TXI or controller.
-	if reader.has_resource(name,2022): return {}
-	var previous_failure: String=reader.failure
-	var result: Dictionary=model_raster(reader,job,name,false).get("raster",{})
-	reader.failure=previous_failure
-	return result
 func programmed_material(reader,job: Dictionary,name: String) -> Dictionary:
 	# ReplaceTexture checks the named SharedMaterial before a same-name
 	# texture. Reuse the installed-resource precedence and native raster cache.
@@ -999,31 +971,6 @@ func optional_garment_reflection(reader,job: Dictionary,name: String,dependencie
 	if not reflection.is_empty():
 		dependencies.append({"name":name,"role":"garment_environment","sha256":reflection.sha256,"cache_hit":reflection.cache_hit,"stock_anisotropy_excluded":reflection.get("stock_anisotropy_excluded",false)})
 	return reflection
-func prepare_held_reflection(reader,job: Dictionary,model: Dictionary,textures: Dictionary,dependencies: Array) -> void:
-	# A model using mixed or unverified texture/Part ownership stays on its
-	# ordinary material. Shared rasters are never changed by this candidate.
-	if job.decoder!="actor-model" or job.catalog.recording!=null or not job.options.get("texture_overrides",{}).is_empty() \
-		or job.options.get("reflection_alpha",false) or job.options.get("garment_material_txi",false):return
-	var names:={}
-	for part: Dictionary in model.nodes:
-		if not part.mesh.get("render",false):continue
-		var name:=HeldReflection.bitmap(part)
-		if name.is_empty():return
-		names[name]=true
-	if names.size()!=1:return
-	var name: String=names.keys()[0]
-	var raster: Dictionary=textures.get(name,{})
-	var info: Dictionary=raster.get("stock_vertex_reflection_source",{})
-	if info.is_empty() or int(raster.get("value",{}).get("type",-1))!=3 or not raster.get("stock_environment_txi",false) \
-		or reader.has_resource(name,2072) or reader.has_resource(info.companion,2072):return
-	var previous: String=reader.failure
-	var map: Dictionary=reflection_raster(reader,job,info.companion)
-	reader.failure=previous
-	var bound:=HeldReflection.bind(name,raster,map)
-	if bound.is_empty():return
-	textures[name]=bound
-	dependencies.append({"name":info.companion,"role":"stock_held_environment","sha256":map.sha256,"cache_hit":map.cache_hit})
-
 func reflection_raster(reader,job: Dictionary,name: String) -> Dictionary:
 	var cube:=false
 	var columns:=1

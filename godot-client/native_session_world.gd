@@ -148,7 +148,6 @@ func native_clock_prefix()->void:
 func native_material_policy_ready() -> void:
 	if is_instance_valid(render_settings):
 		render_settings.set_stock_grass_available(false)
-		set_stock_shader_quality(render_settings.shader_quality)
 		set_drive_group_cell_size(render_settings.drive_group_cell_size)
 		set_high_quality_visuals(render_settings.high_quality_visuals)
 		if render_settings.creature_wind_available and is_instance_valid(world):
@@ -202,9 +201,6 @@ func apply_area_mix_preferences() -> void:
 		render_settings.audio_ambience_gain, render_settings.audio_ducking_enabled, render_settings.audio_source_loudness_enabled)
 	var spatial: Dictionary = render_settings.spatial_audio_effects
 	SoundOptions.configure_spatial_mix(render_settings.spatial_audio_mode, spatial.distance, spatial.walls, spatial.reverb)
-
-func set_stock_shader_quality(value: int) -> void:
-	render_pool.set_stock_shader_quality(value)
 
 func set_high_quality_visuals(enabled: bool) -> void:
 	if is_instance_valid(world) and not world.closed and not world.retiring and is_instance_valid(world.effects):
@@ -1062,8 +1058,6 @@ func run() -> void:
 	render_settings.show_world_while_loading_changed.connect(loading_screen.set_show_world_while_loading)
 	bind_stock_process_clock_preferences()
 	start_stock_general_work()
-	render_settings.shader_quality_editable = false
-	render_settings.shader_quality_changed.connect(set_stock_shader_quality)
 	if is_instance_valid(_alloy_renderer):
 		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
 		render_settings.particles_changed.connect(_alloy_renderer.sync_particles)

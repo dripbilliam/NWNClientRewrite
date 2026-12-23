@@ -124,7 +124,7 @@ func _prepare_plain_material(mesh: MeshInstance3D, previous: Dictionary, incomin
 	if actor_alpha != null or rigs.entities[0].models[0].has("native_owner") or mesh.get_surface_override_material(0) != null:
 		return null
 	for row: Dictionary in [previous, incoming]:
-		if row.has("garment_material") or row.has("stock_normal_quality") or row.has("stock_vertex_light"):
+		if row.has("garment_material"):
 			return null
 		for slot in row.mesh.get("textures", []).slice(1):
 			if str(slot).to_lower() not in ["", "null"]: return null

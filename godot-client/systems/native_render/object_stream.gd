@@ -15,7 +15,6 @@ const ModelLodRequests=preload("res://systems/native_render/native_model_lod_req
 const ModelLodData=preload("res://systems/native_data/native_model_lod_data.gd")
 const ModelLodPublication=preload("res://systems/native_render/native_model_lod_publication.gd")
 const AnimatedModelLodPublication=preload("res://systems/native_render/native_model_lod_animated_publication.gd")
-const StaticRelightSources=preload("res://systems/native_render/native_static_mesh_relight_sources.gd")
 const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
 const LOD_STATIC_GROUP:="lod:static:"
 const LOD_ANIMATED_GROUP:="lod:animated:"
@@ -910,8 +909,6 @@ func _profile_process(_delta: float) -> void:
 				instance.retire()
 				discard_publication(int(placement.id))
 			else:
-				if not native and is_instance_valid(admission_parent) and admission_parent.has_meta(StaticRelightSources.SCOPE):
-					StaticRelightSources.stage_object(instance,entry.bundle)
 				instances[placement.id]=instance; stats.rendered+=1
 		if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()
 		published+=1

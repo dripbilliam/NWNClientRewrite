@@ -63,7 +63,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"maximum_dynamic_lights": preferences.set_maximum_dynamic_lights,
 		"stock_shadow_light_limit": func(value: float): preferences.set_stock_shadow_light_limit(roundi(value)),
 		"stock_cast_all_shadow_types": preferences.set_stock_cast_all_shadow_types,
-		"shader_quality": preferences.set_shader_quality,
 		"high_quality_visuals": preferences.set_high_quality_visuals,
 		"stock_shiny_water": preferences.set_stock_shiny_water,
 		"atmosphere_enabled": preferences.set_atmosphere_enabled,

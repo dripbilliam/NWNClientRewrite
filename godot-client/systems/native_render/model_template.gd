@@ -183,18 +183,8 @@ static func identity(bundle: Dictionary, pool) -> String:
 	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter,pool.picking]
 	if bundle.has("enhanced_material_identity"):
 		policy.append(["authored-material-detail", bundle.enhanced_material_identity])
-	if bundle.value.has("stock_vertex_quality_parts"):policy.append(["stock-ordinary-vertex",bundle.value.stock_vertex_quality_parts])
 	if bundle.value.has("dangly_metadata_revision"):
 		policy.append(["flexible-mesh-source", bundle.value.dangly_metadata_revision])
-	if bundle.value.has("stock_normal_quality_parts"):
-		var parts: Dictionary=bundle.value.stock_normal_quality_parts
-		var programs: Dictionary={}
-		for source: Dictionary in parts.values():
-			var program: String=source.program
-			if not programs.has(program):
-				var path: String = pool.stock_normal_material_path(program)
-				programs[program] = "legacy-bake" if path == "legacy-bake" else not path.is_empty()
-		policy.append(["stock-normal-material",parts,programs])
 	if pool.compact_static_parts: policy.append("compact-leaf-parts-v1")
 	if pool.native_lighting: policy.append("native-enhanced-lighting-v1")
 	if pool.native_standard: policy.append("native-standard-retail-v1")

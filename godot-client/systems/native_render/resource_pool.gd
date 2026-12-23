@@ -16,8 +16,6 @@ const CycleFrames=preload("res://systems/native_data/native_texture_cycle_frames
 const TextureFrameView=preload("res://systems/native_render/native_texture_frame_view.gd")
 const TextureArturoView=preload("res://systems/native_render/native_texture_arturo_view.gd")
 const PltShader=preload("res://systems/native_render/native_plt_shader.gd")
-const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
-const StockNormalDraw=preload("res://systems/native_render/native_stock_normal_draw.gd")
 static var _stock_plt_shader_default := false
 var _stock_plt_shader_override: Variant = null
 var _stock_plt_shader_renderer: PltShader
@@ -84,7 +82,6 @@ func _observe_scenery_budget(active: bool) -> void:
 func bind_publication_world(world: Node) -> void:
 	publication_world=weakref(world) if is_instance_valid(world) else null
 	_publication_capacity_fraction=_current_publication_capacity_fraction()
-	if not _stock_legacy_mapped.is_empty() and _stock_legacy_mapped.owner.get_ref()!=world: _stock_legacy_mapped.clear()
 func _scenery_loading_fraction(pending: int) -> float:
 	return float(clampi(pending,0,SCENERY_PUBLICATION_RAMP_OBJECTS))/SCENERY_PUBLICATION_RAMP_OBJECTS
 func scenery_budget_for_pending(pending: int) -> int:
@@ -185,10 +182,6 @@ var unshaded := false
 var native_lighting:=false
 var native_standard:=false # Only after the active native shader profile matches.
 var native_surface_output:=false # Research carrier, never selected implicitly.
-var _stock_vertex_scene: Dictionary={}
-var _stock_legacy_mapped: Dictionary={}
-var _stock_quality_materials: Dictionary[int,WeakRef]={}
-var _stock_quality_mode:=2
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 var picking := false
 var compact_static_parts:=OS.get_cmdline_user_args().has("--static-parts=compact")
@@ -744,8 +737,8 @@ func _stock_texture_cycle(rid: RID) -> TextureFrameView:
 	var view: TextureFrameView=reference.get_ref()
 	if view==null:_stock_texture_cycles.erase(rid)
 	return view
-func geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false, stock_tangent: Dictionary={}) -> ArrayMesh:
-	var began:=Timing.begin(); var result:=prepare_geometry(source_sha,index,data,rigid_skin,stock_tangent)
+func geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false) -> ArrayMesh:
+	var began:=Timing.begin(); var result:=prepare_geometry(source_sha,index,data,rigid_skin)
 	Timing.finish("publication_mesh_cpu_ms",began); return result
 func garment_reflection(record: Dictionary) -> Texture:
 	if not record.get("cube",false): return texture(record)
@@ -773,13 +766,12 @@ func garment_reflection(record: Dictionary) -> Texture:
 	if result.create_from_images(faces)!=OK: return null
 	retain("texture",textures,key,result,maximum_textures); stats.textures_created+=1
 	return result
-func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false, stock_tangent: Dictionary={}) -> ArrayMesh:
+func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false) -> ArrayMesh:
 	if not main_thread(): return null
-	var mapped:=not stock_tangent.is_empty() and not rigid_skin
-	var key := Cache.key(source_sha,"mesh:"+str(index)+("-rigid-skin" if rigid_skin else "")+("-pick" if picking else "")+(":"+StockNormalDraw.GEOMETRY_REVISION if mapped else ""))
+	var key := Cache.key(source_sha,"mesh:"+str(index)+("-rigid-skin" if rigid_skin else "")+("-pick" if picking else ""))
 	if meshes.has(key):
 		stats.mesh_hits+=1;touch("mesh",key)
-		if not mapped:capture_native_geometry(source_sha,index,rigid_skin,meshes[key])
+		capture_native_geometry(source_sha,index,rigid_skin,meshes[key])
 		return meshes[key]
 	var phase_began:=Timing.begin()
 	var vertices: PackedFloat32Array = data.vertices; var source_indices: PackedInt32Array = data.indices
@@ -822,25 +814,15 @@ func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_sk
 		var bones:=PackedInt32Array(); var weights:=PackedFloat32Array(); bones.resize(count*4); weights.resize(count*4); bones.fill(0); weights.fill(0)
 		for vertex in count: weights[vertex*4]=1.0
 		arrays[Mesh.ARRAY_BONES]=bones; arrays[Mesh.ARRAY_WEIGHTS]=weights
-	if mapped:
-		arrays=StockNormalDraw.prepare_arrays(arrays,source_indices,stock_tangent)
-		if arrays.is_empty(): return prepare_geometry(source_sha,index,data,rigid_skin)
 	Timing.finish("publication_mesh_arrays_ms",phase_began); phase_began=Timing.begin()
 	var mesh: ArrayMesh=null
-	var native_buffers: Dictionary=data.get("native_draw_buffers",{}) if not (rigid_skin or mapped) else {}
+	var native_buffers: Dictionary=data.get("native_draw_buffers",{}) if not rigid_skin else {}
 	if not native_buffers.is_empty() and NativeDrawCodec.valid_buffers(native_buffers) and native_buffers.surfaces.size()==1 and int(native_buffers.surfaces[0].vertex_count)==count and int(native_buffers.surfaces[0].get("index_count",-1))==indices.size():
 		mesh=NativeDrawCodec.new().restore_draw_buffers(native_buffers)
 		if mesh!=null:stats.native_draw_buffer_hits=int(stats.get("native_draw_buffer_hits",0))+1
 	if mesh==null:
 		mesh=ArrayMesh.new()
-		var format:=StockNormalDraw.ARRAY_FORMAT if mapped else 0
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},format)
-		if mapped and mesh.get_surface_count()>0:
-			mesh.set_meta("stock_normal_mapped_geometry",true)
-			if stock_tangent.source_indices.size()>count:
-				mesh.set_meta(&"stock_normal_draw_source_vertices",stock_tangent.source_indices)
-	# Optional merge workers reuse the immutable prepared CPU draw streams;
-	# retrieving them must not force a GPU buffer readback per placement.
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	Timing.finish("publication_mesh_submit_ms",phase_began); phase_began=Timing.begin()
 	var hit:=PickGeometry.new(); hit.vertices=positions; hit.indices=indices; hit.bounds=mesh.get_aabb(); mesh.set_meta("native_pick_geometry",hit)
 	var scene_faces:=SceneGeometry.new(); scene_faces.configure(data,prepared); mesh.set_meta("native_scene_geometry",scene_faces)
@@ -851,7 +833,7 @@ func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_sk
 	retain("mesh",meshes,key,mesh,maximum_meshes)
 	if maximum_meshes>0 and picking: pick_shapes[key]=mesh.get_meta("native_pick_shape")
 	stats.meshes_created += 1
-	if not mapped:capture_native_geometry(source_sha,index,rigid_skin,mesh)
+	capture_native_geometry(source_sha,index,rigid_skin,mesh)
 	Timing.finish("publication_mesh_cache_ms",phase_began)
 	return mesh
 static func valid_prepared(value: Dictionary,count: int,indices: int) -> bool:
@@ -880,83 +862,10 @@ func hidden_geometry(source_sha: String,index: int,data: Dictionary) -> Resource
 		while hidden_hit_geometry.size()>=maximum_meshes and not hidden_hit_order.is_empty(): hidden_hit_geometry.erase(hidden_hit_order.pop_front())
 		hidden_hit_geometry[key]=hit; hidden_hit_order.append(key)
 	return hit
-# Called only for a new, source-pinned candidate pool. The scene snapshot is
-# already in stock view-space slot order. Ordinary pools never enroll materials.
-func install_stock_shader_quality_source(catalog, scene: Dictionary) -> bool:
-	if not main_thread() or not native_lighting or not native_standard or native_surface_output: return false
-	if not materials.is_empty() or not templates.is_empty() or not _stock_vertex_scene.is_empty(): return false
-	if not StockVertexLight.valid_scene(scene) or not StockVertexLight.source_supported(catalog): return false
-	_stock_vertex_scene=scene.duplicate(true)
-	return true
-
-func set_stock_shader_quality(value: int) -> bool:
-	if not main_thread() or _stock_vertex_scene.is_empty() or value<0 or value>2: return false
-	if _stock_quality_mode==value: return true
-	_stock_quality_mode=value
-	for id in _stock_quality_materials.keys():
-		var current = _stock_quality_materials[id].get_ref()
-		if current==null: _stock_quality_materials.erase(id)
-		else: current.set_stock_shader_quality(value)
-	return true
-
-func _stock_vertex_binding(part: Dictionary, ambient: Array, emission: Array) -> Dictionary:
-	if not part.get("stock_vertex_light") is Dictionary: return {}
-	var source: Dictionary=part.stock_vertex_light
-	var raw_colors: PackedByteArray=part.mesh.get("vertex_colors",PackedByteArray())
-	var vertices: PackedFloat32Array=part.mesh.vertices
-	var has_colors:=not raw_colors.is_empty() and raw_colors.size()*3==vertices.size()*4
-	if not StockVertexLight.valid_part(source,has_colors): return {}
-	var binding: Dictionary={"part":source.duplicate(),"raw_ambient":Vector3(ambient[0],ambient[1],ambient[2]),"raw_emission":Vector3(emission[0],emission[1],emission[2])}
-	binding.scene=_stock_vertex_scene
-	return binding
-
-func install_stock_legacy_mapped_source(world: Node3D,catalog) -> bool:
-	if not main_thread() or not native_lighting or not native_standard or not native_surface_output or unshaded \
-		or not is_instance_valid(world) or publication_world==null or publication_world.get_ref()!=world \
-		or world.get_meta("native_enhanced_lighting",false) or catalog==null or world.get("catalog")!=catalog:
-		return false
-	var source_store: RefCounted = catalog.get("source_store")
-	if source_store==null or not StockNormalDraw.source_supported(catalog): return false
-	_stock_legacy_mapped = {"owner":weakref(world),"catalog":weakref(catalog),"sources":weakref(source_store),"generation":world.get("generation")}
-	return true
-
-func stock_normal_material_path(program: String) -> String:
-	if not _stock_legacy_mapped.is_empty():
-		var world: Node3D = _stock_legacy_mapped.owner.get_ref()
-		var catalog = _stock_legacy_mapped.catalog.get_ref()
-		if catalog!=null and is_instance_valid(world) and not world.get("closed") and not world.get("retiring") \
-			and not world.get_meta("native_enhanced_lighting",false) and world.get("generation")==_stock_legacy_mapped.generation \
-			and world.get("catalog")==catalog and catalog.get("source_store")==_stock_legacy_mapped.sources.get_ref():
-			return "legacy-bake" if program==StockNormalDraw.Source.PROGRAM else ""
-	return ""
-
-func stock_normal_program_ready(program: String=StockNormalDraw.Source.PROGRAM) -> bool:
-	return not stock_normal_material_path(program).is_empty()
-
-func stock_normal_binding(part: Dictionary,textures: Dictionary,_stock_keyhole_terrain: bool) -> Dictionary:
-	var source: Dictionary=part.get("stock_normal_quality",{})
-	var path := stock_normal_material_path(source.get("program",""))
-	if path.is_empty() or not native_lighting or not native_standard or unshaded: return {}
-	if texture_filter<0 or texture_filter>=BaseMaterial3D.TEXTURE_FILTER_MAX: return {}
-	var primary: Dictionary=textures.get(source.get("bitmap",""),{})
-	var companion: Dictionary=textures.get(source.get("normal",""),{})
-	var reflection: Dictionary=textures.get(source.get("reflection",""),{})
-	if not StockNormalDraw.source_matches(source,primary,companion,reflection) or part.get("stock_normal_tangent",{}).is_empty(): return {}
-	var detail:=texture(companion)
-	if detail==null: return {}
-	var binding:={"source":source,"detail":detail,"filter":Anisotropy.filter_for_raster(texture_filter,companion)}
-	if path=="legacy-bake": binding.legacy_bake_only=true
-	if not reflection.is_empty():
-		var environment:=garment_reflection(reflection)
-		if not environment is Texture2D:return {}
-		binding.reflection=reflection
-		binding.reflection_texture=environment
-	return binding
-
-func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
-	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal)
+func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false) -> Material:
+	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain)
 	Timing.finish("publication_material_cpu_ms",began);return result
-func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
+func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false) -> Material:
 	if not main_thread(): return null
 	var sampler := Anisotropy.filter_for_raster(texture_filter,raster)
 	var opacity := clampf(float(part.get("alpha",1)),0,1); var data: Dictionary = part.mesh
@@ -964,11 +873,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	var ambient: Array=data.get("ambient",diffuse)
 	var reflection_alpha: bool = raster.get("reflection_alpha",false)
 	var reflection: Dictionary=raster.get("reflection_map",{})
-	if stock_normal.has("reflection"):
-		reflection_alpha=true
-		reflection=stock_normal.reflection
 	var garment: Dictionary=part.get("garment_material",{})
-	var stock_quality:=_stock_legacy_mapped.is_empty() and not _stock_vertex_scene.is_empty() and native_standard and native_lighting and not unshaded and not native_surface_output and garment.is_empty()
 	if not reflection_alpha and garment.has("reflection_map"):
 		reflection_alpha=true
 		reflection=garment.reflection_map
@@ -986,17 +891,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	elif garment_blend=="additive" or opacity<1 or garment.get("transparent",false) or (hint and not reflection_alpha): alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA
 	elif not reflection_alpha and not raster.is_empty() and raster.value.format!="dxt1_rgb": alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	var key := JSON.stringify([raster.get("sha256",""),diffuse,emission,opacity,alpha_mode,unshaded,sampler,native_lighting,ambient if native_lighting else [],native_standard,native_surface_output,reflection_alpha,reflection.get("sha256",""),reflection.get("cube",false),reflection.get("cube_face_size",0),garment_blend,authored_transparency,reflection_anisotropy])
-	var stock_vertex_light: Dictionary={}
-	if stock_quality and not reflection_alpha and alpha_mode!=BaseMaterial3D.TRANSPARENCY_ALPHA:
-		stock_vertex_light=_stock_vertex_binding(part,ambient,emission)
-		if not stock_vertex_light.is_empty():
-			var source: Dictionary=stock_vertex_light.part
-			key+="|stock-quality-vertex:"+JSON.stringify([source.static_lighting,source.uv_basis,source.discard])
-	if not stock_normal.is_empty():
-		var source: Dictionary=stock_normal.source
-		key+="|stock-normal-map:"+JSON.stringify([source.material_sha256,source.normal_sha256,stock_normal.filter])
-		if stock_normal.has("reflection"): key+="|stock-combined-map:"+source.txi_sha256
-	var quality:=2 if stock_vertex_light.is_empty() and stock_normal.is_empty() else _stock_quality_mode
 	var controlled_texture:=texture_controller_identity(raster)
 	var controlled_reflection:=texture_controller_identity(reflection)
 	if not controlled_texture.is_empty() or not controlled_reflection.is_empty():
@@ -1024,10 +918,9 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		var reflection_texture: Texture=null
 		var garment_shader: Dictionary={} if garment_blend.is_empty() else {"blend":garment_blend,"godot_shading":godot_garment_shading,"authored_transparency":authored_transparency}
 		if (native_standard or uses_godot_surface) and not reflection.is_empty():
-			reflection_texture=stock_normal.reflection_texture if stock_normal.has("reflection_texture") else garment_reflection(reflection)
-		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal)
+			reflection_texture=garment_reflection(reflection)
+		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,2,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole)
 		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
-		if not stock_vertex_light.is_empty() or not stock_normal.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
 		Timing.finish("publication_material_native_configure_ms",configure_began)
 		retain("material",materials,key,corrected,maximum_materials);stats.materials_created+=1
 		stats["direct_native_materials"]=int(stats.get("direct_native_materials",0))+1
@@ -1047,8 +940,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	var published: Material=result
 	if native_lighting and not unshaded:
 		var configure_began:=Timing.begin()
-		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,quality,native_surface_output,reflection_alpha,keyhole,stock_vertex_light); published=corrected
-		if not stock_vertex_light.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
+		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,2,native_surface_output,reflection_alpha,keyhole); published=corrected
 		if native_standard and not reflection.is_empty():
 			corrected.named_reflection_anisotropy=reflection_anisotropy
 			corrected.reflection_texture=garment_reflection(reflection)
@@ -1099,9 +991,6 @@ func clear() -> void:
 	_stock_arturo_generation += 1
 	_stock_arturo_by_source.clear()
 	_stock_arturo_registrations = 0
-	_stock_quality_materials.clear(); _stock_vertex_scene={}
-	_stock_legacy_mapped.clear()
-	_stock_quality_mode=2
 	_environment_generation+=1
 	_environment_textures.clear();_environment_refresh.clear();_environment_registered=0
 	_initial_environment_images.clear();_initial_environment_bytes=0

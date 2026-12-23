@@ -26,14 +26,13 @@ class Grid extends Node3D:
 # Keep the actual CPU pick resource path. A call to any draw path fails the test.
 class PhysicalPool extends "res://systems/native_render/resource_pool.gd":
 	var unexpected: Array[String] = []
-	func geometry(_sha: String, _index: int, _data: Dictionary, _rigid: bool = false, _tangent: Dictionary = {}) -> ArrayMesh:
+	func geometry(_sha: String, _index: int, _data: Dictionary, _rigid: bool = false) -> ArrayMesh:
 		unexpected.append("geometry")
 		return null
 	func texture(_record: Dictionary) -> Texture2D:
 		unexpected.append("texture")
 		return null
-	func material(_part: Dictionary, _raster: Dictionary = {}, _keyhole: bool = false,
-			_normal: Dictionary = {}, _enhanced: Dictionary = {}) -> Material:
+	func material(_part: Dictionary, _raster: Dictionary = {}, _keyhole: bool = false) -> Material:
 		unexpected.append("material")
 		return null
 

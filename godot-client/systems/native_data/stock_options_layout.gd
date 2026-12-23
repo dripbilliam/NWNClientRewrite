@@ -25,7 +25,6 @@ const SecondStory = preload("res://systems/native_data/stock_second_story_prefer
 const MouseCursor = preload("res://systems/native_data/mouse_cursor.gd")
 const Postprocess = preload("res://systems/native_data/postprocess_preferences.gd")
 const LightPolicy = preload("res://systems/native_render/native_light_policy.gd")
-const ShaderQuality = preload("res://systems/native_render/native_stock_vertex_light.gd")
 const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const CreatureWind = preload("res://systems/native_render/native_creature_wind.gd")
@@ -74,7 +73,6 @@ const DEFAULTS := {
 	"stock_shadow_light_limit": RenderSettings.POINT_SHADOW_DEFAULT,
 	"focused_fixture_lights": false,
 	"stock_cast_all_shadow_types": true,
-	"shader_quality": ShaderQuality.DEFAULT_QUALITY,
 	"high_quality_visuals": true,
 	"stock_shiny_water": true,
 	"atmosphere_enabled": false,
@@ -317,9 +315,6 @@ func pages() -> Array:
 			setting("graphics.lighting.max-lights", edit_row("Lighting Max Lights",
 				choice("maximum_dynamic_lights", LightPolicy.MAXIMUM_LIGHT_CHOICES.map(func(value: int): return [str(value), value]))),
 				"Lighting Max Lights", "Lighting"),
-			setting("graphics.general.shader-quality", with_note(
-				edit_row("Shader Quality", choice("shader_quality", range(ShaderQuality.QUALITY_NAMES.size()).map(func(i: int): return [ShaderQuality.QUALITY_NAMES[i], i]))),
-				"shader_quality_capability"), "Shader Quality", "Lighting"),
 			setting("graphics.effects.creature-environment-mapping", edit_row("Creature Environment Mapping",
 				check("creature_environment_mapping", ""), "creature_environment_mapping_label"), "Creature Environment Mapping", "Lighting"),
 			setting("graphics.shadows.max-casting-lights", bounded_row("Shadow Casting Lights", "stock_shadow_light_limit",

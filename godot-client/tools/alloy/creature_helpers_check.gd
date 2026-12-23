@@ -26,12 +26,12 @@ class DrawGuard extends Pool:
 	var blocked := true
 	var calls := 0
 
-	func geometry(sha: String, index: int, data: Dictionary, rigid_skin: bool = false, tangent: Dictionary = {}) -> ArrayMesh:
+	func geometry(sha: String, index: int, data: Dictionary, rigid_skin: bool = false) -> ArrayMesh:
 		calls += 1
 		if blocked:
 			failure = "Alloy creature requested Godot draw geometry"
 			return null
-		return super.geometry(sha, index, data, rigid_skin, tangent)
+		return super.geometry(sha, index, data, rigid_skin)
 
 func _check(ok: bool, label: String) -> bool:
 	if not ok:

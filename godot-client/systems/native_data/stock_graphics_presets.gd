@@ -17,7 +17,6 @@ const MEMBERS := {
 	"graphics.fbo.hdr-bloom.enabled": [false, true, true],
 	"graphics.fbo.sharpen.enabled": [false, true, true],
 	"graphics.fbo.ssao.enabled": [false, false, true],
-	"graphics.general.shader-quality": ["Minimal", "Performance", "High Quality"],
 	"graphics.grass.mode": [0, 1, 2],
 	"graphics.lighting.cutoff-range-multiplier": [1.0, 1.0, 2.0],
 	"graphics.lighting.max-lights": [8, 16, 32],

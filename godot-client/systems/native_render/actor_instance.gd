@@ -429,7 +429,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		mesh.material_override = material
 		if actor_alpha != null:
 			if not actor_alpha.enroll(mesh, model_index): failure = actor_alpha.failure; mesh.free(); return false
-			preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool, mesh, row, raster, model_index, piece, target, model.get("classification_flags"))
 		_stamp_flexible_mesh(mesh, data, parts)
 		bind_keyhole = keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain") == true
 	holder.add_child(mesh)

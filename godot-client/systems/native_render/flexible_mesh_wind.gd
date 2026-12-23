@@ -170,7 +170,7 @@ func _on_node_added(node: Node) -> void:
 	var count := source.surface_get_array_len(0)
 	if group.draw_vertices + count > MAX_ACTIVE_DRAW_VERTICES:
 		return
-	var draw_mapping := _draw_mapping(source, mapping, rest.size(), count)
+	var draw_mapping := _draw_mapping(mapping, rest.size(), count)
 	if draw_mapping.is_empty():
 		return
 	var id := geometry.get_instance_id()
@@ -223,20 +223,7 @@ static func _make_group(payload: Dictionary, rest: PackedVector3Array, constrain
 	result.period = payload.period
 	return result
 
-static func _draw_mapping(source: ArrayMesh, authored_mapping: PackedInt32Array, rest_count: int,
-		count: int) -> PackedInt32Array:
-	var mapping := authored_mapping
-	var split: Variant = source.get_meta(&"stock_normal_draw_source_vertices", false)
-	if split is PackedInt32Array:
-		if split.size() != count:
-			return PackedInt32Array()
-		mapping = PackedInt32Array()
-		mapping.resize(count)
-		for vertex in count:
-			var source_index: int = split[vertex]
-			if source_index < 0 or source_index >= authored_mapping.size():
-				return PackedInt32Array()
-			mapping[vertex] = authored_mapping[source_index]
+static func _draw_mapping(mapping: PackedInt32Array, rest_count: int, count: int) -> PackedInt32Array:
 	if mapping.size() != count:
 		return PackedInt32Array()
 	for index in mapping:
@@ -533,4 +520,3 @@ func close() -> void:
 
 func _exit_tree() -> void:
 	close()
-

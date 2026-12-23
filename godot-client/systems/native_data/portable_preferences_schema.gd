@@ -12,7 +12,6 @@ const Appearance = preload("res://systems/native_data/window_appearance.gd")
 const Overhead = preload("res://systems/native_data/overhead_enhancements.gd")
 const Camera = preload("res://systems/native_data/camera_profiles.gd")
 const Postprocess = preload("res://systems/native_data/postprocess_preferences.gd")
-const ShaderPolicy = preload("res://systems/native_render/native_stock_vertex_light.gd")
 const Render = preload("res://systems/native_render_settings.gd")
 const WindowPolicy = preload("res://systems/native_window_settings.gd")
 const Language = preload("res://systems/native_data/game_language.gd")
@@ -56,7 +55,7 @@ const SETTINGS_VALUES := {
 	"rendering/creature_shadow_detail":["int",0,2], "game.language/override":["choice",Language.NAMES],
 	"graphics.window/mode":["choice",WindowPolicy.WINDOW_MODE_NAMES], "graphics.video/vsync_mode":["choice",WindowPolicy.VSYNC_NAMES],
 	"graphics.video/msaa_samples":["choice",WindowPolicy.MSAA_SAMPLES], "graphics.video.anisotropic-filtering/mode":["choice",Render.Anisotropy.LEVELS],
-	"graphics.general/shader-quality":["choice",ShaderPolicy.QUALITY_NAMES], "graphics.grass/mode":["int",0,2],
+	"graphics.general/shader-quality":["choice",["Minimal","Performance","High Quality"]], "graphics.grass/mode":["int",0,2],
 	"graphics.grass/render-distance":["num",Render.StockGrass.MIN_FAR_SQUARED,Render.StockGrass.MAX_FAR_SQUARED],
 	"graphics.grass/density-scale":["num",0.0,Render.StockGrass.MAX_DENSITY_SCALE],
 	"graphics.upscaling/render-scale-percent":["choice",Render.SCENE_RENDER_SCALES], "graphics.upscaling/mode":["int",0,1],

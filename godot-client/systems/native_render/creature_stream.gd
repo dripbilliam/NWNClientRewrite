@@ -1,6 +1,5 @@
 extends Node3D
 const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
-const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const DEFAULT_ASSET_WORKERS:=32
@@ -397,7 +396,6 @@ func _plan_object(object: Dictionary) -> void:
 				options.reflection_map=piece.reflectionMap
 			if kind==5 and (int(piece.get("nativeVisualScope",-1))==243 or int(piece.get("partIndex",-1))==18):
 				options.garment_material_txi=true
-			if kind==5 and HeldReflection.request(pool,piece):options[HeldReflection.SOURCE]=true
 		var key:=JSON.stringify([name,options]); piece.key=key
 		piece.source_model=name; piece.source_options=options
 		if covered_by_cloak: piece.covered_by_cloak=true
