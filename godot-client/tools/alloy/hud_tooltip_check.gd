@@ -371,7 +371,7 @@ static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dict
 	var window: Window = check.session.root
 	var renderer = check.session._alloy_renderer
 	if window.mode != Window.MODE_WINDOWED or not window.has_focus(): return "Inventory display check needs its own focused window"
-	var proof := {"view":before.view, "page":before.page, "search":before.search, "hidden":false, "lostFocus":false, "restored":false}
+	var proof := {"view":before.view, "page":before.page, "search":before.search, "hidden":false, "lostFocus":false, "refreshRequested":false, "restored":false}
 	result.restore = proof
 	var requested := false
 	var issue := ""
@@ -394,10 +394,17 @@ static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dict
 			if cx._current() or cx.blocks_pointer(Vector2.ZERO):
 				issue = "Minimized inventory accepted input"
 				break
+			# Revisit the real repository while hidden. Do not force a server
+			# request, a change of owner or a new item to simulate an update.
+			if not proof.refreshRequested:
+				cx.observe_inventory()
+				proof.refreshRequested = true
+				continue
+			if not proof.lostFocus or cx._dirty: continue
 			proof.hidden = true
 			window.mode = Window.MODE_WINDOWED
 			continue
-		if not proof.lostFocus or window.mode != Window.MODE_WINDOWED or not state.surfaceAligned or not state.surfaceVisible: continue
+		if window.mode != Window.MODE_WINDOWED or not state.surfaceAligned or not state.surfaceVisible: continue
 		if not window.has_focus() and not requested:
 			requested = true
 			window.grab_focus()
