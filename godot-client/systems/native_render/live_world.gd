@@ -101,7 +101,6 @@ var animations: Dictionary={}
 var hidden: Dictionary={}
 var failed_objects: Dictionary={}
 var show_blockers_enabled:=false
-const FootPlacement := preload("res://systems/native_render/foot_placement.gd")
 func set_show_blockers(enabled: bool) -> void:
 	if closed or retiring or show_blockers_enabled==enabled:return
 	show_blockers_enabled=enabled
@@ -1358,36 +1357,6 @@ func _animate_creature_wind() -> void:
 		# Even a disabled source retains its pose for the next scene step.
 		gob.source.animate(scene_step, position, emits, add_point)
 
-func _configure_foot_placement(id: int, source: Dictionary, instance: Node3D) -> void:
-	if int(source.get("objectType", 0)) != 5 or not is_instance_valid(instance):
-		return
-	var rig: Variant = instance.get("rigs")
-	if not is_instance_valid(rig) or not rig.has_method("set_foot_placement"):
-		return
-	var placement := FootPlacement.new()
-	if not placement.configure(rig, instance, id, _foot_placement_support, _foot_placement_grounded.bind(id, weakref(instance))):
-		placement = null
-	rig.set_foot_placement(placement)
-
-func _foot_placement_support(point: Vector3, previous_height: float) -> Dictionary:
-	if closed or retiring or not motion.support_query.is_valid():
-		return {}
-	return motion.support_query.call(point, previous_height)
-
-func _foot_placement_grounded(id: int, reference: WeakRef) -> bool:
-	var instance: Variant = reference.get_ref()
-	if closed or retiring or not is_instance_valid(instance) or instances.get(id) != instance:
-		return false
-	if desired.get(id, {}).get("object", {}).get("replicationRemoved", false) or not is_instance_valid(combat):
-		return false
-	var movement: Dictionary = motion.objects.get(id, {})
-	var animation := int(movement.get("animation", -1))
-	if animation not in [0, 1, 2, 3, 4] or int(movement.get("correction", 0)) > 0:
-		return false
-	if animation >= 2 and CombatMotion.remaining_path(movement) != true:
-		return false
-	return combat.visual_animation(id, animation) in [0, 1, 2, 3, 4]
-
 func _nonworld_alloy_item(object: Dictionary) -> bool:
 	return int(object.get("objectType", 0)) == 6 and get_meta(&"alloy_world_output", false) \
 		and not InteractionPolicy.eligible(object, area_id)
@@ -1412,10 +1381,6 @@ func alloy_placement_current(id: int, instance: Variant) -> bool:
 			and instance.get("installation_complete") == true and is_instance_valid(instance.get("rigs"))
 
 func _emit_instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
-	# Keep Godot foot corrections out of the hidden gameplay rig. An Alloy
-	# pose service must operate on the native actor and its own scene.
-	if not get_meta("alloy_world_output", false):
-		_configure_foot_placement(id, source, instance)
 	var began:=FrameProfile.begin()
 	instance_ready.emit(id,source,instance)
 	if began>0:

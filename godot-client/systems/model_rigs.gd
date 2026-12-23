@@ -2,7 +2,6 @@ extends Node
 
 const NativeAnimation = preload("res://systems/model_native_animation.gd")
 const CreatureBodyPlayback := preload("res://systems/native_render/creature_body_playback.gd")
-const FootPlacement := preload("res://systems/native_render/foot_placement.gd")
 const REVERSE_BODY_ANIMATIONS := [3, 81, 83, 212, 238, 240, 256, 258]
 # CNWCAnimBaseParts playback, 0x14099f8d0. These requests bypass both
 # clothing Gobs before continuing into the body dispatcher.
@@ -256,7 +255,6 @@ var sample_skin_boundary := false
 var last_skin_usec := -1
 var idle_suspended: bool=true
 var _pose_advancement_suspended := false
-var _foot_placement: FootPlacement
 var stock_gob_bounds_after_pose := Callable()
 var _bound_admissions: Dictionary
 var _tracks_bound_admission := false
@@ -287,16 +285,9 @@ func _init() -> void:
 func _ready() -> void:
 	_refresh_processing()
 
-func set_foot_placement(placement: FootPlacement) -> void:
-	if _foot_placement != null:
-		_foot_placement.restore()
-	_foot_placement = placement
-
 func set_pose_advancement_suspended(value: bool) -> void:
 	if _pose_advancement_suspended == value:
 		return
-	if value and _foot_placement != null:
-		_foot_placement.restore()
 	_pose_advancement_suspended = value
 	_refresh_processing()
 
@@ -460,8 +451,6 @@ func configure(value,pivots: Dictionary,metadata: Dictionary) -> void:
 func forget_entity(id: int) -> void:
 	if not entities.has(id):
 		return
-	if entities.size() == 1:
-		set_foot_placement(null)
 	native_skin_publishers.erase(id)
 	for model in entities[id].models:
 		_close_playback(model)
@@ -1584,7 +1573,6 @@ func _profile_process(delta: float) -> void:
 
 func _exit_tree() -> void:
 	if _alloy_generation >= 0: unbind_alloy_models(_alloy_generation, _alloy_object)
-	set_foot_placement(null)
 	cancel_configure()
 	_event_batches.clear()
 	native_skin_publishers.clear()
@@ -1704,8 +1692,6 @@ static func _finish_animation(entry: Dictionary, began: int) -> void:
 func _update(delta: float) -> void:
 	if _pose_advancement_suspended:
 		return
-	if _foot_placement != null:
-		_foot_placement.restore()
 	for id in entities.keys():
 		if _actor_events_bound and id == _alloy_object: continue
 		var entry: Variant = entities.get(id)
@@ -1801,16 +1787,6 @@ func _update(delta: float) -> void:
 			if not _cue_actor_is_live(int(id), entry):
 				if phase_began > 0: _finish_animation(entry, phase_began)
 				continue
-		if _foot_placement != null and not entry.models.is_empty():
-			var primary: Dictionary = entry.models[0]
-			var body: CreatureBodyPlayback = primary.get("stock_body_owner")
-			# The staff idle leaves the legs on the looping base. Other overlays
-			# and custom replacement clips retain the usual placement gate.
-			if (body == null and primary.loop) or (body != null and body.base_active and body.loop and (
-					not body.overlay_active or (primary.get("pole_idle") == "plpause1" and body.has_only_overlay("plpause1")))):
-				var step_began := Time.get_ticks_usec() if phase_began > 0 else 0
-				_foot_placement.apply(delta)
-				if step_began > 0: FrameProfile.finish("actor_animation_feet_ms", step_began)
 		if stock_gob_bounds_after_pose.is_valid():
 			var step_began := Time.get_ticks_usec() if phase_began > 0 else 0
 			stock_gob_bounds_after_pose.call(int(id))

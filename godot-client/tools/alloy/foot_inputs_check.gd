@@ -24,7 +24,8 @@ func _creature(id: int) -> Dictionary:
 	return row
 
 func _pose_stage(stage: String) -> void:
-	if not _check(_actor.rigs._foot_placement == null, "Godot foot correction in Alloy mode"): return
+	if not _check(not ("_foot_placement" in _actor.rigs) and not _actor.rigs.has_method("set_foot_placement") \
+			and not _world.has_method("_configure_foot_placement"), "Godot foot correction still installed"): return
 	super._pose_stage(stage)
 
 func _pose_removed() -> void:

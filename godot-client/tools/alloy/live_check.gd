@@ -1992,8 +1992,8 @@ func _process(_delta: float) -> void:
 				var instance: Variant = world.instances.get(id)
 				if not is_instance_valid(instance): continue
 				var rig: Variant = instance.get("rigs")
-				if is_instance_valid(rig) and rig.get("_foot_placement") != null:
-					_fail("Duplicate leg solver active on the Godot rig")
+				if is_instance_valid(rig) and ("_foot_placement" in rig or rig.has_method("set_foot_placement")):
+					_fail("Duplicate leg solver installed on the gameplay rig")
 					return
 			var current: Dictionary = renderer.stats()
 			if int(current.get("frames", 0)) < 8: return

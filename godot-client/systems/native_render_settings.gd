@@ -2634,7 +2634,6 @@ func performance_summary(profile: Dictionary) -> String:
 			["actor_animation_native_ms", "    Native model playback"],
 			["actor_animation_body_ms", "    Creature body playback"],
 			["actor_animation_player_ms", "    Godot AnimationPlayer"],
-			["actor_animation_feet_ms", "    Foot placement"],
 			["actor_animation_bounds_ms", "    Model bounds"],
 			["actor_attachments", "  Attachments"],
 			["actor_skin", "  Skinning"],

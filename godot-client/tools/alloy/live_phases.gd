@@ -179,7 +179,7 @@ func _profile() -> Dictionary:
 		"unattributed_callback_ms", "outside_callback_ms", "physics_ms", "render_setup_cpu_ms",
 		"submit_to_physics_ms", "profiler_collect_ms", "profiler_record_ms",
 		"actor_animation_body_ms", "actor_animation_body_manual_ms", "actor_animation_body_evaluate_ms",
-		"actor_animation_body_publish_ms", "actor_animation_feet_ms", "actor_animation_bounds_ms",
+		"actor_animation_body_publish_ms", "actor_animation_bounds_ms",
 		"actor_attachments", "actor_skin", "world_pose_inputs_ms", "world_motion_update_ms",
 		"world_stream_priority_ms", "world_adoption", "world_inflight_capture_ms", "world_pending_plan_ms",
 		"world_combat_update_ms", "world_motion_finish_ms", "world_readiness_and_borders_ms",
