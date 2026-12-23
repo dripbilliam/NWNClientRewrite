@@ -1101,6 +1101,18 @@ func _unbind_prop(id: int) -> void:
 	if is_instance_valid(instance) and instance is AnimatedModel and is_instance_valid(instance.rigs):
 		instance.rigs.unbind_alloy_models(_generation, id)
 
+# Control may be withdrawn after the loading milestones have latched.
+# OBJECT_INVALID is a server state. The former actor can still be present.
+func _controlled_focus(world, required: bool) -> Variant:
+	if world.controlled_id == 0x7f000000:
+		_suspend_follow()
+		return null
+	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
+	if focus is Vector3 and focus.is_finite(): return focus
+	_suspend_follow()
+	if required: _accept("No controlled actor position for the Alloy scene")
+	return null
+
 func _suspend_follow() -> void:
 	_follow_ready = false
 	_drive_ticket = 0
@@ -2486,12 +2498,9 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	if subject != world.controlled_id and not _admitted(world, subject, world.instances.get(subject)):
 		_suspend_follow()
 		return
-	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
-	if not focus is Vector3 or not focus.is_finite():
-		_suspend_follow()
-		if session.gameplay_presentation_allowed() or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()):
-			_accept("No controlled actor position for the Alloy scene")
-		return
+	var focus: Variant = _controlled_focus(world, session.gameplay_presentation_allowed()
+			or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()))
+	if focus == null: return
 	if _follow_ready:
 		_free_window(FREE_SYNC)
 		if not _fault.is_empty(): return

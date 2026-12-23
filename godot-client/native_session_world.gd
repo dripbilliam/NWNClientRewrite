@@ -302,9 +302,6 @@ func native_gameplay_ui_ready() -> void:
 		render_settings.nearby_options.set_key_service(gameplay_ui.key_bindings,
 			func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
 		apply_nearby_interaction_preferences()
-		render_settings.target_options.set_key_service(gameplay_ui.key_bindings,
-			func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
-		apply_target_selection_preferences()
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.key_bindings.gameplay_capture_query = options_capture_active
@@ -2417,7 +2414,6 @@ func reset_session() -> void:
 		if is_instance_valid(owner): owner.queue_free()
 	if is_instance_valid(render_settings):
 		if render_settings.nearby_options != null: render_settings.nearby_options.set_key_service(null)
-		if render_settings.target_options != null: render_settings.target_options.set_key_service(null)
 	world=null; environment=null; keyboard=null; world_input=null; hud=null; registry=null; transition_targets=null; gameplay_ui=null; catalog_loader=null
 	catalog=Catalog.new(); initialized=false; catalog_loading=false; epoch=-1; acknowledged=-1; previous=0
 	initial_controlled=null; maximum_distance=0.0; observed_at=0; presentation_stats={}; stats_at=0; walkmesh_registered=false
@@ -2493,8 +2489,6 @@ func configure_world_input() -> void:
 		if not gameplay_ui.alloy_party:
 			world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
 			apply_nearby_interaction_preferences()
-			world_input.configure_target_selection(target_selection_context, nearby_interaction_object)
-			apply_target_selection_preferences()
 			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 			apply_detached_camera_preference(render_settings.detached_camera_enabled)
 func apply_detached_camera_preference(enabled: bool) -> void:
@@ -2541,25 +2535,6 @@ func detached_camera_context() -> Dictionary:
 	var position: Vector3 = current.position
 	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
 		"anchor": Vector3(position.x, position.z, -position.y)}
-
-func apply_target_selection_preferences() -> void:
-	if render_settings.alloy_interact: return
-	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
-		gameplay_ui.key_bindings.set_target_shortcut_advisory(render_settings.target_selection_enabled,
-			render_settings.target_selection)
-	if is_instance_valid(world_input):
-		world_input.set_target_selection(render_settings.target_selection_enabled, render_settings.target_selection)
-
-func target_selection_context() -> Dictionary:
-	if not is_instance_valid(gameplay_ui) or not gameplay_presentation_allowed() or not world.ready_for_control() \
-			or snapshot_transition_waiting(): return {}
-	var position: Variant = gameplay_ui.spell_target_origin()
-	if not position is Vector3: return {}
-	var input_allowed: bool = not camera_cutscene and not gameplay_ui.playing_options_active \
-		and not gameplay_ui.modal_order.has_live_top()
-	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
-		"area_id": world.area_id, "actor_id": world.controlled_id, "position": position,
-		"input_allowed": input_allowed, "camera_allowed": input_allowed and gameplay_ui.desktop.target.is_empty()}
 
 func apply_nearby_interaction_preferences() -> void:
 	if render_settings.alloy_interact: return

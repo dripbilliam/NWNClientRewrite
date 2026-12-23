@@ -33,35 +33,22 @@ func _sync_picks() -> bool:
 	return _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION, 0.0, -1, 2, 0.0, 0.0, 0.0))
 
 func _sight() -> void:
-	var selection := preload("res://systems/native_data/target_selection.gd").new()
-	var source := func(id: int) -> Dictionary: return _world.desired[id].object
-	var state := {"position": Vector3(1,0,-5), "actor_id": -1, "scope":[GENERATION],
-			"area_id":AREA_ID, "input_allowed":true}
-	selection.configure(_registry, func(): return state, source)
-	_check(selection.queue("all"), "cycle closed")
-	selection.step()
-	_check(selection.current.get("id") == DOOR_ID, "closed door missing from cycle")
-	selection.queue("all")
-	selection.step()
-	_check(selection.current.get("id") == DOOR_ID, "cycled through closed door")
-	var chest := {"id": CHEST_ID, "position": Vector3(7,0.35,-5)}
-	_check(not selection._visible(state, chest), "sight passed through closed door")
-	_check(selection._visible(state, {"id":DOOR_ID, "position":Vector3(4,0.35,-5)}), "door blocked itself")
-	_check(not _registry.alloy_sight_clear(Vector3(7,4,-5),Vector3(7,-2,-5),[]), "sight missed terrain")
+	# Exercise the same finite CX sight query used by camera obstruction.
+	# Supply the caller's eligible door list directly, independent of targeting.
 	var result := [Vector3.ONE, 888]
-	var status: String = ClassDB.class_call_static(BACKEND,&"cast_sight",GENERATION-1,START,END,[DOOR_ID],result)
-	_check(not status in ["","miss"] and result == [Vector3.ONE, 888], "stale sight result")
-	_world.receive_delta([_door(true)], [], -1)
-	_check(selection._visible(state, chest), "open door blocked target")
-	selection.queue("all")
-	selection.step()
-	_check(selection.current.get("id") == CHEST_ID, "cycle missed chest after open")
-	_world.receive_delta([_door(false)], [], -1)
-	_check(not selection._visible(state, chest), "closed door did not block again")
-	selection.step()
-	_check(selection.current.is_empty(), "closing door retained blocked target")
-	_check("_door_ray" not in selection, "legacy Godot door sight ray")
-	if not _failed: print("CX target sight verified through closed, open and reclosed door and terrain")
+	var status: String = ClassDB.class_call_static(BACKEND, &"cast_sight", GENERATION - 1, START, END, [DOOR_ID], result)
+	_check(not status in ["", "miss"] and result == [Vector3.ONE, 888], "stale sight result")
+	for admitted in [true, false, true]:
+		var doors := [DOOR_ID] if admitted else []
+		result = [Vector3.ONE, 888]
+		status = ClassDB.class_call_static(BACKEND, &"cast_sight", GENERATION, START, END, doors, result)
+		if admitted:
+			_check(status.is_empty() and result[1] == DOOR_ID, "sight missed eligible door " + status)
+		else:
+			_check(status == "miss" and result == [Vector3.ONE, 888], "excluded door obstructed sight")
+	status = ClassDB.class_call_static(BACKEND, &"cast_sight", GENERATION, Vector3(7,5,4), Vector3(7,5,-2), [], result)
+	_check(status.is_empty() and result[1] == -1, "sight missed terrain")
+	if not _failed: print("CX finite sight verified with admitted, excluded and restored door, terrain and stale generation")
 
 func _door_fade(eligible: Array) -> bool:
 	# Read the native alpha and query the same segment after each world

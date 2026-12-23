@@ -2,6 +2,7 @@ extends SceneTree
 
 const Settings := preload("res://systems/native_render_settings.gd")
 const Options := preload("res://tools/alloy/cx_config.gd")
+const Portable := preload("res://systems/native_data/portable_preferences_schema.gd")
 const CONTROLS := ["nearby_interaction_enabled_toggle", "nearby_use", "nearby_cycle",
 	"nearby_radius", "nearby_preferred", "nearby_feedback", "enhancements_targeting",
 	"target_selection_enabled_toggle", "target_selection_hostile", "target_selection_all",
@@ -30,6 +31,15 @@ func _run() -> void:
 		"radius":7.5, "preferred":"door", "feedback":false}
 	var targeting := {"tracking":true, "quickcast":true, "show_frame":false,
 		"hostile":{"key":KEY_Y, "modifiers":0}}
+	var rules: Dictionary = Portable.rules().settings
+	var rule: String = rules["enhancements/target_selection"]
+	var archive: Variant = Portable.canonical(rule, targeting, true)
+	_check(rules.get("enhancements/target_selection_enabled") == "bool" and archive is Dictionary
+			and archive.hostile == targeting.hostile and archive.tracking and archive.quickcast and not archive.show_frame,
+			"Existing portable targeting data was lost")
+	for invalid in [{"hostile":targeting.hostile, "clear":targeting.hostile},
+			{"all":{"key":KEY_TAB, "modifiers":0}}, {"hostile":null}, {"tracking":7}]:
+		_check(Portable.canonical(rule, invalid, true) == null, "Invalid archival binding " + str(invalid))
 	var saved := ConfigFile.new()
 	saved.set_value("enhancements", "target_selection_enabled", true)
 	saved.set_value("enhancements", "block_gameplay_input_in_options", true)
@@ -55,17 +65,17 @@ func _run() -> void:
 	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
 	var changes := []
 	settings.nearby_interaction_changed.connect(func(): changes.append("nearby"))
-	settings.target_selection_changed.connect(func(): changes.append("target"))
+	_check(not settings.has_signal("target_selection_changed") and not settings.has_method("set_target_selection"),
+			"Legacy target edits are still installed")
 	for key in CONTROLS:
 		_check(not fields.has("client/" + key.trim_suffix("_toggle")), "Wrong interaction owner for " + key)
 	settings.set_nearby_interaction({"radius":1.0})
-	settings.set_target_selection({"tracking":false})
 	for key in ["nearby_interaction_enabled", "target_selection_enabled"]:
 		settings._set_client_feature_toggle(true, key)
 		settings._set_client_feature_toggle(false, key)
 	_check(settings.nearby_options == null and settings.nearby_interaction.is_empty()
-			and not settings.nearby_interaction_enabled and settings.target_options == null
-			and settings.target_selection.is_empty() and not settings.target_selection_enabled
+			and not settings.nearby_interaction_enabled and "target_options" not in settings
+			and "target_selection" not in settings and "target_selection_enabled" not in settings
 			and changes.is_empty(), "Obsolete editing or callbacks for targeting and interaction")
 	options._action("client/block_gameplay_input_in_options", false)
 	options._action("@save", null)

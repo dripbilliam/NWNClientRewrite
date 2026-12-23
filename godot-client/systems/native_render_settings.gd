@@ -48,7 +48,6 @@ signal nearby_interaction_changed
 signal arelith_door_checks_changed(enabled: bool)
 signal arelith_crafting_changed(enabled: bool)
 signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
-signal target_selection_changed
 signal chat_enhancements_changed
 signal detached_camera_changed(enabled: bool)
 signal reduced_flash_changed(enabled: bool)
@@ -457,7 +456,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"nearby_interaction_enabled": "enhancements",
 	"arelith_door_checks_enabled": "enhancements",
 	"arelith_crafting_enabled": "enhancements",
-	"target_selection_enabled": "enhancements",
 	"chat_enhancements_enabled": "enhancements",
 	"detached_camera_enabled": "enhancements",
 	"reduced_flash_enabled": "enhancements",
@@ -481,10 +479,6 @@ var arelith_crafting_enabled := false
 var arelith_door_block_pick := false
 var arelith_door_block_bash := false
 var _arelith_door_character := ""
-var target_selection_enabled := false
-var target_selection: Dictionary = {}
-const TargetOptions = preload("res://systems/native_data/target_selection_options.gd")
-var target_options: TargetOptions
 var chat_enhancements_enabled := false
 var detached_camera_enabled := false
 var reduced_flash_enabled := false
@@ -831,8 +825,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	if not alloy_interact:
 		nearby_options = NearbyOptions.new()
 		nearby_interaction = NearbyOptions.clean(config.get_value("enhancements", "nearby_interaction", {}))
-		target_options = TargetOptions.new()
-		target_selection = TargetOptions.clean(config.get_value("enhancements", "target_selection", {}))
 	if not alloy_interact: camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
 	value = config.get_value("enhancements", "development_assets_enabled", false)
 	development_assets_enabled = value is bool and value
@@ -917,7 +909,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	crossfade_control.value_changed.connect(actions.audio_crossfade_duration)
 	if not alloy_interact:
 		nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
-		target_options.bind(built.nodes, target_selection, set_target_selection)
 	if not alloy_interact:
 		camera_profile_editor.bind(built.nodes, camera_profiles, camera_profile_defaults, set_camera_profiles, camera_mode)
 		fov_changed.connect(func(_value: float): camera_profile_editor.refresh())
@@ -1236,12 +1227,6 @@ func set_window_appearance(value: Dictionary) -> void:
 	window_appearance = clean
 	persist("window_appearance", window_appearance, "enhancements")
 	window_appearance_changed.emit()
-
-func set_target_selection(value: Dictionary) -> void:
-	if alloy_interact: return
-	target_selection = TargetOptions.clean(value)
-	persist("target_selection", target_selection, "enhancements")
-	target_selection_changed.emit()
 
 func set_nearby_interaction(value: Dictionary) -> void:
 	if alloy_interact: return
@@ -2449,7 +2434,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
 	if native_config and key in ["show_server_ping", "show_asset_streaming"]: return true
-	return alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]
+	return alloy_interact and key in ["nearby_interaction_enabled", "camera_profiles_enabled", "detached_camera_enabled"]
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	if not CLIENT_FEATURE_TOGGLE_SECTIONS.has(key) or _cx_owns_toggle(key): return
@@ -2464,8 +2449,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 			reduced_flash_changed.emit(enabled)
 		"chat_enhancements_enabled":
 			chat_enhancements_changed.emit()
-		"target_selection_enabled":
-			target_selection_changed.emit()
 		"nearby_interaction_enabled":
 			nearby_interaction_changed.emit()
 		"arelith_door_checks_enabled":

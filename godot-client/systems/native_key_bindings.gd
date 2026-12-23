@@ -10,7 +10,6 @@ signal screen_capture_requested
 signal highlight_changed(enabled: bool)
 signal highlight_refresh_requested
 signal nearby_conflicts_changed
-signal target_conflicts_changed
 const Rules=preload("res://systems/native_data/keymap_rules.gd")
 const Highlight=preload("res://systems/native_data/tooltip_highlight.gd")
 const TooltipPreferences=preload("res://systems/native_data/tooltip_preferences.gd")
@@ -46,9 +45,6 @@ var keyhole_toggle: Callable
 var nearby_shortcut_claims: Callable
 var _nearby_advisory_enabled := false
 var _nearby_advisory: Dictionary = {}
-var target_shortcut_claims: Callable
-var _target_advisory_enabled := false
-var _target_advisory: Dictionary = {}
 func _ready() -> void:
 	get_viewport().gui_focus_changed.connect(highlight_focus)
 	get_window().focus_exited.connect(clear_highlight)
@@ -262,8 +258,7 @@ static func _hotbar_index_for_mapping(event: InputEventKey, page: int, hotbar: A
 		if int(hotbar[index].key)!=0 and hotbar[index]==value: return index
 	return -1
 func _enhancement_claims(event: InputEventKey) -> bool:
-	return (nearby_shortcut_claims.is_valid() and nearby_shortcut_claims.call(event)) \
-		or (target_shortcut_claims.is_valid() and target_shortcut_claims.call(event))
+	return nearby_shortcut_claims.is_valid() and nearby_shortcut_claims.call(event)
 
 func action_matches(action: int,event: InputEventKey,movement: bool=false) -> bool:
 	if blocked() or _enhancement_claims(event) or _mapped_hotbar_index(event)>=0: return false
@@ -301,24 +296,8 @@ func set_nearby_shortcut_advisory(enabled: bool, values: Dictionary) -> void:
 func nearby_advisory_enabled() -> bool:
 	return _nearby_advisory_enabled
 
-func set_target_shortcut_advisory(enabled: bool, values: Dictionary) -> void:
-	var assignments: Dictionary = {}
-	for role in ["hostile", "all", "clear", "lock"]:
-		var value: Variant = values.get(role)
-		if valid_chord(value) and int(value.key) not in [0, KEY_TAB]:
-			assignments[role] = {"key": int(value.key), "modifiers": int(value.modifiers)}
-		else:
-			var mouse_chord := mouse_shortcut_chord(value)
-			if not mouse_chord.is_empty(): assignments[role] = mouse_chord
-	if enabled == _target_advisory_enabled and assignments == _target_advisory: return
-	_target_advisory_enabled = enabled
-	_target_advisory = assignments
-	target_conflicts_changed.emit()
-	edited.emit()
-
 func claims_world_shortcut_chord(value: Dictionary) -> bool:
-	return (_nearby_advisory_enabled and _nearby_advisory.values().has(value)) \
-		or (_target_advisory_enabled and _target_advisory.values().has(value))
+	return _nearby_advisory_enabled and _nearby_advisory.values().has(value)
 
 func nearby_roles_for_chord(value: Dictionary) -> PackedStringArray:
 	var roles: PackedStringArray = []
@@ -370,11 +349,6 @@ func enhancement_advisory_rows(mapping: Dictionary) -> Dictionary:
 	for role: String in _nearby_advisory:
 		_add_advisories(rows, mapping, _nearby_advisory[role], nearby_role_caption(role),
 			_nearby_advisory_enabled, "Nearby Interaction")
-	const TARGET_ROLES := {"hostile": "Cycle hostile targets", "all": "Cycle all targets", "clear": "Clear target", "lock": "Lock or unlock target"}
-	for role: String in _target_advisory:
-		var value: Dictionary = _target_advisory[role]
-		if _nearby_advisory_enabled and not nearby_roles_for_chord(value).is_empty(): continue
-		_add_advisories(rows, mapping, value, TARGET_ROLES[role], _target_advisory_enabled, "Target Selection")
 	return rows
 
 func _add_advisories(rows: Dictionary, mapping: Dictionary, value: Dictionary, label: String, enabled: bool, feature: String) -> void:

@@ -5,7 +5,6 @@ extends RefCounted
 const KeyBindings = preload("res://systems/native_key_bindings.gd")
 const Keymap = preload("res://systems/native_data/keymap_rules.gd")
 const Nearby = preload("res://systems/native_data/nearby_interaction_options.gd")
-const Targets = preload("res://systems/native_data/target_selection_options.gd")
 const Chat = preload("res://systems/native_data/chat_preferences.gd")
 const Hud = preload("res://systems/native_data/hud_layout_profile.gd")
 const Appearance = preload("res://systems/native_data/window_appearance.gd")
@@ -19,6 +18,7 @@ const Language = preload("res://systems/native_data/game_language.gd")
 # Accept the old graphics.lighting/enhanced key in portable profiles for compatibility;
 # the runtime ignores it and always uses Enhanced Lighting.
 const SETTINGS_FLAGS := [
+	"enhancements/target_selection_enabled",
 	"interface/dialog_text_shadow", "interface/hide_host_and_single_player_options", "interface/native_window_placement",
 	"interface/manual_minimap_placement", "interface/show_world_while_loading", "interface/ui_scale_unconstrained",
 	"interface/radial_group_abilities", "interface/radial_group_spells", "interface/creature_slots",
@@ -229,7 +229,9 @@ static func canonical(rule: Variant, value: Variant, wire: bool) -> Variant:
 
 static func _shortcuts(value: Variant, target: bool) -> Variant:
 	if not value is Dictionary: return null
-	var settings := Targets.clean({}) if target else Nearby.clean({})
+	# Keep old profiles round-trippable. CX reads only its own key settings.
+	var settings := {"hostile":{}, "all":{}, "clear":{}, "lock":{}, "show_frame":true, "tracking":false} if target else Nearby.clean({})
+	var seen: Array[Dictionary] = []
 	# Round-trip the retired field only when present in an existing target profile.
 	if target and value.has("quickcast"): settings.quickcast = value.quickcast
 	for field in value:
@@ -238,6 +240,9 @@ static func _shortcuts(value: Variant, target: bool) -> Variant:
 		match field:
 			"hostile", "all", "clear", "lock", "use", "cycle":
 				entry = _shortcut_chord(entry)
+				if target and entry != null and not entry.is_empty():
+					if entry.get("key") == KEY_TAB or entry in seen: return null
+					seen.append(entry)
 				if entry == null: return null
 			"radius":
 				if not number(entry, 1.0, 12.0): return null
@@ -247,8 +252,8 @@ static func _shortcuts(value: Variant, target: bool) -> Variant:
 			_:
 				if not entry is bool: return null
 		settings[field] = entry
-	var cleaned := Targets.clean(settings) if target else Nearby.clean(settings)
-	if target and settings.has("quickcast"): cleaned.quickcast = settings.quickcast
+	if target: return settings
+	var cleaned := Nearby.clean(settings)
 	return cleaned if cleaned == settings else null
 
 static func _shortcut_chord(value: Variant) -> Variant:

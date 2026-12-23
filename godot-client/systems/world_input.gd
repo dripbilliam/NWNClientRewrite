@@ -14,7 +14,6 @@ const NEARBY_USE = 1
 const NEARBY_CYCLE = 2
 const DetachedCamera = preload("res://systems/detached_camera.gd")
 const DetachedControls = preload("res://systems/detached_camera_panel.gd")
-const TargetSelection = preload("res://systems/native_data/target_selection.gd")
 
 var _detached_camera: RefCounted
 var _detached_camera_enabled := false
@@ -43,7 +42,6 @@ var _nearby_sequence := 0
 var _nearby_pending: Dictionary = {}
 var _nearby_status: Label
 var _nearby_status_timer: Timer
-var _target_selection: TargetSelection
 
 var registry
 var camera: Camera3D
@@ -292,67 +290,6 @@ func _detached_mouse_mode() -> Input.MouseMode:
 func _set_detached_mouse_mode(mode: Input.MouseMode) -> void:
 	Input.mouse_mode = mode
 
-func configure_target_selection(context_query: Callable, source_query: Callable) -> void:
-	if _target_selection == null: _target_selection = TargetSelection.new()
-	_target_selection.configure(registry, context_query, source_query)
-	_sync_target_tracking()
-
-func set_target_selection(enabled: bool, values: Dictionary) -> void:
-	if _target_selection == null: return
-	var clean := TargetSelection.Options.clean(values)
-	clean.enabled = enabled
-	if _target_selection.values == clean: return
-	_target_selection.values = clean
-	if not enabled: _target_selection.clear()
-	if is_instance_valid(key_bindings): key_bindings.set_target_shortcut_advisory(enabled, clean)
-	_bind_target_shortcut_priority()
-	_sync_target_tracking()
-
-func _sync_target_tracking() -> void:
-	if not is_instance_valid(camera_controller): return
-	if _target_selection.values.get("enabled", false) and _target_selection.values.tracking:
-		camera_controller.target_tracking_focus = _target_camera_focus
-	elif camera_controller.target_tracking_focus == _target_camera_focus:
-		camera_controller.target_tracking_focus = Callable()
-
-func _target_input_allowed() -> bool:
-	if not is_inside_tree() or not can_process() or is_detached_camera_active():
-		return false
-	if is_instance_valid(key_bindings) and key_bindings.blocked(): return false
-	if get_viewport().gui_is_dragging(): return false
-	var focus := get_viewport().gui_get_focus_owner()
-	return not _editing_text(focus)
-
-func _target_shortcut_command(event: InputEvent) -> String:
-	if _target_selection == null or not _target_selection.values.get("enabled", false): return ""
-	var command := _target_selection.command(event)
-	return command if not command.is_empty() and _target_input_allowed() else ""
-
-func _claims_target_key(event: InputEventKey) -> bool:
-	return not _target_shortcut_command(event).is_empty() and _target_selection.context().get("input_allowed", false)
-
-func _queue_target_shortcut(event: InputEvent) -> bool:
-	var command := _target_shortcut_command(event)
-	if command.is_empty(): return false
-	if event is InputEventMouseButton and _pointer_surface_blocked(event.position): return false
-	return _target_selection.queue(command)
-
-func _bind_target_shortcut_priority() -> void:
-	if not is_instance_valid(key_bindings): return
-	if _target_selection != null and _target_selection.values.get("enabled", false):
-		key_bindings.target_shortcut_claims = _claims_target_key
-	elif key_bindings.target_shortcut_claims == _claims_target_key:
-		key_bindings.target_shortcut_claims = Callable()
-
-func _target_camera_focus() -> Variant:
-	if _target_selection == null or not _target_input_allowed() or not _target_selection.values.get("enabled", false):
-		return null
-	return _target_selection.camera_focus()
-
-func _clear_target_selection() -> void:
-	if _target_selection == null: return
-	_target_selection.clear()
-
 func configure_nearby_interaction(context_query: Callable, source_query: Callable, feedback: Callable = Callable()) -> void:
 	_nearby_context_query = context_query
 	_nearby_source_query = source_query
@@ -525,8 +462,6 @@ func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
 		if _nearby != null and key_bindings.nearby_shortcut_claims == _claims_nearby_key:
 			key_bindings.nearby_shortcut_claims = Callable()
-		if key_bindings.target_shortcut_claims == _claims_target_key:
-			key_bindings.target_shortcut_claims = Callable()
 		if key_bindings.changed.is_connected(clear_binding_keys): key_bindings.changed.disconnect(clear_binding_keys)
 		if key_bindings.capture_changed.is_connected(binding_capture): key_bindings.capture_changed.disconnect(binding_capture)
 		if key_bindings.highlight_changed.is_connected(highlight_changed): key_bindings.highlight_changed.disconnect(highlight_changed)
@@ -536,7 +471,6 @@ func set_key_bindings(value) -> void:
 		key_bindings.changed.connect(clear_binding_keys); key_bindings.capture_changed.connect(binding_capture); key_bindings.highlight_changed.connect(highlight_changed)
 		key_bindings.highlight_refresh_requested.connect(request_tab_refresh)
 	if _nearby != null: _bind_nearby_shortcut_priority()
-	_bind_target_shortcut_priority()
 	clear_binding_keys()
 	if is_instance_valid(key_bindings): highlight_changed(key_bindings.highlighted)
 func highlight_changed(enabled: bool) -> void:
@@ -554,9 +488,6 @@ func clear_binding_keys() -> void:
 	highlight_changed(false)
 	highlight_key=0
 	if _nearby != null: _clear_nearby_interaction()
-	if _target_selection != null:
-		_target_selection.requests.clear()
-		_target_selection.cast.clear()
 func binding_capture(active: bool) -> void:
 	if active:
 		stop_detached_camera()
@@ -586,9 +517,6 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and _nearby != null and _queue_nearby_interaction(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and _queue_target_shortcut(event):
-		get_viewport().set_input_as_handled()
-		return
 	if event is InputEventKey and (event.keycode == KEY_CTRL or event.physical_keycode == KEY_CTRL):
 		# Both original Ctrl actions write the same modal slot. Use each
 		# edge, including release while the other Ctrl key is still held.
@@ -601,7 +529,7 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_detached_camera_active(): return
-	if event is InputEventMouseButton and ((_nearby != null and _queue_nearby_interaction(event)) or _queue_target_shortcut(event)):
+	if event is InputEventMouseButton and _nearby != null and _queue_nearby_interaction(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey:
@@ -644,15 +572,6 @@ func _physics_process(delta: float) -> void:
 		return
 	if _nearby != null and not _nearby_requests.is_empty():
 		_dispatch_nearby_interaction()
-	if _target_selection != null and _target_selection.values.get("enabled", false):
-		if not _target_selection.selected.is_empty() or not _target_selection.requests.is_empty():
-			var previous_target: Dictionary = _target_selection.selected
-			_target_selection.step()
-			if is_instance_valid(camera_controller) and camera_controller._target_tracking_active \
-					and not camera_controller.detached_view_active and not _target_selection.current.is_empty():
-				if previous_target != _target_selection.selected: camera_controller.notify_camera_cut()
-				var subject: Node3D = registry.native_owners.get(_target_selection.current.id)
-				if is_instance_valid(subject): camera_controller.observe_subject_snap(subject)
 	var phase_began:=FrameProfile.begin()
 	_pointer_step(delta)
 	FrameProfile.finish("physics_pointer",phase_began)
@@ -729,8 +648,6 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 		if not registry.entities.get(hovered, {}).get("eligible", false):
 			hovered = -1
 		if pending_button != 0:
-			if pending_button == MOUSE_BUTTON_LEFT and _target_selection != null and _target_selection.values.get("enabled", false):
-				_target_selection.queue("mouse", hovered)
 			if pending_button == MOUSE_BUTTON_LEFT and action.is_valid():
 				# A miss can supply a movement destination, never a hover, spell or
 				# context target. Keep the original pick for all other consumers.
@@ -792,11 +709,6 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 
 func _exit_tree() -> void:
 	stop_detached_camera()
-	_clear_target_selection()
-	if is_instance_valid(camera_controller) and camera_controller.target_tracking_focus == _target_camera_focus:
-		camera_controller.target_tracking_focus = Callable()
-	if is_instance_valid(key_bindings) and key_bindings.target_shortcut_claims == _claims_target_key:
-		key_bindings.target_shortcut_claims = Callable()
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT] \
@@ -805,10 +717,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_DISABLED:
 		presented_hover = -1
 		if _nearby != null: _clear_nearby_interaction()
-		_clear_target_selection()
 		stop_detached_camera()
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
-		_clear_target_selection()
 		stop_detached_camera()
 		clear_binding_keys()
 		last_ctrl_state = -1

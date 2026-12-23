@@ -81,7 +81,7 @@ func _publish(stage: String, cut: bool, gate := -1) -> bool:
 			and (current.gate == gate if gate >= 0 else current.gate in [0, 9])
 			and not controller._alloy_cut_pending and controller.follow_valid(subject.position)
 			and state.turnDelta == 0.0 and state.tiltDelta == 0.0 and state.zoomImpulse == 0.0
-			and not controller._target_tracking_active and controller.alloy_follow_controls().is_empty(),
+			and "_target_tracking_active" not in controller and controller.alloy_follow_controls().is_empty(),
 			stage + " owner, gate or step " + str(current)): return false
 	if not controller.detached_view_active:
 		var eye := Vector3(current.eye[0], current.eye[2], -current.eye[1])
@@ -123,12 +123,33 @@ func _admit_subjects() -> bool:
 func _receive(id: int, point: Vector3) -> void:
 	world.motion.observe(id, {"position":point, "animation":0, "path":[]}, false, {}, false, true)
 
+func _control_gap() -> bool:
+	var motion: Dictionary = world.motion.objects[SUBJECT]
+	var previous: Vector3 = motion.render
+	world.receive_delta([], [], 0x7f000000)
+	if not _require(_alloy_renderer._controlled_focus(world, true) == null
+			and not _alloy_renderer._follow_ready and _alloy_renderer._fault.is_empty()
+			and is_same(world.motion.objects[SUBJECT], motion), "withdrawn control reused the old focus"): return false
+	if not _history(0, "control withdrawn"): return false
+	world.receive_delta([], [], SUBJECT)
+	if not _require(_alloy_renderer._controlled_focus(world, true) == previous,
+			"same-area control did not resume"): return false
+	if not _publish("control restored", false, 0): return false
+	# A real assigned player without a finite position still fails admission.
+	var invalid := Output.new()
+	motion.render = Vector3.INF
+	var rejected: bool = invalid._controlled_focus(world, true) == null and invalid._fault.contains("No controlled actor position")
+	motion.render = previous
+	invalid.free()
+	return _require(rejected, "invalid controlled actor position accepted")
+
 func _exercise(start: Vector3) -> bool:
 	if not _history(-1, "world startup") or not _admit_subjects(): return false
 	if not _publish("entry", true, 5): return false
 	var initial: Dictionary = controller.follow_state.state
 	if not _require(not initial.findClearView and initial.get("clearViewQueries", 0) in [1,2,3,4], "entry search"): return false
 	if not _publish("entry resume", false, 0) or not _publish("steady", false, 0): return false
+	if not _control_gap(): return false
 	if not _require(not controller.publish_alloy_camera(epoch, 45.0).is_empty(), "duplicate camera submission"): return false
 	var old_yaw: float = controller.follow_state.state.yaw
 	controller.orbit(Vector2(140, 10))
@@ -170,9 +191,7 @@ func _exercise(start: Vector3) -> bool:
 	world.motion.accept_stock_received_path(SUBJECT, {"path":[start], "reset":start + Vector3.RIGHT * 2})
 	world.apply_pose(SUBJECT)
 	if not _publish("authoritative path reset", true): return false
-	controller.target_tracking_focus = func():
-		_require(false, "Godot target tracking ran during native follow")
-		return world.instances[SUBJECT + 1].position
+	if not _require("target_tracking_focus" not in controller, "Godot tracking callback retained"): return false
 	if not _publish("legacy tracking unplugged", false): return false
 	_camera_command({"kind":"camera-attach", "objectId":SUBJECT + 1, "findClearView":false}, true)
 	if not _require(_follow_subject_id() == SUBJECT, "stale attachment"): return false
@@ -227,7 +246,6 @@ func _exercise(start: Vector3) -> bool:
 			"script did not resume after clear view"): return false
 	_camera_command({"kind":"camera-location", "mask":0})
 	_camera_command({"kind":"camera-attach", "objectId":SUBJECT, "findClearView":false})
-	controller.target_tracking_focus = Callable()
 	if not _publish("return from tracking", true) or not _publish("player held", false): return false
 	if not _require(_follow_subject_id() == SUBJECT and absf(controller.target.x - world.instances[SUBJECT].position.x) < 0.05,
 			"player did not regain native follow"): return false
@@ -426,6 +444,7 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 	_previous_follow = {}
 	_alloy_renderer._generation = epoch
 	world = World.new()
+	world.set_meta(&"alloy_world_output", true)
 	world.generation = epoch
 	world.area_id = epoch
 	world.catalog = catalog

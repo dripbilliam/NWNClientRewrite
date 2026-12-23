@@ -53,11 +53,6 @@ var last_follow_request := Transform3D.IDENTITY
 var last_follow_transform := Transform3D.IDENTITY
 var follow_transform_set := false
 var detached_view_active := false
-var target_tracking_focus: Callable
-var _target_tracking_active := false
-var _target_tracking_stock_view := Transform3D.IDENTITY
-var _tracking_eye := Vector3.INF
-var _target_tracking_stock_focus := Vector3.ZERO
 var _detached_follow_transform := Transform3D.IDENTITY
 var _detached_follow_fov := 45.0
 var follow_height := NAN
@@ -77,7 +72,7 @@ func notify_camera_cut() -> void:
 
 # Only consume a snap when the camera samples that actor's displayed pivot.
 func _observe_follow_subject(subject: Node3D) -> void:
-	if detached_view_active or _target_tracking_active: return
+	if detached_view_active: return
 	if _follow_owner != subject.get_instance_id():
 		_follow_owner = subject.get_instance_id()
 		_alloy_solved = false
@@ -358,31 +353,12 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 		var flags := int(follow_state.state.flags)
 		var policy := preload("res://systems/native_render/native_camera_obstruction.gd")
 		if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags) and CameraSceneQuery.available(obstruction_inputs.world):
-			var previous := _detached_follow_transform.origin if detached_view_active else _target_tracking_stock_view.origin if _target_tracking_active else camera.global_position
+			var previous := _detached_follow_transform.origin if detached_view_active else camera.global_position
 			actor.obstruction = {"position":actor.position,"cameraPosition":[previous.x,-previous.z,previous.y],"flags":flags,"query":camera_obstruction_query.bind_query(obstruction_inputs.world)}
 	if not follow_state.update(actor,delta): return
 	var view := _follow_transform()
 	var center: Array = follow_state.state.focus
 	var follow_focus := Vector3(center[0], center[2], -center[1])
-	var was_tracking := _target_tracking_active
-	_target_tracking_active = false
-	if target_tracking_focus.is_valid() and not detached_view_active and follow_state.detached_view_allowed():
-		var focus_point: Variant = target_tracking_focus.call()
-		if focus_point is Vector3 and focus_point.is_finite():
-			_target_tracking_active = true
-			_target_tracking_stock_view = view
-			_target_tracking_stock_focus = follow_focus
-			view.origin += focus_point - follow_focus
-			follow_focus = focus_point
-			if actor.has("obstruction"):
-				var query: Callable = actor.obstruction.query
-				var origin := view.origin
-				var hit: Variant = query.call([focus_point.x, -focus_point.z, focus_point.y], [origin.x, -origin.z, origin.y])
-				if hit is Array and hit.size() == 3:
-					var point := Vector3(hit[0], hit[2], -hit[1])
-					view.origin = point.move_toward(focus_point, 0.05)
-			_tracking_eye = Vector3(view.origin.x, -view.origin.z, view.origin.y)
-	if was_tracking != _target_tracking_active and not detached_view_active: notify_camera_cut()
 	_apply_follow_view(view, follow_focus)
 
 # Mode 1 only accepts static BSP triangles. With no dynamic object IDs the
@@ -492,7 +468,7 @@ func _submit_alloy_camera(generation: int, stock_fov: float) -> String:
 	var p: Array = follow_state.state.position
 	var orientation: Array = follow_state.state.quaternion
 	if p.size() != 3 or orientation.size() != 4: return "Invalid NWN follow camera"
-	var eye := _tracking_eye if _target_tracking_active else Vector3(p[0], p[1], p[2])
+	var eye := Vector3(p[0], p[1], p[2])
 	return ClassDB.class_call_static(&"NwnAlloy", &"camera", generation,
 		eye.x, eye.y, eye.z, orientation[0], orientation[1], orientation[2], orientation[3], effective_profile_fov(stock_fov), int(_alloy_cut_pending))
 
@@ -502,8 +478,8 @@ func follow_valid(position: Vector3) -> bool:
 		if not _alloy_solved or not is_instance_id_valid(_follow_owner) or not alloy_follow_error.is_empty(): return false
 		var subject := instance_from_id(_follow_owner) as Node3D
 		return is_instance_valid(subject) and subject.position == position and camera.global_transform.is_finite()
-	var view := _detached_follow_transform if detached_view_active else _target_tracking_stock_view if _target_tracking_active else camera.global_transform
-	var follow_focus := _target_tracking_stock_focus if _target_tracking_active else target
+	var view := _detached_follow_transform if detached_view_active else camera.global_transform
+	var follow_focus := target
 	var direction := (follow_focus-view.origin).normalized()
 	if follow_state.has_adjusted_profile_focus():
 		return follow_state.profile_following(position) and -view.basis.z.dot(direction) > 0.999
@@ -512,7 +488,6 @@ func follow_valid(position: Vector3) -> bool:
 
 func configure(value: Camera3D, focus: Vector3) -> void:
 	camera = value
-	_target_tracking_active = false
 	follow_transform_set = false
 	target = focus
 	home = camera.global_transform

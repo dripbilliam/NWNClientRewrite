@@ -429,15 +429,6 @@ func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1) -> Dicti
 	if segment.is_empty(): return {}
 	return pick_from_segment(segment, excluded_entity)
 
-func alloy_sight_clear(start: Vector3, end: Vector3, doors: Array) -> bool:
-	if not _alloy_surface_ready(): return false
-	var hit := [Vector3.ZERO, -1]
-	var reply: String = ClassDB.class_call_static(&"NwnAlloy", &"cast_sight", _walk_generation,
-			Vector3(start.x, -start.z, start.y), Vector3(end.x, -end.z, end.y), doors, hit)
-	if reply == "miss": return true
-	if not reply.is_empty(): push_error("Alloy sight query failed • " + reply)
-	return false
-
 # CX compares world and object hits in the same native segment.
 func pick_from_segment(segment: PackedVector3Array, excluded_entity: int) -> Dictionary:
 	alloy_ground_pending = true

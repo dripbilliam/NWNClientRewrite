@@ -1,5 +1,4 @@
 extends "res://systems/native_data/menu_definition.gd"
-const TargetOptions = preload("res://systems/native_data/target_selection_options.gd")
 const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
 const CameraProfileEditor = preload("res://systems/native_data/camera_profile_editor.gd")
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
@@ -131,13 +130,6 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 					help_check("nearby_interaction_enabled_toggle", "Enable nearby interaction shortcuts",
 						"Bind keys or Mouse 4/5 to use or cycle nearby targets. Using a target sends the same request as a click."),
 				] + NearbyOptions.definition())),
-			] + ([] if alloy_interact else [
-				control("column", "enhancements_targeting", {"name": "Target selection"}, [
-					label("Target selection"),
-					help_check("target_selection_enabled_toggle", "Enable target selection shortcuts",
-						"Adds separate shortcuts for cycling, clearing and locking targets. Held Tab continues to highlight the world."),
-				] + TargetOptions.definition()),
-			]) + [
 				control("column", "enhancements_camera", {"name": "Camera controls"}, [
 					label("Camera controls"),
 				] + ([label("Camera profiles, steering and free camera are in CX settings.")] if alloy_interact else [

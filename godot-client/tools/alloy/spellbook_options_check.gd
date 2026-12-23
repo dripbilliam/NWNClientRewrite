@@ -64,8 +64,7 @@ func _run() -> void:
 		and not settings.stock_values().has(sort_key) and not settings.stock_edit_originals.has(sort_key)
 		and not options._draft.defaults.has(sort_key) and not options._draft.setters.has(sort_key),
 		"Staged obsolete spell sorting")
-	_check(not Settings.TargetOptions.DISPLAYS.has("quickcast")
-		and not Settings.TargetOptions.clean({"quickcast":true}).has("quickcast")
+	_check("target_options" not in settings and not settings.has_method("set_target_selection")
 		and not fields.has("client/target_selection_quickcast"), "Old target selector still claims Quickcast")
 	options._action(sort_key, true)
 	options._action("client/target_selection_quickcast", false)
