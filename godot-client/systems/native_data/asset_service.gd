@@ -35,7 +35,6 @@ const TextureController=preload("res://systems/native_data/native_texture_contro
 const ArturoSource=preload("res://systems/native_data/native_texture_arturo_source.gd")
 const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
 const SharedAnimation=preload("res://systems/native_data/shared_animation_preparation.gd")
-const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const RESOURCE_ALIAS_IDENTITY := "resource_alias_identity"
 const MODEL_SCOPE := "cx_model_scope_v1"
 const ALLOY_ACTOR_MATERIALS := "alloy_actor_materials"
@@ -54,7 +53,6 @@ var prework_read:=true
 var status_only:=false # Preparation jobs keep/dispose large model graphs on workers.
 var skin_preparation_enabled:=SkinPreparation.configured_enabled()
 var prepared_write_lease:=false
-var native_draw_cache_lease:=false
 var catalog
 var epoch := 0
 var serial := 0
@@ -103,14 +101,12 @@ func _bind_completion_pool() -> void:
 		if ancestor.has_meta("native_publication_pool"):completion_pool=ancestor.get_meta("native_publication_pool")
 		ancestor=ancestor.get_parent()
 func _refresh_processing() -> void:
-	# The process-owned draw-cache driver maintains its leases independently.
 	# Only this service's queued/running jobs need per-frame completion polling.
 	set_process(not closed and (not pending.is_empty() or not running.is_empty()))
 func configure(source) -> void:
 	retire_scope(); catalog = source; closed = false
 	_bind_completion_pool()
 	if CacheWrites.configured_enabled() and not prepared_write_lease: CacheWrites.acquire(); prepared_write_lease=true
-	if NativeDrawCache.enabled() and not native_draw_cache_lease:NativeDrawCache.acquire();native_draw_cache_lease=true
 
 # CX owns authored LOD selection. Gameplay preparation only needs its primary
 # name. Keep that logical resref intact for the catalog's one typed alias hop.
@@ -184,6 +180,9 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	# Terrain, static objects and their nested references share one physical
 	# geometry policy. CX owns all their animation, lighting and draw data.
 	var alloy_tile := owned_options.has(ALLOY_STATIC_GEOMETRY)
+	if decoder == "static-model" and not alloy_tile and not (status_only and prework_write):
+		failure = "Live static models require Alloy gameplay geometry"
+		return -1
 	if alloy_tile:
 		if not owned_options.get(ALLOY_STATIC_GEOMETRY) is bool or not owned_options[ALLOY_STATIC_GEOMETRY] \
 				or decoder != "static-model" or not owned_options[MODEL_SCOPE] \
@@ -433,9 +432,6 @@ func _work(job: Dictionary) -> void:
 			if shared_animation_preparation_enabled: attach_shared_rig(job,result,phases)
 			else: result.value.rig_asset=rig_data(result.value,result.animation_sources,str(job.cache_directory))
 		phases.rig_ms=(Time.get_ticks_usec()-phase_began)/1000.0
-		# Start the exact-cohort optional read before texture/prework work. Its
-		# owned thread joins on this asset worker at publish_result, never main.
-		if native_draw_cache_lease and not job.options.has(ALLOY_ACTOR_MATERIALS) and not job.options.has(ALLOY_STATIC_GEOMETRY):NativeDrawCache.begin_on_worker(job,result)
 		phase_began=Time.get_ticks_usec()
 		if job.options.has(ALLOY_STATIC_GEOMETRY) and str(result.error).is_empty():
 			result[ALLOY_STATIC_GEOMETRY] = true
@@ -1055,9 +1051,6 @@ func publish_result(job: Dictionary,result: Dictionary) -> void:
 		upload_stats.merge({"enabled":true,"thread":OS.get_thread_caller_id(),"cpu_ms":upload_ms,"maximum_job_bytes":RasterUpload.MAX_JOB_BYTES});upload_phases.raster_upload_preparation=upload_stats;result.phases=upload_phases
 	if not native_materials and not job.status_only:
 		_publish_enhanced_material_sources(job, result)
-		if native_draw_cache_lease:
-			var draw_began:=Time.get_ticks_usec();NativeDrawCache.attach_on_worker(job,result)
-			result.worker_ms=float(result.get("worker_ms",0.0))+(Time.get_ticks_usec()-draw_began)/1000.0
 	var packet:=result
 	if job.status_only:
 		packet={}
@@ -1079,15 +1072,6 @@ func bundle_content(result: Dictionary) -> Dictionary:
 	var content: Dictionary={}
 	for field in ["value","sha256","animation_sources","animation_view_identity","textures","dependencies","missing_textures","prework_inputs",ALLOY_ACTOR_MATERIALS,ALLOY_STATIC_GEOMETRY]:
 		if result.has(field): content[field]=result[field]
-	# Normal saves occur before runtime attachment. Also keep this helper safe
-	# for later consumers saving an already-delivered result.
-	if result.has("native_draw_cache") and content.get("value") is Dictionary:
-		var model: Dictionary=content.value.duplicate();var nodes: Array=model.nodes.duplicate();model.nodes=nodes
-		for index in nodes.size():
-			if not nodes[index].get("mesh",{}).has("native_draw_buffers"):continue
-			var row: Dictionary=nodes[index].duplicate();var mesh: Dictionary=row.mesh.duplicate()
-			mesh.erase("native_draw_buffers");row.mesh=mesh;nodes[index]=row
-		content.value=model
 	return content
 func attach_shared_rig(job: Dictionary,result: Dictionary,phases: Dictionary) -> void:
 	if not shared_animation_preparation_enabled or not result.get("value",{}).has("animations"): return
@@ -1390,9 +1374,7 @@ func _process(_delta: float) -> void:
 	_profile_process(_delta)
 	Timing.finish("callback_assets",began)
 func _profile_process(_delta: float) -> void:
-	var phase_began:=Timing.begin()
-	if native_draw_cache_lease:NativeDrawCache.poll()
-	Timing.finish("asset_completion_draw_cache_poll_ms",phase_began)
+	var phase_began: int
 	Timing.count("count_asset_workers",running.size()); Timing.count("count_asset_queued",pending.size())
 	if _consuming_completions:completion_stats.reentrant+=1;return
 	_consuming_completions=true
@@ -1508,5 +1490,4 @@ func close() -> void:
 	running.clear(); mutex.lock(); results.clear(); mutex.unlock()
 	catalog = null
 	if prepared_write_lease: prepared_write_lease=false; CacheWrites.release()
-	if native_draw_cache_lease:native_draw_cache_lease=false;NativeDrawCache.release()
 func _exit_tree() -> void: close()

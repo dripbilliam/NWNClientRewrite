@@ -88,9 +88,10 @@ func _run() -> void:
 	await _request(native, "actor-model", {"alloy_emitter_owner":false, Assets.MODEL_SCOPE:false})
 	await _request(stale, "actor-model", {})
 	await _request(native, "actor-model", {}, true)
-	await _request(native, "static-model", {})
-	await _request(ordinary, "static-model", {})
-	await _request(native, "static-model", {}, true)
+	var geometry := {Assets.ALLOY_STATIC_GEOMETRY:true}
+	await _request(native, "static-model", geometry)
+	_check(ordinary.request("auditflame", 2002, "static-model", {}) < 0, "unscoped static worker")
+	await _request(native, "static-model", geometry, true)
 	await _request(ordinary, "actor-model", {}, true)
 	_check(ui.request("auditflame", 2002, "gui-icon-v1", {}) == -1, "retired icon decoder")
 	_check(ui.request("auditflame", 2002, "actor-model", {"icon_descriptor":["audit"]}) == -1, "retired icon request")

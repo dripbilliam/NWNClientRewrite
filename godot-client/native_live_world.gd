@@ -385,7 +385,6 @@ func steady_world_observation(ready: bool) -> Dictionary:
 	# The host writes these live gauges to its performance log. Preserve the
 	# feature-selection witness in case its first ready observation was coalesced.
 	const Template = preload("res://systems/native_render/model_template.gd")
-	const DrawCache = preload("res://systems/native_render/native_draw_cache_runtime.gd")
 	var state := {
 		"area_id": world.area_id, "generation": world.generation, "controlled_id": world.controlled_id,
 		"ready": ready, "admission_ready": world.ready_for_admission(),
@@ -395,8 +394,6 @@ func steady_world_observation(ready: bool) -> Dictionary:
 		"drive_collision_configuration": world.drive_collision_selection_snapshot(),
 		"pool": {"template_construction": Template.construction_totals()}
 	}
-	if DrawCache.enabled():
-		state.pool.native_draw_cache = DrawCache.snapshot()
 	state.focus_lighting = world.focus_lighting.snapshot() if is_instance_valid(world.focus_lighting) else {}
 	state.render_core_counters = preload("res://systems/native_render/native_feature_report.gd").feature_totals()
 	state.placeable_lights = world.placeable_lights.snapshot() if is_instance_valid(world.placeable_lights) else {}

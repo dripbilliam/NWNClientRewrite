@@ -7,10 +7,10 @@ const streamed=Object.freeze([
  '--base-scenery-stream=continuous',
  '--model-template=recipe'
 ]);
-const names=new Set(['loading-pipeline','shared-animation-preparation','native-draw-cache','native-draw-cache-gib']);
+const names=new Set(['loading-pipeline','shared-animation-preparation']);
 
 function rejectRetiredSceneryOption(name){
- if(name==='static-scenery'||name==='base-scenery-draw')throw Error('Retired Godot scenery option --'+name);
+ if(['static-scenery','base-scenery-draw','native-draw-cache','native-draw-cache-gib'].includes(name))throw Error('Retired Godot scenery option --'+name);
 }
 
 function resolveNativeLoadingPipeline(argv=[]){
@@ -29,19 +29,11 @@ function resolveNativeLoadingPipeline(argv=[]){
  const animation=options.has('shared-animation-preparation')?options.get('shared-animation-preparation'):'false';
  if(animation!==null&&!['true','false'].includes(animation))throw Error('Invalid shared animation preparation switch');
  const sharedAnimation=animation===null||animation==='true';
- const cache=options.has('native-draw-cache')?options.get('native-draw-cache'):'off';
- if(cache!==null&&!['prepared','off'].includes(cache))throw Error('Invalid native draw cache switch');
- const nativeDrawCache=cache===null||cache==='prepared';
- const rawBudget=options.get('native-draw-cache-gib');
- if(options.has('native-draw-cache-gib')&&!nativeDrawCache)throw Error('Native cache budget requires the native draw cache');
- const budget=options.has('native-draw-cache-gib')?Number(rawBudget):25;
- if((options.has('native-draw-cache-gib')&&(typeof rawBudget!=='string'||!/^[1-9][0-9]*$/.test(rawBudget)))||!Number.isSafeInteger(budget)||budget<25||budget>1024)throw Error('Native cache budget must be an integer from 25 to 1024 GiB');
  const args=pipeline==='ordinary'?[]:pipeline==='packed'?['--model-template=packed']:[...streamed];
  if(sharedAnimation)args.push('--shared-animation-preparation=true');
- if(nativeDrawCache)args.push('--native-draw-cache=prepared','--native-draw-cache-gib='+budget);
  return {
   arguments:args,
-  summary:{pipeline,selection:options.has('loading-pipeline')?'explicit':'default',shared_animation_preparation:sharedAnimation,native_draw_cache:nativeDrawCache,native_cache_gib:budget,native_cache_budget_explicit:options.has('native-draw-cache-gib'),scope:'Optional native loading configuration only; ordinary preserves existing defaults; no rendering or asset I/O in the host'}
+  summary:{pipeline,selection:options.has('loading-pipeline')?'explicit':'default',shared_animation_preparation:sharedAnimation,scope:'Optional native loading configuration only; ordinary preserves existing defaults; no rendering or asset I/O in the host'}
  };
 }
 

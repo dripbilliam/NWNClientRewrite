@@ -224,38 +224,6 @@
       "bare": "true"
     },
     {
-      "name": "native-draw-cache",
-      "target": "native",
-      "default": "off",
-      "choices": [
-        "off",
-        "prepared"
-      ],
-      "owner": "systems/native_render/native_draw_cache_runtime.gd",
-      "description": "Optional converted static-model geometry files, produced on demand.",
-      "status": "selectable",
-      "powershell": "NativeDrawCache",
-      "forwarder": "loading",
-      "bare": "prepared"
-    },
-    {
-      "name": "native-draw-cache-gib",
-      "target": "native",
-      "default": "25",
-      "choices": null,
-      "owner": "systems/native_data/prepared_resource_store.gd",
-      "description": "Committed converted-geometry payload limit in GiB; no up-front allocation.",
-      "status": "selectable",
-      "powershell": "NativeCacheGiB",
-      "forwarder": "loading",
-      "type": "integer",
-      "minimum": 25,
-      "maximum": 1024,
-      "requires": {
-        "native-draw-cache": "prepared"
-      }
-    },
-    {
       "name": "base-scenery-owner",
       "target": "native",
       "default": "original",

@@ -39,9 +39,11 @@ test('Alloy accepts loading selections without Godot scenery batching',()=>{
  assert.match(launcher,/\[ValidateSet\('ordinary','streamed'\)\]\[string\]\$LoadingPipeline/);
  const {features}=require('../systems/native_data/client_feature_registry.json');
  assert.deepEqual(features.find(row=>row.name==='loading-pipeline').choices,['ordinary','packed','streamed']);
- assert.equal(features.some(row=>['static-scenery','base-scenery-draw'].includes(row.name)),false);
+ assert.equal(features.some(row=>['static-scenery','base-scenery-draw','native-draw-cache','native-draw-cache-gib'].includes(row.name)),false);
+ assert.doesNotMatch(launcher,/NativeDrawCache|NativeCacheGiB/i);
+ assert.match(launcher,/\[switch\]\$SharedAnimationPreparation,/);
  for(const parse of [validateHostOptions,resolvePerformanceOptions,resolveNativeLoadingPipeline]){
-  for(const option of ['static-scenery=merged','static-scenery=batched','base-scenery-draw=merged'])
+  for(const option of ['static-scenery=merged','static-scenery=batched','base-scenery-draw=merged','native-draw-cache','native-draw-cache=prepared','native-draw-cache-gib=25'])
    assert.throws(()=>parse(['--'+option]),/Retired Godot scenery option/);
   for(const value of ['static-merged','base-merged','merged'])
    assert.throws(()=>parse(['--loading-pipeline='+value]),/Invalid .*loading[ -]pipeline/);

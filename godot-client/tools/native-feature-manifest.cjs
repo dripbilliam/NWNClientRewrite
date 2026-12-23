@@ -71,7 +71,7 @@ function verifyNativeObservation(manifest,observation,{requireObservedThread=fal
  return {status:errors.length?'rejected':thread==='pending'?'pending':'observed',errors};
 }
 function worldSelection(state,scope){
- return {scope:structuredClone(scope),collision:state.drive_collision_configuration?structuredClone(state.drive_collision_configuration):{effective:'unavailable',reason:'No collision owner observation supplied'},renderCoreCounters:state.render_core_counters?structuredClone(state.render_core_counters):null,modelConstruction:state.pool?.template_construction?structuredClone(state.pool.template_construction):null,cache:state.pool?.native_draw_cache?structuredClone(state.pool.native_draw_cache):null};
+ return {scope:structuredClone(scope),collision:state.drive_collision_configuration?structuredClone(state.drive_collision_configuration):{effective:'unavailable',reason:'No collision owner observation supplied'},renderCoreCounters:state.render_core_counters?structuredClone(state.render_core_counters):null,modelConstruction:state.pool?.template_construction?structuredClone(state.pool.template_construction):null};
 }
 function verifyWorldSelection(manifest,selection){
  const errors=[];

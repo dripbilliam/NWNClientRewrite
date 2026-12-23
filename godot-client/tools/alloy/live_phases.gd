@@ -184,7 +184,7 @@ func _profile() -> Dictionary:
 		"world_stream_priority_ms", "world_adoption", "world_inflight_capture_ms", "world_pending_plan_ms",
 		"world_combat_update_ms", "world_motion_finish_ms", "world_readiness_and_borders_ms",
 		"light_history_registry", "light_history_solver", "light_history_publication",
-		"asset_completion_draw_cache_poll_ms", "asset_completion_worker_join_ms",
+		"asset_completion_worker_join_ms",
 		"asset_completion_consumer_ms", "asset_completion_pump_ms",
 		"effect_sources_ms", "effect_records_ms", "effect_queue_ms", "effect_visual_update_ms"])
 	for row in _profile_rows:

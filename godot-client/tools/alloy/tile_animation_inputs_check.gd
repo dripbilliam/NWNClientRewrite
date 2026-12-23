@@ -128,23 +128,14 @@ func _request(service: Assets, model: String, options: Dictionary, warm := false
 	_check(data.nodes.any(func(row): return row.get("mesh", {}).get("textures", []) == ["auditpaint"] and \
 		row.mesh.indices.size() == 3 and row.mesh.vertices.size() == 9),
 		"retained the original triangle and authored bitmap name")
-	if options.has(Assets.ALLOY_STATIC_GEOMETRY):
-		_check(result.get(Assets.ALLOY_STATIC_GEOMETRY) == true \
-			and not result.has("textures") and not result.has("emitter_textures"), "CX tile and emitter ownership")
-		_check(not data.nodes.any(func(row): return row.mesh.has("native_upload") or row.get("skin", {}).has("native_upload")) \
-			and not result.get("timings", {}).has("mesh_preparation"), "Godot mesh or skin upload prepared")
-		for field in ["animations", "native_ascii_preparation", "rig_asset"]:
-			_check(not data.has(field), "unexpected Godot " + field)
-		_check(not result.has("animation_sources") and not result.has("animation_view_identity") and
-			not result.phases.has("shared_rig_preparation"), "no clip sources or rig work")
-	else:
-		_check(result.get("textures", {}).get("auditpaint", {}).has("value") and \
-			data.nodes.any(func(row): return row.mesh.get("native_upload", {}).has("pick_bounds")),
-			"ordinary static model retains material and upload preparation")
-		var clips: Array = data.get("animations", [])
-		_check(not result.has(Assets.ALLOY_STATIC_GEOMETRY) and data.has("rig_asset") and clips.size() == 1 and
-			clips[0].name == "animloop01" and clips[0].tracks.size() == 1 and clips[0].emitter_tracks.size() == 1,
-			"ordinary static-model still prepares the rig and both tracks")
+	_check(result.get(Assets.ALLOY_STATIC_GEOMETRY) == true \
+		and not result.has("textures") and not result.has("emitter_textures"), "CX tile and emitter ownership")
+	_check(not data.nodes.any(func(row): return row.mesh.has("native_upload") or row.get("skin", {}).has("native_upload")) \
+		and not result.get("timings", {}).has("mesh_preparation"), "Godot mesh or skin upload prepared")
+	for field in ["animations", "native_ascii_preparation", "rig_asset"]:
+		_check(not data.has(field), "unexpected Godot " + field)
+	_check(not result.has("animation_sources") and not result.has("animation_view_identity") and
+		not result.phases.has("shared_rig_preparation"), "no clip sources or rig work")
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -180,16 +171,14 @@ func _run() -> void:
 		"disabled static geometry request")
 	_check(native.request("audittile", 2002, "static-model", TILE.merged({"stock_retained_shadow_topology":true})) == -1,
 		"Godot shadow topology request")
-	# Same catalog and emitter owner, with and without the terrain option.
-	# Reverse the order on a second model to expose decoder-cache crossover.
-	await _request(other, "audittile", {})
+	# Identical source identities must not let an unowned request hit a warm cache.
+	_check(other.request("audittile", 2002, "static-model", {}) < 0, "unstamped cold job accepted")
 	await _request(native, "audittile", TILE)
 	await _request(native, "audittile", TILE, true)
 	await _request(native, "auditdeck", TILE)
-	await _request(other, "auditdeck", {})
-	await _request(other, "audittile", {}, true)
-	await _request(ordinary, "audittile", {})
-	await _request(ordinary, "audittile", {}, true)
+	_check(other.request("auditdeck", 2002, "static-model", {}) < 0, "unstamped warm job accepted")
+	_check(ordinary.request("audittile", 2002, "static-model", {}) < 0, "unscoped static job accepted")
+	_check(other.serial == 0 and ordinary.serial == 0, "unowned jobs reached the worker")
 	for fault in ["unstamped", "rig", "clips", "sources", "mesh", "skin"]:
 		native.corrupt = fault
 		await _request(native, "audittile", TILE, true, "ownership mismatch")
