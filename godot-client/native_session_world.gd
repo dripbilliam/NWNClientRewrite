@@ -2497,8 +2497,7 @@ func configure_world_input() -> void:
 			world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
 			apply_nearby_interaction_preferences()
 			world_input.configure_target_selection(target_selection_context, nearby_interaction_object, gameplay_ui.controls,
-				gameplay_ui.desktop.art, gameplay_ui.text, str(args.get("menu-layout", "user://native-menu-layout.cfg")),
-				target_selection_sight_clear)
+				gameplay_ui.desktop.art, gameplay_ui.text, str(args.get("menu-layout", "user://native-menu-layout.cfg")))
 			apply_target_selection_preferences()
 			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 			apply_detached_camera_preference(render_settings.detached_camera_enabled)
@@ -2565,11 +2564,6 @@ func target_selection_context() -> Dictionary:
 	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
 		"area_id": world.area_id, "actor_id": world.controlled_id, "position": position,
 		"input_allowed": input_allowed, "camera_allowed": input_allowed and gameplay_ui.desktop.target.is_empty()}
-
-func target_selection_sight_clear(from: Vector3, to: Vector3) -> bool:
-	if not is_instance_valid(controller) or not controller.CameraSceneQuery.available(world): return false
-	var query: Callable = controller.camera_obstruction_query.bind_query(world)
-	return query.call([from.x, -from.z, from.y], [to.x, -to.z, to.y]) == null
 
 func apply_nearby_interaction_preferences() -> void:
 	if render_settings.alloy_interact: return

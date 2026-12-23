@@ -214,7 +214,6 @@ func _run() -> void:
 	_world.area_id = AREA_ID
 	_world.generation = GENERATION
 	_world.set_meta(&"alloy_world_output", true)
-	_world.pool.picking = true
 	_world.pool.cooperative_templates = true
 	root.add_child(_registry)
 	root.add_child(_world)
@@ -226,7 +225,7 @@ func _run() -> void:
 		_world.receive_delta([], _world.instances.keys(), -1)
 		_check(_world.instances.is_empty() and _world.installed.is_empty() and _world.alloy_creature_models.is_empty()
 			and _world.combat.rigs.targets.is_empty() and _world.motion.objects.is_empty()
-			and _registry.native_owners.is_empty() and _registry.native_bodies.is_empty(), "equipment retirement")
+			and _registry.native_owners.is_empty() and "native_bodies" not in _registry, "equipment retirement")
 		_equipment_removed()
 	_world.close()
 	_world.free()

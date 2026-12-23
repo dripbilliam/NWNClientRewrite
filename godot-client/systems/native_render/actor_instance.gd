@@ -406,7 +406,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		if not source_facts.is_empty(): provenance.back().pick_geometry = geometry
 	else:
 		mesh.mesh = geometry
-		if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape", geometry.get_meta("native_pick_shape"))
 		mesh.set_meta("native_pick_geometry", geometry.get_meta("native_pick_geometry"))
 		var raster: Dictionary = {}
 		var texture_name := primary_raster_name(row)

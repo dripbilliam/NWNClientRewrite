@@ -144,16 +144,13 @@ func _admission(grid: Grid, expected: bool) -> bool:
 	world.free()
 	return accepted == expected
 
-func _check_ground_click(picks: Registry, camera: Camera3D) -> void:
+func _check_ground_click(picks: Registry, camera: Camera3D, surface: Surface) -> void:
 	# Use the submitted CX camera and the actual input dispatch. The UI has
 	# no presented window in this process, so supply its physical pixel size.
 	var output := Output.new()
 	var requests := []
 	var actions := []
 	var misses := []
-	picks.bind_alloy_pointer(func(_camera: Camera3D, pixel: Vector2):
-		requests.append(pixel)
-		return output._pick_pixel(_cx_generation, pixel, Transform2D.IDENTITY, Vector2i(800,600)))
 	var pointer := preload("res://systems/world_input.gd").new()
 	root.add_child(pointer)
 	pointer.set_physics_process(false)
@@ -171,53 +168,67 @@ func _check_ground_click(picks: Registry, camera: Camera3D) -> void:
 		pointer._pointer_step(0)
 	var original := camera.global_transform
 	camera.global_transform = Transform3D.IDENTITY
+	# A missing pointer or unavailable area is not a world miss. Neither may
+	# clear a selection or send a movement request through ground_miss.
+	pointer.selected = 8
+	pointer.hud.current_id = 8
 	press.call()
-	_expect(requests.size() == 1 and misses.is_empty() and actions.size() == 1 and actions[0].id == -1
+	_expect(not picks.alloy_pointer_bound and picks.pointer_segment(camera, Vector2(400,300)).is_empty()
+		and picks.pick(camera, Vector2(400,300)).is_empty() and pointer.pending_button == 0
+		and pointer.selected == 8 and pointer.hud.current_id == 8 and actions.is_empty() and misses.is_empty(),
+		"unbound pointer acted on a Godot camera ray")
+	picks.bind_alloy_pointer(func(_camera: Camera3D, pixel: Vector2):
+		requests.append(pixel)
+		return output._pick_pixel(_cx_generation, pixel, Transform2D.IDENTITY, Vector2i(800,600)))
+	picks.register_walkmesh(null)
+	press.call()
+	_expect(requests.size() == 1 and picks.alloy_ground_pending and actions.is_empty() and misses.is_empty()
+		and pointer.pending_button == 0 and pointer.selected == 8 and pointer.hud.current_id == 8,
+		"withdrawn ground generated a click or a miss")
+	picks.register_walkmesh(surface)
+	press.call()
+	_expect(requests.size() == 2 and not picks.alloy_ground_pending and misses.is_empty() and actions.size() == 1 and actions[0].id == -1
 		and actions[0].position.distance_to(Vector3(X,3,-7)) < 0.001, "native ramp click " + str(actions))
 	var error: String = ClassDB.class_call_static(Output.BACKEND, &"camera", _cx_generation,
 		-5.0, 7.0, 20.0, 1.0, 0.0, 0.0, 0.0, 45.0, 0)
 	_expect(error.is_empty(), "off-grid camera " + error)
 	press.call()
-	_expect(requests.size() == 2 and actions.size() == 1 and misses.size() == 1
+	_expect(requests.size() == 3 and not picks.alloy_ground_pending and actions.size() == 1 and misses.size() == 1
 		and is_equal_approx(misses[0][0].x, -5.0), "real miss did not retain the CX segment")
 	camera.global_transform = original
 	picks.bind_alloy_pointer(Callable())
+	press.call()
+	_expect(requests.size() == 3 and actions.size() == 1 and misses.size() == 1 and pointer.pending_button == 0
+		and picks.pointer_segment(camera, Vector2(400,300)).is_empty(), "withdrawn pointer dispatched another action")
 	pointer.free()
 	output.free()
 
-func _target_priority(picks: Registry, camera: Camera3D, point: Vector3) -> void:
-	# The landing must hide a target on the floor below and allow one above it.
-	var target := StaticBody3D.new()
-	target.collision_layer = Registry.TARGET_LAYER
-	target.collision_mask = 0
-	target.set_meta("entity_id",8)
-	var shape := CollisionShape3D.new()
-	shape.shape = BoxShape3D.new()
-	target.add_child(shape)
-	picks.add_child(target)
-	picks.entities[8] = {"eligible":true,"type":5}
-	picks.native_bodies[8] = [target]
-	var pixel := camera.unproject_position(point)
-	var at_floor := camera.project_ray_normal(pixel)
-	target.position = point+at_floor
-	await physics_frame
-	await physics_frame
-	var behind := picks.pick(camera,pixel)
-	_expect(behind.get("id") == -1 and behind.position.distance_to(point) < 0.001,
-		"selected target through upper landing " + str(behind))
-	target.position = point-at_floor
-	await physics_frame
-	await physics_frame
-	_expect(picks.pick(camera,pixel).get("id") == 8, "missed target on landing")
-	_expect(picks.pick(camera,pixel,8).get("id") == -1, "excluded target hid ground")
-	picks.entities[8].type = 7
-	target.position = point+Vector3.DOWN*0.5
-	await physics_frame
-	await physics_frame
-	_expect(picks.pick(camera,pixel).get("id") == 8, "lost coplanar transition trigger")
-	picks.native_bodies.erase(8)
-	picks.entities.erase(8)
-	target.free()
+func _landing_pick(mask: int, owners: Array, expected: int, height: float, label: String) -> void:
+	var hit := [Vector3.INF, -2]
+	var error: String = ClassDB.class_call_static(Output.BACKEND, &"pick_world", _cx_generation,
+		mask, Vector3(X,13,8), Vector3(X,13,0), owners, hit)
+	_expect(error.is_empty() and hit[1] == expected and hit[0].is_equal_approx(Vector3(X,13,height)),
+		label + " " + error + " " + str(hit))
+
+func _target_priority(surface: Surface) -> void:
+	# Exercise the live CX picker at the original landing. Prove the test
+	# polygon can be hit by itself before testing occlusion and eligibility.
+	var triggers := 1 << 30
+	var mask: int = StockDmScenePick.walk_mask(surface.table) | triggers
+	var indices := PackedInt32Array([0,1,2])
+	for height in [3.0, 5.0, 4.0]:
+		var points := PackedVector3Array([Vector3(X-1,12,height), Vector3(X+1,12,height), Vector3(X,14,height)])
+		var error: String = ClassDB.class_call_static(Output.BACKEND, &"trigger_create", _cx_generation, 8, points, indices)
+		if not _expect(error.is_empty(), "landing trigger admission " + error): return
+		_landing_pick(triggers, [8], 8, height, "landing trigger alone")
+		if height < 4.0:
+			_landing_pick(mask, [8], -1, 4.0, "selected target through upper landing")
+		else:
+			_landing_pick(mask, [8], 8, height, "missed elevated or coplanar transition")
+		_landing_pick(mask, [], -1, 4.0, "excluded target hid ground")
+		error = ClassDB.class_call_static(Output.BACKEND, &"trigger_remove", _cx_generation, 8)
+		if not _expect(error.is_empty(), "landing trigger withdrawal " + error): return
+		_landing_pick(mask, [8], -1, 4.0, "retired landing trigger survived")
 
 func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	var terrain := grid.terrain
@@ -270,15 +281,19 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	camera.rotation.x = -PI / 2.0
 	camera.position = Vector3(X,20,-7)
 	picks.register_walkmesh(surface)
-	await physics_frame
-	await physics_frame
+	_expect("native_bodies" not in picks and "cpu_faces" not in picks and not picks.has_method("_collision")
+		and not picks.has_method("_import_faces") and not picks.has_method("adopt_entities")
+		and picks.find_children("*", "CollisionObject3D", true, false).is_empty()
+		and picks.find_children("*", "CollisionShape3D", true, false).is_empty(), "legacy Godot pointer owner")
 	for sample in [[0.5,0.0],[1.5,0.25],[3.25,1.125],[5.0,2.0],[8.0,3.5],[9.95,4.0],[10.0,4.0],[10.05,4.0],[11.25,4.0],[13.0,4.0]]:
 		var p := Vector3(X,sample[0],sample[1])
 		var local := Vector3(p.x,p.z,-p.y)
 		_expect(absf(surface.height(p,-100.0) - p.z) < 0.001, "walk height " + str(p))
 		_expect(surface.material_at(local) == (3 if p.y == 13 else 4), "footstep surface " + str(p))
-		var pick := picks.pick(camera,camera.unproject_position(local))
-		_expect(pick.get("id") == -1 and pick.position.distance_to(local) < 0.002, "floor pick " + str(p) + " " + str(pick))
+		var segment := PackedVector3Array([Vector3(p.x, p.y, 12), Vector3(p.x, p.y, -1)])
+		var pick := picks.pick_from_segment(segment, -1)
+		_expect(not picks.alloy_ground_pending and pick.get("id") == -1 and pick.position.distance_to(local) < 0.002,
+			"floor pick " + str(p) + " " + str(pick))
 		var start := [p.x,p.y,12.0]
 		var end := [p.x,p.y,-1.0]
 		var trace := Trace.trace(grid,start,end,true)
@@ -295,13 +310,14 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	_expect(drive.clearance(surface,1,low,high,0.35,1.8,false) == 1, "ramp ascent")
 	_expect(drive.clearance(surface,1,high,low,0.35,1.8,false) == 1, "ramp descent")
 	var wall := Vector3(2.75,2,-5)
-	_expect(surface.material_at(wall) == 7 and picks.pick(camera,camera.unproject_position(wall)).is_empty(),
-		"nonwalkable side face accepted a floor pick")
+	var wall_ray := PackedVector3Array([Vector3(2.75,5,12), Vector3(2.75,5,-1)])
+	_expect(surface.material_at(wall) == 7 and picks.pick_from_segment(wall_ray, -1).is_empty()
+		and not picks.alloy_ground_pending, "nonwalkable side face accepted a floor pick")
 	_expect(drive.clearance(surface,1,Vector3(2.75,5,2),Vector3(2.75,13,4),0.35,1.8,false) != 1,
 		"traversed nonwalkable ramp side")
 	_expect(picks.stats.walkmesh_colliders == 0, "Godot floor shapes still connected")
 	var landing := Vector3(X,4,-13)
-	await _target_priority(picks,camera,landing)
+	_target_priority(surface)
 	_expect(picks.cast_ground(landing+Vector3.UP,landing+Vector3.UP*0.1) == null
 		and picks.cast_ground(landing,landing) == null, "ground beyond segment or empty ray")
 	var across: Variant = picks.cast_ground(Vector3(-15,12,-5),Vector3(24.54,-8,-5))
@@ -313,9 +329,11 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	var upward: Variant = picks.cast_ground(seam-Vector3.UP,seam+Vector3.UP)
 	_expect(downward is Vector3 and downward.distance_to(seam) < 0.000002 and upward == null and not picks.alloy_ground_pending,
 		"rotated landing seam " + str(downward) + " reverse " + str(upward))
-	_check_ground_click(picks, camera)
+	_check_ground_click(picks, camera, surface)
 	grid.retiring = true
-	_expect(picks.pick(camera,camera.unproject_position(landing)).is_empty(),"retired landing pick")
+	var retired_ray := PackedVector3Array([Vector3(X,13,8), Vector3(X,13,0)])
+	_expect(picks.pick_from_segment(retired_ray, -1).is_empty() and picks.alloy_ground_pending,
+		"retired landing pick")
 	_expect(picks.cast_ground(landing+Vector3.UP,landing-Vector3.UP) == null, "retiring ground cast")
 	_expect(CameraQuery.nearest([X,5,12],[X,5,-1],grid) == null, "retired camera query")
 	_retire_cx()

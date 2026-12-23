@@ -112,7 +112,6 @@ func _publish(catalog: CheckedCatalog, staged: bool, mixed: bool, warm: bool) ->
 	world.set_meta(&"alloy_world_output", true)
 	var pool := CheckedPool.new()
 	world.pool = pool
-	pool.picking = true
 	pool.cooperative_templates = staged
 	catalog.audit.lookups = 0
 	world.add_child(world.hub)

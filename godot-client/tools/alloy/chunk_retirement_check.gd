@@ -100,7 +100,6 @@ func _run() -> void:
 		_world.area_id = AREA_ID
 		_world.generation = generation
 		_world.set_meta(&"alloy_world_output", true)
-		_world.pool.picking = true
 		root.add_child(_world)
 		_world.set_process(false)
 		_chest_scale = 1.5

@@ -203,7 +203,6 @@ func _run() -> void:
 		var world := World.new()
 		root.add_child(world)
 		world.set_meta(&"alloy_world_output", true)
-		world.pool.picking = true
 		world.pool.cooperative_templates = staged
 		world.add_child(world.hub)
 		world.set_meta(&"native_reference_hub", world.hub)

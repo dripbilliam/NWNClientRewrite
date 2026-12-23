@@ -406,7 +406,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	placeable_lights=preload("res://systems/native_render/placeable_lights.gd").new(); add_child(placeable_lights); placeable_lights.configure(self,catalog,cache_path,area.get("placeableLights",[]))
 	# Selection shapes are lazy and instance eligibility is decided from the
 	# latest server state, independently of immutable shared render resources.
-	pool.picking=false
 	terrain=Terrain.new(); terrain.native_tile_order=true; add_child(terrain)
 	var entry_position: Variant=entry.get("position")
 	if entry_position is Array and entry_position.size()==3:

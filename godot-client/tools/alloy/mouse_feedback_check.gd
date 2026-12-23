@@ -63,7 +63,7 @@ static func _brazier(session, owner) -> Dictionary:
 		var distance := Vector2(point.x, point.y).distance_to(Vector2(origin.x, origin.y))
 		if distance < 12.0 or distance > 22.0: continue
 		var ray := PackedVector3Array([point + Vector3(0, 0, 3), point - Vector3(0, 0, 1)])
-		var hit: Dictionary = session.registry.pick_from_segment(ray, -1, false)
+		var hit: Dictionary = session.registry.pick_from_segment(ray, -1)
 		if session.registry.alloy_ground_pending or hit.get("id") != id or hit.entity.get("type") != 9: continue
 		return {"hit":hit, "distance":distance, "lifetime":facts.lifetime, "instance":session.world.instances[id]}
 	return {}

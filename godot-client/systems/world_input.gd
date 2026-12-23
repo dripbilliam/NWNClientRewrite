@@ -298,9 +298,9 @@ func _detached_mouse_mode() -> Input.MouseMode:
 func _set_detached_mouse_mode(mode: Input.MouseMode) -> void:
 	Input.mouse_mode = mode
 
-func configure_target_selection(context_query: Callable, source_query: Callable, parent: Control, art, text, layout_path: String, sight_query: Callable = Callable()) -> void:
+func configure_target_selection(context_query: Callable, source_query: Callable, parent: Control, art, text, layout_path: String) -> void:
 	if _target_selection == null: _target_selection = TargetSelection.new()
-	_target_selection.configure(registry, context_query, source_query, sight_query)
+	_target_selection.configure(registry, context_query, source_query)
 	_target_frame_parent = parent
 	_target_frame_art = art
 	_target_frame_text = text
@@ -706,7 +706,7 @@ func _alloy_pick(point: Vector2, excluded: int) -> Dictionary:
 	var segment: PackedVector3Array = registry.alloy_segment(camera, point)
 	# An unpresented camera cannot resolve a click or deselect a target.
 	if segment.is_empty(): return {}
-	var hit: Dictionary = registry.pick_from_segment(segment, excluded, false)
+	var hit: Dictionary = registry.pick_from_segment(segment, excluded)
 	if mouse_hide.is_valid() and int(hit.get("id", -1)) >= 0 and mouse_hide.call(int(hit.id)):
 		hit = {}
 	if registry.alloy_ground_pending: return {}
@@ -747,17 +747,12 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 	elif since_pick >= 0.05:
 		since_pick = 0.0
 		var excluded: int = left_click_exclusion.call(pending_ctrl) if pending_button == MOUSE_BUTTON_LEFT and left_click_exclusion.is_valid() else -1
-		var segment := PackedVector3Array()
-		var hit: Dictionary
-		if registry.get("alloy_pointer_bound") == true:
-			var picked := _alloy_pick(point, excluded)
-			if picked.is_empty():
-				pending_button = 0
-				return
-			segment = picked.segment
-			hit = picked.hit
-		else:
-			hit = registry.pick(camera, point, excluded) if excluded >= 0 else registry.pick(camera, point)
+		var picked := _alloy_pick(point, excluded)
+		if picked.is_empty():
+			pending_button = 0
+			return
+		var segment: PackedVector3Array = picked.segment
+		var hit: Dictionary = picked.hit
 		last_hit = hit
 		_plate_hover_retired = false
 		hovered = int(hit.get("id", -1))
@@ -771,7 +766,7 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 				# context target. Keep the original pick for all other consumers.
 				var click := hit
 				if hit.is_empty() and ground_miss.is_valid():
-					click = ground_miss.call(point) if segment.is_empty() else ground_miss.call(point, registry.gameplay_segment(segment))
+					click = ground_miss.call(point, registry.gameplay_segment(segment))
 				if not click.is_empty():
 					action.call(click.merged({"shift_pressed":pending_shift,"ctrl_pressed":pending_ctrl,"double_click":pending_double_click},true))
 			selected = hovered

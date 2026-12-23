@@ -8,7 +8,7 @@ func _ready_actor(id: int, source: Dictionary, instance: Node3D) -> void:
 	_registry.bind_alloy_pointer(func(_camera: Camera3D, pixel: Vector2):
 		return _presenter._pick_pixel(GENERATION,pixel,Transform2D.IDENTITY,Vector2i(800,600)))
 	_registry.register_native(id, {"id":id,"type":source.objectType,"eligible":Interaction.eligible(source,_world.area_id)},instance)
-	_check(_registry._owner_pickable(id) and _registry.native_bodies[id].is_empty() and _registry.bounds.has(id),
+	_check(_registry._owner_pickable(id) and "native_bodies" not in _registry and _registry.bounds.has(id),
 			"Godot actor body or missing selection bounds")
 
 func _sequence() -> void:
@@ -47,8 +47,8 @@ func _expect(selected: int, count: int) -> bool:
 	var stale: String = ClassDB.class_call_static(BACKEND,&"pick_world",GENERATION-1,~(1<<30),a,b,[WIZARD_ID],unchanged)
 	if not _check(not stale.is_empty() and stale != "miss" and unchanged == [Vector3.INF,-2],"stale pick"): return false
 	var segment := PackedVector3Array([a,b])
-	var nearest := _registry.pick_from_segment(segment,-1,false)
-	var behind := _registry.pick_from_segment(segment,WIZARD_ID,true)
+	var nearest := _registry.pick_from_segment(segment,-1)
+	var behind := _registry.pick_from_segment(segment,WIZARD_ID)
 	if not _check(nearest.get("id") == WIZARD_ID and behind.get("id") == TRANSFER_ID and _registry.stats.target_colliders == 0,
 			"gameplay registry selection " + str([nearest,behind])): return false
 	_picked = true

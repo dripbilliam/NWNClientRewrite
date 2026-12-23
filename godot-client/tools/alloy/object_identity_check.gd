@@ -48,7 +48,6 @@ func _world(generation: int, presenter: Presenter) -> World:
 	world.area_id = AREA_ID
 	world.generation = generation
 	world.set_meta(&"alloy_world_output", true)
-	world.pool.picking = true
 	root.add_child(world)
 	# Leave worker streams enabled. Step the world's adoption boundary
 	# explicitly so an incoming replacement can precede a ready completion.
@@ -98,7 +97,7 @@ func _proxy_visibility(world: World, presenter: Presenter, label: String) -> voi
 	registry.register_native(OBJECT_ID, {"id":OBJECT_ID,"type":kind,"eligible":true}, proxy)
 	if not _check(registry.alloy_pointer_bound and registry._owner_pickable(OBJECT_ID)
 			and registry.native_owners.get(OBJECT_ID) == proxy and registry.native_bounds.has(OBJECT_ID)
-			and registry.native_bodies.has(OBJECT_ID) and registry.native_bodies[OBJECT_ID].is_empty()
+			and "native_bodies" not in registry
 			and registry.stats.target_colliders == 0 and registry.stats.native_shape_builds == 0,
 			label + " selection registration or duplicate Godot colliders"):
 		registry.forget_entity(OBJECT_ID)
@@ -125,7 +124,7 @@ func _proxy_visibility(world: World, presenter: Presenter, label: String) -> voi
 		hidden_node.hide()
 		var where := "proxy" if hidden_node == proxy else "parent"
 		_check(not proxy.is_visible_in_tree() and _admitted(world, presenter), label + " hidden " + where)
-		_check(registry.native_owners[OBJECT_ID] == proxy and registry.native_bodies[OBJECT_ID].is_empty()
+		_check(registry.native_owners[OBJECT_ID] == proxy and "native_bodies" not in registry
 			and not registry._owner_pickable(OBJECT_ID) and registry.native_bounds[OBJECT_ID] == bounds,
 			label + " independent gameplay eligibility " + where)
 		hidden_node.show()
@@ -149,7 +148,7 @@ func _proxy_visibility(world: World, presenter: Presenter, label: String) -> voi
 		label + " fade restored through draw disable")
 	_check(proxy.set_presentation_draw_enabled(true) and _admitted(world, presenter)
 		and registry.native_owners[OBJECT_ID] == proxy and registry._owner_pickable(OBJECT_ID)
-		and OBJECT_ID in registry.eligible_ids() and registry.native_bodies[OBJECT_ID].is_empty()
+		and OBJECT_ID in registry.eligible_ids() and "native_bodies" not in registry
 		and registry.stats.target_colliders == 0 and registry.label_position(OBJECT_ID).is_equal_approx(anchor),
 		label + " restored visibility and selection")
 	var alpha_owner: Variant = proxy.get(alpha_field)
@@ -158,7 +157,7 @@ func _proxy_visibility(world: World, presenter: Presenter, label: String) -> voi
 		label + " visibility rebound gameplay materials")
 	_check(enrolled == 0, label + " enrolled gameplay alpha materials")
 	registry.forget_entity(OBJECT_ID)
-	_check(registry.native_owners.is_empty() and registry.native_bodies.is_empty()
+	_check(registry.native_owners.is_empty() and "native_bodies" not in registry
 		and registry.native_bounds.is_empty() and registry.eligible_ids().is_empty(), label + " selection retirement")
 	registry.free()
 

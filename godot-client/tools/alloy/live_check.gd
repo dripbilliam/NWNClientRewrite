@@ -2894,7 +2894,7 @@ func _process(_delta: float) -> void:
 					return
 				var point := Vector3(destination[0], destination[1], destination[2])
 				var segment := PackedVector3Array([point + Vector3(0, 0, 1), point + Vector3(0, 0, 0.025)])
-				var hit: Dictionary = session.registry.pick_from_segment(segment, -1, false)
+				var hit: Dictionary = session.registry.pick_from_segment(segment, -1)
 				if session.registry.alloy_ground_pending: return
 				if hit.get("id", -1) != id or hit.get("entity", {}).get("destination") != destination:
 					_fail("CX did not hit the live exit %s at %s (got %s)" % [id, point, hit.get("id", -1)])

@@ -15,7 +15,7 @@ func _watch_terrain(node: Node) -> void:
 			node.assets.completed.connect(_received)
 		, CONNECT_ONE_SHOT)
 
-func _sample(grid: World, picks: Registry, camera: Camera3D, x: float, y: float) -> Array:
+func _sample(grid: World, picks: Registry, x: float, y: float) -> Array:
 	var z: float = grid.motion.height_query.call(Vector3(x,y,0),-999)
 	var candidate := Vector3(x,y,z)
 	var state := {"position":candidate}
@@ -29,17 +29,16 @@ func _sample(grid: World, picks: Registry, camera: Camera3D, x: float, y: float)
 			and normal.is_normalized() and normal.z > 0 and supported.distance_to(candidate) < 0.01,
 			"motion support " + str(candidate) + " " + str(supported) + " " + str(normal) + " " + branch)
 	var position := Vector3(x,z,-y)
-	var pixel := camera.unproject_position(position)
 	var floor_z: Variant = null
 	# This tile embeds an MDL walkmesh. Compare the pick against the independent
 	# MDL support contact, retaining the separate gameplay WOK check above.
 	var contact := Vector3(x, supported.z, -y)
-	# A finite click segment must hit the same ground with any of these
-	# projection distances. The route includes both seams and grid corners.
-	var original_far := camera.far
-	for limit in [150.0,240.0,original_far]:
-		camera.far = limit
-		var hit := picks.pick(camera,pixel)
+	# No client camera is bound in this physical-only test. Query CX with
+	# explicit native segments through the same contact at three distances.
+	var eye := Vector3(50,50,120)
+	var direction := (candidate - eye).normalized()
+	for limit in [150.0,240.0,4000.0]:
+		var hit := picks.pick_from_segment(PackedVector3Array([eye, eye + direction * limit]), -1)
 		if _expect(hit.get("id") == -1 and hit.position.distance_to(contact) < 0.001,
 				"floor pick " + str(position) + " contact " + str(contact) + " far " + str(limit) + " " + str(hit)):
 			floor_z = hit.position.y
@@ -63,20 +62,16 @@ func _visit(area: String, pool: PhysicalPool) -> void:
 			"terrain admission " + area + " " + result) \
 			and _seal_cx(terrain, surface, grid.generation, true, Vector3(50,50,120)):
 		var picks := Registry.new()
-		var camera := Camera3D.new()
 		grid.add_child(picks)
-		grid.add_child(camera)
-		camera.position = Vector3(50,120,-50)
-		camera.rotation.x = -PI/2
 		picks.register_walkmesh(surface)
 		await physics_frame
 		await physics_frame
 		var data := {"area":area,"placements":terrain.instances.size(),"route":[],"starts":[]}
 		var actor_data := Gff.new().parse(_catalog.get_resource(area,2023),"GIT ")
 		for actor in actor_data.root["Creature List"]:
-			data.starts.append(_sample(grid,picks,camera,actor.XPosition,actor.YPosition))
-		for i in 81: data.route.append(_sample(grid,picks,camera,50,40-i/4.0))
-		for i in range(-6,7): data.route.append(_sample(grid,picks,camera,50+i/4.0,40))
+			data.starts.append(_sample(grid,picks,actor.XPosition,actor.YPosition))
+		for i in 81: data.route.append(_sample(grid,picks,50,40-i/4.0))
+		for i in range(-6,7): data.route.append(_sample(grid,picks,50+i/4.0,40))
 		_expect(pool.unexpected.is_empty() and pool.stats.prepared_hidden_uses == 0 and _uploads == 0
 			and grid.find_children("*","VisualInstance3D",true,false).is_empty(), "Godot draw data " + area)
 		_expect(picks.stats.walkmesh_colliders == 0 and data.starts.size() == 48 and data.route.size() == 94,

@@ -78,7 +78,7 @@ func _verify_pick(actor: Actor) -> void:
 	root.add_child(registry)
 	registry.bind_alloy_pointer(Callable())
 	_check(registry.register_native(ID, {"id":ID,"type":5,"eligible":true}, actor), "target registration")
-	if _check(registry.native_owners.get(ID) == actor and registry.native_bodies.get(ID) == []
+	if _check(registry.native_owners.get(ID) == actor and "native_bodies" not in registry
 			and registry.native_bounds.has(ID), "target ownership"):
 		var bounds: AABB = registry.native_bounds[ID]
 		_check(bounds.is_equal_approx((actor.global_transform.affine_inverse() * mesh.global_transform) * hit.bounds)
@@ -88,7 +88,7 @@ func _verify_pick(actor: Actor) -> void:
 			and registry.label_position(ID).is_finite(), "target owner")
 		_check(registry.stats.native_shape_builds == 0 and registry.stats.target_colliders == 0
 			and not mesh.has_meta("collision_body"), "unexpected Godot selection geometry")
-	_check(registry.forget_entity(ID) and registry.native_bodies.is_empty() and registry.native_owners.is_empty()
+	_check(registry.forget_entity(ID) and "native_bodies" not in registry and registry.native_owners.is_empty()
 		and registry.native_bounds.is_empty() and not registry.parts.has(ID) and ID not in registry.eligible_ids(),
 		"target release")
 	registry.free()
@@ -133,7 +133,7 @@ func _publish(catalog: Catalog, staged: bool, warm: bool) -> void:
 	root.add_child(world)
 	world.set_meta(&"alloy_world_output", true)
 	var pool := DrawGuard.new()
-	pool.picking = not warm
+	_check("picking" not in pool and "pick_shapes" not in pool, "obsolete selection shape cache")
 	pool.cooperative_templates = staged
 	world.pool = pool
 	world.add_child(world.hub)

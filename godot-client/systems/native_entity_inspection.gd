@@ -145,19 +145,13 @@ func inspect_scenery(point: Vector2) -> void:
 		status = "World changed. Refresh and inspect the scenery again."
 		return
 	var registry = scope.get("registry")
-	var start: Vector3
-	var end: Vector3
-	if is_instance_valid(registry) and registry.alloy_pointer_bound:
-		var segment: PackedVector3Array = registry.pointer_segment(camera, point)
-		if segment.size() != 2: status="No current world camera segment."; return
-		start = segment[0]
-		end = segment[1]
-	elif world.get_meta(&"alloy_world_output", false):
+	if not is_instance_valid(registry) or not registry.alloy_pointer_bound:
 		status="No active world registry."
 		return
-	else:
-		start = camera.project_ray_origin(point)
-		end = start + camera.project_ray_normal(point) * 200.0
+	var segment: PackedVector3Array = registry.pointer_segment(camera, point)
+	if segment.size() != 2: status="No current world camera segment."; return
+	var start := segment[0]
+	var end := segment[1]
 	var request:=trace_request(world,scope,{"start":[start.x,start.y,start.z],"end":[end.x,end.y,end.z]})
 	var value:=SceneryTrace.capture(world,camera,request)
 	note_scenery_hit_interaction(world,value)

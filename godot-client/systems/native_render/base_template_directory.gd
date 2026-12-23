@@ -23,7 +23,7 @@ func _generation(store) -> int:
 	return value if value is int and value >= 0 else -1
 
 func _policy(pool) -> Array:
-	return [pool.unshaded,pool.texture_filter,pool.picking,pool.compact_static_parts,
+	return [pool.unshaded,pool.texture_filter,pool.compact_static_parts,
 		pool.native_lighting,pool.native_standard,pool.native_surface_output]
 
 func _capture(service, pool, target_area: int) -> Dictionary:

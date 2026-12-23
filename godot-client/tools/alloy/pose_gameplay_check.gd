@@ -146,7 +146,6 @@ func _prepare_pose_world(generation: int, area_id: int = AREA_ID) -> void:
 	_world.area_id = area_id
 	_world.generation = generation
 	_world.set_meta(&"alloy_world_output", true)
-	_world.pool.picking = true
 	_world.pool.cooperative_templates = true
 	root.add_child(_registry)
 	root.add_child(_world)
@@ -162,7 +161,7 @@ func _run() -> void:
 		_world.receive_delta([], _world.instances.keys(), -1)
 		_check(_world.instances.is_empty() and _world.alloy_creature_models.is_empty()
 			and _world.motion.objects.is_empty() and _world.combat.rigs.targets.is_empty()
-			and _registry.native_bodies.is_empty() and _registry.native_owners.is_empty(), "pose ownership after removal")
+			and "native_bodies" not in _registry and _registry.native_owners.is_empty(), "pose ownership after removal")
 		_pose_removed()
 	_world.close()
 	_world.free()

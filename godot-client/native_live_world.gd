@@ -1603,13 +1603,6 @@ func profile_control(command: Dictionary) -> void:
 	for actor in world.instances.values():
 		if actor.has_method("set_animation") and is_instance_valid(actor.rigs):
 			actor.rigs.set_process(mode!="no-animation")
-			for mesh in actor.meshes:
-				var body=mesh.get_meta("collision_body") if mesh.has_meta("collision_body") else null
-				if not is_instance_valid(body): continue
-				if mode=="no-actor-picking" and body.get_parent()==mesh:
-					body.set_meta("profile_local",body.transform); body.reparent(world,true); body.collision_layer=0
-				elif mode!="no-actor-picking" and body.get_parent()!=mesh:
-					body.reparent(mesh,false); body.transform=body.get_meta("profile_local",Transform3D.IDENTITY); body.collision_layer=Registry.TARGET_LAYER
 	if mode=="capture": capture_preview.call_deferred()
 func fail(reason: String) -> void:
 	report.failure=reason; shutdown()
@@ -1840,15 +1833,8 @@ func project_missed_ground_click(screen: Vector2, segment := PackedVector3Array(
 	if not state.get("render") is Vector3: return {}
 	if not walkmesh_registered or not is_instance_valid(world.surface): return {}
 	if not camera.is_inside_tree() or not camera.get_viewport().get_visible_rect().has_point(screen): return {}
-	var hit: Dictionary
-	if is_instance_valid(registry) and registry.alloy_pointer_bound:
-		if segment.size() != 2: return {}
-		hit = missed_ground_hit(segment[0], segment[1] - segment[0], state.render.z)
-	elif is_instance_valid(_alloy_renderer) or world.get_meta(&"alloy_world_output", false):
-		return {}
-	else:
-		var pixel := Vector2(Vector2i(screen))
-		hit = missed_ground_hit(camera.project_ray_origin(pixel),camera.project_ray_normal(pixel),state.render.z)
+	if not is_instance_valid(registry) or not registry.alloy_pointer_bound or segment.size() != 2: return {}
+	var hit: Dictionary = missed_ground_hit(segment[0], segment[1] - segment[0], state.render.z)
 	if hit.is_empty(): return {}
 	# Never turn a miss beyond the area into a fabricated destination.
 	var area: Dictionary = world.surface.definition

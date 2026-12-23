@@ -31,6 +31,38 @@ const {nodes} = parseModel(await catalog.getResource(modelName, T.MDL));
 const surfaces = parse2da(decodeResourceText(await catalog.getResource('surfacemat', T.TWO_DA)));
 const mesh = parseTileSurfaceMesh(await catalog.getResource(modelName, T.WOK), surfaces);
 
+// CX casts against the walkable faces embedded in the MDL. The WOK is a
+// separate, slightly different mesh used by the server. Sample each source
+// independently at the requested XY, including the model's node transform.
+const embedded = nodes.filter(node => (node.nativeNode?.flags98 & 0x200) !== 0);
+assert.equal(embedded.length, 1);
+const [floor] = embedded;
+const offset = [5,5,0];
+for (let node=floor; node; node=nodes[node.parentIndex]) {
+  assert.equal(node.scale, 1);
+  assert.deepEqual(node.orientation, [0,0,0,1]);
+  node.position.forEach((value,k) => { offset[k] += value; });
+}
+const triangles = floor.nativeCollisionFaces
+  .filter(face => surfaces.orderedRows[face.surfaceType]?.Walk === '1')
+  .map(face => face.indices.map(i => floor.verts[i].map((v,k) => v + offset[k])));
+assert.equal(triangles.length, mesh.faces.length);
+
+function modelHeight(tile, point) {
+  const [x,y] = rotateTilePoint({x:0,y:0,orientation:tile.orientation},
+    [point[0]-10*tile.x, point[1]-10*tile.y], true);
+  for (const [a,b,c] of triangles) {
+    const dx = x-a[0], dy = y-a[1];
+    const bx = b[0]-a[0], by = b[1]-a[1], cx = c[0]-a[0], cy = c[1]-a[1];
+    const det = bx*cy-by*cx;
+    if (det <= 0) continue;
+    const u = (dx*cy-dy*cx)/det, v = (dy*bx-dx*by)/det;
+    if (u >= -1e-6 && v >= -1e-6 && u+v <= 1+1e-6)
+      return a[2] + u*(b[2]-a[2]) + v*(c[2]-a[2]) + tile.heightOffset;
+  }
+  assert.fail('No embedded walk surface at ' + point);
+}
+
 // Compare the full bank, stream bed and water spans, including height, at
 // millimetre precision. MDL coordinates are centred. WOK coordinates start
 // at the southwest corner. Only the installed bend's rigid nodes are used.
@@ -120,6 +152,7 @@ if (process.argv.length > 2) {
 }
 const mismatches = [];
 let maxSupportDelta = 0;
+let maxPickDelta = 0, maxContactDelta = 0;
 const contacts = {};
 for (const key of ['dense_a','dense_b']) {
   const original = parseGff(before.get(key+':2012'), 'ARE ').root;
@@ -173,6 +206,9 @@ for (const key of ['dense_a','dense_b']) {
       for (const [i, pt] of points.entries()) {
         const [x,y,z,mat,pickZ,supportZ,branch] = results[i];
         const [expectedZ,expectedMat] = sample(tiles,pt);
+        const expectedModelZ = modelHeight(tiles[Math.floor(pt[1]/10)*10 + Math.floor(pt[0]/10)], pt);
+        maxPickDelta = Math.max(maxPickDelta, Math.abs(pickZ-expectedModelZ));
+        maxContactDelta = Math.max(maxContactDelta, Math.abs(supportZ-expectedModelZ));
         assert.ok(['original','negative_seam','positive_seam'].includes(branch), 'Missing model contact at ' + pt);
         contacts[branch] = (contacts[branch] ?? 0) + 1;
         maxSupportDelta = Math.max(maxSupportDelta, Math.abs(supportZ-expectedZ));
@@ -180,8 +216,9 @@ for (const key of ['dense_a','dense_b']) {
             !Number.isFinite(x) || !Number.isFinite(y) ||
             Math.abs(x-pt[0]) > 0.0001 || Math.abs(y-pt[1]) > 0.0001 ||
             !Number.isFinite(z) || Math.abs(z-expectedZ) > 0.001 || mat !== expectedMat ||
-            !Number.isFinite(pickZ) || Math.abs(pickZ-expectedZ) > 0.001)
-          mismatches.push({area:key,pt,expectedZ,expectedMat,x,y,z,mat,pickZ,supportZ,branch});
+            !Number.isFinite(pickZ) || Math.abs(pickZ-expectedModelZ) > 0.001 ||
+            Math.abs(supportZ-expectedModelZ) > 0.001 || Math.abs(pickZ-supportZ) > 0.001)
+          mismatches.push({area:key,pt,expectedZ,expectedModelZ,expectedMat,x,y,z,mat,pickZ,supportZ,branch});
       }
     }
   }
@@ -190,6 +227,6 @@ for (const key of ['dense_a','dense_b']) {
 }
 if (client) {
   assert.equal(mismatches.length, 0, JSON.stringify(mismatches.slice(0, 8)));
-  report.client = {visits:client.visits.length, samples:client.visits.reduce((n,v) => n + v.route.length + v.starts.length, 0), contacts, maxSupportDelta};
+  report.client = {visits:client.visits.length, samples:client.visits.reduce((n,v) => n + v.route.length + v.starts.length, 0), contacts, maxSupportDelta, maxPickDelta, maxContactDelta};
 }
 console.log(JSON.stringify(report,null,2));

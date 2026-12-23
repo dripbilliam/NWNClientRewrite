@@ -137,7 +137,6 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	geometry.material_override=material
 	geometry.set_meta("native_mesh_source",part.get_meta("native_mesh_source"))
 	if binding_began>0: install_timings.material_bind_ms=float(install_timings.get("material_bind_ms",0.0))+(Time.get_ticks_usec()-binding_began)/1000.0
-	if mesh.has_meta("native_pick_shape"): geometry.set_meta("native_pick_shape",mesh.get_meta("native_pick_shape"))
 	geometry.set_meta("native_pick_geometry",mesh.get_meta("native_pick_geometry"))
 	geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	geometry.visible = data.render and float(row.alpha)>0

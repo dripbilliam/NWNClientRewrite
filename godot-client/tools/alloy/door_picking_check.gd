@@ -10,7 +10,7 @@ func _ready_prop(id: int, source: Dictionary, instance: Node3D) -> void:
 	_registry.bind_alloy_pointer(func(_camera: Camera3D, pixel: Vector2):
 		return _presenter._pick_pixel(GENERATION,pixel,Transform2D.IDENTITY,Vector2i(800,600)))
 	_registry.register_native(id, {"id":id,"type":source.objectType,"eligible":Interaction.eligible(source, AREA_ID)},instance)
-	_check(_registry._owner_pickable(id) and _registry.bounds.has(id) and _registry.native_bodies[id].is_empty()
+	_check(_registry._owner_pickable(id) and _registry.bounds.has(id) and "native_bodies" not in _registry
 			and "_door_targets" not in _registry and "_loot_targets" not in _registry,
 			"missing UI bounds or duplicate Godot picker " + str(id))
 
@@ -37,7 +37,7 @@ func _sight() -> void:
 	var source := func(id: int) -> Dictionary: return _world.desired[id].object
 	var state := {"position": Vector3(1,0,-5), "actor_id": -1, "scope":[GENERATION],
 			"area_id":AREA_ID, "input_allowed":true}
-	selection.configure(_registry, func(): return state, source, Callable())
+	selection.configure(_registry, func(): return state, source)
 	_check(selection.queue("all"), "cycle closed")
 	selection.step()
 	_check(selection.current.get("id") == DOOR_ID, "closed door missing from cycle")
@@ -60,7 +60,7 @@ func _sight() -> void:
 	_check(not selection._visible(state, chest), "closed door did not block again")
 	selection.step()
 	_check(selection.current.is_empty(), "closing door retained blocked target")
-	_check(selection._door_ray == null, "legacy Godot door sight ray")
+	_check("_door_ray" not in selection, "legacy Godot door sight ray")
 	if not _failed: print("CX target sight verified through closed, open and reclosed door and terrain")
 
 func _door_fade(eligible: Array) -> bool:
@@ -100,11 +100,10 @@ func _picks() -> void:
 	if not _ok(ClassDB.class_call_static(BACKEND, &"camera", GENERATION, 5.0, 5.0, 10.0,
 			1.0, 0.0, 0.0, 0.0, 45.0, 0)): return
 	var segment := PackedVector3Array([START,END])
-	for nearest in [true,false]:
-		var ordinary := _registry.pick_from_segment(segment,-1,nearest)
-		var excluded := _registry.pick_from_segment(segment,DOOR_ID,nearest)
-		if not _check(ordinary.get("id") == DOOR_ID and excluded.get("id") == CHEST_ID,
-				"live CX registry " + str([ordinary,excluded])): return
+	var ordinary := _registry.pick_from_segment(segment,-1)
+	var excluded := _registry.pick_from_segment(segment,DOOR_ID)
+	if not _check(ordinary.get("id") == DOOR_ID and excluded.get("id") == CHEST_ID,
+			"live CX registry " + str([ordinary,excluded])): return
 	var nearby := preload("res://systems/native_data/nearby_interaction.gd").new()
 	var source := func(id: int) -> Dictionary: return _world.desired[id].object
 	var ctx := {"position":Vector3(5,0,-5),"actor_id":-1,"area_id":AREA_ID}

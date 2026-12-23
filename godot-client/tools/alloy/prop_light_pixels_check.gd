@@ -117,7 +117,6 @@ func _run() -> void:
 	_world.area_id = AREA_ID
 	_world.generation = GENERATION
 	_world.set_meta(&"alloy_world_output", true)
-	_world.pool.picking = true
 	root.add_child(_world)
 	_world.set_process(false)
 	_world.child_entered_tree.connect(_manual_clock)

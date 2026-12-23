@@ -70,21 +70,20 @@ func _creature(id: int) -> Dictionary:
 
 func _ready_actor(id: int, source: Dictionary, instance: Node3D) -> void:
 	var eligible := Interaction.eligible(source, _world.area_id)
-	var alloy := bool(_world.get_meta(&"alloy_world_output", false))
 	# Gameplay admission precedes the first submitted camera. A pending
 	# provider must still keep Godot physics out of the selection registry.
-	if alloy and not _registry.alloy_pointer_bound:
+	if not _registry.alloy_pointer_bound:
 		_registry.bind_alloy_pointer(Callable())
 	_registry.register_native(id, {"id":id, "type":source.objectType, "eligible":eligible}, instance)
 	_check(eligible and _registry._owner_pickable(id) and _registry.native_owners.get(id) == instance
-		and _registry.native_bounds.has(id) and _registry.native_bodies.has(id)
-		and _registry.native_bodies[id].is_empty() == alloy, "selection ownership for " + str(id))
+		and _registry.native_bounds.has(id) and "native_bodies" not in _registry
+		and instance.find_children("*", "CollisionObject3D", true, false).is_empty(), "selection ownership for " + str(id))
 
 func _verify_alloy_selection(owner: Actor, stage: String) -> void:
 	var id := owner.object_id
 	if not _check(_registry.alloy_pointer_bound and _registry._owner_pickable(id)
 			and _registry.native_owners.get(id) == owner and id in _registry.eligible_ids()
-			and _registry.native_bounds.has(id) and _registry.native_bodies[id].is_empty()
+			and _registry.native_bounds.has(id) and "native_bodies" not in _registry
 			and _registry.stats.target_colliders == 0 and _registry.stats.native_shape_builds == 0,
 			stage + " selection owner or Godot pick geometry"): return
 	var local: AABB = _registry.native_bounds[id]
@@ -255,7 +254,6 @@ func _run() -> void:
 		_check(_world._footstep_scene_enabled, "Godot footstep scene option")
 	_world.set_meta(&"alloy_world_output", true)
 	_check(not _world._footstep_scene_enabled, "Godot footstep processing enabled for Alloy")
-	_world.pool.picking = true
 	_world.pool.cooperative_templates = not OS.get_cmdline_user_args().has("--model-template=packed")
 	root.add_child(_registry)
 	root.add_child(_world)
@@ -270,7 +268,7 @@ func _run() -> void:
 		_world.receive_delta([], _world.instances.keys(), -1)
 		_check(_world.instances.is_empty() and _world.alloy_creature_models.is_empty()
 			and _world.combat.rigs.targets.is_empty() and _world.motion.objects.is_empty()
-			and _registry.native_owners.is_empty() and _registry.native_bodies.is_empty(), "retired gameplay owners")
+			and _registry.native_owners.is_empty() and "native_bodies" not in _registry, "retired gameplay owners")
 		_removed()
 	_world.close()
 	_world.free()

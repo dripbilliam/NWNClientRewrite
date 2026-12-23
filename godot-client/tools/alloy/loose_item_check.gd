@@ -16,7 +16,7 @@ func _load_population() -> bool:
 func _ready_actor(id: int, source: Dictionary, instance: Node3D) -> void:
 	var eligible := Interaction.eligible(source, AREA_ID)
 	_registry.register_native(id, {"id":id, "type":source.objectType, "eligible":eligible}, instance)
-	_check(eligible and _registry.native_owners.get(id) == instance and _registry.native_bodies[id].is_empty()
+	_check(eligible and _registry.native_owners.get(id) == instance and "native_bodies" not in _registry
 		and _registry.native_bounds.has(id) and _registry.native_bounds[id].size.length_squared() > 0.0
 		and _registry.label_position(id).is_finite(), "missing UI bounds or Godot body for " + str(id))
 

@@ -235,7 +235,6 @@ func _admission(catalog: Catalog) -> bool:
 	world.set_meta(&"alloy_world_output", true)
 	world.area_id = 2
 	world.generation = GENERATION
-	world.pool.picking = true
 	root.add_child(world)
 	world.set_process(false)
 	var lamps := preload("res://systems/native_render/placeable_lights.gd").new()

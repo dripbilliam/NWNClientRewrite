@@ -267,7 +267,7 @@ func _no_pick_proxy(targets: Targets, picks: Registry, id: int) -> void:
 			and not target.has_meta("native_pick_bounds") and not target.has_meta("native_pick_shape")
 			and not target.has_meta("native_pick_geometry") and not target.has_meta("collision_body"),
 			"retained transition selection geometry " + str(id))
-	_expect(not picks.native_bodies.has(id) and not picks.parts.has(id) and not picks.entity_nodes.has(id)
+	_expect("native_bodies" not in picks and not picks.parts.has(id) and not picks.entity_nodes.has(id)
 			and not picks.native_bounds.has(id) and not picks.bounds.has(id)
 			and picks.stats.target_colliders == 0 and picks.stats.native_shape_builds == 0,
 			"Godot transition selection bindings " + str(id))
@@ -294,7 +294,8 @@ func _travel_actions(targets: Targets, picks: Registry, id: int, present: bool) 
 			and candidates[0].position.is_equal_approx(Vector3(48,0.05,-20))
 			and candidates[0].entity.destination == picks.entities[id].destination,
 			"nearby travel action " + str(candidates))
-	_expect(nearby.shape_query == null and nearby.candidates(picks,ctx,0.2,nearby.DEFAULT_PRIORITY,source).is_empty(),
+	_expect("shape_query" not in nearby and "sphere" not in nearby and not nearby.has_method("_godot_targets")
+			and nearby.candidates(picks,ctx,0.2,nearby.DEFAULT_PRIORITY,source).is_empty(),
 			"nearby travel radius or Godot shape query")
 	_expect(picks.label_position(id).is_equal_approx(Vector3(50,0.3,-20)) and not picks.has_method("nameplate_position"),
 			"transition bounds without a parallel nameplate projection")
@@ -314,7 +315,7 @@ func _trigger_cast(ray: PackedVector3Array, ids: Array, expected: int, label: St
 
 func _travel_pick(picks: Registry, ray: PackedVector3Array, excluded: int, expected: int,
 		label: String, height := 0.05) -> void:
-	var hit := picks.pick_from_segment(ray, excluded, false)
+	var hit := picks.pick_from_segment(ray, excluded)
 	var detail := "travel pick " + label + " " + str(hit)
 	if expected < 0:
 		_expect(not picks.alloy_ground_pending and hit.is_empty(), detail)
@@ -440,10 +441,10 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	await physics_frame
 	await physics_frame
 	var ray := PackedVector3Array([Vector3(50,20,1), Vector3(50,20,-1)])
-	var selected := picks.pick_from_segment(ray, -1, false)
+	var selected := picks.pick_from_segment(ray, -1)
 	_expect(selected.get("id") == id and selected.get("entity", {}).get("destination") == geometry.destination,
 			area + " transition destination not selectable " + str(selected))
-	_expect(picks.pick_from_segment(ray, id, false).get("id", -1) != id, "excluded trigger remained selectable")
+	_expect(picks.pick_from_segment(ray, id).get("id", -1) != id, "excluded trigger remained selectable")
 	# Ends below the transition and above the walkmesh so misses are unambiguous.
 	var travel_ray := PackedVector3Array([Vector3(50.25,20.25,1),Vector3(50.25,20.25,0.025)])
 	_transition_picks(targets,picks,row,travel_ray)
@@ -509,7 +510,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(not _params(grid.generation, id, 1, 0, 0, 0.25).is_empty(), "colour after withdrawal")
 	# PresentCamera consumes its pose. Keep the next direct ray on a live view.
 	if not _trigger_view("removed", false) or not _trigger_camera(): return
-	_expect(picks.pick_from_segment(ray, -1, false).get("id", -1) != id, "retired trigger remained selectable")
+	_expect(picks.pick_from_segment(ray, -1).get("id", -1) != id, "retired trigger remained selectable")
 	_trigger_cast(travel_ray,[id],-1,"withdrawn")
 	_travel_pick(picks,travel_ray,-1,-1,"withdrawn")
 	_travel_actions(targets,picks,id,false)
@@ -579,7 +580,9 @@ func _run() -> void:
 			_expect(targets.receive([pending]) and not picks.entities.has(int(pending.id)), "early trap")
 			_expect(targets.receive([]) and targets.instances.is_empty(), "pending trap survived full snapshot")
 			_early_receipt(targets, picks, _receipts[area])
-			_expect(picks.native_bodies.is_empty() and picks.parts.is_empty(), "pick proxy before pointer binding")
+			_expect("native_bodies" not in picks and picks.parts.is_empty() and picks.entity_nodes.is_empty()
+					and picks.pointer_segment(null, Vector2.ZERO).is_empty() and picks.pick(null, Vector2.ZERO).is_empty(),
+					"pick proxy or camera segment before pointer binding")
 			picks.bind_alloy_pointer(Callable())
 			var result := await WindowTerrain.prepare(self,grid,_catalog,area)
 			if _expect(result.is_empty() and grid.ready_for_admission(), area + " admission " + result):

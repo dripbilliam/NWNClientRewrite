@@ -82,7 +82,7 @@ func _mesh()->void:
 		else:
 			var bind:=Skin.new();bind.add_bind(part,Transform3D.IDENTITY);mesh.skin=bind;owner.stats.rigid_meshes+=1
 		mesh.skeleton=mesh.get_path_to(skeleton);entry.gpu_meshes.append(mesh)
-		if mesh.has_meta("native_pick_shape") or mesh.has_meta("native_pick_geometry"):mesh.set_meta("native_pick_anchor",_bone_node(part));mesh.set_meta("native_pick_bounds",mesh.get_aabb())
+		if mesh.has_meta("native_pick_geometry"):mesh.set_meta("native_pick_anchor",_bone_node(part));mesh.set_meta("native_pick_bounds",mesh.get_aabb())
 	else:
 		var target: Node3D=entry.nodes[part];mesh.reparent(target,false);mesh.position=owner._vec(row.rigLocal.position);mesh.quaternion=owner._quat(row.rigLocal.quaternion);mesh.scale=owner._vec(row.rigLocal.scale)
 		if row.has("skin"):

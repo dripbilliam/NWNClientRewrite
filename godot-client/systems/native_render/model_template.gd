@@ -179,7 +179,7 @@ static func identity(bundle: Dictionary, pool) -> String:
 		if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
 			textures.append(["environment:"+str(dependency.name),false])
 	var reference_origin:=str(bundle.get("resource_name",bundle.value.name)) if bundle.value.nodes.any(func(row):return row.has("reference")) else ""
-	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter,pool.picking]
+	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter]
 	if bundle.has("enhanced_material_identity"):
 		policy.append(["authored-material-detail", bundle.enhanced_material_identity])
 	if bundle.value.has("dangly_metadata_revision"):

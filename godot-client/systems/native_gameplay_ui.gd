@@ -387,7 +387,7 @@ func show_dm_area_debug(message: Dictionary, terrain: Dictionary) -> void:
 	if not player is Vector3: return
 	var mouse: Variant = null
 	if is_instance_valid(world_registry) and is_instance_valid(world_camera):
-		mouse = world_registry.pick(world_camera, get_viewport().get_mouse_position(), -1, true).get("position")
+		mouse = world_registry.pick(world_camera, get_viewport().get_mouse_position()).get("position")
 	var module_name := str(desktop.state.get("module", {}).get("resourceName", ""))
 	var area_name := text.raw(desktop.state.get("area", {}).get("name"))
 	var lines := preload("res://systems/native_data/dm_area_debug.gd").rows(module_name, area_name, str(message.get("areaTag", "")), player, mouse, terrain)

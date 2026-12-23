@@ -182,9 +182,7 @@ var native_lighting:=false
 var native_standard:=false # Only after the active native shader profile matches.
 var native_surface_output:=false # Research carrier, never selected implicitly.
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-var picking := false
 var compact_static_parts:=OS.get_cmdline_user_args().has("--static-parts=compact")
-var pick_shapes: Dictionary = {}
 var hidden_hit_geometry: Dictionary={}
 var hidden_hit_order: Array=[]
 var templates: Dictionary = {}
@@ -251,7 +249,6 @@ func retain(kind: String,entries: Dictionary,key: String,value: Resource,limit: 
 			if texture != null and texture.get_meta(IMMUTABLE_RASTER_KEY, "") == oldest:
 				_park_evicted_raster(oldest, texture)
 		entries.erase(oldest); stats[kind+"_evictions"]+=1
-		if kind=="mesh": pick_shapes.erase(oldest)
 	entries[key]=value; touch(kind,key)
 
 func _park_evicted_raster(key: String, texture: ImageTexture) -> void:
@@ -767,7 +764,7 @@ func garment_reflection(record: Dictionary) -> Texture:
 	return result
 func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false) -> ArrayMesh:
 	if not main_thread(): return null
-	var key := Cache.key(source_sha,"mesh:"+str(index)+("-rigid-skin" if rigid_skin else "")+("-pick" if picking else ""))
+	var key := Cache.key(source_sha,"mesh:"+str(index)+("-rigid-skin" if rigid_skin else ""))
 	if meshes.has(key):
 		stats.mesh_hits+=1;touch("mesh",key)
 		capture_native_geometry(source_sha,index,rigid_skin,meshes[key])
@@ -826,11 +823,7 @@ func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_sk
 	var hit:=PickGeometry.new(); hit.vertices=positions; hit.indices=indices; hit.bounds=mesh.get_aabb(); mesh.set_meta("native_pick_geometry",hit)
 	var scene_faces:=SceneGeometry.new(); scene_faces.configure(data,prepared); mesh.set_meta("native_scene_geometry",scene_faces)
 	Timing.finish("publication_mesh_collision_ms",phase_began); phase_began=Timing.begin()
-	if picking:
-		mesh.set_meta("native_pick_shape",hit.get_shape())
-	Timing.finish("publication_mesh_pick_ms",phase_began); phase_began=Timing.begin()
 	retain("mesh",meshes,key,mesh,maximum_meshes)
-	if maximum_meshes>0 and picking: pick_shapes[key]=mesh.get_meta("native_pick_shape")
 	stats.meshes_created += 1
 	capture_native_geometry(source_sha,index,rigid_skin,mesh)
 	Timing.finish("publication_mesh_cache_ms",phase_began)
@@ -948,7 +941,7 @@ func snapshot() -> Dictionary:
 	state.lighting_policy="native-enhanced-candidate" if native_lighting else "godot"
 	state.native_standard_materials=native_standard
 	state.native_surface_output=native_surface_output
-	state.retained={"templates":templates.size(),"meshes":meshes.size(),"textures":textures.size(),"materials":materials.size(),"pick_shapes":pick_shapes.size(),"hidden_hit_geometry":hidden_hit_geometry.size()}
+	state.retained={"templates":templates.size(),"meshes":meshes.size(),"textures":textures.size(),"materials":materials.size(),"hidden_hit_geometry":hidden_hit_geometry.size()}
 	state.limits={"templates":maximum_templates,"meshes":maximum_meshes,"textures":maximum_textures,"materials":maximum_materials}
 	state.evicted_raster_bindings = {"tracked": _evicted_rasters.size(), "limit": MAX_EVICTED_RASTERS}
 	state.mesh_preparation={"enabled":use_prepared_geometry,"revision":MeshPreparation.REVISION,"policy":"Immutable worker upload data; main-thread ArrayMesh/scene publication with legacy fallback"}
@@ -994,7 +987,7 @@ func clear() -> void:
 	ready_worker_textures.clear();ready_raster_uploads.clear();ready_raster_order.clear();ready_raster_bytes=0
 	for context in native_draw_captures:NativeDrawCache.end_model(context)
 	native_draw_captures.clear()
-	templates.clear(); template_order.clear(); meshes.clear(); textures.clear(); materials.clear(); pick_shapes.clear()
+	templates.clear(); template_order.clear(); meshes.clear(); textures.clear(); materials.clear()
 	hidden_hit_geometry.clear(); hidden_hit_order.clear()
 	for order in resource_order.values(): order.clear()
 	_evicted_raster_order.clear()

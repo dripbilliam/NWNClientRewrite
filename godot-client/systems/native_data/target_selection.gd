@@ -12,18 +12,15 @@ var selected: Dictionary = {}
 var locked := false
 var context_query: Callable
 var object_source: Callable
-var sight_query: Callable
 var registry: Registry
 var current: Dictionary = {}
 var requests: Array[Dictionary] = []
-var _door_ray: PhysicsRayQueryParameters3D
 
-func configure(value: Registry, context: Callable, source: Callable, sight: Callable) -> void:
+func configure(value: Registry, context: Callable, source: Callable) -> void:
 	clear()
 	registry = value
 	context_query = context
 	object_source = source
-	sight_query = sight
 
 func clear() -> void:
 	clear_selection()
@@ -35,7 +32,8 @@ func clear_selection() -> void:
 	locked = false
 
 func context() -> Dictionary:
-	if not context_query.is_valid() or not object_source.is_valid() or not is_instance_valid(registry): return {}
+	if not context_query.is_valid() or not object_source.is_valid() or not is_instance_valid(registry) \
+			or not registry.alloy_pointer_bound: return {}
 	var value: Dictionary = context_query.call()
 	if not value.get("scope") is Array or value.scope.is_empty() or not value.get("position") is Vector3:
 		return {}
@@ -138,40 +136,15 @@ func _visible(state: Dictionary, candidate: Dictionary) -> bool:
 	# End just short of the candidate’s own mesh to avoid treating its surface
 	# as a wall. The dynamic door query ignores both original participants.
 	var end := point - direction.normalized() * minf(0.05, direction.length() * 0.5)
-	if registry.alloy_pointer_bound:
-		# The server tells us which doors are closed. CX tests their actual
-		# geometry together with static scenery and terrain in the same cast.
-		var doors := []
-		for id in registry.eligible_ids():
-			if id == candidate.id or id == state.actor_id: continue
-			if int(registry.entities[id].get("type", -1)) != 10 or not registry._owner_pickable(id): continue
-			var source: Dictionary = object_source.call(id)
-			if DoorAnimation.door_state(source.get("replicated", {})) == 0: doors.append(id)
-		return registry.alloy_sight_clear(start, end, doors)
-	if sight_query.is_valid() and not sight_query.call(start, end): return false
-	if _door_ray == null:
-		_door_ray = PhysicsRayQueryParameters3D.new()
-		_door_ray.collision_mask = Registry.TARGET_LAYER
-		_door_ray.hit_back_faces = true
-		_door_ray.hit_from_inside = true
-	var exclude: Array[RID] = []
-	for id in [int(state.actor_id), int(candidate.id)]:
-		for body in registry.native_bodies.get(id, []):
-			if is_instance_valid(body): exclude.append(body.get_rid())
-	_door_ray.from = start
-	_door_ray.to = end
-	var space := registry.get_world_3d().direct_space_state
-	for _layer in 12:
-		_door_ray.exclude = exclude
-		var hit := space.intersect_ray(_door_ray)
-		if hit.is_empty(): return true
-		var id := int(hit.collider.get_meta("entity_id", -1))
-		var row: Dictionary = registry.entities.get(id, {})
-		if int(row.get("type", -1)) == 10:
-			var door: Dictionary = object_source.call(id)
-			if DoorAnimation.door_state(door.get("replicated", {})) == 0: return false
-		exclude.append(hit.rid)
-	return false
+	# The server tells us which doors are closed. CX tests their actual
+	# geometry together with static scenery and terrain in the same cast.
+	var doors := []
+	for id in registry.eligible_ids():
+		if id == candidate.id or id == state.actor_id: continue
+		if int(registry.entities[id].get("type", -1)) != 10 or not registry._owner_pickable(id): continue
+		var source: Dictionary = object_source.call(id)
+		if DoorAnimation.door_state(source.get("replicated", {})) == 0: doors.append(id)
+	return registry.alloy_sight_clear(start, end, doors)
 
 func camera_focus() -> Variant:
 	if not values.tracking or current.is_empty(): return null

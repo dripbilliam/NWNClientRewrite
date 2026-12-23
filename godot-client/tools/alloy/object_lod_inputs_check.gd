@@ -204,7 +204,6 @@ func _run() -> void:
 		world.set_meta(&"alloy_world_output", true)
 		# A stale settings callback must remain untouched even when present on the parent.
 		world.set_meta(&"native_stock_model_lod_preferences", world.preferences)
-		world.pool.picking = true
 		world.pool.cooperative_templates = staged
 		world.add_child(world.hub)
 		world.set_meta(&"native_reference_hub", world.hub)

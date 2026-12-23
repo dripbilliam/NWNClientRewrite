@@ -85,7 +85,7 @@ func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
 	actor.alloy_object_references = true
 	root.add_child(actor)
 	var pool := CheckedPool.new()
-	pool.picking = true
+	_check("picking" not in pool and "pick_shapes" not in pool, "Godot picking cache was not retired")
 	var ok := actor.begin_install(pieces, pool, 42, {}, 0, {}, plan) if staged else actor.install(pieces, pool, 42, {}, 0, {}, plan)
 	if staged and ok:
 		for step in 128:

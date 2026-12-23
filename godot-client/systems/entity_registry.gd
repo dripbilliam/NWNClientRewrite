@@ -1,15 +1,10 @@
 extends Node3D
-const NativeSurface=preload("res://systems/native_data/tile_surface.gd")
 signal entity_withdrawn(id: int)
 const TransitionTargets=preload("res://systems/native_render/transition_targets.gd")
 const HighlightPalette=preload("res://systems/native_data/highlight_palette.gd")
 const SelectionHighlight=preload("res://systems/native_render/selection_highlight.gd")
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
-const WALK_LAYER:=1
-const TARGET_LAYER:=2
-
-# The provider can expire during teardown. A bound registry never switches
-# back to the Godot camera, even when its Alloy world is no longer available.
+# A missing CX camera leaves the pointer unavailable until the next presentation.
 var alloy_pointer_bound := false
 var _alloy_pointer: Callable
 
@@ -17,7 +12,6 @@ var entities: Dictionary = {}
 var parts: Dictionary = {}
 var entity_nodes: Dictionary = {}
 var bounds: Dictionary = {}
-var meshes_by_name: Dictionary = {}
 var native_highlight
 var hilite_enabled:=true
 var hilite_glow:=true
@@ -140,50 +134,11 @@ func _register_highlight(id: int,row: Dictionary,instance) -> void:
 	elif _tab_hilite_color!=null and _hover_hilite_color==null:
 		hover_color=Color.from_string(str(row.get("color","#55ddff")),Color.CYAN)
 	native_highlight.register_entity(id,row,instance,_tab_hilite_color if _tab_hilite_color!=null else tab_color,_hover_hilite_color if _hover_hilite_color!=null else hover_color)
-var cpu_faces: Dictionary = {}
 var native_owners: Dictionary = {}
 var native_bounds: Dictionary = {}
-var native_bodies: Dictionary={}
-var stats := {"entities": 0, "bound_meshes": 0, "particle_materials": 0, "colliders": 0, "target_colliders":0,"walkmesh_colliders":0,"native_shape_builds":0,"native_shape_hits":0,"native_bound_inverse_builds":0,"missing_bindings": 0, "particle_errors": 0, "importer_geometries": 0, "runtime_geometry_reads": 0, "preparation_ms": 0.0}
-
-func configure(room: Node, metadata: Dictionary, state: GLTFState = null) -> void:
-	_eligible_dirty=true
-	var began := Time.get_ticks_usec()
-	_index(room)
-	if state != null:
-		_import_faces(state)
-	for row in metadata.get("entities", []):
-		var id := int(row["id"])
-		entities[id] = row
-		parts[id] = []
-		entity_nodes[id] = []
-	for row in metadata.get("meshes", []):
-		var mesh: MeshInstance3D = meshes_by_name.get(str(row["name"]))
-		if mesh == null:
-			stats.missing_bindings += 1
-			push_error("Transferred mesh binding is missing: " + str(row["name"]))
-			continue
-		var id := -1 if row.get("objectId") == null else int(row["objectId"])
-		if entities.has(id):
-			entity_nodes[id].append(mesh)
-		if row.get("particle", false):
-			_fix_particle(mesh, row)
-			continue
-		mesh.set_meta("entity_id", id)
-		if entities.has(id):
-			parts[id].append(mesh)
-			var box := mesh.global_transform * mesh.get_aabb()
-			bounds[id] = bounds[id].merge(box) if bounds.has(id) else box
-			stats.bound_meshes += 1
-		_collision(mesh, id)
-	for row in metadata.get("lights", []):
-		var id := -1 if row.get("objectId") == null else int(row.objectId)
-		var light := room.find_child(str(row.name), true, false)
-		if entities.has(id) and light is Light3D:
-			entity_nodes[id].append(light)
-	stats.entities = entities.size()
-	stats.preparation_ms = (Time.get_ticks_usec() - began) / 1000.0
-	cpu_faces.clear()
+var stats := {"entities":0, "bound_meshes":0, "colliders":0, "target_colliders":0, "walkmesh_colliders":0,
+	"native_shape_builds":0, "native_shape_hits":0, "native_bound_inverse_builds":0, "missing_bindings":0,
+	"particle_materials":0, "particle_errors":0, "importer_geometries":0, "runtime_geometry_reads":0, "preparation_ms":0.0}
 
 func forget_entity(id: int) -> bool:
 	if native_highlight!=null:native_highlight.forget(id)
@@ -191,135 +146,14 @@ func forget_entity(id: int) -> bool:
 	_eligible_dirty=true
 	_set_tab_blocked(id,false)
 	_set_tab_only(id,false)
-	var was_native:=native_owners.has(id)
-	if was_native:
-		stats.bound_meshes-=parts.get(id,[]).size()
-		stats.colliders-=native_bodies.get(id,[]).size()
-		stats.target_colliders-=native_bodies.get(id,[]).size()
-		for body in native_bodies.get(id,[]):
-			if is_instance_valid(body): body.collision_layer=0; body.collision_mask=0; body.queue_free()
-	for mesh in entity_nodes.get(id, []):
-		if mesh is MeshInstance3D:
-			if was_native: mesh.remove_meta("collision_body")
-			else: meshes_by_name.erase(str(mesh.name))
+	stats.bound_meshes -= parts.get(id,[]).size()
 	for collection in [entities, parts, entity_nodes, bounds]:
 		collection.erase(id)
-	native_owners.erase(id); native_bounds.erase(id); native_bodies.erase(id)
-	if was_native: stats.entities=entities.size()
-	else: _refresh_active_counts()
+	native_owners.erase(id)
+	native_bounds.erase(id)
+	stats.entities = entities.size()
 	entity_withdrawn.emit(id)
 	return true
-
-func adopt_entities(source, ids: Array) -> void:
-	_eligible_dirty=true
-	for id in ids:
-		entities[id] = source.entities[id]
-		parts[id] = source.parts[id]
-		entity_nodes[id] = source.entity_nodes[id]
-		if source.bounds.has(id):
-			bounds[id] = source.bounds[id]
-		for mesh in entity_nodes[id]:
-			if mesh is MeshInstance3D:
-				meshes_by_name[str(mesh.name)] = mesh
-	_refresh_active_counts()
-
-func _refresh_active_counts() -> void:
-	stats.entities = entities.size()
-	stats.bound_meshes = 0
-	stats.colliders = 0
-	for id in parts:
-		stats.bound_meshes += parts[id].size()
-		for mesh in parts[id]:
-			if is_instance_valid(mesh.get_meta("collision_body", null)):
-				stats.colliders += 1
-	for child in get_children():
-		if child is StaticBody3D and int(child.get_meta("entity_id", -1)) == -1:
-			stats.colliders += 1
-
-func _import_faces(state: GLTFState) -> void:
-	# Importer arrays are still CPU-resident. Reading thousands of uploaded
-	# ArrayMeshes back from the renderer made full-room picking setup stall.
-	var cached: Dictionary = {}
-	var source_meshes := state.get_meshes()
-	for node in state.json.get("nodes", []):
-		if not node.has("mesh"):
-			continue
-		var index := int(node.mesh)
-		if not cached.has(index):
-			var imported: ImporterMesh = source_meshes[index].mesh
-			var faces := PackedVector3Array()
-			for surface in imported.get_surface_count():
-				if imported.get_surface_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
-					continue
-				var arrays := imported.get_surface_arrays(surface)
-				var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-				var indices = arrays[Mesh.ARRAY_INDEX]
-				if indices == null or indices.is_empty():
-					faces.append_array(vertices)
-				else:
-					for vertex in indices:
-						faces.append(vertices[vertex])
-			cached[index] = faces
-		cpu_faces[str(node.get("name", ""))] = cached[index]
-	stats.importer_geometries = cached.size()
-
-func _index(node: Node) -> void:
-	if node is MeshInstance3D:
-		meshes_by_name[str(node.name)] = node
-	for child in node.get_children():
-		_index(child)
-
-func _fix_particle(mesh: MeshInstance3D, row: Dictionary) -> void:
-	for surface in mesh.mesh.get_surface_count():
-		var source := mesh.get_active_material(surface)
-		if not source is BaseMaterial3D:
-			stats.particle_errors += 1
-			push_error("Particle has an unsupported native material")
-			continue
-		var copy: BaseMaterial3D = source.duplicate()
-		copy.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		copy.vertex_color_use_as_albedo = true
-		copy.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		copy.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if row.get("blend") == "additive" else BaseMaterial3D.BLEND_MODE_MIX
-		copy.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		copy.no_depth_test = not row.get("depthTest", true)
-		mesh.set_surface_override_material(surface, copy)
-		stats.particle_materials += 1
-
-func _collision(mesh: MeshInstance3D, id: int,layer: int=WALK_LAYER) -> void:
-	if mesh.has_meta("native_pick_shape"):
-		# Native source arrays already produced this shared shape before GPU
-		# upload. A local body follows its physical part without mesh readback.
-		var shape: Shape3D=mesh.get_meta("native_pick_shape")
-		var body:=StaticBody3D.new(); body.collision_layer=layer; body.collision_mask=0; body.set_meta("entity_id",id)
-		var collider:=CollisionShape3D.new(); collider.shape=shape; body.add_child(collider)
-		var anchor: Node3D=mesh.get_meta("native_pick_anchor",mesh); anchor.add_child(body); mesh.set_meta("collision_body",body); stats.colliders+=1
-		return
-	# Bake the imported world pose once. This preserves mirrored/nonuniform
-	# source geometry without physics-node scale approximations. No mesh edits.
-	var faces: PackedVector3Array
-	if cpu_faces.has(str(mesh.name)):
-		faces = cpu_faces[str(mesh.name)]
-	else:
-		faces = mesh.mesh.get_faces()
-		stats.runtime_geometry_reads += 1
-	if faces.is_empty():
-		return
-	for i in faces.size():
-		faces[i] = mesh.global_transform * faces[i]
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(faces)
-	shape.backface_collision = true
-	var body := StaticBody3D.new()
-	body.collision_layer = layer
-	body.collision_mask = 0
-	body.set_meta("entity_id", id)
-	var collider := CollisionShape3D.new()
-	collider.shape = shape
-	body.add_child(collider)
-	add_child(body)
-	mesh.set_meta("collision_body", body)
-	stats.colliders += 1
 
 func _listed(id: int) -> bool:
 	return bounds.has(id) or (alloy_pointer_bound and native_owners.get(id) is TransitionTargets.Target)
@@ -446,9 +280,6 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 			_eligible_dirty=true
 		if prior.get("eligible",false)!=row.get("eligible",false):
 			_eligible_dirty=true
-			for body in native_bodies.get(id,[]):
-				if is_instance_valid(body):
-					body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0
 		entities[id]=row
 		_set_tab_blocked(id,not row.get("tab_admitted",true))
 		_set_tab_only(id,row.get("tab_only",false))
@@ -468,48 +299,26 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		_register_highlight(id,row,instance)
 		return true
 	var began:=FrameProfile.begin()
-	# The native registry exposes the same visible picking meshes to both
-	# readers. Imported scenes also index lights and use separate lists.
+	# Keep physical part bounds for UI labels. CX owns collision and selection.
 	var target_meshes: Array=[]
 	parts[id]=target_meshes
 	entity_nodes[id]=target_meshes
-	native_bodies[id]=[]
 	var local_box:=AABB(); var has_box:=false
 	var root_pose: Transform3D
 	var world_to_root: Transform3D
 	var inverse_builds:=0
-	var cx_target := alloy_pointer_bound and int(row.get("type",-1)) in [5,6,9,10]
 	var surfaces: Array=instance.meshes.duplicate(); var hidden: Variant=instance.get("pick_surfaces")
 	if hidden is Array: surfaces.append_array(hidden)
 	for surface in surfaces:
 		var mesh:=surface as MeshInstance3D
 		if mesh!=null and not mesh.visible: continue
 		var geometry: Resource=surface.get_meta("native_pick_geometry") if surface.has_meta("native_pick_geometry") else null
-		var shape: Shape3D
 		var local_bounds:=AABB()
-		if cx_target:
-			# The UI needs bounds for tabs and labels. CX owns all hit tests.
-			if surface.has_meta("native_pick_bounds"): local_bounds=surface.get_meta("native_pick_bounds")
-			elif geometry!=null: local_bounds=geometry.bounds
-			elif mesh!=null and mesh.mesh!=null: local_bounds=mesh.get_aabb()
-			else: continue
-		elif geometry!=null:
-			var before: int=geometry.builds
-			shape=geometry.get_shape(); local_bounds=geometry.bounds
-			if shape!=null:
-				if int(geometry.builds)>before: stats.native_shape_builds+=1
-				else: stats.native_shape_hits+=1
-			else: stats.missing_bindings+=1; push_warning(geometry.failure)
-		elif surface.has_meta("native_pick_shape"):
-			shape=surface.get_meta("native_pick_shape")
-			if mesh!=null and shape!=null: local_bounds=mesh.get_aabb()
-		if not cx_target and shape==null: continue
+		if surface.has_meta("native_pick_bounds"): local_bounds=surface.get_meta("native_pick_bounds")
+		elif geometry!=null: local_bounds=geometry.bounds
+		elif mesh!=null and mesh.mesh!=null: local_bounds=mesh.get_aabb()
+		else: continue
 		var anchor: Node3D=surface.get_meta("native_pick_anchor",surface)
-		if not cx_target:
-			var body:=StaticBody3D.new(); body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0; body.collision_mask=0; body.set_meta("entity_id",id)
-			body.shape_owner_add_shape(body.create_shape_owner(body),shape)
-			anchor.add_child(body); native_bodies[id].append(body); stats.colliders+=1; stats.target_colliders+=1
-			if mesh!=null: mesh.set_meta("collision_body",body)
 		if mesh!=null:
 			mesh.set_meta("entity_id",id)
 			target_meshes.append(mesh); stats.bound_meshes+=1
@@ -520,7 +329,7 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 			root_pose=current_pose
 			world_to_root=root_pose.affine_inverse()
 			inverse_builds+=1
-		var box: AABB=world_to_root*anchor.global_transform*surface.get_meta("native_pick_bounds",local_bounds)
+		var box: AABB=world_to_root*anchor.global_transform*local_bounds
 		local_box=local_box.merge(box) if has_box else box; has_box=true
 	if id>=0 and has_box: native_bounds[id]=local_box; bounds[id]=instance.global_transform*local_box
 	_eligible_dirty=true
@@ -565,30 +374,14 @@ func cast_ground(start: Vector3, end: Vector3) -> Variant:
 
 
 func register_walkmesh(surface) -> void:
-	if alloy_pointer_bound or (surface is Node and is_instance_valid(surface.get_parent()) and surface.get_parent().get_meta(&"alloy_world_output",false)):
-		_walk_surface = weakref(surface)
-		_walk_generation = surface.get_parent().generation
-		_walk_mask = preload("res://systems/native_render/stock_dm_scene_pick.gd").walk_mask(surface.table)
-		if not _walk_mask is int: push_error("Alloy ground clicks require surfacemat.2da Walk bits.")
-		return
-	# Floor selection uses original walkable WOK faces, never roof/wall render
-	# triangles. Shared CPU source shapes require no GPU geometry readback.
-	var shapes: Dictionary={}
-	for tile in surface.definition.tiles:
-		var model:=str(tile.model)
-		if not shapes.has(model):
-			var mesh: Dictionary=surface.meshes[model]; var faces:=PackedVector3Array()
-			for index in mesh.faces.size():
-				if not NativeSurface.walkable(surface.table,int(mesh.materials[index])): continue
-				for vertex in mesh.faces[index]:
-					var point: Array=mesh.vertices[vertex]; faces.append(Vector3(point[0]-5,point[2],5-point[1]))
-			if faces.is_empty(): shapes[model]=null
-			else:
-				var shape:=ConcavePolygonShape3D.new(); shape.set_faces(faces); shape.backface_collision=true; shapes[model]=shape
-		if shapes[model]==null: continue
-		var body:=StaticBody3D.new(); body.collision_layer=WALK_LAYER; body.collision_mask=0; body.set_meta("entity_id",-1)
-		var collider:=CollisionShape3D.new(); collider.shape=shapes[model]; body.add_child(collider); add_child(body)
-		body.position=tile.position; body.rotation.y=float(tile.get("rotation_y",int(tile.orientation)*PI/2)); stats.colliders+=1; stats.walkmesh_colliders+=1
+	_walk_surface = null
+	_walk_generation = -1
+	_walk_mask = null
+	if not is_instance_valid(surface) or not is_instance_valid(surface.get_parent()): return
+	_walk_surface = weakref(surface)
+	_walk_generation = surface.get_parent().generation
+	_walk_mask = preload("res://systems/native_render/stock_dm_scene_pick.gd").walk_mask(surface.table)
+	if not _walk_mask is int: push_error("Alloy ground clicks require surfacemat.2da Walk bits.")
 
 func note_highlight_edge(held: bool) -> void:
 	if native_highlight!=null:native_highlight.note_tab_edge(held)
@@ -605,8 +398,7 @@ func mark(ids: Array,hovered: int=-1,tab_active: bool=true) -> void:
 	native_highlight.mark(ids,hovered,tab_active,_tab_hidden_targets)
 
 func _owner_pickable(id: int) -> bool:
-	# Invisible hit Parts on a *visible* object are intentional. A hidden or
-	# retired owner, on the other hand, can still have live physics bodies.
+	# Invisible hit parts are intentional, but their owner must still be visible.
 	var owner: Node3D = native_owners.get(id) as Node3D
 	return is_instance_valid(owner) and owner.is_inside_tree() and owner.is_visible_in_tree() \
 		and not owner.is_queued_for_deletion() and owner.get("retired") != true and entities.get(id,{}).get("eligible",false)
@@ -618,9 +410,6 @@ func bind_alloy_pointer(provider: Callable) -> void:
 	_alloy_pointer = provider
 
 func pointer_segment(camera: Camera3D, screen: Vector2) -> PackedVector3Array:
-	if not alloy_pointer_bound:
-		var origin := camera.project_ray_origin(screen)
-		return PackedVector3Array([origin, origin + camera.project_ray_normal(screen) * camera.far])
 	return gameplay_segment(alloy_segment(camera, screen))
 
 func alloy_segment(camera: Camera3D, screen: Vector2) -> PackedVector3Array:
@@ -635,10 +424,10 @@ func gameplay_segment(segment: PackedVector3Array) -> PackedVector3Array:
 	var b := segment[1]
 	return PackedVector3Array([Vector3(a.x, a.z, -a.y), Vector3(b.x, b.z, -b.y)])
 
-func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1, nearest_surface: bool = false) -> Dictionary:
-	var segment := alloy_segment(camera, screen) if alloy_pointer_bound else pointer_segment(camera, screen)
+func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1) -> Dictionary:
+	var segment := alloy_segment(camera, screen)
 	if segment.is_empty(): return {}
-	return pick_from_segment(segment, excluded_entity, nearest_surface)
+	return pick_from_segment(segment, excluded_entity)
 
 func alloy_sight_clear(start: Vector3, end: Vector3, doors: Array) -> bool:
 	if not _alloy_surface_ready(): return false
@@ -649,7 +438,8 @@ func alloy_sight_clear(start: Vector3, end: Vector3, doors: Array) -> bool:
 	if not reply.is_empty(): push_error("Alloy sight query failed • " + reply)
 	return false
 
-func _pick_alloy(segment: PackedVector3Array, excluded_entity: int) -> Dictionary:
+# CX compares world and object hits in the same native segment.
+func pick_from_segment(segment: PackedVector3Array, excluded_entity: int) -> Dictionary:
 	alloy_ground_pending = true
 	if segment.size() != 2 or not _alloy_surface_ready(): return {}
 	var eligible := []
@@ -677,45 +467,3 @@ func _pick_alloy(segment: PackedVector3Array, excluded_entity: int) -> Dictionar
 	var id := int(output[1])
 	var point: Vector3 = output[0]
 	return {"id":id,"position":Vector3(point.x,point.z,-point.y),"entity":entities.get(id,{})}
-
-# Endpoints stay in the selected renderer's coordinates until the hit.
-func pick_from_segment(segment: PackedVector3Array, excluded_entity: int, nearest_surface: bool) -> Dictionary:
-	if alloy_pointer_bound: return _pick_alloy(segment,excluded_entity)
-	var origin := segment[0]
-	alloy_ground_pending = false
-	var cx_floor := alloy_pointer_bound or _walk_surface != null
-	var layers := TARGET_LAYER | WALK_LAYER if nearest_surface and not cx_floor else TARGET_LAYER
-	var query := PhysicsRayQueryParameters3D.create(origin, segment[1], layers)
-	query.hit_back_faces = true
-	if excluded_entity >= 0:
-		var excluded: Array[RID] = []
-		for body in native_bodies.get(excluded_entity, []):
-			if is_instance_valid(body):
-				excluded.append(body.get_rid())
-		if not excluded.is_empty():
-			query.exclude = excluded
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	while not hit.is_empty():
-		var candidate := int(hit.collider.get_meta("entity_id",-1))
-		if not native_owners.has(candidate) or _owner_pickable(candidate): break
-		var ignored: Array[RID] = query.exclude
-		if ignored.has(hit.rid):
-			hit = {}
-			break
-		ignored.append(hit.rid)
-		for body in native_bodies.get(candidate,[]):
-			if is_instance_valid(body) and body!=hit.collider: ignored.append(body.get_rid())
-		query.exclude = ignored
-		hit = get_world_3d().direct_space_state.intersect_ray(query)
-	if cx_floor:
-		if nearest_surface or hit.is_empty():
-			var point: Variant = cast_ground(origin, query.to)
-			if alloy_ground_pending: return {}
-			if point is Vector3 and (hit.is_empty() or origin.distance_squared_to(point) < origin.distance_squared_to(hit.position)):
-				return {"id":-1,"position":point,"entity":{}}
-	elif hit.is_empty() and not nearest_surface:
-		query.collision_mask=WALK_LAYER; hit=get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return {}
-	var id := int(hit.collider.get_meta("entity_id", -1))
-	return {"id": id, "position": hit.position, "entity": entities.get(id, {})}

@@ -24,7 +24,7 @@ static func _ground(session, origin: Vector3) -> Dictionary:
 	for direction: Vector3 in [Vector3.RIGHT, Vector3.UP, Vector3.LEFT, Vector3.DOWN]:
 		var point := origin + direction * 16.0
 		var above := Vector3(0, 0, 3)
-		var hit: Dictionary = session.registry.pick_from_segment(PackedVector3Array([point + above, point - above]), -1, false)
+		var hit: Dictionary = session.registry.pick_from_segment(PackedVector3Array([point + above, point - above]), -1)
 		if session.registry.alloy_ground_pending: return {}
 		if hit.get("id") == -1 and hit.get("position") is Vector3 and hit.position.is_finite(): return hit
 	return {}

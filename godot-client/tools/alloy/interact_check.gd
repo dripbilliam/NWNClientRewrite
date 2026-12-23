@@ -106,7 +106,7 @@ static func transition(check, world, visit: Dictionary, target: int) -> String:
 	# Stop north of the live trigger (y=19..21), inside CX's transition reach.
 	var above := Vector3(50, 22.5, 3)
 	var below := Vector3(50, 22.5, -3)
-	var terrain: Dictionary = session.registry.pick_from_segment(PackedVector3Array([above, below]), -1, false)
+	var terrain: Dictionary = session.registry.pick_from_segment(PackedVector3Array([above, below]), -1)
 	if terrain.get("id") != -1 or not terrain.get("position") is Vector3 or not session.world_action(terrain):
 		return "No approach to the installed DensePerf trigger"
 	while check.is_processing() and not session.closing:
@@ -149,7 +149,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	var point := Vector3(WAYPOINT.x, WAYPOINT.y, initial.position.z)
 	var above := Vector3(0, 0, 3)
 	var segment := PackedVector3Array([point + above, point - above])
-	var hit: Dictionary = session.registry.pick_from_segment(segment, -1, false)
+	var hit: Dictionary = session.registry.pick_from_segment(segment, -1)
 	if session.registry.alloy_ground_pending or hit.get("id") != -1 or not hit.get("position") is Vector3 \
 			or not hit.position.is_finite():
 		return "No CX terrain hit on the DensePerf approach"

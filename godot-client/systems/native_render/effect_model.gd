@@ -104,10 +104,6 @@ func reload_development_surfaces(bundle: Dictionary, pool) -> String:
 		if row.has("geometry"):
 			mesh.mesh = row.geometry
 			mesh.set_meta("native_pick_geometry", row.geometry.get_meta("native_pick_geometry"))
-			if row.geometry.has_meta("native_pick_shape"):
-				mesh.set_meta("native_pick_shape", row.geometry.get_meta("native_pick_shape"))
-			elif mesh.has_meta("native_pick_shape"):
-				mesh.remove_meta("native_pick_shape")
 			if (int(next.nodes[row.index].flags) & 0x21) == 0x21 or int(next.nodes[row.index].flags) == 0:
 				impact_parts[row.index].area = row.area
 		if row.has("material") and mesh.material_override != row.material:

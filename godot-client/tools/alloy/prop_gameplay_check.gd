@@ -49,7 +49,7 @@ func _chest(code: int) -> Dictionary:
 func _ready_prop(id: int, source: Dictionary, instance: Node3D) -> void:
 	var eligible := Interaction.eligible(source, AREA_ID)
 	_registry.register_native(id, {"id":id, "type":source.objectType, "eligible":eligible}, instance)
-	_check(eligible and _registry._owner_pickable(id) and _registry.native_bodies[id].is_empty() and _registry.bounds.has(id),
+	_check(eligible and _registry._owner_pickable(id) and "native_bodies" not in _registry and _registry.bounds.has(id),
 		"unexpected body or missing selection bounds for " + str(id))
 
 func _load() -> bool:
@@ -180,7 +180,7 @@ func _exercise() -> void:
 		"clip coverage")
 	_world.receive_delta([], [DOOR_ID, CHEST_ID], -1)
 	_check(_world.instances.is_empty() and _registry.native_owners.is_empty()
-		and _registry.native_bodies.is_empty(), "retired gameplay owners")
+		and "native_bodies" not in _registry, "retired gameplay owners")
 	_check_blockers("removed")
 	_checkpoint("removed", 0.0)
 
@@ -188,7 +188,6 @@ func _run() -> void:
 	_world.area_id = AREA_ID
 	_world.generation = GENERATION
 	_world.set_meta(&"alloy_world_output", true)
-	_world.pool.picking = true
 	_registry.bind_alloy_pointer(Callable())
 	root.add_child(_registry)
 	root.add_child(_world)
