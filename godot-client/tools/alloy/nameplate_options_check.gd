@@ -37,7 +37,6 @@ func _run() -> void:
 
 	var settings := Settings.new()
 	root.add_child(settings)
-	settings.native_config = true
 	settings.setup(path, layout)
 	var options := Options.new()
 	root.add_child(options)
@@ -45,7 +44,8 @@ func _run() -> void:
 	options._draft.open()
 	var fields := {}
 	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
-	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
+	_check(not settings.is_class("CanvasItem") and "content" not in settings and "client_option_nodes" not in settings,
+			"Legacy settings view or control builder present")
 	_check("alloy_nameplates" not in settings and "overhead_enhancements" not in settings
 			and "overhead_enhancements_enabled" not in settings and not settings.has_method("set_overhead_preference")
 			and not settings.has_signal("overhead_enhancements_changed")

@@ -32,7 +32,6 @@ func _run() -> void:
 
 	var settings := Settings.new()
 	root.add_child(settings)
-	settings.native_config = true
 	settings.setup(path, layout)
 	var options := Options.new()
 	root.add_child(options)
@@ -40,7 +39,8 @@ func _run() -> void:
 	options._draft.open()
 	var fields := {}
 	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
-	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
+	_check(not settings.is_class("CanvasItem") and "content" not in settings and "client_option_nodes" not in settings,
+			"Legacy settings view or control builder present")
 	var changes := []
 	settings.stock_shiny_water_changed.connect(func(value: bool): changes.append(value))
 	_check(not fields.stock_shiny_water.disabled and not fields.stock_shiny_water.value,
@@ -61,7 +61,6 @@ func _run() -> void:
 	settings.free()
 	var other := Settings.new()
 	root.add_child(other)
-	other.native_config = true
 	other.setup(path, layout)
 	_check(saved.load(path) == OK and saved.get_value("graphics.water", "shiny") == true and other.stock_shiny_water
 			and saved.get_value("graphics.water", "wave-quality") == 2

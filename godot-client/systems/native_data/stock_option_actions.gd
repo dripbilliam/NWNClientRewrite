@@ -6,7 +6,6 @@ const ClientOptions = preload("res://systems/native_render_settings.gd")
 
 static func defaults_for(preferences) -> Dictionary:
 	var defaults := Layout.DEFAULTS.duplicate()
-	if preferences.native_config: defaults.erase("graphics_statistics")
 	for field: String in Layout.KEYHOLE_ROWS:
 		defaults[field] = Layout.KeyholePolicy.DEFAULTS[Layout.KEYHOLE_ROWS[field][0]]
 	for field: String in Layout.Postprocess.ROWS:
@@ -135,7 +134,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"mouse_scale_enabled": preferences.set_mouse_scale_enabled,
 		"mouse_scale": preferences.set_mouse_scale
 	}
-	if not preferences.native_config: setters.graphics_statistics = preferences.set_graphics_statistics
 	for field: String in Layout.CameraLimits.DEFAULTS:
 		setters[field]=preferences.set_camera_limit.bind(field)
 	for field: String in Layout.KEYHOLE_ROWS:

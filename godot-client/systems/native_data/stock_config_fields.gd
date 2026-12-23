@@ -62,7 +62,6 @@ static func fields(preferences, values: Dictionary, defaults: Dictionary, setter
 	var presets_enabled := Actions.presets_available(preferences)
 	for row: Dictionary in Layout.new().registrations():
 		var id: String = row.id
-		if preferences.native_config and id == "graphics_statistics": continue
 		var restricted: bool = row.get("applicability", "client") in ["host_only", "singleplayer_only"]
 		if restricted and preferences.hide_host_and_single_player_options: continue
 		var caption := _caption(talk, row.get("caption_id", ""), row.label)

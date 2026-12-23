@@ -33,7 +33,6 @@ class Fields:
 		return row
 
 	func toggle(p: Options, key: String, disabled := false, reason := "") -> void:
-		if p._cx_owns_toggle(key): return
 		var spec: Array = Layout.CHECKS[key]
 		add(key, spec[0], "check", p.get(key), disabled, reason if not reason.is_empty() else spec[1])
 
@@ -193,7 +192,8 @@ func change(id: String, value: Variant) -> String:
 		"action":
 			if key == "backup": return Actions.backup()
 			_actions[key].call()
-			return ""
+			if not _actions.has(key): return "No client action for " + id
+			_actions[key].call()
 		_: return ""
 	if _actions.has(key):
 		_actions[key].call(value)

@@ -3,6 +3,11 @@ extends SceneTree
 const Settings := preload("res://systems/native_render_settings.gd")
 const Config := preload("res://tools/alloy/cx_config.gd")
 var _failed := false
+var _inspector_requests := 0
+
+# Receive the same SceneTree call as the live session, without opening a window.
+func open_entity_inspector() -> void:
+	_inspector_requests += 1
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -15,7 +20,6 @@ func _expect(ok: bool, reason: String) -> void:
 func _settings(path: String, layout: String, launch_override: bool) -> Settings:
 	var owner := Settings.new()
 	root.add_child(owner)
-	owner.native_config = true
 	owner.configure_alloy_point_shadows(launch_override)
 	owner.setup(path, layout)
 	return owner
@@ -44,11 +48,35 @@ func _check_shadow_override(path: String, layout: String) -> void:
 	panel.free()
 	owner.free()
 
+func _check_old_settings(folder: String) -> void:
+	var portable := preload("res://systems/native_data/portable_preferences_schema.gd").rules()
+	for key in ["graphics.stats/enabled", "presentation/show_server_ping", "presentation/show_asset_streaming"]:
+		_expect(portable.settings.get(key) == "bool", "Lost portable preference " + key)
+	var path := folder.path_join("old.cfg")
+	var layout := folder.path_join("old-chat.cfg")
+	var saved := ConfigFile.new()
+	saved.set_value("chat-hud", "ui.large-font", false)
+	_expect(saved.save(layout) == OK, "Legacy layout fixture")
+	var owner := _settings(path, layout, false)
+	_expect(not owner.large_dialog_font, "Old chat layout lost its font")
+	owner.free()
+	saved.set_value("chat-hud", "ui.large-font", true)
+	_expect(saved.save(path) == OK, "Legacy font fixture")
+	owner = _settings(path, layout, false)
+	_expect(owner.large_dialog_font, "Chat preference must precede the layout")
+	owner.free()
+	saved.set_value("ui", "large-font", false)
+	_expect(saved.save(path) == OK, "Current font fixture")
+	owner = _settings(path, layout, false)
+	_expect(not owner.large_dialog_font, "Current font must precede the retired chat preference")
+	owner.free()
+
 func _run() -> void:
 	var scratch := DirAccess.create_temp("alloy-local-options")
 	if scratch == null:
 		quit(1)
 		return
+	_check_old_settings(scratch.get_current_dir())
 	var path := scratch.get_current_dir().path_join("preferences.cfg")
 	var layout := scratch.get_current_dir().path_join("layout.cfg")
 	var seed := ConfigFile.new()
@@ -87,7 +115,9 @@ func _run() -> void:
 	var requests: Array[Dictionary] = []
 	draft.identity_request = func(request: Dictionary): requests.append(request)
 	draft.open()
-	_expect(owner.content == null and owner.client_option_nodes.is_empty(), "Legacy window still assembled")
+	_expect(not owner.is_class("CanvasItem") and "content" not in owner and "client_option_nodes" not in owner
+			and "native_config" not in owner and not owner.has_method("configure")
+			and owner.find_children("*", "CanvasItem", true, false).is_empty(), "Legacy window or construction path still present")
 	var snapshot := FileAccess.get_file_as_bytes(path)
 	var fields := {}
 	var settings: Dictionary = JSON.parse_string(panel._data())
@@ -180,17 +210,31 @@ func _run() -> void:
 			and not panel._client._actions.has("show_server_ping") and not fields.has("client/show_asset_streaming")
 			and not panel._client._actions.has("show_asset_streaming"),
 			"Wrong owner for FPS, ping or streaming controls")
-	var notifications := []
-	owner.graphics_statistics_changed.connect(func(enabled): notifications.append(enabled))
-	owner.performance_indicators_changed.connect(func(ping, _streaming): notifications.append(ping))
-	_expect(not owner.graphics_statistics_enabled and not owner.show_server_ping and not owner.show_asset_streaming, "Alloy loaded Godot HUD readouts")
-	owner.set_graphics_statistics(true)
+	_expect("graphics_statistics_enabled" not in owner and "show_server_ping" not in owner
+			and "show_asset_streaming" not in owner and not owner.has_signal("graphics_statistics_changed")
+			and not owner.has_signal("performance_indicators_changed") and not owner.has_method("set_graphics_statistics")
+			and not Settings.STOCK_CONFIG_KEYS.has("graphics_statistics") and not panel._client._actions.has("chat_settings")
+			and not owner.has_signal("chat_settings_requested"), "Dormant Godot HUD or chat editor binding")
 	owner._set_client_feature_toggle(true, "show_server_ping")
 	owner._set_client_feature_toggle(false, "show_server_ping")
 	owner._set_client_feature_toggle(true, "show_asset_streaming")
 	owner._set_client_feature_toggle(false, "show_asset_streaming")
-	_expect(not owner.graphics_statistics_enabled and not owner.show_server_ping and not owner.show_asset_streaming and notifications.is_empty(),
-			"Alloy accepted a retired HUD readout callback")
+	_expect(not Settings.CLIENT_FEATURE_TOGGLE_SECTIONS.has("show_server_ping")
+			and not Settings.CLIENT_FEATURE_TOGGLE_SECTIONS.has("show_asset_streaming"), "Retired HUD readout actions")
+	var profile_requests := []
+	panel.login_profiles_requested.connect(func(): profile_requests.append(true))
+	for id in ["client/entity_inspector", "login_profiles", "client/login_profiles", "client/window_appearance"]:
+		_expect(fields.has(id) and fields[id].kind == "action" and not fields[id].disabled, "Missing action " + id)
+		_expect(not panel._client._actions.has(id.trim_prefix("client/")), "Duplicate settings callback " + id)
+	panel._action("client/entity_inspector", null)
+	panel._action("login_profiles", null)
+	panel._action("client/login_profiles", null)
+	_expect(_inspector_requests == 1 and profile_requests.size() == 2, "Options action lost or repeated")
+	var font := owner.large_dialog_font
+	var font_changes := []
+	owner.large_dialog_font_changed.connect(func(enabled): font_changes.append(enabled))
+	panel._action("large_dialog_font", not font)
+	_expect(owner.large_dialog_font != font and font_changes == [not font], "Font change did not reach gameplay")
 	var before: Dictionary = owner.window_appearance.duplicate(true)
 	panel._action("client/window_appearance", true)
 	_expect(JSON.parse_string(panel._data()).auxiliary, "Window preset is missing")
@@ -222,6 +266,7 @@ func _run() -> void:
 	panel._action("log_debug_nui", true)
 	_expect(owner.log_debug_nui, "Debug Nui was not staged")
 	draft.request_cancel()
+	_expect(owner.large_dialog_font == font and font_changes == [not font, font], "Cancelled font change leaked")
 	_expect(owner.particles_enabled and particle_changes == [false, true], "Cancelled particle edit leaked")
 	_expect(not owner.log_debug_nui, "Debug Nui survived cancellation")
 	_expect(owner.stock_grass_mode == Settings.StockGrass.FULL and owner.stock_grass_distance == 2500.0

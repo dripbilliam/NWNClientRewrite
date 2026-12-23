@@ -37,7 +37,6 @@ var pending_resource_overrides: Array[Dictionary] = []
 var resource_override_catalog_ready := false
 var login_profiles
 var window_settings
-var render_settings_layer: CanvasLayer
 var client_tools
 var last_remembered_hud_character := ""
 var development_assets: Node
@@ -46,7 +45,6 @@ var development_watch_directory := ""
 var development_watch_files: Dictionary = {}
 var development_assets_started := false
 var development_asset_names := RegEx.create_from_string("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|wok|mtr|txi|ttf)$")
-var settings_at:=0
 var server_browser
 var character_lobby
 var chooser_ready_connection:=-1
@@ -1015,15 +1013,13 @@ func run() -> void:
 	if args.get("recording","")=="true":
 		var banner_layer:=CanvasLayer.new(); banner_layer.layer=120; host.add_child(banner_layer)
 		var banner:=Label.new(); banner.text="RECORDING AREA LOADS · Quit through Main Menu when finished"; banner.position=Vector2(12,40); banner.add_theme_color_override("font_color",Color.YELLOW); banner.add_theme_color_override("font_outline_color",Color.BLACK); banner.add_theme_constant_override("outline_size",5); banner.mouse_filter=Control.MOUSE_FILTER_IGNORE; banner_layer.add_child(banner)
-	render_settings_layer=CanvasLayer.new(); render_settings_layer.layer=31; host.add_child(render_settings_layer)
 	var login_layout:=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	login_profiles=load("res://tools/alloy/cx_login_profiles.gd").new()
 	root.add_child(login_profiles)
 	login_profiles.configure_profiles(_alloy_renderer,login_layout)
 	login_profiles.visibility_changed.connect(_profile_visibility_changed)
 	login_profiles.request.connect(send)
-	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
-	render_settings.native_config = true
+	render_settings=RenderSettings.new(); host.add_child(render_settings)
 	render_settings.set_log_debug_nui_available(is_instance_valid(_alloy_renderer))
 	render_settings.configure_alloy_point_shadows(args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
@@ -1154,7 +1150,6 @@ func run() -> void:
 			render_menu.child_closed()
 		apply_playing_options_input())
 	entity_inspector.setup(func():return {"world":world,"generation":epoch,"connection":session_connection,"registry":registry,"camera":camera,"known_objects":gameplay_ui.text.objects if is_instance_valid(gameplay_ui) and gameplay_ui.text!=null else {}},object_name,str(args.report).trim_suffix(".json"),str(args.get("menu-layout","user://native-menu-layout.cfg")))
-	render_settings.entity_inspector_requested.connect(open_entity_inspector)
 	set_profiling(render_settings.profiling_enabled)
 	render_menu=MainMenu.new()
 	render_menu.alloy_renderer=_alloy_renderer
@@ -1207,7 +1202,6 @@ func run() -> void:
 	render_menu.export_requested.connect(func(): lobby_request({"kind":"lobby-export"}))
 	server_browser=Browser.new(); host.add_child(server_browser)
 	server_browser.login_profiles_requested.connect(open_login_profiles)
-	render_settings.login_profiles_requested.connect(open_login_profiles)
 	render_settings.development_assets_changed.connect(request_development_watch)
 	if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(server_browser.configure_native.bind(render_menu.play_menu_click, _alloy_renderer))
 	character_lobby=Lobby.new()
@@ -1514,10 +1508,6 @@ func _profile_tick() -> void:
 	if not closing and is_instance_valid(gameplay_ui) and gameplay_ui.desktop.level_owner!=null and not gameplay_ui.desktop.level_owner.source_configured and is_instance_valid(render_menu):
 		var level_pregame=render_menu.pregame
 		if is_instance_valid(level_pregame) and level_pregame.catalog!=null:gameplay_ui.desktop.level_owner.configure_source(level_pregame.text,level_pregame.catalog,level_pregame.cache_path)
-	if is_instance_valid(stock_options) and stock_options.visible and is_instance_valid(render_settings.content) and render_settings.content.is_visible_in_tree() and Time.get_ticks_msec()-settings_at>=500:
-		settings_at=Time.get_ticks_msec(); var began:=FrameProfile.begin()
-		render_settings.update_performance(frame_profile.snapshot() if is_instance_valid(frame_profile) else {})
-		FrameProfile.finish("settings_update",began)
 	FrameProfile.finish("root_session_post_tick_ms", session_began)
 func expose_local_fixture(chooser,connection: int) -> void:
 	# Owned-local automation only: original installed fixtures are pregenerated.

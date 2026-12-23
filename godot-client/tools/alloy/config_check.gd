@@ -14,7 +14,8 @@ static func _guard(session, child, view: int) -> String:
 static func wait_for(session, child, id: String) -> String:
 	if not is_instance_valid(child) or child is CanvasItem or not child.has_method("bounds") \
 			or not child.find_children("*", "CanvasItem", true, false).is_empty() \
-			or not session.render_settings.native_config or not session.render_settings.client_option_nodes.is_empty():
+			or session.render_settings is CanvasItem or "content" in session.render_settings \
+			or not session.render_settings.find_children("*", "CanvasItem", true, false).is_empty():
 		return "Legacy Game Options controls are still attached"
 	var view: int = child.view
 	for frame in 120:

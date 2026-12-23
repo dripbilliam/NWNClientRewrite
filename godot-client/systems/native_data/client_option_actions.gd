@@ -1,7 +1,7 @@
 extends RefCounted
 
-# Both clients delegate changes to the same preference owner. Enhancements
-# retain their immediate persistence and stock settings retain Save / Cancel.
+# CX sends changes to the preference owner. Enhancements apply immediately.
+# Stock settings use the active Save / Cancel transaction.
 static func register(p) -> Dictionary:
 	var actions := {
 		"particles_enabled": p.set_particles_enabled,
@@ -25,14 +25,9 @@ static func register(p) -> Dictionary:
 		"client_ui_scale": p.set_client_ui_scale,
 		"tooltip_delay": p.set_tooltip_delay,
 		"tooltip_doubletap": p.set_tooltip_doubletap,
-		"window_appearance": p.window_appearance_requested.emit,
-		"chat_settings": p.chat_settings_requested.emit,
-		"login_profiles": p.login_profiles_requested.emit,
-		"entity_inspector": p.entity_inspector_requested.emit,
 	}
 	for key: String in p.CLIENT_FEATURE_TOGGLE_SECTIONS:
-		if not p._cx_owns_toggle(key):
-			actions[key] = p._set_client_feature_toggle.bind(key)
+		actions[key] = p._set_client_feature_toggle.bind(key)
 	for key: String in ["quickbar_banks", "quickbar_side_by_side", "quickbar_labels_always", "quickbar_scale",
 			"quickbar_slot_spacing", "quickbar_lock_slots", "quickbar_position_locked"]:
 		actions[key] = _quickbar.bind(p, key)

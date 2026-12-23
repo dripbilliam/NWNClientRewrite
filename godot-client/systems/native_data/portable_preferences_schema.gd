@@ -24,6 +24,8 @@ const Language = preload("res://systems/native_data/game_language.gd")
 # Accept the old graphics.lighting/enhanced key in portable profiles for compatibility;
 # the runtime ignores it and always uses Enhanced Lighting.
 const SETTINGS_FLAGS := [
+	# Keep old files portable. Only CX controls these readouts in the client.
+	"presentation/show_server_ping", "presentation/show_asset_streaming",
 	"enhancements/nearby_interaction_enabled", "enhancements/target_selection_enabled", "enhancements/detached_camera_enabled",
 	"enhancements/camera_profiles_enabled",
 	"interface/dialog_text_shadow", "interface/hide_host_and_single_player_options", "interface/native_window_placement",

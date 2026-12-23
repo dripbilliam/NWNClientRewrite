@@ -1,4 +1,5 @@
-extends "res://systems/draggable_panel.gd"
+extends Node
+## Settings and gameplay notifications. CX owns the editor and presentation.
 signal particles_changed(value: bool)
 signal tile_borders_changed(value: bool)
 signal show_blockers_changed(value: bool)
@@ -10,11 +11,7 @@ signal drawer_context_menu_changed(enabled: bool)
 signal quickbar_layout_changed(banks: int, side_by_side: bool)
 signal context_drawer_customization_changed
 signal area_mix_changed
-signal performance_indicators_changed(show_ping: bool, show_streaming: bool)
 signal gore_changed(value: int)
-signal entity_inspector_requested
-signal login_profiles_requested
-signal chat_settings_requested
 signal radial_preferences_changed(value: Dictionary)
 signal stock_values_changed
 signal stock_edit_started
@@ -49,7 +46,6 @@ signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
 signal chat_enhancements_changed
 signal reduced_flash_changed(enabled: bool)
 signal hilite_style_changed(style: String)
-signal window_appearance_requested
 signal development_assets_changed
 signal development_assets_status_changed(message: String)
 signal window_appearance_changed
@@ -58,7 +54,6 @@ signal invert_shift_walk_changed(inverted: bool)
 signal hardware_mouse_pointer_changed(enabled: bool)
 signal mouse_scale_changed(enabled: bool,value: float)
 signal sky_boxes_changed(enabled: bool)
-signal graphics_statistics_changed(enabled: bool)
 signal debug_selector_visibility_changed(enabled: bool)
 signal postprocess_preferences_changed
 signal tone_mapping_changed
@@ -170,7 +165,6 @@ const STOCK_CONFIG_KEYS := {
 	"foreground_fps": ["graphics.framelimiter", "foreground_fps"],
 	"background_fps": ["graphics.framelimiter", "background_fps"],
 	"non_interactive_fps": ["graphics.framelimiter", "non_interactive_fps"],
-	"graphics_statistics": ["graphics.stats", "enabled"],
 	"debug_selector_visible": ["debug.panel", "visible"],
 	"show_dust_light_bounds": ["debug.graphics", "torch-dust-light-bounds"],
 	"startup_splash": ["graphics.intro.splash", "enabled"],
@@ -261,15 +255,7 @@ const STOCK_CONFIG_KEYS := {
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 var stock_edit_originals: Dictionary = {}
 var character_preferences: CharacterPreferences
-var window_settings: WindowSettings:
-	set(owner):
-		if window_settings == owner: return
-		if is_instance_valid(window_settings) and window_settings.changed.is_connected(refresh_client_ui_scale):
-			window_settings.changed.disconnect(refresh_client_ui_scale)
-		window_settings = owner
-		if is_instance_valid(owner): owner.changed.connect(refresh_client_ui_scale)
-		refresh_client_ui_scale()
-var client_ui_scale_select: OptionButton
+var window_settings: WindowSettings
 var sky_boxes_enabled := true
 var postprocess_preferences: Dictionary = {}
 var exposure := EXPOSURE_DEFAULT
@@ -360,34 +346,23 @@ var spell_targeting_effect_enabled := true
 var spell_target_colors := SpellTargetPalette.DEFAULTS.duplicate()
 var spell_targeting_available := false
 var self_cast_confirmation: Dictionary = {}
-var graphics_statistics_enabled := false
 var debug_selector_visible := false
 var pending_show_pregenerated:=CharacterPreferences.DEFAULT
 var legacy_codepage:=0
 var language_override:=0
 var radial_preferences: Dictionary={"group_abilities":false,"group_spells":false,"submenu_previews":true,"submenu_mode":1,"text_mode":1,"hide_icons":false,"text_in_center":false,"center_align_text":false,"screen_center":false,"left_mirror":true}
-var radial_toggles: Dictionary={}
 var radial_choices: Dictionary={}
 const TooltipPreferences=preload("res://systems/native_data/tooltip_preferences.gd")
 const CameraFov=preload("res://systems/native_render/camera_fov_projection.gd")
 var fov_degrees:=CameraFov.DEFAULT_DEGREES
-var fov_control: HSlider
-var fov_value: Label
-var fov_reset: Button
 var tooltip_delay_usec:=TooltipPreferences.DEFAULT_USEC
-var tooltip_delay_control: SpinBox
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
-var tooltip_doubletap_control: SpinBox
 var large_dialog_font := LargeDialogFont.DEFAULT
 var hide_host_and_single_player_options := true
-var hide_host_and_single_player_options_toggle: CheckBox
 var native_window_placement := true
-var native_window_placement_toggle: CheckBox
 var manual_minimap_placement := false
-var manual_minimap_placement_toggle: CheckBox
 const DEFAULT_SHOW_WORLD_WHILE_LOADING := false
 var show_world_while_loading := DEFAULT_SHOW_WORLD_WHILE_LOADING
-var show_world_while_loading_toggle: CheckBox
 var block_gameplay_input_in_options := true
 var keyhole_preferences := KeyholePolicy.DEFAULTS.duplicate()
 var keyhole_available := false
@@ -411,19 +386,15 @@ var invert_shift_walk := false
 var hardware_mouse_pointer := true
 var mouse_scale_enabled := false
 var mouse_scale := MouseCursor.SCALE_DEFAULT
-var entity_inspector_button: Button
 var preference_path:="user://native-options.cfg"
 var particles_enabled:=true
 var particle_shadows := -1 # Leave CX's quality setting alone unless a preference exists.
 var tile_borders_enabled:=true
-var tile_borders_toggle: CheckBox
 var second_story_available := false
 var second_story_mode := SecondStory.DEFAULT
 var show_blockers_enabled:=false
-var show_blockers_toggle: CheckBox
 var show_dust_light_bounds := false
 var gamma_value:=GammaPreference.DEFAULT
-var gamma_control: SpinBox
 var profiling_enabled:=false
 var drive_group_cell_size:=0
 var drawer_context_menu:=false
@@ -447,8 +418,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"quickbar_hidden": "enhancements",
 	"quickbar_hidden_bindings_enabled": "enhancements",
 	"quickbar_compass_visible": "enhancements",
-	"show_server_ping": "presentation",
-	"show_asset_streaming": "presentation",
 }
 var development_assets_enabled := false
 var development_assets_folder := ""
@@ -476,24 +445,14 @@ var quickbar_hidden := false
 var quickbar_hidden_bindings_enabled := false
 var quickbar_compass_visible := false
 var quickbar_slot_spacing := 0.0
-var show_server_ping := false
-var show_asset_streaming := false
 const QUICKBAR_DEFAULT_POSITION:=Vector2(-1.0,-1.0)
 var quickbar_position: Vector2=QUICKBAR_DEFAULT_POSITION
 var _quickbar_positions: Dictionary[int, Vector2]={}
 var quickbar_positions: Dictionary[int, Vector2]:
 	get: return _quickbar_positions.duplicate()
-var quickbar_position_reset: Button
 var gore:=1
 var compact_scenery_enabled:=false
-var gore_select: OptionButton
-var particles_toggle: CheckBox
-var profile_toggle: CheckBox
-var performance: RichTextLabel
-var sections: VBoxContainer
-var client_option_nodes: Dictionary
-const ClientActions = preload("res://systems/native_data/client_option_actions.gd")
-var native_config := false
+var settings_path := ""
 var reduced_flash_available := true
 
 func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
@@ -638,9 +597,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	for field in SELF_CAST_OPTIONS:
 		var saved_confirmation: Variant=config.get_value("ui",STOCK_CONFIG_KEYS[field][1],false)
 		self_cast_confirmation[field]=saved_confirmation if saved_confirmation is bool else false
-	if not native_config:
-		var saved_statistics: Variant=config.get_value("graphics.stats","enabled",config.get_value("presentation","show_fps",false))
-		graphics_statistics_enabled=saved_statistics if saved_statistics is bool else false
 	var saved_selector: Variant = config.get_value("debug.panel", "visible", false)
 	debug_selector_visible = saved_selector is bool and saved_selector
 	var saved_cloaks: Variant=config.get_value("graphics.experimental","render-cloaks",true)
@@ -744,7 +700,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	gamma_value = GammaPreference.clean(config.get_value("rendering", "gamma", GammaPreference.DEFAULT))
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
-	if native_config: fov_degrees = roundf(fov_degrees)
+	fov_degrees = roundf(fov_degrees)
 	for key in radial_preferences:
 		var setting: Variant=config.get_value("interface","radial_"+str(key),radial_preferences[key])
 		if typeof(setting)==typeof(radial_preferences[key]) and (setting is bool or int(setting) in [0,1,2]): radial_preferences[key]=setting
@@ -783,7 +739,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("enhancements","quickbar_position_locked",false)
 	quickbar_position_locked=value if value is bool else false
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
-		if _cx_owns_toggle(key): continue
 		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, false)
 		set(key, value if value is bool else false)
 	value = config.get_value("enhancements", "development_assets_enabled", false)
@@ -817,183 +772,11 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("rendering","compact_scenery",false)
 	compact_scenery_enabled=value if value is bool else false
 	if static_parts_requested in ["compact","separate"]: compact_scenery_enabled=static_parts_requested=="compact"
-	if native_config:
-		settings_path = layout
-		hide()
-		return
-	var actions := ClientActions.register(self)
-	configure("Client Options","native-render-settings",Vector2(220,100),layout)
-	apply_native_theme(MenuStyle.base_theme())
-	# The standalone owner scrolls this same content. Game Options moves the
-	# content into its category scroll pane when the shared window is built.
-	var editor_scroll := ScrollContainer.new()
-	editor_scroll.custom_minimum_size = Vector2(520, 424)
-	editor_scroll.follow_focus = true
-	window_column.add_child(editor_scroll)
-	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.reparent(editor_scroll, false)
-	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(
-		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS))
-	assert(str(built.error).is_empty(),str(built.error))
-	client_option_nodes = built.nodes
-	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
-	input_block_toggle.set_pressed_no_signal(block_gameplay_input_in_options)
-	input_block_toggle.toggled.connect(actions.block_gameplay_input_in_options)
-	var dust_light_bounds_toggle: CheckBox = built.nodes.show_dust_light_bounds_toggle
-	dust_light_bounds_toggle.set_pressed_no_signal(show_dust_light_bounds)
-	dust_light_bounds_toggle.toggled.connect(actions.show_dust_light_bounds)
-	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
-		if _cx_owns_toggle(key): continue
-		var toggle: CheckBox = built.nodes[key + "_toggle"]
-		toggle.set_pressed_no_signal(bool(get(key)))
-		toggle.toggled.connect(actions[key])
-	built.nodes.arelith_door_block_pick_toggle.toggled.connect(actions.arelith_door_block_pick)
-	built.nodes.arelith_door_block_bash_toggle.toggled.connect(actions.arelith_door_block_bash)
-	_refresh_arelith_door_character_controls()
-	var hilite_style_select: OptionButton = built.nodes.hilite_style_select
-	hilite_style_select.select(HILITE_STYLE_VALUES.find(hilite_style))
-	hilite_style_select.item_selected.connect(func(index: int): actions.hilite_style.call(HILITE_STYLE_VALUES[index]))
-	built.nodes.window_appearance_button.pressed.connect(actions.window_appearance)
-	var spatial_mode: OptionButton = built.nodes.spatial_audio_mode_select
-	spatial_mode.select(spatial_mode.get_item_index(spatial_audio_mode))
-	spatial_mode.item_selected.connect(func(index: int): actions.spatial_audio_mode.call(spatial_mode.get_item_id(index)))
-	for field: String in spatial_audio_effects:
-		var control: CheckBox = built.nodes["spatial_audio_" + field]
-		control.set_pressed_no_signal(spatial_audio_effects[field])
-		control.toggled.connect(actions["spatial_audio_" + field])
-	var crossfade_control: SpinBox = built.nodes.audio_crossfade_duration_control
-	crossfade_control.suffix = " s"
-	crossfade_control.get_line_edit().tooltip_text = crossfade_control.tooltip_text
-	crossfade_control.set_value_no_signal(audio_crossfade_duration)
-	crossfade_control.value_changed.connect(actions.audio_crossfade_duration)
-	var ambience_control: SpinBox = built.nodes.audio_ambience_gain_control
-	ambience_control.suffix = "%"
-	ambience_control.get_line_edit().tooltip_text = ambience_control.tooltip_text
-	ambience_control.set_value_no_signal(roundf(audio_ambience_gain * 100.0))
-	ambience_control.value_changed.connect(actions.audio_ambience_gain)
-	var spacing_control: SpinBox = built.nodes.quickbar_slot_spacing_control
-	spacing_control.suffix = " px"
-	spacing_control.get_line_edit().tooltip_text = spacing_control.tooltip_text
-	spacing_control.set_value_no_signal(quickbar_slot_spacing)
-	spacing_control.value_changed.connect(actions.quickbar_slot_spacing)
-	sections = built.nodes.sections
-	var headings: Array[Label] = []
-	sections.add_theme_constant_override("separation", 12)
-	for group in sections.get_children():
-		group.add_theme_constant_override("separation", 6)
-		headings.append(group.get_child(0))
-	MenuStyle.style_option_headings(headings)
-	for key in radial_preferences:
-		if key=="submenu_previews": continue # Migrate the former Boolean, no duplicate control.
-		if radial_preferences[key] is int:
-			var choice: OptionButton=built.nodes["radial_"+str(key)]; choice.select(int(radial_preferences[key])); radial_choices[key]=choice
-			choice.item_selected.connect(actions["radial_" + key]); continue
-		var toggle: CheckBox=built.nodes["radial_"+str(key)]; toggle.set_pressed_no_signal(bool(radial_preferences[key]))
-		radial_toggles[key]=toggle
-		toggle.toggled.connect(actions["radial_" + key])
-	tooltip_delay_control=built.nodes.tooltip_delay_control; tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
-	tooltip_delay_control.value_changed.connect(actions.tooltip_delay)
-	tooltip_doubletap_control=built.nodes.tooltip_doubletap_control; tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
-	tooltip_doubletap_control.value_changed.connect(actions.tooltip_doubletap)
-	hide_host_and_single_player_options_toggle = built.nodes.hide_host_and_single_player_options_toggle
-	hide_host_and_single_player_options_toggle.set_pressed_no_signal(hide_host_and_single_player_options)
-	hide_host_and_single_player_options_toggle.toggled.connect(actions.hide_host_and_single_player_options)
-	native_window_placement_toggle = built.nodes.native_window_placement_toggle
-	native_window_placement_toggle.set_pressed_no_signal(native_window_placement)
-	native_window_placement_toggle.toggled.connect(actions.native_window_placement)
-	manual_minimap_placement_toggle = built.nodes.manual_minimap_placement_toggle
-	manual_minimap_placement_toggle.set_pressed_no_signal(manual_minimap_placement)
-	manual_minimap_placement_toggle.disabled = not native_window_placement
-	manual_minimap_placement_toggle.toggled.connect(actions.manual_minimap_placement)
-	show_world_while_loading_toggle = built.nodes.show_world_while_loading_toggle
-	show_world_while_loading_toggle.set_pressed_no_signal(show_world_while_loading)
-	show_world_while_loading_toggle.toggled.connect(actions.show_world_while_loading)
-	built.nodes.show_world_while_loading_reset.pressed.connect(set_show_world_while_loading.bind(DEFAULT_SHOW_WORLD_WHILE_LOADING))
-	client_ui_scale_select = built.nodes.client_ui_scale_select
-	client_ui_scale_select.item_selected.connect(func(index: int): actions.client_ui_scale.call(float(client_ui_scale_select.get_item_id(index)) / 1000.0))
-	refresh_client_ui_scale()
-	gamma_control=built.nodes.gamma_control; gamma_control.set_value_no_signal(gamma_value)
-	gamma_control.value_changed.connect(actions.gamma)
-	fov_value=built.nodes.fov_value;fov_reset=built.nodes.fov_reset
-	fov_control=HSlider.new();fov_control.min_value=CameraFov.MIN_DEGREES;fov_control.max_value=CameraFov.MAX_DEGREES;fov_control.step=1;fov_control.size_flags_horizontal=Control.SIZE_EXPAND_FILL;fov_control.custom_minimum_size.x=120;fov_control.tooltip_text="Vertical angle. Original gameplay camera:45°. Wider angles show more of the world."
-	built.nodes.fov_row.add_child(fov_control);built.nodes.fov_row.move_child(fov_control,1)
-	fov_control.set_value_no_signal(fov_degrees);fov_degrees=fov_control.value;fov_value.text="%d°"%roundi(fov_degrees)
-	fov_control.value_changed.connect(actions.fov_degrees)
-	fov_reset.pressed.connect(func():set_fov_degrees(CameraFov.DEFAULT_DEGREES))
-	particles_toggle=built.nodes.particles_toggle
-	tile_borders_toggle=built.nodes.tile_borders_toggle
-	show_blockers_toggle=built.nodes.show_blockers_toggle
-	gore_select=built.nodes.gore_select
-	profile_toggle=built.nodes.profile_toggle
-	entity_inspector_button=built.nodes.entity_inspector_button
-	built.nodes.login_profiles_button.pressed.connect(actions.login_profiles)
-	built.nodes.chat_settings_button.pressed.connect(actions.chat_settings)
-	if ClientActions.backup_available():
-		var backup_button:=Button.new()
-		backup_button.text="Back up NWN Documents…"
-		var settings_column: Node=built.nodes.login_profiles_button.get_parent()
-		settings_column.add_child(backup_button)
-		settings_column.move_child(backup_button,built.nodes.chat_settings_button.get_index()+1)
-		backup_button.pressed.connect(func():
-			var failure := ClientActions.backup()
-			if not failure.is_empty():
-				var dialog:=AcceptDialog.new()
-				dialog.dialog_text=failure
-				dialog.confirmed.connect(dialog.queue_free)
-				dialog.canceled.connect(dialog.queue_free)
-				add_child(dialog)
-				dialog.popup_centered())
-	performance=built.nodes.performance
-	performance.fit_content = true
-	performance.scroll_active = false
-	var drawer_toggle: CheckBox=built.nodes.drawer_context_menu_toggle
-	drawer_toggle.set_pressed_no_signal(drawer_context_menu)
-	drawer_toggle.tooltip_text="List right-click actions in a drawer. Click an action with an arrow to open its submenu."
-	drawer_toggle.toggled.connect(actions.drawer_context_menu)
-	var quickbar_banks_select: OptionButton=built.nodes.quickbar_banks_select
-	var quickbar_side_toggle: CheckBox=built.nodes.quickbar_side_by_side_toggle
-	quickbar_banks_select.select(quickbar_banks_select.get_item_index(quickbar_banks))
-	quickbar_side_toggle.set_pressed_no_signal(quickbar_side_by_side)
-	quickbar_side_toggle.disabled=quickbar_banks==1
-	quickbar_banks_select.item_selected.connect(func(index: int):
-		var count := quickbar_banks_select.get_item_id(index)
-		quickbar_side_toggle.disabled = count == 1
-		actions.quickbar_banks.call(count))
-	quickbar_side_toggle.toggled.connect(actions.quickbar_side_by_side)
-	var quickbar_labels_select: OptionButton=built.nodes.quickbar_labels_select
-	quickbar_labels_select.select(quickbar_labels_select.get_item_index(1 if quickbar_labels_always else 0))
-	quickbar_labels_select.item_selected.connect(func(index: int):
-		actions.quickbar_labels_always.call(quickbar_labels_select.get_item_id(index)))
-	var quickbar_scale_control: SpinBox=built.nodes.quickbar_scale_control
-	quickbar_scale_control.suffix="%"
-	quickbar_scale_control.get_line_edit().tooltip_text = quickbar_scale_control.tooltip_text
-	quickbar_scale_control.set_value_no_signal(roundf(quickbar_scale*100.0))
-	quickbar_scale_control.value_changed.connect(actions.quickbar_scale)
-	var quickbar_lock_slots_toggle: CheckBox=built.nodes.quickbar_lock_slots_toggle
-	quickbar_lock_slots_toggle.set_pressed_no_signal(quickbar_lock_slots)
-	quickbar_lock_slots_toggle.toggled.connect(actions.quickbar_lock_slots)
-	var quickbar_position_lock_toggle: CheckBox=built.nodes.quickbar_position_lock_toggle
-	quickbar_position_lock_toggle.set_pressed_no_signal(quickbar_position_locked)
-	quickbar_position_lock_toggle.toggled.connect(actions.quickbar_position_locked)
-	quickbar_position_reset=built.nodes.quickbar_position_reset
-	quickbar_position_reset.disabled=not _has_quickbar_position()
-	quickbar_position_reset.pressed.connect(actions.quickbar_position_reset)
-	particles_toggle.set_pressed_no_signal(particles_enabled)
-	tile_borders_toggle.set_pressed_no_signal(tile_borders_enabled)
-	show_blockers_toggle.set_pressed_no_signal(show_blockers_enabled)
-	profile_toggle.set_pressed_no_signal(profiling_enabled)
-	gore_select.select(gore)
-	particles_toggle.toggled.connect(actions.particles_enabled)
-	tile_borders_toggle.toggled.connect(actions.tile_borders_enabled)
-	show_blockers_toggle.toggled.connect(actions.show_blockers_enabled)
-	gore_select.item_selected.connect(actions.gore)
-	profile_toggle.toggled.connect(actions.profiling_enabled)
-	entity_inspector_button.pressed.connect(actions.entity_inspector)
-	hide()
+	settings_path = layout
+
 func set_gore(value: int) -> void:
 	if gore == value: return
 	gore=value
-	if not native_config: gore_select.select(value)
 	if stock_edit_originals.is_empty(): persist("gore",value)
 	gore_changed.emit(value)
 	stock_values_changed.emit()
@@ -1002,7 +785,6 @@ func set_gamma(value: float) -> void:
 	value = GammaPreference.clean(value)
 	if gamma_value == value: return
 	gamma_value=value
-	if not native_config: gamma_control.set_value_no_signal(value)
 	if stock_edit_originals.is_empty(): persist("gamma",value)
 	gamma_changed.emit(value)
 	stock_values_changed.emit()
@@ -1011,13 +793,11 @@ func set_tooltip_delay(value: float) -> void:
 func set_tooltip_delay_usec(usec: int) -> void:
 	if TooltipPreferences.clean(usec) == tooltip_delay_usec: return
 	tooltip_delay_usec=TooltipPreferences.apply(usec) if not stock_edit_originals.is_empty() else TooltipPreferences.save(preference_path,usec)
-	if not native_config: tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
 	stock_values_changed.emit()
 func set_tooltip_doubletap(value: float) -> void:
 	var msec := roundi(value)
 	if TooltipPreferences.clean_doubletap(msec) == tooltip_doubletap_ms: return
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(msec) if not stock_edit_originals.is_empty() else TooltipPreferences.save_doubletap(preference_path,msec)
-	if not native_config: tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
 	stock_values_changed.emit()
 func set_large_dialog_font(enabled: bool) -> void:
 	if large_dialog_font == enabled: return
@@ -1028,32 +808,24 @@ func set_large_dialog_font(enabled: bool) -> void:
 func set_hide_host_and_single_player_options(enabled: bool) -> void:
 	if hide_host_and_single_player_options == enabled: return
 	hide_host_and_single_player_options = enabled
-	if not native_config: hide_host_and_single_player_options_toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty(): persist("hide_host_and_single_player_options", enabled, "interface")
 	option_applicability_filter_changed.emit(enabled)
 
 func set_native_window_placement(enabled: bool) -> void:
 	if native_window_placement == enabled: return
 	native_window_placement = enabled
-	if not native_config:
-		native_window_placement_toggle.set_pressed_no_signal(enabled)
-		manual_minimap_placement_toggle.disabled = not enabled
 	if stock_edit_originals.is_empty(): persist("native_window_placement", enabled, "interface")
 	native_window_placement_changed.emit(enabled)
 
 func set_manual_minimap_placement(enabled: bool) -> void:
 	if manual_minimap_placement == enabled: return
 	manual_minimap_placement = enabled
-	if not native_config: manual_minimap_placement_toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty(): persist("manual_minimap_placement", enabled, "interface")
 	manual_minimap_placement_changed.emit(enabled)
 
 func set_show_dust_light_bounds(enabled: bool) -> void:
 	if show_dust_light_bounds == enabled: return
 	show_dust_light_bounds = enabled
-	var toggle: CheckBox = client_option_nodes.get("show_dust_light_bounds_toggle")
-	if is_instance_valid(toggle):
-		toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty():
 		persist("torch-dust-light-bounds", enabled, "debug.graphics")
 	dust_light_bounds_changed.emit(enabled)
@@ -1062,8 +834,6 @@ func set_show_world_while_loading(enabled: bool) -> void:
 	if show_world_while_loading == enabled:
 		return
 	show_world_while_loading = enabled
-	if is_instance_valid(show_world_while_loading_toggle):
-		show_world_while_loading_toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty():
 		persist("show_world_while_loading", enabled, "interface")
 	show_world_while_loading_changed.emit(enabled)
@@ -1071,7 +841,6 @@ func set_show_world_while_loading(enabled: bool) -> void:
 func set_particles_enabled(value: bool) -> void:
 	if particles_enabled == value: return
 	particles_enabled = value
-	if is_instance_valid(particles_toggle): particles_toggle.set_pressed_no_signal(value)
 	if stock_edit_originals.is_empty(): persist("particles_enabled", value)
 	particles_changed.emit(value)
 
@@ -1079,9 +848,6 @@ func set_block_gameplay_input_in_options(value: bool) -> void:
 	if block_gameplay_input_in_options == value:
 		return
 	block_gameplay_input_in_options = value
-	var toggle: CheckBox = client_option_nodes.get("block_gameplay_input_in_options_toggle")
-	if is_instance_valid(toggle):
-		toggle.set_pressed_no_signal(value)
 	if stock_edit_originals.is_empty():
 		persist("block_gameplay_input_in_options", value, "enhancements")
 	block_gameplay_input_in_options_changed.emit(value)
@@ -1358,7 +1124,6 @@ func stock_values() -> Dictionary:
 		"mouse_scale_enabled": mouse_scale_enabled,
 		"mouse_scale": mouse_scale
 	}.merged(camera_limits)
-	if not native_config: values.graphics_statistics = graphics_statistics_enabled
 	values.merge(self_cast_confirmation)
 	for field: String in KEYHOLE_KEYS:
 		values[field] = keyhole_preferences[KEYHOLE_KEYS[field]]
@@ -1440,7 +1205,6 @@ func set_ui_scale_unconstrained(enabled: bool) -> void:
 	# The original key has no resize callback. Its draft is read on the
 	# next scale calculation and uses the same rollback as other options.
 	window_settings.unconstrained=enabled
-	refresh_client_ui_scale()
 	stock_values_changed.emit()
 
 func client_scale_choices() -> Array:
@@ -1454,18 +1218,6 @@ func client_scale_choices() -> Array:
 	if not items.any(func(item: Array): return item[1] == id):
 		items.append(["%.1f%%" % (float(id) / 10.0), id])
 	return items
-
-func refresh_client_ui_scale() -> void:
-	if not is_instance_valid(client_ui_scale_select): return
-	var items := client_scale_choices()
-	client_ui_scale_select.disabled = items.is_empty()
-	client_ui_scale_select.clear()
-	if items.is_empty(): return
-	for item: Array in items:
-		client_ui_scale_select.add_item(item[0], item[1])
-	var id := roundi(window_settings.written_scale * 1000.0)
-	client_ui_scale_select.select(client_ui_scale_select.get_item_index(id))
-	client_ui_scale_select.tooltip_text = "Current scale is %d%%. The window size limits available scales." % roundi(window_settings.applied_scale * 100.0)
 
 func set_client_ui_scale(value: float) -> void:
 	if not is_instance_valid(window_settings) or not window_settings.set_requested_ui_scale(value): return
@@ -1501,12 +1253,6 @@ func set_frame_limit(value: Variant, field: String) -> void:
 	var limit: Variant=WindowSettings.clean_frame_limit(field,value)
 	if window_settings.frame_limit_values[field]==limit: return
 	window_settings.frame_limit_values[field]=limit
-	stock_values_changed.emit()
-
-func set_graphics_statistics(enabled: bool) -> void:
-	if native_config or stock_edit_originals.is_empty() or graphics_statistics_enabled==enabled: return
-	graphics_statistics_enabled=enabled
-	graphics_statistics_changed.emit(enabled)
 	stock_values_changed.emit()
 
 func set_debug_selector_visible(enabled: bool) -> void:
@@ -1703,10 +1449,6 @@ func set_stock_tracy_port(port: int) -> void:
 
 func disable_reduced_flash_control() -> void:
 	reduced_flash_available = false
-	if native_config: return
-	var toggle: CheckBox = client_option_nodes.reduced_flash_enabled_toggle
-	toggle.disabled = true
-	toggle.tooltip_text = "Available with a RenderingDevice renderer such as Forward+. Your saved setting is kept."
 
 func set_hilite_style(style: String) -> void:
 	if style == hilite_style or style not in HILITE_STYLE_VALUES: return
@@ -1800,7 +1542,6 @@ func save_party_invite_popup_now(enabled: bool) -> Error:
 func set_tile_borders_enabled(enabled: bool) -> void:
 	if tile_borders_enabled==enabled: return
 	tile_borders_enabled=enabled
-	if not native_config: tile_borders_toggle.set_pressed_no_signal(enabled)
 	if stock_edit_originals.is_empty(): persist("tile_borders_enabled",enabled)
 	tile_borders_changed.emit(enabled)
 	stock_values_changed.emit()
@@ -2170,7 +1911,6 @@ func cancel_stock_edit() -> void:
 	for field: String in LightPolicy.CURVE_OPTIONS:
 		enhanced_light_curve_values[field] = stock_edit_originals[field]
 	if enhanced_light_curve() != old_curve: enhanced_light_curve_changed.emit(enhanced_light_curve())
-	if not native_config: set_graphics_statistics(stock_edit_originals.graphics_statistics)
 	set_debug_selector_visible(stock_edit_originals.debug_selector_visible)
 	set_high_quality_visuals(stock_edit_originals.high_quality_visuals)
 	set_creature_wind_mode(stock_edit_originals.creature_wind)
@@ -2272,7 +2012,6 @@ func commit_stock_edit() -> Error:
 		var load_error := saved.load(preference_path)
 		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
 		for field: String in STOCK_CONFIG_KEYS:
-			if native_config and field == "graphics_statistics": continue
 			# An outdoor density edit must keep the torch preset from an older shared-density profile.
 			var keep_migrated_dust: bool = field == "atmosphere_torch_dust_density" \
 				and current.atmosphere_density != stock_edit_originals.atmosphere_density
@@ -2314,19 +2053,13 @@ func write_stock_config(saved: ConfigFile) -> Error:
 	return error
 func set_fov_degrees(value: float) -> void:
 	if not CameraFov.valid(value):return
-	if native_config:
-		fov_degrees = roundf(value)
-	else:
-		fov_control.set_value_no_signal(value)
-		fov_degrees = fov_control.value
-		fov_value.text = "%d°" % roundi(fov_degrees)
+	fov_degrees = roundf(value)
 	persist("fov_degrees",fov_degrees);fov_changed.emit(fov_degrees)
 func set_radial_preference(value: Variant,key: String) -> void:
 	if not radial_preferences.has(key) or typeof(value)!=typeof(radial_preferences[key]): return
 	if value is int and value not in [0,1,2]: return
 	if radial_preferences[key]==value:return
 	radial_preferences[key]=value
-	if radial_toggles.has(key):radial_toggles[key].set_pressed_no_signal(value)
 	if key=="submenu_mode":
 		radial_preferences.submenu_previews=int(value)!=0
 	if not stock_edit_originals.has(key) and not preference_path.is_empty():
@@ -2335,11 +2068,8 @@ func set_radial_preference(value: Variant,key: String) -> void:
 		saved.save(preference_path)
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
-func _cx_owns_toggle(key: String) -> bool:
-	return native_config and key in ["show_server_ping", "show_asset_streaming"]
-
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
-	if not CLIENT_FEATURE_TOGGLE_SECTIONS.has(key) or _cx_owns_toggle(key): return
+	if not CLIENT_FEATURE_TOGGLE_SECTIONS.has(key): return
 	set(key, enabled)
 	persist(key, enabled, CLIENT_FEATURE_TOGGLE_SECTIONS[key])
 	match key:
@@ -2350,14 +2080,11 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 		"chat_enhancements_enabled":
 			chat_enhancements_changed.emit()
 		"arelith_door_checks_enabled":
-			_refresh_arelith_door_character_controls()
 			arelith_door_checks_changed.emit(enabled)
 		"arelith_crafting_enabled":
 			arelith_crafting_changed.emit(enabled)
 		"audio_crossfade_enabled", "audio_ducking_enabled", "audio_source_loudness_enabled":
 			area_mix_changed.emit()
-		"show_server_ping", "show_asset_streaming":
-			performance_indicators_changed.emit(show_server_ping, show_asset_streaming)
 		_:
 			quickbar_layout_changed.emit(quickbar_banks, quickbar_side_by_side)
 
@@ -2392,19 +2119,8 @@ func set_arelith_door_block_bash(enabled: bool) -> void:
 	_arelith_door_rules_changed()
 
 func _arelith_door_rules_changed() -> void:
-	_refresh_arelith_door_character_controls()
 	arelith_door_character_rules_changed.emit(arelith_door_block_pick, arelith_door_block_bash)
 
-func _refresh_arelith_door_character_controls() -> void:
-	if client_option_nodes.is_empty():
-		return
-	var disabled := not arelith_door_checks_enabled or _arelith_door_character.is_empty()
-	var pick: CheckBox = client_option_nodes.arelith_door_block_pick_toggle
-	var bash: CheckBox = client_option_nodes.arelith_door_block_bash_toggle
-	pick.set_pressed_no_signal(arelith_door_block_pick)
-	bash.set_pressed_no_signal(arelith_door_block_bash)
-	pick.disabled = disabled
-	bash.disabled = disabled
 
 func persist(key: String,value: Variant,section: String="rendering") -> void:
 	if preference_path.is_empty(): return
@@ -2436,13 +2152,7 @@ func _reset_quickbar_position() -> void:
 	_quickbar_position_changed()
 
 func _quickbar_position_changed() -> void:
-	if is_instance_valid(quickbar_position_reset):
-		quickbar_position_reset.disabled=not _has_quickbar_position()
 	quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side)
-
-func update_performance(profile: Dictionary) -> void:
-	if native_config or not content.is_visible_in_tree(): return
-	performance.text = performance_summary(profile)
 
 func performance_summary(profile: Dictionary) -> String:
 	var lines: Array[String]=["Particles: "+("on" if particles_enabled else "off")]

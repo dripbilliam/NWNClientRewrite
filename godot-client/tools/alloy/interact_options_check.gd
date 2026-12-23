@@ -70,7 +70,6 @@ func _run() -> void:
 
 	var settings := Settings.new()
 	root.add_child(settings)
-	settings.native_config = true
 	settings.setup(path, layout)
 	var options := Options.new()
 	root.add_child(options)
@@ -78,7 +77,8 @@ func _run() -> void:
 	options._draft.open()
 	var fields := {}
 	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
-	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
+	_check(not settings.is_class("CanvasItem") and "content" not in settings and "client_option_nodes" not in settings,
+			"Legacy settings view or control builder present")
 	_check("camera_profiles_enabled" not in settings and "camera_profile_editor" not in settings
 			and "alloy_interact" not in settings and not fields.has("client/camera_profiles_enabled"),
 			"Legacy camera profile editor installed")

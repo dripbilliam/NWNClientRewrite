@@ -706,8 +706,8 @@ func _local_options(pregame: bool) -> String:
 	var menu = session.render_menu
 	var window: Window = session.root
 	var field := "show_pregenerated" if pregame else "client/block_gameplay_input_in_options"
-	if child is Control or not owner.native_config or not owner.client_option_nodes.is_empty() \
-			or is_instance_valid(owner.content) or child.visible or not owner.stock_edit_originals.is_empty():
+	if child is Control or owner is CanvasItem or "content" in owner or "client_option_nodes" in owner \
+			or child.visible or not owner.stock_edit_originals.is_empty():
 		return "Competing Game Options controls or transaction"
 	if pregame:
 		var ui = menu.pregame
