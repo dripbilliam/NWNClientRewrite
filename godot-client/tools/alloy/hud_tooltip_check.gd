@@ -371,14 +371,18 @@ static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dict
 	var window: Window = check.session.root
 	var renderer = check.session._alloy_renderer
 	if window.mode != Window.MODE_WINDOWED or not window.has_focus(): return "Inventory display check needs its own focused window"
-	var proof := {"view":before.view, "page":before.page, "search":before.search, "hidden":false, "lostFocus":false, "refreshRequested":false, "restored":false}
+	var proof := {"view":before.view, "page":before.page, "search":before.search, "hidden":false,
+			"lostFocus":false, "hiddenSamples":0, "refreshRequested":false, "restored":false}
 	result.restore = proof
 	var requested := false
 	var issue := ""
+	# Windows can deliver focus loss between samples or only after restore.
+	var lost := func(): proof.lostFocus = true
+	window.focus_exited.connect(lost)
 	window.mode = Window.MODE_MINIMIZED
 	for i in 240:
 		await check.get_tree().process_frame
-		if not check.is_processing() or check.session.closing: return ""
+		if not check.is_processing() or check.session.closing: break
 		if not check._same_visit(world, visit) or renderer != check.session._alloy_renderer or not is_instance_valid(cx):
 			issue = "Lost the inventory session during minimize"
 			break
@@ -390,7 +394,10 @@ static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dict
 			break
 		if not window.has_focus(): proof.lostFocus = true
 		if not proof.hidden:
-			if window.mode != Window.MODE_MINIMIZED or state.surfaceVisible or window.transparent_bg: continue
+			if window.mode != Window.MODE_MINIMIZED or state.surfaceVisible or window.transparent_bg:
+				proof.hiddenSamples = 0
+				continue
+			proof.hiddenSamples += 1
 			if cx._current() or cx.blocks_pointer(Vector2.ZERO):
 				issue = "Minimized inventory accepted input"
 				break
@@ -400,18 +407,20 @@ static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dict
 				cx.observe_inventory()
 				proof.refreshRequested = true
 				continue
-			if not proof.lostFocus or cx._dirty: continue
+			if proof.hiddenSamples < 6 or cx._dirty: continue
 			proof.hidden = true
 			window.mode = Window.MODE_WINDOWED
 			continue
-		if window.mode != Window.MODE_WINDOWED or not state.surfaceAligned or not state.surfaceVisible: continue
+		if not proof.lostFocus or window.mode != Window.MODE_WINDOWED or not state.surfaceAligned or not state.surfaceVisible: continue
 		if not window.has_focus() and not requested:
 			requested = true
 			window.grab_focus()
 		if not window.has_focus() or not cx.ui.chat._focused or not inv.keyboard or not cx.keyboard: continue
 		if _cell(inv, int(result.hits.Cell.item)).is_empty(): continue
 		proof.restored = true
-		return ""
+		break
+	if is_instance_valid(window) and window.focus_exited.is_connected(lost): window.focus_exited.disconnect(lost)
+	if proof.restored or not check.is_processing() or check.session.closing: return ""
 	if window.mode == Window.MODE_MINIMIZED: window.mode = Window.MODE_WINDOWED
 	return issue if not issue.is_empty() else "No restored item and keyboard for CX search " + str(proof)
 
