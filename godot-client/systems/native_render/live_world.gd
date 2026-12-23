@@ -133,7 +133,6 @@ var entry_terrain_published:=false
 var entry_player_placed:=false
 var focus_lighting
 var model_environment
-var native_sky
 var placeable_lights
 var base_draw_merge
 var base_draw_merge_enabled:=OS.get_cmdline_user_args().has("--base-scenery-draw=merged")
@@ -436,11 +435,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	var stock_legacy_mapped_bound: bool = not get_meta(&"alloy_world_output", false) and stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
 	pool.bind_creature_environment_mapping_service(references.assets)
-	if not get_meta(&"alloy_world_output", false):
-		native_sky=preload("res://systems/native_render/sky_world.gd").new()
-		add_child(native_sky)
-		native_sky.configure(self,catalog,pool,cache_path)
-		set_meta("native_sky_owner",native_sky)
 	effects=preload("res://systems/native_render/effect_world.gd").new(); add_child(effects); effects.configure(self)
 	placeable_lights=preload("res://systems/native_render/placeable_lights.gd").new(); add_child(placeable_lights); placeable_lights.configure(self,catalog,cache_path,area.get("placeableLights",[]))
 	# Selection shapes are lazy and instance eligibility is decided from the
@@ -2978,7 +2972,7 @@ func _play_area_stinger(resource: String) -> void:
 		effects.world_audio.one_shot(resource,null,0,1)
 func asset_owners() -> Array:
 	var owners: Array=[]
-	for owner in [terrain,surface,references,drive_collision,effects,native_sky,placeable_lights,borders,area_audio]:
+	for owner in [terrain,surface,references,drive_collision,effects,placeable_lights,borders,area_audio]:
 		if is_instance_valid(owner) and owner.get("assets") is Assets: owners.append(owner.assets)
 	if is_instance_valid(effects) and effects.creature_voices!=null and is_instance_valid(effects.creature_voices.assets): owners.append(effects.creature_voices.assets)
 	for batch in batches:
@@ -3001,7 +2995,6 @@ func begin_retirement() -> void:
 	cancel_received_snapshot()
 	preload("res://systems/native_render/native_surface_state.gd").retire(self)
 	if is_instance_valid(model_environment): model_environment.close()
-	if is_instance_valid(native_sky): native_sky.stop()
 	if is_instance_valid(borders):borders.begin_retirement()
 	if closed or retiring: return
 	var began:=FrameProfile.begin()
@@ -3083,7 +3076,6 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.focus_lighting=focus_lighting.snapshot() if is_instance_valid(focus_lighting) else {}
 	state.render_core_counters=preload("res://systems/native_render/native_feature_report.gd").feature_totals()
 	state.model_environment=model_environment.snapshot() if is_instance_valid(model_environment) else {}
-	state.sky=native_sky.snapshot() if is_instance_valid(native_sky) else {}
 	state.placeable_lights=placeable_lights.snapshot() if is_instance_valid(placeable_lights) else {}
 	FrameProfile.finish("snapshot_combat_effects",snapshot_began); snapshot_began=FrameProfile.begin()
 	state.static_collision_index=static_collision_index.snapshot()
@@ -3124,7 +3116,6 @@ func close() -> void:
 	if is_instance_valid(base_draw_merge):base_draw_merge.close()
 	preload("res://systems/native_render/native_surface_state.gd").retire(self)
 	if is_instance_valid(model_environment): model_environment.close()
-	if is_instance_valid(native_sky): native_sky.close()
 	if closed: return
 	closed=true
 	alloy_creature_models.clear()

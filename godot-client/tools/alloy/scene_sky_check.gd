@@ -45,7 +45,7 @@ func _missing_horizon(room: LiveWorld, clock: AreaEnvironment) -> bool:
 			and catalog.has_resource("skyfade1",2002), "restore installed skyfade1.mdl"): return false
 	if not _check(error.to_lower().contains("skyfade1") and clock._alloy_sky.is_empty(),
 			"missing horizon did not reject the first sky request " + error): return false
-	if not _check(not is_instance_valid(room.native_sky) and not room.has_meta(&"native_sky_owner")
+	if not _check("native_sky" not in room and not room.has_meta(&"native_sky_owner")
 			and _area_inputs_only(clock) and room.terrain.assets.serial == 0, "Godot sky after refusal"): return false
 	if not _inspect_sky(room.generation,0,true): return false
 	print("CX rejected missing skyfade1 without retaining a sky ",error.get_slice("\n",0))
@@ -60,7 +60,7 @@ func _publish_sky(room: LiveWorld, clock: AreaEnvironment, row: int, enabled: bo
 			and clock._alloy_sky.row == row and clock._alloy_sky.enabled == enabled
 			and clock._alloy_sky.names == SLOTS[row], "unbound or incorrect sky " + str(clock._alloy_sky)):
 		return false
-	if not _check(not is_instance_valid(room.native_sky) and not room.has_meta(&"native_sky_owner")
+	if not _check("native_sky" not in room and not room.has_meta(&"native_sky_owner")
 			and _area_inputs_only(clock) and room.terrain.assets.serial == 0,
 			"Godot sky owner or asset jobs during native admission"): return false
 	return _inspect_sky(room.generation, row, enabled)
