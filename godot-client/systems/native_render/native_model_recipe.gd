@@ -11,7 +11,6 @@ const MAX_NODES:=65536
 const MAX_DATA_DEPTH:=64
 const NODE_FIELDS:=["name","transform","visible","top_level","visibility_parent","process_mode","process_priority","process_physics_priority","process_thread_group","process_thread_group_order","process_thread_messages","physics_interpolation_mode","unique_name_in_owner"]
 const MESH_FIELDS:=["mesh","skeleton","material_override","material_overlay","cast_shadow","layers","extra_cull_margin","custom_aabb","lod_bias","transparency","gi_mode","visibility_range_begin","visibility_range_end","visibility_range_begin_margin","visibility_range_end_margin","visibility_range_fade_mode","ignore_occlusion_culling","sorting_offset","sorting_use_aabb_center"]
-const LIGHT_FIELDS:=["light_color","light_energy","light_indirect_energy","light_volumetric_fog_energy","light_specular","light_negative","light_cull_mask","light_bake_mode","light_projector","shadow_enabled","shadow_bias","shadow_normal_bias","shadow_reverse_cull_face","shadow_transmittance_bias","shadow_opacity","omni_range","omni_attenuation","omni_shadow_mode"]
 const EMITTER_FIELDS:=["original_properties","physical_part","source_path","original_texture","origin_resource","source_model_flags","reference_paths","force_reference","frustum_enabled","particles_enabled","collision_enabled"]
 const REFERENCE_FIELDS:=["original_header","origin_resource"]
 var failure:=""
@@ -127,9 +126,8 @@ func _capture_one(node: Node,parent: int,rows: Array) -> bool:
 			row.fields=_fields(node,MESH_FIELDS,defaults.mesh);row.surfaces=[]
 			for surface in node.get_surface_override_material_count():row.surfaces.append(_copy_data(node.get_surface_override_material(surface),true))
 		"light":
-			if node.native_slot>=0 or node.focus_owner!=null or node.animation_cached or not node.native_admitted or node.native_fade!=1.0:return _reject("recipe-active-light-binding")
+			if node.focus_owner!=null or node.animation_cached:return _reject("recipe-active-light-binding")
 			if not node.has_meta("native_model_light_properties"):return _reject("recipe-unconfigured-model-light")
-			row.fields=_fields(node,LIGHT_FIELDS)
 		"emitter":
 			if node.retired or node.native_owner!=null or node.surface!=null or node.source!=null or node.frames!=0 or node.elapsed!=0.0 or not node.state.is_empty() or not node.parameters.is_empty() or not node.providers.is_empty() or not node.failure.is_empty() or not node.services.is_empty() or node.clock_provider.is_valid() or not node.channels.clips.is_empty():return _reject("recipe-active-emitter-binding")
 			if not _internal_path(node,node.source_path):return _reject("recipe-external-emitter-source")

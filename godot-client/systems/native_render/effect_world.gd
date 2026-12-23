@@ -28,7 +28,6 @@ var selection_owner_projections:=0
 var selection_presentation_projections:=0
 var world
 var high_quality_visuals := true
-var _focused_carried_lights := false
 var assets
 var tables: Dictionary={}
 var _visual_loader := Definition.new()
@@ -1439,20 +1438,6 @@ func _forget(id: int,reason: String) -> void:
 	if entries.has(id) and reason=="failed": stats.failed+=1
 	if records.has(id) and records[id].area and is_instance_valid(client_dummies): client_dummies.remove(int(records[id].actor))
 	records.erase(id); super._forget(id,reason)
-
-func register_carried_light(model: NativeModel) -> void:
-	model.set_meta(&"native_carried_light", true)
-	if _focused_carried_lights:
-		model.set_focused_fixture_lights(true)
-
-func set_focused_carried_lights(enabled: bool) -> void:
-	if closed or _focused_carried_lights == enabled:
-		return
-	_focused_carried_lights = enabled
-	for record: Dictionary in models.values():
-		var model: NativeModel = record.model
-		if is_instance_valid(model) and model.get_meta(&"native_carried_light", false):
-			model.set_focused_fixture_lights(enabled)
 
 func create_model(effect_id: int,resource: String,publishes_nameplate_height: bool=true):
 	if not bundles.has(resource): return null

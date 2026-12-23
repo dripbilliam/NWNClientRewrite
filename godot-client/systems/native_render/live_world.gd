@@ -478,7 +478,7 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 		native_sky.configure(self,catalog,pool,cache_path)
 		set_meta("native_sky_owner",native_sky)
 	effects=preload("res://systems/native_render/effect_world.gd").new(); add_child(effects); effects.configure(self)
-	placeable_lights=preload("res://systems/native_render/placeable_lights.gd").new(); add_child(placeable_lights); placeable_lights.configure(self,catalog,pool,cache_path,area.get("placeableLights",[]))
+	placeable_lights=preload("res://systems/native_render/placeable_lights.gd").new(); add_child(placeable_lights); placeable_lights.configure(self,catalog,cache_path,area.get("placeableLights",[]))
 	# Selection shapes are lazy and instance eligibility is decided from the
 	# latest server state, independently of immutable shared render resources.
 	pool.picking=false
@@ -3121,6 +3121,7 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.combat=combat.snapshot() if is_instance_valid(combat) else {}
 	state.effects=effects.sample() if is_instance_valid(effects) else {}
 	state.focus_lighting=focus_lighting.snapshot() if is_instance_valid(focus_lighting) else {}
+	state.render_core_counters=preload("res://systems/native_render/native_feature_report.gd").feature_totals()
 	state.model_environment=model_environment.snapshot() if is_instance_valid(model_environment) else {}
 	state.sky=native_sky.snapshot() if is_instance_valid(native_sky) else {}
 	state.placeable_lights=placeable_lights.snapshot() if is_instance_valid(placeable_lights) else {}

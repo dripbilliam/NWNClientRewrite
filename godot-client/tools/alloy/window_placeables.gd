@@ -26,7 +26,7 @@ static func publish(tree: SceneTree, world, presenter, catalog, area_name: Strin
 		return "Missing bound placeable light owner"
 	var deadline := Time.get_ticks_msec() + 60000
 	if not is_instance_valid(lights.assets):
-		lights.configure(world, catalog.fork(), world.pool, "", [])
+		lights.configure(world, catalog.fork(), "", [])
 	while not lights.requests.is_empty() and Time.get_ticks_msec() < deadline:
 		await tree.process_frame
 	if not lights.requests.is_empty() or not lights.errors.is_empty() or not lights.tables.has_all(["placeables", "lightcolor"]):
@@ -94,7 +94,8 @@ static func publish(tree: SceneTree, world, presenter, catalog, area_name: Strin
 	var owners := lights.snapshot()
 	if not presenter._fault.is_empty(): return presenter._fault
 	if state.props != PLACEMENTS or state.placeableLights != LAMPS or owners.alloy_lamps != LAMPS \
-			or owners.alloy_pending != 0 or owners.created != 0 or not lights.bundle.is_empty():
+			or owners.alloy_pending != 0 or owners.count != LAMPS or lights.has_method("install_light") \
+			or not lights.find_children("*", "Node3D", true, false).is_empty():
 		return "Incorrect DensePerf placement or lighting ownership " + str([state.props, state.placeableLights, owners])
 	var pool: Dictionary = world.pool.stats
 	print("ALLOY window DensePerf props=", state.props, " lamps=", state.placeableLights,

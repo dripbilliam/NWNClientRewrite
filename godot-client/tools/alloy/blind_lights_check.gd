@@ -96,17 +96,14 @@ func _sequence() -> void:
 	var focus := preload("res://systems/native_render/focus_lighting.gd").new()
 	_world.add_child(focus)
 	focus.configure(_world)
-	var inputs: Dictionary = focus.input_registry_snapshot()
 	if not _check(not focus.has_method("enable_history") and not focus.has_method("disable_history")
 			and not focus.has_method("history_frame") and not focus.has_method("set_blind_lights")
 			and not focus.has_method("only_light_owner") and not focus.has_method("set_stock_full_light_sink")
 			and not focus.has_method("set_stock_legacy_water_sink") and "blind_light_owner" not in focus
 			and "history" not in focus and "history_result" not in focus and "history_environment" not in focus,
 			"Godot selector remained connected"): return
-	if not _check(inputs.operations.polls == 0 and inputs.operations.errors == 0
-			and inputs.reason.is_empty() and not inputs.has("error") and not inputs.counts.has("error")
-			and not inputs.get("typed_reader", {}).has("error"),
-			"Light registry failed or polled during blackout admission"): return
+	if not _check(not focus.has_method("input_registry_snapshot") and "_input_registry" not in focus,
+			"Godot light registry remained connected"): return
 	if not _open_pose() or not _expect(0, 0): return
 	var first := _add(WIZARD_ID)
 	if first == 0 or not _expect(first, 1): return

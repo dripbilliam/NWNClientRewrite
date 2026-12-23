@@ -1166,7 +1166,6 @@ static func _camera_matches(frame: Dictionary, view: Transform3D, fov: float) ->
 
 func _native_lighting_only(focus, clock: Node) -> bool:
 	if not is_instance_valid(focus) or not is_instance_valid(clock): return false
-	var inputs: Dictionary = focus.input_registry_snapshot()
 	return (not focus.has_method("enable_history") and not focus.has_method("disable_history")
 			and not focus.has_method("history_frame") and not focus.has_method("set_blind_lights")
 			and not focus.has_method("only_light_owner") and not focus.has_method("set_stock_full_light_sink")
@@ -1175,9 +1174,7 @@ func _native_lighting_only(focus, clock: Node) -> bool:
 			and not clock.is_class("WorldEnvironment") and "sky" not in clock and "sunlight" not in clock
 			and not clock.has_method("apply_native_area_light") and not clock.has_method("stock_full_light_area_inputs")
 			and not clock.has_method("stock_legacy_water_area_inputs")
-			and inputs.operations.polls == 0 and inputs.operations.errors == 0
-			and inputs.reason.is_empty() and not inputs.has("error") and not inputs.counts.has("error")
-			and not inputs.get("typed_reader", {}).has("error"))
+			and not focus.has_method("input_registry_snapshot") and "_input_registry" not in focus)
 
 func _fog_matches(frame: Dictionary) -> bool:
 	var env = session.environment

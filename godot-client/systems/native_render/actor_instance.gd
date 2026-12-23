@@ -288,7 +288,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		var part: Node3D=rigs.node_at(id,int(source_row.node))
 		_publish_actor_source(part, source_row)
 	for row in lights:
-		var light:=PointLight.new(); light.set_meta("native_enhanced_light",shared_pool.native_lighting and not shared_pool.unshaded); light.configure(row.data); rigs.node_at(id,int(row.node)).add_child(light)
+		var light:=PointLight.new(); light.configure(row.data); rigs.node_at(id,int(row.node)).add_child(light)
 	for row in references:
 		var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.data; reference.origin_resource=str(row.origin); rigs.node_at(id,int(row.node)).add_child(reference)
 	for row in emitters:
@@ -574,7 +574,7 @@ func _install_helper_light(state: Dictionary) -> bool:
 	var shared_pool=state.pool
 	var id:=int(state.id)
 	var row: Dictionary=state.lights[int(state.index)]
-	var light:=PointLight.new(); light.set_meta("native_enhanced_light",shared_pool.native_lighting and not shared_pool.unshaded); light.configure(row.data); state.helper_lights.append({"target":rigs.node_at(id,int(row.node)),"helper":light})
+	var light:=PointLight.new(); light.configure(row.data); state.helper_lights.append({"target":rigs.node_at(id,int(row.node)),"helper":light})
 	return true
 func _install_helper_reference(state: Dictionary) -> bool:
 	var id:=int(state.id)

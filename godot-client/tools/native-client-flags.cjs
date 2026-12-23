@@ -5,6 +5,8 @@ const registryFile=path.resolve(__dirname,'../systems/native_data/client_feature
 const registry=JSON.parse(fs.readFileSync(registryFile,'utf8'));
 if(registry.version!==1)throw Error('Unsupported native feature registry');
 const definitions=new Map(registry.features.map(row=>[row.name,row]));
+const retiredLightOptions=new Set(['light-input-registry','light-input-read','light-input-proof','light-pair-layer-repair',
+ 'light-pair-filter','light-dictionary-read','light-input-lifetime','light-member-read']);
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function validateValue(definition,value){
  if(definition.type==='integer'){
@@ -18,6 +20,7 @@ function parseManagedOptions(argv=[],{native=false}={}){
  for(const argument of argv){
   if(!argument.startsWith('--'))continue;
   const split=argument.indexOf('='),name=argument.slice(2,split<0?undefined:split),definition=definitions.get(name);
+  if(retiredLightOptions.has(name))throw Error('Retired Godot light option --'+name);
   if(!definition)continue;
   if(!native&&definition.directHost===false)throw Error('--'+name+' is a native output; select --loading-pipeline instead');
   if(explicit.includes(name))throw Error('Repeated client option --'+name);
@@ -63,7 +66,6 @@ function resolvePerformanceOptions(argv=[],context={}){
   if(!preset||preset.version!==1)throw Error('Normal gameplay performance policy is unavailable');
   if(normalGameplay){
    for(const [name,value]of Object.entries(preset.values))if(!parsed.explicit.includes(name))parsed.values[name]=validateValue(definitions.get(name),value);
-   if(parsed.values['performance-runtime']==='verified-native'&&!parsed.explicit.includes('light-input-registry'))parsed.values['light-input-registry']='builtin';
   }
   if(!parsed.explicit.includes('render-thread'))parsed.values['render-thread']=validateValue(definitions.get('render-thread'),preset.values['render-thread']);
  }
@@ -78,19 +80,19 @@ function resolvePerformanceOptions(argv=[],context={}){
   if(parsed.explicit.includes('detailed-profiling')&&parsed.values['detailed-profiling']!=='saved')throw Error('Do not combine --native-profile with an explicit detailed-profiling policy');
   if(!parsed.explicit.includes('detailed-profiling'))parsed.values['detailed-profiling']='saved';
  }
- for(const name of ['drive-collision','drive-height-plan','drive-preview-height-index','drive-preview-worker','drive-preview-surface-cache','light-input-registry','world-snapshot-preparation','world-snapshot-verified-packet','entry-commit','entry-commit-budget','binary-clips','particle-animation-snapshot','particle-sim-reuse','combined-backpack']){
-  if(parsed.explicit.includes(name)||(normalGameplay&&name==='light-input-registry'))nativeArguments.push('--'+name+'='+parsed.values[name]);
+ for(const name of ['drive-collision','drive-height-plan','drive-preview-height-index','drive-preview-worker','drive-preview-surface-cache','world-snapshot-preparation','world-snapshot-verified-packet','entry-commit','entry-commit-budget','binary-clips','particle-animation-snapshot','particle-sim-reuse','combined-backpack']){
+  if(parsed.explicit.includes(name))nativeArguments.push('--'+name+'='+parsed.values[name]);
  }
  if(parsed.values['detailed-profiling']!=='saved')nativeArguments.push('--profile='+(parsed.values['detailed-profiling']==='on'?'true':'false'));
  const runtimePolicy=require('./native-performance-runtime.cjs');
- const renderCore=runtimePolicy.acceptedRenderCore(parsed.values['light-input-registry'],normalGameplay&&parsed.values['performance-runtime']==='verified-native',graphical);
+ const renderCore=runtimePolicy.acceptedRenderCore(normalGameplay&&parsed.values['performance-runtime']==='verified-native',graphical);
  nativeArguments.push(...renderCore.flags);
  const thread=parsed.values['render-thread'];
  return {runtime:parsed.values['performance-runtime'],nativeRuntime,renderThread:thread,engineArguments:thread==='default'?[]:['--render-thread',thread],nativeArguments,renderCore,
   policy:{normalGameplay,isolated,packaged,explicitStandard,defaults:normalGameplay?'accepted-normal-gameplay':interactiveGameplay?'interactive-rendering':'conservative',explicitChoicesHonored:true},
   requested:Object.fromEntries(registry.features.filter(row=>row.forwarder==='performance').map(row=>[row.name,{value:parsed.values[row.name],explicit:parsed.explicit.includes(row.name)}])),
   registry:{version:registry.version,file:registryFile,sha256:hash(fs.readFileSync(registryFile))},
-  scope:'Resolved normal-gameplay policy plus explicit selections. Actual executable, render thread, light owner and feature use are independently verified.'};
+  scope:'Resolved normal-gameplay policy plus explicit selections. Actual executable, render thread and feature use are independently verified.'};
 }
 
 function validateHostOptions(argv=[],project=path.resolve(__dirname,'..'),includeBootstrap=true){
@@ -151,11 +153,11 @@ function catalogue(project=path.resolve(__dirname,'..')){
  return {version:registry.version,scope:registry.scope,registrySha256:hash(fs.readFileSync(registryFile)),features:structuredClone(registry.features),normalGameplayDefaults:structuredClone(registry.normalGameplayDefaults),researchOnly:structuredClone(registry.researchOnly),applicationIngress:ingress,nativeSourceFlags:nativeSourceFlags(project),powershellParameters:powershell,defaultsNote:'Base registry defaults preserve direct/isolated routes; normalGameplayDefaults supplies the accepted normal gameplay policy, while explicit choices remain authoritative. Graphical startup uses Alloy and preserves the saved shadow limit unless explicitly overridden. Older rendering options apply only to headless data checks. Parser-only diagnostic options have no invented default. Native source entries list definitions; parser locations identify supported entry points, and runtime capability reports identify binary support.'};
 }
 function markdown(project){
- const data=catalogue(project),lines=['# Client flags and actual feature selection','','Generated by `node tools/native-client-flags.cjs --markdown`. The registry is `systems/native_data/client_feature_registry.json`. Startup and world reports record the selected implementation and available capabilities.','','Use `./join-native.ps1 -ListFlags` or `node tools/native-client-flags.cjs --list-flags`; both list options without starting a client or building native outputs. Add `--json` to the Node command for structured output.','','Ordinary gameplay through `join-native.ps1` selects the verified Core E runtime and movement DLL, separate rendering, built-in light input, and detailed profiling off. Explicit runtime selections are honored. The table shows the base defaults used by isolated checks.','','| Option | Default | Values | Owner |','| --- | --- | --- | --- |'];
+ const data=catalogue(project),lines=['# Client flags and actual feature selection','','Generated by `node tools/native-client-flags.cjs --markdown`. The registry is `systems/native_data/client_feature_registry.json`. Startup and world reports record the selected implementation and available capabilities.','','Use `./join-native.ps1 -ListFlags` or `node tools/native-client-flags.cjs --list-flags`; both list options without starting a client or building native outputs. Add `--json` to the Node command for structured output.','','Ordinary gameplay through `join-native.ps1` selects the verified Core E runtime and movement DLL, separate rendering and detailed profiling off. Explicit runtime selections are honored. The table shows the base defaults used by isolated checks.','','| Option | Default | Values | Owner |','| --- | --- | --- | --- |'];
  for(const row of data.features)lines.push('| `--'+row.name+'` | `'+row.default+'` | '+(row.choices?row.choices.map(value=>'`'+value+'`').join(', '):row.minimum+'..'+row.maximum)+' | `'+row.owner+'` |');
  lines.push('','## Research options outside normal launch','','These options belong to the diagnostic entry points described below.');
  for(const row of data.researchOnly)lines.push('','- `--'+row.name+'` ('+row.status+'): '+row.reason);
- lines.push('','## Application ingress inventory','','This inventory lists options parsed by the host/bootstrap, including isolated test controls. The managed selections above supply validation and defaults. Use the owning parser to check which entry point accepts an option.','',data.applicationIngress.map(row=>'`--'+row.name+'`'+(row.headlessOnly?' (headless only)':'')).join(', '),'','## Native source option inventory','','This inventory lists literal options in GDScript/native source. Structured output includes their source locations. Managed entries use the defaults above; other entries require their owning diagnostic or native entry point. Check runtime capabilities for binary support.','',data.nativeSourceFlags.map(row=>'`--'+row.name+'`'+(row.managed?'':' (not managed)')).join(', '),'','## PowerShell launcher parameters','',data.powershellParameters.map(name=>'`-'+name+'`').join(', '),'','## Verification contract','','Startup manifests record requested selections, actual executable SHA, current-source signature, engine arguments, forwarded native arguments and native capability/thread/owner observations. Unavailable explicit capabilities return an error. World admission reports the active collision/light owners. Engine, render-thread, and loading selections are configured independently.','');
+ lines.push('','## Application ingress inventory','','This inventory lists options parsed by the host/bootstrap, including isolated test controls. The managed selections above supply validation and defaults. Use the owning parser to check which entry point accepts an option.','',data.applicationIngress.map(row=>'`--'+row.name+'`'+(row.headlessOnly?' (headless only)':'')).join(', '),'','## Native source option inventory','','This inventory lists literal options in GDScript/native source. Structured output includes their source locations. Managed entries use the defaults above; other entries require their owning diagnostic or native entry point. Check runtime capabilities for binary support.','',data.nativeSourceFlags.map(row=>'`--'+row.name+'`'+(row.managed?'':' (not managed)')).join(', '),'','## PowerShell launcher parameters','',data.powershellParameters.map(name=>'`-'+name+'`').join(', '),'','## Verification contract','','Startup manifests record requested selections, actual executable SHA, current-source signature, engine arguments, forwarded native arguments and native capability/thread/owner observations. Unavailable explicit capabilities return an error. World admission reports the active collision owner. Engine, render-thread, and loading selections are configured independently.','');
  return lines.join('\n');
 }
 module.exports={catalogue,markdown,parseManagedOptions,resolvePerformanceOptions,canonicalPerformanceArguments,validateHostOptions,registryFile};

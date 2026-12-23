@@ -1,7 +1,6 @@
 extends RefCounted
 # Startup/configuration evidence only. No entity copy, world store or per-frame scan.
 const REGISTRY_PATH:="res://systems/native_data/client_feature_registry.json"
-const LightInputs=preload("res://systems/native_render/native_light_input_registry.gd")
 const RenderThreadInfo=preload("res://systems/native_render/render_thread_info.gd")
 var requested: Dictionary={}
 var resolved: Dictionary={}
@@ -40,9 +39,8 @@ func configure(arguments: PackedStringArray,host_request: Dictionary={}) -> bool
 	for name: String in supplied:
 		for dependency: String in definitions[name].get("requires",{}):
 			if resolved[dependency].value!=definitions[name].requires[dependency]:errors.append("Native feature --"+name+" requires --"+dependency+"="+str(definitions[name].requires[dependency]))
-	capabilities.light_input_registry=LightInputs.probe()
 	capabilities.classes={}
-	for class_name_value: String in ["NwnBuiltinLightInputRegistry","NwnParticleSceneSnapshot","NwnParticlePoseLease","NwnParticleEligibilityLease","NwnFrameProbe","NwnParticleSceneBoundary","NwnRigSkinPublisher","NwnFramePacing","NwnParticleShadowAtlas"]:
+	for class_name_value: String in ["NwnParticleSceneSnapshot","NwnParticlePoseLease","NwnParticleEligibilityLease","NwnFrameProbe","NwnParticleSceneBoundary","NwnRigSkinPublisher","NwnFramePacing","NwnParticleShadowAtlas"]:
 		var present:=ClassDB.class_exists(class_name_value)
 		var methods: Dictionary={}
 		if present:
@@ -53,18 +51,19 @@ func configure(arguments: PackedStringArray,host_request: Dictionary={}) -> bool
 		for abi_method: String in ["abi_version","direct_abi_version"]:
 			if present and methods.has(abi_method) and bool(methods[abi_method].get("static",false)):
 				capabilities.classes[class_name_value].abi_versions[abi_method]=ClassDB.class_call_static(class_name_value,abi_method)
-	if resolved["light-input-registry"].value=="builtin" and not capabilities.light_input_registry.available:errors.append(capabilities.light_input_registry.reason)
 	thread.request()
 	return errors.is_empty()
 
 func render_core_observation() -> Dictionary:
 	var arguments:=OS.get_cmdline_user_args();var flags: Array=[]
-	for value in ["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--light-input-read=typed","--light-input-proof=segments","--light-pair-layer-repair=exact","--light-pair-filter=consumers","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip","--light-dictionary-read=single","--light-input-lifetime=guarded"]:
+	for value in ["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip"]:
 		if arguments.has(value):flags.append(value)
-	var totals: Dictionary={}
+	return {"flags":flags,"feature_totals":feature_totals(),"scope":"Cold selected flags and completed render counters. Zero use is valid before world admission or in an empty scene."}
+
+static func feature_totals() -> Dictionary:
 	if ClassDB.class_exists("NwnFrameProbe") and ClassDB.class_has_method("NwnFrameProbe","feature_totals"):
-		totals=ClassDB.class_call_static("NwnFrameProbe","feature_totals")
-	return {"flags":flags,"feature_totals":totals,"scope":"Cold selected flags and actual completed-render counters; zero use can be legitimate before world admission or in an empty scene."}
+		return ClassDB.class_call_static("NwnFrameProbe","feature_totals")
+	return {}
 
 func snapshot() -> Dictionary:
 	var render_thread:=thread.snapshot()

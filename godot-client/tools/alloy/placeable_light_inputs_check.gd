@@ -1,27 +1,8 @@
 extends SceneTree
 
 const Lights := preload("res://systems/native_render/placeable_lights.gd")
-const Objects := preload("res://systems/native_render/object_stream.gd")
 const World := preload("res://systems/native_render/live_world_pending_appearances.gd")
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
-const MODEL := preload("res://tools/alloy/actor_install_inputs_test.gd").SOURCE
-const FX := """newmodel fx_placeable01
-setsupermodel fx_placeable01 NULL
-classification EFFECT
-beginmodelgeom fx_placeable01
-node dummy root
-  parent NULL
-endnode
-node light auroralight01
-  parent root
-  color 1 1 1
-  radius 5
-  multiplier 1
-  shadow 1
-endnode
-endmodelgeom fx_placeable01
-donemodel fx_placeable01
-"""
 const PLACEABLES := """2DA V2.0
 
  ModelName LightColor LightOffsetX LightOffsetY LightOffsetZ
@@ -47,7 +28,6 @@ const DROP := ["unlight",ID]
 # An installed offscreen check exercises CX itself.
 class Inputs extends Lights:
 	var calls := []
-	var forbidden := 0
 	var error := ""
 
 	func _publish_lamp(id: int, attached: bool, point: Vector3, color: Array) -> String:
@@ -58,14 +38,6 @@ class Inputs extends Lights:
 		calls.append(["unlight", id])
 		return error
 
-	func anchor(_id: int) -> Node3D:
-		forbidden += 1
-		return null
-
-	func install_light(_id: int, _plan: Dictionary) -> bool:
-		forbidden += 1
-		return false
-
 var _failed := false
 
 func _check(ok: bool, message: String) -> bool:
@@ -74,37 +46,33 @@ func _check(ok: bool, message: String) -> bool:
 		push_error("Alloy placeable light inputs failed — " + message)
 	return ok
 
-func _catalog(godot: bool, missing := false) -> Catalog:
+func _catalog(missing := false) -> Catalog:
 	var catalog := Catalog.new()
 	var entries := {"placeables:2017":{"identity":"objects", "bytes":PLACEABLES.to_ascii_buffer()}}
 	if not missing: entries["lightcolor:2017"] = {"identity":"colour", "bytes":COLOURS.to_ascii_buffer()}
-	# The Alloy input owner has no access to either MDL in this check.
-	if godot:
-		entries["fx_placeable01:2002"] = {"identity":"fixture", "bytes":FX.to_ascii_buffer()}
-		entries["auditactor:2002"] = {"identity":"prop", "bytes":MODEL.to_ascii_buffer()}
-		entries["auditpaint:3"] = {"identity":"paint", "bytes":PackedByteArray([0,0,2, 0,0,0,0,0, 0,0,0,0, 1,0,1,0, 24,0, 30,70,140])}
-		for name in ["genericdoors", "doortypes"]:
-			entries[name + ":2017"] = {"identity":name, "bytes":PLACEABLES.to_ascii_buffer()}
 	catalog.install_development_entries(entries)
 	return catalog
 
 func _row(on: bool, appearance := 1) -> Dictionary:
 	return {"id":ID,"areaId":AREA,"objectType":9,"replicated":{"lightOn":on,"appearance":appearance}}
 
-func _world(lamps: Lights, catalog: Catalog, native: bool) -> World:
+func _world(lamps: Lights, catalog: Catalog) -> World:
 	var world := World.new()
 	world.area_id = AREA
 	world.generation = GENERATION
-	if native: world.set_meta(&"alloy_world_output", true)
+	world.set_meta(&"alloy_world_output", true)
 	root.add_child(world)
 	world.set_process(false)
 	world.placeable_lights = lamps
 	world.add_child(lamps)
-	lamps.configure(world, catalog, world.pool, "", [RECORD])
-	_check(lamps.requests.size() == (2 if native else 3) and lamps.requests.values().has("fx_placeable01") != native,
-		"renderer-specific requests")
-	_check(world.instance_ready.is_connected(lamps.instance_ready) != native
-		and world.instance_removed.is_connected(lamps.instance_removed) != native, "Godot anchor hooks")
+	lamps.configure(world, catalog, "", [RECORD])
+	var requested := lamps.requests.values()
+	_check(requested.size() == 2 and requested.has("placeables") and requested.has("lightcolor"),
+		"only the two gameplay tables may be requested")
+	for method in ["anchor","install_light","apply","erase","set_focused_fixture","_fixture_lights","instance_ready","instance_removed"]:
+		_check(not lamps.has_method(method), "retained Godot fixture operation " + method)
+	for field in ["pool","bundle","instances","failed","focused_fixture","created","removed"]:
+		_check(field not in lamps, "retained Godot fixture state " + field)
 	return world
 
 func _drain(lamps: Lights) -> void:
@@ -118,18 +86,24 @@ func _publish(lamps: Inputs, posed: bool, expected: Array, pending := 0) -> void
 	_check(error == lamps.error and lamps.calls == expected and lamps.snapshot().alloy_pending == pending,
 		"lamp input sequence %s expected %s, %s, %s" % [lamps.calls, expected, error, lamps.snapshot()])
 	lamps.calls.clear()
-	_check(lamps.instances.is_empty() and lamps.created == 0 and lamps.bundle.is_empty() and lamps.forbidden == 0
-		and lamps.find_children("*", "OmniLight3D", true, false).is_empty(), "Godot light work reached Alloy")
+	_check(lamps.find_children("*", "Node3D", true, false).is_empty(), "Godot light or anchor created")
 
 func _native() -> void:
 	var lamps := Inputs.new()
-	var world := _world(lamps, _catalog(false), true)
+	var world := _world(lamps, _catalog())
 	await _drain(lamps)
 	_check(lamps.errors.is_empty() and lamps.configurations.has(ID), "area plans before binding " + str(lamps.errors))
+	world.remove_meta(&"alloy_world_output")
+	_check(not lamps.bind_alloy(GENERATION).is_empty(), "bound outside Alloy")
+	world.set_meta(&"alloy_world_output", true)
 	_check(not lamps.bind_alloy(GENERATION - 1).is_empty() and lamps.bind_alloy(GENERATION).is_empty()
 		and not lamps.bind_alloy(GENERATION).is_empty(), "generation ownership")
 	_check(not lamps.publish_alloy(GENERATION - 1, {}).is_empty(), "stale publish")
 	_publish(lamps, false, [AREA_CALL])
+	var fixed_inputs := lamps.snapshot()
+	_check(fixed_inputs.count == 1 and fixed_inputs.alloy_lamps == 1 and fixed_inputs.lights[0].id == ID
+		and not fixed_inputs.lights[0].dynamic and fixed_inputs.lights[0].position == RECORD.position
+		and fixed_inputs.lights[0].colour_row == 0 and fixed_inputs.lights[0].color == AREA_CALL[4], "fixed lamp facts")
 	lamps.receive_area([RECORD.duplicate(true)])
 	_publish(lamps, false, [])
 	# A static 4/5 toggle can arrive without any 5/1 replicated pose.
@@ -144,7 +118,10 @@ func _native() -> void:
 	_publish(lamps, false, [])
 	lamps.receive([_row(true)])
 	_publish(lamps, false, [], 1)
-	_check(lamps._attached.get(ID) == false, "existing area lamp retired too soon")
+	var changed := lamps.snapshot()
+	_check(lamps._attached.get(ID) == false and changed.alloy_lamps == 1 and changed.count == 1
+		and changed.lights[0].dynamic and not changed.lights[0].has("position")
+		and changed.lights[0].color == PROP_CALL[4], "new owner pending while area lamp remains")
 	_publish(lamps, true, [DROP, PROP_CALL])
 	_check(lamps._attached.get(ID) == true and world.instances.is_empty(), "missing native prop ownership")
 	var moved := _row(true)
@@ -197,51 +174,10 @@ func _native() -> void:
 
 func _missing_table() -> void:
 	var lamps := Inputs.new()
-	var world := _world(lamps, _catalog(false, true), true)
+	var world := _world(lamps, _catalog(true))
 	_check(lamps.bind_alloy(GENERATION).is_empty(), "early bind")
 	await _drain(lamps)
 	_check(lamps.publish_alloy(GENERATION, {}).contains("lightcolor") and lamps.calls.is_empty(), "missing table")
-	world.close()
-	world.free()
-
-func _ordinary() -> void:
-	var catalog := _catalog(true)
-	var lamps := Lights.new()
-	var world := _world(lamps, catalog, false)
-	_check(not lamps.bind_alloy(GENERATION).is_empty(), "Godot accepted native binding")
-	await _drain(lamps)
-	if _check(lamps.errors.is_empty() and lamps.instances.has(ID) and not lamps.bundle.is_empty(), "Godot FX " + str(lamps.errors)):
-		var fixture = lamps.instances[ID]
-		var lights := lamps._fixture_lights(fixture)
-		_check(lights.size() == 1 and lights[0] is OmniLight3D and fixture.position == Vector3(8,2,-13)
-			and lights[0].get_meta("native_model_light_properties").color == AREA_CALL[4], "area fixture")
-		var row := _row(true)
-		row.replicated.position = [8,13,2]
-		lamps.receive([row])
-		lamps._process(0)
-		_check(fixture.anchor_node == null and not lamps.configurations[ID].dynamic, "Godot waiting")
-		var stream := Objects.new()
-		stream.admission_parent = world
-		world.add_child(stream)
-		world.desired[ID] = {"object":row}
-		stream.configure(catalog, world.pool, [row], AREA, "")
-		var until := Time.get_ticks_msec() + 15000
-		while not stream.done and Time.get_ticks_msec() < until: await process_frame
-		if _check(stream.instances.has(ID), "ordinary prop " + str(stream.stats.errors)):
-			var instance = stream.instances[ID]
-			world.instances[ID] = instance
-			world.instance_ready.emit(ID, row, instance)
-			lamps._process(0)
-			_check(lamps.instances[ID] == fixture and fixture.anchor_node == instance.parts[0] and lamps.created == 1
-				and lights[0].get_meta("native_model_light_properties").color == PROP_CALL[4], "Godot attachment")
-			world.instances.erase(ID)
-			world.instance_removed.emit(ID)
-			_check(fixture.anchor_node == null, "Godot release")
-		lamps.receive([_row(false)])
-		lamps._process(0)
-		_check(lamps.instances.is_empty() and lamps.removed == 1 and lamps.errors.is_empty(), "Godot retirement")
-		stream.close()
-		stream.free()
 	world.close()
 	world.free()
 
@@ -251,7 +187,6 @@ func _initialize() -> void:
 func _run() -> void:
 	await _native()
 	await _missing_table()
-	await _ordinary()
 	await process_frame
 	if not _failed: print("Alloy placeable light inputs verified")
 	quit(1 if _failed else 0)

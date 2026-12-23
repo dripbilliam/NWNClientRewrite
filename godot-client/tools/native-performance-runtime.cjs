@@ -9,10 +9,9 @@ function resolveRenderThread(requested='default'){
  if(!['default','safe','separate'].includes(requested))throw Error('Invalid native render thread selection');
  return {requested,arguments:requested==='default'?[]:['--render-thread',requested],scope:'Engine argument only; actual rendering thread IDs are verified separately.'};
 }
-function acceptedRenderCore(lightInput="builtin",enabled=true,alloy=false){
- const typed=enabled&&lightInput==="builtin",typedFlags=new Set(["--light-input-read=typed","--light-input-proof=segments","--light-dictionary-read=single","--light-input-lifetime=guarded","--light-member-read=indices"]);
- const flags=enabled?["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--light-input-read=typed","--light-input-proof=segments","--light-pair-layer-repair=exact","--light-pair-filter=consumers","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip","--light-dictionary-read=single","--light-input-lifetime=guarded"].filter(flag=>typed||!typedFlags.has(flag)):[];
- return {version:3,enabled,typed,flags,engineSha256:enabled?(alloy?guiRuntime().sha256:sha256):null,nativeKernelSha256:alloy?guiRuntime().nativeKernelSha256:nativeSha256,policy:enabled?"accepted-normal-combined-e":"conservative-or-isolated",diagnosticTimers:false,scope:"Exact selected component bundle. Diagnostic timers OFF; explicit conservative and script-light choices retain their existing branches."};
+function acceptedRenderCore(enabled=true,alloy=false){
+ const flags=enabled?["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip"]:[];
+ return {version:3,enabled,flags,engineSha256:enabled?(alloy?guiRuntime().sha256:sha256):null,nativeKernelSha256:alloy?guiRuntime().nativeKernelSha256:nativeSha256,policy:enabled?"accepted-normal-combined-e":"conservative-or-isolated",diagnosticTimers:false,scope:"Exact selected component bundle. Diagnostic timers are off."};
 }
 async function selectPerformanceRuntime(project,requested='standard',alloy=false){
  if(!['standard','verified-native'].includes(requested))throw Error('Invalid native performance runtime');
@@ -42,7 +41,6 @@ async function selectPerformanceRuntime(project,requested='standard',alloy=false
  }
  return {kind:'verified-native',executable,directory:path.dirname(resolved),executableSha256:actual,requiresProjectPath:true,requiredProjectFiles,
   expectedCapabilities:[
-   {class:'NwnBuiltinLightInputRegistry',parent:'RefCounted',instantiable:true,methods:[{name:'dispatch',arguments:2,returns:'Dictionary'}],operations:[0,1,2,3,4,6,8,9]},
    {class:'NwnParticleSceneSnapshot',parent:'RefCounted',methods:[{name:'snapshot_nodes',arguments:2,static:true},{name:'abi_version',arguments:0,static:true}],abiVersions:{abi_version:1}},
    {class:'NwnParticleSceneBoundary',parent:'RefCounted',methods:[{name:'abi_version',arguments:0,static:true},{name:'eligibility_flags',arguments:1,static:true},{name:'global_transform',arguments:1,static:true},{name:'pose_status',arguments:0,static:true},{name:'direct_abi_version',arguments:0,static:true}],abiVersions:{abi_version:1,direct_abi_version:1}},
    {class:'NwnRigSkinPublisher',parent:'RefCounted',instantiable:true,methods:[{name:'abi_version',arguments:0,static:true},{name:'configure',arguments:1},{name:'publish',arguments:0},{name:'remap_skin_indices',arguments:2,static:true,returns:'PackedInt32Array'},{name:'take_continuation',arguments:0,returns:'Dictionary'},{name:'inspect',arguments:0,returns:'Dictionary'}],abiVersions:{abi_version:2}},

@@ -16,7 +16,7 @@ func _jar(code: int, lit: bool) -> Dictionary:
 			"animation":code, "lightOn":lit}}
 
 func _setup_lights() -> void:
-	_world.placeable_lights.configure(_world, _catalog.fork(), _world.pool, "", [])
+	_world.placeable_lights.configure(_world, _catalog.fork(), "", [])
 
 func _manual_clock(child: Node) -> void:
 	# Hold both runs at their initial pose while the other placement streams.
@@ -44,7 +44,7 @@ func _load() -> bool:
 	while (not stream.done or not lights.requests.is_empty()) and Time.get_ticks_msec() < deadline:
 		await process_frame
 	if not _check(stream.done and stream.stats.errors.is_empty(), "stream " + str(stream.stats.errors)): return false
-	if not _check(lights.requests.is_empty() and lights.errors.is_empty() and lights.bundle.is_empty()
+	if not _check(lights.requests.is_empty() and lights.errors.is_empty() and "bundle" not in lights
 			and lights.tables.has_all(["placeables", "lightcolor"]), "light assets " + str(lights.snapshot())): return false
 	for frame in 20:
 		_world._profile_process(0.0)
@@ -70,7 +70,7 @@ func _lights_step(stage: String, delta: float, torch_clip: String, jar_clip: Str
 	if not _ok(lights.publish_alloy(GENERATION, _presenter._placed)): return
 	var state: Dictionary = lights.snapshot()
 	_check(state.alloy_pending == 0 and state.alloy_lamps == int(lit) and lights._attached.get(JAR_ID, false) == lit
-			and state.created == 0 and lights.bundle.is_empty() and _world.find_children("*", "Light3D", true, false).is_empty(),
+			and not lights.has_method("install_light") and "instances" not in lights and _world.find_children("*", "Light3D", true, false).is_empty(),
 			stage + " light owners " + str(state))
 	if stage == "light_removed":
 		_check(_world.instances.is_empty() and _presenter.prop_count() == 0 and lights.configurations.is_empty()

@@ -1,6 +1,5 @@
 extends "res://systems/native_render/actor_instance.gd"
 # Private original model; native run/controller/skin owner, no GLB staging.
-const ProjectionLight = preload("res://systems/native_render/model_point_light.gd")
 const MeshSource = preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const EffectMaterial = preload("res://systems/native_render/native_model_material.gd")
 const EffectTransform = preload("res://systems/native_data/effect_transform.gd")
@@ -180,11 +179,6 @@ func clip_length(clip: String) -> float:
 		if str(row.name).to_lower()==clip.to_lower(): return float(row.length)
 	return 0.0
 func node_for(_id: int,name: String) -> Node3D: return rigs.node_for(0,0,name) if is_instance_valid(rigs) else null
-
-func set_focused_fixture_lights(enabled: bool) -> void:
-	for light in find_children("*", "OmniLight3D", true, false):
-		if light is ProjectionLight:
-			light.set_focused_fixture(enabled)
 
 func set_part_local_pose(name: String,p: Array,q: Array) -> bool:
 	var node:=node_for(0,name)

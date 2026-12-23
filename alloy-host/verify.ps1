@@ -57,15 +57,15 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
         & (Join-Path $project 'tools/ensure-particle-kernel.ps1') -CheckOnly
         $coreFlags = & node -e "
             const selector = require(process.argv[1]);
-            const core = selector.acceptedRenderCore('builtin', true, true);
+            const core = selector.acceptedRenderCore(true, true);
             selector.selectPerformanceRuntime(process.argv[2], 'verified-native', true).then(runtime => {
                 if (runtime.executableSha256 !== core.engineSha256 || runtime.selectionEvidence.nativeKernelSha256 !== core.nativeKernelSha256)
                     throw Error('Alloy startup pins differ from the selected client');
                 process.stdout.write(JSON.stringify(core.flags));
             }).catch(error => { console.error(error.message); process.exitCode = 1; });
         " (Join-Path $project 'tools/native-performance-runtime.cjs') $project | ConvertFrom-Json
-        if ($LASTEXITCODE -or '--light-input-read=typed' -notin $coreFlags) { throw 'Alloy runtime or production light inputs unavailable' }
-        $Parameters = @('--','--light-input-registry=builtin') + $coreFlags
+        if ($LASTEXITCODE -or '--particle-scene-boundary=native' -notin $coreFlags -or $coreFlags -match '^--light-') { throw 'Alloy runtime or production flag check failed' }
+        $Parameters = @('--') + $coreFlags
     }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
     if ($Name -in 'light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check',
@@ -247,7 +247,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'tile_light_inputs_check' 'Installed tile light inputs verified'
             Invoke-AlloyClientCheck 'tile_light_scope_check' 'Alloy tile light scope verified'
             Invoke-AlloyClientCheck 'caster_selection_check' 'retired shadow selection absent'
-            Invoke-AlloyClientCheck 'light_input_owner_check' 'Alloy client light reader accepted the current writer and released it'
+            Invoke-AlloyClientCheck 'light_input_owner_check' 'Alloy client verified animated light facts without a Godot light or registry'
             Invoke-AlloyClientCheck 'dm_scene_inputs_check' 'Alloy DM scene command gates verified'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'
             Invoke-AlloyClientCheck 'scene_sky_check' 'Alloy scene sky inputs verified'

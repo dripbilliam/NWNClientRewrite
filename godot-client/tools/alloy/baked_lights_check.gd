@@ -56,8 +56,9 @@ func _check_static_owners(generation: int) -> bool:
 	var error := lamps.bind_alloy(generation)
 	if error.is_empty(): error = lamps.publish_alloy(generation, {})
 	var counts := lamps.snapshot()
-	if not _check(error.is_empty() and counts.alloy_lamps == 6 and counts.alloy_pending == 0
-			and counts.created == 0 and lamps.instances.is_empty(), "Chapter 1 lamps " + error + str(counts)): return false
+	if not _check(error.is_empty() and counts.count == 6 and counts.alloy_lamps == 6 and counts.alloy_pending == 0
+			and _stats().placeableLights == 6 and not lamps.has_method("install_light")
+			and lamps.find_children("*", "Node3D", true, false).is_empty(), "Chapter 1 lamps " + error + str(counts)): return false
 	error = ClassDB.class_call_static(BACKEND, &"area_loaded", generation - 1)
 	if not _check(not error.is_empty(), "stale AreaLoaded"): return false
 	error = ClassDB.class_call_static(BACKEND, &"area_loaded", generation)

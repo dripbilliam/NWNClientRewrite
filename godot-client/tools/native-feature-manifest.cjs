@@ -33,7 +33,7 @@ function verifyNativeObservation(manifest,observation,{requireObservedThread=fal
   if(!actual||JSON.stringify(actual.flags)!==JSON.stringify(manifest.renderCore.flags))errors.push("Actual accepted render-core flags differ from the selected bundle");
   if(manifest.renderCore.enabled&&manifest.runtime.executableSha256!==manifest.renderCore.engineSha256)errors.push("Accepted render-core engine differs from selected executable");
  }
- for(const name of ['drive-collision','light-input-registry'])if(observation.parsed_native_options?.[name]?.value!==requested[name].value)errors.push('Native option was not applied: '+name);
+ if(observation.parsed_native_options?.['drive-collision']?.value!==requested['drive-collision'].value)errors.push('Native option was not applied: drive-collision');
  if(requested['drive-height-plan']?.explicit&&observation.parsed_native_options?.['drive-height-plan']?.value!==requested['drive-height-plan'].value)errors.push('Native option was not applied: drive-height-plan');
  if(requested['drive-preview-height-index']?.explicit&&observation.parsed_native_options?.['drive-preview-height-index']?.value!==requested['drive-preview-height-index'].value)errors.push('Native option was not applied: drive-preview-height-index');
  const snapshotPolicy=requested['world-snapshot-preparation'];
@@ -58,7 +58,6 @@ function verifyNativeObservation(manifest,observation,{requireObservedThread=fal
   if(threadInfo?.observed!==true||!Number.isSafeInteger(threadInfo.thread_id)||!Number.isSafeInteger(threadInfo.main_thread_id)||typeof threadInfo.separate!=='boolean'||threadInfo.separate!==(threadInfo.thread_id!==threadInfo.main_thread_id))errors.push('Actual render-thread ID evidence is missing or inconsistent');
   else if(threadInfo.separate!==(requested['render-thread'].value==='separate'))errors.push('Observed render thread does not satisfy the requested mode');
  }
- if(requested['light-input-registry'].value==='builtin'&&observation.capabilities?.light_input_registry?.available!==true)errors.push('Requested native light input registry is unavailable');
  for(const expected of manifest.runtime.expectedCapabilities??[]){
   const actual=observation.capabilities?.classes?.[expected.class];
   if(!actual?.present){errors.push('Selected engine capability is absent: '+expected.class);continue;}
@@ -72,16 +71,12 @@ function verifyNativeObservation(manifest,observation,{requireObservedThread=fal
  return {status:errors.length?'rejected':thread==='pending'?'pending':'observed',errors};
 }
 function worldSelection(state,scope){
- const light=state.focus_lighting?.light_input_registry;
- return {scope:structuredClone(scope),collision:state.drive_collision_configuration?structuredClone(state.drive_collision_configuration):{effective:'unavailable',reason:'No collision owner observation supplied'},renderCoreCounters:light?.render_core_counters?structuredClone(light.render_core_counters):null,lighting:light?structuredClone(light):{effective:'unavailable',reason:'No lighting input owner observation supplied'},modelConstruction:state.pool?.template_construction?structuredClone(state.pool.template_construction):null,cache:state.pool?.native_draw_cache?structuredClone(state.pool.native_draw_cache):null};
+ return {scope:structuredClone(scope),collision:state.drive_collision_configuration?structuredClone(state.drive_collision_configuration):{effective:'unavailable',reason:'No collision owner observation supplied'},renderCoreCounters:state.render_core_counters?structuredClone(state.render_core_counters):null,modelConstruction:state.pool?.template_construction?structuredClone(state.pool.template_construction):null,cache:state.pool?.native_draw_cache?structuredClone(state.pool.native_draw_cache):null};
 }
 function verifyWorldSelection(manifest,selection){
  const errors=[];
  if(selection.collision.effective!==manifest.requested['drive-collision'].value)errors.push('Actual collision owner differs from requested route');
- if(selection.lighting.effective!==manifest.requested['light-input-registry'].value)errors.push('Actual light-input owner differs from requested route');
- if(manifest.renderCore?.typed){
-  const typed=selection.lighting.typed_reader;
-  if(!typed||!Number.isSafeInteger(typed.plain_claims)||typed.plain_claims<1||!Number.isSafeInteger(typed.plain_rows)||typed.plain_rows<0)errors.push('Actual typed light enrollment/use evidence is unavailable');
+ if(manifest.renderCore?.enabled){
   if(!selection.renderCoreCounters||typeof selection.renderCoreCounters.available!=='boolean')errors.push('Accepted render-core cold actual-use counters are unavailable');
  }
  return {status:errors.length?'rejected':'observed',errors};
@@ -92,7 +87,7 @@ function verifyAcceptedBundleUse(renderCore,actual,{requireBusyUse=true}={}){
  if(JSON.stringify(actual.flags)!==JSON.stringify(renderCore.flags))errors.push('Actual normal bundle flags differ');
  if(!renderCore.enabled)return {status:errors.length?'rejected':'observed',errors,features,scope:'Conservative bundle disabled; no optimized work is inferred'};
  if(actual.diagnostics?.profiling!==false||actual.diagnostics?.pacing?.enabled!==false||actual.particle_setup?.enabled!==false||actual.particle_setup?.coarse_phases!==false||actual.particle_setup?.scheduled_clock_pairs!==0)errors.push('Normal bundle diagnostic timers must remain OFF');
- const flags=renderCore.flags,engine=actual.engine_features??{},light=actual.light_inputs??{},boundary=actual.particle_boundary?.boundary??actual.particle_boundary,setup=actual.particle_setup??{},hot=actual.hot_parameters?.owners??[];
+ const flags=renderCore.flags,engine=actual.engine_features??{},boundary=actual.particle_boundary?.boundary??actual.particle_boundary,setup=actual.particle_setup??{},hot=actual.hot_parameters?.owners??[];
  const requireUse=(flag,name,value)=>{if(flags.includes(flag)){features[name]=value===true;if(requireBusyUse&&value!==true)errors.push('Actual accepted normal feature work was not observed: '+name);}};
  requireUse('--particle-scene-boundary=native','sceneBoundary',boundary?.eligibility_reads>0);
  requireUse('--particle-scene-direct=pod','directScene',boundary?.direct_enabled===true&&boundary?.direct_eligibility_calls>0&&boundary?.direct_pose_reads>0);
@@ -100,18 +95,11 @@ function verifyAcceptedBundleUse(renderCore,actual,{requireBusyUse=true}={}){
  requireUse('--particle-hot-parameters=bound','hotFields',hot.some(owner=>owner.enabled===true&&(owner.fields??[]).some(field=>field.reads>0&&field.hits>0)));
  const visibility=engine.visibility_chain_cache;
  requireUse('--visibility-chain-cache=epochs','visibilityCache',visibility?.enabled===true&&visibility?.disabled===false&&visibility?.queries>10000&&visibility?.hits+visibility?.ancestor_hits>10000);
- requireUse('--light-input-read=typed','typedLight',light.plain_claims>0&&light.plain_rows>0&&light.plain_field_reads>0);
- requireUse('--light-input-proof=segments','segmentedLight',light.plain_segment_proofs>0&&light.plain_segment_reuses>0);
- requireUse('--light-pair-layer-repair=exact','layerRepairPrerequisite',flags.includes('--light-pair-filter=consumers')&&engine.light_filter_passes>0);
- requireUse('--light-pair-filter=consumers','lightFilter',engine.light_excluded>0&&engine.light_filter_passes>0);
  requireUse('--pair-record-reuse=exact','pairReuse',engine.pair_reused>0&&engine.pair_reuse_passes>0);
  requireUse('--rig-skin-publisher=native','rigSkin',(actual.skin_owners??[]).some(owner=>owner.totals?.completed>0));
  requireUse('--skeleton-force-pass=once','skeletonForce',engine.skeleton_force_once?.stable_calls>0&&engine.skeleton_force_once?.avoided_offsets>0);
  requireUse('--particle-resident-text=borrow','residentTextBorrow',actual.resident_text?.borrowed===true&&actual.resident_text?.borrowed_reads>0);
  requireUse('--particle-empty-clips=skip','emptyClipLookup',(actual.empty_clips?.owners??[]).some(owner=>owner.configured===true&&owner.enabled===true&&owner.map_sealed===true&&owner.configure_depth===0&&owner.copied_channel_count===0&&owner.lookup_skips>0));
- requireUse('--light-dictionary-read=single','singleDictionaryRead',light.dictionary_single_requested===true&&light.dictionary_single_reads>0);
- requireUse('--light-input-lifetime=guarded','lightLifetimeGuard',light.lifetime_guard_requested===true&&light.lifetime_staged_rows>0&&light.lifetime_post_checks>0);
- requireUse('--light-member-read=indices','lightMemberIndices',light.plain_member_index_requested===true&&light.plain_member_index_active===true&&light.plain_member_index_reads>0&&light.plain_member_index_proofs>0);
  return {status:errors.length?'rejected':'observed',errors,features,requireBusyUse,scope:requireBusyUse?'Final heavy-world acceptance; every selected route needs observed work':'Capabilities and selected modes only; zero work in an empty/unsupported cohort is not an admission failure'};
 }
 

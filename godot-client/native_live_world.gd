@@ -416,6 +416,7 @@ func steady_world_observation(ready: bool) -> Dictionary:
 			particles.suppressed_unregistered = maxi(0, int(state.native_particles.emitters) - int(particles.get("members", 0)))
 		state.native_particle_stream = particles
 	state.focus_lighting = world.focus_lighting.snapshot() if is_instance_valid(world.focus_lighting) else {}
+	state.render_core_counters = preload("res://systems/native_render/native_feature_report.gd").feature_totals()
 	state.placeable_lights = world.placeable_lights.snapshot() if is_instance_valid(world.placeable_lights) else {}
 	return state
 func observed_camera_snapshot() -> Dictionary:
@@ -2251,8 +2252,6 @@ func accepted_bundle_shutdown_snapshot() -> Dictionary:
 		out.diagnostics.pacing=ClassDB.class_call_static("NwnFramePacing","snapshot",1)
 	out.skin_owners=[]
 	if not is_instance_valid(world):return out
-	if is_instance_valid(world.focus_lighting) and world.focus_lighting._input_registry.native!=null:
-		out.light_inputs=world.focus_lighting._input_registry.native.call("dispatch",9,{})
 	if is_instance_valid(world.particle_stream_group) and world.particle_stream_group.native!=null:
 		var native_owner: RefCounted=world.particle_stream_group.native
 		out.particle_boundary=native_owner.call("dispatch",13,{})

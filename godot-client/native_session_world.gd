@@ -182,7 +182,6 @@ func configure_area_environment() -> void:
 		apply_atmosphere()
 		apply_flexible_mesh_wind()
 		apply_material_detail(render_settings.material_detail)
-		apply_focused_fixture_lights(render_settings.focused_fixture_lights)
 	environment.direction_calendar_source = direction_calendar_snapshot.bind(
 		weakref(environment), weakref(world), epoch)
 
@@ -243,15 +242,6 @@ func native_world_catalog_ready() -> void:
 func apply_flexible_mesh_wind() -> void:
 	if is_instance_valid(world) and is_instance_valid(render_settings):
 		world.set_flexible_mesh_wind(render_settings.flexible_mesh_wind_available and render_settings.flexible_mesh_wind_enabled, camera)
-
-func apply_focused_fixture_lights(enabled: bool) -> void:
-	if not is_instance_valid(world) or world.closed or world.retiring:
-		return
-	var focused: bool = enabled and render_settings.focused_fixture_lights_available
-	if is_instance_valid(world.placeable_lights):
-		world.placeable_lights.set_focused_fixture(focused)
-	if is_instance_valid(world.effects):
-		world.effects.set_focused_carried_lights(focused)
 
 func apply_material_detail(value: int) -> void:
 	var effective := value if render_settings.material_detail_available else MaterialDetail.ORIGINAL
@@ -1165,8 +1155,6 @@ func run() -> void:
 		and RenderingServer.get_rendering_device() != null)
 	render_settings.flexible_mesh_wind_changed.connect(apply_flexible_mesh_wind)
 	render_settings.material_detail_available = false
-	render_settings.focused_fixture_lights_available = render_settings.material_detail_available
-	render_settings.focused_fixture_lights_changed.connect(apply_focused_fixture_lights)
 	render_pool.material_detail_supported = render_settings.material_detail_available
 	render_settings.material_detail_changed.connect(apply_material_detail)
 	apply_material_detail(render_settings.material_detail)

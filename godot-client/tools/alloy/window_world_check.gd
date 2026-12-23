@@ -345,13 +345,9 @@ func _sequence() -> void:
 	retirement.free()
 
 func _retire_area() -> bool:
-	var light_state: Dictionary = _world.focus_lighting.snapshot()
-	var inputs: Dictionary = light_state.light_input_registry
-	if not _check(inputs.operations.polls == 0 and inputs.operations.errors == 0
-			and inputs.reason.is_empty() and not inputs.has("error") and not inputs.counts.has("error")
-			and not inputs.get("typed_reader", {}).has("error"),
-			"Light registry failed or polled at retirement"): return false
-	print("ALLOY world lighting ", _area, " registry polls=", inputs.operations.polls)
+	if not _check(not _world.focus_lighting.has_method("input_registry_snapshot")
+			and "_input_registry" not in _world.focus_lighting,
+			"Godot light registry remained connected at retirement"): return false
 	var count := int(_presenter.stats().retired)
 	_presenter.retire(_world)
 	if not _ok(_presenter._fault): return false

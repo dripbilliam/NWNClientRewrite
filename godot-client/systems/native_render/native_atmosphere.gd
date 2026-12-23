@@ -342,17 +342,11 @@ func _refresh_dust_lights(world: Node3D, reach: float) -> void:
 			var light: Node3D = reference.get_ref()
 			if not is_instance_valid(light) or not light.is_visible_in_tree():
 				continue
-			var state: Variant = light.get("native_state")
 			var properties: Dictionary = light.get_meta("native_model_light_properties", {})
-			if not state is Dictionary or state.is_empty():
-				if not properties.is_empty():
-					var curve: Vector3 = lighting.enhanced_curve
-					state = LightPolicy.point(properties, curve.x, curve.y, curve.z,
-						float(light.get_meta("native_light_fade", 1.0)))
-				elif light is OmniLight3D:
-					state = {"enabled": light.light_energy > 0.0, "range": light.omni_range,
-						"color": LightPolicy.linear_color(light.light_color) * light.light_energy,
-						"inverse": 1.0, "factor": 0.0}
+			if properties.is_empty(): continue
+			var curve: Vector3 = lighting.enhanced_curve
+			var state := LightPolicy.point(properties, curve.x, curve.y, curve.z,
+				float(light.get_meta("native_light_fade", 1.0)))
 			if not state is Dictionary or not state.get("enabled", false) or state.get("ambient", false):
 				continue
 			var lamp_reach: float = state.range

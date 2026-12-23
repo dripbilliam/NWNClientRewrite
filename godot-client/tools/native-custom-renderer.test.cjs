@@ -17,13 +17,23 @@ test('old renderer selectors cannot bypass the Alloy startup path',()=>{
  }
 });
 
+test('retired Godot light options cannot be requested',()=>{
+ for(const option of ['light-input-registry=builtin','light-input-registry=script','light-input-read=typed',
+   'light-input-proof=segments','light-pair-layer-repair=exact','light-pair-filter=consumers',
+   'light-dictionary-read=single','light-input-lifetime=guarded','light-member-read=indices']){
+  for(const parser of [validateHostOptions,resolvePerformanceOptions])
+   assert.throws(()=>parser(['--'+option]),/Retired Godot light option/);
+ }
+});
+
 test('the Alloy launcher preserves the ordinary runtime and explicit shadow budget',()=>{
  for(const renderer of [[],['--alloy-renderer']]){
   const args=['--local-only','--server=127.0.0.1:5123',...renderer,'--native-shadow-lights=4'];
   const runtime=resolvePerformanceOptions(args);
   assert.equal(runtime.runtime,'verified-native');
-  assert.equal(runtime.renderCore.typed,true);
-  assert.equal(runtime.requested['light-input-registry'].value,'builtin');
+  assert.equal(runtime.renderCore.enabled,true);
+  assert.equal(Object.hasOwn(runtime.renderCore,'typed'),false);
+  assert.equal(runtime.nativeArguments.some(flag=>flag.startsWith('--light-')),false);
   assert.deepEqual(runtime.engineArguments,['--render-thread','separate']);
   const config=resolveNativeRenderConfiguration({arg:name=>args.find(v=>v.startsWith('--'+name+'='))?.split('=')[1]});
   assert.equal(config.summary.point_shadow_lights,4);
@@ -206,4 +216,16 @@ test('comparison rejects crashes, missing samples, changed budgets and unmatched
  assert.throws(()=>compare([custom,readRun(other,'other')]),/Different client settings/);
  assert.throws(()=>compare([custom,custom]),/distinct/);
  assert.throws(()=>compare([custom,readRun(measuredTrial(true),'second')]),/Both custom and Godot/);
+});
+
+test('world verification reads the independent render counters and collision owner',()=>{
+ const {worldSelection,verifyWorldSelection}=require('./native-feature-manifest.cjs');
+ const manifest=resolvePerformanceOptions([]);
+ const state={drive_collision_configuration:{effective:manifest.requested['drive-collision'].value},render_core_counters:{available:true}};
+ const selected=worldSelection(state,{});
+ assert.equal(verifyWorldSelection(manifest,selected).status,'observed');
+ assert.equal(Object.hasOwn(selected,'lighting'),false);
+ assert.equal(verifyWorldSelection(manifest,{...selected,collision:{effective:'missing'}}).status,'rejected');
+ delete state.render_core_counters;
+ assert.equal(verifyWorldSelection(manifest,worldSelection(state,{})).status,'rejected');
 });

@@ -17,21 +17,7 @@ func _initialize() -> void:call_deferred("run")
 func run() -> void:
 	var report:=option("report")
 	if report.is_empty() or FileAccess.file_exists(report):quit(2);return
-	var builtin:={"light":class_info("NwnBuiltinLightInputRegistry"),"particle_snapshot":class_info("NwnParticleSceneSnapshot")}
-	var light_operations: Dictionary={}
-	if builtin.light.present and builtin.light.instantiable and builtin.light.ref_counted and ClassDB.class_has_method("NwnBuiltinLightInputRegistry","dispatch"):
-		var owner: RefCounted=ClassDB.instantiate("NwnBuiltinLightInputRegistry")
-		light_operations["3"]=owner.call("dispatch",3,{})
-		light_operations["1"]=owner.call("dispatch",1,{"planes":[],"view_changed":true})
-		light_operations["4"]=owner.call("dispatch",4,{})
-		var node:=Node3D.new() # Identity only; never added to the tree or polled.
-		light_operations["0"]=owner.call("dispatch",0,{"id":node.get_instance_id(),"source":node.get_instance_id()})
-		light_operations["2"]=owner.call("dispatch",2,{"id":node.get_instance_id()})
-		light_operations["8"]=owner.call("dispatch",8,{})
-		node.free();owner=null
-		for operation in light_operations:check(light_operations[operation] is Dictionary and not light_operations[operation].has("error"),"Built-in light operation "+operation+" accepts safe empty/identity input")
-		check(light_operations["3"].get("members")==0 and light_operations["0"].get("members")==1 and light_operations["2"].get("members")==0 and light_operations["8"].get("closed")==true,"Built-in light membership and close outcomes")
-	if option("expect-builtin")=="true":check(not light_operations.is_empty(),"Selected engine exposes expected built-in light contract")
+	var builtin:={"particle_snapshot":class_info("NwnParticleSceneSnapshot")}
 	var snapshot_abi: Variant=null
 	if builtin.particle_snapshot.present and ClassDB.class_has_method("NwnParticleSceneSnapshot","abi_version"):
 		snapshot_abi=ClassDB.class_call_static("NwnParticleSceneSnapshot","abi_version")
@@ -54,7 +40,7 @@ func run() -> void:
 		check(okay,"Current source script parses: "+file)
 	var success:=true
 	for row in checks:success=success and bool(row.passed)
-	var output:={"success":success,"engine":Engine.get_version_info(),"executable":OS.get_executable_path(),"display":DisplayServer.get_name(),"rendering_method":RenderingServer.get_current_rendering_method(),"arguments":OS.get_cmdline_args(),"thread_model_setting":ProjectSettings.get_setting("rendering/driver/threads/thread_model",null),"actual_gpu_thread_observed":null,"builtin":builtin,"light_operations":light_operations,"snapshot_abi":snapshot_abi,"current_particle_extension":particles,"parsed_scripts":parsed,"checks":checks,"scope":"Isolated headless capability/ABI and exact current-source parse evidence; no scene rendering, public connection, frame-rate, or GPU render-thread validation"}
+	var output:={"success":success,"engine":Engine.get_version_info(),"executable":OS.get_executable_path(),"display":DisplayServer.get_name(),"rendering_method":RenderingServer.get_current_rendering_method(),"arguments":OS.get_cmdline_args(),"thread_model_setting":ProjectSettings.get_setting("rendering/driver/threads/thread_model",null),"actual_gpu_thread_observed":null,"builtin":builtin,"snapshot_abi":snapshot_abi,"current_particle_extension":particles,"parsed_scripts":parsed,"checks":checks,"scope":"Isolated headless capability/ABI and exact current-source parse evidence; no scene rendering, public connection, frame-rate, or GPU render-thread validation"}
 	var handle:=FileAccess.open(report,FileAccess.WRITE)
 	if handle==null:quit(3);return
 	handle.store_string(JSON.stringify(output,"\t"));handle.close()

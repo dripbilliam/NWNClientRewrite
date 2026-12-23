@@ -184,22 +184,25 @@ func _check_lamps() -> bool:
 	var lights := LampCheck.new()
 	var world := preload("res://systems/native_render/live_world.gd").new()
 	world.generation = 7
+	world.area_id = 19
 	world.set_meta(&"alloy_world_output", true)
 	lights.world = world
 	var color := [0.5, 0.25, 1.0]
-	var plan := {"dynamic":false, "position":[11,20,3], "offset":[1,2,4], "color":color}
-	lights.configurations[1] = plan
-	lights.configurations[2] = plan.duplicate()
-	lights.configurations[2].dynamic = true
-	var ok := not lights.bind_alloy(6).is_empty() and lights.bind_alloy(7).is_empty()
+	lights.tables = {"placeables":{"orderedRows":[{"LightColor":"0", "LightOffsetX":"1", "LightOffsetY":"2", "LightOffsetZ":"4"}]},
+		"lightcolor":{"orderedRows":[{"RED":"0.5", "GREEN":"0.25", "BLUE":"1"}]}}
+	lights.receive_area([{"id":1,"appearance":0,"position":[11,20,3]}])
+	lights.receive([{"id":2,"objectType":9,"areaId":world.area_id,"replicated":{"appearance":0,"lightOn":true}}])
+	var ok := not lights.has_method("anchor") and not lights.has_method("install_light")
+	ok = ok and not lights.bind_alloy(6).is_empty() and lights.bind_alloy(7).is_empty()
 	ok = ok and lights.publish_alloy(7, {}).is_empty() and lights.publish_alloy(7, {}).is_empty()
 	ok = ok and lights.calls == [[1,false,Vector3(12,22,7),color]]
 	ok = ok and lights.publish_alloy(7, {2:12}).is_empty() and lights.detach_alloy(7, 1).is_empty()
 	ok = ok and lights.detach_alloy(7, 2).is_empty() and lights.publish_alloy(7, {}).is_empty()
 	ok = ok and lights.calls.slice(1) == [[2,true,Vector3(1,2,4),color],[2]]
 	ok = ok and lights.publish_alloy(7, {2:14}).is_empty()
-	lights.erase(2)
-	ok = ok and lights.publish_alloy(7, {}).is_empty() and lights.calls.size() == 5
+	lights.receive([], [2])
+	ok = ok and lights.publish_alloy(7, {}).is_empty() and lights.calls.slice(3) == [[2,true,Vector3(1,2,4),color],[2]]
+	ok = ok and lights.snapshot().alloy_lamps == 1 and lights.configurations.keys() == [1]
 	lights.unbind_alloy(7)
 	ok = ok and not lights.publish_alloy(7, {}).is_empty() and lights._attached.is_empty()
 	lights.free()

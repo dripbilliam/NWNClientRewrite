@@ -103,7 +103,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	for feature in row.features:
 		if not limitations.has(feature): limitations.append(feature)
 	if not gameplay_only and row.features.has("light") and not row.get("light",{}).is_empty():
-		var light:=ModelPointLight.new(); light.set_meta("native_enhanced_light",pool.native_lighting and not pool.unshaded); light.configure(row.light); part.add_child(light)
+		var light:=ModelPointLight.new(); light.configure(row.light); part.add_child(light)
 	if row.has("reference"):
 		var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.reference; reference.origin_resource=str(bundle.get("resource_name",model.name)); part.add_child(reference)
 	if not gameplay_only and row.has("emitter"):

@@ -53,8 +53,10 @@ func _observe(stage: int) -> bool:
 	var lights = _world.placeable_lights
 	if not _ok(lights.publish_alloy(_world.generation, _presenter._placed)): return false
 	var state: Dictionary = lights.snapshot()
-	if not _check(_presenter.prop_count() == (0 if stage == 2 else 3) and state.created == 0
-			and state.alloy_lamps == int(stage != 2) and _world.find_children("*", "Light3D", true, false).is_empty(),
+	if not _check(_presenter.prop_count() == (0 if stage == 2 else 3) and state.count == int(stage != 2)
+			and state.alloy_lamps == state.count and state.alloy_pending == 0
+			and lights._attached.get(JAR_ID, false) == (stage != 2) and not lights.has_method("install_light")
+			and _world.find_children("*", "Light3D", true, false).is_empty(),
 			"caster light owners " + str(state)): return false
 	return _ok(ClassDB.class_call_static(BACKEND, &"check_caster_world", _world.generation, stage))
 

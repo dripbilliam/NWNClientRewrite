@@ -111,21 +111,6 @@
       "forwarder": "performance"
     },
     {
-      "name": "light-input-registry",
-      "target": "native",
-      "default": "script",
-      "choices": [
-        "script",
-        "builtin"
-      ],
-      "owner": "systems/native_render/focus_lighting.gd",
-      "description": "Use script collection or the native registry capability. Explicit unavailable native selection rejects.",
-      "status": "selectable",
-      "powershell": "LightInputRegistry",
-      "forwarder": "performance",
-      "requiresClass": "NwnBuiltinLightInputRegistry"
-    },
-    {
       "name": "world-snapshot-preparation",
       "target": "native",
       "default": "script",
@@ -221,7 +206,7 @@
         "merged"
       ],
       "owner": "tools/native-loading-pipeline.cjs",
-      "description": "Named loading family. It does not select a faster engine, render thread, light registry or collision owner.",
+      "description": "Named loading family. It does not select a faster engine, render thread or collision owner.",
       "status": "selectable",
       "powershell": "LoadingPipeline",
       "forwarder": "loading"
@@ -588,7 +573,6 @@
     "values": {
       "performance-runtime": "verified-native",
       "render-thread": "separate",
-      "light-input-registry": "builtin",
       "detailed-profiling": "off"
     },
     "acceptedRenderCore": "Core E with the verified movement kernel; diagnostic timers off and explicit runtime selections preserved.",
@@ -600,21 +584,14 @@
         "--particle-setup-boundary=bound",
         "--particle-hot-parameters=bound",
         "--visibility-chain-cache=epochs",
-        "--light-input-read=typed",
-        "--light-input-proof=segments",
-        "--light-pair-layer-repair=exact",
-        "--light-pair-filter=consumers",
         "--pair-record-reuse=exact",
         "--rig-skin-publisher=native",
         "--skeleton-force-pass=once",
         "--particle-resident-text=borrow",
-        "--particle-empty-clips=skip",
-        "--light-dictionary-read=single",
-        "--light-input-lifetime=guarded"
+        "--particle-empty-clips=skip"
       ],
       "rawInternalFlagsExposed": false,
       "diagnosticTimers": false,
-      "optionalTypedInput": "Explicit script input omits typed and segmented readers",
       "fallback": "Explicit standard/editor/release and isolated routes retain no implicit bundle flags; accepted DLL flag-absent paths preserve conservative behavior",
       "omitted": [
         "motion",
