@@ -644,13 +644,6 @@ func _refresh_scene() -> void:
 		_refresh_alloy_models()
 	if presentation.is_empty():
 		if queued_refresh.is_empty(): return
-		if is_instance_valid(world.terrain):
-			for name in queued_refresh:
-				var types: Array = queued_refresh[name]
-				if 2002 in types and world.terrain.has_method("refresh_development_tile_model"):
-					world.terrain.refresh_development_tile_model(name)
-				if types.any(func(type): return type in [3, 2033, 2073, 2072, 2022]):
-					world.terrain.refresh_server_texture(name, true)
 		var effects: Variant = world.get("effects")
 		if is_instance_valid(effects) and effects.has_method("refresh_development_models"):
 			effects.refresh_development_models(queued_refresh)

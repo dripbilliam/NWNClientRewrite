@@ -4,41 +4,26 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 signal progress(state: Dictionary)
 signal finished(state: Dictionary)
 signal tile_published(index: int,instance)
-signal tile_part_source_ready(index: int, placement: Node3D, authored_model: Dictionary, selected_tile_gob: bool)
+signal tile_part_source_ready(index: int, placement: Node3D, authored_model: Dictionary)
 signal definition_ready(value: Dictionary)
-signal development_tile_reload_finished(name: String, success: bool, reason: String)
 const Definition = preload("res://systems/native_data/area_definition.gd")
 const BorderSource = preload("res://systems/native_render/area_border_loader.gd")
 const Objects = preload("res://systems/native_render/object_stream.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
-const ServerTextureBinding = preload("res://systems/native_render/actor_program_material.gd")
-const ServerTextureFilter = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
-const Keyhole = preload("res://systems/native_render/native_keyhole_shader.gd")
-const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
-const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
 const StockSceneBsp = preload("res://systems/native_render/visibility/bsp_collector.gd")
-const TileDevelopmentReload = preload("res://systems/native_render/native_tile_development_reload.gd")
-var _development_tile_reload: TileDevelopmentReload
-var stock_tile_lod_preferences: Callable
-var stock_shader_quality_pilot:=false
-var recover_invalid_visuals := false
-var _tile_lod: TileLodPublication
 var _template_pending: Dictionary={}
 var _template_entry: Dictionary={}
 var _clone_pending: Dictionary={}
 var _clone_entry: Dictionary={}
-static func keyhole_renderer_available(pool) -> bool:
-	return Keyhole.renderer_available(pool)
 func _cancel_staged_publication() -> void:
 	if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 	else:
 		if _template_pending.has("template"):_template_pending.template.cancel_staged_build()
 		_template_pending.clear()
 	Template.cancel_creation(_clone_pending);_clone_entry={};_template_entry={}
-	if _tile_lod != null: _tile_lod.discard_preparation(pool)
 func _resume_clone_head() -> void:
 	var entry: Dictionary=_clone_entry if not _clone_entry.is_empty() else _template_entry
 	if entry.is_empty():return
@@ -78,33 +63,10 @@ func take_publish_row() -> Dictionary:
 	if publish_queue.is_empty():return {}
 	if native_order_active() and int(publish_queue[0].index)!=native_tile_cursor:return {}
 	return publish_queue.pop_front()
-func queue_model_rows(model_name: String, visual_error: String = "") -> void:
+func queue_model_rows(model_name: String) -> void:
 	for index in definition.models[model_name]:
-		var row := {"model":model_name, "index":index}
-		if not visual_error.is_empty(): row.visual_error = visual_error
-		publish_queue.append(row)
+		publish_queue.append({"model":model_name, "index":index})
 	if native_order_active():publish_queue.sort_custom(func(a,b):return int(a.index)<int(b.index))
-
-func _recover_visual_tile(row: Dictionary) -> bool:
-	# A malformed display model cannot stand in for the original collision
-	# data. Only skip its draw after this exact area's WOK has been admitted.
-	var world := get_parent()
-	var surface: Variant = world.get("surface") if is_instance_valid(world) else null
-	var matching_surface: bool = is_instance_valid(surface) and is_same(surface.definition, definition)
-	if matching_surface and not surface.done:
-		publish_queue.push_front(row)
-		return false
-	if not matching_surface or not surface.ready() or not surface.meshes.has(row.model):
-		failed_tiles += definition.models[row.model].size()
-		fail_native_tile(int(row.index), "%s: %s; original walkmesh unavailable for visual recovery." % [row.model, row.visual_error])
-		return false
-	var omissions: Dictionary = diagnostics.visual_omissions
-	if not omissions.has(row.model):
-		omissions[row.model] = {"reason":row.visual_error, "placements":0}
-	omissions[row.model].placements += 1
-	recovered_tiles += 1
-	finish_native_tile()
-	return true
 func finish_native_tile() -> void:
 	if native_order_active():native_tile_cursor+=1
 var publication_remaining: Dictionary={}
@@ -137,9 +99,6 @@ var definition := {}
 var _stock_scene_bsp: StockSceneBsp
 var _stock_bsp_definition: Dictionary
 var requests := {}
-var server_texture_requests: Dictionary = {}
-var server_texture_latest: Dictionary = {}
-var server_texture_deferred: Dictionary = {}
 var waiting: Array = []
 var bundles := {}
 var templates := {}
@@ -149,7 +108,6 @@ var instances: Dictionary = {}
 var collision_index=preload("res://systems/native_render/scene_query_index.gd").new()
 var completed_tiles := 0
 var failed_tiles := 0
-var recovered_tiles := 0
 var load_started := 0
 var done := false
 var light_table_job:=-1
@@ -373,15 +331,11 @@ func open_network_area(catalog, state: Dictionary, shared_pool, cache_path: Stri
 func open_source(catalog, area_name: String, shared_pool, cache_path: String, network_area: Dictionary) -> void:
 	if closed: failure="Native area owner is closed"; return
 	retire_scope(); pool=shared_pool; load_started=Time.get_ticks_usec()
-	var world := get_parent()
 	if not is_instance_valid(assets):
 		assets=Assets.new(); add_child(assets); assets.completed.connect(model_prepared)
 	assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path
-	definition_wait={"catalog":catalog.fork(),"name":area_name,"generation":generation,"network_area":network_area,
-		"alloy_tile_inputs":is_instance_valid(world) and world.get_meta("alloy_world_output", false)}
+	definition_wait={"catalog":catalog.fork(),"name":area_name,"generation":generation,"network_area":network_area}
 	diagnostics={"generation":generation,"name":area_name,"unique_models":0,"model_jobs":0,"worker_ms":0.0,"publish_ms":0.0,"publish_frames":0,"max_publish_ms":0.0,"max_tile_publish_ms":0.0,"template_ms":0.0,"clone_ms":0.0,"attach_ms":0.0,"templates_built":0,"templates_reused":0,"cache_hits":0,"limitations":[],"errors":[],"definition_thread":0}
-	diagnostics.visual_omissions = {}
-	diagnostics.rejected_tile_textures = []
 	light_table_job=assets.request("lightcolor",2017,"2da")
 	start_definition()
 func start_definition() -> void:
@@ -390,7 +344,7 @@ func start_definition() -> void:
 	definition_task=WorkerThreadPool.add_task(load_definition.bind(job),false,"Native original area definition")
 func load_definition(job: Dictionary) -> void:
 	var begin := Time.get_ticks_usec(); var parser := Definition.new()
-	var value: Dictionary=parser.load_original(job.catalog,job.name,job.get("alloy_tile_inputs", false)) if job.get("network_area",{}).is_empty() else parser.load_network(job.catalog,job.network_area,job.get("alloy_tile_inputs", false))
+	var value: Dictionary=parser.load_original(job.catalog,job.name,true) if job.get("network_area",{}).is_empty() else parser.load_network(job.catalog,job.network_area,true)
 	var bsp := _prepare_stock_scene_bsp(value)
 	var result := {"generation":job.generation,"value":value,"error":parser.failure,"thread":OS.get_thread_caller_id(),"ms":(Time.get_ticks_usec()-begin)/1000.0,"stock_scene_bsp":bsp}
 	definition_mutex.lock(); definition_result=result; definition_mutex.unlock()
@@ -423,213 +377,28 @@ func stock_scene_bsp() -> StockSceneBsp:
 		_stock_bsp_definition=definition
 	return _stock_scene_bsp
 
-func _server_texture_meshes(source: String, development: bool = false) -> Array[Dictionary]:
-	var matches: Array[Dictionary] = []
-	for tile_id in instances:
-		var model = instances[tile_id]
-		if not is_instance_valid(model):
-			continue
-		for mesh in model.meshes:
-			if not is_instance_valid(mesh):
-				continue
-			var authored: Dictionary = mesh.get_meta(&"native_mesh_source", {})
-			var material: Material = mesh.material_override
-			var matches_source: bool = authored.get("texture_name") == source or (development and authored.get("material_name") == source)
-			if matches_source and (material is StandardMaterial3D or material is ServerTextureBinding.Native):
-				matches.append({"tile": tile_id, "mesh": mesh})
-	return matches
-
-func refresh_server_texture(source: String, development: bool = false) -> void:
-	if _alloy_world() or _alloy_generation >= 0: return
-	# Stock visual resource overrides change existing references as well as
-	# later lookups. Touch only the matching authored terrain texture slots.
-	if closed or not is_instance_valid(assets):
-		return
-	if not done:
-		# Completed CPU bundles can still be waiting in the tile publish queue.
-		server_texture_deferred[source] = development or bool(server_texture_deferred.get(source,false))
-	if instances.is_empty() or _server_texture_meshes(source,development).is_empty():
-		return
-	var request: int = assets.request(source, 2072, "programmed-material")
-	if request >= 0:
-		server_texture_requests[request] = {"source":source,"development":development}
-		server_texture_latest[source] = request
-
-func _complete_server_texture_refresh(source: String, result: Dictionary, development: bool = false) -> void:
-	if not str(result.error).is_empty():
-		diagnostics.server_texture_refresh_failure = {"source": source, "error": str(result.error)}
-		return
-	var raster: Dictionary = result.raster
-	var replacement: Texture2D = null if raster.is_empty() else pool.texture(raster)
-	if not raster.is_empty() and replacement == null:
-		diagnostics.server_texture_refresh_failure = {"source": source, "error": pool.failure}
-		return
-	var filter := ServerTextureFilter.filter_for_raster(pool.texture_filter, raster)
-	var variants: Dictionary = {}
-	var changed_tiles: Dictionary = {}
-	for row in _server_texture_meshes(source,development):
-		var mesh: MeshInstance3D = row.mesh
-		var previous := mesh.material_override
-		if previous.albedo_texture == replacement and ServerTextureBinding.sampler(previous) == filter:
-			continue
-		var key := previous.get_instance_id()
-		if not variants.has(key):
-			var copy: Material = previous.duplicate()
-			ServerTextureBinding.apply_binding(copy, replacement, filter)
-			variants[key] = copy
-		changed_tiles[row.tile] = true
-		mesh.material_override = variants[key]
-	if not changed_tiles.is_empty():
-		diagnostics.server_texture_refreshes = int(diagnostics.get("server_texture_refreshes", 0)) + 1
-
-func refresh_development_tile_model(name: String) -> bool:
-	# Alloy consumes the catalog edit once for every live owner.
-	if _alloy_world() or _alloy_generation >= 0: return false
-	if closed or not is_instance_valid(assets) or definition.is_empty(): return false
-	var catalog = assets.catalog
-	var changed := name.to_lower()
-	var queued := false
-	for authored: String in definition.models:
-		# Only the model demand uses the typed alias. The placement cohort and
-		# the separately selected walkmesh stay keyed by the authored SET name.
-		var selected: String = catalog.resolve_resource_alias(authored, 2002) \
-			if catalog != null and catalog.has_method("resolve_resource_alias") else authored
-		if selected != changed: continue
-		if _development_tile_reload == null: _development_tile_reload = TileDevelopmentReload.new()
-		queued = _development_tile_reload.enqueue(self, authored) or queued
-	return queued
-
-func _development_tile_plan(name: String) -> Dictionary:
-	if _alloy_world() or _alloy_generation >= 0:
-		return {"error":"Alloy owns live model replacement."}
-	if not diagnostics.errors.is_empty():
-		return {"error":"Re-enter the area to apply terrain outside the individual-tile renderer."}
-	var world := get_parent()
-	var surface: Variant = world.get("surface") if is_instance_valid(world) else null
-	if is_instance_valid(surface) and not surface.closed and not surface.done:
-		return {"waiting":true}
-	if not is_instance_valid(surface) or not surface.ready() or not is_same(surface.definition, definition) \
-			or not surface.meshes.has(name):
-		return {"error":"The current walkmesh cannot be verified for a live tile replacement."}
-	var previous: Array[Dictionary] = []
-	for value in definition.models[name]:
-		var index := int(value)
-		var model: Node3D = instances.get(index)
-		if not is_instance_valid(model) or model.get_parent() != self or model.is_queued_for_deletion() \
-				or model.reference_graph != null or model.renderer_alpha != null or model.has_meta(&"native_model_lod_owner"):
-			return {"error":"Re-enter the area to replace a tile with live references, opacity, or model LOD."}
-		previous.append({"index":index,"model":model})
-	return {"previous":previous,"surface":surface}
-
-func _development_tile_bundle(bundle: Dictionary) -> Dictionary:
-	if _alloy_world(): return bundle
-	return KeyholePolicy.ownerless_placement_bundle(bundle) if keyhole_renderer_available(pool) else bundle
-
-func _commit_development_tiles(job: Dictionary) -> String:
-	var current := _development_tile_plan(job.name)
-	if current.has("error"): return str(current.error)
-	if current.get("waiting", false): return "The walkmesh is still being prepared."
-	if current.previous != job.previous or current.surface != job.surface or job.replacements.size() != job.previous.size():
-		return "The live tile cohort changed during preparation."
-	var bundle: Dictionary = job.bundle
-	# Keep the exact prepared bundle visible to ordinary publication consumers.
-	# Every replacement has already been cloned and the old scope re-proved.
-	var old_generation := generation
-	var replacements: Array = job.replacements
-	job.replacements = []
-	bundles[job.name] = bundle
-	for row_index in job.previous.size():
-		var row: Dictionary = job.previous[row_index]
-		var index: int = row.index
-		var previous: Node3D = row.model
-		var replacement: Node3D = replacements[row_index]
-		var order := previous.get_index()
-		replacement.transform = previous.transform
-		replacement.visible = previous.visible
-		replacement.set_meta("native_tile_index", index)
-		if bundle.get("stock_keyhole_terrain",false): Keyhole.bind_placement(replacement, replacement.meshes)
-		# The support BSP, light registry and renderer owners withdraw
-		# their physical bindings synchronously with tree removal.
-		var collision_order := int(collision_index.entries.get(previous.get_instance_id(), {}).get("order", -1))
-		collision_index.erase(previous.get_instance_id())
-		invalidate_support_tile(index)
-		remove_child(previous)
-		previous.free()
-		instances[index] = replacement
-		add_child(replacement)
-		move_child(replacement, order)
-		collision_index.put(replacement, collision_order)
-		if replacement.has_meta("native_scene_bounds"): replacement.set_meta("native_support_fixed_parts", true)
-	for row_index in job.previous.size():
-		var index: int = job.previous[row_index].index
-		var replacement: Node3D = replacements[row_index]
-		tile_part_source_ready.emit(index, replacement, bundle.value, false)
-		if generation != old_generation: return "The terrain retired during publication."
-		tile_published.emit(index, replacement)
-		if generation != old_generation: return "The terrain retired during publication."
-	bundles.erase(job.name)
-	return ""
-
-func _development_tile_result(name: String, success: bool, reason: String) -> void:
-	diagnostics.development_tile_reload = {"name":name, "success":success, "reason":reason.left(256)}
-	development_tile_reload_finished.emit(name, success, reason)
-
 func _alloy_world() -> bool:
 	var world := get_parent()
 	return is_instance_valid(world) and world.get_meta(&"alloy_world_output", false) == true
 
-func _tile_model_options() -> Dictionary:
-	if _alloy_world():
-		return {Assets.ALLOY_STATIC_GEOMETRY:true}
-	var options := {}
-	if recover_invalid_visuals: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
-	if stock_shader_quality_pilot: options.stock_vertex_plain = true
-	return options
-
 func model_prepared(id: int, result: Dictionary) -> void:
-	if _development_tile_reload != null and _development_tile_reload.owns(id):
-		_development_tile_reload.complete_request(self,id,result)
-		return
-	if server_texture_requests.has(id):
-		var refresh: Dictionary = server_texture_requests[id]
-		var source: String = refresh.source
-		server_texture_requests.erase(id)
-		if not closed and server_texture_latest.get(source) == id:
-			server_texture_latest.erase(source)
-			_complete_server_texture_refresh(source, result, refresh.development)
-		return
 	if not closed and id==light_table_job:
 		light_table_job=-1
 		if not str(result.error).is_empty(): failure="Original LightColor table: "+str(result.error); diagnostics.errors.append(failure); complete()
 		else: light_table=result.value
 		return
-	if not closed and _tile_lod != null and _tile_lod.requests.owns(id):
-		var completed := _tile_lod.completed(assets, id, result)
-		if not completed.is_empty(): accept_model(str(completed.name), completed.result)
-		return
 	if closed or not requests.has(id): return
 	var model_name := str(requests[id]); requests.erase(id)
-	if not _alloy_world() and str(result.error).is_empty() and stock_tile_lod_preferences.is_valid():
-		if _tile_lod == null: _tile_lod = TileLodPublication.new()
-		if _tile_lod.request(assets, model_name, result, stock_tile_lod_preferences): return
 	accept_model(model_name, result)
 
 func accept_model(model_name: String, result: Dictionary) -> void:
 	diagnostics.worker_ms+=float(result.worker_ms)
-	if str(result.error).is_empty() and _alloy_world() and not Assets.tile_reference_geometry(result):
+	if str(result.error).is_empty() and not Assets.tile_reference_geometry(result):
 		result = result.merged({"error":"Expected gameplay-only tile geometry for " + model_name}, true)
 	if not str(result.error).is_empty():
-		if not _alloy_world() and recover_invalid_visuals and native_order_active() and result.get(Assets.REJECTED_STATIC_MODEL, false):
-			queue_model_rows(model_name, str(result.error).left(256))
-			return
 		if native_order_active():failed_models[model_name]=true
 		failed_tiles+=definition.models[model_name].size(); diagnostics.errors.append(model_name+": "+str(result.error)); return
-	for warning: Dictionary in result.get("rejected_decorative_textures", []):
-		if diagnostics.rejected_tile_textures.size() >= 32: break
-		diagnostics.rejected_tile_textures.append({"model":model_name, "texture":warning.texture, "reason":warning.reason})
 	if result.cache_hit: diagnostics.cache_hits+=1
-	if not _alloy_world() and keyhole_renderer_available(pool):
-		result = KeyholePolicy.ownerless_placement_bundle(result)
 	bundles[model_name]=result
 	template_keys[model_name]=Template.identity(result,pool)
 	publication_remaining[model_name]=definition.models[model_name].size()
@@ -642,14 +411,13 @@ func _process(_delta: float) -> void:
 func _profile_process(_delta: float) -> void:
 	if closed: return
 	poll_definition()
-	if done:
-		if _development_tile_reload != null: _development_tile_reload.tick(self)
-		return
+	if done: return
 	if definition.is_empty(): return
 	refresh_priority()
 	while not waiting.is_empty() and assets.pending.size()+assets.running.size()<mini(assets.maximum_pending,assets.maximum_workers*2):
 		var model_name := str(waiting.pop_front())
-		var id: int = assets.request(model_name, 2002, "static-model", _tile_model_options())
+		# CX reads the original models. The gameplay queries only need physical parts.
+		var id: int = assets.request(model_name, 2002, "static-model", {Assets.ALLOY_STATIC_GEOMETRY:true})
 		if id<0:
 			if native_order_active():failed_models[model_name]=true
 			failed_tiles+=definition.models[model_name].size(); diagnostics.errors.append(assets.failure)
@@ -666,12 +434,6 @@ func _profile_process(_delta: float) -> void:
 		var row: Dictionary=take_publish_row()
 		if row.is_empty():break
 		attempted+=1
-		if row.has("visual_error"):
-			if not _recover_visual_tile(row):
-				if done: return
-				break
-			published+=1
-			continue
 		var row_generation:=generation
 		var tile: Dictionary = definition.tiles[int(row.index)]
 		var tile_begin:=Time.get_ticks_usec(); var key:=str(template_keys[row.model])
@@ -702,12 +464,6 @@ func _profile_process(_delta: float) -> void:
 			else: diagnostics.errors.append(str(row.model)+": "+pool.failure)
 			diagnostics.template_ms+=(Time.get_ticks_usec()-template_begin)/1000.0
 		else: diagnostics.templates_reused+=1
-		var lod_data: Variant = bundles[row.model].get("stock_model_lod") if _tile_lod != null else null
-		if lod_data != null and templates.has(key) and not _tile_lod.prepare_step(lod_data, pool):
-			_clone_entry=row; publish_queue.push_front(row)
-			if pool.has_method("construction_finished"): pool.construction_finished(tile_begin)
-			elif pool.has_method("publication_finished"): pool.publication_finished(tile_begin)
-			continue
 		var clone_begin:=Time.get_ticks_usec()
 		var model
 		if templates.has(key) and Template.cooperative(pool) and templates[key].has_method("create_step"):
@@ -725,13 +481,8 @@ func _profile_process(_delta: float) -> void:
 		var native_row_failed:=model==null and native_order_active()
 		if model==null:
 			failed_tiles+=1
-			if lod_data != null: _tile_lod.discard_preparation(pool)
 		else:
 			var attach_begin:=Time.get_ticks_usec()
-			if bundles[row.model].get("stock_keyhole_terrain",false):
-				Keyhole.bind_placement(model, model.meshes)
-			var has_tile_gob := lod_data != null and _tile_lod.commit(model, lod_data, stock_tile_lod_preferences, pool)
-			if has_tile_gob: diagnostics.stock_tile_gobs = int(diagnostics.get("stock_tile_gobs", 0)) + 1
 			add_child(model)
 			diagnostics.attach_ms+=(Time.get_ticks_usec()-attach_begin)/1000.0
 			model.position=tile.position; model.rotation.y=float(tile.rotation_y); model.set_meta("native_tile_index",int(row.index)); instances[int(row.index)]=model; completed_tiles+=1
@@ -739,10 +490,10 @@ func _profile_process(_delta: float) -> void:
 			collision_index.put(model)
 			# Standalone terrain has no rig or received pose writer. Reference
 			# graphs can change physical descendants and use live Part checks.
-			if not has_tile_gob and model.reference_graph==null and model.has_meta("native_scene_bounds"):
+			if model.reference_graph==null and model.has_meta("native_scene_bounds"):
 				model.set_meta("native_support_fixed_parts",true)
 			if tile_part_source_ready.has_connections():
-				tile_part_source_ready.emit(int(row.index), model, bundles[row.model].value, has_tile_gob)
+				tile_part_source_ready.emit(int(row.index), model, bundles[row.model].value)
 				if generation != row_generation: return
 			tile_published.emit(int(row.index),model)
 			if native_order_active() and generation!=row_generation:return
@@ -762,23 +513,16 @@ func _profile_process(_delta: float) -> void:
 		var elapsed:=(Time.get_ticks_usec()-begin)/1000.0
 		diagnostics.publish_frames+=1; diagnostics.publish_ms+=elapsed; diagnostics.max_publish_ms=maxf(diagnostics.max_publish_ms,elapsed); progress.emit(snapshot())
 	if check_native_tile_failure():return
-	if waiting.is_empty() and requests.is_empty() and publish_queue.is_empty() and (_tile_lod == null or not _tile_lod.requests.pending()): complete()
+	if waiting.is_empty() and requests.is_empty() and publish_queue.is_empty(): complete()
 func snapshot() -> Dictionary:
 	var state := diagnostics.duplicate(true)
 	state.collision_index=collision_index.snapshot()
 	state.streaming_priority={"player_centered":has_priority_origin,"origin":[priority_origin.x,priority_origin.y,priority_origin.z],"policy":"native ascending tile index; unique model work ranked by first tile" if native_order_active() else "nearest ready tile; unique model work ranked by nearest placement","native_tile_order_requested":native_tile_order,"native_tile_order_active":native_order_active(),"native_tile_cursor":native_tile_cursor,"native_tile_failure_index":native_tile_failure_index}
-	state.merge({"complete":done,"success":done and diagnostics.errors.is_empty(),"tiles":definition.get("tiles",[]).size(),"rendered_tiles":completed_tiles,"recovered_tiles":recovered_tiles,"failed_tiles":failed_tiles,"instances":instances.size(),"elapsed_ms":(Time.get_ticks_usec()-load_started)/1000.0,"rendering_native":true,"full_world":false})
+	state.merge({"complete":done,"success":done and diagnostics.errors.is_empty(),"tiles":definition.get("tiles",[]).size(),"rendered_tiles":completed_tiles,"failed_tiles":failed_tiles,"instances":instances.size(),"elapsed_ms":(Time.get_ticks_usec()-load_started)/1000.0,"rendering_native":true,"full_world":false})
 	return state
 func complete() -> void:
 	if done: return
-	if recovered_tiles > 0 and completed_tiles == 0 and diagnostics.errors.is_empty():
-		failure = "No valid tile visuals could be loaded in this area."
-		diagnostics.errors.append(failure)
 	done=true; diagnostics.complete_ms=(Time.get_ticks_usec()-load_started)/1000.0
-	var deferred := server_texture_deferred
-	server_texture_deferred = {}
-	for source in deferred:
-		refresh_server_texture(source,bool(deferred[source]))
 	finished.emit(snapshot())
 
 func collision_candidates(start: Vector3,end: Vector3) -> Array: return collision_index.query(start,end)
@@ -790,16 +534,10 @@ func invalidate_support_tile(index: int) -> void:
 func retire_scope() -> void:
 	_reset_tile_inputs()
 	_cancel_staged_publication()
-	if _development_tile_reload != null: _development_tile_reload.clear(pool)
-	_development_tile_reload = null
 	_stock_scene_bsp=null
 	_stock_bsp_definition={}
-	if _tile_lod != null: _tile_lod.clear(pool)
-	generation+=1; definition_wait={}; waiting.clear(); requests.clear(); publish_queue.clear(); bundles.clear(); template_keys.clear(); definition={}; light_table={}; light_table_job=-1; failure=""; done=false; completed_tiles=0; failed_tiles=0; recovered_tiles=0;native_tile_cursor=0;native_tile_failure_index=-1;failed_models.clear()
+	generation+=1; definition_wait={}; waiting.clear(); requests.clear(); publish_queue.clear(); bundles.clear(); template_keys.clear(); definition={}; light_table={}; light_table_job=-1; failure=""; done=false; completed_tiles=0; failed_tiles=0;native_tile_cursor=0;native_tile_failure_index=-1;failed_models.clear()
 	publication_remaining.clear(); priority_dirty=true
-	server_texture_requests.clear()
-	server_texture_latest.clear()
-	server_texture_deferred.clear()
 	if is_instance_valid(assets): assets.retire_scope()
 	for model in instances.values():
 		if model is Node and is_instance_valid(model): model.retire()

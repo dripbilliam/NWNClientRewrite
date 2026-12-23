@@ -5,8 +5,10 @@ extends "res://tools/alloy/static_scenery_check.gd"
 func _publish_statics(stream: AreaStream, generation: int, rows: Array, original: bool) -> bool:
 	if not super._publish_statics(stream, generation, rows, original): return false
 	var catalog: Catalog = stream.assets.catalog
-	if not _check(not stream.refresh_development_tile_model(stream.definition.tiles[0].model) and
-			stream._development_tile_reload == null, "Godot replacement queue in an Alloy world"): return false
+	if not _check("_development_tile_reload" not in stream and not stream.has_method("refresh_development_tile_model")
+			and not stream.has_method("_development_tile_plan") and not stream.has_method("_development_tile_bundle")
+			and not stream.has_method("_commit_development_tiles") and not stream.has_method("_development_tile_result"),
+			"Godot tile replacement path in an Alloy world"): return false
 	var count := _placements.filter(func(p): return MODELS[p.Appearance] == "plc_g01").size()
 	if not _check(count == 4, "expected four full wagons"): return false
 	for invalid in [[],[""],[7],["missing_prop_404"]]:

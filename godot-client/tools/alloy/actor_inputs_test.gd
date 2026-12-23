@@ -39,16 +39,6 @@ func _check_tile_rows() -> bool:
 			fields[key] = bad
 			if not parser.load_network(catalog, packet, true).is_empty() or parser.failure.is_empty(): return false
 		fields.erase(key)
-	var world := Node.new()
-	var terrain := TerrainCheck.new()
-	world.add_child(terrain)
-	var options_ok := not terrain._tile_model_options().has(Assets.ALLOY_STATIC_GEOMETRY)
-	world.set_meta("alloy_world_output", true)
-	terrain.recover_invalid_visuals = true
-	terrain.stock_shader_quality_pilot = true
-	options_ok = options_ok and terrain._tile_model_options() == {Assets.ALLOY_STATIC_GEOMETRY:true}
-	world.free()
-	if not options_ok: return false
 	for pair in [[0,"auditpixel"], [1,"auditgrid"], [2,""], [3,""], [4,"spare"], [255,"spare"]]:
 		fields["2c"] = pair[0]
 		var area := parser.load_network(catalog, packet, true)
@@ -68,9 +58,6 @@ func _check_tile_rows() -> bool:
 	return parser.load_network(catalog, packet, true).is_empty() and not parser.failure.is_empty()
 
 class TerrainCheck extends "res://systems/native_render/area_stream.gd":
-	var refreshes := 0
-	func refresh_server_texture(_source: String, _development: bool = false) -> void:
-		refreshes += 1
 	var calls := []
 	var changes := []
 	var flames := []
@@ -136,6 +123,13 @@ func _check_tile_changes(stream: TerrainCheck, a: Array, b: Array) -> bool:
 
 func _check_tile_inputs() -> bool:
 	var stream := TerrainCheck.new()
+	if (stream.has_method("_tile_model_options") or "recover_invalid_visuals" in stream
+			or "stock_shader_quality_pilot" in stream or "stock_tile_lod_preferences" in stream
+			or "_tile_lod" in stream or stream.has_method("refresh_server_texture")
+			or stream.has_method("_server_texture_meshes") or stream.has_method("_complete_server_texture_refresh")
+			or "server_texture_requests" in stream or "server_texture_latest" in stream or "server_texture_deferred" in stream):
+		stream.free()
+		return false
 	stream.closed = false
 	stream._alloy_generation = 51
 	var catalog := TileCatalog.new()
@@ -157,7 +151,7 @@ func _check_tile_inputs() -> bool:
 		ok = ok and stream.publish_alloy_tiles(51).is_empty()
 	var a := [1.0,0.25,0.5]
 	var b := [0.5,1.0,0.0]
-	ok = ok and stream.alloy_tiles_ready and stream.calls == [[51,0,"same",-1,3,[a,b],"auditpixel"],[51,1,"same",2,1,[b,a],"auditgrid"]] and stream.refreshes == 0
+	ok = ok and stream.alloy_tiles_ready and stream.calls == [[51,0,"same",-1,3,[a,b],"auditpixel"],[51,1,"same",2,1,[b,a],"auditgrid"]]
 	ok = ok and stream.flames == [[51,0,0,0],[51,1,0,255]]
 	ok = ok and is_same(palette, stream.calls[1][5]) and is_same(stream._tile_colors(0), stream.calls[0][5])
 	var data := stream.detach_prepared_data()

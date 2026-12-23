@@ -87,12 +87,12 @@ func _support_definition_ready(definition: Dictionary) -> void:
 				_admit_footstep_static(id, instance)
 	client_support_revision+=1
 
-func _support_tile_published(index: int, instance: Node3D, model: Dictionary,tile_gob: bool) -> void:
+func _support_tile_published(index: int, instance: Node3D, model: Dictionary) -> void:
 	if _support_membership_current() and terrain.instances.get(index)==instance:
 		instance.set_meta(&"native_stock_support_model_name",str(model.get("name","")))
 		client_support_scene.admit_stock_placement(instance)
 		if _footstep_scene_enabled:
-			client_support_scene.admit_footstep_placement(Vector2i(FOOTSTEP_TILE, index), instance, tile_gob)
+			client_support_scene.admit_footstep_placement(Vector2i(FOOTSTEP_TILE, index), instance)
 		client_support_revision+=1
 
 func publish_stock_support_reference(reference: Node3D, model: Node3D, bundle: Dictionary) -> void:

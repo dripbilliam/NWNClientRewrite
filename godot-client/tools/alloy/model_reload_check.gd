@@ -6,23 +6,16 @@ const TILE := "ttr01_g01_01"
 const MDL := TILE + ".mdl"
 const WOK := TILE + ".wok"
 
-# Count calls at the two legacy entry points, including an attempt that
-# would find no matching geometry. Both still run normally if reached.
+# A tile edit must not trigger an unrelated gameplay instance refresh.
 class ObservedWorld extends "res://systems/native_render/live_world_pending_appearances.gd":
 	var refreshes := 0
 	func refresh_development_instance(id: int, resources: Dictionary) -> void:
 		refreshes += 1
 		super.refresh_development_instance(id, resources)
 
-class ObservedTerrain extends "res://systems/native_render/area_stream.gd":
-	var refreshes := 0
-	func refresh_development_tile_model(name: String) -> bool:
-		refreshes += 1
-		return super.refresh_development_tile_model(name)
-
 var _catalog := Catalog.new()
 var _world := ObservedWorld.new()
-var _terrain := ObservedTerrain.new()
+var _terrain := AreaStream.new()
 var _watch := Watcher.new()
 var _folder: String
 var _original: PackedByteArray
@@ -78,7 +71,8 @@ func _verify(calls: int, walks: int, children: int, mdl: PackedByteArray, wok: P
 			and reloads.get("tiles") == (calls - walks) * 2 and reloads.get("walkmeshes") == walks * 2
 			and reloads.get("statics") == 0 and reloads.get("children") == children,
 			"CX replacements after %d edits %s / %s" % [calls, reloads, _watch.last_status]): return false
-	if not _check(_terrain.refreshes == 0 and _world.refreshes == 0 and _world.instances.has(742)
+	if not _check(not _terrain.has_method("refresh_development_tile_model") and "_development_tile_reload" not in _terrain
+			and not _terrain.has_method("refresh_server_texture") and _world.refreshes == 0 and _world.instances.has(742)
 			and _terrain.instances.is_empty() and _terrain.requests.is_empty() and _terrain.assets.serial == 0
 			and _watch.presentation.is_empty() and _watch.queued_refresh.is_empty(), "legacy reload work"): return false
 	var resident := 0
@@ -126,7 +120,7 @@ func _missing_child_edit(nested: PackedByteArray) -> bool:
 	if not _verify(5, 2, 0, nested, _original_wok): return false
 	# CX can encounter the missing link during replacement. Retire this
 	# world immediately, without a recovery reload or reuse of the old tree.
-	return _check(_terrain.refreshes == 0 and _world.refreshes == 0 and _terrain.assets.serial == 0
+	return _check(_world.refreshes == 0 and _terrain.assets.serial == 0
 			and _watch.presentation.is_empty() and _watch.queued_refresh.is_empty(), "legacy child reload")
 
 func _exercise() -> bool:

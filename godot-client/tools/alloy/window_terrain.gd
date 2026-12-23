@@ -10,6 +10,20 @@ static func unbatched(stream: AreaStream) -> bool:
 			and "static_scenery_batches" not in stream and "static_scenery_mode" not in stream
 			and not stream.has_method("publish_batches") and not stream.has_method("enforce_native_order_batch_contract"))
 
+static func physical_only(stream: AreaStream) -> bool:
+	if not unbatched(stream): return false
+	for field in ["stock_shader_quality_pilot", "stock_tile_lod_preferences", "_tile_lod",
+			"recover_invalid_visuals", "recovered_tiles", "_development_tile_reload",
+			"server_texture_requests", "server_texture_latest", "server_texture_deferred"]:
+		if field in stream: return false
+	var script: Script = AreaStream
+	for method: Dictionary in script.get_script_method_list():
+		if method.name in [&"_tile_model_options", &"keyhole_renderer_available", &"_recover_visual_tile",
+				&"refresh_server_texture", &"_server_texture_meshes", &"_complete_server_texture_refresh",
+				&"refresh_development_tile_model", &"_commit_development_tiles"]:
+			return false
+	return not stream.has_signal("development_tile_reload_finished")
+
 # The window check owns the live catalog and retires the area, including on failure.
 static func prepare(tree: SceneTree, world, catalog, area_name: String) -> String:
 	if area_name not in ["dense_a", "dense_b"]: return "Expected a DensePerf area"
@@ -47,7 +61,7 @@ static func prepare(tree: SceneTree, world, catalog, area_name: String) -> Strin
 	var pool: Dictionary = world.pool.stats
 	if stream.instances.size() != 100 or pool.meshes_created != before.meshes_created \
 			or pool.materials_created != before.materials_created or pool.textures_created != before.textures_created \
-			or stream.diagnostics.has("tile_lights") or not unbatched(stream):
+			or stream.diagnostics.has("tile_lights") or not physical_only(stream):
 		return "Unexpected Godot draw resources or missing terrain for " + area_name
 	if not stream.native_order_active() or stream.native_tile_cursor != definition.tiles.size():
 		return "Incomplete ordered terrain publication for " + area_name

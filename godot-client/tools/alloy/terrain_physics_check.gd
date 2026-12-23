@@ -229,10 +229,6 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	terrain.native_tile_order = true
 	var published: Array[int] = []
 	terrain.tile_published.connect(func(index: int, _model): published.append(index))
-	terrain.stock_shader_quality_pilot = true
-	terrain.stock_tile_lod_preferences = func():
-		_failures.append("Godot selected a terrain LOD")
-		return {}
 	terrain.definition_ready.connect(func(data):
 		grid.add_child(surface)
 		surface.configure(_catalog, data, "")
@@ -241,8 +237,7 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	terrain.assets.mesh_preparation_enabled = true
 	terrain.assets.skin_preparation_enabled = true
 	terrain.assets.completed.connect(_received)
-	terrain.refresh_server_texture("auditstone", true)
-	_expect(terrain.server_texture_deferred.is_empty(), "queued a Godot material refresh on an Alloy grid")
+	_expect(TerrainChecks.physical_only(terrain), "Godot terrain rendering or refresh hooks still present")
 	for _iteration in 2400:
 		if terrain.done and (surface.done or not terrain.failure.is_empty()): break
 		await process_frame
@@ -255,7 +250,7 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	_expect(pool.unexpected.is_empty() and pool.stats.prepared_hidden_uses == 0 and pool.stats.prepared_mesh_uses == 0
 		and pool.stats.meshes_created == 0 and pool.stats.textures_created == 0 and pool.stats.materials_created == 0,
 		"render work reached collision path " + str(pool.unexpected) + " prepared hidden " + str(pool.stats.prepared_hidden_uses))
-	_expect(terrain._tile_lod == null and not terrain.diagnostics.has("tile_lights")
+	_expect(not terrain.diagnostics.has("tile_lights")
 		and not terrain.has_method("stock_grass_source") and "_stock_grass_source" not in terrain
 		and "stock_grass_source_requested" not in terrain
 		and TerrainChecks.unbatched(terrain)
@@ -345,7 +340,6 @@ func _invalid_input(state: Dictionary, resource_type: int) -> void:
 	root.add_child(grid)
 	grid.add_child(terrain)
 	terrain.native_tile_order = true
-	terrain.recover_invalid_visuals = true
 	terrain.definition_ready.connect(func(data):
 		grid.add_child(surface)
 		surface.configure(damaged,data,"")
@@ -354,13 +348,12 @@ func _invalid_input(state: Dictionary, resource_type: int) -> void:
 	for _iteration in 1200:
 		if terrain.done and surface.done: break
 		await process_frame
-	_expect(terrain.done and surface.done and terrain.recovered_tiles == 0 and _admission(grid,false),
+	_expect(terrain.done and surface.done and TerrainChecks.physical_only(terrain) and _admission(grid,false),
 		"invalid area failed to settle or allowed a server acknowledgment")
 	if resource_type == 2002:
 		_expect(surface.ready() and terrain.native_tile_failure_index == 0 and not terrain.failure.is_empty()
-			and terrain.instances.is_empty() and terrain.recovered_tiles == 0,
-			"bad MDL bypassed gameplay collision, recovered " + str(terrain.recovered_tiles) +
-			", published " + str(terrain.completed_tiles) + ", failure " + terrain.failure)
+			and terrain.instances.is_empty() and terrain.completed_tiles == 0 and terrain.failed_tiles > 0,
+			"bad MDL bypassed gameplay collision, published " + str(terrain.completed_tiles) + ", failure " + terrain.failure)
 	else:
 		_expect(not surface.ready() and not surface.stats.errors.is_empty() and terrain.completed_tiles == 2
 			and surface.height(Vector3(X,5,0),-100) == -100 and not CameraQuery.available(grid),

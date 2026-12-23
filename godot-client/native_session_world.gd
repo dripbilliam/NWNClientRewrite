@@ -1636,8 +1636,6 @@ func apply_server_resource_override(message: Dictionary) -> void:
 		# Alias changes apply even when local directory watching is disabled.
 		_ensure_development_assets()
 		development_assets.reload_alloy_alias(catalog, world, source.to_lower(), type)
-	if type == 0x7d1 and is_instance_valid(world) and is_instance_valid(world.terrain):
-		world.terrain.refresh_server_texture(source)
 
 func run_optional_live_probe(path: String) -> void:
 	var script := load(path) as GDScript if ResourceLoader.exists(path) else null

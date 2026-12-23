@@ -36,7 +36,6 @@ signal instance_state_changed(id: int,source: Dictionary)
 signal whirlwind_feedback(message: Dictionary, epoch: int)
 var pool:=Pool.new()
 var owns_pool:=true
-var stock_legacy_mapped_bake_pilot:=false
 var recover_invalid_visuals := false
 var flexible_mesh_wind: Node
 var point_wind
@@ -411,7 +410,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	border_disabled=border_disabled_from_network(area)
 	if is_instance_valid(point_wind): point_wind.set_area(area.get("fields",{}))
 	opened_at=Time.get_ticks_usec()
-	var stock_legacy_mapped_bound: bool = not get_meta(&"alloy_world_output", false) and stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
 	pool.bind_creature_environment_mapping_service(references.assets)
 	effects=preload("res://systems/native_render/effect_world.gd").new(); add_child(effects); effects.configure(self)
@@ -420,10 +418,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	# latest server state, independently of immutable shared render resources.
 	pool.picking=false
 	terrain=Terrain.new(); terrain.native_tile_order=true; add_child(terrain)
-	terrain.recover_invalid_visuals = recover_invalid_visuals
-	terrain.stock_shader_quality_pilot=stock_legacy_mapped_bound
-	if has_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE):
-		terrain.stock_tile_lod_preferences = get_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE)
 	var entry_position: Variant=entry.get("position")
 	if entry_position is Array and entry_position.size()==3:
 		set_priority_origin(Vector3(float(entry_position[0]),float(entry_position[2]),-float(entry_position[1])))
