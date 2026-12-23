@@ -23,11 +23,9 @@ const TileLights = preload("res://systems/native_render/tile_lights.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
 const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
-const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
 const StockSceneBsp = preload("res://systems/native_render/visibility/bsp_collector.gd")
 const TileDevelopmentReload = preload("res://systems/native_render/native_tile_development_reload.gd")
 var _development_tile_reload: TileDevelopmentReload
-var environment_shadow_casters: EnvironmentShadowCasters
 var stock_tile_lod_preferences: Callable
 var stock_shader_quality_pilot:=false
 var recover_invalid_visuals := false
@@ -594,7 +592,7 @@ func _commit_development_tiles(job: Dictionary) -> String:
 		replacement.visible = previous.visible
 		replacement.set_meta("native_tile_index", index)
 		if bundle.get("stock_keyhole_terrain",false): Keyhole.bind_placement(replacement, replacement.meshes)
-		# The support BSP, shadows, light registry and renderer owners withdraw
+		# The support BSP, light registry and renderer owners withdraw
 		# their physical bindings synchronously with tree removal.
 		var collision_order := int(collision_index.entries.get(previous.get_instance_id(), {}).get("order", -1))
 		collision_index.erase(previous.get_instance_id())
@@ -606,8 +604,6 @@ func _commit_development_tiles(job: Dictionary) -> String:
 		move_child(replacement, order)
 		collision_index.put(replacement, collision_order)
 		if replacement.has_meta("native_scene_bounds"): replacement.set_meta("native_support_fixed_parts", true)
-		if environment_shadow_casters != null:
-			environment_shadow_casters.track_stamped_model(replacement, bundle.value, false, index, str(bundle.get("sha256", "")))
 		new_light_rows[index] = _godot_tile_lights(index, replacement)
 	for slot in diagnostics.tile_lights.size():
 		var index: int = diagnostics.tile_lights[slot].index
@@ -636,8 +632,6 @@ func _tile_model_options() -> Dictionary:
 	var options := {}
 	if recover_invalid_visuals: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
 	if stock_shader_quality_pilot: options.stock_vertex_plain = true
-	if environment_shadow_casters != null and environment_shadow_casters.has_retained_source():
-		options.stock_retained_shadow_topology = true
 	return options
 
 func model_prepared(id: int, result: Dictionary) -> void:
@@ -810,9 +804,6 @@ func _profile_process(_delta: float) -> void:
 			add_child(model)
 			diagnostics.attach_ms+=(Time.get_ticks_usec()-attach_begin)/1000.0
 			model.position=tile.position; model.rotation.y=float(tile.rotation_y); model.set_meta("native_tile_index",int(row.index)); instances[int(row.index)]=model; completed_tiles+=1
-			if not _alloy_world() and environment_shadow_casters != null and static_scenery_mode == "individual":
-				environment_shadow_casters.track_stamped_model(model, bundles[row.model].value, has_tile_gob,
-					int(row.index), str(bundles[row.model].get("sha256", "")))
 			if not diagnostics.has("first_tile_ms"): diagnostics.first_tile_ms=(Time.get_ticks_usec()-load_started)/1000.0
 			collision_index.put(model)
 			# Standalone terrain has no rig or received pose writer. Reference

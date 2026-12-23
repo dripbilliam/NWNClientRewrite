@@ -21,8 +21,6 @@ const MEMBERS := {
 	"graphics.grass.mode": [0, 1, 2],
 	"graphics.lighting.cutoff-range-multiplier": [1.0, 1.0, 2.0],
 	"graphics.lighting.max-lights": [8, 16, 32],
-	"graphics.shadows.creatures.mode": [0, 2, 2],
-	"graphics.shadows.environment.enabled": [false, true, true],
 	"graphics.shadows.max-casting-lights": [1, 2, 3],
 	"graphics.skyboxes.enabled": [false, true, true],
 	"graphics.texture-animations.enabled": [false, true, true],

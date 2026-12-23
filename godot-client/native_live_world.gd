@@ -1097,6 +1097,7 @@ func flush_area_tile_lights(_definition: Dictionary = {}) -> void:
 
 func receive_area_shadow_direction(message: Dictionary) -> void:
 	var scope=preload("res://systems/native_data/overhead_speech_scope.gd")
+	if message.has("connection") and message.connection != native_text_connection(): return
 	if not scope.integer(message.get("generation"),1,4294967295) or int(message.generation)<epoch: return
 	if not scope.integer(message.get("areaId"),0x80000000,4294967295) or not scope.integer(message.get("role"),0,1): return
 	var direction: Variant=message.get("direction")
@@ -1121,7 +1122,9 @@ func flush_area_shadow_directions() -> void:
 		if command.generation>epoch:
 			waiting.append(command)
 		elif command.generation==epoch and command.area==world.area_id:
-			environment.stock_shadow_stage_direction(world.get_instance_id(),epoch,command.role,command.direction,command.seconds)
+			if not environment.receive_area_direction(world, epoch, command.role, command.direction, command.seconds):
+				fail("Invalid area light direction")
+				return
 	pending_area_shadow_directions=waiting
 
 func flush_area_weather() -> void:

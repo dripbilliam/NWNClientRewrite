@@ -484,8 +484,6 @@ func _work(job: Dictionary) -> void:
 		elif ascii_static_grass: decoder = GOB_SHADOW_STATIC_ASCII_DECODER if stock_static_ascii else "mdl-static-render-v1-ascii-grass"
 		elif stock_static_gob:
 			decoder = GOB_SHADOW_STATIC_DECODER
-		elif job.decoder == "static-model" and job.options.get("stock_retained_shadow_topology", false):
-			decoder = "mdl-static-render-v1-retained-shadow-topology"
 		var decoded: Dictionary
 		if decoder=="2da" and job.type==2017 and job.name=="spells" and job.options.has(StockSpellColumns.DETACH_COLUMNS):
 			decoded=_decode_stock_spell_projection(bytes,source_sha,job)
@@ -1699,10 +1697,10 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 					if radius is float and is_finite(radius) and radius>=0.0:
 						result.value.stock_gob_shadow_definitions=definitions
 						result.value.stock_gob_shadow_model_radius=radius
-		"mdl-static-render-v1", "mdl-static-render-v1-ascii-grass", "mdl-static-render-v1-retained-shadow-topology", GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER:
+		"mdl-static-render-v1", "mdl-static-render-v1-ascii-grass", GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER:
 			var parser:=ActorModel.new()
 			parser.packed_keys=true
-			result.value=parser.parse(bytes,true,decoder in ["mdl-static-render-v1-retained-shadow-topology", GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER],decoder==GOB_SHADOW_STATIC_ASCII_DECODER)
+			result.value=parser.parse(bytes,true,decoder in [GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER],decoder==GOB_SHADOW_STATIC_ASCII_DECODER)
 			result.error=parser.failure
 			if not parser.failure.is_empty(): result[REJECTED_STATIC_MODEL] = true
 		# Physical triangles are required even when the walkmesh is valid.

@@ -5,7 +5,6 @@ signal show_blockers_changed(value: bool)
 signal dust_light_bounds_changed(enabled: bool)
 signal gamma_changed(value: float)
 signal fov_changed(value: float)
-signal creature_shadow_detail_changed(value: int)
 signal profiling_changed(value: bool)
 signal creature_slots_changed(value: bool)
 signal inventory_backdrop_changed(opacity: float)
@@ -180,9 +179,7 @@ const STOCK_CONFIG_KEYS := {
 	"anisotropy": ["graphics.video.anisotropic-filtering", "mode"],
 	"texture_animations": ["graphics.texture-animations", "enabled"],
 	"maximum_dynamic_lights": ["graphics.lighting", "max-lights"],
-	"stock_environment_shadows": ["graphics.shadows.environment", "enabled"],
 	"stock_shadow_light_limit": ["graphics.shadows", "max-casting-lights"],
-	"creature_shadow_detail": ["rendering", "creature_shadow_detail"],
 	"stock_cast_all_shadow_types": ["graphics.shadows", "all-types-can-cast-dynamic"],
 	"shader_quality": ["graphics.general", "shader-quality"],
 	"high_quality_visuals": ["graphics.effects", "high-quality"],
@@ -323,8 +320,6 @@ var tone_mapping_available := false
 var postprocess_preference_fields := PackedStringArray()
 var maximum_dynamic_lights := LightPolicy.DEFAULT_MAXIMUM
 var maximum_dynamic_lights_available := false
-var stock_environment_shadows := true
-var _stock_environment_shadow_receiver: Callable
 var stock_shadow_light_limit := POINT_SHADOW_DEFAULT
 var shadow_light_limit_overridden := false
 var stock_cast_all_shadow_types := true
@@ -441,10 +436,8 @@ var fov_degrees:=CameraFov.DEFAULT_DEGREES
 var fov_control: HSlider
 var fov_value: Label
 var fov_reset: Button
-# Original CreatureShadowDetail / graphics.shadows.creatures.mode, default2.
-# This policy is separate from the point-light/shadow-map budget.
+# The primary reveal hook still reads the saved detail level.
 var creature_shadow_detail:=2
-var _stock_creature_shadow_scope: Callable
 var tooltip_delay_usec:=TooltipPreferences.DEFAULT_USEC
 var tooltip_delay_control: SpinBox
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
@@ -699,8 +692,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		shader_quality = maxi(0, ShaderQuality.QUALITY_NAMES.find(saved_quality))
 	var saved_maximum: Variant = config.get_value("graphics.lighting", "max-lights", LightPolicy.DEFAULT_MAXIMUM)
 	if LightPolicy.valid_maximum(saved_maximum): maximum_dynamic_lights = saved_maximum
-	var saved_environment_shadows: Variant = config.get_value("graphics.shadows.environment", "enabled", true)
-	stock_environment_shadows = saved_environment_shadows if saved_environment_shadows is bool else true
 	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", POINT_SHADOW_DEFAULT)
 	stock_shadow_light_limit = clampi(saved_shadow_limit, POINT_SHADOW_MIN, POINT_SHADOW_MAX) \
 		if saved_shadow_limit is int else POINT_SHADOW_DEFAULT
@@ -1588,9 +1579,7 @@ func stock_values() -> Dictionary:
 		"msaa_samples": window_settings.msaa_samples if is_instance_valid(window_settings) else WindowSettings.MSAA_DEFAULT,
 		"anisotropy": anisotropy,
 		"maximum_dynamic_lights": maximum_dynamic_lights,
-		"stock_environment_shadows": stock_environment_shadows,
 		"stock_shadow_light_limit": stock_shadow_light_limit,
-		"creature_shadow_detail": creature_shadow_detail,
 		"stock_cast_all_shadow_types": stock_cast_all_shadow_types,
 		"shader_quality": shader_quality,
 		"high_quality_visuals": high_quality_visuals,
@@ -2165,52 +2154,9 @@ func set_maximum_dynamic_lights(value: int, allow_unavailable: bool = false) -> 
 	maximum_dynamic_lights_changed.emit(value)
 	stock_values_changed.emit()
 
-func bind_stock_environment_shadows(receiver: Callable) -> void:
-	if _stock_environment_shadow_receiver == receiver:
-		return
-	_stock_environment_shadow_receiver = receiver
-	stock_values_changed.emit()
-
-func stock_environment_shadows_available() -> bool:
-	return _stock_environment_shadow_receiver.is_valid()
-
-func set_stock_environment_shadows(enabled: bool, allow_unavailable: bool = false) -> void:
-	if not stock_edit_originals.is_empty() and (allow_unavailable or stock_environment_shadows_available()):
-		_apply_stock_environment_shadows(enabled, allow_unavailable)
-
-func _apply_stock_environment_shadows(enabled: bool, retain_request: bool = false) -> void:
-	if stock_environment_shadows == enabled:
-		return
-	var applied: bool = _stock_environment_shadow_receiver.is_valid() and _stock_environment_shadow_receiver.call(enabled) == true
-	if applied or retain_request:
-		stock_environment_shadows = enabled
-	stock_values_changed.emit()
-
 # CX takes the limit once at startup. A launch override never replaces the saved value.
 func configure_alloy_point_shadows(launch_override: bool) -> void:
 	shadow_light_limit_overridden = launch_override
-
-func bind_stock_creature_shadow_scope(current: Callable) -> void:
-	if _stock_creature_shadow_scope == current:
-		return
-	_stock_creature_shadow_scope = current
-	stock_values_changed.emit()
-
-func stock_creature_shadow_detail_available() -> bool:
-	return _stock_creature_shadow_scope.is_valid() and _stock_creature_shadow_scope.call() == true
-
-func set_stock_creature_shadow_detail(value: int) -> void:
-	if not stock_edit_originals.is_empty() and stock_creature_shadow_detail_available():
-		set_creature_shadow_detail(value)
-
-func set_creature_shadow_detail(value: int) -> void:
-	if value not in [2, 1, 0] or value == creature_shadow_detail:
-		return
-	creature_shadow_detail = value
-	if stock_edit_originals.is_empty():
-		persist("creature_shadow_detail", value)
-	creature_shadow_detail_changed.emit(value)
-	stock_values_changed.emit()
 
 func bind_stock_cast_all_shadow_types(scope_current: Callable) -> void:
 	if _stock_cast_all_shadow_types_scope == scope_current:
@@ -2504,8 +2450,6 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 		"graphics.grass.mode": set_stock_grass_mode.bind(true),
 		"graphics.lighting.cutoff-range-multiplier": set_enhanced_light_curve_value.bind("light_cutoff_range", true),
 		"graphics.lighting.max-lights": set_maximum_dynamic_lights.bind(true),
-		"graphics.shadows.creatures.mode": set_creature_shadow_detail,
-		"graphics.shadows.environment.enabled": set_stock_environment_shadows.bind(true),
 		"graphics.shadows.max-casting-lights": set_stock_shadow_light_limit,
 		"graphics.skyboxes.enabled": set_sky_boxes,
 		"graphics.texture-animations.enabled": set_texture_animations.bind(true),
@@ -2656,9 +2600,7 @@ func cancel_stock_edit() -> void:
 	set_anisotropy(stock_edit_originals.anisotropy, true)
 	set_texture_animations(stock_edit_originals.texture_animations, true)
 	set_maximum_dynamic_lights(stock_edit_originals.maximum_dynamic_lights, true)
-	_apply_stock_environment_shadows(stock_edit_originals.stock_environment_shadows, true)
 	set_stock_shadow_light_limit(stock_edit_originals.stock_shadow_light_limit)
-	set_creature_shadow_detail(stock_edit_originals.creature_shadow_detail)
 	_apply_stock_cast_all_shadow_types(stock_edit_originals.stock_cast_all_shadow_types)
 	var old_curve := enhanced_light_curve()
 	for field: String in LightPolicy.CURVE_OPTIONS:

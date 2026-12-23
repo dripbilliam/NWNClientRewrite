@@ -36,7 +36,6 @@ var _checked_fade_state: Callable
 var _perception_inputs: Dictionary = {}
 var _owner
 var _shadow_models: Dictionary={} # Weak visual endpoints/Part baselines only.
-var _reveal_shadow: Dictionary={} # Native F4 hook state, scoped by lifetime.
 var _closed:=true
 var _issues: Array=[]
 var stats:={"targets":0,"fade_direct_targets":0,"fade_perception_reuses":0,"fade_empty_effect_reads":0,"effect_queries":0,"effect_members":0,"alpha_publications":0,"shadow_publications":0,"scene_publications":0,"fog_publications":0,"unavailable":0,"stale":0,"timing_unavailable":0}
@@ -491,19 +490,12 @@ func apply_native_scene_hooks(id: int,lifetime: Array,command: Dictionary) -> Di
 	var mode: Variant=_port("native_shadow_detail",[])
 	var selected:=ShadowHooks.plan(command,mode,id==_scope.controlled_id)
 	if not selected.available:return _unavailable(str(selected.reason),id)
-	var primary_available:=true;var secondary_available:=true
+	var primary_available:=true
 	for operation in selected.commands:
 		if operation.kind=="native_shadow":
 			primary_available=set_native_shadow(id,lifetime,operation.enabled).available
-		else:
-			# D0's resource/owner is not the primary Actor. Absence of a Godot
-			# child does not certify that the original had a null shadowblob.
-			var applied: Variant=_port("shadowblob",[id,lifetime.duplicate(true),operation.duplicate(true)])
-			secondary_available=applied is Dictionary and applied.get("available")==true
-			if not secondary_available:_unavailable("native-shadowblob-owner-unavailable",id)
-	if selected.store_revealF4!=null:_reveal_shadow[id]={"lifetime":lifetime.duplicate(true),"revealed":selected.store_revealF4}
 	stats.scene_publications+=1
-	return {"available":primary_available and secondary_available,"primary_available":primary_available,"secondary_available":secondary_available,"plan":selected,"alpha_not_blocked":true}
+	return {"available":primary_available,"primary_available":primary_available,"plan":selected,"alpha_not_blocked":true}
 
 func _shadow_model_index(instance: Node3D,mesh: MeshInstance3D) -> Variant:
 	if mesh.has_meta("native_source_model_index"):return mesh.get_meta("native_source_model_index")
@@ -553,21 +545,6 @@ func _capture_admitted_shadow_model(id: int,lifetime: Array,world: Node) -> Dict
 	if _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return _unavailable("shadow-model-retired-during-capture",id)
 	_shadow_models[id]={"lifetime":lifetime.duplicate(true),"instance":weakref(instance),"parts":endpoints}
 	return {"available":true,"accepted":true,"parts":endpoints.size()}
-
-func shadow_model_state(id: int, lifetime: Array, instance: Node3D) -> Dictionary:
-	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get("retired") == true or _source(id, lifetime).is_empty():
-		return {"available": false}
-	var model: Dictionary = _shadow_models.get(id, {})
-	var world := _current()
-	if model.is_empty() or model.lifetime != lifetime or model.instance.get_ref() != instance:
-		return {"available": false}
-	if world == null or world.get("instances").get(id) != instance or world.get("installed").get(id) != world.get("desired")[id].key:
-		return {"available": false}
-	var state: Dictionary = _reveal_shadow.get(id, {})
-	# CNWCObject initializes F4 to one at 0x140761941. Only an admitted
-	# native reveal setter updates the scoped value for this object lifetime.
-	var revealed: bool = state.get("revealed", true) if state.get("lifetime") == lifetime else true
-	return {"available": true, "revealed": revealed}
 
 func set_native_shadow(id: int,lifetime: Array,enabled: bool) -> Dictionary:
 	if _source(id,lifetime).is_empty() or not _shadow_models.has(id):return _unavailable("cold-shadow-model-baseline-unavailable",id)
@@ -640,8 +617,6 @@ func rebind_actor_shell(id: int, old_lifetime: Array, new_lifetime: Array, insta
 	# Preserve the cold authored caster values, even if reveal hooks installed
 	# a different live shadow state under the previous disclosure.
 	_shadow_models[id].lifetime = new_lifetime.duplicate(true)
-	var revealed: Dictionary = _reveal_shadow.get(id,{})
-	if revealed.get("lifetime") == old_lifetime: revealed.lifetime = new_lifetime.duplicate(true)
 	_perception_inputs.erase(id)
 	return true
 
@@ -739,7 +714,6 @@ func advance() -> Dictionary:
 func remove(id: int,lifetime: Array) -> Dictionary:
 	_perception_inputs.erase(id)
 	if _shadow_models.has(id) and _shadow_models[id].lifetime==lifetime:_shadow_models.erase(id)
-	if _reveal_shadow.has(id) and _reveal_shadow[id].lifetime==lifetime:_reveal_shadow.erase(id)
 	return _owner.remove(id,lifetime) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
 
 func snapshot() -> Dictionary:
@@ -749,7 +723,7 @@ func close() -> void:
 	if _closed:return
 	_closed=true
 	if _owner!=null:_owner.close()
-	_shadow_models.clear();_reveal_shadow.clear();_ports.clear();_scope={};_world=null
+	_shadow_models.clear();_ports.clear();_scope={};_world=null
 	_perception_inputs.clear()
 	_checked_scope = Callable()
 	_fade_perception = Callable()

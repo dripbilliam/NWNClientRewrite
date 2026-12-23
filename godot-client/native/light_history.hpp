@@ -92,7 +92,6 @@ struct Light {
   else{const auto p=override_value?override_value:priority;const float strength=fading?(multiplier*radius)*peak:20.0f;score=(static_cast<float>(p+1)*distance)/(static_cast<float>(dynamic+4)*(strength+1.0f));}
  }
 };
-#include "stock_shadow_light_bridge.inc"
 
 struct Owner {
  struct LampWatch {
@@ -108,7 +107,6 @@ struct Owner {
  uint64_t lamp_membership=0;
  FadeView fade_view;
  bool query_fade_view = false;
- std::unique_ptr<StockShadowLightBridge> stock_shadow;
  void set_lamp_watches(Var rows){
   const auto count=size(rows);
   if(count>16384)throw std::runtime_error("Native lamp watch exceeds bounded physical registry");
@@ -294,16 +292,10 @@ struct Owner {
  }
  Var operate(int64_t operation,const Var& input){
   if(operation==0){if(closed)throw std::runtime_error("Native light history cannot reopen");
-   std::unique_ptr<StockShadowLightBridge> next_shadow;
-   if (has(input, "stock_shadow_scope")) {
-    next_shadow = std::make_unique<StockShadowLightBridge>(get(input, "stock_shadow_scope"));
-   }
    lights.clear();active[0].clear();active[1].clear();order.clear();registration.clear();collected.clear();area={};area_present[0]=area_present[1]=false;steps=0;calls=array_empty();updates(input,true);for(int n=0;n<2;++n){const auto name=n==0?"active0":"active1";if(has(input,name)){auto list=get(input,name);for(int64_t j=0;j<size(list);++j){const auto id=id_value(at(list,j));lamp(id);active[n].push_back(id);}}}
    query_fade_view = number(input, "request_fade_view_support", 0) != 0;
    fade_view = {};
    auto out = result(true);
-   stock_shadow = std::move(next_shadow);
-   if (has(input, "request_stock_shadow_selection")) set(out, "stock_shadow_selection_version", Var::integer(1));
    if (has(input, "request_legacy_water_schedule")) set(out, "legacy_water_schedule_supported", Var::boolean(true));
    if (has(input, "request_legacy_early_lights")) set(out, "legacy_early_lighting_supported", Var::boolean(true));
    if (has(input, "request_legacy_actor_lights")) set(out, "legacy_actor_lighting_supported", Var::boolean(true));
@@ -324,15 +316,10 @@ struct Owner {
    Var out = result(number(input, "full", 0) != 0);
    if(!water.nil())set(out,"legacy_water",water);
    if (query_fade_view) set(out, "fade_view_tests", Var::integer(fade_view.tests));
-   if (stock_shadow && has(input, "stock_shadow_frame")) {
-    set(out, "stock_shadow_frame", stock_shadow->frame(get(input, "stock_shadow_frame"), lights, order));
-   }
    return out;
   }
   if(operation==2){
    auto out=result(true);
-   if (has(input, "request_stock_shadow_selection")) set(out, "stock_shadow_selection_version", Var::integer(1));
-   if (has(input, "request_stock_shadow_build_flags")) set(out, "stock_shadow_build_flags_version", Var::integer(1));
    if(has(input,"request_legacy_water_schedule"))set(out,"legacy_water_schedule_supported",Var::boolean(true));
    if(has(input,"request_legacy_early_lights"))set(out,"legacy_early_lighting_supported",Var::boolean(true));
    if(has(input,"request_legacy_actor_lights"))set(out,"legacy_actor_lighting_supported",Var::boolean(true));
@@ -340,19 +327,7 @@ struct Owner {
   }
   if(operation==3){auto rows=get(input,"ids");for(int64_t n=0;n<size(rows);++n){const auto id=id_value(at(rows,n));for(auto* list:{&active[0],&active[1],&order,&registration,&collected})list->erase(std::remove(list->begin(),list->end(),id),list->end());lights.erase(id);}return result(false);}
   if(operation==4)return poll_lamp_watches(input);
-  if (operation == 5) {
-   if (closed) throw std::runtime_error("Native light history is closed");
-   std::unique_ptr<StockShadowLightBridge> next;
-   if (has(input, "stock_shadow_scope")) {
-    next = std::make_unique<StockShadowLightBridge>(get(input, "stock_shadow_scope"));
-   }
-   stock_shadow = std::move(next);
-   auto out = Var::dictionary();
-   set(out, "stock_shadow_selection_version", Var::integer(1));
-   set(out, "armed", Var::boolean(stock_shadow != nullptr));
-   return out;
-  }
-  if(operation==8){lamp_watches.clear();lamp_watch_order.clear();lights.clear();active[0].clear();active[1].clear();order.clear();registration.clear();collected.clear();calls=array_empty();stock_shadow.reset();closed=true;return result(false);}throw std::runtime_error("Unknown native light history operation");
+  if(operation==8){lamp_watches.clear();lamp_watch_order.clear();lights.clear();active[0].clear();active[1].clear();order.clear();registration.clear();collected.clear();calls=array_empty();closed=true;return result(false);}throw std::runtime_error("Unknown native light history operation");
  }
 };
 GDExtensionObjectPtr create(void*,GDExtensionBool notify){Name base("RefCounted"),name("NwnLightHistory");auto object=construct_object(base.data);auto* owner=new Owner();set_instance(object,name.data,owner);if(notify){Var v;destroy(v.data);from[GDEXTENSION_VARIANT_TYPE_OBJECT](v.data,&object);method(v,"notification",{Var::integer(0)});}return object;}

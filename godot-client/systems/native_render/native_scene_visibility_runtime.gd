@@ -10,7 +10,6 @@ const LocalFields=preload("res://systems/native_render/native_creature_visibilit
 const Fog=preload("res://systems/native_render/native_tile_fog.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Scope=preload("res://systems/native_render/native_scene_visibility.gd")
-const PlaceableShadows=preload("res://systems/native_render/native_placeable_shadow_blobs.gd")
 const MAX_EVENTS:=512
 const MAX_UNITS:=262144
 var _client: WeakRef
@@ -19,9 +18,6 @@ var _connection:=-1
 var _closed:=true
 var _fields
 var _bridge
-var _placeable_shadows: PlaceableShadows
-var _late_creature_scope_enabled := false
-var _late_creature_shadows := false
 var _fog
 var _alloy_fog_error := ""
 var _scope: Dictionary={}
@@ -111,17 +107,7 @@ func _disconnect() -> void:
 	_links.clear()
 func _retire_world() -> void:
 	var retired_world: Node3D = _world.get_ref() if _world != null and _bridge != null else null
-	var retired_generation: int = _scope.get("area_generation", -1)
-	var notify_creature_scope := _late_creature_scope_enabled
 	_disconnect()
-	if _placeable_shadows != null:
-		_placeable_shadows.close()
-		_placeable_shadows = null
-	_late_creature_shadows = false
-	_late_creature_scope_enabled = false
-	var retire_shadowblob: Variant = _ports.get("shadowblob_retire")
-	if _bridge != null and retire_shadowblob is Callable and retire_shadowblob.is_valid():
-		retire_shadowblob.call(_scope.duplicate(true))
 	if _bridge!=null:
 		_bridge.close()
 		var client:=_live_client()
@@ -130,22 +116,7 @@ func _retire_world() -> void:
 	if _fog!=null:_fog.close()
 	_bridge=null;_fog=null;_world=null;_scope={};_references.clear()
 	_alloy_fog_error = ""
-	if notify_creature_scope and is_instance_valid(retired_world):
-		_notify_stock_creature_shadow_scope(retired_world, retired_generation, false)
 
-func _shadowblob(id: int, lifetime: Array, operation: Dictionary) -> Dictionary:
-	if not _scope_current(_scope):
-		return {"available": false, "reason": "shadowblob-world-retired"}
-	if _placeable_shadows != null:
-		var world := _world_current()
-		var source: Dictionary = world.get("desired").get(id, {}).get("object", {})
-		if _placeable_shadows.accepts(source):
-			return _placeable_shadows.reveal_hook(id, lifetime, operation)
-	var owner: Variant = _ports.get("shadowblob")
-	if not owner is Callable or not owner.is_valid():
-		return {"available": false, "reason": "shadowblob-owner-unavailable"}
-	var result: Variant = owner.call(_world_current(), _scope.duplicate(true), id, lifetime, operation)
-	return result if result is Dictionary else {"available": false, "reason": "shadowblob-owner-response-unavailable"}
 func lifecycle(event: Dictionary) -> Dictionary:
 	if not _ensure_connection():return _issue("native-lifecycle-connection-unavailable")
 	# The SessionWorld caller owns admitted raw-clock-protocol scope fences.
@@ -337,14 +308,6 @@ func _ready_signal(id: int,source: Dictionary,instance: Variant) -> void:
 	if not Lifetime.matches(_known(id),lifetime):return
 	var bridge = _bridge
 	var began:=MotionFrameProfile.begin()
-	var blob_owner := _placeable_shadows != null and _placeable_shadows.accepts(source)
-	# An unobserved model may publish a reveal hook before model_ready. An
-	# already observed stock model has no such intervening publication, so
-	# model_ready alone can verify or capture its authored shadow baseline.
-	if blob_owner and (_ports.get("scope_current_is_pure") != true or _references.get(id) != lifetime):
-		bridge.capture_shadow_model(id,lifetime)
-	MotionFrameProfile.finish("instance_ready_visibility_shadow_capture_ms",began)
-	began=MotionFrameProfile.begin()
 	if _references.get(id) != lifetime:
 		_observe(source,"create" if source.get("objectType")==5 else "area-entry")
 	MotionFrameProfile.finish("instance_ready_visibility_observe_ms",began)
@@ -354,18 +317,12 @@ func _ready_signal(id: int,source: Dictionary,instance: Variant) -> void:
 	var result: Dictionary=bridge.model_ready(id,lifetime,instance)
 	if result.get("available")==true:stats.model_publications+=1
 	MotionFrameProfile.finish("instance_ready_visibility_model_ms",began)
-	if blob_owner and _placeable_shadows != null and bridge == _bridge and result.get("shadow_available") == true:
-		began=MotionFrameProfile.begin()
-		_placeable_shadows.model_ready(id,lifetime)
-		MotionFrameProfile.finish("instance_ready_visibility_shadow_ms",began)
 func _state_signal(_id: int,source: Dictionary) -> void:
 	if _bridge!=null and _scope_current(_scope):_observe(source,"position")
 func _removed_signal(id: int) -> void:
 	# Render eviction/replacement is not entity destruction. Preserve native
 	# fade/local fields if the canonical received entity is still present.
 	var world:=_world_current()
-	if _placeable_shadows != null:
-		_placeable_shadows.model_removed(id)
 	if world!=null and not world.get("desired").has(id) and _references.has(id):_bridge.remove(id,_references[id]);_references.erase(id)
 func _tile_signal(index: int,instance: Variant) -> void:
 	if _fog!=null and instance is Node3D:_fog.model_ready(index,instance)
@@ -385,18 +342,11 @@ func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 		# This guard belongs immediately before forwarding, inside emission.
 		# Retained, physically replaced and superseded outer rows are invalid.
 		if not motion.call("position_change_is_current",value):continue
-		var blob_owner := _placeable_shadows
 		var reveal_began:=MotionFrameProfile.begin()
 		if _bridge!=null and not source.is_empty():
 			_bridge.observe(source,point,"position",true)
 			stats.position_events+=1
 		MotionFrameProfile.finish("world_motion_visibility_observe_ms",reveal_began)
-		if blob_owner != null and blob_owner == _placeable_shadows and is_instance_valid(motion) \
-				and motion.call("position_change_is_current", value):
-			var shadow_began:=MotionFrameProfile.begin()
-			blob_owner.support_updated(id)
-			MotionFrameProfile.finish("world_motion_visibility_blob_support_ms",shadow_began)
-			if shadow_began>0:MotionFrameProfile.count("count_motion_visibility_blob_support",1)
 func can_seed_creature_departure(id: int, instance: Node3D) -> bool:
 	if not is_instance_valid(instance) or _bridge == null or not _scope_current(_scope) or not _references.has(id):
 		return false
@@ -466,25 +416,9 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			bridge_ports.fade_creature_state = _fade_creature_state
 			bridge_ports.fade_objects = _known_objects
 			bridge_ports.checked_fade_state = _checked_fade_state
-		var placeable_shadows: bool = _ports.get("stock_placeable_shadowblobs") == true
-		var creature_shadows: bool = _ports.get("stock_creature_shadowblobs") == true
-		var late_option: Variant = _ports.get("stock_late_creature_shadowblobs")
-		_late_creature_scope_enabled = (late_option.call() == true
-			if late_option is Callable and late_option.is_valid() else late_option == true)
-		if placeable_shadows or creature_shadows or _late_creature_scope_enabled or _ports.get("shadowblob") is Callable:
-			bridge_ports.shadowblob = _shadowblob
 		var bound: Dictionary=_bridge.configure(world,scope,{"width":_width,"height":_height,"flags":_flags,"states":_states},bridge_ports)
 		if not bound.available:_bridge.close();_bridge=null;return bound
 		_scope = _bridge._scope
-		if placeable_shadows or creature_shadows:
-			_placeable_shadows = PlaceableShadows.new()
-			var initial_mode: Variant = _shadow_detail()
-			_placeable_shadows.configure(world, _bridge, _scope_current.bind(scope.duplicate(true)),
-				creature_shadows, placeable_shadows, initial_mode if initial_mode is int else -1)
-		if placeable_shadows or creature_shadows or _late_creature_scope_enabled:
-			for owner in [world.get("effects"), world.get("placeable_lights")]:
-				if is_instance_valid(owner):
-					_link(owner.get("assets"), "completed", _shadowblob_asset_ready)
 		if not world.get_meta(&"alloy_world_output", false):
 			_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1")
 		_link(world,"instance_ready",_ready_signal);_link(world,"instance_state_changed",_state_signal);_link(world,"instance_removed",_removed_signal)
@@ -515,8 +449,6 @@ func accepted_world(data: Dictionary) -> Dictionary:
 	if rebound:
 		for id in world.get("instances"):
 			var source:=_known(int(id));_ready_signal(int(id),source,world.get("instances")[id])
-		if _late_creature_scope_enabled and _scope_current(scope):
-			_notify_stock_creature_shadow_scope(world, scope.area_generation, true)
 	stats.accepted_worlds+=1;return {"available":true,"bound":true,"scope":_scope.duplicate(true),"fog_available":_fog_available()}
 func position_changed(id: int,native_position: Array,explicit_setter: bool=true) -> void:
 	if _bridge==null or not _scope_current(_scope):return
@@ -554,56 +486,12 @@ func creature_wind_phase(id: int, instance: Node3D) -> int:
 	if not is_instance_valid(instance) or world.get("instances").get(id) != instance:
 		return -1
 	return _bridge.creature_wind_phase(id, _references[id], instance)
-func _shadowblob_asset_ready(job: int, bundle: Dictionary) -> void:
-	if _placeable_shadows != null:
-		_placeable_shadows.asset_ready(job, bundle)
-
-func _notify_stock_creature_shadow_scope(world: Node3D, generation: int, available: bool) -> void:
-	var callback: Variant = _ports.get("stock_creature_shadow_scope_changed")
-	if callback is Callable and callback.is_valid():
-		callback.call(world, generation, available)
-
-func set_stock_creature_shadow_scope(world: Node3D, generation: int, supported: bool) -> bool:
-	if not _late_creature_scope_enabled or _bridge == null or not _scope_current(_scope) \
-		or _world_current() != world or _scope.area_generation != generation:
-		return false
-	if supported:
-		if _placeable_shadows != null:
-			return _late_creature_shadows
-		var mode: Variant = _shadow_detail()
-		if not mode is int or mode not in [0, 1, 2]:
-			return false
-		_placeable_shadows = PlaceableShadows.new()
-		_placeable_shadows.configure(world, _bridge, _scope_current.bind(_scope.duplicate(true)), true, false)
-		_late_creature_shadows = true
-		_placeable_shadows.change_mode(mode, _references)
-		return true
-	if _late_creature_shadows:
-		# Restore the installed model's authored primary caster flags before
-		# the acknowledged scope is withdrawn. Keep the user's setting.
-		_placeable_shadows.change_mode(2, _references)
-		_placeable_shadows.close()
-		_placeable_shadows = null
-		_late_creature_shadows = false
-	return false
-
-func shadow_detail_changed(_detail: Variant=null) -> void:
-	if _bridge==null or not _scope_current(_scope):return
-	var world:=_world_current()
-	if _placeable_shadows != null and _detail is int:
-		_placeable_shadows.change_mode(_detail, _references)
-	# Explicit user option change only, never a per-frame installed-world scan.
-	for id in world.get("instances"):
-		if not _references.has(id):continue
-		var source := _known(int(id))
-		if _placeable_shadows != null and _placeable_shadows.accepts(source):continue
-		_observe(source,"mode")
 func receive_connection_permission(permission: bool) -> Dictionary:
 	return _fields.receive_connection_permission(permission) if _ensure_connection() else {"available":false}
 func snapshot() -> Dictionary:
-	var limitations := ["native-D0-shadowblob-owner","native-render-owner-virtual8","positive-DM-AI-getter-and-GUI-owner"]
+	var limitations := ["native-render-owner-virtual8","positive-DM-AI-getter-and-GUI-owner"]
 	var fog_available := _fog_available()
-	if not fog_available: limitations.insert(2, "draw-collected-tile-owner")
+	if not fog_available: limitations.insert(1, "draw-collected-tile-owner")
 	return {"closed":_closed,"connection":_connection,"scope":_scope.duplicate(true),"pending":_pending.size(),"units":_units,"tile_count":_states.size(),"tiles":_states.duplicate(),"references":_references.size(),"stats":stats.duplicate(),"issues":_issues.duplicate(),"fields":_fields.snapshot() if _fields!=null else {},"bridge":_bridge.snapshot() if _bridge!=null else {},"fog_available":fog_available,"limitations":limitations}
 func cleanup_connection() -> void:
 	_retire_world()

@@ -10,7 +10,6 @@ const LightPolicy=preload("res://systems/native_render/native_light_policy.gd")
 const StockLightSlots=preload("res://systems/native_render/native_stock_light_slots.gd")
 const StockLegacyWater=preload("res://systems/native_render/native_stock_water_legacy_light.gd")
 const StockLegacyVertex=preload("res://systems/native_render/native_stock_legacy_vertex_light.gd")
-const StockShadowLightIngress=preload("res://systems/native_render/stock_shadow_light_ingress.gd")
 const DEFAULT_MAXIMUM := LightPolicy.DEFAULT_MAXIMUM
 var world: Node3D
 var members: Dictionary={}
@@ -76,8 +75,6 @@ const STOCK_LEGACY_ACTOR_PHASE := StockLegacyVertex.ACTOR_PHASE
 var _stock_legacy_water_main_effects := false
 var _stock_legacy_water_generation := -1
 var _stock_legacy_resume_lamp_watches := false
-var _stock_shadow_ingress: StockShadowLightIngress
-signal stock_shadow_world_draw_phase(frame: int, preparing: bool)
 func _init() -> void:
 	configure_input_registry(OS.get_cmdline_user_args())
 func configure_input_registry(arguments: PackedStringArray) -> bool:
@@ -153,7 +150,6 @@ func enable_history(maximum: int=DEFAULT_MAXIMUM) -> void:
 	lamp_watch_membership_dirty=false
 func disable_history() -> void:
 	clear_stock_full_light_sink()
-	_stock_shadow_ingress = null
 	native_fade_view=false
 	native_lamp_watches=false
 	lamp_watch_membership_dirty=false
@@ -173,40 +169,8 @@ func disable_history() -> void:
 	history_draw_ids.clear(); history_static_ids.clear(); history_publication_owner=null
 func mark_light_input_changed(id: int) -> void:
 	_light_input_revision += 1
-	if _stock_shadow_ingress != null and members.has(id):
-		_stock_shadow_ingress.lamp_changed(id)
 	if not closed and _input_registry.effective=="script" and members.has(id):
 		dirty_light_inputs[id]=true
-func enable_stock_shadow_history(generation: int) -> bool:
-	if closed or history == null or _stock_shadow_ingress != null or not is_instance_valid(world):
-		return false
-	var next := StockShadowLightIngress.new(world.get_instance_id(), generation)
-	if not next.scope_matches(world):
-		return false
-	var caps: Dictionary = history.dispatch(2, {"request_stock_shadow_selection": true, "request_stock_shadow_build_flags": true})
-	if caps.get("stock_shadow_selection_version", 0) != 1:
-		return false
-	var reply: Dictionary = history.dispatch(5, {"stock_shadow_scope": {"world_id": next.world_id, "generation": generation}})
-	if reply.get("stock_shadow_selection_version", 0) != 1 or not reply.get("armed", false):
-		return false
-	next.build_flags_supported = caps.get("stock_shadow_build_flags_version", 0) == 1
-	_stock_shadow_ingress = next
-	return true
-func disable_stock_shadow_history() -> void:
-	if _stock_shadow_ingress == null:
-		return
-	_stock_shadow_ingress = null
-	if history != null:
-		history.dispatch(5, {})
-func stage_stock_shadow_frame(frame_id: int, cap: int, sun: StockShadowLightIngress.AreaLight.FrameInput,
-		refresh_retained: bool, registered: Variant = null, build_flags: Array = []) -> bool:
-	return (_stock_shadow_ingress != null and _stock_shadow_ingress.scope_matches(world)
-		and _stock_shadow_ingress.stage(frame_id, cap, sun, refresh_retained, registered, build_flags))
-func stock_shadow_frame(frame_id: int) -> Dictionary:
-	if (_stock_shadow_ingress == null or not _stock_shadow_ingress.scope_matches(world)
-			or _stock_shadow_ingress.result.get("frame_id") != frame_id):
-		return {}
-	return _stock_shadow_ingress.result
 func _unwatch_mobile_light(id: int) -> void:
 	if mobile_light_inputs.erase(id): lamp_watch_membership_dirty=true
 func _refresh_light_input(id: int,planes: Array,changed_rows: Dictionary,removed: Array) -> void:
@@ -273,8 +237,6 @@ func history_frame(delta: float) -> void:
 		var apply_began:=Timing.begin()
 		rows=update.rows;removed=update.removed
 		for id in update.retired:
-			if _stock_shadow_ingress != null and members.has(id):
-				_stock_shadow_ingress.membership_changed(id)
 			members.erase(id)
 			_custom_light_writers.erase(id)
 		for id in removed:history_rows.erase(id)
@@ -338,19 +300,7 @@ func history_frame(delta: float) -> void:
 		input.legacy_water_main_effects=_stock_legacy_water_main_effects
 		if _stock_legacy_early_sink.is_valid(): input.capture_legacy_early_lights=true
 		if _stock_legacy_actor_sink.is_valid(): input.capture_legacy_actor_lights=true
-	var shadow_request: Variant = null
-	if _stock_shadow_ingress != null:
-		if not _stock_shadow_ingress.scope_matches(world):
-			disable_stock_shadow_history()
-		else:
-			var offer := _stock_shadow_ingress.consume(delta, members, rows)
-			if not offer.is_empty():
-				shadow_request = offer
-				input.stock_shadow_frame = _stock_shadow_ingress.dispatch_fields(offer)
 	history_result=history.dispatch(1,input)
-	if shadow_request != null:
-		_stock_shadow_ingress.accept(shadow_request, history_result.get("stock_shadow_frame", {}))
-		history_result.erase("stock_shadow_frame")
 	if native_fade_view and not history_result.has("error"):
 		if history_result.has("fade_view_tests"): history_view_tests+=int(history_result.fade_view_tests)
 		else: history_result={"error":"Native fade visibility requires the matching light history kernel"}
@@ -580,8 +530,6 @@ func register(light: Node3D) -> void:
 	var existing := members.has(id)
 	if existing: order=int(members[id].publication_order)
 	else: order=member_order_serial; member_order_serial+=1
-	if _stock_shadow_ingress != null and not existing:
-		_stock_shadow_ingress.membership_changed(id)
 	var owner_id:=source.get_instance_id() if source!=null and source!=world else 0
 	if members.has(id): _disconnect_light_parent(members[id])
 	var parent_3d:=parent as Node3D
@@ -606,8 +554,6 @@ func unregister(light: Node3D) -> void:
 	var id:=light.get_instance_id()
 	_light_input_revision += 1
 	_custom_light_writers.erase(id)
-	if _stock_shadow_ingress != null and members.has(id):
-		_stock_shadow_ingress.membership_changed(id)
 	if not closed and _input_registry.effective=="builtin":
 		var result: Dictionary=_input_registry.erase_light(id)
 		if result.has("error"):_input_registry_failure(str(result.error))
@@ -816,13 +762,7 @@ func refresh() -> void:
 	var elapsed:=(Time.get_ticks_usec()-began)/1000.0; peak_ms=maxf(peak_ms,elapsed)
 	Timing.record("callback_focus_lighting",elapsed); Timing.count("count_focus_sample_lights",sampled_lights)
 func _process(_delta: float) -> void:
-	var shadow_order := stock_shadow_world_draw_phase.has_connections()
-	var frame := Engine.get_process_frames() if shadow_order else -1
-	if shadow_order:
-		stock_shadow_world_draw_phase.emit(frame, true)
 	if not _alloy_output: history_frame(_delta)
-	if shadow_order:
-		stock_shadow_world_draw_phase.emit(frame, false)
 	if not requested or closed: return
 	requested=false; refresh()
 func snapshot() -> Dictionary:
@@ -832,7 +772,6 @@ func snapshot() -> Dictionary:
 	return result
 func close() -> void:
 	clear_stock_full_light_sink()
-	_stock_shadow_ingress = null
 	_input_registry.close()
 	if history!=null: history.dispatch(8,{}); history=null
 	for entry in members.values(): _disconnect_light_parent(entry)

@@ -5,8 +5,7 @@ const Core = preload("res://systems/area_environment_state.gd")
 const Surface=preload("res://systems/native_render/native_surface_state.gd")
 const LightPolicy=preload("res://systems/native_render/native_light_policy.gd")
 const TwoDA=preload("res://systems/native_data/two_da.gd")
-const StockShadowAreaLight=preload("res://systems/native_render/stock_shadow_area_light.gd")
-const StockShadowAreaClock=preload("res://systems/native_render/stock_shadow_area_clock.gd")
+const AreaDirections := preload("res://systems/native_data/area_light_directions.gd")
 var camera: Camera3D
 var controller
 var sunlight: DirectionalLight3D
@@ -35,19 +34,10 @@ var sky_boxes_enabled := true
 var weather = preload("res://systems/weather_state.gd").new()
 var weather_fades: Dictionary = {}
 var weather_clock_fraction := 0.0
-var _stock_shadow_area_light: StockShadowAreaLight
-var _stock_shadow_generation := -1
-var _stock_shadow_header_generation := -1
-var _stock_shadow_clock: StockShadowAreaClock
-var _stock_shadow_clock_observed := false
-var _stock_shadow_calendar_frame := -1
-var _stock_shadow_calendar_ready := false
-var _stock_shadow_retained_frame := -1
-var _stock_shadow_retained_input: StockShadowAreaLight.FrameInput
-var _stock_shadow_staged_rebuild: StockShadowAreaClock.Event
-var _stock_shadow_accepted_rebuild: StockShadowAreaClock.Event
-var stock_shadow_calendar_source: Callable
-var stock_shadow_projection_history: StockShadowAreaClock.ProjectionHistory
+var _header_generation := -1
+var _area_directions := AreaDirections.new()
+var _alloy_direction := Vector3.INF
+var direction_calendar_source: Callable
 
 var _alloy_weather_source: Dictionary = {}
 var _alloy_fades_loaded := false
@@ -100,10 +90,6 @@ func _weather_elapsed(delta: float) -> int:
 	weather_clock_fraction -= milliseconds
 	return milliseconds
 
-func _exit_tree() -> void:
-	_stock_shadow_area_light = null
-	_retire_stock_shadow_clock()
-
 func receive_sky(message: Dictionary) -> bool:
 	if _alloy_output: return false
 	var next = preload("res://systems/area_sky.gd").new()
@@ -126,12 +112,10 @@ func configure(metadata: Dictionary,room: Node) -> void:
 	_alloy_range = {}
 	_alloy_sky.clear()
 	_alloy_sky_requests.last_period = -1
-	stock_shadow_calendar_source = Callable()
-	stock_shadow_projection_history = null
-	_stock_shadow_area_light = null
-	_stock_shadow_generation = -1
-	_stock_shadow_header_generation = -1
-	_retire_stock_shadow_clock()
+	direction_calendar_source = Callable()
+	_area_directions = AreaDirections.new()
+	_alloy_direction = Vector3.INF
+	_header_generation = -1
 	native_enhanced_lighting=room.get_meta("native_enhanced_lighting",false)
 	native_surface_output=room.get_meta("native_surface_output",false)
 	if _alloy_output: sky = null
@@ -180,16 +164,14 @@ func receive(message: Dictionary) -> bool:
 	if not state.get("time") is Dictionary or not is_finite(float(state.get("elapsed",NAN))) or not is_finite(float(state.get("minutesPerHour",NAN))) or float(state.minutesPerHour) <= 0: return false
 	var period := int(state.time.get("timeOfDay",-1))
 	if period < 0 or period > 4: return false
-	var phase_changed: bool = source.get("time") != state.time
 	source = state.duplicate(true); elapsed = Core.f(state.elapsed); revision = next
 	var room: Node = lighting_world.get_ref() if lighting_world != null else null
 	var generation: Variant = room.get("generation") if is_instance_valid(room) else null
-	_stock_shadow_header_generation = generation if generation is int else -1
-	if (phase_changed and _stock_shadow_clock != null and is_instance_valid(room)
-			and _stock_shadow_clock.matches(room.get_instance_id(), _stock_shadow_header_generation)):
-		_stock_shadow_clock.receive_phase(period)
-		if not _stock_shadow_clock_observed:
-			_stock_shadow_clock.drain_events()
+	var next_generation: int = generation if generation is int else -1
+	if _header_generation != next_generation:
+		_area_directions = AreaDirections.new()
+		_alloy_direction = Vector3.INF
+		_header_generation = next_generation
 	select_area_sky()
 	colors = {"moonAmbient":packed(int(fields["98"])),"moonDiffuse":packed(int(fields["9c"])),"moonFog":packed(int(fields.a0)),"sunAmbient":packed(int(fields.b8)),"sunDiffuse":packed(int(fields.bc)),"sunFog":packed(int(fields.c0))}
 	sample.clear()
@@ -213,11 +195,8 @@ func _process(delta: float) -> void:
 	Timing.finish("callback_environment",began)
 func _profile_process(delta: float) -> void:
 	advance(delta)
-	if _stock_shadow_clock_observed and stock_shadow_calendar_source.is_valid():
-		var room: Node = lighting_world.get_ref()
-		var timing: Dictionary = stock_shadow_calendar_source.call()
-		if is_instance_valid(room) and not timing.is_empty():
-			advance_stock_shadow_calendar(room.get_instance_id(), _stock_shadow_header_generation, timing)
+	if _area_directions.pending() and direction_calendar_source.is_valid():
+		_area_directions.advance(direction_calendar_source.call())
 
 func advance(delta: float) -> void:
 	if source.is_empty() or not is_instance_valid(camera): return
@@ -351,12 +330,12 @@ func publish_alloy_environment(room: Node, generation: int) -> String:
 		if not sky_error.is_empty(): return sky_error
 	var curve: Vector3 = room.focus_lighting.enhanced_curve
 	var changed := _alloy_phase != phase_updates or _alloy_curve != curve
-	if changed:
+	var direction := area_to_light()
+	if changed or direction != _alloy_direction:
 		var fields: Dictionary = source.fields
 		var night: bool = sample.isNight
 		var ambient: Array = sample.ambient
 		var diffuse: Array = sample.diffuse
-		var direction := area_to_light()
 		var flags := int(fields["8"])
 		if flags < -2147483648 or flags > 0xffffffff: return "Invalid NWN area flag word"
 		if flags > 0x7fffffff: flags -= 0x100000000
@@ -365,7 +344,10 @@ func publish_alloy_environment(room: Node, generation: int) -> String:
 			ambient[0], ambient[1], ambient[2], diffuse[0], diffuse[1], diffuse[2],
 			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z)
 		if not error.is_empty(): return error
-		error = ClassDB.class_call_static(&"NwnAlloy", &"tile_time", generation,
+		_alloy_direction = direction
+	if changed:
+		var fields: Dictionary = source.fields
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"tile_time", generation,
 			int(source.time.timeOfDay), int(bool(fields.d8)), int(bool(fields.dc)), elapsed, Core.f(float(source.minutesPerHour)*60))
 		if not error.is_empty(): return error
 	if changed or _alloy_range != range_state:
@@ -409,7 +391,7 @@ func apply_native_area_light(ambient: Vector3,diffuse: Vector3) -> void:
 
 func set_stock_legacy_lighting_enabled(world: Node3D, enabled: bool) -> bool:
 	if not is_instance_valid(world) or lighting_world==null or lighting_world.get_ref()!=world \
-		or not native_surface_output or sample.is_empty() or source.is_empty() or _stock_shadow_header_generation!=world.generation:
+		or not native_surface_output or sample.is_empty() or source.is_empty() or _header_generation!=world.generation:
 		return false
 	if native_enhanced_lighting==not enabled:return true
 	native_enhanced_lighting=not enabled
@@ -423,12 +405,11 @@ func stock_full_light_area_inputs(world_id: int,generation: int,eye: Camera3D,am
 	# Probe the actual admitted world header and current AreaEnvironment sample.
 	# The timed Sun/Moon transition still has a separate unverified publisher.
 	if not native_enhanced_lighting or environment==null: return {}
-	if _stock_shadow_header_generation!=generation: return {}
+	if _header_generation!=generation: return {}
 	var room: Node=lighting_world.get_ref() if lighting_world!=null else null
 	if not is_instance_valid(room) or not room.is_inside_tree() or room.get_instance_id()!=world_id: return {}
 	if room.get("closed") or room.get("retiring") or room.get("generation")!=generation: return {}
 	if sample.is_empty() or not is_instance_valid(camera) or eye!=camera or not is_instance_valid(sunlight) or sunlight.light_energy<=0.0: return {}
-	if not _stock_steady_light_clock_matches(world_id,generation): return {}
 	var view:=eye.get_camera_transform().affine_inverse()
 	# The ordinary world Scene owns the compatibility floor separately from
 	# area ambient. Its BSP construction initializes it to black; GUI scenes
@@ -456,34 +437,9 @@ func stock_full_light_area_inputs(world_id: int,generation: int,eye: Camera3D,am
 		frame.fog_far_adjustment=Core.f(limits.y-eye.far)
 	return frame
 
-# The clock can exist solely because the retained shadow owner is watching
-# this Scene. Share the existing color packet while its physical Sun/Moon
-# endpoint is exactly the same complete authored endpoint used by _apply_sun.
-func _stock_steady_light_clock_matches(world_id: int, generation: int) -> bool:
-	if _stock_shadow_clock == null:
-		return true
-	if (not _stock_shadow_clock_observed or not _stock_shadow_calendar_ready
-		or _stock_shadow_calendar_frame != Engine.get_process_frames()
-		or not sample.get("complete",false) or int(source.time.timeOfDay) in [StockShadowAreaClock.Phase.DAWN, StockShadowAreaClock.Phase.DUSK]):
-		return false
-	var moon: bool = sample.isNight
-	var fields: Dictionary = source.fields
-	var raw := Vector3(float(fields.get("ac" if moon else "cc",0)),float(fields.get("b0" if moon else "d0",0)),
-		float(fields.get("b4" if moon else "d4",0)))
-	return (raw.is_finite() and not raw.is_zero_approx()
-		and _stock_shadow_clock.matches_steady_direction(world_id,generation,raw,moon))
-
-func stock_legacy_light_clock_ready(world: Node3D, eye: Camera3D) -> bool:
-	if _stock_shadow_clock == null:
-		return true
-	return (is_instance_valid(world) and lighting_world != null and lighting_world.get_ref() == world
-		and world.is_inside_tree() and not world.get("closed") and not world.get("retiring")
-		and world.get("generation") == _stock_shadow_header_generation and is_instance_valid(eye) and eye == camera
-		and _stock_steady_light_clock_matches(world.get_instance_id(), _stock_shadow_header_generation))
-
 func stock_legacy_water_area_inputs(world_id: int, generation: int, eye: Camera3D, area_fades: Array,
 		fade_channel: int = 0) -> Dictionary:
-	if native_enhanced_lighting or environment == null or _stock_shadow_header_generation != generation:
+	if native_enhanced_lighting or environment == null or _header_generation != generation:
 		return {}
 	if fade_channel not in [0,1]: return {}
 	var room: Node = lighting_world.get_ref() if lighting_world != null else null
@@ -491,8 +447,6 @@ func stock_legacy_water_area_inputs(world_id: int, generation: int, eye: Camera3
 		or room.get("closed") or room.get("retiring") or room.get("generation") != generation
 		or sample.is_empty() or not is_instance_valid(eye) or eye != camera or not is_instance_valid(sunlight)
 		or area_fades.size() != 2):
-		return {}
-	if not _stock_steady_light_clock_matches(world_id, generation):
 		return {}
 	var colors_out: Array[Vector3] = []
 	for index in 2:
@@ -526,168 +480,6 @@ func stock_legacy_water_area_inputs(world_id: int, generation: int, eye: Camera3
 		frame.fog_color = Vector3(fog.r, fog.g, fog.b)
 	return frame
 
-func create_stock_shadow_area_clock(world_id: int, generation: int, saved_limit: int) -> StockShadowAreaClock:
-	var clock := _scoped_stock_shadow_clock(world_id, generation, saved_limit)
-	if clock != null and not _stock_shadow_clock_observed:
-		clock.synchronize_unobserved_limit(saved_limit)
-		_stock_shadow_clock_observed = true
-	return clock
-
-func _scoped_stock_shadow_clock(world_id: int, generation: int, saved_limit: int) -> StockShadowAreaClock:
-	var room := _stock_shadow_room(world_id, generation)
-	if room == null or saved_limit < 1 or saved_limit > 3: return null
-	if _stock_shadow_clock != null and _stock_shadow_clock.matches(world_id, generation):
-		return _stock_shadow_clock if _stock_shadow_clock.set_configured_limit(saved_limit) else null
-	_retire_stock_shadow_clock()
-	var fields: Dictionary = source.fields
-	for key in ["ac", "b0", "b4", "cc", "d0", "d4"]:
-		if not fields.has(key) or not fields[key] is float and not fields[key] is int: return null
-	var moon := Vector3(fields.ac, fields.b0, fields.b4)
-	var sun := Vector3(fields.cc, fields.d0, fields.d4)
-	var clock := StockShadowAreaClock.new()
-	if not clock.configure(room, generation, bool(fields.d8), bool(fields.dc), moon, sun, saved_limit,
-			stock_shadow_projection_history):
-		return null
-	if not clock.receive_phase(int(source.time.timeOfDay)): return null
-	_stock_shadow_clock = clock
-	return clock
-
-func stock_shadow_stage_direction(world_id: int, generation: int, role: int,
-		direction: Vector3, duration_seconds: float) -> bool:
-	if role < 0 or role > 1 or not direction.is_finite() or not is_finite(duration_seconds):
-		return false
-	if _stock_shadow_room(world_id, generation) == null: return false
-	var clock := _stock_shadow_clock
-	if clock == null or not clock.matches(world_id, generation):
-		clock = _scoped_stock_shadow_clock(world_id, generation, 3)
-	if clock == null or not clock.stage_direction(role, direction, duration_seconds): return false
-	# A renderer attaches explicitly. Retain the direction/timer state
-	# while dormant without accumulating events nobody consumes.
-	if not _stock_shadow_clock_observed: clock.drain_events()
-	return true
-
-func _retire_stock_shadow_clock() -> void:
-	if _stock_shadow_clock != null: _stock_shadow_clock.close()
-	_stock_shadow_clock = null
-	_stock_shadow_clock_observed = false
-	_stock_shadow_calendar_frame = -1
-	_stock_shadow_calendar_ready = false
-	_stock_shadow_retained_frame = -1
-	_stock_shadow_retained_input = null
-	_stock_shadow_staged_rebuild = null
-	_stock_shadow_accepted_rebuild = null
-
-func request_stock_shadow_limit(world_id: int, generation: int, value: int) -> bool:
-	return (_stock_shadow_clock_observed and _stock_shadow_room(world_id, generation) != null
-		and _stock_shadow_clock != null and _stock_shadow_clock.request_configured_limit(value))
-
-func advance_stock_shadow_calendar(world_id: int, generation: int, timing: Dictionary) -> bool:
-	if (not _stock_shadow_clock_observed or _stock_shadow_room(world_id, generation) == null
-			or _stock_shadow_clock == null or timing.get("source") != "native-primary-world-snapshot-v1"
-			or not timing.get("ready", false) or not timing.get("frame") is int
-			or timing.frame <= _stock_shadow_calendar_frame or not timing.get("now_day") is int
-			or not timing.get("now_ms") is int):
-		return false
-	var minutes := int(source.minutesPerHour) & 255
-	var day_length := maxi(minutes, 1) * 1440000
-	_stock_shadow_calendar_frame = timing.frame
-	_stock_shadow_calendar_ready = _stock_shadow_clock.advance_calendar(elapsed,
-		Core.f(float(source.minutesPerHour) * 60.0), timing.now_day, timing.now_ms, day_length)
-	return _stock_shadow_calendar_ready
-
-func stage_stock_shadow_selection(world_id: int, generation: int, frame: int, refresh_retained: bool,
-		selected_effect: Node3D, selected_light: Node3D, registered: Variant = null) -> StockShadowAreaLight.FrameInput:
-	var room := _stock_shadow_room(world_id, generation)
-	if (room == null or _stock_shadow_clock == null or not _stock_shadow_calendar_ready
-			or _stock_shadow_calendar_frame != frame):
-		return null
-	var focus := room.get("focus_lighting") as Node
-	if not is_instance_valid(focus):
-		return null
-	var input := stock_shadow_sun_input(world_id, generation, _stock_shadow_clock.active_direction(),
-		_stock_shadow_clock.projection_night(), selected_effect, selected_light)
-	if input == null:
-		return null
-	var retained: StockShadowAreaLight.FrameInput
-	var build_flags: Array = []
-	var event := _stock_shadow_clock.latest_static_rebuild()
-	if refresh_retained:
-		# The physical BSP has its own initial build even if this connection's
-		# last accepted direction carries over from the previous area.
-		retained = input
-	elif event != null and event != _stock_shadow_accepted_rebuild:
-		retained = input
-		if event.direction != _stock_shadow_clock.active_direction() or event.projection_night != _stock_shadow_clock.projection_night():
-			retained = stock_shadow_sun_input(world_id, generation, event.direction,
-				event.projection_night, selected_effect, selected_light)
-		if retained != input:
-			var edits: Variant = input.retained_flag_edits(retained)
-			if edits == null:
-				return null
-			build_flags = edits
-	if not focus.stage_stock_shadow_frame(frame, _stock_shadow_clock.applied_limit(), input, retained != null, registered, build_flags):
-		return null
-	_stock_shadow_retained_frame = frame
-	_stock_shadow_retained_input = retained
-	_stock_shadow_staged_rebuild = event if retained != null else null
-	return input
-
-func stock_shadow_retained_rebuild_input(world_id: int, generation: int, frame: int) -> StockShadowAreaLight.FrameInput:
-	var room := _stock_shadow_room(world_id, generation)
-	if room == null or frame != _stock_shadow_retained_frame or _stock_shadow_retained_input == null:
-		return null
-	var focus := room.get("focus_lighting") as Node
-	if not is_instance_valid(focus):
-		return null
-	var selected: Dictionary = focus.stock_shadow_frame(frame)
-	if not selected.get("retained_builder_winner") is int:
-		return null
-	_stock_shadow_accepted_rebuild = _stock_shadow_staged_rebuild
-	return _stock_shadow_retained_input
-
-func advance_stock_shadow_area_clock(world_id: int, generation: int, clock: StockShadowAreaClock,
-		direction_delta_ms: int) -> bool:
-	if clock == null or not clock.matches(world_id, generation) or _stock_shadow_room(world_id, generation) == null:
-		return false
-	return clock.advance(elapsed, Core.f(float(source.minutesPerHour) * 60.0), direction_delta_ms)
-
-func _stock_shadow_room(world_id: int, generation: int) -> Node:
-	var room: Node = lighting_world.get_ref() if lighting_world != null else null
-	if not is_instance_valid(room) or not room.is_inside_tree() or room.get_instance_id() != world_id:
-		return null
-	if room.get("closed") or room.get("retiring"):
-		_stock_shadow_area_light = null
-		_stock_shadow_generation = -1
-		_retire_stock_shadow_clock()
-		return null
-	return room if generation >= 0 and room.get("generation") == generation and _stock_shadow_header_generation == generation else null
-
-func stock_shadow_sun_input(world_id: int, generation: int, native_direction: Vector3, night: bool,
-		selected_effect: Node3D, selected_light: Node3D) -> StockShadowAreaLight.FrameInput:
-	# The stock transition and selected-effect owners supply the direction and
-	# exact first qualified Part. Null means the producer observed no result.
-	var room := _stock_shadow_room(world_id, generation)
-	if room == null or sample.is_empty() or not native_direction.is_finite():
-		return null
-	if is_instance_valid(selected_effect):
-		if selected_effect.is_queued_for_deletion() or not room.is_ancestor_of(selected_effect): return null
-		if is_instance_valid(selected_light):
-			if selected_light.is_queued_for_deletion() or not selected_effect.is_ancestor_of(selected_light): return null
-			if not selected_light.has_meta("native_model_light_properties"): return null
-	elif is_instance_valid(selected_light):
-		return null
-	if _stock_shadow_area_light == null or _stock_shadow_generation != generation:
-		var next := StockShadowAreaLight.new()
-		if not next.load_parts(room.get("catalog")): return null
-		_stock_shadow_area_light = next
-		_stock_shadow_generation = generation
-	var ambient: Array = sample.ambient
-	var diffuse: Array = sample.diffuse
-	return _stock_shadow_area_light.publish(world_id, generation, native_direction,
-		Vector3(ambient[0], ambient[1], ambient[2]), Vector3(diffuse[0], diffuse[1], diffuse[2]), night,
-		bool(source.fields.a8), bool(source.fields.c8), selected_effect.get_instance_id() if is_instance_valid(selected_effect) else 0,
-		selected_light.get_instance_id() if is_instance_valid(selected_light) else 0)
-
 func set_shadow_tuning(distance: float, angle: float) -> void:
 	shadow_distance = distance
 	shadow_angle = angle
@@ -695,10 +487,20 @@ func set_shadow_tuning(distance: float, angle: float) -> void:
 		sunlight.directional_shadow_max_distance = distance
 		sunlight.light_angular_distance = angle
 
-func area_to_light() -> Vector3:
-	var moon: bool = sample.isNight
+func receive_area_direction(room: Node, generation: int, role: int, direction: Vector3, seconds: float) -> bool:
+	if not _alloy_output or generation < 0 or generation != _header_generation or source.is_empty() \
+			or not is_instance_valid(room) or lighting_world == null or lighting_world.get_ref() != room \
+			or room.generation != generation or room.closed or room.retiring or room.is_queued_for_deletion(): return false
+	return _area_directions.stage(role, _authored_direction(role), direction, seconds)
+
+func _authored_direction(role: int) -> Vector3:
+	var moon := role == AreaDirections.Role.MOON
 	var fields: Dictionary = source.fields
 	return Vector3(float(fields.get("ac" if moon else "cc",0)),float(fields.get("b0" if moon else "d0",0)),float(fields.get("b4" if moon else "d4",0)))
+
+func area_to_light() -> Vector3:
+	var role := AreaDirections.Role.MOON if sample.isNight else AreaDirections.Role.SUN
+	return _area_directions.get_direction(role, _authored_direction(role))
 
 func _apply_sun(fields: Dictionary) -> void:
 	var moon: bool = sample.isNight

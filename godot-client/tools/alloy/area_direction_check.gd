@@ -1,0 +1,97 @@
+extends "res://native_session_world.gd"
+
+# Exercise the session receiver with real Chapter 1 headers. Only the server
+# direction commands and the world calendar are controlled by this test.
+var _issues: Array[String] = []
+var _time := {}
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _expect(ok: bool, reason: String) -> void:
+	if not ok: _issues.append(reason)
+
+func _send_direction(role: int, value: Vector3, seconds: float, extra := {}) -> void:
+	receive({"kind":"raw-area-shadow-direction","connection":session_connection,"generation":epoch,
+			"areaId":world.area_id,"role":role,"direction":[value.x,value.y,value.z],
+			"durationSeconds":seconds}.merged(extra, true))
+
+func _tick(frame: int, day: int, ms: int) -> void:
+	_time = {"ready":true,"source":"native-primary-world-snapshot-v1","frame":frame,
+			"now_day":day,"now_ms":ms,"day_length":1440000}
+	environment._profile_process(0.0)
+
+func _visit(visit: Dictionary, first: bool) -> void:
+	epoch = int(visit.generation)
+	world = World.new()
+	world.generation = epoch
+	world.area_id = int(visit.area.id)
+	world.set_meta(&"alloy_world_output", true)
+	world.catalog = catalog
+	world.set_process(false)
+	environment = AreaEnvironment.new()
+	environment.configure({}, world)
+	environment.set_process(false)
+	environment.camera = Camera3D.new()
+	environment.direction_calendar_source = func() -> Dictionary: return _time
+	var header := {"area":visit.area.duplicate(true), "time":{"timeOfDay":1, "transition":0},
+			"module":{"minutesPerHour":1}}
+	header.area.fields.d8 = 1
+	header.area.fields.cc = 0.0
+	header.area.fields.d0 = 0.0
+	header.area.fields.d4 = 1.0
+	if first:
+		_send_direction(1, Vector3.RIGHT, 0.0)
+		_expect(pending_area_shadow_directions.size() == 1, "direction before header")
+	_expect(publish_area_environment(header, epoch) and pending_area_shadow_directions.is_empty(), "area header")
+	_expect(not world.has_method("configure_environment_shadows") and not world.has_method("retained_environment_shadow_packet")
+			and not environment.has_method("stage_stock_shadow_selection") and "_stock_shadow_clock" not in environment,
+			"old caster selection remains")
+	if first:
+		_expect(environment.area_to_light() == Vector3.RIGHT, "queued sun")
+		_send_direction(0, Vector3.UP, 0.0)
+		for extra in [{"generation":epoch-1}, {"connection":session_connection-1}, {"areaId":world.area_id+1},
+				{"role":2}, {"direction":[NAN,1,2]}, {"durationSeconds":INF}]:
+			_send_direction(1, Vector3.LEFT, 0.0, extra)
+		_expect(environment.area_to_light() == Vector3.RIGHT, "wrong scope or inactive moon changed the sun")
+		_send_direction(1, Vector3.BACK, 2.0)
+		_tick(10, 1, 1439500)
+		_tick(11, 2, 500)
+		var half := Vector3(1,0,1).normalized()
+		_expect(environment.area_to_light().is_equal_approx(half), "sun midpoint across midnight")
+		_tick(11, 2, 1500)
+		_expect(publish_area_environment(header, epoch) and environment.area_to_light().is_equal_approx(half),
+				"repeated frame or header changed direction")
+		_tick(12, 2, 1500)
+		_expect(environment.area_to_light() == Vector3.BACK, "sun endpoint")
+		header.time.timeOfDay = 2
+		_expect(publish_area_environment(header,epoch) and environment.area_to_light() == Vector3.UP, "night selects the moon")
+		_send_direction(0, Vector3.RIGHT, 2.0)
+		_tick(13, 2, 1600)
+		_send_direction(0, Vector3.LEFT, 0.0)
+		_tick(14, 2, 4000)
+		_expect(environment.area_to_light() == Vector3.LEFT, "immediate command lost to prior timer")
+	else:
+		_expect(environment.area_to_light() == Vector3.BACK, "old direction leaked across areas")
+	_expect(not environment.receive_area_direction(world, epoch - 1, 0, Vector3.UP, 0.0), "stale direction")
+	environment.camera.free()
+	environment.free()
+	environment = null
+	world.free()
+	world = null
+
+func _run() -> void:
+	var path := OS.get_environment("NWNANALOG_WEATHER_INPUTS")
+	session_connection = 4
+	if DisplayServer.get_name() == "headless" and FileAccess.file_exists(path) \
+			and catalog.mount_install(OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")):
+		catalog.build_resource_index()
+		var visits: Array = JSON.parse_string(FileAccess.get_file_as_string(path)).areas
+		_expect(visits.size() == 3, "missing area headers")
+		for i in visits.size(): _visit(visits[i], i == 0)
+	else: _issues.append("need installed Chapter 1 input and headless display")
+	render_pool.clear()
+	catalog = null
+	for reason in _issues: push_error(reason)
+	if _issues.is_empty(): print("Alloy area direction inputs verified")
+	quit(0 if _issues.is_empty() else 1)

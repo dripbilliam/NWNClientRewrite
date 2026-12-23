@@ -17,7 +17,6 @@ const ModelLodPublication=preload("res://systems/native_render/native_model_lod_
 const AnimatedModelLodPublication=preload("res://systems/native_render/native_model_lod_animated_publication.gd")
 const StaticRelightSources=preload("res://systems/native_render/native_static_mesh_relight_sources.gd")
 const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
-const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
 const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
 const LOD_STATIC_GROUP:="lod:static:"
 const LOD_ANIMATED_GROUP:="lod:animated:"
@@ -26,7 +25,6 @@ const ALLOY_ANIMATED_GROUP := "alloy:animated:"
 const ALLOY_STATIC_REFERENCES := &"alloy_static_references"
 var stock_keyhole_base:=false
 var recover_invalid_visuals := false
-var environment_shadow_casters: EnvironmentShadowCasters
 var stock_model_lod_preferences: Callable
 var _stock_lod_requests: ModelLodRequests
 var _stock_lod_publication: ModelLodPublication
@@ -916,10 +914,6 @@ func _profile_process(_delta: float) -> void:
 				instance.retire()
 				discard_publication(int(placement.id))
 			else:
-				if not native and environment_shadow_casters != null and entry.bundle.has("value"):
-					var source: Dictionary = admission_parent.desired[int(placement.id)].object if not publication_keys.is_empty() else placement.object
-					if BaseScenery.classify(source, area_id).base:
-						environment_shadow_casters.track_stamped_model(instance, entry.bundle.value)
 				if not native and is_instance_valid(admission_parent) and admission_parent.has_meta(StaticRelightSources.SCOPE):
 					StaticRelightSources.stage_object(instance,entry.bundle)
 				if not native and not door and not placeable and (not templates[name].stock_static_gob.is_empty() or instance.has_meta(ModelLodPublication.Owner.META_OWNER)):

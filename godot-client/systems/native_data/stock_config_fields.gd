@@ -12,7 +12,6 @@ const CAPTIONS := {
 	"texture_animations_group": [112155, 1, "graphics.texture-animations.enabled"],
 	"creature_environment_mapping_label": [10497, 1, "graphics.effects.creature-environment-mapping"],
 	"stock_shadow_light_limit_caption": [67454, 1, "graphics.shadows.max-casting-lights"],
-	"creature_shadow_detail_caption": [10494, 1, "graphics.shadows.creatures.mode"],
 	"dof_enabled_caption": [112025, 1, "graphics.fbo.dof.enabled"],
 	"large_dialog_font_caption": [2653, 2, Layout.LargeDialogFont.KEY],
 	"facelifts_group": [112156, 1, "graphics.facelifts.mode"],
@@ -173,15 +172,9 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 		"" if preferences.creature_wind_available else "Requires the native scene wind owner.")
 	_rule(rules, "maximum_dynamic_lights", preferences.maximum_dynamic_lights_available,
 		"" if preferences.maximum_dynamic_lights_available else "The active rendering profile or launch override controls this setting.")
-	var environment_shadows_available := preferences.stock_environment_shadows_available()
-	_rule(rules, "stock_environment_shadows", environment_shadows_available,
-		"" if environment_shadows_available else "Requires the stock shadow renderer.")
 	_rule(rules, "stock_shadow_light_limit", not preferences.shadow_light_limit_overridden,
 		"A launch override is active. This shows your saved limit." if preferences.shadow_light_limit_overridden
 		else "Point lights that can cast shadows. Changes take effect on restart.")
-	var detail_available := preferences.stock_creature_shadow_detail_available()
-	_rule(rules, "creature_shadow_detail", detail_available,
-		"" if detail_available else "Requires the stock creature shadow renderer for the current scene.")
 	var cast_all_available := preferences.stock_cast_all_shadow_types_available()
 	_rule(rules, "stock_cast_all_shadow_types", cast_all_available,
 		"" if cast_all_available else "Applies when stock dynamic shadow casting is active.")

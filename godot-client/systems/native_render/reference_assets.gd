@@ -8,8 +8,6 @@ const Actor=preload("res://systems/native_render/actor_instance.gd")
 const TerrainModel := preload("res://systems/native_render/model_instance.gd")
 const Profile=preload("res://systems/native_render/frame_profile.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
-const EnvironmentShadowCasters=preload("res://systems/native_render/native_environment_shadow_casters.gd")
-var environment_shadow_casters: EnvironmentShadowCasters
 var priority_origin:=Vector3.ZERO
 var has_priority_origin:=false
 var priority_dirty:=false
@@ -219,8 +217,6 @@ func _profile_process(_delta: float) -> void:
 			reference.reject(model.failure); stats.failed+=1; stats.errors.append({"resource":entry.request.resource,"reason":model.failure}); model.free(); continue
 		if not gameplay_only:
 			CameraCollision.remember_hidden_reference(reference,model,entry.bundle,get_parent())
-			if environment_shadow_casters!=null:
-				environment_shadow_casters.track_published_reference(reference,model,entry.bundle.value)
 		var world:=get_parent()
 		if world!=null and world.has_method("publish_stock_support_reference"):
 			world.publish_stock_support_reference(reference,model,entry.bundle)

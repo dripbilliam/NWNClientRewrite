@@ -232,6 +232,7 @@ if ($TilePixels -or $ModelLifetime) {
             }
             Invoke-AlloyClientCheck 'tile_light_inputs_check' 'Installed tile light inputs verified'
             Invoke-AlloyClientCheck 'tile_light_scope_check' 'Alloy tile light scope verified'
+            Invoke-AlloyClientCheck 'caster_selection_check' 'retired shadow selection absent'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'
             Invoke-AlloyClientCheck 'scene_sky_check' 'Alloy scene sky inputs verified'
             Invoke-AlloyClientCheck 'sky_alpha_check' 'Alloy sky alpha inputs verified'
@@ -241,6 +242,7 @@ if ($TilePixels -or $ModelLifetime) {
                 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $out 'weather_inputs.json'
                 & node "$project/tools/alloy/weather_inputs.mjs" --output $env:NWNANALOG_WEATHER_INPUTS
                 if ($LASTEXITCODE) { throw 'Failed to produce Chapter 1 area weather messages.' }
+                Invoke-AlloyClientCheck 'area_direction_check' 'Alloy area direction inputs verified'
                 Invoke-AlloyClientCheck 'weather_delivery_check' 'Chapter 1 weather delivery verified'
                 Invoke-AlloyClientCheck 'weather_inputs_check' 'Alloy weather inputs verified'
                 Invoke-AlloyClientCheck 'rain_cover_check' 'Alloy rain cover verified'

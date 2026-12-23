@@ -15,7 +15,6 @@ const MaterialDetail := preload("res://systems/native_render/material_detail_sta
 const ParticleKernel=preload("res://systems/native_render/particle_kernel.gd")
 const Facelifts=preload("res://systems/native_data/stock_facelifts.gd")
 const SQLiteTrace=preload("res://systems/native_data/nwsync_reader.gd")
-const StockShadowAreaClock=preload("res://systems/native_render/stock_shadow_area_clock.gd")
 const GeneralWorkQueue=preload("res://systems/native_data/native_general_work.gd")
 const GeneralWorkBridge=preload("res://systems/native_data/native_general_work_bridge.gd")
 var stock_general_work: GeneralWorkQueue
@@ -85,7 +84,6 @@ var export_receipt_serial:=0
 var entity_api_binding: RefCounted
 var native_clock_runtime: RefCounted
 var _visibility_only_clock := false
-var _stock_shadow_projection_history: StockShadowAreaClock.ProjectionHistory
 const StockGobShadowSource := preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const StockDmScenePick := preload("res://systems/native_render/stock_dm_scene_pick.gd")
 var _stock_gob_shadow_source: StockGobShadowSource
@@ -143,8 +141,7 @@ func native_clock_startup()->void:
 		if FileAccess.file_exists(preferences_path):
 			config.load(preferences_path)
 		process_options = RenderSettings.stock_process_clock_config(config)
-	# Visibility and grass read the ordinary packaged scene snapshot. Passes
-	# that require the process timer retain their explicit capability checks.
+	# Visibility uses the ordinary packaged scene snapshot.
 	_visibility_only_clock = (live and process_options.is_empty()
 		and args.get("native-overhead-clocks", "") != "true" and ClockSource.packaged_available())
 	native_clock_runtime.configure(self, _visibility_only_clock or not process_options.is_empty(), process_options)
@@ -189,16 +186,11 @@ func configure_area_environment() -> void:
 		apply_flexible_mesh_wind()
 		apply_material_detail(render_settings.material_detail)
 		apply_focused_fixture_lights(render_settings.focused_fixture_lights)
-	# The stock area object keeps its threshold baseline when replacing its
-	# physical scene. The session owns that baseline across area generations.
-	if _stock_shadow_projection_history == null:
-		_stock_shadow_projection_history = StockShadowAreaClock.ProjectionHistory.new()
-	environment.stock_shadow_projection_history = _stock_shadow_projection_history
-	environment.stock_shadow_calendar_source = stock_shadow_calendar_snapshot.bind(
+	environment.direction_calendar_source = direction_calendar_snapshot.bind(
 		weakref(environment), weakref(world), epoch)
 
-func stock_shadow_calendar_snapshot(area_owner: WeakRef, world_owner: WeakRef, generation: int) -> Dictionary:
-	if (_visibility_only_clock or closing or generation != epoch or not is_instance_valid(environment) or area_owner.get_ref() != environment
+func direction_calendar_snapshot(area_owner: WeakRef, world_owner: WeakRef, generation: int) -> Dictionary:
+	if (closing or generation != epoch or not is_instance_valid(environment) or area_owner.get_ref() != environment
 			or not is_instance_valid(world) or world_owner.get_ref() != world or world.closed or world.retiring
 			or world.generation != generation or snapshot_transition_waiting() or native_clock_runtime == null
 			or not native_clock_runtime.ready or native_clock_runtime.current_frame != Engine.get_process_frames()
@@ -1212,8 +1204,6 @@ func run() -> void:
 	render_settings.sky_boxes_changed.connect(set_sky_boxes_enabled)
 	render_settings.show_blockers_changed.connect(func(enabled):
 		if is_instance_valid(world):world.set_show_blockers(enabled))
-	render_settings.creature_shadow_detail_changed.connect(func(value):
-		if native_visibility_runtime!=null:native_visibility_runtime.shadow_detail_changed(value))
 	host.set_meta("native_gore",render_settings.gore)
 	render_settings.gore_changed.connect(func(value):host.set_meta("native_gore",value))
 	render_pool.set_creature_environment_mapping(render_settings.creature_environment_mapping)
@@ -2571,7 +2561,6 @@ func reset_session() -> void:
 	pending_area_tile_lights.clear()
 	pending_resource_overrides.clear()
 	resource_override_catalog_ready = false
-	_stock_shadow_projection_history = null
 	pending_creator.clear()
 	loading_announced=false
 	if is_instance_valid(_alloy_renderer): _alloy_renderer.release_loading(not closing)

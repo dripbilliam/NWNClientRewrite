@@ -25,7 +25,7 @@
 #include <vector>
 
 #include "experimental/particle_pose_cache.hpp"
-#include "stock_shadow_light_selection.hpp"
+#include "particle_native_sort.hpp"
 #include "grass_bsp.hpp"
 
 namespace {

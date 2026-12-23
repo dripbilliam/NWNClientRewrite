@@ -23,7 +23,6 @@ const ReferenceAssets=preload("res://systems/native_render/reference_assets.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const PointWind=preload("res://systems/native_render/scene_point_wind.gd")
 const CreatureWind=preload("res://systems/native_render/native_creature_wind.gd")
-const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
 const ParticleMetrics=preload("res://systems/native_render/particle_metrics.gd")
 const SceneHit=preload("res://systems/native_render/projectile_scene.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
@@ -53,7 +52,6 @@ var _creature_wind_mode := CreatureWind.DEFAULT_MODE
 var _creature_wind_visibility: Callable
 var _creature_wind_client_mode: Callable
 var _creature_wind_gobs: Dictionary = {}
-var _environment_shadow_casters: EnvironmentShadowCasters
 var _creature_wind_order: Array[int] = []
 var _atmosphere_dust_observer: Callable
 var particle_metrics:=ParticleMetrics.new()
@@ -479,7 +477,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 		stock_quality_bound=pool.bind_stock_shader_quality_world(self)
 	var stock_legacy_mapped_bound: bool = not get_meta(&"alloy_world_output", false) and stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
-	references.environment_shadow_casters = _environment_shadow_casters
 	pool.bind_creature_environment_mapping_service(references.assets)
 	if not get_meta(&"alloy_world_output", false):
 		native_sky=preload("res://systems/native_render/sky_world.gd").new()
@@ -494,7 +491,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	terrain=Terrain.new(); terrain.use_terrain_batches=false; terrain.native_tile_order=true; add_child(terrain)
 	terrain.recover_invalid_visuals = recover_invalid_visuals
 	terrain.stock_shader_quality_pilot=stock_quality_bound or stock_legacy_mapped_bound
-	terrain.environment_shadow_casters = _environment_shadow_casters
 	if has_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE):
 		terrain.stock_tile_lod_preferences = get_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE)
 	var entry_position: Variant=entry.get("position")
@@ -523,7 +519,6 @@ func start_area_border() -> void:
 	# tiles/entities. Our asynchronous adaptation starts AFTER player+base-area
 	# admission so optional work cannot extend the playable-world loading gate.
 	borders=preload("res://systems/native_render/area_border_stream.gd").new();add_child(borders)
-	borders.environment_shadow_casters = _environment_shadow_casters
 	if has_priority_origin:borders.set_priority_origin(priority_origin)
 	borders.open_network(catalog,terrain.definition,{"enabled":tile_borders_enabled,"disabled":border_disabled},pool,[get_instance_id(),generation,area_id],cache_path)
 func preview_drive(id: int,flags: int,heading: int) -> Dictionary:
@@ -1379,32 +1374,6 @@ func configure_creature_wind(mode: int, visibility_phase: Callable, client_mode:
 	set_creature_wind_mode(mode)
 	for id in instances:
 		_register_creature_wind(int(id), instances[id])
-
-func configure_environment_shadows(enabled: bool, retained_source := false) -> bool:
-	if closed or retiring or is_instance_valid(terrain) or _environment_shadow_casters != null or base_draw_merge_enabled:
-		return false
-	var arguments := OS.get_cmdline_user_args()
-	if arguments.has("--base-scenery-templates=retained") or arguments.has("--static-scenery=merged") or arguments.has("--static-scenery=batched"):
-		return false
-	var candidate := EnvironmentShadowCasters.new()
-	if retained_source and not candidate.enable_retained_source():
-		return false
-	_environment_shadow_casters = candidate
-	_environment_shadow_casters.set_enabled(enabled)
-	return true
-
-func retained_environment_shadow_packet(lights: EnvironmentShadowCasters.AreaLight.FrameInput, builder_id: int,
-		first_id: int, visible_tiles: PackedInt32Array, near: Plane, far: Plane, flip: bool) -> Dictionary:
-	if (closed or retiring or _environment_shadow_casters == null or lights == null
-		or lights.world_id != get_instance_id() or lights.generation != generation):
-		return {}
-	return _environment_shadow_casters.retained_packet(lights, builder_id, first_id, visible_tiles, near, far, flip)
-
-func set_environment_shadows_enabled(enabled: bool) -> bool:
-	if closed or retiring or _environment_shadow_casters == null:
-		return false
-	_environment_shadow_casters.set_enabled(enabled)
-	return true
 
 func set_creature_wind_mode(mode: int) -> void:
 	if mode in [CreatureWind.OFF, CreatureWind.PLAYER, CreatureWind.VISIBLE_CREATURES]:
@@ -2516,7 +2485,6 @@ func _profile_process(delta: float) -> void:
 			stats.entry_prefetch_objects=int(stats.get("entry_prefetch_objects",0))+static_objects.size()
 		var owner:=Objects.new();owner.publication_keys=static_keys;owner.admission_parent=self
 		owner.recover_invalid_visuals = recover_invalid_visuals
-		owner.environment_shadow_casters = _environment_shadow_casters
 		owner.entry_publication_allowed=can_publish_entry_object.bind(-1)
 		if entry_prop_upgrade_trace:
 			for object in static_objects:
@@ -2619,7 +2587,6 @@ func base_scenery_stream(objects: Array,before_control: bool):
 		stats.base_owner_reuse_refusals=int(stats.get("base_owner_reuse_refusals",0))+1
 		close_retained_base_owner()
 	var owner:=Objects.new()
-	owner.environment_shadow_casters = _environment_shadow_casters
 	owner.recover_invalid_visuals = recover_invalid_visuals
 	owner.continuous_base_stream=continuous_base_stream
 	owner.maximum_continuous_rows=reservation_limit
@@ -3091,8 +3058,6 @@ func begin_retirement() -> void:
 	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
-	if _environment_shadow_casters != null:
-		_environment_shadow_casters.retire()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
 	if is_instance_valid(trap_presentation): trap_presentation.retire()
 	if is_instance_valid(base_draw_merge):base_draw_merge.retire_scope()
@@ -3221,8 +3186,6 @@ func close() -> void:
 	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
-	if _environment_shadow_casters != null:
-		_environment_shadow_casters.retire()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
 	if is_instance_valid(trap_presentation): trap_presentation.retire()
 	if is_instance_valid(focus_lighting): focus_lighting.close()

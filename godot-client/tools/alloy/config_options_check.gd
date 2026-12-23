@@ -60,6 +60,8 @@ func _run() -> void:
 	seed.set_value("graphics.weather-surfaces", "enabled", true)
 	seed.set_value("graphics.weather-surfaces", "low-cost", true)
 	seed.set_value("graphics.shadows", "max-casting-lights", 4)
+	seed.set_value("graphics.shadows.environment", "enabled", false)
+	seed.set_value("rendering", "creature_shadow_detail", 1)
 	seed.set_value("graphics.shadows", "forward-filter-quality", 3)
 	seed.set_value("graphics.shadows", "point-distance", 175.0)
 	seed.set_value("graphics.experimental", "render-grass-sorted", false)
@@ -99,6 +101,16 @@ func _run() -> void:
 			and not draft.setters.has("stock_grass_sorted") and not owner.stock_edit_originals.has("stock_grass_sorted")
 			and not Settings.StockGraphicsPresets.MEMBERS.has("graphics.experimental.render-grass-sorted"),
 			"Unsupported grass sorting still registered")
+	for key in ["stock_environment_shadows", "creature_shadow_detail"]:
+		_expect(not fields.has(key) and not draft.defaults.has(key) and not draft.setters.has(key)
+				and not owner.stock_edit_originals.has(key), "Retired shadow control " + key)
+	_expect(owner.creature_shadow_detail == 1 and not owner.has_signal("creature_shadow_detail_changed")
+			and not owner.has_method("bind_stock_creature_shadow_scope") and not owner.has_method("bind_stock_environment_shadows"),
+			"Primary visibility detail was lost or a retired shadow receiver remains")
+	for preset in Settings.StockGraphicsPresets.IDS:
+		var changes := Settings.StockGraphicsPresets.changes(preset)
+		_expect(not changes.has("graphics.shadows.environment.enabled") and not changes.has("graphics.shadows.creatures.mode")
+				and changes.has("graphics.shadows.max-casting-lights"), "Incorrect preset shadow controls")
 	for key in ["weather_surfaces_enabled", "weather_surfaces_low_cost"]:
 		_expect(not fields.has(key) and not fields.has("client/" + key) and not draft.defaults.has(key)
 				and not draft.setters.has(key) and not owner.stock_edit_originals.has(key),
@@ -203,6 +215,8 @@ func _run() -> void:
 			and seed.get_value("graphics.experimental", "render-grass-sorted", true) == false
 			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming")
 			and seed.get_value("graphics.shadows", "forward-filter-quality") == 3
+			and seed.get_value("graphics.shadows.environment", "enabled", true) == false
+			and seed.get_value("rendering", "creature_shadow_detail", -1) == 1
 			and seed.get_value("graphics.shadows", "point-distance") == 175.0,
 			"Saving CX options modified retired preferences")
 	if not _failed: print("Local settings verified ", fields.size(), " declarations, cancel, stale identity, reject and commit")
