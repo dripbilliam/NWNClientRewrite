@@ -19,7 +19,6 @@ const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy
 const TerrainBatches = preload("res://systems/native_render/terrain_batches.gd")
 const StaticSceneryBatches = preload("res://systems/native_render/static_scenery_batches.gd")
 const StaticSceneryMerge = preload("res://systems/native_render/static_scenery_merge.gd")
-const TileLights = preload("res://systems/native_render/tile_lights.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
 const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
@@ -173,8 +172,7 @@ var publication_budget_ms := 3.0
 var maximum_tiles_per_frame := 0 #0 uses the existing time/shared-pool budget; positive values cap units.
 var diagnostics := {}
 
-# The definition and LightColor table finish independently. Both normal
-# publication and CX consume the palette for this placement on first use.
+# The area and LightColor table arrive independently. Resolve each CX placement on first use.
 var _tile_palettes := {}
 var _alloy_generation := -1
 var _alloy_cursor := 0
@@ -194,12 +192,6 @@ func _set_alloy_tile_lights(index: int, colors: Array) -> String:
 func _set_alloy_tile_flames(index: int, source1: int, source2: int) -> String:
 	return ClassDB.class_call_static(&"NwnAlloy", &"set_tile_flames", _alloy_generation, index, source1, source2)
 
-func _godot_tile_lights(index: int, instance: Node3D) -> Dictionary:
-	if _alloy_world() or _alloy_generation >= 0: return {}
-	var tile: Dictionary = definition.tiles[index]
-	return {"index":index, "model":tile.model, "indices":tile.main_lights.duplicate(),
-		"lights":TileLights.apply(instance, tile.model, _tile_colors(index))}
-
 func apply_tile_light_changes(changes: Array) -> String:
 	if closed or is_queued_for_deletion() or definition.is_empty():
 		return "No active terrain for tile lights"
@@ -207,7 +199,6 @@ func apply_tile_light_changes(changes: Array) -> String:
 	if is_instance_valid(world) and (world.is_queued_for_deletion() or world.get("closed") == true \
 			or world.get("retiring") == true or (world.get("terrain") != null and world.get("terrain") != self)):
 		return "Retired terrain for tile lights"
-	var native := _alloy_world() or _alloy_generation >= 0
 	if _alloy_generation >= 0 and is_instance_valid(world) and world.get("generation") != null \
 			and (not _alloy_world() or world.get("generation") != _alloy_generation):
 		return "Stale Alloy tile light generation"
@@ -221,7 +212,7 @@ func apply_tile_light_changes(changes: Array) -> String:
 		var changed: bool = main != tile.main_lights
 		# The native placement cursor and the CPU collision grid can advance
 		# independently. Pending cells receive both pairs at placement.
-		if native and index < _alloy_cursor:
+		if index < _alloy_cursor:
 			if _alloy_generation < 0: return "Missing active Alloy tile generation"
 			if changed:
 				if light_table.get("orderedRows", []).is_empty(): return "Missing active Alloy tile palette"
@@ -235,14 +226,6 @@ func apply_tile_light_changes(changes: Array) -> String:
 		Definition.set_tile_lights(tile, edit)
 		if not changed: continue
 		_tile_palettes.erase(index)
-		if native or use_terrain_batches or not instances.has(index): continue
-		var instance: Node3D = instances[index]
-		if not is_instance_valid(instance) or instance.is_queued_for_deletion(): continue
-		var record := _godot_tile_lights(index, instance)
-		for slot in diagnostics.tile_lights.size():
-			if diagnostics.tile_lights[slot].index == index:
-				diagnostics.tile_lights[slot] = record
-				break
 	return ""
 
 func _reset_tile_inputs() -> void:
@@ -419,7 +402,6 @@ func open_source(catalog, area_name: String, shared_pool, cache_path: String, ne
 	definition_wait={"catalog":catalog.fork(),"name":area_name,"generation":generation,"network_area":network_area,
 		"alloy_tile_inputs":is_instance_valid(world) and world.get_meta("alloy_world_output", false)}
 	diagnostics={"generation":generation,"name":area_name,"unique_models":0,"model_jobs":0,"worker_ms":0.0,"publish_ms":0.0,"publish_frames":0,"max_publish_ms":0.0,"max_tile_publish_ms":0.0,"template_ms":0.0,"clone_ms":0.0,"attach_ms":0.0,"batch_prepare_ms":0.0,"batches_published":0,"batched":use_terrain_batches,"templates_built":0,"templates_reused":0,"cache_hits":0,"limitations":[],"errors":[],"definition_thread":0}
-	diagnostics.tile_lights=[]
 	diagnostics.visual_omissions = {}
 	diagnostics.rejected_tile_textures = []
 	light_table_job=assets.request("lightcolor",2017,"2da")
@@ -580,13 +562,11 @@ func _commit_development_tiles(job: Dictionary) -> String:
 	var replacements: Array = job.replacements
 	job.replacements = []
 	bundles[job.name] = bundle
-	var new_light_rows: Dictionary = {}
 	for row_index in job.previous.size():
 		var row: Dictionary = job.previous[row_index]
 		var index: int = row.index
 		var previous: Node3D = row.model
 		var replacement: Node3D = replacements[row_index]
-		var tile: Dictionary = definition.tiles[index]
 		var order := previous.get_index()
 		replacement.transform = previous.transform
 		replacement.visible = previous.visible
@@ -604,10 +584,6 @@ func _commit_development_tiles(job: Dictionary) -> String:
 		move_child(replacement, order)
 		collision_index.put(replacement, collision_order)
 		if replacement.has_meta("native_scene_bounds"): replacement.set_meta("native_support_fixed_parts", true)
-		new_light_rows[index] = _godot_tile_lights(index, replacement)
-	for slot in diagnostics.tile_lights.size():
-		var index: int = diagnostics.tile_lights[slot].index
-		if new_light_rows.has(index): diagnostics.tile_lights[slot] = new_light_rows[index]
 	for row_index in job.previous.size():
 		var index: int = job.previous[row_index].index
 		var replacement: Node3D = replacements[row_index]
@@ -810,8 +786,6 @@ func _profile_process(_delta: float) -> void:
 			# graphs can change physical descendants and use live Part checks.
 			if not has_tile_gob and model.reference_graph==null and model.has_meta("native_scene_bounds"):
 				model.set_meta("native_support_fixed_parts",true)
-			if not _alloy_world() and _alloy_generation < 0:
-				diagnostics.tile_lights.append(_godot_tile_lights(int(row.index), model))
 			if tile_part_source_ready.has_connections():
 				tile_part_source_ready.emit(int(row.index), model, bundles[row.model].value, has_tile_gob)
 				if generation != row_generation: return

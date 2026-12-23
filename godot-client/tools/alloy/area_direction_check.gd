@@ -47,6 +47,16 @@ func _visit(visit: Dictionary, first: bool) -> void:
 	_expect(not world.has_method("configure_environment_shadows") and not world.has_method("retained_environment_shadow_packet")
 			and not environment.has_method("stage_stock_shadow_selection") and "_stock_shadow_clock" not in environment,
 			"old caster selection remains")
+	_expect(not environment.is_class("WorldEnvironment") and "sunlight" not in environment and "sky" not in environment
+			and not environment.has_method("set_shadow_tuning"), "Godot area renderer still connected")
+	var diagnostic: Dictionary = environment.lighting_diagnostic()
+	var direction: Vector3 = environment.area_to_light()
+	_expect(diagnostic.configured and diagnostic.native_lighting.owner == "Alloy" and not diagnostic.native_lighting.submitted
+			and diagnostic.sun.direction == [direction.x,direction.y,direction.z] and diagnostic.ambient.color == environment.sample.ambient
+			and diagnostic.fog.color == environment.sample.fog and is_equal_approx(environment.camera.far,environment.range_state.far),
+			"area diagnostics and gameplay camera do not match the pending CX inputs")
+	diagnostic.ambient.color[0] += 1.0
+	_expect(diagnostic.ambient.color != environment.sample.ambient, "diagnostic changed the live area")
 	if first:
 		_expect(environment.area_to_light() == Vector3.RIGHT, "queued sun")
 		_send_direction(0, Vector3.UP, 0.0)

@@ -1164,10 +1164,23 @@ static func _camera_matches(frame: Dictionary, view: Transform3D, fov: float) ->
 		and axes.x.distance_to(view.basis.x) < 0.0001 and axes.y.distance_to(view.basis.y) < 0.0001 \
 		and axes.z.distance_to(view.basis.z) < 0.0001
 
+func _native_lighting_only(focus, clock: Node) -> bool:
+	if not is_instance_valid(focus) or not is_instance_valid(clock): return false
+	var inputs: Dictionary = focus.input_registry_snapshot()
+	return (not focus.has_method("enable_history") and not focus.has_method("disable_history")
+			and not focus.has_method("history_frame") and not focus.has_method("set_blind_lights")
+			and not focus.has_method("only_light_owner") and not focus.has_method("set_stock_full_light_sink")
+			and not focus.has_method("set_stock_legacy_water_sink") and "blind_light_owner" not in focus
+			and "history" not in focus and "history_result" not in focus and "history_environment" not in focus
+			and not clock.is_class("WorldEnvironment") and "sky" not in clock and "sunlight" not in clock
+			and not clock.has_method("apply_native_area_light") and not clock.has_method("stock_full_light_area_inputs")
+			and not clock.has_method("stock_legacy_water_area_inputs")
+			and inputs.operations.polls == 0 and inputs.operations.errors == 0
+			and inputs.reason.is_empty() and not inputs.has("error") and not inputs.counts.has("error")
+			and not inputs.get("typed_reader", {}).has("error"))
+
 func _fog_matches(frame: Dictionary) -> bool:
-	var source = session.world.focus_lighting
-	if not is_instance_valid(source) or source.history_environment == null: return false
-	var env = source.history_environment.get_ref()
+	var env = session.environment
 	if not is_instance_valid(env) or env.range_state.is_empty() or env.sample.is_empty(): return false
 	var limits: Dictionary = env.range_state
 	var rgb: Array = env.sample.fog
@@ -1969,12 +1982,11 @@ func _process(_delta: float) -> void:
 				if not result.hudFocus.admitted.has(session.epoch):
 					result.hudFocus.admitted.append(session.epoch)
 					_record()
-			if is_instance_valid(session.environment.sunlight):
-				_fail("Godot sun active during Alloy output")
+			if not _native_lighting_only(world.focus_lighting, session.environment):
+				_fail("Godot lighting still active or native input registry failed")
 				return
 			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
 					or is_instance_valid(world.model_environment) or "gamma_controller" in session \
-					or world.focus_lighting.history != null or world.focus_lighting.input_registry_snapshot().operations.polls != 0 \
 					or world.has_meta("native_point_shadow_budget") or "stock_grass_source_requested" in world \
 					or "stock_grass_world" in world or world.has_method("grass_parting_roots") \
 					or is_instance_valid(world.material_reflection_probe) \
@@ -2151,7 +2163,7 @@ func _process(_delta: float) -> void:
 			current.entryPresented = session.loading_screen.epoch == session.epoch and session.loading_screen.milestones.get("presented", false)
 			current.fogVerified = true
 			current.cameraChecks = _shadow_samples
-			var flags := int(session.world.focus_lighting.history_environment.get_ref().source.fields["8"])
+			var flags := int(session.environment.source.fields["8"])
 			var wind: Array = session.world.point_wind.parameters.wind
 			var lighting: Dictionary = current.lighting
 			if _start_world_ms < 0 or lighting.timeOfDay == _start_world_ms \

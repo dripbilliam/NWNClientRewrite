@@ -7,23 +7,14 @@ func _initialize() -> void:
 		push_error("Cannot load the native kernel")
 		quit(1)
 		return
-	var history: Object = ClassDB.instantiate("NwnLightHistory")
-	var request := {"enhanced":true, "request_stock_shadow_selection":true, "request_stock_shadow_build_flags":true}
-	for op in [0,2]:
-		var reply: Dictionary = history.call("dispatch", op, request)
-		if reply.has("error") or reply.has("stock_shadow_selection_version") or reply.has("stock_shadow_build_flags_version"):
-			push_error("old selector " + str(reply))
-			quit(1)
-			return
-	var arm: Dictionary = history.call("dispatch", 5, {})
-	if arm.get("error") != "Unknown native light history operation" or arm.has("armed"):
-		push_error("retired operation " + str(arm))
+	if ClassDB.class_exists("NwnLightHistory") or not ClassDB.class_has_method("NwnParticleKernel","animation_keys_valid"):
+		push_error("Wrong native kernel or duplicate light selector")
 		quit(1)
 		return
-	var close: Dictionary = history.call("dispatch", 8, {})
-	if close.has("error"):
-		push_error("release " + str(close))
+	var valid: Variant = ClassDB.class_call_static("NwnParticleKernel","animation_keys_valid",PackedFloat32Array([0,1,2,3]),0,1,1,3)
+	if valid != true:
+		push_error("Active kernel rejected a valid animation key range")
 		quit(1)
 		return
-	print("Native light history opened and released, retired shadow selection absent and operation 5 rejected")
+	print("Native kernel executed, retired shadow selection absent and light history class removed")
 	quit(0)

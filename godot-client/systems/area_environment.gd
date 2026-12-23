@@ -1,14 +1,11 @@
-extends WorldEnvironment
+extends Node
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 
 const Core = preload("res://systems/area_environment_state.gd")
-const Surface=preload("res://systems/native_render/native_surface_state.gd")
-const LightPolicy=preload("res://systems/native_render/native_light_policy.gd")
 const TwoDA=preload("res://systems/native_data/two_da.gd")
 const AreaDirections := preload("res://systems/native_data/area_light_directions.gd")
 var camera: Camera3D
 var controller
-var sunlight: DirectionalLight3D
 var _alloy_output := false
 var _alloy_phase := -1
 var _alloy_curve := Vector3.INF
@@ -16,12 +13,9 @@ var _alloy_range: Dictionary = {}
 var _alloy_sky: Dictionary = {}
 var _alloy_sky_requests := preload("res://systems/area_sky_requests.gd").new()
 var _alloy_sky_error := ""
-var native_enhanced_lighting:=false
 var native_surface_output:=false
 var lighting_world: WeakRef
 var source: Dictionary = {}
-var shadow_angle := 0.0
-var shadow_distance := 100.0
 var elapsed := 0.0
 var revision := -1
 var sample: Dictionary = {}
@@ -29,7 +23,6 @@ var range_state: Dictionary = {}
 var updates := 0
 var colors: Dictionary = {}
 var phase_updates := 0
-var sky
 var sky_boxes_enabled := true
 var weather = preload("res://systems/weather_state.gd").new()
 var weather_fades: Dictionary = {}
@@ -90,22 +83,7 @@ func _weather_elapsed(delta: float) -> int:
 	weather_clock_fraction -= milliseconds
 	return milliseconds
 
-func receive_sky(message: Dictionary) -> bool:
-	if _alloy_output: return false
-	var next = preload("res://systems/area_sky.gd").new()
-	next.native_surface_output=native_surface_output
-	add_child(next)
-	if not next.install(message):
-		push_warning(next.error)
-		next.free()
-		return false
-	if is_instance_valid(sky): sky.free()
-	sky = next
-	sky.camera = camera
-	if not source.is_empty() and not sample.is_empty(): sky.advance(source,elapsed,rgb(sample.fog))
-	return true
-
-func configure(metadata: Dictionary,room: Node) -> void:
+func configure(_metadata: Dictionary,room: Node) -> void:
 	lighting_world=weakref(room)
 	_alloy_output = bool(room.get_meta("alloy_world_output", false))
 	_alloy_phase = -1
@@ -116,30 +94,10 @@ func configure(metadata: Dictionary,room: Node) -> void:
 	_area_directions = AreaDirections.new()
 	_alloy_direction = Vector3.INF
 	_header_generation = -1
-	native_enhanced_lighting=room.get_meta("native_enhanced_lighting",false)
 	native_surface_output=room.get_meta("native_surface_output",false)
-	if _alloy_output: sky = null
-	elif room.has_meta("native_sky_owner"): sky=room.get_meta("native_sky_owner")
-	environment = Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color.BLACK
-	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_energy = 1.0
-	environment.ambient_light_sky_contribution = 0.0
-	# Exported Three colors are linear. Raw native area colors below are packed
-	# RGB inputs and must not undergo this conversion a second time.
-	if metadata.get("background") is Array and metadata.background.size() == 3:
-		environment.background_color = rgb(metadata.background).linear_to_srgb()
-	if metadata.get("ambient") is Array: environment.ambient_light_color = rgb(metadata.ambient).linear_to_srgb()
-	for light in metadata.get("lights",[]):
-		if light.get("areaPrimary",false):
-			var node := room.find_child(str(light.name),true,false)
-			if node is DirectionalLight3D: sunlight = node
 	# After the camera and connection owners; no bridge/JS calls per frame.
 	process_priority = 90
 
-static func rgb(v: Array) -> Color: return Color(float(v[0]),float(v[1]),float(v[2]))
 static func packed(value: int) -> Array:
 	return [Core.f(float(value&255)/255.0),Core.f(float((value>>8)&255)/255.0),Core.f(float((value>>16)&255)/255.0)]
 
@@ -147,12 +105,7 @@ func set_sky_boxes_enabled(enabled: bool) -> void:
 	if sky_boxes_enabled==enabled: return
 	sky_boxes_enabled=enabled
 	if source.is_empty(): return
-	select_area_sky()
 	advance(0)
-
-func select_area_sky() -> void:
-	if not _alloy_output and is_instance_valid(sky) and sky.has_method("select_sky"):
-		sky.select_sky(int(source.fields.e0) if sky_boxes_enabled else 0)
 
 func receive(message: Dictionary) -> bool:
 	var next := int(message.get("revision",-1))
@@ -172,20 +125,8 @@ func receive(message: Dictionary) -> bool:
 		_area_directions = AreaDirections.new()
 		_alloy_direction = Vector3.INF
 		_header_generation = next_generation
-	select_area_sky()
 	colors = {"moonAmbient":packed(int(fields["98"])),"moonDiffuse":packed(int(fields["9c"])),"moonFog":packed(int(fields.a0)),"sunAmbient":packed(int(fields.b8)),"sunDiffuse":packed(int(fields.bc)),"sunFog":packed(int(fields.c0))}
 	sample.clear()
-	environment.fog_enabled = not native_surface_output
-	environment.fog_mode = Environment.FOG_MODE_DEPTH
-	environment.fog_light_energy = 1.0
-	environment.fog_density = 1.0
-	environment.fog_depth_curve = 1.0
-	environment.fog_height_density = 0.0
-	environment.fog_sun_scatter = 0.0
-	environment.fog_aerial_perspective = 0.0
-	if not _alloy_output and not is_instance_valid(sunlight):
-		sunlight = DirectionalLight3D.new(); sunlight.name = "NativeAreaSun"; add_child(sunlight)
-		set_shadow_tuning(shadow_distance, shadow_angle)
 	advance(0)
 	return true
 
@@ -208,53 +149,19 @@ func advance(delta: float) -> void:
 	var mode := "dawn" if cycle and period == 3 else "dusk" if cycle and period == 4 else "fixed"
 	if sample.is_empty() or not sample.complete:
 		sample = Core.phase_sample(colors,{"moon":fields.a4,"sun":fields.c4},mode,elapsed,Core.f(float(source.minutesPerHour)*60),fields["104"],night)
-		var fog := rgb(sample.fog)
-		# Godot decodes the color property into its linear framebuffer. The
-		# candidate framebuffer instead carries native gamma-space values.
-		environment.background_color = fog.linear_to_srgb() if native_surface_output else fog
-		environment.ambient_light_color = rgb(sample.ambient)
-		if native_enhanced_lighting: preload("res://systems/native_render/native_light_palette.gd").ambient(preload("res://systems/native_render/native_light_policy.gd").linear_rgb(sample.ambient))
-		environment.fog_light_color = fog
-		if not _alloy_output: _apply_sun(fields)
 		phase_updates += 1
 	var room=lighting_world.get_ref() if lighting_world!=null else null
 	var reference: WeakRef=room.get_meta("native_focus_light_owner") if is_instance_valid(room) and room.has_meta("native_focus_light_owner") else null
 	var focus_owner=reference.get_ref() if reference!=null else null
 	if is_instance_valid(focus_owner):
 		focus_owner.set_area(sample.ambient,sample.diffuse)
-		focus_owner.history_camera=weakref(camera); focus_owner.history_environment=weakref(self)
 		if is_instance_valid(controller): focus_owner.focus=controller.target
 	var distance: float = float(controller.distance) if is_instance_valid(controller) else 20.0
 	if is_instance_valid(controller) and controller.follow_state != null: distance = controller.follow_state.state.distance
 	range_state = Core.fog_range(camera.near,fields["108"],distance,sample.amount,int(fields.e0) != 0,sky_boxes_enabled)
-	if _alloy_output:
-		# Keep the gameplay visibility radius and picking frustum current.
-		# Alloy owns the area light, geometry fog, and shadow cascades.
-		if is_instance_valid(focus_owner): focus_owner.history_radius = range_state.end
-		if camera.far != range_state.far: camera.far = range_state.far
-		updates += 1
-		return
-	# Original Scene::DoFog replaces only the geometry fog RGB while m_pOnlyGob
-	# is set. The clear color and sky/horizon still use the area's authored RGB.
-	var blind: bool=is_instance_valid(focus_owner) and focus_owner.only_light_owner()!=0
-	var geometry_fog:=Color.BLACK if blind else rgb(sample.fog)
-	if environment.fog_light_color!=geometry_fog: environment.fog_light_color=geometry_fog
-	if native_surface_output and is_instance_valid(room):
-		Surface.publish(room, Vector3(geometry_fog.r, geometry_fog.g, geometry_fog.b),
-			true, range_state.start, range_state.end)
-	if is_instance_valid(focus_owner): focus_owner.history_radius=range_state.end
-	# Godot setters maintain begin<=end, including when the new interval is
-	# wholly before/after the previous one. Native negative starts are retained.
-	if range_state.start != environment.fog_depth_begin or range_state.end != environment.fog_depth_end:
-		if range_state.start > environment.fog_depth_end: environment.fog_depth_end = range_state.end
-		environment.fog_depth_begin = range_state.start
-		environment.fog_depth_end = range_state.end
-	if sky_boxes_enabled and is_instance_valid(sky):
-		sky.camera=camera
-		sky.advance(source,elapsed,rgb(sample.fog))
-	if native_surface_output and is_instance_valid(room) and room.get_meta("native_cx_particles",false):
-		_publish_cx_particle_fog(room,blind)
-	if camera.far!=range_state.far: camera.far=range_state.far
+	# Keep the gameplay visibility radius and picking frustum current.
+	# Alloy owns the area light, geometry fog, and shadow cascades.
+	if camera.far != range_state.far: camera.far = range_state.far
 	updates += 1
 
 # SkyBox is a physical row in the session's table. Visibility is a separate
@@ -360,133 +267,6 @@ func publish_alloy_environment(room: Node, generation: int) -> String:
 		_alloy_range = range_state
 	return ""
 
-func _publish_cx_particle_fog(room: Node,blind: bool) -> void:
-	var focus: Dictionary=room.shadow_focus() if room.has_method("shadow_focus") else {}
-	var player: Vector3=focus.get("position",Vector3.ZERO)
-	var radial: bool=focus.get("source","") in ["controlled-actor","controlled-pose"]
-	var origin:=Vector4(player.x,player.y,player.z,1.0 if radial else 0.0)
-	var height:=maxf(0.0,environment.fog_height_density)
-	var layer:=Vector4(height,environment.fog_height if height>0.0 else player.y,0.0,1.0)
-	var has_sky: bool=is_instance_valid(sky) and sky.has_method("cx_fog_sky_color")
-	var sky_color: Vector4=sky.cx_fog_sky_color() if has_sky and not blind else Vector4.ZERO
-	var sun:=Vector4.ZERO
-	var sun_color:=Vector4.ZERO
-	if sky_color.w>0.0 and is_instance_valid(sunlight) and sunlight.light_energy>0.0:
-		var direction:=sunlight.global_basis.z.normalized()
-		sun=Vector4(direction.x,direction.y,direction.z,8.0)
-		var diffuse:=LightPolicy.linear_rgb(sample.diffuse)
-		if native_enhanced_lighting:
-			var current:=sunlight.light_color.srgb_to_linear()
-			diffuse=Vector3(current.r,current.g,current.b)
-		sun_color=Vector4(diffuse.x,diffuse.y,diffuse.z,0.0)*0.35
-	Surface.publish_cx(room,origin,sky_color,layer,sun,sun_color)
-
-func apply_native_area_light(ambient: Vector3,diffuse: Vector3) -> void:
-	# Native history supplies already converted raw-color * fade. Preserve sun
-	# direction, shadows and fog; only the two independent RGB channels change.
-	preload("res://systems/native_render/native_light_palette.gd").ambient(ambient)
-	if is_instance_valid(sunlight):
-		var next_color:=Color(diffuse.x,diffuse.y,diffuse.z).linear_to_srgb()
-		if sunlight.light_color!=next_color: sunlight.light_color=next_color
-
-func set_stock_legacy_lighting_enabled(world: Node3D, enabled: bool) -> bool:
-	if not is_instance_valid(world) or lighting_world==null or lighting_world.get_ref()!=world \
-		or not native_surface_output or sample.is_empty() or source.is_empty() or _header_generation!=world.generation:
-		return false
-	if native_enhanced_lighting==not enabled:return true
-	native_enhanced_lighting=not enabled
-	if native_enhanced_lighting:
-		var palette=preload("res://systems/native_render/native_light_palette.gd")
-		palette.ambient(LightPolicy.linear_rgb(sample.ambient))
-	if not _alloy_output: _apply_sun(source.fields)
-	return true
-
-func stock_full_light_area_inputs(world_id: int,generation: int,eye: Camera3D,ambient: Vector3,diffuse: Vector3) -> Dictionary:
-	# Probe the actual admitted world header and current AreaEnvironment sample.
-	# The timed Sun/Moon transition still has a separate unverified publisher.
-	if not native_enhanced_lighting or environment==null: return {}
-	if _header_generation!=generation: return {}
-	var room: Node=lighting_world.get_ref() if lighting_world!=null else null
-	if not is_instance_valid(room) or not room.is_inside_tree() or room.get_instance_id()!=world_id: return {}
-	if room.get("closed") or room.get("retiring") or room.get("generation")!=generation: return {}
-	if sample.is_empty() or not is_instance_valid(camera) or eye!=camera or not is_instance_valid(sunlight) or sunlight.light_energy<=0.0: return {}
-	var view:=eye.get_camera_transform().affine_inverse()
-	# The ordinary world Scene owns the compatibility floor separately from
-	# area ambient. Its BSP construction initializes it to black; GUI scenes
-	# have a distinct SetAmbient caller and cannot enter this scope.
-	var frame: Dictionary={"world_id":world_id,"generation":generation,"phase":0,"gamma":true,"fog_disabled":not environment.fog_enabled,
-		"ambient":ambient,"diffuse":diffuse,"direction_view":view.basis*sunlight.global_basis.z,
-		"scene_color":Vector3.ZERO,"view":view}
-	if native_surface_output:
-		if not room.get("stock_shader_quality_surface_pilot") or not Surface.authoritative(room): return {}
-		var fog_packet:=Surface.packet(room)
-		if fog_packet.size()!=8: return {}
-		frame.fog_disabled=fog_packet[7]==0.0
-		if not frame.fog_disabled:
-			frame.fog_range=Vector2(fog_packet[4],fog_packet[5])
-			frame.fog_color=Vector3(fog_packet[0],fog_packet[1],fog_packet[2])
-			frame.fog_far_adjustment=Core.f(frame.fog_range.y-eye.far)
-		return frame
-	if environment.fog_enabled:
-		if not range_state.has("start") or not range_state.has("end"): return {}
-		var limits:=Vector2(range_state.start,range_state.end)
-		if not limits.is_finite() or limits.y<=limits.x: return {}
-		var fog:=environment.fog_light_color
-		frame.fog_color=Vector3(fog.r,fog.g,fog.b)
-		frame.fog_range=limits
-		frame.fog_far_adjustment=Core.f(limits.y-eye.far)
-	return frame
-
-func stock_legacy_water_area_inputs(world_id: int, generation: int, eye: Camera3D, area_fades: Array,
-		fade_channel: int = 0) -> Dictionary:
-	if native_enhanced_lighting or environment == null or _header_generation != generation:
-		return {}
-	if fade_channel not in [0,1]: return {}
-	var room: Node = lighting_world.get_ref() if lighting_world != null else null
-	if (not is_instance_valid(room) or not room.is_inside_tree() or room.get_instance_id() != world_id
-		or room.get("closed") or room.get("retiring") or room.get("generation") != generation
-		or sample.is_empty() or not is_instance_valid(eye) or eye != camera or not is_instance_valid(sunlight)
-		or area_fades.size() != 2):
-		return {}
-	var colors_out: Array[Vector3] = []
-	for index in 2:
-		var row: Variant = area_fades[index]
-		if not row is Array or row.size() != 2 or not (row[fade_channel] is float or row[fade_channel] is int):
-			return {}
-		var fade := float(row[fade_channel])
-		if not is_finite(fade) or fade < 0.0 or fade > 1.0:
-			return {}
-		var raw: Array = sample.ambient if index == 0 else sample.diffuse
-		colors_out.append(Vector3(raw[0], raw[1], raw[2]) * fade)
-	var view := eye.get_camera_transform().affine_inverse()
-	var frame := {"ambient": colors_out[0], "diffuse": colors_out[1], "scene_color": Vector3.ZERO,
-		"direction_view": view.basis * sunlight.global_basis.z, "fog_disabled": not environment.fog_enabled,
-		"view": view}
-	if native_surface_output:
-		if not Surface.authoritative(room):
-			return {}
-		var fog_packet := Surface.packet(room)
-		if fog_packet.size() != 8:
-			return {}
-		frame.fog_disabled = fog_packet[7] == 0.0
-		if not frame.fog_disabled:
-			frame.fog_range = Vector2(fog_packet[4], fog_packet[5])
-			frame.fog_color = Vector3(fog_packet[0], fog_packet[1], fog_packet[2])
-	elif not frame.fog_disabled:
-		if not range_state.has("start") or not range_state.has("end"):
-			return {}
-		frame.fog_range = Vector2(range_state.start, range_state.end)
-		var fog := environment.fog_light_color
-		frame.fog_color = Vector3(fog.r, fog.g, fog.b)
-	return frame
-
-func set_shadow_tuning(distance: float, angle: float) -> void:
-	shadow_distance = distance
-	shadow_angle = angle
-	if is_instance_valid(sunlight):
-		sunlight.directional_shadow_max_distance = distance
-		sunlight.light_angular_distance = angle
-
 func receive_area_direction(room: Node, generation: int, role: int, direction: Vector3, seconds: float) -> bool:
 	if not _alloy_output or generation < 0 or generation != _header_generation or source.is_empty() \
 			or not is_instance_valid(room) or lighting_world == null or lighting_world.get_ref() != room \
@@ -502,37 +282,19 @@ func area_to_light() -> Vector3:
 	var role := AreaDirections.Role.MOON if sample.isNight else AreaDirections.Role.SUN
 	return _area_directions.get_direction(role, _authored_direction(role))
 
-func _apply_sun(fields: Dictionary) -> void:
-	var moon: bool = sample.isNight
-	var raw := area_to_light()
-	var direction := Vector3(raw.x,raw.z,-raw.y)
-	if not direction.is_zero_approx():
-		var z := direction.normalized()
-		sunlight.global_basis = Basis.looking_at(-z,Vector3.RIGHT if absf(z.dot(Vector3.UP)) > .999 else Vector3.UP)
-	# No guessed light direction for old packets that omit the direction.
-	sunlight.light_color = rgb(sample.diffuse)
-	if native_enhanced_lighting:
-		var value: Vector3=preload("res://systems/native_render/native_light_policy.gd").linear_rgb(sample.diffuse)
-		sunlight.light_color=Color(value.x,value.y,value.z).linear_to_srgb()
-	sunlight.light_energy = 1.0 if not direction.is_zero_approx() else 0.0
-	sunlight.shadow_enabled = bool(fields.a8 if moon else fields.c8)
-	sunlight.shadow_opacity = sample.shadow
-
 func snapshot() -> Dictionary:
-	var result: Dictionary={"revision":revision,"updates":updates,"phaseUpdates":phase_updates,"elapsed":elapsed,"sample":sample.duplicate(true),"range":range_state.duplicate(true),"fog":environment.fog_enabled,"native_surface_output":native_surface_output,"native_fog":Surface.snapshot() if native_surface_output else {},"background":[environment.background_color.r,environment.background_color.g,environment.background_color.b],"sky":sky.snapshot() if is_instance_valid(sky) else null,"weather":weather.snapshot() if not _alloy_weather_source.is_empty() else null}
-	return result
+	return {"revision":revision,"updates":updates,"phaseUpdates":phase_updates,"elapsed":elapsed,
+		"sample":sample.duplicate(true),"range":range_state.duplicate(true),
+		"sky":_alloy_sky.duplicate(true),"weather":weather.snapshot() if not _alloy_weather_source.is_empty() else null}
 
 func lighting_diagnostic() -> Dictionary:
-	# Read cached renderer properties only: no GPU readback, scene mutation,
-	# resource requests or light/quality overrides during a user's live session.
-	if environment==null: return {"configured":false}
-	var ambient:=environment.ambient_light_color;var fog:=environment.fog_light_color
-	var result:={"configured":true,"revision":revision,"source":source.duplicate(true),"sample":sample.duplicate(true),"ambient":{"color":[ambient.r,ambient.g,ambient.b],"energy":environment.ambient_light_energy,"source":environment.ambient_light_source},"fog":{"enabled":environment.fog_enabled,"color":[fog.r,fog.g,fog.b],"begin":environment.fog_depth_begin,"end":environment.fog_depth_end},"sun":{"present":is_instance_valid(sunlight)}}
-	result.native_lighting={"enabled":native_enhanced_lighting,"active_lamps":preload("res://systems/native_render/native_light_palette.gd").active.size(),"metadata_capacity":preload("res://systems/native_render/native_light_palette.gd").CAPACITY,"metadata_uploads":preload("res://systems/native_render/native_light_palette.gd").flushes,"metadata_overflows":preload("res://systems/native_render/native_light_palette.gd").overflows,"policy":"Enhanced native light/material candidate; Godot cluster/shadow owners retained"}
-	if is_instance_valid(camera) and camera.compositor!=null:
-		for effect in camera.compositor.compositor_effects:
-			if effect.has_method("snapshot") and effect.get_meta("native_final_color",false): result.native_lighting.gamma=effect.snapshot()
-	if is_instance_valid(sunlight):
-		var color:=sunlight.light_color;var axis:=sunlight.global_basis.z
-		result.sun={"present":true,"visible":sunlight.is_visible_in_tree(),"energy":sunlight.light_energy,"color":[color.r,color.g,color.b],"basis_z":[axis.x,axis.y,axis.z],"shadows":sunlight.shadow_enabled}
-	return result
+	# Report the same area facts supplied to CX. This is independent of GPU readback.
+	if not _alloy_output or source.is_empty() or sample.is_empty(): return {"configured":false}
+	var direction := area_to_light()
+	var fields: Dictionary = source.fields
+	return {"configured":true, "revision":revision,"source":source.duplicate(true),"sample":sample.duplicate(true),
+		"ambient":{"color":sample.ambient.duplicate()},
+		"fog":{"color":sample.fog.duplicate(),"amount":sample.amount,"begin":range_state.get("start"),"end":range_state.get("end")},
+		"sun":{"present":not direction.is_zero_approx(),"moon":sample.isNight,"color":sample.diffuse.duplicate(),
+			"direction":[direction.x,direction.y,direction.z],"shadows":bool(fields.a8 if sample.isNight else fields.c8)},
+		"native_lighting":{"owner":"Alloy","generation":_header_generation,"submitted":_alloy_phase == phase_updates and _alloy_direction == direction}}

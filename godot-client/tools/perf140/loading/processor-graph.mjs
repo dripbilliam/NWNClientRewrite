@@ -17,7 +17,7 @@ const MODEL_KINDS=['static-model','actor-model','gui-icon-v1'];
 const KERNEL='.cache/native-kernel/nwn-particle-kernel.dll';
 // These registrations were checked in native/particle_kernel.cpp and its
 // included owner headers. Never guess a library for a new Nwn* class name.
-const KERNEL_CLASSES=new Set(['NwnLightHistory','NwnModelPoseStorage','NwnParticleClock','NwnParticlePoseLease','NwnVisualRandom','NwnParticleCounters','NwnParticleFrameGroup','NwnParticleKernel','NwnParticleOwner','NwnParticlePresentation','NwnParticleStreamRender','NwnParticleUpload','NwnParticleUploadBatch','NwnSceneGeometry','NwnSceneIndex','NwnSceneModel','NwnWindManager']);
+const KERNEL_CLASSES=new Set(['NwnModelPoseStorage','NwnParticleClock','NwnParticlePoseLease','NwnVisualRandom','NwnParticleCounters','NwnParticleFrameGroup','NwnParticleKernel','NwnParticleOwner','NwnParticlePresentation','NwnParticleStreamRender','NwnParticleUpload','NwnParticleUploadBatch','NwnSceneGeometry','NwnSceneIndex','NwnSceneModel','NwnWindManager']);
 const BUILTIN_BASES=new Set(['Object','RefCounted','Resource','Node','Node3D','MeshInstance3D','MultiMeshInstance3D','StaticBody3D','OmniLight3D','Light3D','ShaderMaterial','StandardMaterial3D','Material','Control','PanelContainer','CanvasLayer','SubViewport','SceneTree','CompositorEffect']);
 export function lex(source){
  const chars=source.split(''),strings=[];let index=0;

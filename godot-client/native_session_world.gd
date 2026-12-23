@@ -1128,7 +1128,6 @@ func run() -> void:
 	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
-	render_pool.stock_shader_quality_availability_changed.connect(render_settings.set_shader_quality_available)
 	render_settings.set_local_server_options_editable(args.get("offline-replay", "") != "true")
 	render_settings.configure_stock_plt_shaders()
 	render_settings.anisotropy_available = RenderSettings.Anisotropy.apply(root, render_settings.anisotropy)

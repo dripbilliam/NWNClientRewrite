@@ -425,8 +425,6 @@ func step(delta: float) -> void:
 		var reference: WeakRef=scope_root.get_meta("native_focus_light_owner") if scope_root.has_meta("native_focus_light_owner") else null
 		var owner=reference.get_ref() if reference!=null else null
 		if cx_records:
-			if is_instance_valid(owner):
-				input.cx_lighting = owner.cx_particle_lighting()
 			var cx_fog: Array=preload("res://systems/native_render/native_surface_state.gd").cx_packet(scope_root)
 			if not cx_fog.is_empty(): input.cx_fog=cx_fog
 		else:

@@ -252,7 +252,7 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	_expect(pool.unexpected.is_empty() and pool.stats.prepared_hidden_uses == 0 and pool.stats.prepared_mesh_uses == 0
 		and pool.stats.meshes_created == 0 and pool.stats.textures_created == 0 and pool.stats.materials_created == 0,
 		"render work reached collision path " + str(pool.unexpected) + " prepared hidden " + str(pool.stats.prepared_hidden_uses))
-	_expect(terrain._tile_lod == null and terrain.diagnostics.tile_lights.is_empty()
+	_expect(terrain._tile_lod == null and not terrain.diagnostics.has("tile_lights")
 		and not terrain.has_method("stock_grass_source") and "_stock_grass_source" not in terrain
 		and "stock_grass_source_requested" not in terrain
 		and not is_instance_valid(terrain.batcher) and not is_instance_valid(terrain.static_scenery_batches)

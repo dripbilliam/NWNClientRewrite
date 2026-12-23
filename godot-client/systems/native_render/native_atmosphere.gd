@@ -117,7 +117,7 @@ var _closed := false
 static func supported() -> bool:
 	return RenderingServer.get_current_rendering_method() == "forward_plus" and RenderingServer.get_rendering_device() != null
 
-func configure(environment_owner: WorldEnvironment) -> void:
+func configure(environment_owner: Node) -> void:
 	area = environment_owner
 	process_priority = 95
 
@@ -153,7 +153,7 @@ func _update(delta: float) -> void:
 		return
 	var focus: Dictionary = world.shadow_focus()
 	var position: Vector3 = focus.get("position", Vector3.INF)
-	if not position.is_finite() or int(focus.get("only_owner", 0)) != 0:
+	if not position.is_finite():
 		_suspend()
 		return
 
@@ -477,11 +477,7 @@ func _can_seed_dust(light: Node3D, world: Node3D) -> bool:
 	return true
 
 func _lamp_candidates(lighting: Node) -> Array[WeakRef]:
-	var members: Variant = lighting.get("members")
-	if not members is Dictionary:
-		return lighting.admitted_render_light_sources()
-	# The draw-history list can omit active authored lamps. Use the live
-	# registry, then apply source visibility and finite-lamp checks above.
+	var members: Dictionary = lighting.members
 	var sources: Array[WeakRef] = []
 	for entry: Dictionary in members.values():
 		sources.append(entry.light)

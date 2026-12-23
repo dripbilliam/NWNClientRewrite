@@ -35,10 +35,12 @@ New-Item -ItemType Directory -Path $kernelOutput -Force | Out-Null
 $kernelSource=Join-Path $kernelProject 'native/particle_kernel.cpp'
 Push-Location $kernelOutput
 try{
- & $kernelCompiler /nologo /O2 /fp:strict /EHsc /W4 /WX /std:c++17 /MD /LD /I $kernelApi $kernelSource /Fe:nwn-particle-kernel.dll /link /INCREMENTAL:NO
+ # MSVC uses absolute source paths to name lambdas and anonymous namespaces.
+ # Strip the checkout prefix so the pinned DLL is reproducible in a clean build.
+ & $kernelCompiler /nologo /Brepro "/d1trimfile:$kernelProject\" /O2 /fp:strict /EHsc /W4 /WX /std:c++17 /MD /LD /I $kernelApi $kernelSource /Fe:nwn-particle-kernel.dll /link /INCREMENTAL:NO /Brepro
  if($LASTEXITCODE-ne0){throw 'Native particle kernel build failed'}
 }finally{Pop-Location}
 $kernelHashes=@{}
 foreach($kernelFile in @($kernelSource,$kernelHeader,$kernelJson,$PSCommandPath,(Join-Path $kernelProject 'native/particle_kernel.gdextension'))+@(Get-ChildItem -LiteralPath (Join-Path $kernelProject 'native') -File -Recurse | Where-Object { $_.Extension -in @('.hpp','.inc') } | ForEach-Object FullName)){$kernelHashes[$kernelFile.Substring($kernelProject.Length+1).Replace('\','/')]=(Get-FileHash -LiteralPath $kernelFile -Algorithm SHA256).Hash.ToLowerInvariant()}
-@{compiler=$kernelVersion;flags='/O2 /fp:strict /EHsc /W4 /WX /std:c++17 /MD /LD';sources=$kernelHashes;api=$kernelAbi.header;engineSha256=(Get-FileHash -LiteralPath $kernelEngine -Algorithm SHA256).Hash.ToLowerInvariant();binarySha256=(Get-FileHash -LiteralPath (Join-Path $kernelOutput 'nwn-particle-kernel.dll') -Algorithm SHA256).Hash.ToLowerInvariant();scope='Native vertex kernel, experimental until original-output and guarded runtime checks pass'} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $kernelOutput 'build-manifest.json') -Encoding utf8
+@{compiler=$kernelVersion;flags='/Brepro /d1trimfile:<project>\ /O2 /fp:strict /EHsc /W4 /WX /std:c++17 /MD /LD /link /INCREMENTAL:NO /Brepro';sources=$kernelHashes;api=$kernelAbi.header;engineSha256=(Get-FileHash -LiteralPath $kernelEngine -Algorithm SHA256).Hash.ToLowerInvariant();binarySha256=(Get-FileHash -LiteralPath (Join-Path $kernelOutput 'nwn-particle-kernel.dll') -Algorithm SHA256).Hash.ToLowerInvariant();scope='Native vertex kernel, experimental until original-output and guarded runtime checks pass'} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $kernelOutput 'build-manifest.json') -Encoding utf8
 Write-Output 'Native particle kernel build PASS'

@@ -54,12 +54,13 @@ func _ok(error: String) -> bool:
 func _load_population() -> bool:
 	if not _area.is_empty() and not _ok(await Terrain.prepare(self, _world, _catalog, _area)): return false
 	if not await super._load_population(): return false
-	# Even an explicit history request must not install Godot's light selector.
 	var focus = _world.focus_lighting
-	focus.enable_history()
-	if not _check(not focus.set_blind_lights(_actor) and focus.history == null and focus.only_light_owner() == 0,
-			"blind light ownership or duplicate light history"): return false
-	return true
+	return _check(not focus.has_method("enable_history") and not focus.has_method("disable_history")
+			and not focus.has_method("history_frame") and not focus.has_method("set_blind_lights")
+			and not focus.has_method("only_light_owner") and not focus.has_method("set_stock_full_light_sink")
+			and not focus.has_method("set_stock_legacy_water_sink") and "blind_light_owner" not in focus
+			and "history" not in focus and "history_result" not in focus and "history_environment" not in focus,
+			"blind light ownership or duplicate light history")
 
 func _open_window() -> bool:
 	_presenter = Presenter.new()
@@ -346,11 +347,11 @@ func _sequence() -> void:
 func _retire_area() -> bool:
 	var light_state: Dictionary = _world.focus_lighting.snapshot()
 	var inputs: Dictionary = light_state.light_input_registry
-	if not _check(not light_state.history.enabled and light_state.history.steps == 0 and not inputs.history_enabled
-			and inputs.operations.polls == 0 and light_state.history.error.is_empty(),
-			"duplicate light selection at retirement"): return false
-	print("ALLOY world lighting ", _area, " Godot light history steps=", light_state.history.steps,
-		" registry polls=", inputs.operations.polls)
+	if not _check(inputs.operations.polls == 0 and inputs.operations.errors == 0
+			and inputs.reason.is_empty() and not inputs.has("error") and not inputs.counts.has("error")
+			and not inputs.get("typed_reader", {}).has("error"),
+			"Light registry failed or polled at retirement"): return false
+	print("ALLOY world lighting ", _area, " registry polls=", inputs.operations.polls)
 	var count := int(_presenter.stats().retired)
 	_presenter.retire(_world)
 	if not _ok(_presenter._fault): return false

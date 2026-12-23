@@ -72,12 +72,16 @@ test('Alloy and its live check use the font-enabled client and retain normal gam
  assert.deepEqual(forwarded([...trial,'--native-shadow-lights=4','--detailed-profiling=on']),forwarded(trial));
  const gui=require('./alloy/gui-runtime.json'),base=resolvePerformanceOptions(normal);
  assert.equal(base.renderCore.engineSha256,gui.sha256);
+ assert.match(gui.nativeKernelSha256,/^[a-f0-9]{64}$/);
+ assert.equal(base.renderCore.nativeKernelSha256,gui.nativeKernelSha256);
+ assert.notEqual(gui.nativeKernelSha256,require('./accepted-core-e-character-rig.json').nativeKernelSha256);
  assert.notEqual(gui.sha256,gui.baseSha256);
  assert.deepEqual(resolvePerformanceOptions(trial),base);
  assert.deepEqual(resolvePerformanceOptions([...normal,'--alloy-renderer']),base);
  const menu=resolvePerformanceOptions(['--menu-check','--alloy-renderer']);
  assert.equal(menu.runtime,'verified-native');
  assert.equal(menu.renderCore.enabled,false);
+ assert.equal(menu.renderCore.nativeKernelSha256,gui.nativeKernelSha256);
  assert.deepEqual(resolvePerformanceOptions(['--menu-check']),menu);
  assert.equal(resolvePerformanceOptions(['--menu-check','--native-headless']).runtime,'standard');
  for(const option of ['--alloy-renderer','--alloy-live-trial']){

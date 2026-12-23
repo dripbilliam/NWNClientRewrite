@@ -5,8 +5,6 @@ extends SceneTree
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
 const Definition := preload("res://systems/native_data/area_definition.gd")
 const Terrain := preload("res://systems/native_render/area_stream.gd")
-const Model := preload("res://systems/native_render/model_instance.gd")
-const Light := preload("res://systems/native_render/model_point_light.gd")
 var _failed := false
 var _completed := false
 
@@ -80,7 +78,7 @@ func _verify(catalog: Catalog) -> void:
 	_check(area.network_area.tiles[1].fields["2b"] == 17 and area.tiles[1].fields.wire_fields["29"] == 1
 		and area.area.Tile_List[1].Tile_MainLight2 == 1, "network tile fields diverged")
 	_check(str(native._development_tile_plan(area.tiles[1].model).get("error", "")).contains("Alloy")
-		and native._godot_tile_lights(1, null).is_empty(),
+		and not native.has_method("_godot_tile_lights") and not native.diagnostics.has("tile_lights"),
 		"Alloy admitted Godot terrain replacement")
 	native.close()
 	_check(not native.apply_tile_light_changes([{"x":0,"y":1,"main1":1}]).is_empty(), "closed terrain accepted colors")
@@ -91,30 +89,14 @@ func _verify(catalog: Catalog) -> void:
 		"Tile_List":[{"Tile_ID":50, "Tile_SrcLight2":0}]}, area.tileset)
 	if not _check(not authored.is_empty(), parser.failure): return
 	_check(authored.tiles[0].source_lights == [0,255], "incorrect ARE source defaults")
-	var ordinary := Terrain.new()
-	ordinary.definition = authored
-	ordinary.light_table = lights
-	ordinary.use_terrain_batches = false
-	var model := Model.new()
-	ordinary.add_child(model)
-	ordinary.instances[0] = model
-	# A focused pair of named light Parts exercises the independent Godot
-	# method. DensePerf's stock stream tile has no such fixture requirement.
-	for slot in [1,2]:
-		var part := Node3D.new()
-		part.set_meta("native_part_name", str(authored.tiles[0].model) + "ml" + str(slot))
-		model.add_child(part)
-		model.parts.append(part)
-		var lamp := Light.new()
-		part.add_child(lamp)
-		lamp.configure({"radius":1.0, "color":[0.25,0.25,0.25]})
-	ordinary.diagnostics.tile_lights = [ordinary._godot_tile_lights(0, model)]
-	_check(ordinary.apply_tile_light_changes([{"x":0,"y":0,"main2":1,"source1":255,"source2":6}]).is_empty(),
-		"ordinary main update")
-	var report: Dictionary = ordinary.diagnostics.tile_lights[0]
-	_check(report.indices == [0,1] and report.lights[0].color == colors[0] and report.lights[1].color == colors[1]
-		and report.lights[1].changed, "ordinary placed light update")
+	var pending := Terrain.new()
+	pending.definition = authored
+	pending.light_table = lights
+	_check(pending.apply_tile_light_changes([{"x":0,"y":0,"main2":1,"source1":255,"source2":6}]).is_empty(),
+		"authored tile update before placement")
+	_check(authored.tiles[0].main_lights == [0,1] and pending._tile_colors(0) == colors,
+		"authored palette for CX placement")
 	_check(authored.area.Tile_List[0].Tile_SrcLight1 == 0 and authored.tiles[0].fields.Tile_SrcLight2 == 7,
 		"incorrect original area source storage")
-	ordinary.free()
+	pending.free()
 	_completed = true

@@ -40,7 +40,7 @@ func run() -> void:
 	extension=load("res://native/particle_kernel.gdextension")
 	check(extension!=null and ClassDB.class_exists("NwnParticleKernel"),"Current main particle extension loads")
 	var particles: Dictionary={}
-	for name in ["NwnParticleKernel","NwnParticleOwner","NwnParticlePresentation","NwnParticleStreamRender","NwnParticleFrameGroup","NwnParticleCounters","NwnLightHistory","NwnParticlePoseLease","NwnParticleEligibilityLease"]:particles[name]=class_info(name)
+	for name in ["NwnParticleKernel","NwnParticleOwner","NwnParticlePresentation","NwnParticleStreamRender","NwnParticleFrameGroup","NwnParticleCounters","NwnParticlePoseLease","NwnParticleEligibilityLease"]:particles[name]=class_info(name)
 	if ClassDB.class_exists("NwnParticleKernel") and ClassDB.class_has_method("NwnParticleKernel","animation_keys_valid"):
 		var valid: Variant=ClassDB.class_call_static("NwnParticleKernel","animation_keys_valid",PackedFloat32Array([0,1,2,3]),0,1,1,3)
 		check(valid is bool and valid,"Current DLL executes a bounded packed-array ABI operation")

@@ -39,7 +39,7 @@ func _invalid(generation: int) -> bool:
 
 func _native_only(room: LiveWorld, clock: AreaEnvironment) -> bool:
 	return _check(not is_instance_valid(room.native_sky) and not room.has_meta(&"native_sky_owner")
-			and not is_instance_valid(clock.sky) and clock.get_child_count() == 0
+			and _area_inputs_only(clock) and clock.get_child_count() == 0
 			and room.terrain.assets.serial == 0 and _stats().presents == 0, "Godot sky work or presentation")
 
 func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: bool) -> bool:

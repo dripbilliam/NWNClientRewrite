@@ -80,7 +80,6 @@ emit('particle/particle_presentation.hpp',presentation);
 for (const [filename,needle,insert,label] of [
  ['particle_stream_render.hpp',' void submit(){',' void submit(){\n  nwn_trace::Scope nwn_submit(NWN_TRACY_PARTICLE_RENDER_SUBMIT);','Native renderer submit scope'],
  ['model_pose_storage.hpp',' void publish(const Var& input){',' void publish(const Var& input){\n  nwn_trace::Scope nwn_model_pose(NWN_TRACY_MODEL_POSE_PUBLICATION);','Native pose publication scope'],
- ['light_history.hpp',' void step(const Var& input){',' void step(const Var& input){\n  nwn_trace::Scope nwn_light_history(NWN_TRACY_LIGHT_HISTORY_STEP);','Native light-history step scope']
 ]) {
  let text=read(particle,filename); text=one(text,needle,insert,label);
  if (filename==='particle_stream_render.hpp') text=one(text,' void draw(EngineVar device,const EngineVar& framebuffer,const EngineVar& matrix,int64_t samples){',' void draw(EngineVar device,const EngineVar& framebuffer,const EngineVar& matrix,int64_t samples){\n  nwn_trace::Scope nwn_draw(NWN_TRACY_PARTICLE_RENDER_DRAW);','Native renderer draw scope (CPU commands only)');

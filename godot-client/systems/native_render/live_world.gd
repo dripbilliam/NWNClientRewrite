@@ -38,8 +38,6 @@ signal instance_state_changed(id: int,source: Dictionary)
 signal whirlwind_feedback(message: Dictionary, epoch: int)
 var pool:=Pool.new()
 var owns_pool:=true
-var stock_shader_quality_pilot:=false
-var stock_shader_quality_surface_pilot:=false
 var stock_legacy_mapped_bake_pilot:=false
 var recover_invalid_visuals := false
 var flexible_mesh_wind: Node
@@ -163,12 +161,11 @@ func motion_target_position(id: int) -> Variant:
 	return Motion.vector(point) if point is Array and point.size()>=3 else null
 func shadow_focus() -> Dictionary:
 	if closed or retiring:return {}
-	var owner: int=focus_lighting.only_light_owner() if is_instance_valid(focus_lighting) else 0
-	if instances.has(controlled_id) and is_instance_valid(instances[controlled_id]):return {"position":instances[controlled_id].global_position,"source":"controlled-actor","only_owner":owner}
+	if instances.has(controlled_id) and is_instance_valid(instances[controlled_id]):return {"position":instances[controlled_id].global_position,"source":"controlled-actor"}
 	if desired.has(controlled_id):
 		var pose:=object_pose(desired[controlled_id].object)
-		if not pose.is_empty():return {"position":global_transform*pose.position,"source":"controlled-pose","only_owner":owner}
-	if has_priority_origin:return {"position":global_transform*priority_origin,"source":"area-entry","only_owner":owner}
+		if not pose.is_empty():return {"position":global_transform*pose.position,"source":"controlled-pose"}
+	if has_priority_origin:return {"position":global_transform*priority_origin,"source":"area-entry"}
 	return {}
 func set_atmosphere_dust_observer(callback: Callable) -> void:
 	if not closed and not retiring and callback.is_valid():
@@ -472,9 +469,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 		model_environment=preload("res://systems/native_render/model_environment.gd").new()
 		add_child(model_environment)
 		model_environment.configure(catalog,pool)
-	var stock_quality_bound:=false
-	if stock_shader_quality_pilot and pool.install_live_stock_shader_quality(catalog,stock_shader_quality_surface_pilot):
-		stock_quality_bound=pool.bind_stock_shader_quality_world(self)
 	var stock_legacy_mapped_bound: bool = not get_meta(&"alloy_world_output", false) and stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
 	pool.bind_creature_environment_mapping_service(references.assets)
@@ -490,7 +484,7 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	pool.picking=false
 	terrain=Terrain.new(); terrain.use_terrain_batches=false; terrain.native_tile_order=true; add_child(terrain)
 	terrain.recover_invalid_visuals = recover_invalid_visuals
-	terrain.stock_shader_quality_pilot=stock_quality_bound or stock_legacy_mapped_bound
+	terrain.stock_shader_quality_pilot=stock_legacy_mapped_bound
 	if has_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE):
 		terrain.stock_tile_lod_preferences = get_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE)
 	var entry_position: Variant=entry.get("position")

@@ -40,7 +40,7 @@ static func prepare(tree: SceneTree, world, catalog, area_name: String) -> Strin
 	var pool: Dictionary = world.pool.stats
 	if stream.instances.size() != 100 or pool.meshes_created != before.meshes_created \
 			or pool.materials_created != before.materials_created or pool.textures_created != before.textures_created \
-			or not stream.diagnostics.tile_lights.is_empty() or is_instance_valid(stream.batcher):
+			or stream.diagnostics.has("tile_lights") or is_instance_valid(stream.batcher):
 		return "Unexpected Godot draw resources or missing terrain for " + area_name
 	var surfaces := 0
 	for tile in stream.instances.values():

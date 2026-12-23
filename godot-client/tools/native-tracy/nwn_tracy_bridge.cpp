@@ -31,7 +31,7 @@ static const tracy::SourceLocationData locations[NWN_TRACY_ZONE_COUNT] = {
  {"NWNCapture/Particles/refresh_visibility", "particle_presentation::Owner::refresh_visibility", "NWN/native/particle_presentation.hpp", 0, 0xF0A040},
  {"NWNCapture/Particles/render_submit", "particle_stream_render::Owner::submit", "NWN/native/particle_stream_render.hpp", 0, 0xF0A040},
  {"NWNCapture/Rigs/native_pose_publish", "model_pose_storage::Owner::publish", "NWN/native/model_pose_storage.hpp", 0, 0x70BF90},
- {"NWNCapture/Lights/history_step", "light_history::Owner::step", "NWN/native/light_history.hpp", 0, 0xE5DE65},
+ {"NWNCapture/Lights/history_step", "light_history::Owner::step", "NWN/native/retired", 0, 0xE5DE65},
  {"NWNCapture/Particles/render_draw", "particle_stream_render::Owner::draw", "NWN/native/particle_stream_render.hpp", 0, 0xF0A040}
 };
 constexpr uint32_t MAX_NESTING = 64;

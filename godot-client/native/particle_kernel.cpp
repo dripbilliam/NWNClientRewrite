@@ -171,7 +171,6 @@ GDExtensionInterfaceObjectSetInstance set_instance;
 #include "model_pose_storage.hpp"
 #include "character_flex.hpp"
 #include "rig_bounds.hpp"
-#include "light_history.hpp"
 #include "torch_dust.hpp"
 #include "world_motion_batch.hpp"
 #include "visual_clock_batch.hpp"
@@ -372,7 +371,6 @@ void initialize(void*,GDExtensionInitializationLevel level){
  model_pose_storage::register_owner(property);
  character_flex::register_owner(property);
  rig_bounds::register_owner(property);
- light_history::register_owner(property);
  torch_dust::register_owner(property);
  model_hierarchy::register_method_info(name,property);
  visual_selection::register_methods(name,property);
@@ -385,7 +383,7 @@ void initialize(void*,GDExtensionInitializationLevel level){
  GDExtensionClassMethodArgumentMetadata stream_metadata[4]{};m.name=stream_method.data;m.call_func=call_streams;m.argument_count=4;m.arguments_info=stream_args;m.arguments_metadata=stream_metadata;register_method(library,name.data,&m);
  ptr_destructor(GDEXTENSION_VARIANT_TYPE_STRING)(hint);
 }
-void deinitialize(void*,GDExtensionInitializationLevel level){if(level!=GDEXTENSION_INITIALIZATION_SCENE)return;actor_opacity_batch::unbind();particle_pose_handle::unbind();torch_dust::unregister_owner();light_history::unregister_owner();rig_bounds::unregister_owner();character_flex::unregister_owner();model_pose_storage::unregister_owner();keys.clear();particle_stream_render::unregister_owner();particle_presentation::unregister_owner();particle_frame_group::unregister_owner();particle_counters::unregister_owner();particle_upload::unregister_owner();Name wind("NwnWindManager");unregister_class(library,wind.data);fixed_terrain_support::unregister_owner();Name index("NwnSceneIndex");unregister_class(library,index.data);Name scene("NwnSceneModel");unregister_class(library,scene.data);Name geometry("NwnSceneGeometry");unregister_class(library,geometry.data);Name owner("NwnParticleOwner");unregister_class(library,owner.data);Name name("NwnParticleKernel");unregister_class(library,name.data);}
+void deinitialize(void*,GDExtensionInitializationLevel level){if(level!=GDEXTENSION_INITIALIZATION_SCENE)return;actor_opacity_batch::unbind();particle_pose_handle::unbind();torch_dust::unregister_owner();rig_bounds::unregister_owner();character_flex::unregister_owner();model_pose_storage::unregister_owner();keys.clear();particle_stream_render::unregister_owner();particle_presentation::unregister_owner();particle_frame_group::unregister_owner();particle_counters::unregister_owner();particle_upload::unregister_owner();Name wind("NwnWindManager");unregister_class(library,wind.data);fixed_terrain_support::unregister_owner();Name index("NwnSceneIndex");unregister_class(library,index.data);Name scene("NwnSceneModel");unregister_class(library,scene.data);Name geometry("NwnSceneGeometry");unregister_class(library,geometry.data);Name owner("NwnParticleOwner");unregister_class(library,owner.data);Name name("NwnParticleKernel");unregister_class(library,name.data);}
 }
 extern "C" __declspec(dllexport) GDExtensionBool nwn_particle_kernel_init(GDExtensionInterfaceGetProcAddress address,GDExtensionClassLibraryPtr lib,GDExtensionInitialization* init){
  library=lib;particle_scene_boundary::direct_address=address;

@@ -27,6 +27,11 @@ func _inspect_sky(generation: int, row: int, enabled: bool) -> bool:
 	return _check(roles.size() >= 2 and roles[-1].mode == -1 and roles[-1].alpha == 1.0
 			and roles[-1].src == 0 and roles[-1].dst == 1, "missing CX horizon role " + str(roles))
 
+func _area_inputs_only(clock: AreaEnvironment) -> bool:
+	return (not clock.is_class("WorldEnvironment") and "sky" not in clock and "sunlight" not in clock
+			and not clock.has_method("apply_native_area_light") and not clock.has_method("stock_full_light_area_inputs")
+			and not clock.has_method("stock_legacy_water_area_inputs"))
+
 func _missing_horizon(room: LiveWorld, clock: AreaEnvironment) -> bool:
 	# Establish the live object count before any sky objects can be created.
 	# Inspect the failed admission without sending a clear operation.
@@ -41,7 +46,7 @@ func _missing_horizon(room: LiveWorld, clock: AreaEnvironment) -> bool:
 	if not _check(error.to_lower().contains("skyfade1") and clock._alloy_sky.is_empty(),
 			"missing horizon did not reject the first sky request " + error): return false
 	if not _check(not is_instance_valid(room.native_sky) and not room.has_meta(&"native_sky_owner")
-			and not is_instance_valid(clock.sky) and room.terrain.assets.serial == 0, "Godot sky after refusal"): return false
+			and _area_inputs_only(clock) and room.terrain.assets.serial == 0, "Godot sky after refusal"): return false
 	if not _inspect_sky(room.generation,0,true): return false
 	print("CX rejected missing skyfade1 without retaining a sky ",error.get_slice("\n",0))
 	return true
@@ -56,7 +61,7 @@ func _publish_sky(room: LiveWorld, clock: AreaEnvironment, row: int, enabled: bo
 			and clock._alloy_sky.names == SLOTS[row], "unbound or incorrect sky " + str(clock._alloy_sky)):
 		return false
 	if not _check(not is_instance_valid(room.native_sky) and not room.has_meta(&"native_sky_owner")
-			and not is_instance_valid(clock.sky) and room.terrain.assets.serial == 0,
+			and _area_inputs_only(clock) and room.terrain.assets.serial == 0,
 			"Godot sky owner or asset jobs during native admission"): return false
 	return _inspect_sky(room.generation, row, enabled)
 

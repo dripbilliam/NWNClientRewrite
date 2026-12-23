@@ -70,7 +70,7 @@ func _arrive(kind: int) -> bool:
 	if not _ok(ClassDB.class_call_static(BACKEND,&"grass_options",gen,0,900.0,225.0,0.0,0.0,0)): return false
 	for attempt in 2:
 		if not _ok(stream.publish_alloy_tiles(gen)): return false
-	if not _check(stream.alloy_tiles_ready and stream.diagnostics.tile_lights.is_empty(), "terrain publication"): return false
+	if not _check(stream.alloy_tiles_ready and not stream.diagnostics.has("tile_lights"), "terrain publication"): return false
 	_world.placeable_lights = preload("res://systems/native_render/placeable_lights.gd").new()
 	_world.placeable_lights.world = _world
 	_world.add_child(_world.placeable_lights)

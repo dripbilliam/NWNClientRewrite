@@ -1,5 +1,4 @@
 extends RefCounted
-signal stock_shader_quality_availability_changed(available: bool)
 # Native GPU resources shared by content identity, not scene instances.
 const Cache = preload("res://systems/native_data/prepared_cache.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
@@ -19,9 +18,7 @@ const TextureFrameView=preload("res://systems/native_render/native_texture_frame
 const TextureArturoView=preload("res://systems/native_render/native_texture_arturo_view.gd")
 const PltShader=preload("res://systems/native_render/native_plt_shader.gd")
 const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
-const StockVertexReflection=preload("res://systems/native_render/native_stock_reflection_quality.gd")
 const StockNormalDraw=preload("res://systems/native_render/native_stock_normal_draw.gd")
-const StockVertexScene=preload("res://systems/native_render/native_stock_vertex_scene.gd")
 static var _stock_plt_shader_default := false
 var _stock_plt_shader_override: Variant = null
 var _stock_plt_shader_renderer: PltShader
@@ -91,10 +88,6 @@ func bind_publication_world(world: Node) -> void:
 	publication_world=weakref(world) if is_instance_valid(world) else null
 	_publication_capacity_fraction=_current_publication_capacity_fraction()
 	if not _stock_legacy_mapped.is_empty() and _stock_legacy_mapped.owner.get_ref()!=world: _stock_legacy_mapped.clear()
-	if _stock_live_vertex_scene!=null:
-		if not is_instance_valid(world) or _stock_live_vertex_scene.world_id!=world.get_instance_id() or _stock_live_vertex_scene.generation!=world.get("generation"):
-			_stock_live_vertex_scene.bind(0,-1)
-			_sync_stock_shader_quality()
 func _scenery_loading_fraction(pending: int) -> float:
 	return float(clampi(pending,0,SCENERY_PUBLICATION_RAMP_OBJECTS))/SCENERY_PUBLICATION_RAMP_OBJECTS
 func scenery_budget_for_pending(pending: int) -> int:
@@ -196,18 +189,10 @@ var native_lighting:=false
 var native_standard:=false # Only after the active native shader profile matches.
 var native_surface_output:=false # Research carrier, never selected implicitly.
 var _stock_vertex_scene: Dictionary={}
-var _stock_reflection_source_supported:=false
-var _stock_normal_programs: Dictionary={}
 var _stock_legacy_mapped: Dictionary={}
-var _stock_live_vertex_scene: StockVertexScene
-var _stock_live_vertex_surface:=false
-var _stock_shader_quality_available:=false
-var _stock_live_vertex_catalog: WeakRef
-var _stock_live_vertex_sources: WeakRef
 var _stock_quality_materials: Dictionary[int,WeakRef]={}
 var material_detail_supported := false
 var _stock_quality_mode:=2
-var _stock_quality_bound_mode:=2
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 var picking := false
 var compact_static_parts:=OS.get_cmdline_user_args().has("--static-parts=compact")
@@ -921,95 +906,30 @@ func hidden_geometry(source_sha: String,index: int,data: Dictionary) -> Resource
 # already in stock view-space slot order. Ordinary pools never enroll materials.
 func install_stock_shader_quality_source(catalog, scene: Dictionary) -> bool:
 	if not main_thread() or not native_lighting or not native_standard or native_surface_output: return false
-	if not materials.is_empty() or not templates.is_empty() or not _stock_vertex_scene.is_empty() or _stock_live_vertex_scene!=null: return false
+	if not materials.is_empty() or not templates.is_empty() or not _stock_vertex_scene.is_empty(): return false
 	if not StockVertexLight.valid_scene(scene) or not StockVertexLight.source_supported(catalog): return false
 	_stock_vertex_scene=scene.duplicate(true)
 	return true
 
-func install_live_stock_shader_quality(catalog, allow_native_surface: bool=false) -> bool:
-	if not main_thread() or not native_lighting or not native_standard or (native_surface_output and not allow_native_surface): return false
-	if not _stock_vertex_scene.is_empty() or catalog==null: return false
-	var sources: RefCounted=catalog.get("source_store")
-	if sources==null: return false
-	if not _stock_live_profile_matches(catalog) and not StockVertexLight.source_supported(catalog): return false
-	if _stock_live_vertex_scene==null: _stock_live_vertex_scene=StockVertexScene.new()
-	if not _stock_live_profile_matches(catalog):
-		_stock_reflection_source_supported=StockVertexReflection.source_supported(catalog)
-		_stock_normal_programs=StockNormalDraw.supported_programs(catalog)
-	_stock_live_vertex_catalog=weakref(catalog)
-	_stock_live_vertex_sources=weakref(sources)
-	_stock_live_vertex_surface=native_surface_output
-	return true
-
-func _stock_live_profile_matches(catalog) -> bool:
-	return catalog!=null and _stock_live_vertex_catalog!=null and _stock_live_vertex_catalog.get_ref()==catalog and _stock_live_vertex_sources.get_ref()==catalog.get("source_store")
-
-func bind_stock_shader_quality_world(world: Node3D) -> bool:
-	if not main_thread() or _stock_live_vertex_scene==null or not is_instance_valid(world) or publication_world==null or publication_world.get_ref()!=world: return false
-	var focus: Node=world.get("focus_lighting")
-	var epoch: int=world.get("generation")
-	var id:=world.get_instance_id()
-	if not is_instance_valid(focus) or not _stock_live_profile_matches(world.get("catalog")): return false
-	if not focus.set_stock_full_light_sink(epoch,_accept_stock_shader_quality_frame.bind(id,epoch)): return false
-	_stock_live_vertex_scene.bind(id,epoch)
-	_sync_stock_shader_quality()
-	return true
-
-func _accept_stock_shader_quality_frame(frame: Dictionary,id: int,epoch: int) -> void:
-	if _stock_live_vertex_scene==null or publication_world==null: return
-	var world: Node=publication_world.get_ref()
-	if not is_instance_valid(world) or world.get_instance_id()!=id or world.get("generation")!=epoch: return
-	var available: bool=not (world.get("closed") or world.get("retiring")) and _stock_live_profile_matches(world.get("catalog"))
-	if _stock_live_vertex_scene.receive(frame if available else {},id,epoch): _sync_stock_shader_quality()
-
 func set_stock_shader_quality(value: int) -> bool:
-	if not main_thread() or (_stock_vertex_scene.is_empty() and _stock_live_vertex_scene==null) or value<0 or value>2: return false
+	if not main_thread() or _stock_vertex_scene.is_empty() or value<0 or value>2: return false
 	if _stock_quality_mode==value: return true
 	_stock_quality_mode=value
-	_sync_stock_shader_quality()
+	for id in _stock_quality_materials.keys():
+		var current = _stock_quality_materials[id].get_ref()
+		if current==null: _stock_quality_materials.erase(id)
+		else: current.set_stock_shader_quality(value)
 	return true
 
-func stock_shader_quality_available() -> bool:
-	return _stock_shader_quality_available
-
-func stock_water_light_scene(world_id: int, generation: int) -> StockVertexScene:
-	if (not main_thread() or not native_lighting or not native_surface_output or not _stock_live_vertex_surface
-		or _stock_live_vertex_scene == null or publication_world == null):
-		return null
-	var world: Node3D = publication_world.get_ref()
-	if (not is_instance_valid(world) or not world.get_meta("native_enhanced_lighting", false)
-		or world.get("closed") or world.get("retiring") or world.get_instance_id() != world_id
-		or world.get("generation") != generation or _stock_live_vertex_scene.world_id != world_id
-		or _stock_live_vertex_scene.generation != generation):
-		return null
-	return _stock_live_vertex_scene
-
-func _sync_stock_shader_quality() -> void:
-	var available:=_stock_live_vertex_scene!=null and _stock_live_vertex_scene.ready
-	var effective:=2 if _stock_live_vertex_scene!=null and not available else _stock_quality_mode
-	if effective!=_stock_quality_bound_mode:
-		_stock_quality_bound_mode=effective
-		for id in _stock_quality_materials.keys():
-			var current = _stock_quality_materials[id].get_ref()
-			if current==null: _stock_quality_materials.erase(id)
-			else: current.set_stock_shader_quality(effective)
-	if available!=_stock_shader_quality_available:
-		_stock_shader_quality_available=available
-		stock_shader_quality_availability_changed.emit(available)
-
-func _stock_vertex_binding(part: Dictionary, raster: Dictionary, ambient: Array, emission: Array, stock_reflection: bool=false) -> Dictionary:
+func _stock_vertex_binding(part: Dictionary, ambient: Array, emission: Array) -> Dictionary:
 	if not part.get("stock_vertex_light") is Dictionary: return {}
 	var source: Dictionary=part.stock_vertex_light
-	if _stock_live_vertex_scene!=null:
-		if not source.get("live_profile",false): return {}
-		if not stock_reflection and (source.get("program")!="vslit/fslit" or source.get("bitmap")!=raster.get("stock_vertex_txi_absent",false) or source.get("raster_sha256")!=raster.get("sha256")): return {}
 	var raw_colors: PackedByteArray=part.mesh.get("vertex_colors",PackedByteArray())
 	var vertices: PackedFloat32Array=part.mesh.vertices
 	var has_colors:=not raw_colors.is_empty() and raw_colors.size()*3==vertices.size()*4
 	if not StockVertexLight.valid_part(source,has_colors): return {}
 	var binding: Dictionary={"part":source.duplicate(),"raw_ambient":Vector3(ambient[0],ambient[1],ambient[2]),"raw_emission":Vector3(emission[0],emission[1],emission[2])}
-	if _stock_live_vertex_scene!=null: binding.scene_texture=_stock_live_vertex_scene.texture
-	else: binding.scene=_stock_vertex_scene
+	binding.scene=_stock_vertex_scene
 	return binding
 
 func install_stock_legacy_mapped_source(world: Node3D,catalog) -> bool:
@@ -1030,8 +950,7 @@ func stock_normal_material_path(program: String) -> String:
 			and not world.get_meta("native_enhanced_lighting",false) and world.get("generation")==_stock_legacy_mapped.generation \
 			and world.get("catalog")==catalog and catalog.get("source_store")==_stock_legacy_mapped.sources.get_ref():
 			return "legacy-bake" if program==StockNormalDraw.Source.PROGRAM else ""
-		return ""
-	return "standard" if _stock_live_vertex_scene!=null and _stock_normal_programs.get(program,false) else ""
+	return ""
 
 func stock_normal_program_ready(program: String=StockNormalDraw.Source.PROGRAM) -> bool:
 	return not stock_normal_material_path(program).is_empty()
@@ -1039,7 +958,7 @@ func stock_normal_program_ready(program: String=StockNormalDraw.Source.PROGRAM) 
 func stock_normal_binding(part: Dictionary,textures: Dictionary,_stock_keyhole_terrain: bool) -> Dictionary:
 	var source: Dictionary=part.get("stock_normal_quality",{})
 	var path := stock_normal_material_path(source.get("program",""))
-	if path.is_empty() or not native_lighting or not native_standard or unshaded or (native_surface_output and not (_stock_live_vertex_surface or path=="legacy-bake")): return {}
+	if path.is_empty() or not native_lighting or not native_standard or unshaded: return {}
 	if texture_filter<0 or texture_filter>=BaseMaterial3D.TEXTURE_FILTER_MAX: return {}
 	if OS.get_cmdline_user_args().has("--static-scenery=merged") or OS.get_cmdline_user_args().has("--base-scenery-draw=merged"): return {}
 	var primary: Dictionary=textures.get(source.get("bitmap",""),{})
@@ -1074,12 +993,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		reflection_alpha=true
 		reflection=stock_normal.reflection
 	var garment: Dictionary=part.get("garment_material",{})
-	var stock_quality:=_stock_legacy_mapped.is_empty() and (_stock_live_vertex_scene!=null or not _stock_vertex_scene.is_empty()) and native_standard and native_lighting and not unshaded and (not native_surface_output or _stock_live_vertex_surface) and garment.is_empty()
-	var stock_source: Variant=part.get("stock_vertex_light")
-	var stock_reflection:=stock_quality and _stock_live_vertex_scene!=null and _stock_reflection_source_supported and not reflection_alpha and stock_source is Dictionary and StockVertexReflection.binding_matches(stock_source,raster)
-	if stock_reflection:
-		reflection_alpha=true
-		reflection=raster.stock_vertex_reflection_map
+	var stock_quality:=_stock_legacy_mapped.is_empty() and not _stock_vertex_scene.is_empty() and native_standard and native_lighting and not unshaded and not native_surface_output and garment.is_empty()
 	if not reflection_alpha and garment.has("reflection_map"):
 		reflection_alpha=true
 		reflection=garment.reflection_map
@@ -1098,17 +1012,16 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	elif not reflection_alpha and not raster.is_empty() and raster.value.format!="dxt1_rgb": alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	var key := JSON.stringify([raster.get("sha256",""),diffuse,emission,opacity,alpha_mode,unshaded,sampler,native_lighting,ambient if native_lighting else [],native_standard,native_surface_output,reflection_alpha,reflection.get("sha256",""),reflection.get("cube",false),reflection.get("cube_face_size",0),garment_blend,authored_transparency,reflection_anisotropy])
 	var stock_vertex_light: Dictionary={}
-	if stock_quality and (not reflection_alpha or stock_reflection) and alpha_mode!=BaseMaterial3D.TRANSPARENCY_ALPHA:
-		stock_vertex_light=_stock_vertex_binding(part,raster,ambient,emission,stock_reflection)
+	if stock_quality and not reflection_alpha and alpha_mode!=BaseMaterial3D.TRANSPARENCY_ALPHA:
+		stock_vertex_light=_stock_vertex_binding(part,ambient,emission)
 		if not stock_vertex_light.is_empty():
 			var source: Dictionary=stock_vertex_light.part
 			key+="|stock-quality-vertex:"+JSON.stringify([source.static_lighting,source.uv_basis,source.discard])
-			if stock_reflection: key+="|stock-quality-reflection:"+source.txi_sha256
 	if not stock_normal.is_empty():
 		var source: Dictionary=stock_normal.source
 		key+="|stock-normal-map:"+JSON.stringify([source.material_sha256,source.normal_sha256,stock_normal.filter])
 		if stock_normal.has("reflection"): key+="|stock-combined-map:"+source.txi_sha256
-	var quality:=2 if stock_vertex_light.is_empty() and stock_normal.is_empty() else _stock_quality_bound_mode
+	var quality:=2 if stock_vertex_light.is_empty() and stock_normal.is_empty() else _stock_quality_mode
 	var detail_sources := {}
 	if (material_detail_supported and native_standard and native_lighting and not unshaded and not uses_godot_surface
 		and quality > 0 and garment_blend != "additive" and not part.has("stock_bumpy_shiny_identity")):
@@ -1250,9 +1163,6 @@ func snapshot() -> Dictionary:
 	return state
 func clear() -> void:
 	bind_creature_environment_mapping_service(null)
-	if _stock_live_vertex_scene!=null:
-		_stock_live_vertex_scene.bind(0,-1)
-		_sync_stock_shader_quality()
 	if _stock_plt_shader_renderer!=null:
 		_stock_plt_shader_renderer.retire()
 		_stock_plt_shader_renderer=null
@@ -1270,10 +1180,9 @@ func clear() -> void:
 	_stock_arturo_by_source.clear()
 	_stock_arturo_registrations = 0
 	_stock_bumpy_shiny_cubes.clear(); _stock_bumpy_shiny_cube_registrations=0
-	_stock_quality_materials.clear(); _stock_vertex_scene={}; _stock_live_vertex_scene=null; _stock_live_vertex_surface=false; _stock_reflection_source_supported=false; _stock_normal_programs.clear()
-	_stock_live_vertex_catalog=null; _stock_live_vertex_sources=null
+	_stock_quality_materials.clear(); _stock_vertex_scene={}
 	_stock_legacy_mapped.clear()
-	_stock_quality_mode=2; _stock_quality_bound_mode=2
+	_stock_quality_mode=2
 	_environment_generation+=1
 	_environment_textures.clear();_environment_refresh.clear();_environment_registered=0
 	_initial_environment_images.clear();_initial_environment_bytes=0
