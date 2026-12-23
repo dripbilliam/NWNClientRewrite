@@ -413,7 +413,11 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (_ui == 0 || _area?.Generation != generation)
                 throw new InvalidOperationException("No game window for the current area.");
-            if (_window?.Visible == true) _area.SuspendInventoryInput();
+            if (_window?.Visible == true)
+            {
+                CX.Services.Inventory.InventoryService.StandalonePointerLost();
+                CX.Ui.UiInputService.OnWindowEvent(CX.Ui.UiInputService.SdlWindowHidden);
+            }
             _area.CameraPresented = false;
             _loadingShown = false;
             _levelShown = false;

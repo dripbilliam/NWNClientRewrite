@@ -51,22 +51,6 @@ internal sealed partial class LiveArea
     internal InventoryConnection? Inventory { get; private set; }
     internal InventoryConnection? AssociateInventory { get; private set; }
 
-    // Losing the surface does not close the server's repository. Let the actual
-    // CX views drop their gestures without asking the service to open a new bag.
-    internal void SuspendInventoryInput()
-    {
-        SuspendInventoryWindow(Inventory?.Window);
-        SuspendInventoryWindow(AssociateInventory?.Window);
-    }
-
-    private static void SuspendInventoryWindow(InventoryWindow? window)
-    {
-        if (window is not { Open: true }) return;
-        int page = window.Page;
-        window.Hide();
-        window.Show(page);
-    }
-
     internal bool InventoryOwner(uint id) => HasPlayerPanel(id) || Ready && ControlledId == id;
 
     internal InventoryConnection BeginInventory(uint owner, long view)

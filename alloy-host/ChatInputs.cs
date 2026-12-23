@@ -159,6 +159,7 @@ public static unsafe partial class LiveClient
         {
             var chat = Chat(generation, view);
             bool front = InputBit(foreground);
+            bool lostWindow = chat.Foreground == true && !front;
             if (chat.Foreground != front)
             {
                 ChatService.SetStandaloneForeground(front);
@@ -175,11 +176,13 @@ public static unsafe partial class LiveClient
             }
             bool prior = chat.Focused;
             chat.Focused = InputBit(focused);
+            // A revealed inventory can have a grab while the rest of the HUD is suspended.
+            if (lostWindow) UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            if (lostWindow || (prior && !chat.Focused))
+                CX.Services.Inventory.InventoryService.StandalonePointerLost();
             if (prior && !chat.Focused)
             {
                 CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
-                // CX clears the route here. Its window still owns the pending press.
-                if (CX.Ui.UiHost.HasPointerGrab) _area?.SuspendInventoryInput();
                 ChatService.StandaloneFocusLost();
                 VoiceMenu.Panel.CancelGrab();
             }

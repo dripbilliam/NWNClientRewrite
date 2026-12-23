@@ -365,6 +365,49 @@ static func _cancel_drag(window: Window, cx, hit: Dictionary) -> String:
 	if not held or cx.dragging or not cx.opened: return "CX drag did not start and cancel on the disclosed item"
 	return ""
 
+# Only the isolated display run may interrupt an open search. Keep the real
+# selected item and editor alive across a second minimize at the original size.
+static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dictionary, result: Dictionary) -> String:
+	var window: Window = check.session.root
+	var renderer = check.session._alloy_renderer
+	if window.mode != Window.MODE_WINDOWED or not window.has_focus(): return "Inventory display check needs its own focused window"
+	var proof := {"view":before.view, "page":before.page, "search":before.search, "hidden":false, "lostFocus":false, "restored":false}
+	result.restore = proof
+	var requested := false
+	var issue := ""
+	window.mode = Window.MODE_MINIMIZED
+	for i in 240:
+		await check.get_tree().process_frame
+		if not check.is_processing() or check.session.closing: return ""
+		if not check._same_visit(world, visit) or renderer != check.session._alloy_renderer or not is_instance_valid(cx):
+			issue = "Lost the inventory session during minimize"
+			break
+		var state: Dictionary = renderer.stats()
+		var inv: Variant = state.get("inventory")
+		if not inv is Dictionary or inv.owner != before.owner or inv.view != before.view or not inv.open \
+				or inv.page != before.page or inv.search != before.search or cx.view != before.view or state.faults:
+			issue = "Inventory ownership, page or search changed during minimize"
+			break
+		if not window.has_focus(): proof.lostFocus = true
+		if not proof.hidden:
+			if window.mode != Window.MODE_MINIMIZED or state.surfaceVisible or window.transparent_bg: continue
+			if cx._current() or cx.blocks_pointer(Vector2.ZERO):
+				issue = "Minimized inventory accepted input"
+				break
+			proof.hidden = true
+			window.mode = Window.MODE_WINDOWED
+			continue
+		if not proof.lostFocus or window.mode != Window.MODE_WINDOWED or not state.surfaceAligned or not state.surfaceVisible: continue
+		if not window.has_focus() and not requested:
+			requested = true
+			window.grab_focus()
+		if not window.has_focus() or not cx.ui.chat._focused or not inv.keyboard or not cx.keyboard: continue
+		if _cell(inv, int(result.hits.Cell.item)).is_empty(): continue
+		proof.restored = true
+		return ""
+	if window.mode == Window.MODE_MINIMIZED: window.mode = Window.MODE_WINDOWED
+	return issue if not issue.is_empty() else "No restored item and keyboard for CX search " + str(proof)
+
 static func run_inventory(check, world, visit: Dictionary) -> String:
 	if OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1": return ""
 	var ui = check.session.gameplay_ui
@@ -439,6 +482,9 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				result.afterKey = check.session._alloy_renderer.stats().inventory.search
 			"CX search":
 				if not inv.keyboard or inv.search != 1: return "CX search did not receive the typed character %s" % [inv]
+				if visit.has("windowChanges") and check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only:
+					var issue := await _inventory_restore(check, world, visit, cx, inv, result)
+					if not issue.is_empty() or check.session.closing or not check.is_processing(): return issue
 				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_BACKSPACE)
 				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
 				if not cx.opened or cx.keyboard: return "Escape failed to leave CX inventory search"

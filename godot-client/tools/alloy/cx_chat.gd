@@ -91,7 +91,7 @@ func _release_focus(epoch: int, owner: int) -> void:
 	suspend_input()
 
 func suspend_input() -> void:
-	if _attached() and (_focused or ui.conversation.opened) and _failure.is_empty():
+	if _attached() and (_focused or ui.conversation.opened or ui.inventory_revealed()) and _failure.is_empty():
 		_failure = _state(false)
 		if _failure.is_empty(): _failure = _receive()
 		keyboard = false

@@ -184,6 +184,18 @@ internal sealed partial class LiveArea
         }
         if (px < 0 || !UiHost.DispatchMouseButton(true, 1, px, py) || !UiHost.HasPointerGrab)
             throw new InvalidOperationException("No CX grab for the equipped helm.");
+        if (inMotion) UiHost.DispatchMouseMotion(px + 16, py + 16);
+        if (window.Dragging != inMotion) throw new InvalidOperationException("Missing pre-hide gesture.");
+        int page = window.Page;
+        int pending = inv.Events.Count;
+        InventoryService.StandalonePointerLost();
+        UiInputService.OnWindowEvent(UiInputService.SdlWindowHidden);
+        UiHost.DispatchMouseMotion(px + 20, py + 20);
+        if (UiHost.HasPointerGrab || window.Dragging || !window.Open || window.Page != page ||
+            inv.Events.Skip(pending).Any(e => e.Kind != "HoverItem") || !input.Items.ContainsKey(item))
+            throw new InvalidOperationException("Surface loss dispatched a stale CX gesture or lost equipment.");
+        if (!UiHost.DispatchMouseButton(true, 1, px, py) || !UiHost.HasPointerGrab)
+            throw new InvalidOperationException("No fresh CX inventory press after surface loss.");
         try
         {
             if (inMotion)
@@ -262,6 +274,9 @@ internal sealed partial class LiveArea
         window.MouseButton(true, 1, search.X, search.Y, 0);
         window.MouseButton(false, 1, search.X, search.Y, 0);
         window.Type("Sword");
+        window.StandalonePointerLost();
+        if (!window.SearchFocused || window.Search != "Sword")
+            throw new InvalidOperationException("Losing the pointer blurred the search editor.");
         (int X, int Y) Cell(int col) => FindInventoryHit(window, InvHitKind.Cell,
             (x, y) => window.HitTest(x, y) is { Y: row } h && h.X == col);
         var item = Cell(0);
@@ -271,7 +286,7 @@ internal sealed partial class LiveArea
             window.MouseButton(true, 1, item.X, item.Y, 0);
             if (drag) window.MouseMove(free.X, free.Y);
             if (window.Dragging != drag) throw new InvalidOperationException("CX did not begin the expected gesture.");
-            SuspendInventoryWindow(window);
+            window.StandalonePointerLost();
             UiHost.ClearPointerGrabs();
             window.MouseMove(free.X, free.Y);
             window.MouseButton(false, 1, free.X, free.Y, 0);
@@ -289,14 +304,14 @@ internal sealed partial class LiveArea
         var title = FindInventoryHit(window, InvHitKind.Title, (_, _) => true);
         window.MouseButton(true, 1, title.X, title.Y, 0);
         if (!window.Moving) throw new InvalidOperationException("CX did not capture the title.");
-        SuspendInventoryWindow(window);
+        window.StandalonePointerLost();
         var position = (window.X, window.Y);
         window.MouseMove(title.X + 25, title.Y + 10);
         window.MouseButton(false, 1, title.X + 25, title.Y + 10, 0);
         if (window.Moving || position != (window.X, window.Y) || actions.Count != 1)
             throw new InvalidOperationException("Stale motion moved the inventory after restore.");
         window.Hide();
-        SuspendInventoryWindow(window);
+        window.StandalonePointerLost();
         if (window.Open) throw new InvalidOperationException("A closed inventory was reopened.");
         var prompt = new GoldPrompt();
         int confirmed = 0;
@@ -306,6 +321,7 @@ internal sealed partial class LiveArea
         int entered = prompt.Amount;
         if (entered <= 1 || entered >= prompt.Max) throw new InvalidOperationException("Missed CX gold slider.");
         UiHost.ClearPointerGrabs();
+        prompt.EndPointerGestures();
         prompt.MouseMove(600, 390);
         if (prompt.Amount != entered || !prompt.Open || confirmed != 0)
             throw new InvalidOperationException($"CX gold changed after focus loss: {entered} to {prompt.Amount}");
@@ -315,10 +331,11 @@ internal sealed partial class LiveArea
         if ((prompt.X, prompt.Y) == origin) throw new InvalidOperationException("Missed CX gold title.");
         origin = (prompt.X, prompt.Y);
         UiHost.ClearPointerGrabs();
+        prompt.EndPointerGestures();
         prompt.MouseMove(550, 355);
         if ((prompt.X, prompt.Y) != origin || confirmed != 0)
             throw new InvalidOperationException("Gold prompt moved on stale motion.");
-        return "CX inventory retained page, search and item, cancelled press and drag, then accepted one fresh move.";
+        return "CX inventory retained search focus, page, item and gold, cancelled press, drag, slider and title motion, then accepted a fresh move.";
     }
 
     private static (int X, int Y) FindInventoryHit(InventoryWindow window, InvHitKind kind, Func<int, int, bool> eligible)
