@@ -4,7 +4,7 @@ extends RefCounted
 # retain their immediate persistence and stock settings retain Save / Cancel.
 static func register(p) -> Dictionary:
 	var actions := {
-		"particles_enabled": _toggle.bind(p, "particles_enabled", "particles_enabled", "rendering", p.particles_changed),
+		"particles_enabled": p.set_particles_enabled,
 		"profiling_enabled": _toggle.bind(p, "profiling_enabled", "profiling_enabled", "rendering", p.profiling_changed),
 		"show_blockers_enabled": _toggle.bind(p, "show_blockers_enabled", "show_blockers", "rendering", p.show_blockers_changed),
 		"drawer_context_menu": _toggle.bind(p, "drawer_context_menu", "drawer_context_menu", "enhancements", p.drawer_context_menu_changed),

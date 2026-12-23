@@ -122,7 +122,7 @@ static func modular_player_parts(world: Node3D, actor: Node3D, held: Array[MeshI
 	var ordered: Array[MeshInstance3D]=[]
 	if world.get_meta(MODULAR_WORLD_SCOPE,-1)!=world.generation or not is_instance_valid(actor) or actor.retired \
 		or world.instances.get(world.controlled_id)!=actor or world.desired.size()!=1 or world.instances.size()!=1 \
-		or not actor.emitter_listeners.is_empty() or actor.reference_graphs.any(func(value):return value!=null):
+		or actor.reference_graphs.any(func(value):return value!=null):
 		return ordered
 	var sources := {}
 	for mesh: MeshInstance3D in actor.meshes:

@@ -4,19 +4,15 @@ extends RefCounted
 # synchronously drain unrelated render-server work. Resources stay pool-owned;
 # every created tree and its mutable script/metadata containers are private.
 const Light=preload("res://systems/native_render/model_point_light.gd")
-const Emitter=preload("res://systems/native_render/particle_emitter.gd")
 const Reference=preload("res://systems/native_render/model_reference.gd")
-const REVISION:="known-model-node-recipe-v3-native-containers"
+const REVISION:="known-model-node-recipe-v4-native-containers"
 const MAX_NODES:=65536
 const MAX_DATA_DEPTH:=64
 const NODE_FIELDS:=["name","transform","visible","top_level","visibility_parent","process_mode","process_priority","process_physics_priority","process_thread_group","process_thread_group_order","process_thread_messages","physics_interpolation_mode","unique_name_in_owner"]
 const MESH_FIELDS:=["mesh","skeleton","material_override","material_overlay","cast_shadow","layers","extra_cull_margin","custom_aabb","lod_bias","transparency","gi_mode","visibility_range_begin","visibility_range_end","visibility_range_begin_margin","visibility_range_end_margin","visibility_range_fade_mode","ignore_occlusion_culling","sorting_offset","sorting_use_aabb_center"]
-const EMITTER_FIELDS:=["original_properties","physical_part","source_path","original_texture","origin_resource","source_model_flags","reference_paths","force_reference","frustum_enabled","particles_enabled","collision_enabled"]
 const REFERENCE_FIELDS:=["original_header","origin_resource"]
 var failure:=""
 var _rows: Array=[]
-var _asset_inputs: Array=[]
-var _asset_snapshots: Array=[]
 var _created:=0
 var _capture_us:=0
 var _create_us:=0
@@ -30,7 +26,6 @@ func _reject(reason: String) -> bool:
 func _kind(node: Node) -> String:
 	var script: Script=node.get_script()
 	if script==Light:return "light"
-	if script==Emitter:return "emitter"
 	if script==Reference:return "reference"
 	if script!=null:return ""
 	if node.get_class()=="Node3D":return "node"
@@ -69,12 +64,6 @@ func _clone_validated_data(value: Variant) -> Variant:
 	# mutable containers without interpreting every scalar again in GDScript.
 	# Resources stay shared; packed arrays retain their normal COW ownership.
 	return value.duplicate(true) if value is Dictionary or value is Array else value
-func _shared_asset(value: Dictionary) -> Dictionary:
-	for index in _asset_inputs.size():
-		if is_same(_asset_inputs[index],value):return _asset_snapshots[index]
-	var snapshot: Variant=_copy_data(value,true)
-	if not failure.is_empty():return {}
-	_asset_inputs.append(value);_asset_snapshots.append(snapshot);return snapshot
 func _constructor_defaults(kind: String) -> Dictionary:
 	# Built-in Node3D/MeshInstance3D defaults are process-constant. Hundreds
 	# of templates can share these read-only comparisons instead of creating
@@ -101,13 +90,6 @@ func _fields(node: Node,names: Array,defaults: Dictionary={},retain_visible: boo
 		var value: Variant=node.get(field)
 		if field=="visible" and retain_visible or not defaults.has(field) or value!=defaults[field]:result[field]=_copy_data(value,true)
 	return result
-func _internal_path(node: Node,path: NodePath) -> bool:
-	if path.is_empty() or path.is_absolute():return false
-	var target:=node.get_node_or_null(path)
-	if target==null:return false
-	var construction_root:=node
-	while construction_root.get_parent()!=null:construction_root=construction_root.get_parent()
-	return target==construction_root or construction_root.is_ancestor_of(target)
 func _capture_one(node: Node,parent: int,rows: Array) -> bool:
 	if rows.size()>=MAX_NODES:return _reject("recipe-node-limit")
 	var kind:=_kind(node)
@@ -128,12 +110,6 @@ func _capture_one(node: Node,parent: int,rows: Array) -> bool:
 		"light":
 			if node.focus_owner!=null or node.animation_cached:return _reject("recipe-active-light-binding")
 			if not node.has_meta("native_model_light_properties"):return _reject("recipe-unconfigured-model-light")
-		"emitter":
-			if node.retired or node.native_owner!=null or node.surface!=null or node.source!=null or node.frames!=0 or node.elapsed!=0.0 or not node.state.is_empty() or not node.parameters.is_empty() or not node.providers.is_empty() or not node.failure.is_empty() or not node.services.is_empty() or node.clock_provider.is_valid() or not node.channels.clips.is_empty():return _reject("recipe-active-emitter-binding")
-			if not _internal_path(node,node.source_path):return _reject("recipe-external-emitter-source")
-			for path in node.reference_paths:
-				if not _internal_path(node,path):return _reject("recipe-external-reference-path")
-			row.fields=_fields(node,EMITTER_FIELDS);row.channel_asset=_shared_asset(node.channel_asset)
 		"reference":
 			if node.retired or node.model68!=null or node.hub!=null or node.external_anchor!=null or node.generation!=-1 or node.revision!=0 or not node.failure.is_empty():return _reject("recipe-active-reference-binding")
 			row.fields=_fields(node,REFERENCE_FIELDS)
@@ -151,17 +127,16 @@ func _capture_node(node: Node,parent: int,rows: Array) -> bool:
 	return true
 func capture(source: Node3D) -> bool:
 	if not _rows.is_empty() or not _capture_state.is_empty():return _reject("recipe-already-captured")
-	failure="";_asset_inputs.clear();_asset_snapshots.clear();_shared_resources.clear()
+	failure="";_shared_resources.clear()
 	if OS.get_thread_caller_id()!=OS.get_main_thread_id():return _reject("recipe-main-thread-required")
 	if not is_instance_valid(source) or source.get_parent()!=null:return _reject("recipe-detached-root-required")
 	var began:=Time.get_ticks_usec();var rows: Array=[]
 	var accepted:=_capture_node(source,-1,rows)
-	_asset_inputs.clear() # Never retain source-tree objects or mutable source graphs.
-	if not accepted:_asset_snapshots.clear();_shared_resources.clear();return false
+	if not accepted:_shared_resources.clear();return false
 	rows.make_read_only();_rows=rows;_capture_us=Time.get_ticks_usec()-began;return true
 func begin_capture(source: Node3D,own_during_capture: bool=false) -> bool:
 	if not _rows.is_empty() or not _capture_state.is_empty():return _reject("recipe-already-captured")
-	failure="";_asset_inputs.clear();_asset_snapshots.clear();_shared_resources.clear()
+	failure="";_shared_resources.clear()
 	if OS.get_thread_caller_id()!=OS.get_main_thread_id():return _reject("recipe-main-thread-required")
 	if not is_instance_valid(source) or source.get_parent()!=null:return _reject("recipe-detached-root-required")
 	_capture_state={"queue":[{"node":source,"parent":-1}],"rows":[],"cpu_us":0,"owner_root":source if own_during_capture else null}
@@ -187,17 +162,16 @@ func capture_step(maximum_nodes: int=8,budget_us: int=1500) -> Dictionary:
 	_capture_state.cpu_us+=Time.get_ticks_usec()-began
 	if _capture_state.queue.is_empty():
 		var rows: Array=_capture_state.rows;rows.make_read_only();_rows=rows;_capture_us=int(_capture_state.cpu_us)
-		_capture_state.clear();_asset_inputs.clear();return {"status":"ready","units":units}
+		_capture_state.clear();return {"status":"ready","units":units}
 	return {"status":"pending","units":units}
 func cancel_capture() -> void:
-	_capture_state.clear();_asset_inputs.clear()
-	if _rows.is_empty():_asset_snapshots.clear();_shared_resources.clear()
+	_capture_state.clear()
+	if _rows.is_empty():_shared_resources.clear()
 func _new_node(kind: String) -> Node3D:
 	match kind:
 		"node":return Node3D.new()
 		"mesh":return MeshInstance3D.new()
 		"light":return Light.new()
-		"emitter":return Emitter.new()
 		"reference":return Reference.new()
 	return null
 func _create_one(row: Dictionary,nodes: Array[Node3D]) -> Node3D:
@@ -211,13 +185,7 @@ func _create_one(row: Dictionary,nodes: Array[Node3D]) -> Node3D:
 	if row.kind=="light":node.configure(node.get_meta("native_model_light_properties"))
 	if row.has("fields"):
 		for field in row.fields:
-			if row.kind!="emitter" or field!="reference_paths":node.set(field,_clone_validated_data(row.fields[field]))
-	if row.kind=="emitter":
-		node.channel_asset=row.channel_asset
-		# Preserve the typed exported path array without reflection.
-		var paths: Array[NodePath]=[]
-		for path in row.fields.reference_paths:paths.append(path)
-		node.reference_paths=paths
+			node.set(field,_clone_validated_data(row.fields[field]))
 	if row.kind=="mesh":
 		for surface in row.surfaces.size():node.set_surface_override_material(surface,row.surfaces[surface])
 	# Light configure computes visibility; restore the authored construction
@@ -300,4 +268,4 @@ func create() -> Node3D:
 	return creation.take()
 func snapshot() -> Dictionary:
 	# Diagnostics expose counts only, never live Nodes, Resources or records.
-	return {"revision":REVISION,"ready":not _rows.is_empty(),"nodes":_rows.size(),"shared_channel_assets":_asset_snapshots.size(),"created":_created,"capture_us":_capture_us,"create_us":_create_us,"failure":failure}
+	return {"revision":REVISION,"ready":not _rows.is_empty(),"nodes":_rows.size(),"created":_created,"capture_us":_capture_us,"create_us":_create_us,"failure":failure}

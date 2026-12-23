@@ -70,6 +70,10 @@ internal sealed partial class LiveArea
             !SceneDb.Objects.Valid(owner) || SceneDb.ObjModel[owner.Index]?.Name != "plc_a08" ||
             (step == 0 ? _chunkSample != null : _chunkSample?.Owner != owner))
             throw new InvalidOperationException("Expected the original installed chest.");
+        nint source = Facade.ObjectShell(owner);
+        if (source == 0 || Facade.ObjectId(source) != owner || Facade.SceneWord(source) != SceneDb.SceneFacade[Scene.Index] ||
+            new CX.Engine.Gob(source).ScaleBase != SceneDb.ObjScale[owner.Index])
+            throw new InvalidDataException("Missing or stale CX emitter owner scale or scene.");
         if (step == 0) _chunkSample = new(owner);
         var sample = _chunkSample!;
         string clip = step is 0 or 3 ? "close" : "die";

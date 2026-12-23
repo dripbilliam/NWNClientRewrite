@@ -1,6 +1,5 @@
 extends Node3D
 const ModelPointLight=preload("res://systems/native_render/model_point_light.gd")
-const ParticleEmitter=preload("res://systems/native_render/particle_emitter.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
@@ -82,9 +81,9 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	var row: Dictionary = model.nodes[index]
 	# A leaf renderable can be the physical Part itself, as in a native
 	# PartTriMesh. Keep source transforms/data unchanged; never absorb a
-	# parent, hidden collision part, emitter, reference or model light.
+	# parent, hidden collision part, reference or model light.
 	var gameplay_only: bool = bundle.get("alloy_static_geometry", false)
-	var compact: bool=not gameplay_only and pool.compact_static_parts and not parents.has(index) and not row.mesh.is_empty() and not row.mesh.indices.is_empty() and bool(row.mesh.render) and not row.has("emitter") and not row.has("reference") and row.get("light",{}).is_empty() and not row.features.any(func(feature):return feature in ["skin","animated-mesh","dangly"])
+	var compact: bool=not gameplay_only and pool.compact_static_parts and not parents.has(index) and not row.mesh.is_empty() and not row.mesh.indices.is_empty() and bool(row.mesh.render) and not row.has("reference") and row.get("light",{}).is_empty() and not row.features.any(func(feature):return feature in ["skin","animated-mesh","dangly"])
 	var part: Node3D=MeshInstance3D.new() if compact else Node3D.new()
 	part.name = "part_"+str(index); part.set_meta("native_part_name",row.name); part.set_meta("native_part_index",index)
 	if not row.mesh.is_empty():
@@ -105,24 +104,6 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		var light:=ModelPointLight.new(); light.configure(row.light); part.add_child(light)
 	if row.has("reference"):
 		var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.reference; reference.origin_resource=str(bundle.get("resource_name",model.name)); part.add_child(reference)
-	if not gameplay_only and row.has("emitter"):
-		var emitter:=ParticleEmitter.new(); emitter.name="native_emitter"; emitter.original_properties=row.emitter; emitter.channel_asset=model.get("rig_asset",{}); emitter.physical_part=index
-		emitter.origin_resource=str(bundle.get("resource_name",model.name))
-		emitter.source_model_flags=int(model.get("classification_flags",-1))
-		var texture_name:=str(row.emitter.get("texture","")).to_lower()
-		var emitter_bitmaps: Dictionary=bundle.get("emitter_textures",{})
-		var emitter_raster: Dictionary=emitter_bitmaps.get(texture_name,{})
-		emitter.original_texture_absent=emitter_raster.is_empty() and emitter_bitmaps.has(texture_name)
-		if not emitter_raster.is_empty():
-			emitter.original_texture=pool.texture(emitter_raster)
-			emitter.anisotropic_texture=preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(pool.texture_filter,emitter_raster)
-			if emitter.original_texture==null: emitter.free(); failure=pool.failure; _clear_parts(); return false
-		emitter.source_path=NodePath("../"+str(part.get_path_to(self))); part.add_child(emitter)
-	# Reference nodes are already constructed in source-index order; their
-	# parent emitter exists because physical parents always precede children.
-	if not gameplay_only and row.has("reference") and int(row.parent)>=0:
-		var parent_emitter=parts[int(row.parent)].get_node_or_null("native_emitter")
-		if parent_emitter!=null:parent_emitter.reference_paths.append(parent_emitter.get_path_to(part.get_node("native_reference")))
 	var data: Dictionary = row.mesh
 	if phase_began>0: install_timings.parts_ms=float(install_timings.get("parts_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	if data.is_empty() or (data.indices.is_empty() and (not gameplay_only or data.get("collision_indices", []).is_empty())): return true

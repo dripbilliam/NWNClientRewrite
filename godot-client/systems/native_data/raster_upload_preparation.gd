@@ -228,8 +228,7 @@ static func sidecar_on_worker(result: Dictionary,worker_texture: bool=false) -> 
 	if OS.get_thread_caller_id()==OS.get_main_thread_id() or not str(result.get("error","")).is_empty():return {}
 	var records: Array=[]
 	if result.get("value") is Dictionary and result.value.has("mips"):records.append(result)
-	for field in ["textures","emitter_textures"]:
-		if result.get(field) is Dictionary:records.append_array(result[field].values())
+	if result.get("textures") is Dictionary:records.append_array(result.textures.values())
 	for record in records:
 		if not record is Dictionary:continue
 		var sha:=str(record.get("sha256",""))

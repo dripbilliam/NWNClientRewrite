@@ -452,37 +452,9 @@
         "cx"
       ],
       "owner": "tools/native-render-configuration.cjs",
-      "description": "Particle presentation route. CX requires native surface output.",
+      "description": "Historical particle presentation input for headless data checks only.",
       "status": "selectable",
-      "powershell": "SharedParticles",
       "forwarder": "render"
-    },
-    {
-      "name": "particle-animation-snapshot",
-      "target": "native",
-      "default": "off",
-      "choices": [
-        "off",
-        "on"
-      ],
-      "owner": "systems/native_render/particle_stream_group.gd",
-      "description": "Opt-in frame-local particle animation input snapshot for the shared native presentation route.",
-      "status": "selectable",
-      "forwarder": "performance"
-    },
-    {
-      "name": "particle-sim-reuse",
-      "target": "native",
-      "default": "off",
-      "choices": [
-        "off",
-        "on"
-      ],
-      "owner": "native/particle_compact.hpp",
-      "description": "Opt into compact simulation basis reuse and eligible pool traversal fusion.",
-      "status": "selectable",
-      "powershell": "ParticleSimReuse",
-      "forwarder": "performance"
     },
     {
       "name": "particle-lighting",
@@ -493,7 +465,7 @@
         "pooled"
       ],
       "owner": "tools/native-render-configuration.cjs",
-      "description": "Existing particle light ownership.",
+      "description": "Historical particle lighting input for headless data checks only.",
       "status": "selectable",
       "forwarder": "render"
     },
@@ -564,16 +536,10 @@
     "acceptedNativeBundle": {
       "version": 3,
       "flags": [
-        "--particle-scene-boundary=native",
-        "--particle-scene-direct=pod",
-        "--particle-setup-boundary=bound",
-        "--particle-hot-parameters=bound",
         "--visibility-chain-cache=epochs",
         "--pair-record-reuse=exact",
         "--rig-skin-publisher=native",
-        "--skeleton-force-pass=once",
-        "--particle-resident-text=borrow",
-        "--particle-empty-clips=skip"
+        "--skeleton-force-pass=once"
       ],
       "rawInternalFlagsExposed": false,
       "diagnosticTimers": false,
@@ -585,7 +551,7 @@
         "bone-only-pair",
         "sparse/coarse/pacing diagnostics"
       ],
-      "scope": "Combined resident text borrowing and immutable empty-clip lookup skip; private normal integration acceptance remains separately receipted."
+      "scope": "Shared scene and rig services for the Alloy client. CX owns particle simulation and drawing."
     }
   }
 }

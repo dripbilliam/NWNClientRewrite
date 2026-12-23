@@ -1207,11 +1207,10 @@ func _development_model_changed(name: String, resources: Dictionary) -> bool:
 	var bundle: Dictionary = bundles.get(name, {})
 	for source: Dictionary in bundle.get("animation_sources", []):
 		if _changed_model_source(str(source.get("name", "")), resources): return true
-	for field in ["textures", "emitter_textures"]:
-		for raster: String in bundle.get(field, {}):
-			for type in DEVELOPMENT_RASTER_TYPES:
-				var alias: String = world.catalog.resolve_resource_alias(raster, type)
-				if type in resources.get(raster, []) or type in resources.get(alias, []): return true
+	for raster: String in bundle.get("textures", {}):
+		for type in DEVELOPMENT_RASTER_TYPES:
+			var alias: String = world.catalog.resolve_resource_alias(raster, type)
+			if type in resources.get(raster, []) or type in resources.get(alias, []): return true
 	return false
 
 func _changed_model_source(name: String, resources: Dictionary) -> bool:

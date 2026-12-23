@@ -12,7 +12,6 @@ var use_prepared_skins:=SkinPreparation.configured_enabled()
 const Rigs=preload("res://systems/model_rigs.gd")
 const SkeletalRigs=preload("res://systems/native_render/skeletal_rigs.gd")
 const PointLight=preload("res://systems/native_render/model_point_light.gd")
-const ParticleEmitter=preload("res://systems/native_render/particle_emitter.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
@@ -39,7 +38,6 @@ var use_skeleton:=false
 # Keep the authored Part as an anchor, without creating another child model.
 var alloy_object_references := false
 var reference_graphs: Array=[]
-var emitter_listeners: Array=[]
 var _install_activating:=false
 var unattached_equipment: Array=[]
 var unattached_appearance: Array = []
@@ -220,7 +218,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 	object_id=id
 	pieces=admitted_pieces(pieces, native_models)
 	renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
-	var nodes: Array=[]; var models: Array=[]; var assets: Array=[]; var bindings: Array=[]; var anchors: Dictionary={}; var lights: Array=[]; var attachments: Array=[]; var emitters: Array=[]; var references: Array=[]
+	var nodes: Array=[]; var models: Array=[]; var assets: Array=[]; var bindings: Array=[]; var anchors: Dictionary={}; var lights: Array=[]; var attachments: Array=[]; var references: Array=[]
 	var provenance: Array=[]
 	var holder:=Node3D.new(); add_child(holder)
 	for model_index in pieces.size():
@@ -260,10 +258,6 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
 			if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
 			if not alloy_object_references and row.has("reference"): references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
-			if not bundle.get("alloy_actor_materials", false) and row.has("emitter"):
-				var emitter_input := _actor_emitter(shared_pool, bundle, row, target, root_index, index, model_index, converted)
-				if emitter_input.is_empty(): holder.free(); return false
-				emitters.append(emitter_input)
 			if not _install_actor_mesh(shared_pool, piece, row, provenance, model_index, index, target, parts, holder, bindings):
 				holder.free()
 				return false
@@ -286,29 +280,6 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		var light:=PointLight.new(); light.configure(row.data); rigs.node_at(id,int(row.node)).add_child(light)
 	for row in references:
 		var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.data; reference.origin_resource=str(row.origin); rigs.node_at(id,int(row.node)).add_child(reference)
-	for row in emitters:
-		var emitter:=ParticleEmitter.new(); emitter.name="native_emitter"; emitter.original_properties=row.properties; emitter.channel_asset=row.asset; emitter.physical_part=int(row.part); emitter.original_texture=row.texture; emitter.clock_provider=rigs.playback_state.bind(id,int(row.model))
-		emitter.anisotropic_texture=row.anisotropic_texture
-		emitter.original_texture_absent=row.texture_absent
-		var target: Node3D=rigs.node_at(id,int(row.node)); var source_root: Node3D=rigs.node_at(id,int(row.root))
-		# Source path must be assigned before add_child invokes _ready.
-		var piece_model: Dictionary=pieces[int(row.model)].bundle.value
-		emitter.origin_resource=str(pieces[int(row.model)].bundle.get("resource_name",piece_model.name))
-		# Source Gob owns the primary model, including held-part emitters.
-		emitter.source_model_flags=int(pieces[0].bundle.value.get("classification_flags",-1))
-		if not alloy_object_references:
-			for child in piece_model.nodes.size():
-				if int(piece_model.nodes[child].parent)==int(row.part) and piece_model.nodes[child].has("reference"):
-					var reference=rigs.node_at(id,int(models[int(row.model)].parts[child])).get_node("native_reference")
-					emitter.reference_paths.append(NodePath("../"+str(target.get_path_to(reference))))
-		emitter.source_path=NodePath("../"+str(target.get_path_to(source_root))); target.add_child(emitter)
-		# Original MdlNodeEmitter::InternalCreateInstance 1400622aa..2c7
-		# registers Detonate on this Gob only for Explosion emitters.
-		if str(row.properties.get("update",""))=="Explosion":
-			var emitter_model_index:=int(row.model)
-			var listener:=func(actor: int,index: int,event: String,_serial: int):
-				if not retired and actor==object_id and index==emitter_model_index and event.to_lower()=="detonate" and is_instance_valid(emitter): emitter.detonate()
-			rigs.model_event.connect(listener); emitter_listeners.append(listener)
 	for model_index in pieces.size():
 		var original: Dictionary=pieces[model_index].bundle.value; var physical: Array=[]; var part_indices: Array=models[model_index].parts
 		if alloy_object_references or not original.nodes.any(func(row):return row.has("reference")): reference_graphs.append(null); continue
@@ -333,7 +304,7 @@ func begin_install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_an
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
 	object_id=id;pieces=admitted_pieces(pieces, native_models);renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
 	var holder:=Node3D.new();add_child(holder)
-	_actor_install={"pieces":pieces,"pool":shared_pool,"id":id,"maps":maps,"initial_animation":initial_animation,"animation_context":animation_context,"holder":holder,"phase":"model","model_index":0,"index":0,"nodes":[],"models":[],"assets":[],"bindings":[],"anchors":{},"lights":[],"attachments":[],"emitters":[],"references":[],"provenance":[],"current":{},"reference_models":{},"helper_lights":[],"helper_references":[],"helper_emitters":[],"helper_refs":{},"helper_listeners":[]}
+	_actor_install={"pieces":pieces,"pool":shared_pool,"id":id,"maps":maps,"initial_animation":initial_animation,"animation_context":animation_context,"holder":holder,"phase":"model","model_index":0,"index":0,"nodes":[],"models":[],"assets":[],"bindings":[],"anchors":{},"lights":[],"attachments":[],"references":[],"provenance":[],"current":{},"reference_models":{},"helper_lights":[],"helper_references":[],"helper_refs":{}}
 	return true
 func _install_model_begin(state: Dictionary) -> bool:
 	var pieces: Array=state.pieces
@@ -376,7 +347,6 @@ func _install_model_part(state: Dictionary) -> bool:
 	var bindings: Array=state.bindings
 	var anchors: Dictionary=state.anchors
 	var lights: Array=state.lights
-	var emitters: Array=state.emitters
 	var references: Array=state.references
 	var provenance: Array=state.provenance
 	var holder: Node3D=state.holder
@@ -397,27 +367,10 @@ func _install_model_part(state: Dictionary) -> bool:
 	if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
 	if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
 	if not alloy_object_references and row.has("reference"):state.reference_models[model_index]=true;references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
-	if not bundle.get("alloy_actor_materials", false) and row.has("emitter"):
-		var emitter_input := _actor_emitter(shared_pool, bundle, row, target, root_index, index, model_index, converted)
-		if emitter_input.is_empty(): holder.free(); return false
-		emitters.append(emitter_input)
 	if not _install_actor_mesh(shared_pool, state.current.piece, row, provenance, model_index, index, target, parts, holder, bindings):
 		holder.free()
 		return false
 	return true
-
-func _actor_emitter(shared_pool, bundle: Dictionary, row: Dictionary, target: int, root_index: int, index: int, model_index: int, converted: Dictionary) -> Dictionary:
-	var input := {"node":target, "root":root_index, "part":index, "model":model_index, "properties":row.emitter, "asset":converted,
-		"texture":null, "texture_absent":false, "anisotropic_texture":false}
-	var texture_name := str(row.emitter.get("texture", "")).to_lower()
-	var emitter_bitmaps: Dictionary = bundle.get("emitter_textures", {})
-	var raster: Dictionary = emitter_bitmaps.get(texture_name, {})
-	if not raster.is_empty():
-		input.texture = shared_pool.texture(raster)
-		if input.texture == null: failure = shared_pool.failure; return {}
-	input.texture_absent = raster.is_empty() and emitter_bitmaps.has(texture_name)
-	input.anisotropic_texture = preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(shared_pool.texture_filter, raster)
-	return input
 
 func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, provenance: Array, model_index: int, index: int,
 		target: int, parts: Array, holder: Node3D, bindings: Array) -> bool:
@@ -575,35 +528,6 @@ func _install_helper_reference(state: Dictionary) -> bool:
 	var row: Dictionary=state.references[int(state.index)]
 	var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.data; reference.origin_resource=str(row.origin); var target: Node3D=rigs.node_at(id,int(row.node));state.helper_references.append({"target":target,"helper":reference});state.helper_refs[target.get_instance_id()]=reference
 	return true
-func _install_helper_emitter(state: Dictionary) -> bool:
-	var pieces: Array=state.pieces
-	var id:=int(state.id)
-	var models: Array=state.models
-	var emitters: Array=state.emitters
-	var row: Dictionary=state.emitters[int(state.index)]
-	var emitter:=ParticleEmitter.new(); emitter.name="native_emitter"; emitter.original_properties=row.properties; emitter.channel_asset=row.asset; emitter.physical_part=int(row.part); emitter.original_texture=row.texture; emitter.clock_provider=rigs.playback_state.bind(id,int(row.model))
-	emitter.anisotropic_texture=row.anisotropic_texture
-	emitter.original_texture_absent=row.texture_absent
-	var target: Node3D=rigs.node_at(id,int(row.node)); var source_root: Node3D=rigs.node_at(id,int(row.root))
-	# Source path must be assigned before add_child invokes _ready.
-	var piece_model: Dictionary=pieces[int(row.model)].bundle.value
-	emitter.origin_resource=str(pieces[int(row.model)].bundle.get("resource_name",piece_model.name))
-	# Source Gob owns the primary model, including held-part emitters.
-	emitter.source_model_flags=int(pieces[0].bundle.value.get("classification_flags",-1))
-	if not alloy_object_references:
-		for child in piece_model.nodes.size():
-			if int(piece_model.nodes[child].parent)==int(row.part) and piece_model.nodes[child].has("reference"):
-				var reference_parent: Node3D=rigs.node_at(id,int(models[int(row.model)].parts[child]))
-				emitter.reference_paths.append(NodePath("../"+str(target.get_path_to(reference_parent))+"/native_reference"))
-	emitter.source_path=NodePath("../"+str(target.get_path_to(source_root))); state.helper_emitters.append({"target":target,"helper":emitter})
-	# Original MdlNodeEmitter::InternalCreateInstance 1400622aa..2c7
-	# registers Detonate on this Gob only for Explosion emitters.
-	if str(row.properties.get("update",""))=="Explosion":
-		var emitter_model_index:=int(row.model)
-		var listener:=func(actor: int,index: int,event: String,_serial: int):
-			if not retired and actor==object_id and index==emitter_model_index and event.to_lower()=="detonate" and is_instance_valid(emitter): emitter.detonate()
-		state.helper_listeners.append(listener)
-	return true
 func _activate_install(state: Dictionary) -> bool:
 	_install_activating=true
 	var accepted:=_activate_install_helpers(state)
@@ -611,12 +535,11 @@ func _activate_install(state: Dictionary) -> bool:
 	if bool(state.get("cancelled",false)):_discard_install_state(state)
 	return accepted
 func _activate_install_helpers(state: Dictionary) -> bool:
-	for kind in ["helper_lights","helper_references","helper_emitters"]:
+	for kind in ["helper_lights","helper_references"]:
 		for row in state[kind]:
 			if retired or not is_same(_actor_install,state) or not is_instance_valid(row.target) or not is_instance_valid(row.helper):failure="Actor publication retired during helper activation";return false
 			row.target.add_child(row.helper)
 			if retired or not is_same(_actor_install,state):failure="Actor publication retired during helper activation";return false
-	for listener in state.helper_listeners:rigs.model_event.connect(listener);emitter_listeners.append(listener)
 	return true
 func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 	if OS.get_thread_caller_id()!=OS.get_main_thread_id():return {"status":"failed","reason":"Actor publication requires main thread","units":0}
@@ -656,14 +579,13 @@ func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 				if graph_progress.status=="pending":break
 				if graph_progress.status=="failed":failure=str(graph_progress.reason);accepted=false;cancel_install();break
 				reference_graphs.append(state.graph_job);state.erase("graph_job");state.erase("graph_parts");state.erase("graph_cursor");state.index=index+1;continue
-			"provenance","lights","references","emitters":
+			"provenance","lights","references":
 				var phase:=str(state.phase);var collection: Array=state[phase]
 				if index>=collection.size():
-					state.phase={"provenance":"lights","lights":"references","references":"emitters","emitters":"graphs","graphs":"commit"}[phase];state.index=0;continue
+					state.phase={"provenance":"lights","lights":"references","references":"graphs"}[phase];state.index=0;continue
 				if phase=="provenance":accepted=_install_helper_provenance(state)
 				elif phase=="lights":accepted=_install_helper_light(state)
 				elif phase=="references":accepted=_install_helper_reference(state)
-				elif phase=="emitters":accepted=_install_helper_emitter(state)
 				state.index=index+1
 			"commit":
 				accepted=_activate_install(state)
@@ -683,7 +605,7 @@ func cancel_install() -> void:
 func _discard_install_state(state: Dictionary) -> void:
 	if actor_alpha!=null:actor_alpha.close();actor_alpha=null
 	if state.has("graph_job"):state.graph_job.cancel_configure()
-	for kind in ["helper_lights","helper_references","helper_emitters"]:
+	for kind in ["helper_lights","helper_references"]:
 		for row in state[kind]:
 			if is_instance_valid(row.helper) and row.helper.get_parent()==null:row.helper.free()
 	if is_instance_valid(rigs):
@@ -693,7 +615,7 @@ func _discard_install_state(state: Dictionary) -> void:
 		if not entry.is_empty() and is_instance_valid(entry.root):entry.root.free()
 		rigs.free();rigs=null
 	if is_instance_valid(state.holder):state.holder.free()
-	emitter_listeners.clear();renderer_alpha_primary_models.clear();registry.meshes_by_name.clear();meshes.clear();model_names.clear();source_dependencies.clear();reference_graphs.clear();unattached_equipment.clear();unattached_appearance.clear();impact_parts.clear();impact_lookup.clear();equipment_models.clear();equipment_visuals.clear();equipment_colour_scopes.clear();body_model_scopes.clear()
+	renderer_alpha_primary_models.clear();registry.meshes_by_name.clear();meshes.clear();model_names.clear();source_dependencies.clear();reference_graphs.clear();unattached_equipment.clear();unattached_appearance.clear();impact_parts.clear();impact_lookup.clear();equipment_models.clear();equipment_visuals.clear();equipment_colour_scopes.clear();body_model_scopes.clear()
 func _exit_tree() -> void:
 	_cancel_renderer_disclosure_fade()
 	if not _actor_install.is_empty():cancel_install()
@@ -835,9 +757,5 @@ func retire() -> void:
 	_cancel_renderer_disclosure_fade()
 	renderer_alpha_primary_models.clear()
 	if actor_alpha!=null:actor_alpha.close();actor_alpha=null
-	if is_instance_valid(rigs):
-		for listener in emitter_listeners:
-			if rigs.model_event.is_connected(listener): rigs.model_event.disconnect(listener)
-	emitter_listeners.clear()
 	if is_instance_valid(rigs): rigs.forget_entity(object_id)
 	registry.meshes_by_name.clear(); meshes.clear(); model_names.clear(); source_dependencies.clear(); reference_graphs.clear(); unattached_equipment.clear();unattached_appearance.clear(); impact_parts.clear(); impact_lookup.clear(); random_part_model.clear(); equipment_models.clear(); equipment_visuals.clear(); equipment_colour_scopes.clear(); body_model_scopes.clear(); queue_free()

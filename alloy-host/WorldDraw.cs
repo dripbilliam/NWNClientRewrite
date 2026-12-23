@@ -308,7 +308,27 @@ internal static partial class GpuGolden
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             if (AlloyRenderer.FrameSeq != (stream ? 3 : 1) || FramePump.Presents != AlloyRenderer.FrameSeq)
                 throw new InvalidOperationException("Unexpected CX frame count across texture admission.");
-            if (stream) EmitterSim.CheckBrazier();
+            if (stream)
+            {
+                EmitterSim.CheckBrazier();
+                // The client setting controls drawing only. The same installed scene
+                // must keep simulating while hidden and draw again without reloading.
+                int atlasCount = TexRegistry.CountOwners().Textures;
+                foreach (int enabled in new[] { 0, 1 })
+                {
+                    LiveClient.ApplyParticleOptions(enabled, -1);
+                    var image = AlloyRenderer.RecordPreview(vk, model, false, .01f);
+                    if (!vk.WaitSubmitted() || PostRead(vk, log, image, w, h, 4, read) == null)
+                        throw new InvalidOperationException("Particle preference readback failed.");
+                    FrameRegistry.Global.Run(FramePhase.PostPresent);
+                    log.Info("Particle preference " + System.Text.Json.JsonSerializer.Serialize(EmitterSim.HostStats));
+                    if (Particles.VkOn != (enabled != 0) || EmitterSim.HostParticleCount <= 0 ||
+                        (enabled == 0 && AlloyRenderer.HostParticleGroups != 0) ||
+                        TexRegistry.CountOwners().Textures != atlasCount)
+                        throw new InvalidOperationException("Unexpected CX particle visibility, simulation or atlas lifetime.");
+                    if (enabled != 0) EmitterSim.CheckBrazier();
+                }
+            }
             vk.Destroy(read);
             if (vk.Faults != 0) throw new InvalidOperationException($"Alloy reported {vk.Faults} Vulkan faults during readback.");
             if (vk.ScreenFormat != Format.Bgra8) throw new InvalidDataException($"Unexpected screen format {vk.ScreenFormat}.");

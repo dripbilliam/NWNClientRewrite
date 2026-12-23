@@ -7,7 +7,7 @@ const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const json=async f=>JSON.parse(await read(f));
 const name='native-prelude-three-transitions-v3',report=await json('reports/'+name+'.json');
 for(const [key,value] of Object.entries({success:true,protocolOnly:true,renderingPrepared:false,publicConnections:0,debuggerExit:0,debuggerArmed:true,nativeException:false,engineErrors:false,sourceUnchanged:true,requestedTransitions:3,completedTransitions:3,nativeFinished:true,nativeUiReady:true}))assert.equal(report[key],value,key);
-for(const file of ['tests/native_world_transitions_test.gd','native/particle_kernel.cpp','native/particle_simulation.hpp','.cache/native-kernel/nwn-particle-kernel.dll','.cache/native-kernel/build-manifest.json','tools/test-native-local-world.ps1'])assert.ok(report.sourceSha256[file],'Required pinned input '+file);
+for(const file of ['tests/native_world_transitions_test.gd','native/particle_kernel.cpp','.cache/native-kernel/nwn-particle-kernel.dll','.cache/native-kernel/build-manifest.json','tools/test-native-local-world.ps1'])assert.ok(report.sourceSha256[file],'Required pinned input '+file);
 for(const [file,digest] of Object.entries(report.sourceSha256))assert.equal(sha(await read(file)),digest,'Current source/DLL '+file);
 const native=report.native;
 assert.equal(native.success,true);assert.equal(native.object_visuals_complete,true);assert.equal(native.workers_remaining,0);assert.equal(native.protocol_finish_ack,true);

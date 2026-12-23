@@ -74,6 +74,7 @@ internal static unsafe partial class EmitterSim
         !_chunks.Flushing && _chunks.DeferDepth == 0;
     internal static (int Spawned, int Refused) ChunkCounts => (_chunkSpawned, _chunkRefused);
 
+    internal static int HostParticleCount => _hostParticles;
     internal static object HostStats
     {
         get
@@ -90,6 +91,7 @@ internal static unsafe partial class EmitterSim
             }
             return new
             {
+                enabled = Particles.VkOn, shadows = Particles.Shadows.V, simulation = Enabled.V,
                 emitters = DbInputs.EmitterCount, visible = active ? _inView : 0,
                 liveEmitters = _hostLive, particles = _hostParticles,
                 gpuGroups = groups, gpuParticles = groups > 0 ? Particles.VkRecords.Length : 0,

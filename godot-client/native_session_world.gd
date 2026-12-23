@@ -10,7 +10,6 @@ const SoundOptions := preload("res://systems/native_data/sound_options.gd")
 const MainMenu=preload("res://systems/native_main_menu.gd")
 const HudLayoutStore = preload("res://systems/native_data/hud_layout_profile.gd")
 const LoadingScreen=preload("res://systems/native_loading_screen.gd")
-const ParticleVisibility=preload("res://systems/native_render/particle_visibility.gd")
 const MaterialDetail := preload("res://systems/native_render/material_detail_state.gd")
 const ParticleKernel=preload("res://systems/native_render/particle_kernel.gd")
 const Facelifts=preload("res://systems/native_data/stock_facelifts.gd")
@@ -49,7 +48,6 @@ var development_watch_directory := ""
 var development_watch_files: Dictionary = {}
 var development_assets_started := false
 var development_asset_names := RegEx.create_from_string("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|wok|mtr|txi|ttf)$")
-var particle_visibility
 var settings_at:=0
 var server_browser
 var character_lobby
@@ -120,8 +118,10 @@ func presentation_snapshot() -> Dictionary:
 	# Report saved-setting owners separately from replay/command-line overrides.
 	# This runs only at protocol/report boundaries, never as a per-frame scan.
 	if is_instance_valid(render_settings):
-		value.settings={"preference_path":render_settings.preference_path,"menu_layout_path":render_settings.settings_path,"gamma":render_settings.gamma_value,"particles_enabled":render_settings.particles_enabled,"particle_collision_enabled":render_settings.particle_collision_enabled,"compact_scenery_enabled":render_settings.compact_scenery_enabled,"fov_degrees":render_settings.fov_degrees}
-	if is_instance_valid(particle_visibility): value.particle_visibility=particle_visibility.snapshot()
+		value.settings={"preference_path":render_settings.preference_path,"menu_layout_path":render_settings.settings_path,"gamma":render_settings.gamma_value,"particles_enabled":render_settings.particles_enabled,"compact_scenery_enabled":render_settings.compact_scenery_enabled,"fov_degrees":render_settings.fov_degrees}
+	if is_instance_valid(_alloy_renderer):
+		var receipt: Dictionary = _alloy_renderer.stats()
+		if receipt.has("particles"): value.particle_visibility = receipt.particles
 	value.replay_fov_policy=str(args.get("replay-fov-policy","recorded")) if args.get("offline-replay","")=="true" else "live-preferences"
 	return value
 func native_clock_startup()->void:
@@ -986,12 +986,10 @@ func send(value: Dictionary) -> void:
 			scoped.profile_presentation = presentation
 			scoped.native_ticks_ms = Time.get_ticks_msec()
 			if presentation.has("particle_visibility"): scoped.particle_visibility = presentation.particle_visibility
-		elif is_instance_valid(particle_visibility):
-			scoped.particle_visibility = particle_visibility.snapshot()
 		if is_instance_valid(environment): scoped.area_lighting=environment.lighting_diagnostic()
 		FrameProfile.finish("root_observation_enrichment_ms", enrichment_began)
 	if str(scoped.get("kind","")) in ["observed","catalog-ready"] and args.get("recording","")=="true":
-		scoped.nativeView=CameraObservation.capture_view(camera,controller,{"connection":session_connection,"position":[0,0,0],"quaternion":[0,0,0,1],"pose_valid":false,"pose_space":"unavailable","size":[root.size.x,root.size.y],"particles":render_settings.particles_enabled,"particle_collision":render_settings.particle_collision_enabled,"gore":render_settings.gore})
+		scoped.nativeView=CameraObservation.capture_view(camera,controller,{"connection":session_connection,"position":[0,0,0],"quaternion":[0,0,0,1],"pose_valid":false,"pose_space":"unavailable","size":[root.size.x,root.size.y],"particles":render_settings.particles_enabled,"gore":render_settings.gore})
 	super.send(scoped)
 func flush_protocol_output() -> void:
 	if authenticated and not closing and session_connection != cancelled_connection and accepted_raw_serial > 0 \
@@ -1049,7 +1047,6 @@ func run() -> void:
 	if args.get("recording","")=="true":
 		var banner_layer:=CanvasLayer.new(); banner_layer.layer=120; host.add_child(banner_layer)
 		var banner:=Label.new(); banner.text="RECORDING AREA LOADS · Quit through Main Menu when finished"; banner.position=Vector2(12,40); banner.add_theme_color_override("font_color",Color.YELLOW); banner.add_theme_color_override("font_outline_color",Color.BLACK); banner.add_theme_constant_override("outline_size",5); banner.mouse_filter=Control.MOUSE_FILTER_IGNORE; banner_layer.add_child(banner)
-	particle_visibility=ParticleVisibility.new(); host.add_child(particle_visibility)
 	render_settings_layer=CanvasLayer.new(); render_settings_layer.layer=31; host.add_child(render_settings_layer)
 	var login_layout:=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	login_profiles=load("res://tools/alloy/cx_login_profiles.gd").new()
@@ -1079,6 +1076,7 @@ func run() -> void:
 	render_settings.use_alloy_shiny_water()
 	if is_instance_valid(_alloy_renderer):
 		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
+		render_settings.particles_changed.connect(_alloy_renderer.sync_particles)
 	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
@@ -1151,7 +1149,6 @@ func run() -> void:
 	configure_sqlite_trace_support(installed_sources)
 	camera_fov_binding.configure(render_settings)
 	render_settings.disable_reduced_flash_control()
-	render_settings.particles_changed.connect(particle_visibility.set_enabled)
 	set_sky_boxes_enabled(render_settings.sky_boxes_enabled)
 	render_settings.sky_boxes_changed.connect(set_sky_boxes_enabled)
 	render_settings.show_blockers_changed.connect(func(enabled):
@@ -1197,9 +1194,6 @@ func run() -> void:
 	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
 	render_settings.radial_preferences_changed.connect(func(value):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_radial_preferences(value))
-	particle_visibility.set_enabled(render_settings.particles_enabled)
-	particle_visibility.set_shadows_enabled(render_settings.particle_shadows_enabled)
-	particle_visibility.set_collision_enabled(render_settings.particle_collision_enabled)
 	render_settings.profiling_changed.connect(set_profiling)
 	entity_inspector=preload("res://tools/alloy/cx_entity_inspector.gd").new()
 	root.add_child(entity_inspector)
@@ -1812,8 +1806,7 @@ func receive_profiled(message: Dictionary) -> void:
 			var view: Dictionary=message.get("value",{})
 			var size_value: Array=view.get("size",[])
 			if size_value.size()==2 and int(size_value[0])>0 and int(size_value[0])<=16384 and int(size_value[1])>0 and int(size_value[1])<=16384: root.size=Vector2i(int(size_value[0]),int(size_value[1]))
-			if view.get("particles") is bool: particle_visibility.set_enabled(view.particles)
-			if view.get("particle_collision") is bool: particle_visibility.set_collision_enabled(view.particle_collision)
+			if view.get("particles") is bool and is_instance_valid(_alloy_renderer): _alloy_renderer.sync_particles(view.particles)
 			if view.get("gore") is int or view.get("gore") is float: host.set_meta("native_gore",clampi(int(view.gore),0,2))
 			if is_instance_valid(controller) and controller.follow_state!=null:
 				var pose: Dictionary=view.get("camera_state",{})
@@ -1851,9 +1844,6 @@ func receive_profiled(message: Dictionary) -> void:
 		"probe-native-desktop":
 			if args.get("settings-check","")!="true": return
 			probe_native_desktop()
-		"probe-render-settings":
-			if args.get("settings-check","")!="true" or is_instance_valid(_alloy_renderer): return
-			probe_render_settings()
 		"raw-world-begin":
 			if snapshot_preparation.active and snapshot_wire_depth==0:fail("Native snapshot preparation cannot mix direct and wire messages");return
 			creation_trace("raw-world:begin")
@@ -2368,24 +2358,6 @@ func probe_native_desktop() -> void:
 	for view in [desktop.sheet,desktop.area_map,desktop.journal,desktop.players]: view.hide(); view.wanted=false
 	ui.inventory.ui.close_inventory()
 	send(proof)
-func probe_render_settings() -> void:
-	var before: bool=particle_visibility.enabled; var objects: int=world.instances.size()
-	render_menu.choose("options")
-	var opened: bool = stock_options.visible
-	render_settings.particles_toggle.button_pressed=true
-	for frame in 3: await process_frame
-	render_settings.particles_toggle.button_pressed=false
-	var counts: Dictionary={}
-	for id in particle_visibility.emitters:
-		var emitter: Object=particle_visibility.emitters[id].get_ref()
-		if is_instance_valid(emitter): counts[id]=int(emitter.frames)
-	for frame in 3: await process_frame
-	var paused: bool=not particle_visibility.enabled
-	for id in counts:
-		var emitter: Object=particle_visibility.emitters[id].get_ref() if particle_visibility.emitters.has(id) else null
-		if is_instance_valid(emitter): paused=paused and int(emitter.frames)==int(counts[id]) and not emitter.is_processing() and not emitter.is_visible_in_tree()
-	render_settings.particles_toggle.button_pressed=before; stock_options.hide()
-	send({"kind":"render-settings-proof","opened":opened,"paused":paused,"restored":particle_visibility.enabled==before,"emitters":counts.size(),"objects_before":objects,"objects_after":world.instances.size()})
 func save_last_seen_appearance() -> void:
 	if is_instance_valid(character_lobby) and not character_lobby.appearance_identity.is_empty() and is_instance_valid(gameplay_ui):
 		var saved: bool=character_lobby.save_last_seen(gameplay_ui.text.objects.get(gameplay_ui.controlled_id,{}))

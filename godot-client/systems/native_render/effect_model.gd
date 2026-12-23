@@ -27,7 +27,7 @@ var binding_input_inherit:=false
 var binding_input_flags:=0
 func _ready() -> void:
 	# Creature/model rigs publish their physical Parts at priority0. Attachments
-	# consume those current transforms before particle simulation at priority20.
+	# consume those transforms after their owners have updated.
 	# Tree insertion order otherwise leaves held-shield arrows one frame behind.
 	process_priority=10
 	if reuse_binding_inputs:set_process(is_instance_valid(anchor_node))
@@ -45,8 +45,6 @@ func reload_development_surfaces(bundle: Dictionary, pool) -> String:
 	var previous_rasters: Dictionary = bundle_data.get("textures", {})
 	var next_rasters: Dictionary = bundle.get("textures", {})
 	var changed_rasters := _changed_rasters(previous_rasters, next_rasters)
-	if not _changed_rasters(bundle_data.get("emitter_textures", {}), bundle.get("emitter_textures", {})).is_empty():
-		return "An emitter raster changed."
 	if old.nodes == next.nodes and changed_rasters.is_empty(): return ""
 	if use_skeleton: return "The effect uses skinning."
 	for clip: Dictionary in old.rig_asset.get("clips", []):

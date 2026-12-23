@@ -10,7 +10,8 @@ function resolveRenderThread(requested='default'){
  return {requested,arguments:requested==='default'?[]:['--render-thread',requested],scope:'Engine argument only; actual rendering thread IDs are verified separately.'};
 }
 function acceptedRenderCore(enabled=true,alloy=false){
- const flags=enabled?["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip"]:[];
+ const historical=enabled?["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip"]:[];
+ const flags=alloy?historical.filter(flag=>!flag.startsWith("--particle-")):historical;
  return {version:3,enabled,flags,engineSha256:enabled?(alloy?guiRuntime().sha256:sha256):null,nativeKernelSha256:alloy?guiRuntime().nativeKernelSha256:nativeSha256,policy:enabled?"accepted-normal-combined-e":"conservative-or-isolated",diagnosticTimers:false,scope:"Exact selected component bundle. Diagnostic timers are off."};
 }
 async function selectPerformanceRuntime(project,requested='standard',alloy=false){
@@ -41,12 +42,16 @@ async function selectPerformanceRuntime(project,requested='standard',alloy=false
  }
  return {kind:'verified-native',executable,directory:path.dirname(resolved),executableSha256:actual,requiresProjectPath:true,requiredProjectFiles,
   expectedCapabilities:[
+   ...(alloy?[]:[
    {class:'NwnParticleSceneSnapshot',parent:'RefCounted',methods:[{name:'snapshot_nodes',arguments:2,static:true},{name:'abi_version',arguments:0,static:true}],abiVersions:{abi_version:1}},
    {class:'NwnParticleSceneBoundary',parent:'RefCounted',methods:[{name:'abi_version',arguments:0,static:true},{name:'eligibility_flags',arguments:1,static:true},{name:'global_transform',arguments:1,static:true},{name:'pose_status',arguments:0,static:true},{name:'direct_abi_version',arguments:0,static:true}],abiVersions:{abi_version:1,direct_abi_version:1}},
+   ]),
    {class:'NwnRigSkinPublisher',parent:'RefCounted',instantiable:true,methods:[{name:'abi_version',arguments:0,static:true},{name:'configure',arguments:1},{name:'publish',arguments:0},{name:'remap_skin_indices',arguments:2,static:true,returns:'PackedInt32Array'},{name:'take_continuation',arguments:0,returns:'Dictionary'},{name:'inspect',arguments:0,returns:'Dictionary'}],abiVersions:{abi_version:2}},
    {class:'NwnFrameProbe',parent:'RefCounted',methods:[{name:'feature_totals',arguments:0,static:true,returns:'Dictionary'}]},
    {class:'NwnFramePacing',parent:'RefCounted',methods:[{name:'snapshot',arguments:1,static:true,returns:'Dictionary'}]},
+   ...(alloy?[]:[
    {class:'NwnParticleShadowAtlas',parent:'Object',methods:[{name:'snapshot',arguments:1,static:true,returns:'Dictionary'},{name:'light_resource_id',arguments:1,static:true}]}
+   ])
   ],
   selectionEvidence:{nativeKernelSha256:expectedKernel,sourceClosure:artifact.engineBuildProof,revision:alloy?'verified-native-core-e-alloy-gui':'verified-native-normal-bundle-e-shadow-atlas-rig',...(alloy?{guiRuntime:gui}:{}),verification:'Exact engine/native SHA256, engine byte count and accepted component proof',executableBytes:selected.bytes,sourceCommit:'ed1daf0bf001b61586d9930840f2f1394092c079',engineVersion:{major:4,minor:7,patch:2,status:'stable',build:'custom_build',hash:'unknown'},pathOverridesEnabled:true,sourcePolicy:'Caller current project supplied with --path and --script; normal-preset validation remains distinct from installed promotion',particleExtensionPolicy:'Exact selected executable and native kernel with compiled movement and world effects',referenceEngineDescriptor:{relative:proofRelative,sha256:proofSha256}}
  };

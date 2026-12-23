@@ -6,7 +6,6 @@ const EFFECT_OWNER_PATH := "res://systems/native_render/effect_world.gd"
 const TYPE5_STOP_RECEIPT := &"native_type5_stop_receipt"
 const MAX_EFFECT_MEMBERS := 512
 const MAX_VISUAL_MODELS := 32
-const MAX_EMITTER_PARTS := 512
 
 static func property(owner: Object,key: String,fallback: Variant=null) -> Variant:
 	if not is_instance_valid(owner): return fallback
@@ -60,7 +59,6 @@ static func opacity_snapshot(world: Node, id: int, source: Dictionary, actor: No
 			result.model_alpha = {"available": true, "owner": owner_kind, "state": owner.snapshot()}
 		else:
 			result.model_alpha.reason = "actor-alpha-owner-unavailable"
-		result.target_emitters = model_emitters(actor, id)
 		result.last_type5_stop = type5_stop_snapshot(actor, id, source)
 	result.effects = effect_opacity_snapshot(world, id, source, actor, target_live, target_current, installed_key)
 	return result
@@ -159,41 +157,7 @@ static func append_visual_models(result: Dictionary, published: Dictionary, entr
 			"model_instance_id": str(model.get_instance_id()), "resource": bundle.get("resource_name", bundle.get("value", {}).get("name")),
 			"visible_in_tree": model.is_visible_in_tree(), "anchor_instance_id": str(anchor.get_instance_id()) if is_instance_valid(anchor) else null,
 			"anchor_part": anchor.get_meta("native_part_name") if is_instance_valid(anchor) and anchor.has_meta("native_part_name") else null,
-			"anchors_to_target": is_instance_valid(anchor) and (anchor == actor or actor.is_ancestor_of(anchor)),
-			"emitters": model_emitters(model, 0)})
-
-static func model_emitters(model: Node, id: int) -> Dictionary:
-	var rigs: Variant = property(model, "rigs")
-	if not is_instance_valid(rigs) or not rigs.entities.has(id):
-		return {"available": false, "reason": "current-model-parts-unavailable"}
-	var parts: Array = rigs.entities[id].get("model_parts", [])
-	var model_names: Array = property(model, "model_names", [])
-	var result := {"available": true, "rows": [], "truncated": false}
-	var checked := 0
-	for model_index in parts.size():
-		for part_index in parts[model_index]:
-			if checked == MAX_EMITTER_PARTS:
-				result.truncated = true
-				return result
-			checked += 1
-			var part: Node3D = rigs.node_at(id, int(part_index))
-			if not is_instance_valid(part): continue
-			var emitter: Variant = part.get_node_or_null("native_emitter")
-			if not is_instance_valid(emitter) or emitter.retired: continue
-			var source: Node3D = emitter.source
-			var authored: Dictionary = emitter.original_properties
-			var atlas: Dictionary = {"resource": authored.get("texture"), "columns": authored.get("xgrid"), "rows": authored.get("ygrid")}
-			result.rows.append({"model_index": model_index, "model_resource": model_names[model_index] if model_index < model_names.size() else null,
-				"part": part.get_meta("native_part_name") if part.has_meta("native_part_name") else null,
-				"emitter_instance_id": str(emitter.get_instance_id()),
-				"emitter_resource": emitter.origin_resource, "atlas": atlas, "bitmap_present": emitter.original_texture != null,
-				"update": authored.get("update"), "render": authored.get("render"), "blend": authored.get("blend"),
-				"visible_in_tree": emitter.is_visible_in_tree(), "failure": emitter.failure,
-				"source_instance_id": str(source.get_instance_id()) if is_instance_valid(source) else null,
-				"source_in_model": is_instance_valid(source) and (source == model or model.is_ancestor_of(source)),
-				"configured_source_opacity": emitter._state.get("source50", {}).get("opacity108"),
-				"compiled_owner_present": is_instance_valid(emitter.native_owner)})
-	return result
+			"anchors_to_target": is_instance_valid(anchor) and (anchor == actor or actor.is_ancestor_of(anchor))})
 
 static func perception_owner_snapshot(owner: Variant, controlled: int, id: int, source: Dictionary) -> Dictionary:
 	if not is_instance_valid(owner) or owner._closed or owner._controlled != controlled:

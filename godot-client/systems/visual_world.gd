@@ -106,11 +106,6 @@ func receive(message: Dictionary) -> void:
 			if entries.has(id):
 				stats.canceled += 1
 				_forget(id, "canceled")
-		"visual-model-particles":
-			var model_id := int(message.modelId)
-			if models.has(model_id) and int(models[model_id].effect) == int(message.effectId) and is_instance_valid(client.particles):
-				var model = models[model_id].model
-				client.particles.adopt({"particles": {"emitters": message.emitters}}, model.meshes)
 
 func _bound(entry: Dictionary) -> bool:
 	return host(entry.actor,entry.privateToken) != null
@@ -559,7 +554,6 @@ func create_model(effect_id: int, resource: String):
 	model.set_meta("visual_model_id", next_model)
 	models[next_model] = {"model": model, "effect": effect_id}
 	client.command({"kind": "visual-model-created", "effectId": effect_id, "modelId": next_model, "resource": resource})
-	if is_instance_valid(client.particles): client.particles.watch_visual_model(next_model, model.rigs)
 	return model
 
 func release_model(model) -> void:
@@ -567,9 +561,6 @@ func release_model(model) -> void:
 	if not models.has(id): return
 	var effect_id: int = models[id].effect
 	models.erase(id)
-	if is_instance_valid(client.particles):
-		client.particles.unwatch_visual_model(id, model.rigs)
-		client.particles.forget_entity(-id)
 	if not closed: client.command({"kind": "visual-model-release", "effectId": effect_id, "modelId": id})
 	model.retire()
 

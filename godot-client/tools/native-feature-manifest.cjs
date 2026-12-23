@@ -86,7 +86,9 @@ function verifyAcceptedBundleUse(renderCore,actual,{requireBusyUse=true}={}){
  if(!renderCore||!actual)return {status:'rejected',errors:['Accepted normal bundle evidence is missing'],features};
  if(JSON.stringify(actual.flags)!==JSON.stringify(renderCore.flags))errors.push('Actual normal bundle flags differ');
  if(!renderCore.enabled)return {status:errors.length?'rejected':'observed',errors,features,scope:'Conservative bundle disabled; no optimized work is inferred'};
- if(actual.diagnostics?.profiling!==false||actual.diagnostics?.pacing?.enabled!==false||actual.particle_setup?.enabled!==false||actual.particle_setup?.coarse_phases!==false||actual.particle_setup?.scheduled_clock_pairs!==0)errors.push('Normal bundle diagnostic timers must remain OFF');
+ const particleFlags=renderCore.flags.some(flag=>flag.startsWith('--particle-'));
+ if(actual.diagnostics?.profiling!==false||actual.diagnostics?.pacing?.enabled!==false||
+   (particleFlags&&(actual.particle_setup?.enabled!==false||actual.particle_setup?.coarse_phases!==false||actual.particle_setup?.scheduled_clock_pairs!==0)))errors.push('Normal bundle diagnostic timers must remain OFF');
  const flags=renderCore.flags,engine=actual.engine_features??{},boundary=actual.particle_boundary?.boundary??actual.particle_boundary,setup=actual.particle_setup??{},hot=actual.hot_parameters?.owners??[];
  const requireUse=(flag,name,value)=>{if(flags.includes(flag)){features[name]=value===true;if(requireBusyUse&&value!==true)errors.push('Actual accepted normal feature work was not observed: '+name);}};
  requireUse('--particle-scene-boundary=native','sceneBoundary',boundary?.eligibility_reads>0);

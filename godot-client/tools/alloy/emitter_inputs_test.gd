@@ -18,11 +18,13 @@ endmodelgeom auditflame
 donemodel auditflame
 """
 
-# Leave the real worker, model parser, texture decoder and caches in place.
-# A cold Alloy job must succeed even with the Godot atlas path unplugged.
-class Disconnected extends "res://systems/native_data/asset_service.gd":
-	func prepare_emitter_textures(_reader, _model: Dictionary, _cache_path: String) -> Dictionary:
-		return {"error":"Godot emitter preparation reached from an Alloy world"}
+# Contaminate only the outgoing result of a real cache hit. Never modify
+# the shared model or the store that a subsequent request will read.
+class StaleBundle extends "res://systems/native_data/asset_service.gd":
+	func publish_result(job: Dictionary, result: Dictionary) -> void:
+		if result.get("memory_cache_hit", false):
+			result.emitter_textures = {"auditatlas":{}}
+		super.publish_result(job, result)
 
 var _failed := false
 
@@ -32,7 +34,7 @@ func _check(ok: bool, label: String) -> bool:
 		_failed = true
 	return ok
 
-func _request(service: Assets, decoder: String, options: Dictionary, alloy: bool, warm := false) -> void:
+func _request(service: Assets, decoder: String, options: Dictionary, warm := false) -> void:
 	var received := {}
 	var capture := func(id: int, value: Dictionary): received[id] = value
 	service.completed.connect(capture)
@@ -42,48 +44,55 @@ func _request(service: Assets, decoder: String, options: Dictionary, alloy: bool
 		await process_frame
 	service.completed.disconnect(capture)
 	var result: Dictionary = received.get(ticket, {})
+	if service is StaleBundle:
+		_check(str(result.get("error", "")).contains("Godot emitter texture bundle")
+			and not result.has("emitter_textures") and not result.has("value"), "rejected stale emitter atlas")
+		return
 	if not _check(result.get("error", "no result") == "", decoder + " " + str(result.get("error", service.failure))): return
-	_check(result.value.nodes.any(func(row): return row.get("emitter", {}).get("texture") == "auditatlas"),
-		decoder + " preserved the source emitter node")
-	var prepared: bool = result.get("emitter_textures", {}).get("auditatlas", {}).has("value")
-	var dependency: bool = result.get("dependencies", []).any(func(row): return row.get("role") == "emitter")
-	_check(prepared == (not alloy) and dependency == (not alloy), decoder + " atlas ownership")
+	var emitter: Dictionary = result.value.nodes[1].get("emitter", {})
+	_check(emitter.get("texture") == "auditatlas" and emitter.get("birthrate") == 8,
+		decoder + " preserved the authored emitter")
+	_check(not result.has("emitter_textures") and not result.get("textures", {}).has("auditatlas")
+		and not result.get("dependencies", []).any(func(row): return row.get("role") == "emitter" or row.get("name") == "auditatlas"),
+		decoder + " handed the emitter atlas to Godot")
 	_check(not result.has("_alloy_emitter_model"), "private worker flag removed on delivery")
-	if warm: _check(result.get("memory_cache_hit", false), decoder + " warmed bundle")
+	_check(result.get("memory_cache_hit", false) == warm, decoder + " wrong model cache scope")
 
 func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
-	# One shared catalog forces both renderer modes to contend for the same
-	# decoded sources. The final bundles must remain distinct in both orders.
+	# A deliberately unreadable atlas must not affect any MDL consumer.
+	# All requests use one catalog and its real worker caches.
 	var catalog := Catalog.new()
-	var tga := PackedByteArray([0,0,2, 0,0,0,0,0, 0,0,0,0, 1,0,1,0, 24,0, 30,70,140])
 	catalog.install_development_entries({
 		"auditflame:2002":{"identity":"emitter-model", "bytes":MODEL.to_ascii_buffer()},
-		"auditatlas:3":{"identity":"emitter-tga", "bytes":tga}})
+		"auditatlas:3":{"identity":"invalid-atlas", "bytes":PackedByteArray([1, 2, 3])}})
 	var world := Node3D.new()
 	world.set_meta(&"alloy_world_output", true)
 	root.add_child(world)
 	var stream := Node.new()
 	world.add_child(stream)
-	var native := Disconnected.new()
+	var native := Assets.new()
 	stream.add_child(native)
 	var ui := Assets.new()
 	stream.add_child(ui)
 	var ordinary := Assets.new()
 	root.add_child(ordinary)
-	for service in [native, ordinary, ui]:
+	var stale := StaleBundle.new()
+	stream.add_child(stale)
+	for service in [native, ordinary, ui, stale]:
 		service.configure(catalog)
-	var forced := {Assets.ALLOY_EMITTER_OWNER:1}
-	await _request(ordinary, "actor-model", forced, false)
+		_check(not service.has_method("prepare_emitter_textures"), "legacy atlas decoder is still available")
+	await _request(ordinary, "actor-model", {"alloy_emitter_owner":1, Assets.MODEL_SCOPE:true})
+	await _request(native, "actor-model", {"alloy_emitter_owner":false, Assets.MODEL_SCOPE:false})
+	await _request(stale, "actor-model", {})
 	await _request(native, "actor-model", {}, true)
-	await _request(native, "actor-model", {}, true, true)
+	await _request(native, "static-model", {})
+	await _request(ordinary, "static-model", {})
 	await _request(native, "static-model", {}, true)
-	await _request(ordinary, "static-model", {}, false)
-	await _request(native, "static-model", {}, true, true)
-	await _request(ordinary, "actor-model", {}, false, true)
-	await _request(ui, "actor-model", {"gui_texture_info":1, "icon_descriptor":["audit"]}, false)
+	await _request(ordinary, "actor-model", {}, true)
+	await _request(ui, "actor-model", {"gui_texture_info":1, "icon_descriptor":["audit"]})
 	_check(native.alloy_emitter_stats == {"models":4, "emitter_models":4, "textures":0, "cache_hits":2},
 		"fresh and warm world models were counted")
 	_check(ordinary.alloy_emitter_stats.models == 0 and ui.alloy_emitter_stats.models == 0,

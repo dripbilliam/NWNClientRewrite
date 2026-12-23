@@ -126,9 +126,14 @@ func _inspect(actor: Actor, bundle: Dictionary, pool: DrawGuard, native: bool, s
 	var spray := actor.physical_part("spray")
 	var torch := actor.physical_part("torch")
 	if not _check(spray != null and torch != null and actor.physical_part("rhand") != null, "missing authored anchors"): return
-	_check((spray.get_node_or_null("native_emitter") == null) == native
-		and actor.emitter_listeners.size() == (0 if native else 1), "emitter and detonation ownership")
-	_check(torch.find_children("*", "OmniLight3D", true, false).size() == (0 if native else 1), "light ownership")
+	_check("emitter_listeners" not in actor and actor.find_children("native_emitter", "", true, false).is_empty(),
+		"Godot emitter or detonation listener survived")
+	_check(actor.find_children("*", "Light3D", true, false).is_empty(), "Godot light created for a model")
+	var lights := torch.get_children().filter(func(node): return node.has_meta(&"native_model_light_properties"))
+	if _check(lights.size() == (0 if native else 1), "light metadata ownership") and not native:
+		var properties: Dictionary = lights[0].get_meta(&"native_model_light_properties")
+		_check(properties.get("radius") == 3.0 and properties.get("color") == [1.0, 0.5, 0.25]
+			and properties.get("multiplier") == 1.0, "authored light data")
 	var entity: Dictionary = actor.rigs.entities[ID]
 	_check(entity.skins.size() == (0 if native else 1) and actor.rigs.stats.skin_meshes == (0 if native else 1)
 		and actor.find_children("*", "Skeleton3D", true, false).size() == (0 if native else 1), "skin binding")

@@ -400,17 +400,11 @@ func steady_world_observation(ready: bool) -> Dictionary:
 		"entities": world.instances.size(), "desired": world.desired.size(), "hidden": world.hidden.size(),
 		"pending_batches": world.batches.size(), "object_visuals_complete": world.object_visuals_complete(),
 		"terrain": {"rendered_tiles": world.terrain.completed_tiles},
-		"native_particles": world.particle_metrics.snapshot(),
 		"drive_collision_configuration": world.drive_collision_selection_snapshot(),
 		"pool": {"template_construction": Template.construction_totals()}
 	}
 	if DrawCache.enabled():
 		state.pool.native_draw_cache = DrawCache.snapshot()
-	if is_instance_valid(world.particle_stream_group):
-		var particles: Dictionary = world.particle_stream_group.snapshot()
-		if bool(particles.get("geometry_worker", false)):
-			particles.suppressed_unregistered = maxi(0, int(state.native_particles.emitters) - int(particles.get("members", 0)))
-		state.native_particle_stream = particles
 	state.focus_lighting = world.focus_lighting.snapshot() if is_instance_valid(world.focus_lighting) else {}
 	state.render_core_counters = preload("res://systems/native_render/native_feature_report.gd").feature_totals()
 	state.placeable_lights = world.placeable_lights.snapshot() if is_instance_valid(world.placeable_lights) else {}
@@ -2154,13 +2148,6 @@ func accepted_bundle_shutdown_snapshot() -> Dictionary:
 		out.diagnostics.pacing=ClassDB.class_call_static("NwnFramePacing","snapshot",1)
 	out.skin_owners=[]
 	if not is_instance_valid(world):return out
-	if is_instance_valid(world.particle_stream_group) and world.particle_stream_group.native!=null:
-		var native_owner: RefCounted=world.particle_stream_group.native
-		out.particle_boundary=native_owner.call("dispatch",13,{})
-		out.particle_setup=native_owner.call("dispatch",16,{})
-		out.hot_parameters=native_owner.call("dispatch",18,{})
-		out.resident_text=native_owner.call("dispatch",21,{})
-		out.empty_clips=native_owner.call("dispatch",22,{})
 	for owner: Node in world.find_children("*","Node",true,false):
 		if owner.get_script()==preload("res://systems/model_rigs.gd"):
 			out.skin_owners.append(owner.call("native_skin_publication_snapshot"))

@@ -86,7 +86,7 @@ func configure(viewport: Window) -> String:
 			&"nui_receive", &"nui_event", &"nui_debug", &"nui_pointer", &"nui_key",
 			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
-			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
+			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
 			&"debug_sync", &"debug_event", &"debug_pointer", &"debug_key", &"debug_close",
@@ -245,6 +245,10 @@ static func publish_keyhole_inputs(generation: int, free_camera: bool, cutscene:
 	var values := policy.values
 	return ClassDB.class_call_static(BACKEND, &"keyhole_inputs", generation, int(free_camera), int(cutscene),
 		int(values.enabled), int(policy.draw_requested), values["min-diameter"], values["max-diameter"], values["min-z-offset"])
+
+func sync_particles(enabled: bool, shadows: int = -1) -> bool:
+	if not _owner_id: return true
+	return _accept(ClassDB.class_call_static(BACKEND, &"particle_options", _generation, int(enabled), shadows))
 
 func sync_shiny_water(enabled: bool) -> bool:
 	# Edits outside an area are read from the preferences on the next admission.
@@ -963,7 +967,7 @@ func _publish_text_inputs() -> bool:
 	return _accept(ClassDB.class_call_static(BACKEND, &"hud_text_inputs", PackedInt32Array(table.single),
 		PackedInt32Array(TextInputs.KEYS), KEY_MASK_CTRL, KEY_MASK_SHIFT))
 
-func _begin(world, shiny_water: bool) -> bool:
+func _begin(world, settings) -> bool:
 	if not _ensure_started() or not _publish_text_inputs(): return false
 	_retired_observation = {}
 	_follow_ready = false
@@ -974,7 +978,8 @@ func _begin(world, shiny_water: bool) -> bool:
 	_frames = 0
 	if not _accept(world.terrain.begin_alloy_area(_generation, _profile)):
 		return false
-	return sync_shiny_water(shiny_water) and _bind_objects(world)
+	return sync_shiny_water(settings.stock_shiny_water) \
+		and sync_particles(settings.particles_enabled, settings.particle_shadows) and _bind_objects(world)
 
 func _bind_objects(world) -> bool:
 	_placeable_lights = world.placeable_lights
@@ -2380,7 +2385,7 @@ func _process(delta: float) -> void:
 	if not is_instance_valid(settings):
 		_accept("Missing session render settings")
 		return
-	if not _owner_id and not _begin(world, settings.stock_shiny_water): return
+	if not _owner_id and not _begin(world, settings): return
 	if loading and not _sync_loading(panel): return
 	_world_requested = false
 	_area_frame(session, world, settings, delta)

@@ -224,6 +224,7 @@ struct Client {
  int (*check_keyhole_frame)(int, int);
  int (*area_sky)(int, int, int, const char*, const char*, const char*, const char*);
  int (*shiny_water)(int, int);
+ int (*particle_options)(int, int, int);
  int (*sky_alpha)(int, double, int);
  int (*check_scene_sky)(int, int, int, const char*, const char*, const char*, const char*);
  int (*area_fog)(int, double, double, double, double, double, double, double, double);
@@ -812,6 +813,7 @@ void bind_client() {
  bind("CheckKeyholeFrame", api.check_keyhole_frame);
  bind("AreaSky", api.area_sky);
  bind("ShinyWater", api.shiny_water);
+ bind("ParticleOptions", api.particle_options);
  bind("SkyAlpha", api.sky_alpha);
  bind("CheckSceneSky", api.check_scene_sky);
  bind("TileTime", api.tile_time);
@@ -2650,7 +2652,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
-                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
@@ -2840,6 +2842,7 @@ Method methods[] = {
  {Op::CheckKeyholeFrame, "check_keyhole_frame", "ii", {"generation", "expected_open"}},
  {Op::AreaSky, "area_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
  {Op::ShinyWater, "shiny_water", "ii", {"generation", "enabled"}},
+ {Op::ParticleOptions, "particle_options", "iii", {"generation", "enabled", "shadows"}},
  {Op::SkyAlpha, "sky_alpha", "ifi", {"generation", "value", "mode"}},
  {Op::CheckSceneSky, "check_scene_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
  {Op::AreaFog, "area_fog", "iffffffff", {"generation", "red", "green", "blue", "amount",
@@ -3800,6 +3803,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                            numbers[10], numbers[11], numbers[12], numbers[13], numbers[14], numbers[15]);
    break;
   case Op::ShinyWater: rc = client.shiny_water(integers[0], integers[1]); break;
+  case Op::ParticleOptions: rc = client.particle_options(integers[0], integers[1], integers[2]); break;
   case Op::SkyAlpha: rc = client.sky_alpha(integers[0], numbers[1], integers[2]); break;
   case Op::TilesetEnvironment:
    if (text[0].find('\0') != std::string::npos) return "Embedded NUL in environment CResRef";

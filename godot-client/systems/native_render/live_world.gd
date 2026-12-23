@@ -23,8 +23,6 @@ const ReferenceAssets=preload("res://systems/native_render/reference_assets.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const PointWind=preload("res://systems/native_render/scene_point_wind.gd")
 const CreatureWind=preload("res://systems/native_render/native_creature_wind.gd")
-const ParticleMetrics=preload("res://systems/native_render/particle_metrics.gd")
-const SceneHit=preload("res://systems/native_render/projectile_scene.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const BaseScenery=preload("res://systems/native_render/base_world_scenery.gd")
 const EntityLifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
@@ -52,8 +50,6 @@ var _creature_wind_client_mode: Callable
 var _creature_wind_gobs: Dictionary = {}
 var _creature_wind_order: Array[int] = []
 var _atmosphere_dust_observer: Callable
-var particle_metrics:=ParticleMetrics.new()
-var particle_stream_group: Node
 var catalog
 var terrain
 var borders
@@ -105,7 +101,6 @@ var creature_animation_return_timing: Dictionary = {}
 var _creature_departure_fades := 0
 var _creature_disclosure_handoffs := 0
 var static_collision_index=preload("res://systems/native_render/scene_query_index.gd").new()
-var direct_particle_collision_enabled:=true # Diagnostic callback-boundary A/B.
 var animations: Dictionary={}
 var hidden: Dictionary={}
 var failed_objects: Dictionary={}
@@ -394,40 +389,9 @@ func _enter_tree() -> void:
 		data_retirement=preload("res://systems/native_data/data_retirement.gd").new(); add_child(data_retirement); owns_data_retirement=true
 	# One local visual stream per admitted world, never canonical gameplay RNG.
 	set_meta("native_particle_random",ParticleRandom.new())
-	set_meta("native_particle_metrics",particle_metrics)
-	set_meta("native_particle_collision",collide_particle)
-	set_meta("native_particle_collision_indices",particle_collision_indices)
 	point_wind=PointWind.new(); add_child(point_wind); set_meta("native_point_wind_owner",point_wind)
-	var particle_mode := particle_presentation_mode()
-	if particle_mode in ["shared","cx"] and not get_meta("alloy_world_output",false):
-		set_meta("native_cx_particles",particle_mode=="cx")
-		particle_stream_group=preload("res://systems/native_render/particle_stream_group.gd").new(); add_child(particle_stream_group)
-		if not particle_stream_group.configure(self,particle_mode=="cx"):
-			stats.particle_stream_failure=particle_stream_group.failure
-			if particle_mode=="cx": push_error("CX particle presentation unavailable: "+str(particle_stream_group.failure))
 	combat=preload("res://systems/native_render/combat_presentation.gd").new(); add_child(combat)
 	combat.engine.whirlwind_cue.connect(present_whirlwind_cue)
-static func particle_presentation_mode() -> String:
-	var mode := OS.get_environment("NWN_PARTICLE_PRESENTATION")
-	for argument in OS.get_cmdline_user_args():
-		if argument.begins_with("--particle-presentation="):
-			mode = argument.get_slice("=", 1)
-	return mode
-
-func particle_collision_indices() -> Array:
-	if closed or retiring or not direct_particle_collision_enabled or not is_instance_valid(terrain): return []
-	var tiles=terrain.get("collision_index")
-	if tiles==null or not (tiles.entries.is_empty() or tiles.native_ready()) or not (static_collision_index.entries.is_empty() or static_collision_index.native_ready()): return []
-	if is_instance_valid(terrain.batcher) and not terrain.batcher.owners.is_empty(): return []
-	return [tiles.native_owner.call("dispatch",5,{}) if not tiles.entries.is_empty() else 0,static_collision_index.native_owner.call("dispatch",5,{}) if not static_collision_index.entries.is_empty() else 0]
-func collide_particle(start: Array,end: Array,out: Array,hit: Dictionary) -> bool:
-	if closed or retiring: return false
-	var began:=FrameProfile.begin(); var result:=SceneHit.trace(self,start,end,true)
-	FrameProfile.finish("native_particle_scene_collision",began)
-	stats.particle_scene_queries=int(stats.get("particle_scene_queries",0))+1
-	stats.particle_scene_hits=int(stats.get("particle_scene_hits",0))+int(result.hit)
-	if not result.hit: return false
-	out.assign(result.position); hit.normal=result.normal; return true
 func configure_stock_model_lod(preferences: Callable) -> void:
 	if is_instance_valid(terrain) or not preferences.is_valid(): return
 	set_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE, preferences)
@@ -3043,8 +3007,6 @@ func begin_retirement() -> void:
 	var began:=FrameProfile.begin()
 	retiring=true
 	alloy_creature_models.clear()
-	if is_instance_valid(particle_stream_group):
-		particle_stream_group.cancel_loading_pipeline_preparation()
 	set_material_screen_reflections(false)
 	set_material_reflection_probe(false)
 	set_flexible_mesh_wind(false)
@@ -3124,11 +3086,6 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.sky=native_sky.snapshot() if is_instance_valid(native_sky) else {}
 	state.placeable_lights=placeable_lights.snapshot() if is_instance_valid(placeable_lights) else {}
 	FrameProfile.finish("snapshot_combat_effects",snapshot_began); snapshot_began=FrameProfile.begin()
-	state.native_particles=particle_metrics.snapshot()
-	if is_instance_valid(particle_stream_group):
-		state.native_particle_stream=particle_stream_group.snapshot()
-		if bool(state.native_particle_stream.get("geometry_worker",false)):
-			state.native_particle_stream.suppressed_unregistered=maxi(0,int(state.native_particles.emitters)-int(state.native_particle_stream.members))
 	state.static_collision_index=static_collision_index.snapshot()
 	state.data_retirement=data_retirement.snapshot() if is_instance_valid(data_retirement) else {}
 	state.ancestor_preparation=Assets.Ancestors.snapshot()
@@ -3179,7 +3136,6 @@ func close() -> void:
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
 	if is_instance_valid(trap_presentation): trap_presentation.retire()
 	if is_instance_valid(focus_lighting): focus_lighting.close()
-	if is_instance_valid(particle_stream_group): particle_stream_group.close()
 	var close_began:=FrameProfile.begin()
 	var owner_began:=close_began
 	if is_instance_valid(combat): combat.close()
@@ -3210,7 +3166,6 @@ func close() -> void:
 	close_retained_base_owner()
 	for id in instances.keys(): remove_instance(id)
 	if is_instance_valid(point_wind): point_wind.close()
-	particle_metrics.close()
 	desired.clear(); installed.clear(); animations.clear(); failed_objects.clear(); motion.objects.clear(); motion_revisions.clear(); _raw_motion_receipts.clear(); _raw_motion_revisions.clear()
 	_staged_received_objects=[];_staged_received_metadata={};_boundary_received_metadata={}
 	_staged_same_packet_shell_objects=[];_staged_same_packet_shell_proofs={};_same_packet_shell_leases.clear();_same_packet_shell_results=[]

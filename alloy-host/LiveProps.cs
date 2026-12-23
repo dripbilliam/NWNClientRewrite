@@ -126,11 +126,23 @@ internal sealed partial class LiveArea
             var turn = Quaternion.Normalize(rotation);
             if (!initial && SceneDb.ObjPos[o] == position && SceneDb.ObjRot[o] == turn &&
                 SceneDb.ObjScale[o] == scale) return;
-            SceneDb.ObjScale[o] = scale;
-            Facade.SetXform(obj, Facade.ObjectShell(obj), position, turn);
+            // CX reads the emitter owner's adjusted scale through its object
+            // shell. A bare scene record always reports unit scale there.
+            nint shell = Facade.ObjectShell(obj);
+            if (shell == 0 && scale != 1f)
+            {
+                shell = Facade.Mint(FacadeKind.Object, obj);
+                if (shell == 0) throw new InvalidOperationException($"CX could not bind scaled placement {id}.");
+                ObjectFns.SeedShell(shell);
+                if (!initial) Facade.SetSceneWord(shell, SceneDb.SceneFacade[Scene.Index]);
+            }
+            if ((initial || SceneDb.ObjScale[o] != scale) && ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
+                throw new InvalidDataException($"CX refused the scale of placement {id}.");
+            Facade.SetXform(obj, shell, position, turn);
             if (initial)
             {
-                DbScene.JoinNew(Scene, obj);
+                if (shell == 0) DbScene.JoinNew(Scene, obj);
+                else ObjectSlots.JoinScene(obj, shell, Scene, SceneDb.SceneFacade[Scene.Index]);
                 BuildObjectTree(obj);
             }
             DbAnim.ComposeFor(obj);

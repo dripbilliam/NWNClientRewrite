@@ -183,14 +183,10 @@ static func identity(bundle: Dictionary, pool) -> String:
 		textures.append([name,raster.get("sha256","recorded-missing"),raster.get("stock_anisotropy_excluded",false),raster.get("stock_environment_marked",false)])
 		if raster.has("stock_texture_controller_identity") and (raster.stock_texture_controller.controller.kind=="cycle" or raster.get("stock_texture_arturo_publication",0)==1):
 			textures.back().append(raster.stock_texture_controller_identity)
-	var emitter_names: Array=bundle.get("emitter_textures",{}).keys(); emitter_names.sort()
-	for name in emitter_names:
-		var raster: Dictionary=bundle.emitter_textures[name]
-		textures.append(["emitter:"+str(name),raster.get("sha256","recorded-missing"),raster.get("stock_anisotropy_excluded",false)])
 	for dependency in bundle.get("dependencies",[]):
 		if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
 			textures.append(["environment:"+str(dependency.name),false])
-	var reference_origin:=str(bundle.get("resource_name",bundle.value.name)) if bundle.value.nodes.any(func(row):return row.has("reference") or row.has("emitter")) else ""
+	var reference_origin:=str(bundle.get("resource_name",bundle.value.name)) if bundle.value.nodes.any(func(row):return row.has("reference")) else ""
 	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter,pool.picking]
 	if bundle.has("enhanced_material_identity"):
 		policy.append(["authored-material-detail", bundle.enhanced_material_identity])

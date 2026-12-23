@@ -24,6 +24,13 @@ func _open_area() -> bool:
 	_presenter._root = root
 	_presenter._generation = generation
 	_presenter._owner_id = _world.get_instance_id()
+	var rejected: String = ClassDB.class_call_static(BACKEND, &"particle_options", generation - 1, 0, 0)
+	if not _check(rejected.contains("inactive area"), "stale particle generation " + rejected): return false
+	for enabled in [false, true]:
+		if not _check(_presenter.sync_particles(enabled, int(enabled)), "set particle preferences"): return false
+		var receipt: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+		if not _check(receipt.particles.enabled == enabled and receipt.particles.shadows == enabled
+				and receipt.particles.simulation, "CX particle preference " + str(receipt.particles)): return false
 	return _check(_presenter._bind_objects(_world), "bind installed chest " + _presenter._fault)
 
 func _observe(step: int) -> bool:
@@ -37,7 +44,7 @@ func _observe(step: int) -> bool:
 		var run: Dictionary = _chest_model.rigs.playback_state(CHEST_ID, 0)
 		if not _check(run.get("clip") == ("close" if step in [0, 3] else "die")
 				and _chest_model.placeable_stats.missing_clips.is_empty(), "chest playback " + str(run)): return false
-		if not _check(_chest_model.emitter_listeners.is_empty()
+		if not _check("emitter_listeners" not in _chest_model
 				and _world.find_children("native_emitter", "", true, false).is_empty(),
 				"Godot emitter or detonation listener on an Alloy prop"): return false
 	return _ok(ClassDB.class_call_static(BACKEND, &"check_chunk_retirement", _world.generation, CHEST_ID, step))

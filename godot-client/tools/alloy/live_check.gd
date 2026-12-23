@@ -1975,7 +1975,8 @@ func _process(_delta: float) -> void:
 			if not _native_lighting_only(world.focus_lighting, session.environment):
 				_fail("Godot lighting still active or native input registry failed")
 				return
-			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
+			if not world.get_meta("alloy_world_output", false) or "particle_stream_group" in world or "particle_metrics" in world \
+					or world.has_meta("native_particle_collision") or world.has_meta("native_particle_stream_group") \
 					or is_instance_valid(world.model_environment) or "gamma_controller" in session \
 					or world.has_meta("native_point_shadow_budget") or "stock_grass_source_requested" in world \
 					or "stock_grass_world" in world or world.has_method("grass_parting_roots") \

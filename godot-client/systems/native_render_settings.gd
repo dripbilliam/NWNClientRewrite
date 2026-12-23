@@ -153,6 +153,7 @@ const STOCK_CONFIG_KEYS := {
 	"native_window_placement": ["interface", "native_window_placement"],
 	"manual_minimap_placement": ["interface", "manual_minimap_placement"],
 	"show_world_while_loading": ["interface", "show_world_while_loading"],
+	"particles_enabled": ["rendering", "particles_enabled"],
 	"block_gameplay_input_in_options": ["enhancements", "block_gameplay_input_in_options"],
 	"ui_scale_unconstrained": ["interface", "ui_scale_unconstrained"],
 	"client_ui_scale": ["interface", "ui_scale"],
@@ -453,8 +454,8 @@ var mouse_scale_enabled := false
 var mouse_scale := MouseCursor.SCALE_DEFAULT
 var entity_inspector_button: Button
 var preference_path:="user://native-options.cfg"
-var particles_enabled:=false
-var particle_shadows_enabled:=true
+var particles_enabled:=true
+var particle_shadows := -1 # Leave CX's quality setting alone unless a preference exists.
 var tile_borders_enabled:=true
 var tile_borders_toggle: CheckBox
 var stock_model_lod_available := false
@@ -466,7 +467,6 @@ var show_blockers_toggle: CheckBox
 var show_dust_light_bounds := false
 var gamma_value:=GammaPreference.DEFAULT
 var gamma_control: SpinBox
-var particle_collision_enabled:=true
 var profiling_enabled:=false
 var drive_group_cell_size:=0
 var drawer_context_menu:=false
@@ -831,10 +831,10 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		if typeof(setting)==typeof(radial_preferences[key]) and (setting is bool or int(setting) in [0,1,2]): radial_preferences[key]=setting
 	if not config.has_section_key("interface","radial_submenu_mode"): radial_preferences.submenu_mode=int(radial_preferences.submenu_previews)
 	radial_preferences.submenu_previews=int(radial_preferences.submenu_mode)!=0
-	var value: Variant=config.get_value("rendering","particles_enabled",false)
-	particles_enabled=value if value is bool else false
-	value=config.get_value("rendering","particle_shadows_enabled",true)
-	particle_shadows_enabled=value if value is bool else true
+	var value: Variant=config.get_value("rendering","particles_enabled",true)
+	particles_enabled=value if value is bool else true
+	value=config.get_value("rendering","particle_shadows_enabled",-1)
+	particle_shadows=int(value) if value is bool else -1
 	# Original graphics.tile-borders.enabled / Enable TileBorder defaults on.
 	# A server area's separate TileBorderDisabled state still takes priority.
 	value=config.get_value("rendering","tile_borders_enabled",true)
@@ -846,8 +846,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	show_blockers_enabled=value if value is bool else false
 	value = config.get_value("debug.graphics", "torch-dust-light-bounds", false)
 	show_dust_light_bounds = value if value is bool else false
-	value=config.get_value("rendering","particle_collision_enabled",true)
-	particle_collision_enabled=value if value is bool else true
 	value=config.get_value("rendering","profiling_enabled",false)
 	profiling_enabled=profile_requested or (value if value is bool else false)
 	if profiling_override in ["true","false"]: profiling_enabled=profiling_override=="true"
@@ -1169,6 +1167,13 @@ func set_show_world_while_loading(enabled: bool) -> void:
 		persist("show_world_while_loading", enabled, "interface")
 	show_world_while_loading_changed.emit(enabled)
 
+func set_particles_enabled(value: bool) -> void:
+	if particles_enabled == value: return
+	particles_enabled = value
+	if is_instance_valid(particles_toggle): particles_toggle.set_pressed_no_signal(value)
+	if stock_edit_originals.is_empty(): persist("particles_enabled", value)
+	particles_changed.emit(value)
+
 func set_block_gameplay_input_in_options(value: bool) -> void:
 	if block_gameplay_input_in_options == value:
 		return
@@ -1386,6 +1391,7 @@ func stock_values() -> Dictionary:
 		"native_window_placement": native_window_placement,
 		"manual_minimap_placement": manual_minimap_placement,
 		"show_world_while_loading": show_world_while_loading,
+		"particles_enabled": particles_enabled,
 		"block_gameplay_input_in_options": block_gameplay_input_in_options,
 		"show_dust_light_bounds": show_dust_light_bounds,
 		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
@@ -2463,6 +2469,7 @@ func cancel_stock_edit() -> void:
 	set_native_window_placement(stock_edit_originals.native_window_placement)
 	set_manual_minimap_placement(stock_edit_originals.manual_minimap_placement)
 	set_show_world_while_loading(stock_edit_originals.show_world_while_loading)
+	set_particles_enabled(stock_edit_originals.particles_enabled)
 	set_block_gameplay_input_in_options(stock_edit_originals.block_gameplay_input_in_options)
 	set_show_dust_light_bounds(stock_edit_originals.show_dust_light_bounds)
 	var restore_keyhole := false
@@ -2706,8 +2713,6 @@ func update_performance(profile: Dictionary) -> void:
 
 func performance_summary(profile: Dictionary) -> String:
 	var lines: Array[String]=["Particles: "+("on" if particles_enabled else "off")]
-	lines.append("Particle shadows: "+("on" if particle_shadows_enabled else "off"))
-	lines.append("Particle collision: "+("on" if particle_collision_enabled else "off"))
 	if profile.is_empty() or not profile.get("enabled",true): lines.append("Detailed profiling is off.")
 	elif profile.get("pending",false): lines.append("Collecting frame statistics…")
 	else:
@@ -2720,16 +2725,6 @@ func performance_summary(profile: Dictionary) -> String:
 			["world_motion", "  Actor movement"],
 			["world_poses", "  Actor poses"],
 			["drive_static_query_ms", "Prediction static collision lookup"],
-			["callback_particles", "Particles"],
-			["particle_frame_native_presentation_ms", "  Native particle preparation"],
-			["particle_native_simulation_ms", "    Simulation"],
-			["particle_native_geometry_ms", "    Geometry"],
-			["particle_cx_shadow_ms", "  CX sun shadows (main thread)"],
-			["particle_cx_shadow_fit_ms", "    Fit checks"],
-			["particle_cx_shadow_static_ms", "    Static caster rebuild"],
-			["particle_cx_shadow_roots_ms", "    Moving caster registration"],
-			["particle_cx_shadow_casters_ms", "    Moving caster scan and updates"],
-			["particle_cx_shadow_schedule_ms", "    Depth view scheduling"],
 			["callback_rigs", "Creature/model animation"],
 			["actor_animation", "  Animation updates"],
 			["actor_animation_native_ms", "    Native model playback"],

@@ -43,7 +43,7 @@ const SharedAnimation=preload("res://systems/native_data/shared_animation_prepar
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const BaseStaticDrawProof=preload("res://systems/native_render/base_static_draw_proof.gd")
 const RESOURCE_ALIAS_IDENTITY := "resource_alias_identity"
-const ALLOY_EMITTER_OWNER := "alloy_emitter_owner"
+const MODEL_SCOPE := "cx_model_scope_v1"
 const ALLOY_ACTOR_MATERIALS := "alloy_actor_materials"
 # Same MDL parser, separate source cache. A gameplay rig needs the authored
 # geometry and controllers, never Godot upload arrays or a skin palette.
@@ -179,19 +179,21 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "programmed-material", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
 	if pending.size() + running.size() >= maximum_pending: failure = "Native asset queue is full"; return -1
 	var owned_options:=options.duplicate(true)
-	# Ownership is captured on the scene thread. This option participates in
-	# named, prework and memory cache keys, including neutral PLT keys.
-	owned_options.erase(ALLOY_EMITTER_OWNER)
-	if type == 2002 and decoder in ["actor-model", "static-model"] \
-			and not owned_options.has("gui_texture_info") and not owned_options.has("icon_descriptor") \
-			and not owned_options.has("icon_layers") and _alloy_world() != null:
-		owned_options[ALLOY_EMITTER_OWNER] = 1
+	# Every prepared model excludes emitter atlases. Version all named, memory
+	# and prework keys, including neutral PLT hits, and scope receipts to the
+	# real world. A caller cannot opt into gameplay-only model admission.
+	owned_options.erase("alloy_emitter_owner")
+	owned_options.erase(MODEL_SCOPE)
+	if decoder in ["actor-model", "static-model"]:
+		owned_options[MODEL_SCOPE] = type == 2002 and not owned_options.has("gui_texture_info") \
+			and not owned_options.has("icon_descriptor") and not owned_options.has("icon_layers") \
+			and _alloy_world() != null
 	# Terrain, static objects and their nested references share one physical
 	# geometry policy. CX owns all their animation, lighting and draw data.
 	var alloy_tile := owned_options.has(ALLOY_STATIC_GEOMETRY)
 	if alloy_tile:
 		if not owned_options.get(ALLOY_STATIC_GEOMETRY) is bool or not owned_options[ALLOY_STATIC_GEOMETRY] \
-				or decoder != "static-model" or not owned_options.has(ALLOY_EMITTER_OWNER) \
+				or decoder != "static-model" or not owned_options[MODEL_SCOPE] \
 				or owned_options.size() != 2 or status_only or prework_write:
 			failure = "Alloy static geometry requires a live gameplay-only model request"
 			return -1
@@ -202,7 +204,7 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	var native_materials := alloy_actor or alloy_tile
 	if alloy_actor:
 		if not owned_options.alloy_actor_materials is bool or not owned_options.alloy_actor_materials \
-				or decoder != "actor-model" or not owned_options.has(ALLOY_EMITTER_OWNER) or status_only or prework_write:
+				or decoder != "actor-model" or not owned_options[MODEL_SCOPE] or status_only or prework_write:
 			failure = "Alloy actor materials require a live Alloy rig request"
 			return -1
 		for field in ["plt_candidates", "palette_colors", "item_plt", "metal_palette", "texture_overrides",
@@ -375,7 +377,7 @@ func _work(job: Dictionary) -> void:
 				result.prework_icon=saved.data; result.prework_inputs=saved.inputs; result.prework_icon_key=icon_key; result.prework_hit=true; result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
 				publish_result(job,result); return
 	# Track actual reads and format/absence decisions, including supermodels,
-	# palette images and optional emitters. A later catalog must revalidate them.
+	# and palette images. A later catalog must revalidate them.
 	reader.failure=str(result.error) # Restore the original read status after a rejected cache entry.
 	var inputs=Prework.Inputs.new(reader) if eligible else null
 	if inputs!=null:inputs.remember(str(job.name),int(job.type),bytes,source_sha);reader=inputs
@@ -587,11 +589,6 @@ func _work(job: Dictionary) -> void:
 					raster.garment_has_alpha=Raster.has_stock_alpha(raster.value)
 					textures[name]=raster
 			result.textures = textures; result.dependencies = dependencies; result.missing_textures=missing_textures
-			if str(result.error).is_empty() and not job.options.has(ALLOY_EMITTER_OWNER):
-				var emitter:=prepare_emitter_textures(reader,result.value,str(job.cache_directory))
-				if not str(emitter.error).is_empty(): result.error=emitter.error
-				else:
-					result.emitter_textures=emitter.textures; result.dependencies.append_array(emitter.dependencies)
 		phases.textures_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 	phase_began=Time.get_ticks_usec()
 	if check_neutral and palette_mode_independent(result):
@@ -614,9 +611,6 @@ func _work(job: Dictionary) -> void:
 			var texture: Dictionary=result.textures[name]
 			identities.append([name,texture.get("sha256","missing"),texture.get("stock_anisotropy_excluded",false),texture.get("stock_environment_marked",false)])
 			if texture.has("stock_bumpy_shiny"):identities.back().append(texture.stock_bumpy_shiny.identity)
-		for name in result.get("emitter_textures",{}):
-			var emitter_raster: Dictionary=result.emitter_textures[name]
-			identities.append(["emitter:"+str(name),emitter_raster.get("sha256","missing"),emitter_raster.get("stock_anisotropy_excluded",false)])
 		for dependency in result.get("dependencies",[]):
 			if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
 				identities.append(["environment:"+str(dependency.name),false])
@@ -1184,28 +1178,29 @@ static func tile_reference_geometry(bundle: Dictionary) -> bool:
 		and not bundle.has("_raster_upload_sidecar") and not bundle.has("_initial_creature_environment_images")
 
 func publish_result(job: Dictionary,result: Dictionary) -> void:
+	# Reject any foreign model bundle before raster upload or completion.
+	if result.has("emitter_textures"):
+		result = {"id":job.id, "epoch":job.epoch, "resource_name":job.name, "worker_ms":result.get("worker_ms", 0.0),
+			"read_ms":result.get("read_ms", 0.0), "error":"Unexpected Godot emitter texture bundle for " + str(job.name)}
 	var alloy_tile: bool = job.options.has(ALLOY_STATIC_GEOMETRY)
 	if str(result.get("error", "")).is_empty() and (alloy_tile or result.has(ALLOY_STATIC_GEOMETRY)):
-		if not alloy_tile or not job.options.has(ALLOY_EMITTER_OWNER) or not tile_reference_geometry(result):
+		if not alloy_tile or not job.options.get(MODEL_SCOPE, false) or not tile_reference_geometry(result):
 			result = {"id":job.id, "epoch":job.epoch, "resource_name":job.name, "worker_ms":result.get("worker_ms", 0.0),
 				"read_ms":result.get("read_ms", 0.0), "error":"Tile reference ownership mismatch for " + str(job.name)}
 	var alloy_actor: bool = job.options.has(ALLOY_ACTOR_MATERIALS)
 	var native_materials := alloy_actor or alloy_tile
 	if str(result.get("error", "")).is_empty() and (alloy_actor or result.has(ALLOY_ACTOR_MATERIALS)):
-		if not alloy_actor or not job.options.has(ALLOY_EMITTER_OWNER) or not result.get(ALLOY_ACTOR_MATERIALS) is bool \
+		if not alloy_actor or not job.options.get(MODEL_SCOPE, false) or not result.get(ALLOY_ACTOR_MATERIALS) is bool \
 				or not result.alloy_actor_materials or not result.get("value") is Dictionary \
-				or result.has("textures") or result.has("emitter_textures") or result.has("enhanced_material_textures") \
+				or result.has("textures") or result.has("enhanced_material_textures") \
 				or result.has("native_draw_cache") or result.has("_raster_upload_sidecar") or result.has("_initial_creature_environment_images"):
 			# Discard the entire foreign bundle before completion can consume
 			# any image sidecars, even on the error path.
 			result = {"id":job.id, "epoch":job.epoch, "resource_name":job.name, "worker_ms":result.get("worker_ms", 0.0),
 				"read_ms":result.get("read_ms", 0.0), "error":"Actor material ownership mismatch for " + str(job.name)}
-	if not job.status_only and job.options.has(ALLOY_EMITTER_OWNER) and str(result.get("error", "")).is_empty():
-		# A cached Godot bundle must never reach raster upload in an Alloy world.
-		if result.has("emitter_textures"):
-			result.error = "Alloy model contains a Godot emitter texture bundle"
-		elif result.get("value") is Dictionary:
-			result._alloy_emitter_model = result.value.nodes.any(func(part): return part.has("emitter"))
+	if not job.status_only and job.options.get(MODEL_SCOPE, false) and str(result.get("error", "")).is_empty() \
+			and result.get("value") is Dictionary:
+		result._alloy_emitter_model = result.value.nodes.any(func(part): return part.has("emitter"))
 	if not native_materials and not job.status_only and job.get("initial_creature_environment_images",false) and str(result.get("error","")).is_empty():
 		var images: Dictionary={}
 		var retained_bytes:=0
@@ -1269,7 +1264,7 @@ func _enhanced_material_raster(reader, job: Dictionary, name: String) -> Diction
 
 func bundle_content(result: Dictionary) -> Dictionary:
 	var content: Dictionary={}
-	for field in ["value","sha256","animation_sources","animation_view_identity","textures","emitter_textures","dependencies","missing_textures","prework_inputs",ALLOY_ACTOR_MATERIALS,ALLOY_STATIC_GEOMETRY]:
+	for field in ["value","sha256","animation_sources","animation_view_identity","textures","dependencies","missing_textures","prework_inputs",ALLOY_ACTOR_MATERIALS,ALLOY_STATIC_GEOMETRY]:
 		if result.has(field): content[field]=result[field]
 	# Normal saves occur before runtime attachment. Also keep this helper safe
 	# for later consumers saving an already-delivered result.
@@ -1310,30 +1305,6 @@ static func _optional_opaque_diffuse(reader, model: Dictionary, name: String, ra
 		matched_diffuse = true
 	return matched_diffuse
 
-func prepare_emitter_textures(reader,model: Dictionary,cache_path: String) -> Dictionary:
-	# Emitter bitmaps are original particle textures, never body-part PLT
-	# replacements, even if the same model also contains a recolored mesh.
-	var textures: Dictionary={}; var dependencies: Array=[]
-	for part in model.nodes:
-		if not part.has("emitter"): continue
-		var name:=str(part.emitter.get("texture","")).to_lower()
-		if name in ["","null"] or textures.has(name): continue
-		var selected: Dictionary=reader.raster_location(name)
-		if selected.is_empty():
-			if reader.has_resource(name,6): return {"error":"Original emitter PLT requires a particle palette provider: "+name}
-			var recorded: bool=reader.has_method("recorded_texture_miss") and reader.recorded_texture_miss(name)
-			# Stock models contain dormant damage emitters naming absent bitmaps
-			# (for example fxpa_cloud02). Keep their real geometry and preserve
-			# the unavailable emitter explicitly; never invent a replacement.
-			textures[name]={}; dependencies.append({"name":name,"role":"emitter","missing":true,"recorded_missing":recorded}); continue
-		var read_pair: Dictionary=reader.get_resource_with_digest(name,int(selected.type)) if reader is Prework.Inputs else {"bytes":reader.get_resource(name,int(selected.type)),"sha256":""}
-		var raw: PackedByteArray=read_pair.bytes
-		if not reader.failure.is_empty(): return {"error":reader.failure}
-		var raster:=decode(raw,int(selected.type),"raster",cache_path,decoded_store(reader),false,str(read_pair.sha256))
-		if not str(raster.error).is_empty(): return {"error":name+": "+str(raster.error)}
-		raster=GuiTextureInfo.attach_stock_anisotropy(reader,name,raster)
-		textures[name]=raster; dependencies.append({"name":name,"role":"emitter","sha256":raster.sha256,"cache_hit":raster.cache_hit})
-	return {"error":"","textures":textures,"dependencies":dependencies}
 func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String,generate_plt_with_shaders: bool=false) -> Dictionary:
 	var textures: Dictionary={}; var dependencies: Array=[]
 	for index in layers.size():

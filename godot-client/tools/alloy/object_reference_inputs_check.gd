@@ -78,16 +78,17 @@ func _actor(actor: Actor, native: bool, staged: bool, count: int) -> void:
 			and actor.meshes.size() == count, "actor installation " + actor.failure): return
 	_check((actor.installation_steps > 0) == staged, "wrong actor installer")
 	_check(actor.reference_binding_signature().size() == (0 if native else count), "unexpected reference binding")
+	_check("emitter_listeners" not in actor and actor.find_children("native_emitter", "", true, false).is_empty(),
+		"Godot emitter or detonation listener survived")
 	for index in count:
 		var anchor := actor.physical_part("pin") if index == 0 else actor.equipment_part(16, "pin")
 		if not _check(anchor != null, "missing physical reference anchor"): continue
+		var spray := actor.physical_part("spray") if index == 0 else actor.equipment_part(16, "spray")
+		_check(spray != null and anchor.get_parent() == spray, "lost authored emitter reference anchor")
 		var helper := anchor.get_node_or_null("native_reference")
-		var emitter = anchor.get_parent().get_node_or_null("native_emitter")
 		if native:
-			_check(emitter == null and actor.emitter_listeners.is_empty(), "Godot emitter helper survived")
 			_check(helper == null and actor.reference_graphs[index] == null, "Godot reference helper survived")
 		else:
-			_check(emitter != null and emitter.reference_paths.size() == 1, "emitter reference paths")
 			_check(helper is Reference and helper.model68 is Actor and actor.reference_graphs[index] != null,
 				"ordinary target missing")
 		var hit = actor.meshes[index].get_meta(&"native_pick_geometry", null)

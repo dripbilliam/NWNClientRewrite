@@ -2,6 +2,6 @@
   "relative": ".tools/native-core/Godot_alloy_ui_win64.exe",
   "sha256": "145eb12a6cf07f5340838141764d47b94a29fe0bcfdfae462be0b283287d3b08",
   "bytes": 91172352,
-  "nativeKernelSha256": "8254228a328670a53167081f1a4a8e04f1121bf08f4ba036069e9e9ab17ff3f8",
+  "nativeKernelSha256": "ef3addaf230b2c974c6042057280c11888b56dafb4b01080f5c6d9ceb2e261cf",
   "baseSha256": "b0c0789aa404215f1009a55ea118a1474622709a3c94b477b18b1e3f4a4d381b"
 }

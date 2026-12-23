@@ -64,7 +64,8 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
                 process.stdout.write(JSON.stringify(core.flags));
             }).catch(error => { console.error(error.message); process.exitCode = 1; });
         " (Join-Path $project 'tools/native-performance-runtime.cjs') $project | ConvertFrom-Json
-        if ($LASTEXITCODE -or '--particle-scene-boundary=native' -notin $coreFlags -or $coreFlags -match '^--light-') { throw 'Alloy runtime or production flag check failed' }
+        $expectedFlags = @('--visibility-chain-cache=epochs','--pair-record-reuse=exact','--rig-skin-publisher=native','--skeleton-force-pass=once')
+        if ($LASTEXITCODE -or ($coreFlags -join ',') -cne ($expectedFlags -join ',')) { throw 'Alloy runtime or production flag check failed' }
         $Parameters = @('--') + $coreFlags
     }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"

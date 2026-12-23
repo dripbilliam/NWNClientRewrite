@@ -180,9 +180,15 @@ func _run() -> void:
 	_expect(owner.stock_shadow_light_limit == 2 and FileAccess.get_file_as_bytes(path) == snapshot,
 			"Shadow edit was not staged")
 	_expect(owner.stock_shiny_water and not owner.block_gameplay_input_in_options, "Missing live draft")
+	var particle_changes: Array[bool] = []
+	owner.particles_changed.connect(func(enabled: bool): particle_changes.append(enabled))
+	_expect(owner.particles_enabled and owner.particle_shadows == -1, "Default particle and shadow preferences")
+	panel._action("client/particles_enabled", false)
+	_expect(not owner.particles_enabled and particle_changes == [false], "Particle control did not publish the draft")
 	panel._action("log_debug_nui", true)
 	_expect(owner.log_debug_nui, "Debug Nui was not staged")
 	draft.request_cancel()
+	_expect(owner.particles_enabled and particle_changes == [false, true], "Cancelled particle edit leaked")
 	_expect(not owner.log_debug_nui, "Debug Nui survived cancellation")
 	_expect(owner.stock_grass_mode == Settings.StockGrass.FULL and owner.stock_grass_distance == 2500.0
 			and owner.grass_density_scale == 1.0 and owner.grass_wind_scale == 1.0 and not owner.grass_character_parting,
@@ -197,6 +203,7 @@ func _run() -> void:
 	panel._action("stock_shiny_water", true)
 	panel._action("stock_shadow_light_limit", 0)
 	panel._action("stock_grass_mode", Settings.StockGrass.DISABLED)
+	panel._action("client/particles_enabled", false)
 	panel._action("player_name", "New")
 	draft.save()
 	_expect(draft.identity_saving and not draft.can_cancel() and requests.back().operation == "save"
@@ -207,6 +214,7 @@ func _run() -> void:
 	draft.save()
 	draft.receive_player_name({"requestId":requests.back().requestId, "accepted":true, "name":"New"})
 	_expect(owner.stock_edit_originals.is_empty() and seed.load(path) == OK and seed.get_value("graphics.water", "shiny")
+			and not seed.get_value("rendering", "particles_enabled", true)
 			and seed.get_value("graphics.shadows", "max-casting-lights") == 0
 			and seed.get_value("graphics.grass", "mode") == Settings.StockGrass.DISABLED,
 			"Accepted save did not commit the setting")

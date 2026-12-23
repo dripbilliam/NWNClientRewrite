@@ -46,7 +46,7 @@ var publication: Array=[]
 var maximum_names:=4096
 var maximum_cached:=64
 var maximum_publications:=2
-var stats:={"requested":0,"jobs":0,"cache_hits":0,"published":0,"bundles_published":0,"chunk_models":0,"stale":0,"failed":0,"missing_root_requests":0,"missing_chunk_sources":{},"errors":[],"worker_ms":0.0,"max_publication_ms":0.0}
+var stats:={"requested":0,"jobs":0,"cache_hits":0,"published":0,"stale":0,"failed":0,"missing_root_requests":0,"errors":[],"worker_ms":0.0,"max_publication_ms":0.0}
 func _init() -> void: set_process(false)
 func _ready() -> void: _refresh_processing()
 func _refresh_processing() -> void:
@@ -72,12 +72,8 @@ func _geometry_owner(reference: Node3D) -> GeometryOwner:
 	return GeometryOwner.ORDINARY
 
 func request_reference(reference: Node3D,resource: String) -> void:
-	request_model(reference,resource,"reference")
-func request_bundle(owner: Node3D,resource: String,allow_absent: bool=false) -> void:
-	request_model(owner,resource,"bundle",allow_absent)
-func request_model(reference: Node3D,resource: String,kind: String,allow_absent: bool=false) -> void:
 	if closed or not is_instance_valid(assets): reference.reject("Native reference preparation scope is closed"); return
-	var owner := _geometry_owner(reference) if kind == "reference" else GeometryOwner.ORDINARY
+	var owner := _geometry_owner(reference)
 	if owner == GeometryOwner.OBJECT:
 		var primary: String = assets.alloy_primary_model(resource)
 		if primary.is_empty():
@@ -86,26 +82,22 @@ func request_model(reference: Node3D,resource: String,kind: String,allow_absent:
 			reference.reject(assets.failure)
 			return
 		resource = primary
-	# A prop or chunk may concurrently use exactly the same resref. Only
+	# A prop or ordinary reference may concurrently use exactly the same resref. Only
 	# preparation keys differ, the resource catalog always sees the real name.
 	var key := "tile/" + resource if owner != GeometryOwner.ORDINARY else resource
 	if not requests.has(key) and requests.size()+jobs.size()>maximum_names: reference.reject("Native reference preparation exceeds name bound"); return
 	stats.requested+=1; reference.generation=generation
 	priority_dirty=true
-	var request:={"node":weakref(reference),"generation":generation,"resource":resource,"kind":kind,"geometry_owner":owner}
+	var request:={"node":weakref(reference),"generation":generation,"resource":resource,"geometry_owner":owner}
 	if prepared.has(key):
 		stats.cache_hits+=1; publication.append({"request":request,"bundle":prepared[key]}); _refresh_processing(); return
 	# Catalog lookup uses the current ordered bindings, including absent names.
 	# A missing root cannot be prepared: avoid a worker, fork and later delivery
-	# for every new physical owner of the same absent chunk/reference. Do not
+	# for every new physical owner of the same absent reference. Do not
 	# cache a failure here: a later catalog mount must be visible immediately,
 	# and a present but malformed/unreadable resource keeps its existing path.
 	if assets.catalog.has_method("has_resource") and not assets.catalog.has_resource(resource,2002):
 		stats.missing_root_requests+=1
-		if allow_absent and reference.accept_missing_model(generation):
-			var missing: Dictionary=stats.missing_chunk_sources
-			if missing.size()<512 or missing.has(resource): missing[resource]=int(missing.get(resource,0))+1
-			return
 		var reason:="Resource not found: "+resource+":2002"
 		stats.failed+=1
 		# Owner failures remain explicit; bound repetitive diagnostic samples.
@@ -182,18 +174,13 @@ func _profile_process(_delta: float) -> void:
 		var entry: Dictionary=publication.pop_front(); var reference=current(entry.request)
 		if reference==null: stats.stale+=1; continue
 		var gameplay_only: bool = entry.request.geometry_owner != GeometryOwner.ORDINARY
-		if (entry.request.kind == "reference" and _geometry_owner(reference) != entry.request.geometry_owner) \
+		if _geometry_owner(reference) != entry.request.geometry_owner \
 				or (gameplay_only and not Assets.tile_reference_geometry(entry.bundle)) \
 				or (not gameplay_only and entry.bundle.has(Assets.ALLOY_STATIC_GEOMETRY)):
 			var reason := "Static reference ownership mismatch for " + str(entry.request.resource)
 			reference.reject(reason)
 			stats.failed += 1
 			stats.errors.append({"resource":entry.request.resource, "reason":reason})
-			continue
-		if entry.request.get("kind","reference")=="bundle":
-			if reference.install_bundle(entry.bundle,generation): stats.bundles_published+=1; published_count+=1
-			else: stats.stale+=1
-			if pool!=null and pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 			continue
 		var phase:=Profile.begin()
 		var model
@@ -225,13 +212,6 @@ func _profile_process(_delta: float) -> void:
 		Profile.finish("native_reference_publication",phase)
 	stats.max_publication_ms=maxf(stats.max_publication_ms,(Time.get_ticks_usec()-began)/1000.0)
 	_refresh_processing()
-func create_chunk_model(owner: Node3D,bundle: Dictionary):
-	if closed or pool==null or not is_instance_valid(owner) or owner.retired or owner.generation!=generation: return null
-	var model:=Actor.new(); model.hide(); model.process_mode=Node.PROCESS_MODE_DISABLED; model.top_level=true; owner.add_child(model)
-	# Private model ID0, not a protocol ID; each actor owns its rig dictionary.
-	if not model.install([{"bundle":bundle,"initial_clip":"","follow":false}],pool,0,{}):
-		stats.failed+=1; stats.errors.append({"resource":owner.resource,"reason":model.failure}); model.retire(); return null
-	stats.chunk_models+=1; return model
 func blocks_control(node: Node,owner: Node) -> bool:
 	var ancestor:=node
 	while ancestor!=null:
