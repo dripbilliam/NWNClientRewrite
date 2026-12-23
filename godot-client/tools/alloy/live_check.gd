@@ -574,14 +574,14 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	if after.generation != visit.generation or visit.map.presents < 2 or after.faults != 0:
 		_fail("Alloy stopped presenting behind the area map")
 		return false
-	# Observe the authoritative party-view message and current CX window.
+	# Observe the disclosed roster and the current CX window.
 	# A working map button alone does not prove a native GUI draw.
 	var ui = session.gameplay_ui
 	var desktop = ui.desktop
 	var party = desktop.party
 	if not ui.presentation_enabled or desktop.generation != visit.epoch or desktop.area_id != visit.area_id \
 			or desktop.actor_id != world.controlled_id or party.actor_id != world.controlled_id \
-			or party.view_id < 0 or party.rows.is_empty() or party.art_pending or not party.art_error.is_empty():
+			or party.view_id < 0 or party.rows.is_empty() or party.art_pending:
 		_fail("Player panel belongs to a stale or incomplete HUD")
 		return false
 	var player: Dictionary = party.rows[0]
@@ -662,35 +662,28 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			or "no vertex layout" in native.vk or "stand-in texture" in native.vk:
 		_fail("Missing native party draw or mismatched party inputs " + str(native))
 		return false
-	var card: Node = party.cards.get(0)
-	var backing := preload("res://systems/native_item_icons.gd").model_key("pnl_party_bar", "")
-	if not ui.alloy_party or not party.alloy_party or not is_instance_valid(card) \
-			or desktop.party_frame.layout_models != PartyLayout.resources(true) or not desktop.party_frame.models.is_empty() \
-			or not desktop.party_frame.static_art_keys.is_empty() or backing in desktop.party_frame.static_art_keys \
-			or card.has_node("Box/Portrait/Image") or card.has_node("Box/Health") or card.has_node("Box/NativeHealth"):
+	var card: Control = party.cards.get(0)
+	var painter_absent := PartyTipCheck._native_card(desktop, card)
+	if not ui.alloy_party or not painter_absent or party._alloy_card(0) != card:
 		_fail("Godot still owns part of the Alloy player panel")
 		return false
-	for model in ["pnl_party_bar", "ctl_playr_health", "pb_portrait", "ctl_btn_pb_lvlup"] + native.buttons.keys():
-		if model in desktop.party_frame.models or model in desktop.party_frame.layout_models:
-			_fail("Legacy player model layout still active " + str(model))
-			return false
 	for bad in [[visit.generation - 1, player.id, "pb_portrait"], [visit.generation, -1, "pb_portrait"],
 			[visit.generation, player.id, "pb_absent"]]:
 		var rejection: Variant = ClassDB.class_call_static(&"NwnAlloy", &"party_bounds", bad[0], bad[1], bad[2])
 		if not rejection is String or rejection.is_empty():
 			_fail("Accepted invalid party geometry " + str(bad))
 			return false
-	var button := card.get_node_or_null("Box/Portrait") as Button
-	if not button or button.disabled or not button.get("bounds_ready") or not button.text.is_empty() or not button.get_global_rect().has_area() \
+	var button := card.get_node_or_null("Box/Portrait") as BaseButton
+	if not button or button.disabled or not button.get("bounds_ready") or not button.get_global_rect().has_area() \
 			or not button.get_meta("native_tooltip_managed", false) or button.call("native_tooltip_content").is_empty():
 		_fail("Player portrait input no longer available")
 		return false
 	var hits: Array[String] = []
 	for action in party.actions:
-		var control: Button = party.action_buttons.get(action.index)
+		var control: BaseButton = party.action_buttons.get(action.index)
 		var model: String = PartyLayout.ACTIONS[action.id][0]
 		if not control or not control.is_visible_in_tree() or not control.get("bounds_ready") or control.get("model_name") != model \
-				or desktop.party_frame.frame.button_geometry.has(control.get_instance_id()) \
+				or not card.is_ancestor_of(control) or ui.inventory.frame_skin.button_geometry.has(control.get_instance_id()) \
 				or not control.get_meta("native_tooltip_managed", false) \
 				or not native.buttons.get(model, "") in ["up", "hilite", "down", "disabled"] \
 				or not control.call(&"_has_point", control.size * 0.5) \
@@ -699,7 +692,7 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			return false
 		hits.append(model)
 	var with_level: bool = player.canLevelUp and OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") == "1"
-	var active: Button = card.get_node("Box/Level") if with_level else button
+	var active: BaseButton = card.get_node("Box/Level") if with_level else button
 	if hits.size() != 8 or native.issued < 4 + 2 * hits.size() \
 			or not active.call(&"_has_point", active.size * 0.5) \
 			or native.buttons.has("ctl_btn_pb_lvlup") != card.get_node("Box/Level").is_visible_in_tree():
@@ -711,7 +704,7 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		_fail("Player party controls survived a change of character or disclosure")
 		return false
 	visit.partyInput = {"owner":player.id, "identity":player.identity, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
-		"hits":hits, "layoutModels":desktop.party_frame.layout_models,
+		"hits":hits, "painterAbsent":painter_absent,
 		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
 		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":not with_level, "levelInput":with_level}
 	visit.hudCheck = "party tooltip"

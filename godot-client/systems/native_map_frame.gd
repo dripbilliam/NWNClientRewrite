@@ -53,7 +53,7 @@ var claimed_adds: Dictionary={}
 func configure(owner,catalog,cache_path: String) -> void:
 	desktop=owner; panel=owner.area_map; panel.native_skin=self; frame=owner.owner_ui.inventory.frame_skin
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-	panel.board.alloy_view=owner.party.alloy_party
+	panel.board.alloy_view=true
 	if not panel.board.alloy_view: frame.art.loaded.connect(loaded)
 	panel.board.pin_action.connect(pin_selected); panel.board.panned.connect(pan); panel.board.note_dropped.connect(drop_note); panel.board.drag_source=valid_drag
 	# Prepare installed map resources before the first map view arrives.

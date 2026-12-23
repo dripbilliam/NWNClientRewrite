@@ -112,7 +112,7 @@ func configure_alloy(panel,step_pixels: float) -> void:
 	set_process(false)
 	configure_input(panel.scroll,step_pixels)
 	for direction in ["up","down"]:
-		var button: Button=panel._button(panel.rows[0])
+		var button: BaseButton=panel._button(panel.rows[0])
 		button.focus_mode=Control.FOCUS_NONE
 		panel.prepare_alloy_button(button,{"resource":"pb_scrl_"+direction})
 		add_child(button)

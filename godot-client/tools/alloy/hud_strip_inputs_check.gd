@@ -314,6 +314,55 @@ func _shared_inputs() -> void:
 	for panel in [sheet, journal, players]: panel.free()
 	for frame in [skin, log_skin, roster_skin]: frame.free()
 
+# Exercise input registration and teardown without creating a graphics device.
+# The live party check verifies the actual CX hooks and rendered models.
+func _party_inputs() -> void:
+	var party = preload("res://systems/server_party.gd").new()
+	var skin = preload("res://systems/native_party_frame.gd").new()
+	ui.controls.add_child(party)
+	party.setup()
+	skin.configure(party, ui.text, tips)
+	var player := {"id":87,"entryId":0,"identity":[1],"available":true,"self":true,"label":"A",
+			"health":{"current":8,"maximum":10},"canLevelUp":true}
+	var member := {"id":90,"entryId":1,"identity":[3],"available":true,"self":false,"label":"B","health":null}
+	var buttons: Array = []
+	for i in Desktop.Rules.HUD_ACTIONS.size():
+		buttons.append({"index":i,"id":Desktop.Rules.HUD_ACTIONS[i][0]})
+	party.set_roster(1, 87, [player, member], buttons)
+	_check(party.art_pending and not party.visible and not skin.layout_ready and tips.controls.is_empty(),
+			"Party was admitted before receiving CX anchors")
+	var anchors := {"portrait":Vector2.ZERO,"partymembers":Vector2(0, 180),"scrollmin":Vector2(63, 180),
+			"nextlink":Vector2(0, 72)}
+	var invalid := anchors.duplicate()
+	invalid.nextlink = Vector2.ZERO
+	_check(not skin.Plan.parse(invalid).error.is_empty(), "Accepted a zero-height party member")
+	skin.finish_layout(anchors)
+	_check("models" not in skin and "frame" not in skin and "assets" not in skin and "art" not in party
+			and party.visible and skin.layout_ready and not party.art_pending, "Party initialized a second painter")
+	var portrait: BaseButton = party.cards[1].get_node("Box/Portrait")
+	var bar = skin.member_bar
+	var controls: Array = party.action_buttons.values()
+	controls.append_array([portrait, party.cards[0].get_node("Box/Level"), party.cards[0].get_node("Box/Portrait")])
+	for control in controls:
+		_check(control.get_class() == "BaseButton" and control.get_child_count(true) == 0
+				and tips.controls.has(control.get_instance_id()) and not control.tooltip_text.is_empty()
+				and not control.bounds_ready, "Party input has artwork, stale bounds or missing tooltip")
+	_check(bar.up.get_class() == "BaseButton" and bar.down.get_class() == "BaseButton"
+			and not bar.alloy_bounds_ready, "Party scrollbar used legacy arrows")
+	_check(not party.apply_alloy_member_bounds(1, Rect2()) and not party.apply_alloy_member_bounds(2, Rect2(0, 0, 30, 40))
+			and party.apply_alloy_member_bounds(1, Rect2(2, 3, 30, 40))
+			and portrait.get_rect() == Rect2(2, 3, 30, 40), "Party portrait input bounds")
+	party.set_roster(2, 87, [player], buttons)
+	party.set_roster(1, 87, [player, member], buttons)
+	_check(party.rows.size() == 1
+			and not portrait.is_inside_tree() and not tips.controls.has(portrait.get_instance_id())
+			and bar.closed and skin.member_bar == null, "A withdrawn party control survived")
+	party.reset()
+	skin.close()
+	_check(tips.controls.is_empty() and party.native_skin == null, "Party controls retained after release")
+	party.free()
+	skin.free()
+
 func _run() -> void:
 	var catalog := Catalog.new()
 	var passed := false
@@ -336,6 +385,7 @@ func _run() -> void:
 		# registrations on deferred tree exit, unlike explicit strip retirement.
 		await process_frame
 		_check(tips.controls.is_empty(), "Header tooltip registration survived deferred exit")
+		_party_inputs()
 		for strip in [actions, effects]:
 			ui.controls.add_child(strip)
 			strip.setup(desktop)

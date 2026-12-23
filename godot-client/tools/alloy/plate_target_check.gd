@@ -56,7 +56,7 @@ func run(check, world, visit: Dictionary) -> String:
 	var subject := _subject(session, world)
 	if subject.is_empty(): return "No exposed creature under a real CX world pick"
 	var party = session.gameplay_ui.desktop.party
-	var portrait: Button = party.cards[party.rows[0].entryId].get_node("Box/Portrait")
+	var portrait: BaseButton = party.cards[party.rows[0].entryId].get_node("Box/Portrait")
 	var covered := portrait.get_global_transform_with_canvas() * (portrait.size * 0.5)
 	if not input._pointer_surface_blocked(covered): return "Expected player portrait to block world feedback"
 	var proof := {"target":subject, "covered":covered}

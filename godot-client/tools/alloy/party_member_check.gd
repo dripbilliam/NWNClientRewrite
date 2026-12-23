@@ -100,7 +100,8 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 	var layout = desktop.party_frame
 	var renderer = session._alloy_renderer
 	var actor: int = world.controlled_id
-	if desktop.actor_id != actor or party.actor_id != actor or not party.alloy_party or party.rows.size() != 1 \
+	if desktop.actor_id != actor or party.actor_id != actor or party.rows.size() != 1 \
+			or not Tips._native_card(desktop, party.cards.get(0)) \
 			or not desktop.target.is_empty() or not world.instances.has(actor) or visit.has("partyMember") \
 			or not visit.has("partyTooltips"): return "Expected the current solo Wizard after the party tooltip trial"
 	for id in desktop.objects:
@@ -141,7 +142,7 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 			if party.rows.size() != 1 or not panel.members.is_empty() or panel.memberScene != 0 \
 					or panel.scroll != null or panel.tooltip != null or party.cards.has(1) or is_instance_valid(layout.member_bar) \
 					or original_card.get_ref() != null or original_rail.get_ref() != null: continue
-			if not party.active_alloy_tooltip().is_empty() or not Tips._godot_clear(layout.frame.tooltips):
+			if not party.active_alloy_tooltip().is_empty() or not Tips._godot_clear(layout.tooltips):
 				return "The removed member retained tooltip presentation"
 			if visit.has("plateInputs"):
 				var retirement: Dictionary = visit.plateInputs.associate
@@ -194,13 +195,20 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 		var card: Control = party.cards.get(1)
 		var bar = layout.member_bar
 		if not is_instance_valid(card) or not is_instance_valid(bar) or not bar.alloy_bounds_ready: continue
-		if not layout.models.is_empty() or not layout.layout_models.is_empty() or not layout.static_art_keys.is_empty() \
+		result.waiting = "same-area member and native locator"
+		if not layout.locator_context.is_valid(): return "Missing party locator input"
+		var context: Dictionary = layout.locator_context.call()
+		if context.is_empty() or context.area != desktop.area_id or row.indicators.get("area") != context.area \
+				or not context.actor is Vector2 or not context.position.call(int(row.id)) is Vector2: continue
+		if member.locator != "angle": continue
+		if not Tips._native_card(desktop, card) or party._alloy_card(1) != card \
 				or not bar.alloy_input or bar.art_ready or bar.alloy_owner != actor or panel.scroll.span <= 0 \
 				or not bar.find_children("*", "TextureRect", true, false).is_empty() \
 				or not card.find_children("*", "TextureRect", true, false).is_empty() or card.has_node("Box/Name") \
 				or card.has_node("Box/NativeHealth") or card.has_node("Box/NativeLocator") or card.has_node("Box/NativeState"):
 			return "The member card or rail has another art owner"
-		for button: Button in [bar.up, bar.down]:
+		for button: BaseButton in [bar.up, bar.down]:
+			if button.get_class() != "BaseButton" or button.get_child_count(true) != 0: return "Godot drew a party arrow"
 			if not button.call(&"_has_point", button.size * 0.5): return "Native party arrow did not hit " + str(button.name)
 		# A disclosed party card can arrive before the corresponding
 		# creature is actually placed. Require both before testing removal.

@@ -117,19 +117,18 @@ var closed:=false
 func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
 	dm_creator_layout=layout
 	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path)
-	if not ui.alloy_party:
-		art.assets.completed.connect(map_prepared)
-		art.loaded.connect(map_art_ready)
-	party=preload("res://systems/server_party.gd").new(); party.alloy_party=ui.alloy_party
-	if party.alloy_party: party.alloy_party_pick=ui.alloy_party_pick
+	party=preload("res://systems/server_party.gd").new()
+	party.alloy_party_pick=ui.alloy_party_pick
 	ui.controls.add_child(party); party.setup(); party.panel_requested.connect(panel)
 	party.portrait_selected.connect(func(index,_point):
 		if index>=party.rows.size(): return
 		if party.rows[index].self: panel("character")
 		else: request.emit({"kind":"examine","targetId":party.rows[index].id}))
 	party.portrait_menu.connect(func(index,point): if index<party.rows.size(): open_radial({"id":int(party.rows[index].id),"position":Vector3.ZERO,"origin":"portrait"},point))
-	party.request.connect(func(_message): request_rest())
-	party_frame=preload("res://systems/native_party_frame.gd").new(); add_child(party_frame); party_frame.configure(party,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_options,ui.popup_fonts)
+	party.rest_requested.connect(request_rest)
+	party_frame=preload("res://systems/native_party_frame.gd").new()
+	add_child(party_frame)
+	party_frame.configure(party,ui.text,ui.inventory.item_tooltips,ui.popup_options)
 	party_frame.locator_context=party_locator_context
 	quickbar=preload("res://systems/server_quickbar.gd").new()
 	ui.controls.add_child(quickbar)
@@ -254,7 +253,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	# An input event can arrive before the next desktop update. Retire
 	# superseded party controls now, even when the player has disappeared
 	# and _process will wait for a fresh disclosure.
-	if is_instance_valid(party) and party.alloy_party and not party.rows.is_empty():
+	if is_instance_valid(party) and not party.rows.is_empty():
 		for row in party.rows:
 			if not roster.has(row.id) or row.identity != _party_identity(row.id):
 				sync_party()
@@ -440,7 +439,6 @@ func _process(_delta: float) -> void:
 			for index in 36: rows.append({"empty":true,"label":"Loading shortcut rules…","enabled":false,"uses":null,"icon":"","itemIcon":false})
 			serial+=1; quickbar.receive({"kind":"quickbar-view","quickbarId":serial,"rows":rows})
 		return
-	if not party.alloy_party: pump_map_art()
 	if not dirty: return
 	var began:=Timing.begin(); dirty=false; sync(); Timing.finish("callback_ui",began)
 func changed(key: String,value: Variant) -> bool:
@@ -507,27 +505,17 @@ func _party_identity(id: int) -> Array:
 
 func sync_party() -> void:
 	var party_rows:=rules.party(objects,actor_id,state.get("party",[]),state.get("players",[]))
-	if party.alloy_party:
-		for row in party_rows:
-			row.identity = _party_identity(row.id)
-			row.available = not row.identity.is_empty()
+	for row in party_rows:
+		row.identity = _party_identity(row.id)
+		row.available = not row.identity.is_empty()
 	if changed("party",party_rows):
 		serial+=1; var hud_actions: Array=[]
 		for index in Rules.HUD_ACTIONS.size():
-			var source: Array=Rules.HUD_ACTIONS[index]; hud_actions.append({"index":index,"id":source[0],"label":source[1],"key":source[3]})
-		party.receive({"kind":"party-view","viewId":serial,"actorId":actor_id,"rows":party_rows,"actions":hud_actions})
-		if not party.alloy_party:
-			for row in party_rows:
-				var button: Button=party.cards[int(row.entryId)].get_node("Box/Portrait"); art.bind_portrait(button.get_node("Image"),str(row.portraitKey)); button.text=""
-			for index in hud_actions.size():
-				if party_frame.layout_ready: continue
-				var button: Button=party.action_buttons[index]
-				for definition in [["up","normal"],["hilite","hover"],["down","pressed"]]:
-					var style:=StyleBoxTexture.new(); button.add_theme_stylebox_override(definition[1],style); art.bind(style,str(Rules.HUD_ACTIONS[index][2]),"texture",true,str(definition[0]))
-				button.text=""
+			hud_actions.append({"index":index,"id":Rules.HUD_ACTIONS[index][0]})
+		party.set_roster(serial,actor_id,party_rows,hud_actions)
 	for index in party.action_buttons:
 		party.action_buttons[index].disabled=not owner_ui.panel_ready(str(Rules.HUD_ACTIONS[int(index)][0])) \
-			or (party.alloy_party and not party_rows[0].available)
+			or party_rows.is_empty() or not party_rows[0].available
 	owner_ui.mark_hud_started()
 func panel(id: String) -> void:
 	if not owner_ui.panel_ready(id): return
@@ -1129,20 +1117,13 @@ func refresh_map(reopening: bool=false) -> void:
 		for tile in area.get("tiles",[]): map_cells.append(map_cells.size())
 		var controls:={"pin":map_cells.size(),"hilite":map_cells.size()+1,"down":map_cells.size()+2,"player":map_cells.size()+3}
 		area_map.receive({"kind":"map-view","viewId":map_view,"width":int(area.get("width",0)),"height":int(area.get("height",0)),"cells":map_cells,"controls":controls})
-		if not party.alloy_party:
-			for definition in [["pin","CTL_MAP_PIN","up"],["hilite","CTL_MAP_PIN","hilite"],["down","CTL_MAP_PIN","down"],["player","CTL_MAP_XMARKER","up"]]:
-				map_queue.append({"index":controls[definition[0]],"model":definition[1],"clip":definition[2],"overrides":{},"turn":0})
 		signatures.erase("map-exploration")
 	elif reopening:
 		# A fresh input lifetime leaves the area's prepared tiles and layout intact.
 		serial+=1; map_view=serial; area_map.view_id=map_view
-	if not party.alloy_party and (rebuild or reopening) and map_set_job<0 and map_definition.is_empty():
-		map_set_job=art.assets.request(str(area.get("tileset","")),2013,"bytes")
 	var pins:=map_pins(area,exploration)
 	if changed("map-exploration",[exploration,pins]):
-		var exploration_changed: bool=area_map.board.explored!=exploration
 		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins})
-		if exploration_changed and not party.alloy_party: prepare_map_level(map_frame.level)
 	refresh_map_marker()
 
 func refresh_map_marker() -> void:

@@ -4,18 +4,15 @@ extends RefCounted
 const MapLayout = preload("res://systems/native_data/area_map_layout.gd")
 const MapFrame = preload("res://systems/native_map_frame.gd")
 
-static func _button(party) -> Button:
+static func _button(party) -> BaseButton:
 	for action in party.actions:
 		if action.id == "map":
-			var button: Button = party.action_buttons.get(int(action.index))
+			var button: BaseButton = party.action_buttons.get(int(action.index))
 			if is_instance_valid(button) and button.is_visible_in_tree() and not button.disabled:
 				return button
 	return null
 
-static func _activate(party, button: Button, release_at := Vector2.INF) -> bool:
-	if not party.alloy_party:
-		button.pressed.emit()
-		return true
+static func _activate(_party, button: BaseButton, release_at := Vector2.INF) -> bool:
 	# Route both button edges through the real client viewport and CX pick.
 	# The system cursor and other windows are untouched.
 	var hover := InputEventMouseMotion.new()
@@ -164,8 +161,8 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 	var desktop = session.gameplay_ui.desktop
 	var panel = desktop.area_map
 	var skin = desktop.map_frame
-	var alloy: bool = desktop.party.alloy_party
-	var renderer = session._alloy_renderer if alloy else null
+	var renderer = session._alloy_renderer
+	if not is_instance_valid(renderer): return "Missing Alloy renderer for map input"
 	var scope := [visit.epoch, visit.area_id, world.controlled_id]
 	var prior: int = panel.view_id
 	var result := {"success": false, "scope": scope, "prior_view": prior, "waiting": "HUD button"}
@@ -184,11 +181,11 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		if not opened:
 			if button == null or skin.scope() != scope: continue
 			if panel.wanted or panel.visible: return "Map was already open before HUD input"
-			if alloy and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1" \
+			if OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1" \
 					and check.result.functional_only and check.result.endpoint == "127.0.0.1:5135":
 				# A coalesced move can leave just the two button edges. Release
 				# over a different known CX hit, then require a fresh click below.
-				var face := desktop.party.cards[0].get_node("Box/Portrait") as Button
+				var face := desktop.party.cards[0].get_node("Box/Portrait") as BaseButton
 				var at := face.get_global_transform_with_canvas() * (face.size * 0.5)
 				if not button.call(&"_has_point", button.size * 0.5):
 					return "Missing CX Map hit before press"
@@ -202,12 +199,11 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 				result.cancelledOnPortrait = true
 			_activate(desktop.party, button)
 			if not panel.wanted: return "HUD map button did not open the map"
-			if alloy:
-				# Leave the HUD button so its tooltip cannot own the final GUI view.
-				var away := InputEventMouseMotion.new()
-				away.position = session.root.get_visible_rect().get_center()
-				away.global_position = away.position
-				session.root.push_input(away, true)
+			# Leave the HUD button so its tooltip cannot own the final GUI view.
+			var away := InputEventMouseMotion.new()
+			away.position = session.root.get_visible_rect().get_center()
+			away.global_position = away.position
+			session.root.push_input(away, true)
 			opened = true
 			result.waiting = "native map frame"
 			continue
@@ -220,27 +216,21 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 			return "Unexpected DensePerf map dimensions"
 		result.waiting = "exploration and tile art"
 		var explored: Array = desktop.actor().get("playerState", {}).get("mapExploration", {}).get(str(visit.area_id), [])
-		var bank: Dictionary = board.tile_banks.get(board.zoom, {})
 		if board.explored != explored: continue
-		if not alloy and (bank.is_empty() or not board.art.has(int(board.controls.get("player", -1)))):
-			continue
 		var tiles := 0
 		var disclosed: Array[int] = []
 		for i in mini(explored.size(), board.cells.size()):
 			if int(explored[i]) == 1:
 				disclosed.append(i)
-				if not alloy and bank.has(int(board.cells[i])):
-					tiles += 1
 		var state := {}
-		if alloy:
-			if renderer != session._alloy_renderer: return "Alloy map renderer changed"
-			state = renderer.stats()
-			if not state.get("mapPanel") is Dictionary or state.mapPanel.presents < 2 or state.mapPanel.issued == null:
-				result.waiting = "native map submission"
-				continue
-			tiles = state.mapPanel.tiles
-			var issue := _check_native(desktop, scope, state, disclosed)
-			if not issue.is_empty(): return issue
+		if renderer != session._alloy_renderer: return "Alloy map renderer changed"
+		state = renderer.stats()
+		if not state.get("mapPanel") is Dictionary or state.mapPanel.presents < 2 or state.mapPanel.issued == null:
+			result.waiting = "native map submission"
+			continue
+		tiles = state.mapPanel.tiles
+		var issue := _check_native(desktop, scope, state, disclosed)
+		if not issue.is_empty(): return issue
 		result.explored = disclosed.size()
 		result.tiles = tiles
 		if tiles == 0 or tiles != disclosed.size(): continue
@@ -256,53 +246,46 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		presented += 1
 		if presented < 2: continue
 		result.merge({"view": panel.view_id, "marker": true, "zoom": board.zoom})
-		if alloy:
-			result.native = state.mapPanel
-			var tip_issue: String = await preload("res://tools/alloy/hud_tooltip_check.gd").run(check, world, visit)
-			if not tip_issue.is_empty(): return tip_issue
-			var note_issue: String = await preload("res://tools/alloy/map_note_check.gd").run(check, world, visit)
-			if not note_issue.is_empty(): return note_issue
-			state = renderer.stats()
-			if OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") == "1" and check.result.functional_only \
-					and check.result.endpoint == "127.0.0.1:5135":
-				var overlap := await _close_under_chat(check, world, visit, state)
-				if not overlap.is_empty(): return overlap
-			else:
-				_activate(desktop.party, skin.buttons.xbutton)
-			# The overlap check waits for live frames before it clicks. The
-			# retirement boundary is the synchronous close, after those frames.
-			state = renderer.stats()
+		result.native = state.mapPanel
+		var tip_issue: String = await preload("res://tools/alloy/hud_tooltip_check.gd").run(check, world, visit)
+		if not tip_issue.is_empty(): return tip_issue
+		var note_issue: String = await preload("res://tools/alloy/map_note_check.gd").run(check, world, visit)
+		if not note_issue.is_empty(): return note_issue
+		state = renderer.stats()
+		if OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") == "1" and check.result.functional_only \
+				and check.result.endpoint == "127.0.0.1:5135":
+			var overlap := await _close_under_chat(check, world, visit, state)
+			if not overlap.is_empty(): return overlap
 		else:
-			var image: Image = session.root.get_texture().get_image()
-			if image == null or image.is_empty() or image.save_png(str(session.args.report).trim_suffix(".json") + suffix) != OK:
-				return "Map capture failed"
-			_activate(desktop.party, button)
-		result.viewportClick = alloy
+			_activate(desktop.party, skin.buttons.xbutton)
+		# The overlap check waits for live frames before it clicks. The
+		# retirement boundary is the synchronous close, after those frames.
+		state = renderer.stats()
+		result.viewportClick = true
 		await RenderingServer.frame_post_draw
 		if session.closing: return ""
 		if not check._same_visit(world, visit) or not is_instance_valid(panel) or panel.visible or panel.wanted \
 				or not is_instance_valid(skin) or skin.scope() != scope or not skin.pending.is_empty() or not skin.overlays.is_empty():
 			return "Map did not close cleanly"
-		if alloy:
-			# The control event closes synchronously, while the Alloy surface advances
-			# on its own present. A Godot post-draw alone does not prove a CX frame.
-			var after: Dictionary = renderer.stats()
-			while after.presents <= state.presents and Time.get_ticks_msec() < until:
-				await RenderingServer.frame_post_draw
-				if session.closing: return ""
-				if not check._same_visit(world, visit): return "Changed visit while closing map"
-				after = renderer.stats()
-			result.release = {"before":state.presents, "after":after.presents, "map":after.get("mapPanel"),
-				"active_view":skin.alloy_view, "retired_view":skin.alloy_retired_view,
-				"party":state.partyPanel.scene, "remaining":after.get("partyPanel", {}) is Dictionary}
-			if after.generation != scope[0] or after.faults != 0 or after.presents <= state.presents \
-					or after.get("mapPanel") != null or not after.get("partyPanel") is Dictionary \
-					or after.partyPanel.scene != state.partyPanel.scene or skin.alloy_view >= 0 \
-					or skin.alloy_retired_view != result.view or not skin.alloy_explored.is_empty() or not skin.alloy_pins.is_empty():
-				return "CX map did not retire independently of the player panel"
-			var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"map_bounds", scope[0], result.view, "ctl_btn_x")
-			if not stale is String or stale.is_empty(): return "Retired map still accepted geometry requests"
-			result.retired = true
+		# The control event closes synchronously, while the Alloy surface advances
+		# on its own present. A Godot post-draw alone does not prove a CX frame.
+		var after: Dictionary = renderer.stats()
+		while after.presents <= state.presents and Time.get_ticks_msec() < until:
+			await RenderingServer.frame_post_draw
+			if session.closing: return ""
+			if not check._same_visit(world, visit): return "Changed visit while closing map"
+			after = renderer.stats()
+		result.release = {"before":state.presents, "after":after.presents, "map":after.get("mapPanel"),
+			"active_view":skin.alloy_view, "retired_view":skin.alloy_retired_view,
+			"party":state.partyPanel.scene, "remaining":after.get("partyPanel", {}) is Dictionary}
+		if after.generation != scope[0] or after.faults != 0 or after.presents <= state.presents \
+				or after.get("mapPanel") != null or not after.get("partyPanel") is Dictionary \
+				or after.partyPanel.scene != state.partyPanel.scene or skin.alloy_view >= 0 \
+				or skin.alloy_retired_view != result.view or not skin.alloy_explored.is_empty() or not skin.alloy_pins.is_empty():
+			return "CX map did not retire independently of the player panel"
+		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"map_bounds", scope[0], result.view, "ctl_btn_x")
+		if not stale is String or stale.is_empty(): return "Retired map still accepted geometry requests"
+		result.retired = true
 		result.erase("waiting")
 		result.success = true
 		print("DENSE_RENDER • map • ", result)

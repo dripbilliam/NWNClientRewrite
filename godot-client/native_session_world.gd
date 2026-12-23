@@ -2385,7 +2385,15 @@ func probe_native_desktop() -> void:
 	deadline=Time.get_ticks_msec()+15000
 	while Time.get_ticks_msec()<deadline and (desktop.sheet.state.is_empty() or not desktop.actor().get("inventoryStats",{}).has("fields70")
 			or (is_instance_valid(spells) and spells.wanted and not spells.opened)
-			or desktop.map_set_job>=0 or not desktop.map_queue.is_empty() or not desktop.map_jobs.is_empty()): await process_frame
+			or not desktop.map_frame.display_ready()): await process_frame
+	var presentation: Dictionary = _alloy_renderer.stats()
+	var party_state: Variant = presentation.get("partyPanel")
+	var map_state: Variant = presentation.get("mapPanel")
+	var portrait: String = "" if desktop.party.rows.is_empty() else desktop.art.portrait_resource(str(desktop.party.rows[0].portraitKey))
+	var party_ready: bool = party_state is Dictionary and party_state.owner == desktop.actor_id \
+			and not portrait.is_empty() and party_state.portrait == portrait and party_state.presents > 0
+	var map_tiles: int = int(map_state.tiles) if map_state is Dictionary and map_state.owner == desktop.actor_id \
+			and map_state.view == desktop.area_map.view_id and map_state.presents > 0 else 0
 	var current: Dictionary=desktop.actor(); var inv: Dictionary=current.get("inventoryStats",{})
 	var windows: bool=desktop.sheet.visible and is_instance_valid(spells) and spells.installed and spells.opened \
 		and ui.inventory.ui.visible and desktop.area_map.visible and desktop.journal.visible and desktop.players.visible
@@ -2403,7 +2411,13 @@ func probe_native_desktop() -> void:
 	while Time.get_ticks_msec()<deadline and (not ui.conversation.opened or ui.conversation.entry_id<0): await process_frame
 	var dialog: bool=ui.conversation.opened and ui.conversation.reply_ids.size()>0
 	if dialog: ui.conversation.choose(4294967295,true)
-	var proof:={"kind":"native-desktop-proof","success":windows and stats_ready and radial_ready and movement and dialog and desktop.area_map.board.art.size()>0,"windows":windows,"received_stats":stats_ready,"party_members":desktop.party.rows.size(),"portrait_resource":desktop.party.rows[0].portraitKey if not desktop.party.rows.is_empty() else "","party_portrait_loaded":desktop.party.cards[0].get_node("Box/Portrait/Image").texture!=null if desktop.party.cards.has(0) and desktop.party.cards[0].has_node("Box/Portrait/Image") else false,"quickbar_slots":desktop.quickbar.rows.size(),"map_art":desktop.area_map.board.art.size(),"map_exploration":desktop.area_map.board.explored.size(),"radial":radial_ready,"wasd_with_windows":movement,"server_skill_dialog":dialog,"ui_errors":ui.stats.errors.duplicate(true),"missing_art":desktop.art.failed.keys()}
+	var proof:={"kind":"native-desktop-proof",
+		"success":windows and stats_ready and radial_ready and movement and dialog and party_ready and map_tiles>0,
+		"windows":windows,"received_stats":stats_ready,"party_members":desktop.party.rows.size(),
+		"portrait_resource":portrait,"party_portrait_loaded":party_ready,"quickbar_slots":desktop.quickbar.rows.size(),
+		"map_art":map_tiles,"map_exploration":desktop.area_map.board.explored.size(),"radial":radial_ready,
+		"wasd_with_windows":movement,"server_skill_dialog":dialog,"ui_errors":ui.stats.errors.duplicate(true),
+		"missing_art":desktop.art.failed.keys()}
 	if is_instance_valid(spells) and spells.wanted: spells.toggle_book()
 	for view in [desktop.sheet,desktop.area_map,desktop.journal,desktop.players]: view.hide(); view.wanted=false
 	ui.inventory.ui.close_inventory()

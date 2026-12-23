@@ -125,7 +125,7 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 		# The installed level button covers the portrait. The ordinary
 		# character still exercises the portrait menu on its own trial.
 		var row: Dictionary = party.rows[0]
-		var level: Button = party.cards[row.entryId].get_node("Box/Level")
+		var level: BaseButton = party.cards[row.entryId].get_node("Box/Level")
 		if row.id != actor or not row.canLevelUp or not level.call(&"_has_point", level.size * 0.5) \
 				or not visit.get("levelClass", {}).get("success", false):
 			return "Missing verified Level Up overlay before menu input"
@@ -147,7 +147,7 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 		match source:
 			"portrait", "pinSheet", "unpinCreature", "restoredCreature":
 				var row: Dictionary = party.rows[0]
-				var button: Button = party.cards[row.entryId].get_node("Box/Portrait")
+				var button: BaseButton = party.cards[row.entryId].get_node("Box/Portrait")
 				var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 				if row.id != actor or not button.call(&"_has_point", button.size * 0.5):
 					return "Not the controlled player's CX portrait"

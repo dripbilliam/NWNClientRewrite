@@ -540,8 +540,8 @@ static func run(check, world, visit: Dictionary, submit := false) -> String:
 			or ui.wanted or ui.source_active or desktop.sheet.wanted:
 		return "Unexpected Level Up owner, editor or record binding"
 	var player: Dictionary = desktop.party.rows[0]
-	var level: Button = desktop.party.cards[player.entryId].get_node("Box/Level")
-	var portrait: Button = desktop.party.cards[player.entryId].get_node("Box/Portrait")
+	var level: BaseButton = desktop.party.cards[player.entryId].get_node("Box/Level")
+	var portrait: BaseButton = desktop.party.cards[player.entryId].get_node("Box/Portrait")
 	proof.hits = {}
 	for y in [0.05, 0.25, 0.5, 0.75, 0.95]:
 		for x in [0.05, 0.25, 0.5, 0.75, 0.95]:

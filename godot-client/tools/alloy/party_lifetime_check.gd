@@ -433,7 +433,6 @@ func _run() -> void:
 	desk.rules.text = ui.text
 	var panel := Party.new()
 	desk.party = panel
-	panel.alloy_party = true
 	root.add_child(panel)
 	panel.setup()
 	panel.portrait_selected.connect(func(index, _point): events.append(index))
@@ -442,8 +441,14 @@ func _run() -> void:
 	var objects := {ACTOR: _creature(ACTOR, 2), MEMBER: _creature(MEMBER, 2)}
 	desk.set_world(1, 2, ACTOR, objects, roster)
 	desk.sync_party()
-	var member: Button = panel.cards[1].get_node("Box/Portrait")
-	var map: Button = panel.action_buttons[0]
+	var member: BaseButton = panel.cards[1].get_node("Box/Portrait")
+	var map: BaseButton = panel.action_buttons[0]
+	_check("alloy_party" not in panel and "art" not in panel and "art_notice" not in panel and "art_error" not in panel
+			and not panel.has_method("request_art_admission"), "Legacy party art admission")
+	for card in panel.cards.values():
+		_check(card.get_class() == "Control" and card.get_node("Box").get_class() == "Control", "Legacy party card")
+		for control in card.find_children("*", "BaseButton", true, false):
+			_check(control.get_class() == "BaseButton" and control.get_child_count(true) == 0, "Legacy party input artwork")
 	member.pressed.emit()
 	map.pressed.emit()
 	_check(events == [1, "map"], "current controls rejected")
@@ -461,7 +466,7 @@ func _run() -> void:
 	_check(events.is_empty(), "old portrait activated the new disclosure")
 	_check(map == panel.action_buttons[0], "member replacement retired player actions")
 	events.clear()
-	var replacement: Button = panel.cards[1].get_node("Box/Portrait")
+	var replacement: BaseButton = panel.cards[1].get_node("Box/Portrait")
 	objects[ACTOR].nativeLifetime += 1
 	desk.set_world(1, 2, ACTOR, objects, roster)
 	map.pressed.emit()
@@ -472,7 +477,7 @@ func _run() -> void:
 	replacement.pressed.emit()
 	_check(events.is_empty(), "previous owner controls fired for the replacement " + str(events))
 	events.clear()
-	var current: Button = panel.cards[1].get_node("Box/Portrait")
+	var current: BaseButton = panel.cards[1].get_node("Box/Portrait")
 	objects[MEMBER].destroyed = true
 	desk.sync_party()
 	_check(not panel.rows[1].available, "destroyed member still available")
@@ -481,14 +486,14 @@ func _run() -> void:
 	current.pressed.emit()
 	_check(events.is_empty(), "old control survived withdrawal")
 	events.clear()
-	var withdrawn: Button = panel.cards[1].get_node("Box/Portrait")
+	var withdrawn: BaseButton = panel.cards[1].get_node("Box/Portrait")
 	desk.set_world(1, 2, ACTOR, objects, {"party": []})
 	withdrawn.pressed.emit()
 	_check(events.is_empty(), "departed member still actionable before sync")
 	events.clear()
 	desk.set_world(1, 2, ACTOR, objects, roster)
 	desk.sync_party()
-	var absent: Button = panel.action_buttons[0]
+	var absent: BaseButton = panel.action_buttons[0]
 	objects.erase(ACTOR)
 	desk.set_world(1, 2, ACTOR, objects, roster)
 	absent.pressed.emit()
@@ -501,7 +506,7 @@ func _run() -> void:
 	_check(events.is_empty(), "actions survived a disclosure gap")
 	events.clear()
 	for field in ["nativeLifetime", "clientKnownLifetime"]:
-		var prior: Button = panel.action_buttons[0]
+		var prior: BaseButton = panel.action_buttons[0]
 		var token: int = objects[ACTOR][field]
 		objects[ACTOR].erase(field)
 		desk.set_world(1, 2, ACTOR, objects, roster)
@@ -513,7 +518,7 @@ func _run() -> void:
 		panel.action_buttons[0].pressed.emit()
 		_check(events == ["map"], "new control rejected after restoring " + field)
 		events.clear()
-	var before_travel: Button = panel.action_buttons[0]
+	var before_travel: BaseButton = panel.action_buttons[0]
 	desk.set_world(1, 3, ACTOR, {ACTOR: _creature(ACTOR, 3), MEMBER: _creature(MEMBER, 3)}, roster)
 	desk.sync_party()
 	before_travel.pressed.emit()
@@ -521,7 +526,7 @@ func _run() -> void:
 	panel.action_buttons[0].pressed.emit()
 	_check(events == ["map"], "new action rejected after travel")
 	events.clear()
-	var before_rejoin: Button = panel.cards[1].get_node("Box/Portrait")
+	var before_rejoin: BaseButton = panel.cards[1].get_node("Box/Portrait")
 	desk.set_world(2, 3, ACTOR, desk.objects.duplicate(true), roster)
 	desk.sync_party()
 	before_rejoin.pressed.emit()

@@ -12,7 +12,7 @@ static func _clip(button: BaseButton) -> String:
 		_: return "up"
 
 static func sync(party, generation: int) -> String:
-	if not party.alloy_party or not is_instance_valid(party.native_skin) or not party.native_skin.layout_ready \
+	if not is_instance_valid(party.native_skin) or not party.native_skin.layout_ready \
 			or party.native_skin.closed or party.rows.is_empty() or party.actor_id != party.rows[0].id:
 		return "Missing active Alloy party for scrolling"
 	var owner: int = party.actor_id

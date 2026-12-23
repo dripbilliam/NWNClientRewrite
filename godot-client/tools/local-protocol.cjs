@@ -114,8 +114,6 @@ function validateCommand(message,current){
  }else if(message.kind==='particle-frame'){
   const matrix=value=>Array.isArray(value)&&value.length===16&&value.every(Number.isFinite);
   if(!serial(message.epoch)||!serial(message.sequence)||!Number.isFinite(message.delta)||message.delta<0||message.delta>10||!matrix(message.camera)||!Array.isArray(message.poses)||message.poses.length>4096||message.poses.some(row=>!serial(row.id)||!matrix(row.matrix)||!matrix(row.rootMatrix)||row.referenceMatrix!==undefined&&row.referenceMatrix!==null&&!matrix(row.referenceMatrix)))throw Error('Invalid native particle frame');
- }else if(['party-menu','party-target','party-rest'].includes(message.kind)){
-  if(!serial(message.viewId)||message.kind!=='party-rest'&&!serial(message.entryId)||message.kind==='party-menu'&&!serial(message.requestId)||message.kind==='party-target'&&!serial(message.token))throw Error('Invalid native party selection');
  }else if(['map-open','map-close'].includes(message.kind)){
  }else if(['inventory-open','inventory-close'].includes(message.kind)){
   if(message.windowOnly!==undefined&&(message.kind!=='inventory-open'||message.windowOnly!==true||message.inventoryRole!==undefined&&message.inventoryRole!=='primary'))throw Error('Invalid native inventory visibility refresh');

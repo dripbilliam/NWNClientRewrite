@@ -1747,7 +1747,7 @@ func _current_party(ui, world, preparing := false):
 	if desktop == null: return null
 	var party = desktop.party
 	if not is_instance_valid(party) or party.actor_id != world.controlled_id or party.view_id < 0 \
-			or party.rows.is_empty() or not party.art_error.is_empty():
+			or party.rows.is_empty():
 		return null
 	if (not preparing or _root.mode == Window.MODE_MINIMIZED) \
 			and (party.art_pending or not is_instance_valid(desktop.party_frame) \
@@ -1809,8 +1809,8 @@ func _sync_party_panel(ui, world) -> bool:
 	if _root.mode == Window.MODE_MINIMIZED:
 		return _clear_party_panel(ui, world, _retained_party_owner(party))
 	var player: Dictionary = party.rows[0]
-	if not ui.alloy_party or not party.alloy_player(player):
-		return _accept("Player panel still has a Godot artwork owner")
+	if not player.self:
+		return _accept("The party panel has no controlled player")
 	var queue = ui.desktop.action_queue
 	if queue.hud_owner >= 0 and queue.hud_owner != player.id:
 		if not _accept(_release_hud_strips(ui)): return false
@@ -1822,7 +1822,6 @@ func _sync_party_panel(ui, world) -> bool:
 	var layout = ui.desktop.party_frame
 	if not layout.layout_ready:
 		if not layout.failure.is_empty(): return _accept(layout.failure)
-		if not layout.jobs.is_empty(): return _clear_party_panel(ui, world)
 		# A real CX backing supplies the remaining member list anchors. Keep
 		# the panel out of the view list until the art and input gate opens.
 		var anchors := {}

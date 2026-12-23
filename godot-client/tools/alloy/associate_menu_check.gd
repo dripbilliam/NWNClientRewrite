@@ -18,7 +18,7 @@ static func _portrait(window: Window, desktop, panel: Variant, target: int, proo
 		if row.id != target or row.entryId != index or row.self or not row.available: return ""
 		var card: Control = party._alloy_card(index)
 		if not is_instance_valid(card): return ""
-		var button: Button = card.get_node("Box/Portrait")
+		var button: BaseButton = card.get_node("Box/Portrait")
 		if not button.call(&"_has_point", button.size * 0.5): return ""
 		var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 		Tips._move(window, point)
@@ -46,7 +46,7 @@ static func step(check, world, visit: Dictionary, target: int, proof: Dictionary
 	var actor: int = world.controlled_id
 	var window: Window = session.root
 	if desktop.actor_id != actor or not HudCheck.world_menu_only(desktop) \
-			or not desktop.party.alloy_party or desktop.party.actor_id != actor or not ui.presentation_enabled \
+			or "alloy_party" in desktop.party or desktop.party.actor_id != actor or not ui.presentation_enabled \
 			or ui.inventory.item_context.active() or ui.inventory.alloy_inventory.opened or not desktop.target.is_empty():
 		return "Unexpected owner during the CX companion menu check"
 	var scope := Record.capture(desktop.get_instance_id(), session.epoch, world.area_id, actor, target, desktop.objects)

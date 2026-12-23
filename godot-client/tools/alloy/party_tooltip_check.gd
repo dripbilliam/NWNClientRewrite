@@ -21,6 +21,24 @@ static func _godot_clear(tips) -> bool:
 		and (not is_instance_valid(tips.comparison_panel) or not tips.comparison_panel.visible) \
 		and (not is_instance_valid(router.plain_panel) or not router.plain_panel.visible)
 
+static func _native_card(desktop, card: Control) -> bool:
+	var party = desktop.party
+	var layout = desktop.party_frame
+	if not is_instance_valid(card) or card.get_class() != "Control" or not card.has_node("Box/Portrait") \
+			or not is_instance_valid(layout) or party.native_skin != layout or layout.panel != party \
+			or not layout.layout_ready or not layout.failure.is_empty() or layout.tooltips != desktop.owner_ui.inventory.item_tooltips:
+		return false
+	for field in ["alloy_party", "art", "art_error", "art_notice"]:
+		if field in party: return false
+	for field in ["frame", "assets", "models", "jobs", "static_art_keys", "layout_models"]:
+		if field in layout: return false
+	for child in card.find_children("*", "Node", true, false):
+		if child is BaseButton:
+			if child.get_class() != "BaseButton" or child.get_child_count(true) != 0: return false
+		elif child.get_class() != "Control" or child.name not in [&"Box", &"Actions"]:
+			return false
+	return card.get_node("Box/Portrait") is BaseButton
+
 static func run(check, visit: Dictionary) -> String:
 	var ui = check.session.gameplay_ui
 	var party = ui.desktop.party
@@ -28,19 +46,19 @@ static func run(check, visit: Dictionary) -> String:
 	visit.partyTooltips = results
 	for action in party.actions:
 		var row: Array = PartyLayout.ACTIONS[action.id]
-		var control: Button = party.action_buttons[action.index]
+		var control: BaseButton = party.action_buttons[action.index]
 		var issue := await _hover(check, visit, control, row[0], ui.text.raw({"strRef":int(row[2])}))
 		if not issue.is_empty() or check.session.closing or not check.is_processing(): return issue
 	var player: Dictionary = party.rows[0]
 	if player.canLevelUp and OS.get_environment("NWNANALOG_ALLOY_LEVEL_CHECK") == "1":
-		var level: Button = party.cards[player.entryId].get_node("Box/Level")
+		var level: BaseButton = party.cards[player.entryId].get_node("Box/Level")
 		return await _hover(check, visit, level, "ctl_btn_pb_lvlup", ui.text.raw({"strRef":0x209a}))
-	var portrait: Button = party.cards[player.entryId].get_node("Box/Portrait")
+	var portrait: BaseButton = party.cards[player.entryId].get_node("Box/Portrait")
 	var caption := str(player.label)
 	if player.health is Dictionary: caption += " %d/%d" % [player.health.current, player.health.maximum]
 	return await _hover(check, visit, portrait, "pb_portrait", caption)
 
-static func _hover(check, visit: Dictionary, button: Button, model: String, label: String) -> String:
+static func _hover(check, visit: Dictionary, button: BaseButton, model: String, label: String) -> String:
 	var session = check.session
 	var renderer = session._alloy_renderer
 	var world = session.world
@@ -48,11 +66,12 @@ static func _hover(check, visit: Dictionary, button: Button, model: String, labe
 	var ui = session.gameplay_ui
 	var desktop = ui.desktop
 	var party = desktop.party
-	var tips = desktop.party_frame.frame.tooltips
+	var tips = desktop.party_frame.tooltips
 	var result := {"success":false, "waiting":"clear prior hover", "model":model,
 		"owner":party.actor_id, "triggered":false, "submitted":0, "cleared":0}
 	visit.partyTooltips[model] = result
-	if not check._same_visit(world, visit) or not party.alloy_party or not is_instance_valid(button) \
+	if not check._same_visit(world, visit) or "alloy_party" in party or not is_instance_valid(button) \
+			or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 or tips != ui.inventory.item_tooltips \
 			or not is_instance_valid(tips) or tips.closed or not is_instance_valid(tips.router) \
 			or button.get("model_name") != model or not button.get("bounds_ready") \
 			or label.is_empty() or button.tooltip_text != label or not button.get_meta("native_tooltip_managed", false):
@@ -98,7 +117,7 @@ static func _hover(check, visit: Dictionary, button: Button, model: String, labe
 				"desired": world.desired.has(world.controlled_id), "view": party.view_id,
 				"available": not party.rows.is_empty() and party.rows[0].available,
 				"shown": party.is_visible_in_tree(), "pending": party.art_pending,
-				"layout": desktop.party_frame.layout_ready, "artError": not party.art_error.is_empty()}
+				"layout": desktop.party_frame.layout_ready, "layoutFailed": not desktop.party_frame.failure.is_empty()}
 			if panel is Dictionary:
 				result.ownerFailure.panel = {"scene": panel.get("scene"), "owner": panel.get("owner"),
 					"capture": panel.get("capture"), "tooltipField": panel.has("tooltip")}

@@ -5,12 +5,12 @@ const path=require('node:path');
 const {runInNewContext}=require('node:vm');
 const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
 
-test('journal, Players and character sheet messages cannot reenter retired JS services',()=>{
+test('journal, Players, party and character sheet messages cannot reenter retired JS services',()=>{
  const {validateCommand}=require('./local-protocol.cjs');
  const current={connection:4,areaId:17,generation:3};
  for(const kind of ['journal-open','journal-close','journal-page','players-open','players-close','players-attitude',
-  'sheet-open','sheet-page','sheet-close','sheet-assign']){
-  assert.throws(()=>validateCommand({...current,kind,viewId:1,entryId:1,likes:true,page:1,index:0},current),/Unsupported native command/,kind);
+  'sheet-open','sheet-page','sheet-close','sheet-assign','party-menu','party-rest','party-target']){
+  assert.throws(()=>validateCommand({...current,kind,viewId:1,entryId:1,requestId:1,token:1,likes:true,page:1,index:0},current),/Unsupported native command/,kind);
  }
 });
 
