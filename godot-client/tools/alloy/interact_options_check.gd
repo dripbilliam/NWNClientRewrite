@@ -46,7 +46,6 @@ func _run() -> void:
 	settings.native_config = true
 	settings.alloy_interact = true
 	settings.setup(path, layout)
-	settings.use_alloy_shiny_water()
 	var options := Options.new()
 	root.add_child(options)
 	options.setup(settings, layout)

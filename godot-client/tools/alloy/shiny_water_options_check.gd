@@ -35,7 +35,6 @@ func _run() -> void:
 	settings.native_config = true
 	settings.alloy_interact = true
 	settings.setup(path, layout)
-	settings.use_alloy_shiny_water()
 	var options := Options.new()
 	root.add_child(options)
 	options.setup(settings, layout)
@@ -47,12 +46,9 @@ func _run() -> void:
 	settings.stock_shiny_water_changed.connect(func(value: bool): changes.append(value))
 	_check(not fields.stock_shiny_water.disabled and not fields.stock_shiny_water.value,
 			"Missing Shiny Water setting or stored value")
-	_check(fields["client/water_wave_quality"].disabled and fields["client/water_reflection_quality"].disabled,
-			"Unsupported water quality controls are editable")
-	settings.set_water_wave_quality(1)
-	settings.set_water_reflection_quality(1)
-	_check(settings.water_wave_quality == 2 and settings.water_reflection_quality == 3,
-			"Retired water quality fields changed")
+	for field in ["water_wave_quality", "water_reflection_quality"]:
+		_check(not fields.has("client/" + field) and field not in settings and not settings.has_method("set_" + field),
+				"Retired water quality control " + field)
 	options._draft.reset("stock_shiny_water")
 	_check(settings.stock_shiny_water and changes == [true], "Reset did not apply the stock default")
 	options._draft.request_cancel()
@@ -68,9 +64,9 @@ func _run() -> void:
 	root.add_child(other)
 	other.native_config = true
 	other.setup(path, layout)
-	other.use_alloy_shiny_water()
 	_check(saved.load(path) == OK and saved.get_value("graphics.water", "shiny") == true and other.stock_shiny_water
-			and other.water_wave_quality == 2 and other.water_reflection_quality == 3, "Water preferences lost on reload")
+			and saved.get_value("graphics.water", "wave-quality") == 2
+			and saved.get_value("graphics.water", "reflection-quality") == 3, "Water preferences lost on reload")
 	other.free()
 	if not _failures:
 		print("Shiny Water options verified")

@@ -71,6 +71,8 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 		print("CX water generation ", generation, " frame ", frame, " ", JSON.stringify(noise))
 	return _check("_stock_water_companions" not in stream and "_pending_stock_water_parts" not in stream
 			and not stream.has_method("_offer_stock_water_parts") and not stream.has_method("publish_pending_stock_water_parts")
+			and not stream.assets.has_method("prepare_bumpy_shiny_companions")
+			and not stream.assets.has_method("resolve_bumpy_shiny_companion")
 			and stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty()
 			and not is_instance_valid(stream.batcher), "Godot water work on the Alloy path")
 

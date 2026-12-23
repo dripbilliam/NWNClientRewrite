@@ -1064,7 +1064,6 @@ func run() -> void:
 	start_stock_general_work()
 	render_settings.shader_quality_editable = false
 	render_settings.shader_quality_changed.connect(set_stock_shader_quality)
-	render_settings.use_alloy_shiny_water()
 	if is_instance_valid(_alloy_renderer):
 		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
 		render_settings.particles_changed.connect(_alloy_renderer.sync_particles)

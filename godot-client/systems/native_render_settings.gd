@@ -72,7 +72,6 @@ signal scene_render_scale_changed
 signal shader_quality_changed(value: int)
 signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
-signal water_quality_changed
 signal flexible_mesh_wind_changed
 signal focused_fixture_lights_changed(enabled: bool)
 signal atmosphere_changed
@@ -167,8 +166,6 @@ const STOCK_CONFIG_KEYS := {
 	"shader_quality": ["graphics.general", "shader-quality"],
 	"high_quality_visuals": ["graphics.effects", "high-quality"],
 	"stock_shiny_water": ["graphics.water", "shiny"],
-	"water_wave_quality": ["graphics.water", "wave-quality"],
-	"water_reflection_quality": ["graphics.water", "reflection-quality"],
 	"atmosphere_enabled": ["graphics.atmosphere", "enabled"],
 	"atmosphere_density": ["graphics.atmosphere", "density"],
 	"atmosphere_torch_dust_density": ["graphics.atmosphere", "torch-dust-density"],
@@ -325,11 +322,6 @@ var generate_plt_with_shaders := true
 var plt_shaders_available := false
 var high_quality_visuals := true
 var stock_shiny_water := true
-var water_wave_quality := 0
-var water_reflection_quality := 0
-var stock_shiny_water_available := false
-var alloy_shiny_water := false
-var stock_shiny_water_receiver_ready := false
 var atmosphere_enabled := false
 var atmosphere_density := ATMOSPHERE_DEFAULT_DENSITY
 var atmosphere_torch_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
@@ -567,8 +559,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	texture_animations_enabled = saved_texture_animations if saved_texture_animations is bool else true
 	var saved_shiny_water: Variant = config.get_value("graphics.water", "shiny", true)
 	stock_shiny_water = saved_shiny_water if saved_shiny_water is bool else true
-	water_wave_quality = _water_quality(config.get_value("graphics.water", "wave-quality", 0))
-	water_reflection_quality = _water_quality(config.get_value("graphics.water", "reflection-quality", 0))
 	var saved_atmosphere: Variant = config.get_value("graphics.atmosphere", "enabled", false)
 	atmosphere_enabled = saved_atmosphere is bool and saved_atmosphere
 	var saved_atmosphere_density: Variant = config.get_value("graphics.atmosphere", "density", ATMOSPHERE_DEFAULT_DENSITY)
@@ -1401,8 +1391,6 @@ func stock_values() -> Dictionary:
 		"shader_quality": shader_quality,
 		"high_quality_visuals": high_quality_visuals,
 		"stock_shiny_water": stock_shiny_water,
-		"water_wave_quality": water_wave_quality,
-		"water_reflection_quality": water_reflection_quality,
 		"atmosphere_enabled": atmosphere_enabled,
 		"atmosphere_density": atmosphere_density,
 		"atmosphere_torch_dust_density": atmosphere_torch_dust_density,
@@ -2018,16 +2006,6 @@ func set_shader_quality_available(available: bool) -> void:
 	shader_quality_available = available
 	stock_values_changed.emit()
 
-func use_alloy_shiny_water() -> void:
-	alloy_shiny_water = true
-	set_stock_shiny_water_availability(true, false)
-
-func set_stock_shiny_water_availability(available: bool, receiver_ready: bool) -> void:
-	if available == stock_shiny_water_available and receiver_ready == stock_shiny_water_receiver_ready: return
-	stock_shiny_water_available = available
-	stock_shiny_water_receiver_ready = receiver_ready
-	stock_values_changed.emit()
-
 func set_atmosphere_available(available: bool) -> void:
 	if atmosphere_available == available:
 		return
@@ -2067,30 +2045,8 @@ func _apply_atmosphere(enabled: bool, density: float, distance: float, torch_dus
 	atmosphere_changed.emit()
 	stock_values_changed.emit()
 
-func water_quality_editable() -> bool:
-	return stock_shiny_water_available and stock_shiny_water and not alloy_shiny_water
-
-func set_water_wave_quality(value: int) -> void:
-	if not stock_edit_originals.is_empty() and water_quality_editable():
-		_apply_water_quality(_water_quality(value), water_reflection_quality)
-
-func set_water_reflection_quality(value: int) -> void:
-	if not stock_edit_originals.is_empty() and water_quality_editable():
-		_apply_water_quality(water_wave_quality, _water_quality(value))
-
-static func _water_quality(value: Variant) -> int:
-	return value if value is int and 0 <= value and value <= 3 else 0
-
-func _apply_water_quality(waves: int, reflections: int) -> void:
-	if water_wave_quality == waves and water_reflection_quality == reflections:
-		return
-	water_wave_quality = waves
-	water_reflection_quality = reflections
-	water_quality_changed.emit()
-	stock_values_changed.emit()
-
 func set_stock_shiny_water(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not stock_shiny_water_available: return
+	if stock_edit_originals.is_empty(): return
 	apply_stock_shiny_water(enabled)
 
 func set_stock_grass_available(available: bool) -> void:
@@ -2371,7 +2327,6 @@ func cancel_stock_edit() -> void:
 	_apply_tone_mapping(stock_edit_originals.exposure, stock_edit_originals.tone_mapping_mode)
 	apply_shader_quality(stock_edit_originals.shader_quality)
 	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
-	_apply_water_quality(stock_edit_originals.water_wave_quality, stock_edit_originals.water_reflection_quality)
 	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
 		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
 	_apply_scene_render_scale(stock_edit_originals.scene_render_scale_percent, stock_edit_originals.scene_upscaler)

@@ -34,7 +34,6 @@ const Prework=preload("res://systems/native_data/prework_store.gd")
 const GuiTextureInfo=preload("res://systems/native_data/gui_texture_info.gd")
 const TextureController=preload("res://systems/native_data/native_texture_controller.gd")
 const ArturoSource=preload("res://systems/native_data/native_texture_arturo_source.gd")
-const BumpyShinySource=preload("res://systems/native_data/native_bumpy_shiny_source.gd")
 const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
 const StockVertexReflection=preload("res://systems/native_render/native_stock_reflection_quality.gd")
 const StockNormalMaterial=preload("res://systems/native_data/native_stock_normal_material_source.gd")
@@ -361,7 +360,6 @@ func _work(job: Dictionary) -> void:
 		if job.decoder in ["actor-model","static-model"]:preparation_policy.append(EnvironmentMapping.REVISION)
 		if job.decoder=="actor-model":preparation_policy.append(ActorModel.BODY_SCALE_REVISION)
 		if job.options.get("stock_texture_controllers",false):preparation_policy.append(ArturoSource.LAYOUT_REVISION)
-		if job.options.get("stock_bumpy_shiny_companions",false):preparation_policy.append(BumpyShinySource.REVISION)
 		if not stock_quality_revision.is_empty():preparation_policy.append(stock_quality_revision)
 		if ascii_model: preparation_policy.append(AsciiAnimation.REVISION)
 		if ascii_static_grass: preparation_policy.append("ascii-static-grass-surfaces-1")
@@ -565,8 +563,6 @@ func _work(job: Dictionary) -> void:
 				mark_environment_images(reader,result.value,textures)
 				if job.options.get(HeldReflection.SOURCE,false):
 					prepare_held_reflection(reader,job,result.value,textures,dependencies)
-				if job.options.get("stock_bumpy_shiny_companions",false) and palette_override.is_empty():
-					result.value=prepare_bumpy_shiny_companions(reader,job,result.value,textures)
 				if job.decoder=="static-model" and job.options.get("stock_vertex_plain",false) and palette_override.is_empty() and job.options.get("texture_overrides",{}).is_empty() and not job.options.get("reflection_alpha",false):
 					var admitted_companion:=_stock_static_companion.bind(reader,job)
 					result.value=StockVertexLight.prepare_plain_parts(reader,result.value,textures,admitted_companion)
@@ -610,7 +606,6 @@ func _work(job: Dictionary) -> void:
 		for name in result.get("textures",{}):
 			var texture: Dictionary=result.textures[name]
 			identities.append([name,texture.get("sha256","missing"),texture.get("stock_anisotropy_excluded",false),texture.get("stock_environment_marked",false)])
-			if texture.has("stock_bumpy_shiny"):identities.back().append(texture.stock_bumpy_shiny.identity)
 		for dependency in result.get("dependencies",[]):
 			if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
 				identities.append(["environment:"+str(dependency.name),false])
@@ -762,7 +757,7 @@ func stock_prepare_arturo_source(raster: Dictionary,profile: Dictionary) -> bool
 		raster.stock_arturo_no_mips = true
 	return true
 
-func stock_controller_uncompressed_raster(reader,job: Dictionary,name: String,profile: Dictionary={},authored_cube: bool=false) -> Dictionary:
+func stock_controller_uncompressed_raster(reader,job: Dictionary,name: String,profile: Dictionary={}) -> Dictionary:
 	var packed: bool=reader.has_resource(name,2059)
 	var tga: bool=reader.has_resource(name,3)
 	if packed:
@@ -779,13 +774,11 @@ func stock_controller_uncompressed_raster(reader,job: Dictionary,name: String,pr
 	if not tga:return {}
 	var pair: Dictionary=reader.get_resource_with_digest(name,3) if reader is Prework.Inputs else {"bytes":reader.get_resource(name,3),"sha256":""}
 	if not reader.failure.is_empty():return {}
-	if authored_cube and not BumpyShinySource.supported_tga(pair.bytes):
-		return {"unavailable":"Authored shiny-water cube needs an admitted truecolor TGA source"}
 	var raster:=decode(pair.bytes,3,"raster",str(job.cache_directory),job.decoder_store,false,str(pair.sha256))
 	if str(raster.get("error","")).is_empty() and not profile.is_empty():
 		var source_layout:=ArturoSource.layout(profile,raster.value,pair.bytes)
 		if source_layout.is_empty() and job.get("options",{}).get("stock_texture_arturo_publication",0)==1 and profile.controller.get("kind")=="arturo" \
-				and not authored_cube and pair.bytes.size()>=18 and pair.bytes[1]==0 and pair.bytes[2] in [2,10] and pair.bytes[16] in [24,32]:
+				and pair.bytes.size()>=18 and pair.bytes[1]==0 and pair.bytes[2] in [2,10] and pair.bytes[16] in [24,32]:
 			var size := Vector2i(pair.bytes.decode_u16(12),pair.bytes.decode_u16(14))
 			if not ArturoSource.base_pixels(raster.value,size).is_empty():
 				source_layout = {"size":size,"channels":int(pair.bytes[16])>>3}
@@ -1007,47 +1000,6 @@ func optional_garment_reflection(reader,job: Dictionary,name: String,dependencie
 	if not reflection.is_empty():
 		dependencies.append({"name":name,"role":"garment_environment","sha256":reflection.sha256,"cache_hit":reflection.cache_hit,"stock_anisotropy_excluded":reflection.get("stock_anisotropy_excluded",false)})
 	return reflection
-func prepare_bumpy_shiny_companions(reader,job: Dictionary,model: Dictionary,textures: Dictionary) -> Dictionary:
-	var bindings: Dictionary={}
-	var cubes: Dictionary={}
-	var attached: Dictionary={}
-	var replacements: Dictionary=job.options.get("texture_overrides",{})
-	for index in model.nodes.size():
-		var part: Dictionary=model.nodes[index]
-		var bitmap:=BumpyShinySource.primary_bitmap(part)
-		var named_material:=str(part.get("mesh",{}).get("material_name",""))
-		if bitmap.is_empty() or (not named_material.is_empty() and reader.has_resource(named_material,2072)):continue
-		if not bindings.has(bitmap):
-			bindings[bitmap]={}
-			var raster: Dictionary=textures.get(bitmap,{})
-			if raster.is_empty() or int(raster.get("value",{}).get("type",-1))==6 or replacements.get(bitmap,bitmap)!=bitmap:continue
-			var binding:=resolve_bumpy_shiny_companion(reader,job,bitmap,cubes)
-			if binding.is_empty():continue
-			bindings[bitmap]=binding
-			var admitted:=raster.duplicate()
-			admitted.stock_bumpy_shiny=binding
-			textures[bitmap]=admitted
-		if not bindings[bitmap].is_empty():attached[index]=bindings[bitmap].identity
-	if attached.is_empty():return model
-	var prepared:=model.duplicate()
-	prepared.nodes=model.nodes.duplicate()
-	for index in attached:
-		var part: Dictionary=prepared.nodes[index].duplicate()
-		part.stock_bumpy_shiny_identity=attached[index]
-		prepared.nodes[index]=part
-	prepared.stock_bumpy_shiny_parts=attached
-	return prepared
-func resolve_bumpy_shiny_companion(reader,job: Dictionary,bitmap: String,cubes: Dictionary) -> Dictionary:
-	if not reader.has_resource(bitmap,2022):return {}
-	var previous: String=reader.failure
-	var attributes: PackedByteArray=reader.get_resource(bitmap,2022)
-	var companion:=BumpyShinySource.companion_name(attributes) if reader.failure.is_empty() else ""
-	reader.failure=previous
-	if companion.is_empty():return {}
-	if not cubes.has(companion):
-		cubes[companion]=reflection_raster(reader,job,companion,true)
-		reader.failure=previous
-	return BumpyShinySource.bind(bitmap,attributes,companion,cubes[companion])
 func prepare_held_reflection(reader,job: Dictionary,model: Dictionary,textures: Dictionary,dependencies: Array) -> void:
 	# A model using mixed or unverified texture/Part ownership stays on its
 	# ordinary material. Shared rasters are never changed by this candidate.
@@ -1073,63 +1025,44 @@ func prepare_held_reflection(reader,job: Dictionary,model: Dictionary,textures: 
 	textures[name]=bound
 	dependencies.append({"name":info.companion,"role":"stock_held_environment","sha256":map.sha256,"cache_hit":map.cache_hit})
 
-func reflection_raster(reader,job: Dictionary,name: String,authored_cube: bool=false) -> Dictionary:
+func reflection_raster(reader,job: Dictionary,name: String) -> Dictionary:
 	var cube:=false
 	var columns:=1
 	var rows:=1
 	var file_range:=0
-	var authored_mipmaps:=true
 	var attributes := PackedByteArray()
 	if reader.has_resource(name,2022):
 		attributes=reader.get_resource(name,2022)
 		if not reader.failure.is_empty(): return {}
-		if authored_cube:
-			var profile:=TextureController.parse_txi(attributes)
-			cube=profile.cube
-			columns=profile.numx
-			rows=profile.numy
-			file_range=profile.filerange
-			authored_mipmaps=profile.mipmap
-		else:
-			for line in attributes.get_string_from_ascii().replace("\r","\n").split("\n",false):
-				var fields:=line.strip_edges().replace("\t"," ").split(" ",false,2)
-				if fields.size()<2: continue
-				match fields[0].to_lower():
-					"cube": cube=fields[1].to_lower() in ["1","true"]
-					"numx": columns=int(fields[1]) if fields[1].is_valid_int() else columns
-					"numy": rows=int(fields[1]) if fields[1].is_valid_int() else rows
-					"filerange": file_range=int(fields[1]) if fields[1].is_valid_int() else file_range
+		for line in attributes.get_string_from_ascii().replace("\r","\n").split("\n",false):
+			var fields:=line.strip_edges().replace("\t"," ").split(" ",false,2)
+			if fields.size()<2: continue
+			match fields[0].to_lower():
+				"cube": cube=fields[1].to_lower() in ["1","true"]
+				"numx": columns=int(fields[1]) if fields[1].is_valid_int() else columns
+				"numy": rows=int(fields[1]) if fields[1].is_valid_int() else rows
+				"filerange": file_range=int(fields[1]) if fields[1].is_valid_int() else file_range
 	if not cube:
-		if authored_cube:return {}
 		var raster: Dictionary=model_raster(reader,job,name,false).get("raster",{})
 		return GuiTextureInfo.with_stock_anisotropy_flags(raster,attributes)
 	# Stock excludes its compressed callbacks for cube textures and uses a
 	# vertically stacked ordinary raster for all six faces.
 	if columns<1 or rows<1 or file_range<0 or file_range>32767: return {}
-	if authored_cube and (columns!=1 or rows!=1):return {}
-	var result:=cube_file_range(reader,job,name,file_range,authored_cube) if file_range>0 else cube_raster(reader,job,name,authored_cube)
+	var result:=cube_file_range(reader,job,name,file_range) if file_range>0 else cube_raster(reader,job,name)
 	if result.is_empty() or result.has("unavailable") or not str(result.get("error","")).is_empty(): return {}
 	var size:=floori(float(result.value.width)/columns)
 	var face_height:=floori(float(result.value.height)/6.0)
 	if size<1 or size!=floori(float(face_height)/rows): return {}
-	if authored_cube:
-		if int(result.value.height)!=size*6:return {}
-		result.value=result.value.duplicate()
-		result.value.generate_mips=authored_mipmaps
-		result.stock_cube_name=name
-		result.stock_cube_txi_sha256=Cache.digest(attributes)
 	result.cube=true
 	result.cube_face_size=size
 	return GuiTextureInfo.with_stock_anisotropy_flags(result,attributes)
-func cube_raster(reader,job: Dictionary,name: String,authored_cube: bool=false) -> Dictionary:
-	if authored_cube:
-		return stock_controller_uncompressed_raster(reader,job,name,{},true)
+func cube_raster(reader,job: Dictionary,name: String) -> Dictionary:
 	if not reader.has_resource(name,3): return {}
 	var bytes: PackedByteArray=reader.get_resource(name,3)
 	if not reader.failure.is_empty(): return {}
 	var result:=decode(bytes,3,"raster",str(job.cache_directory),job.decoder_store)
 	return result if result.get("error","").is_empty() else {}
-func cube_file_range(reader,job: Dictionary,name: String,count: int,authored_cube: bool=false) -> Dictionary:
+func cube_file_range(reader,job: Dictionary,name: String,count: int) -> Dictionary:
 	var pixels:=PackedByteArray()
 	var hashes: Array[String]=[]
 	var width:=0
@@ -1138,10 +1071,10 @@ func cube_file_range(reader,job: Dictionary,name: String,count: int,authored_cub
 	for index in count:
 		# CAurTextureBasic::LoadImageA tries the ordinary index before its
 		# zero-prefixed alias, then concatenates the resolved rasters.
-		var face:=cube_raster(reader,job,name+str(index),authored_cube)
-		if face.is_empty() and (not authored_cube or reader.failure.is_empty()):
+		var face:=cube_raster(reader,job,name+str(index))
+		if face.is_empty():
 			reader.failure=""
-			face=cube_raster(reader,job,name+"0"+str(index),authored_cube)
+			face=cube_raster(reader,job,name+"0"+str(index))
 		if face.is_empty() or face.has("unavailable") or not str(face.get("error","")).is_empty(): return {}
 		var data: Dictionary=face.value
 		if index==0:

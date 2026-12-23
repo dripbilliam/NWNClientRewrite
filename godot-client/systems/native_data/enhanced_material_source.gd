@@ -26,8 +26,7 @@ static func watch_sources(model: Dictionary, primary_rasters: Dictionary, catalo
 		var texture_names: Array = mesh.get("textures", [])
 		if not mesh.get("render", false) or mesh.get("indices", PackedInt32Array()).is_empty() \
 				or texture_names.is_empty() or str(texture_names[0]).to_lower() != bitmap or not _resref(bitmap) \
-				or part.has("emitter") or part.has("reference") or part.has("garment_material") \
-				or part.has("stock_bumpy_shiny_identity"):
+				or part.has("emitter") or part.has("reference") or part.has("garment_material"):
 			continue
 		var primary: Dictionary = primary_rasters.get(bitmap, {})
 		if not _raster_supported(primary):

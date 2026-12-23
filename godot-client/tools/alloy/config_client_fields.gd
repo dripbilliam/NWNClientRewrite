@@ -118,12 +118,6 @@ func _visuals(f: Fields, p: Options) -> void:
 		not reason.is_empty(), reason, "graphics.upscaling.render-scale-percent")
 	f.choice("scene_upscaler", "Upscaler", p.scene_upscaler, Options.SCENE_UPSCALER_LABELS,
 		not reason.is_empty(), reason, "graphics.upscaling.mode fsr")
-	f.section = "Water"
-	var water_help := "Wave and reflection detail settings are unavailable with Alloy." if p.alloy_shiny_water else ""
-	f.choice("water_wave_quality", "Wave quality", p.water_wave_quality, Layout.CHOICES.water,
-		not p.water_quality_editable(), water_help, "graphics.water.wave-quality")
-	f.choice("water_reflection_quality", "Reflection quality", p.water_reflection_quality, Layout.CHOICES.water,
-		not p.water_quality_editable(), water_help, "graphics.water.reflection-quality")
 	f.resettable = false
 
 func _debug(f: Fields, p: Options) -> void:

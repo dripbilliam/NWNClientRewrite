@@ -83,8 +83,6 @@ const DEFAULTS := {
 	"atmosphere_distance": RenderSettings.ATMOSPHERE_DEFAULT_DISTANCE,
 	"stock_grass_mode": Grass.DEFAULT_MODE,
 	"stock_grass_distance": Grass.DEFAULT_FAR_SQUARED,
-	"water_wave_quality": 0,
-	"water_reflection_quality": 0,
 	"scene_render_scale_percent": 100,
 	"scene_upscaler": RenderSettings.SCENE_UPSCALER_DEFAULT,
 	"grass_density_scale": 1.0,

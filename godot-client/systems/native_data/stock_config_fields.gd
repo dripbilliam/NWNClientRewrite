@@ -186,16 +186,8 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 		_rule(rules, field, lod_available, lod_hint)
 	_rule(rules, "second_story_mode", preferences.second_story_available,
 		"" if preferences.second_story_available else "Requires a supported scene renderer.")
-	var water_available := preferences.stock_shiny_water_available
-	var water_help := ""
-	if preferences.alloy_shiny_water:
-		water_help = "Alloy updates shiny water surfaces immediately. Materials with an explicit water effect keep it."
-	elif not water_available:
-		water_help = ("Shiny Water is unavailable with the current MSAA level and renderer." if values.msaa_samples > 0
-			else "Requires compatible native water materials and the packaged scene clock.")
-	elif not preferences.stock_shiny_water_receiver_ready:
-		water_help = "Applies when the active area has compatible water rendering."
-	_rule(rules, "stock_shiny_water", water_available, water_help)
+	_rule(rules, "stock_shiny_water", true,
+		"Alloy updates shiny water surfaces immediately. Materials with an explicit water effect keep it.")
 	var grass_available := preferences.stock_grass_available
 	var grass_hint := "" if grass_available else "Requires the native grass renderer and a compatible area view."
 	_rule(rules, "stock_grass_mode", grass_available, grass_hint)

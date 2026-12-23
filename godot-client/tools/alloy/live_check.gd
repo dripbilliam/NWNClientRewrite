@@ -1061,8 +1061,8 @@ func _check_water_changes(visit: Dictionary) -> bool:
 	var issue := await Config.find(session, panel, "stock_shiny_water")
 	visit.waterChanges = []
 	var settings_view: int = panel.view
-	if issue.is_empty() and (not session.render_settings.stock_shiny_water_available \
-			or session.render_settings.stock_shiny_water != original or session.render_settings.water_quality_editable() \
+	if issue.is_empty() and (session.render_settings.stock_shiny_water != original \
+			or "water_wave_quality" in session.render_settings or "water_reflection_quality" in session.render_settings \
 			or session.render_settings.stock_edit_originals.is_empty()):
 		issue = "Expected native Shiny Water and no editable Godot water quality controls"
 	for enabled: bool in [not original, original]:
@@ -1084,8 +1084,7 @@ func _check_water_changes(visit: Dictionary) -> bool:
 			var noise: Dictionary = state.waterNoise
 			if noise.shiny != enabled or session.render_settings.stock_shiny_water != enabled \
 					or noise.id != visit.waterNoise.id or not noise.resident or noise.failed \
-					or session.render_settings.water_quality_editable() \
-					or session._stock_water_factory != null or session._stock_water_installed_profile:
+					or "_stock_water_factory" in session or "_stock_water_installed_profile" in session:
 				issue = "Live water setting or ownership changed unexpectedly " + str(noise)
 			else:
 				visit.waterChanges.append(noise)
@@ -2308,7 +2307,7 @@ func _process(_delta: float) -> void:
 			var noise: Dictionary = current.waterNoise
 			if not noise.asked or noise.id <= 0 or noise.failed or not noise.resident or noise.image <= 0 \
 					or noise.name != "solid_noise" or noise.shiny != session.render_settings.stock_shiny_water \
-					or session._stock_water_factory != null or session._stock_water_installed_profile:
+					or "_stock_water_factory" in session or "_stock_water_installed_profile" in session:
 				_fail("Expected only CX to hold the installed water texture " + str(noise))
 				return
 			if not result.visits.is_empty() and (noise.id == result.visits[0].waterNoise.id \

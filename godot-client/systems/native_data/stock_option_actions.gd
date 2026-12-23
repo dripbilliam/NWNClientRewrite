@@ -66,8 +66,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"shader_quality": preferences.set_shader_quality,
 		"high_quality_visuals": preferences.set_high_quality_visuals,
 		"stock_shiny_water": preferences.set_stock_shiny_water,
-		"water_wave_quality": preferences.set_water_wave_quality,
-		"water_reflection_quality": preferences.set_water_reflection_quality,
 		"atmosphere_enabled": preferences.set_atmosphere_enabled,
 		"atmosphere_density": preferences.set_atmosphere_density,
 		"atmosphere_torch_dust_density": preferences.set_atmosphere_torch_dust_density,

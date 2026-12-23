@@ -9,7 +9,6 @@ const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66
 const CHOICES := {
 	"quickbar_banks": [["One", 1], ["Two", 2], ["Three", 3]],
 	"quickbar_labels_always": [["Always show", 1], ["Occupied slots only", 0]],
-	"water": [["Original", 0], ["Low", 1], ["Medium", 2], ["High", 3]],
 	"atmosphere_torch_dust_density": [["Off", 0], ["Low", 1], ["Medium", 2], ["High", 3]],
 	"spatial_audio_mode": ["Original", "Headphones", "Speakers"],
 	"hilite_style": ["Glow", "Outline"],
@@ -74,7 +73,6 @@ const CHECKS := {
 # Replacement-only Client Options: contents, not widget construction or actions.
 static func definition(atmosphere_min_distance: float, atmosphere_max_distance: float,
 		render_scales: Array, upscalers: Array, alloy_interact: bool = false) -> Array:
-	var water_choices: Array = CHOICES.water
 	var spacing_help := "Adds space between quickbar slots before scaling. Set to 0 to use the standard spacing."
 	var quickbars: Array = [
 		label("Quickbars and compass"),
@@ -213,11 +211,6 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 					world_visual_choice("3D render scale", "scene_render_scale_percent",
 						render_scales.map(func(percent: int): return ["%d%%" % percent, percent])),
 					world_visual_choice("Upscaling", "scene_upscaler", upscalers),
-				]),
-				control("column", "enhancements_water", {"name": "Water"}, [
-					label("Water"),
-					world_visual_choice("Water wave detail", "water_wave_quality", water_choices),
-					world_visual_choice("Water reflection detail", "water_reflection_quality", water_choices),
 				]),
 			]),
 			control("column", "enhancements_group_audio_accessibility", {"name": "Audio and accessibility"}, [

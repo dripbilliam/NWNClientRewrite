@@ -28,8 +28,6 @@ var _stock_texture_cycle_generation := 1
 var _stock_arturo_by_source: Dictionary[String,WeakRef] = {}
 var _stock_arturo_generation := 1
 var _stock_arturo_registrations := 0
-var _stock_bumpy_shiny_cubes: Dictionary[String,WeakRef] = {}
-var _stock_bumpy_shiny_cube_registrations := 0
 const IMMUTABLE_RASTER_KEY := &"native_immutable_raster_key"
 const RASTER_UPLOAD_BYTES := &"native_raster_upload_bytes"
 const MAX_EVICTED_RASTERS := 512
@@ -754,19 +752,9 @@ func garment_reflection(record: Dictionary) -> Texture:
 	var data: Dictionary=record.value
 	var size:=int(record.get("cube_face_size",data.width))
 	var key:="garment-cube:"+str(record.sha256)+":"+str(size)
-	var authored:=record.has("stock_cube_txi_sha256")
-	if authored:
-		key+=":authored:"+str(record.stock_cube_name)+":"+str(record.stock_cube_txi_sha256)
 	if textures.has(key):
 		stats.texture_hits+=1; touch("texture",key)
 		return textures[key]
-	if authored and _stock_bumpy_shiny_cubes.has(key):
-		var existing: Cubemap=_stock_bumpy_shiny_cubes[key].get_ref()
-		if existing!=null:
-			stats.texture_hits+=1
-			retain("texture",textures,key,existing,maximum_textures)
-			return existing
-		_stock_bumpy_shiny_cubes.erase(key)
 	var face_height:=floori(float(data.height)/6.0)
 	var strip:=Image.create_from_data(int(data.width),int(data.height),false,Image.FORMAT_RGBA8,data.mips[0].data)
 	if strip==null or strip.is_empty(): return null
@@ -783,13 +771,6 @@ func garment_reflection(record: Dictionary) -> Texture:
 		faces.append(face)
 	var result:=Cubemap.new()
 	if result.create_from_images(faces)!=OK: return null
-	if authored:
-		_stock_bumpy_shiny_cubes[key]=weakref(result)
-		_stock_bumpy_shiny_cube_registrations+=1
-		if _stock_bumpy_shiny_cube_registrations>=128:
-			_stock_bumpy_shiny_cube_registrations=0
-			for identity: String in _stock_bumpy_shiny_cubes.keys():
-				if _stock_bumpy_shiny_cubes[identity].get_ref()==null:_stock_bumpy_shiny_cubes.erase(identity)
 	retain("texture",textures,key,result,maximum_textures); stats.textures_created+=1
 	return result
 func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false, stock_tangent: Dictionary={}) -> ArrayMesh:
@@ -1018,10 +999,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		key+="|stock-normal-map:"+JSON.stringify([source.material_sha256,source.normal_sha256,stock_normal.filter])
 		if stock_normal.has("reflection"): key+="|stock-combined-map:"+source.txi_sha256
 	var quality:=2 if stock_vertex_light.is_empty() and stock_normal.is_empty() else _stock_quality_mode
-	var shiny_water: Dictionary=raster.get("stock_bumpy_shiny",{})
-	if not shiny_water.is_empty():
-		if not part.has("stock_bumpy_shiny_identity") or shiny_water.identity!=part.stock_bumpy_shiny_identity:shiny_water={}
-		else:key+="|bumpy-shiny:"+str(shiny_water.identity)
 	var controlled_texture:=texture_controller_identity(raster)
 	var controlled_reflection:=texture_controller_identity(reflection)
 	if not controlled_texture.is_empty() or not controlled_reflection.is_empty():
@@ -1053,7 +1030,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal)
 		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
 		if not stock_vertex_light.is_empty() or not stock_normal.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
-		bind_bumpy_shiny_companion(corrected,shiny_water)
 		Timing.finish("publication_material_native_configure_ms",configure_began)
 		retain("material",materials,key,corrected,maximum_materials);stats.materials_created+=1
 		stats["direct_native_materials"]=int(stats.get("direct_native_materials",0))+1
@@ -1080,14 +1056,8 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 			corrected.reflection_texture=garment_reflection(reflection)
 		corrected.native_world_fog=native_surface_output
 		Timing.finish("publication_material_native_configure_ms",configure_began)
-	bind_bumpy_shiny_companion(published,shiny_water)
 	retain("material",materials,key,published,maximum_materials); stats.materials_created += 1
 	return published
-func bind_bumpy_shiny_companion(material: Material, binding: Dictionary) -> void:
-	if binding.is_empty():return
-	var cube:=garment_reflection(binding.cube_resource) as Cubemap
-	if cube!=null:
-		material.set_meta("stock_bumpy_shiny_binding",{"identity":binding.identity,"primary":binding.primary,"companion":binding.companion,"cube":cube})
 func snapshot() -> Dictionary:
 	var state:=stats.duplicate()
 	state.static_part_layout="compact" if compact_static_parts else "separate"
@@ -1131,7 +1101,6 @@ func clear() -> void:
 	_stock_arturo_generation += 1
 	_stock_arturo_by_source.clear()
 	_stock_arturo_registrations = 0
-	_stock_bumpy_shiny_cubes.clear(); _stock_bumpy_shiny_cube_registrations=0
 	_stock_quality_materials.clear(); _stock_vertex_scene={}
 	_stock_legacy_mapped.clear()
 	_stock_quality_mode=2

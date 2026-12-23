@@ -129,7 +129,7 @@ func _prepare_plain_material(mesh: MeshInstance3D, previous: Dictionary, incomin
 		for slot in row.mesh.get("textures", []).slice(1):
 			if str(slot).to_lower() not in ["", "null"]: return null
 	for raster: Dictionary in [from, to]:
-		if raster.get("reflection_alpha", false) or raster.has("reflection_map") or raster.has("stock_bumpy_shiny"):
+		if raster.get("reflection_alpha", false) or raster.has("reflection_map"):
 			return null
 	var original: Material = pool.material(previous, from)
 	# Reacquiring the shared base through the same pool is a witness that the

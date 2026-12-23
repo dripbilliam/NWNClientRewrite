@@ -782,8 +782,8 @@ func _local_options(pregame: bool) -> String:
 	var water: Dictionary
 	if not pregame:
 		water = session._alloy_renderer.stats().waterNoise
-		if owner.water_quality_editable() or not owner.stock_shiny_water_available or water.shiny != owner.stock_shiny_water \
-				or not water.resident or water.failed or session._stock_water_factory != null or session._stock_water_installed_profile:
+		if "water_wave_quality" in owner or "water_reflection_quality" in owner or water.shiny != owner.stock_shiny_water \
+				or not water.resident or water.failed or "_stock_water_factory" in session or "_stock_water_installed_profile" in session:
 			return "Missing native water before preview"
 		issue = await LocalCheck.find(session, child, "stock_shiny_water")
 		if not issue.is_empty(): return issue

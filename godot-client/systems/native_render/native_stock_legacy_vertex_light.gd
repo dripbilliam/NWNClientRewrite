@@ -1,6 +1,5 @@
 extends RefCounted
 
-const SharedSlots := preload("res://systems/native_render/native_stock_water_legacy_light.gd")
 const StockVertex := preload("res://systems/native_render/native_stock_vertex_light.gd")
 const PHASE := &"stock-nonenhanced-dynamic-before-world"
 const ACTOR_PHASE := &"stock-nonenhanced-full-before-dynamic-geometry"
@@ -78,11 +77,6 @@ func render_ready(world: Node3D) -> bool:
 		return false
 	var camera := world.get_viewport().get_camera_3d()
 	return is_instance_valid(camera) and camera.get_instance_id() == _camera_id
-
-static func ordered_points(receipt: Dictionary, lamps: Dictionary, view: Transform3D) -> Dictionary:
-	if not receipt.get("calls") is Array or not receipt.get("step") is int or receipt.step <= 0:
-		return {}
-	return SharedSlots.ordered_rows(receipt.calls,lamps,view)
 
 func receive(frame: Dictionary, world_id: int, generation: int, camera_id: int) -> bool:
 	if world_id != _world_id or generation != _generation or camera_id != _camera_id:

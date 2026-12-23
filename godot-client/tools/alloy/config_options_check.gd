@@ -19,7 +19,6 @@ func _settings(path: String, layout: String, launch_override: bool) -> Settings:
 	owner.alloy_interact = true
 	owner.configure_alloy_point_shadows(launch_override)
 	owner.setup(path, layout)
-	owner.use_alloy_shiny_water()
 	return owner
 
 func _check_shadow_override(path: String, layout: String) -> void:
@@ -55,6 +54,8 @@ func _run() -> void:
 	var layout := scratch.get_current_dir().path_join("layout.cfg")
 	var seed := ConfigFile.new()
 	seed.set_value("graphics.water", "shiny", false)
+	seed.set_value("graphics.water", "wave-quality", 2)
+	seed.set_value("graphics.water", "reflection-quality", 3)
 	seed.set_value("graphics.weather-surfaces", "enabled", true)
 	seed.set_value("graphics.weather-surfaces", "low-cost", true)
 	seed.set_value("graphics.shadows", "max-casting-lights", 4)
@@ -136,9 +137,16 @@ func _run() -> void:
 	for key in ["shadow_sun_distance", "shadow_sun_angle", "shadow_point_distance", "shadow_point_size", "shadow_filter_quality"]:
 		_expect(not fields.has("client/" + key) and not draft.defaults.has(key) and not draft.setters.has(key)
 				and not owner.stock_edit_originals.has(key), "Obsolete soft shadow control " + key)
-	_expect(not fields.stock_shiny_water.disabled and not fields.stock_shiny_water.value
-			and fields["client/water_wave_quality"].disabled and fields["client/water_reflection_quality"].disabled,
-			"Incorrect water availability")
+	_expect(not fields.stock_shiny_water.disabled and not fields.stock_shiny_water.value,
+			"Shiny water unavailable or saved value missing")
+	for key in ["water_wave_quality", "water_reflection_quality"]:
+		_expect(not fields.has("client/" + key) and not fields.has(key) and not draft.defaults.has(key)
+				and not draft.setters.has(key) and not owner.stock_edit_originals.has(key)
+				and not Settings.STOCK_CONFIG_KEYS.has(key) and key not in owner and not owner.has_method("set_" + key),
+				"Retired water quality option " + key)
+	_expect(not owner.has_signal("water_quality_changed") and not owner.has_method("water_quality_editable")
+			and not owner.has_method("set_stock_shiny_water_availability") and "stock_shiny_water_receiver_ready" not in owner,
+			"Shiny water still depends on a Godot receiver")
 	_expect(fields.player_name.disabled and requests.size() == 1, "Missing identity read")
 	for key in ["drawer_context_menu", "backpack_search_enabled", "chat_settings", "chat_enhancements_enabled",
 			"radial_hide_icons", "nui_smooth_scroll"]:
@@ -240,6 +248,8 @@ func _run() -> void:
 			and seed.get_value("graphics.weather-surfaces", "low-cost", false)
 			and seed.get_value("graphics.experimental", "render-grass-sorted", true) == false
 			and seed.get_value("graphics.materials", "detail", -1) == 2
+			and seed.get_value("graphics.water", "wave-quality", -1) == 2
+			and seed.get_value("graphics.water", "reflection-quality", -1) == 3
 			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming")
 			and seed.get_value("graphics.shadows", "forward-filter-quality") == 3
 			and seed.get_value("graphics.shadows.environment", "enabled", true) == false

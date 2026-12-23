@@ -38,7 +38,7 @@ static func stamp(pool, mesh: MeshInstance3D, row: Dictionary, raster: Dictionar
 	if name not in ["","null"]:
 		var data_raster: Dictionary=raster.get("value",{})
 		if str(data.get("material_bitmap","")).to_lower()!=name or world.catalog.has_resource(name,2022) or world.catalog.has_resource(name,2072) \
-			or material.albedo_texture==null or raster.get("reflection_alpha",false) or raster.has("stock_bumpy_shiny") \
+			or material.albedo_texture==null or raster.get("reflection_alpha",false) \
 			or data_raster.get("type")!=2033 or data_raster.get("stock_alpha_mean")!=1.0 or data_raster.get("format")!="dxt1_rgb":
 			return
 	elif material.albedo_texture!=null: return
@@ -77,7 +77,7 @@ static func _stamp_modular_player(world: Node3D, mesh: MeshInstance3D, row: Dict
 	# pixel alpha. The CPU PLT decoder does not store the scalar in its image.
 	if value.get("type")!=6 or value.get("format")!="rgba8" or value.get("stock_alpha_mean",0.5)!=0.5 \
 		or raster.get("palette_dependencies",[]).is_empty() or str(raster.get("source_sha256","")).is_empty() \
-		or raster.get("reflection_alpha",false) or raster.has("stock_bumpy_shiny"):
+		or raster.get("reflection_alpha",false):
 		return
 	var winner:=bitmap
 	for candidate: String in piece.get("pltCandidates",[]):

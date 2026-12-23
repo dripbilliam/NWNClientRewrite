@@ -117,7 +117,7 @@ static func stock_cutout_source(catalog, row: Dictionary, rasters: Dictionary, m
 	# The stock Basic supplies this mean to PartTriMesh::GetIsOpaque.
 	# A transparent raster format or an authored hint alone does not.
 	if value.get("type") != 2033 or not mean is float or not is_finite(mean) or not 0.0 <= mean or mean >= 1.0 \
-		or digest.length() != 64 or raster.get("reflection_alpha",false) or raster.has("stock_bumpy_shiny"):
+		or digest.length() != 64 or raster.get("reflection_alpha",false):
 		return {}
 	var admitted := {"material_id":material.get_instance_id(),"raster_sha256":digest}
 	admitted.make_read_only()
