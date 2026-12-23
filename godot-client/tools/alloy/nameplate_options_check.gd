@@ -36,7 +36,6 @@ func _run() -> void:
 	var settings := Settings.new()
 	root.add_child(settings)
 	settings.native_config = true
-	settings.alloy_spellbook = true
 	settings.alloy_interact = true
 	settings.alloy_nameplates = true
 	settings.setup(path, layout)

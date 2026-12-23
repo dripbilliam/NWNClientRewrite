@@ -16,7 +16,6 @@ var sight_query: Callable
 var registry: Registry
 var current: Dictionary = {}
 var requests: Array[Dictionary] = []
-var cast: Dictionary = {}
 var _door_ray: PhysicsRayQueryParameters3D
 
 func configure(value: Registry, context: Callable, source: Callable, sight: Callable) -> void:
@@ -29,7 +28,6 @@ func configure(value: Registry, context: Callable, source: Callable, sight: Call
 func clear() -> void:
 	clear_selection()
 	requests.clear()
-	cast.clear()
 
 func clear_selection() -> void:
 	selected.clear()
@@ -57,10 +55,6 @@ func queue(role: String, id: int = -1) -> bool:
 	requests.append({"role": role, "id": id, "scope": state.scope.duplicate()})
 	return true
 
-func queue_quickcast(id: int, dispatch: Callable) -> void:
-	if values.quickcast and not selected.is_empty() and dispatch.is_valid():
-		cast = {"id": id, "dispatch": dispatch, "selected": selected.duplicate(true)}
-
 func step() -> void:
 	var state := context()
 	if state.is_empty():
@@ -84,10 +78,6 @@ func step() -> void:
 			"hostile", "all":
 				if not locked: _cycle(state, request.role == "hostile")
 	requests.clear()
-	var pending := cast
-	cast = {}
-	if not pending.is_empty() and not current.is_empty() and pending.selected == selected:
-		pending.dispatch.call(int(pending.id), {"id": int(selected.id), "position": current.position})
 
 func _cycle(state: Dictionary, hostile: bool) -> void:
 	var candidates: Array[Dictionary] = []

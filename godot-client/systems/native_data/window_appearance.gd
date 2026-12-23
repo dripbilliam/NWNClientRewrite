@@ -2,7 +2,7 @@ extends RefCounted
 
 # These windows use flexible client controls. Authored stock panels keep their
 # own layouts and theme paths. Dialogue uses its separate content adapter.
-const WINDOW_KEYS = ["chat-settings", "chat-tools", "entity-inspector", "spellbook-enhancements", "quickcast-panel"]
+const WINDOW_KEYS = ["chat-settings", "chat-tools", "entity-inspector"]
 const META = &"nwn_window_appearance"
 const DELAY_META = &"nwn_window_tooltip_delay"
 const DIALOGUE_DEFAULTS = {"width": 540, "height": 430, "placement": 0, "portrait": 0, "numbers": true, "gutter": 24, "reply_gap": 4, "outline": 0, "transition": false}

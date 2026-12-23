@@ -9,9 +9,15 @@ const RADIAL := 32
 const KEYS := 2
 
 static func _exclusive(desktop) -> bool:
-	return desktop.book == null and desktop.book_frame == null and "quickcast" not in desktop \
-		and desktop.preparation == null and desktop.book_search_rows.is_empty() \
-		and desktop.book_search_source.is_empty()
+	for field in ["book", "book_frame", "quickcast", "preparation", "preparation_check_at", "book_class",
+			"book_level", "book_meta", "family_path", "family_domain", "book_search_rows", "book_search_source",
+			"book_search_presented", "spellbook_warmup_released_world", "spellbook_prime_generation", "spellbook_prime_actor"]:
+		if field in desktop: return false
+	for method in ["entry_spellbook_warmup_allowed", "prime_entry_spellbook_icons", "refresh_book",
+			"refresh_spellbook_search", "refresh_spellbook_tools", "book_tools_request", "pump_spellbook_loadout",
+			"bind_book_art", "prepare_spell"]:
+		if desktop.has_method(method): return false
+	return true
 
 static func _current(run, world, visit: Dictionary, cx, view: int) -> bool:
 	return not run.session.closing and run._same_visit(world, visit) and is_instance_valid(cx) \
@@ -313,10 +319,15 @@ static func _drop_binding(run, world, visit: Dictionary, cx, known: Dictionary, 
 	var receipt := {"index":index}
 	proof.get_or_add("binding", {})["custom" if custom else "stock"] = receipt
 	if not custom: BarCheck._modifier(bar, KEY_SHIFT, true)
+	var old_drag := {"kind":"spell", "viewId":cx.view, "entryId":LIGHT, "spellbookOwner":cx.get_instance_id()}
 	var empty := await _binding_sample(run, world, visit, cx, index, 0)
 	var issue := ""
-	if empty.is_empty() or before != desktop.quick_bindings or not bar.rows[index].empty or _memory(cx) != proof.actions.spent:
+	var destination = bar.buttons.get(index) if not empty.is_empty() else null
+	if empty.is_empty() or before != desktop.quick_bindings or not bar.rows[index].empty or _memory(cx) != proof.actions.spent \
+			or not is_instance_valid(destination) or not destination.is_visible_in_tree():
 		issue = "Shift bank did not present the empty spell destination"
+	elif destination._can_drop_data(destination.size * 0.5, old_drag) or not desktop.quickbar_drag_binding(old_drag).is_empty():
+		issue = "The retired spellbook payload still reaches the quickbar"
 	else:
 		var panel: Dictionary = run.session._alloy_renderer.stats().spells
 		var start := root.get_final_transform().affine_inverse() * Vector2(known.x + 0.5, known.y + 0.5)
@@ -326,6 +337,7 @@ static func _drop_binding(run, world, visit: Dictionary, cx, known: Dictionary, 
 			var commands := []
 			var observe := func(message: Dictionary):
 				if message.get("kind") == "native-quickbar-assign": commands.append(message.duplicate(true))
+			receipt.legacyDropRejected = true
 			desktop.request.connect(observe)
 			Pointer._button(root, start, true)
 			var motion := InputEventMouseMotion.new()

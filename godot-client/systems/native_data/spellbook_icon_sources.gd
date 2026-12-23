@@ -2,7 +2,6 @@ extends RefCounted
 # Original spell/action bitmap bytes prepared before menu publication. A name
 # alone is insufficient: each selected archive/override layer has an identity.
 const Table=preload("res://systems/native_data/two_da.gd")
-const Plan=preload("res://systems/native_data/spellbook_layout.gd")
 const ItemSources=preload("res://systems/native_data/item_icon_sources.gd")
 static var mutex:=Mutex.new()
 static var payloads: Dictionary={}
@@ -32,8 +31,10 @@ static func referenced(catalog) -> Dictionary:
 					var name:=str(row[column]).to_lower()
 					if not name.is_empty() and not name.replace("*","").is_empty(): result[name]=true
 					break
-	for name in Plan.LEVEL_ICONS: result[str(name).to_lower()]=true
-	for entry in Plan.META: result[str(entry.icon).to_lower()]=true
+	# Optional catalog diagnostics also cover symbols absent from the tables.
+	for name in ["ir_cantrips","ir_level1","ir_level2","ir_level3","ir_level4","ir_level5","ir_level6",
+			"ir_level789","ir_empower","ir_extend","ir_maximize","ir_quicken","ir_silent","ir_still"]:
+		result[name]=true
 	return result
 static func preload_all(catalog,stop: Callable=Callable(),progress: Callable=Callable()) -> Dictionary:
 	var names_to_load:=referenced(catalog).keys(); names_to_load.sort()

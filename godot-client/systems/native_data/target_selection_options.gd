@@ -8,7 +8,6 @@ const BINDING_TOOLTIP := "Click and then press a key combination or Mouse 4 or 5
 const DISPLAYS := {
 	"show_frame": ["Show the target frame", "See the selected target’s name, portrait, and disclosed condition."],
 	"tracking": ["Track the target with the camera", "Follow a selected target when the ordinary gameplay camera is available."],
-	"quickcast": ["Use the selected target for Quickcast", "Quickcast uses your selection when the spell supports that target. Otherwise it prompts you to aim."],
 }
 class MouseCapture extends Node:
 	var receiver: Callable
@@ -24,7 +23,7 @@ var _mouse_capture: MouseCapture
 var _key_service: Keys
 var _translate: Callable
 
-static func definition(alloy_spellbook: bool = false) -> Array:
+static func definition() -> Array:
 	var rows: Array = []
 	for role: String in ROLES:
 		rows.append(Controls.control("row", "", {}, [
@@ -34,7 +33,6 @@ static func definition(alloy_spellbook: bool = false) -> Array:
 			}),
 		]))
 	for key: String in DISPLAYS:
-		if alloy_spellbook and key == "quickcast": continue
 		rows.append(Controls.control("check", "target_selection_" + key, {
 			"text": DISPLAYS[key][0], "tooltip_text": DISPLAYS[key][1],
 		}))
@@ -43,7 +41,7 @@ static func definition(alloy_spellbook: bool = false) -> Array:
 static func clean(value: Variant) -> Dictionary:
 	var source: Dictionary = value if value is Dictionary else {}
 	var result := {"show_frame": source.get("show_frame", true) == true,
-		"tracking": source.get("tracking") == true, "quickcast": source.get("quickcast") == true}
+		"tracking": source.get("tracking") == true}
 	var seen: Array[Dictionary] = []
 	for role: String in ROLES:
 		var chord := NearbyOptions.clean_chord(source.get(role))
@@ -66,7 +64,7 @@ func set_key_service(service: Keys, translation: Callable = Callable()) -> void:
 		_key_service.target_conflicts_changed.connect(_refresh)
 	_refresh()
 
-func bind(nodes: Dictionary, values: Dictionary, changed: Callable, alloy_spellbook: bool = false) -> void:
+func bind(nodes: Dictionary, values: Dictionary, changed: Callable) -> void:
 	if is_instance_valid(_mouse_capture):
 		_mouse_capture.set_process_input(false)
 		_mouse_capture.queue_free()
@@ -84,7 +82,6 @@ func bind(nodes: Dictionary, values: Dictionary, changed: Callable, alloy_spellb
 		button.gui_input.connect(_key.bind(role))
 		button.focus_exited.connect(_end.bind(role))
 	for key: String in DISPLAYS:
-		if alloy_spellbook and key == "quickcast": continue
 		var button: CheckBox = nodes["target_selection_" + key]
 		button.set_pressed_no_signal(_values[key])
 		button.toggled.connect(func(value: bool): _publish(key, value))

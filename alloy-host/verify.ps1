@@ -251,6 +251,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'creation_bindings_check' 'Alloy bindings verified across 17 creation and 9 level-up panels, refusal, reopening and teardown'
             Invoke-AlloyClientCheck 'party_lifetime_check' 'Alloy party lifetime PASS'
             Invoke-AlloyClientCheck 'menu_input_check' 'failures []'
+            Invoke-AlloyClientCheck 'spellbook_options_check' 'Spellbook options ownership verified'
             Invoke-AlloyClientCheck 'information_scope_test' '"success":true'
             Invoke-AlloyClientCheck 'dm_scene_inputs_check' 'Alloy DM scene command gates verified'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'

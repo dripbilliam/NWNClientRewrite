@@ -86,8 +86,7 @@ const CHECKS := {
 enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
 static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float,
-		render_scales: Array, upscalers: Array, alloy_spellbook: bool = false, alloy_interact: bool = false, alloy_nameplates: bool = false) -> Array:
-	var items_title := "Items" if alloy_spellbook else "Items and spells"
+		render_scales: Array, upscalers: Array, alloy_interact: bool = false, alloy_nameplates: bool = false) -> Array:
 	var water_choices: Array = CHOICES.water
 	var inventory: Array = [
 		label("Inventory"),
@@ -144,20 +143,10 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 	return [control("column","sections",{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"size_flags_vertical":Control.SIZE_EXPAND_FILL},[
 		control("column", "enhancements", {"name": "Enhancements"}, [
 			label("Enhancements"),
-			control("column", "enhancements_group_items_spells", {"name": items_title}, [
-				label(items_title),
+			control("column", "enhancements_group_items_spells", {"name": "Items"}, [
+				label("Items"),
 				control("column", "enhancements_inventory", {"name": "Inventory"}, inventory),
-			] + ([] if alloy_spellbook else [
-				control("column", "enhancements_spellbook", {"name": "Spellbook"}, [
-					label("Spellbook"),
-					help_check("spellbook_enhancements_enabled_toggle", "Enable spell search and memorization loadouts",
-						"Adds spell search and named loadouts to the spellbook. Loadouts use your current class and preparation rules, and take effect slot by slot after server confirmation."),
-					help_check("quickcast_enabled_toggle", "Show Quickcast tools in the spellbook",
-						"Opens ready spells and remaining uses in a compact panel. Bind a key there to open the paged spell radial. Casting uses the ordinary targeting controls."),
-					help_check("quickcast_target_hints_toggle", "Show Quickcast target hints",
-						"Shows what kinds of targets each spell accepts. The normal spell cursor and server still validate the target."),
-				]),
-			])),
+			]),
 			control("column", "enhancements_group_controls_camera", {"name": "Controls and camera"}, [
 				label("Controls and camera"),
 				control("column", "enhancements_context", {"name": "Context menus"}, [
@@ -182,7 +171,7 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					label("Target selection"),
 					help_check("target_selection_enabled_toggle", "Enable target selection shortcuts",
 						"Adds separate shortcuts for cycling, clearing and locking targets. Held Tab continues to highlight the world."),
-				] + TargetOptions.definition(alloy_spellbook)),
+				] + TargetOptions.definition()),
 			]) + [
 				control("column", "enhancements_camera", {"name": "Camera controls"}, [
 					label("Camera controls"),

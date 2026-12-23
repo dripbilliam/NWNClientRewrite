@@ -60,5 +60,42 @@ func _initialize() -> void:
 	check(rules.spell_child_slots(0) == {2:1, 1:4}, "Sub-spell slot numbers or self-cycle")
 	check(rules.spell_children(0) == [2, 1], "Spell list order")
 	check(rules.spell_child_slots(0, [2]) == {1:4}, "Ancestor slot retained")
+	_spell_panel()
 	print("CX menu input checks ", checks, ", failures ", failures)
 	quit(0 if failures.is_empty() else 1)
+
+# Panel requests can arrive before the first player snapshot and CX window.
+func _spell_panel() -> void:
+	var ui = preload("res://systems/native_gameplay_ui.gd").new()
+	var desktop = preload("res://systems/native_game_desktop.gd").new()
+	var spells = preload("res://tools/alloy/cx_spellbook.gd").new()
+	var access = preload("res://systems/native_gui_panel_access.gd").new()
+	ui.desktop = desktop
+	desktop.owner_ui = ui
+	desktop.alloy_spells = spells
+	spells.setup(desktop)
+	access.configure(ui)
+	check(preload("res://tools/alloy/spellbook_check.gd")._exclusive(desktop), "Legacy spellbook still present")
+	check(access.bound(7) == spells and not spells.wanted, "Wrong spellbook owner")
+	access.force_open(7)
+	access.force_open(7)
+	check(spells.wanted and not spells.installed, "Repeated popup canceled the pending spellbook")
+	access.disable_close(7, 0)
+	check(not spells.wanted, "Blocked panel kept pending spellbook")
+	ui.tables_ready = true
+	var profiles = preload("res://systems/native_hud_layout_profiles.gd").new()
+	profiles.owner_ui = ui
+	profiles._apply_visibility({"spellbook":{"visible":true}})
+	profiles._apply_visibility({"spellbook":{"visible":true}})
+	check(spells.wanted, "Reapplying a profile canceled the pending spellbook")
+	profiles._apply_visibility({"spellbook":{"visible":false}})
+	check(not spells.wanted, "A hidden profile retained a pending spellbook")
+	profiles.free()
+	access.force_open(7)
+	spells.close()
+	check(not spells.wanted, "Spellbook request survived teardown")
+	check(desktop.quickbar_drag_binding({"kind":"spell", "viewId":1, "entryId":1}).is_empty(), "Old spellbook drag")
+	access.free()
+	spells.free()
+	desktop.free()
+	ui.free()

@@ -63,7 +63,7 @@ static func fields(preferences, values: Dictionary, defaults: Dictionary, setter
 	var rules := availability(preferences, values)
 	var result: Array = []
 	var presets_enabled := Actions.presets_available(preferences)
-	for row: Dictionary in Layout.new().registrations(preferences.alloy_spellbook, preferences.alloy_nameplates):
+	for row: Dictionary in Layout.new().registrations(preferences.alloy_nameplates):
 		var id: String = row.id
 		if preferences.native_config and id == "graphics_statistics": continue
 		var restricted: bool = row.get("applicability", "client") in ["host_only", "singleplayer_only"]

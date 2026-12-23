@@ -86,6 +86,8 @@ const SETTINGS_VALUES := {
 	"enhancements/quickbar_scale":["num",0.5,2], "enhancements/quickbar_slot_spacing":["num",0,12],
 	"enhancements/quickbar_position":"placement", "enhancements/quickbar_positions":"bank_placements",
 	# Keep older preference bundles valid. These fields have no runtime effect.
+	"enhancements/spellbook_enhancements_enabled":"bool", "enhancements/quickcast_enabled":"bool",
+	"enhancements/quickcast_target_hints":"bool",
 	"enhancements/action_camera_enabled":"bool", "enhancements/action_camera_assist":"bool",
 	"enhancements/action_camera_sensitivity":["num",0.25,4], "enhancements/item_comparison_enabled":"bool",
 	"enhancements/spatial_audio_mode":["int",0,2], "enhancements/audio_crossfade_duration":["num",0.25,5],
@@ -224,6 +226,8 @@ static func canonical(rule: Variant, value: Variant, wire: bool) -> Variant:
 static func _shortcuts(value: Variant, target: bool) -> Variant:
 	if not value is Dictionary: return null
 	var settings := Targets.clean({}) if target else Nearby.clean({})
+	# Round-trip the retired field only when present in an existing target profile.
+	if target and value.has("quickcast"): settings.quickcast = value.quickcast
 	for field in value:
 		if not settings.has(field): return null
 		var entry: Variant = value[field]
@@ -240,6 +244,7 @@ static func _shortcuts(value: Variant, target: bool) -> Variant:
 				if not entry is bool: return null
 		settings[field] = entry
 	var cleaned := Targets.clean(settings) if target else Nearby.clean(settings)
+	if target and settings.has("quickcast"): cleaned.quickcast = settings.quickcast
 	return cleaned if cleaned == settings else null
 
 static func _shortcut_chord(value: Variant) -> Variant:

@@ -109,7 +109,6 @@ const DEFAULTS := {
 	"render_cloaks": true,
 	"generate_plt_with_shaders": true,
 	"sort_creation_classes": true,
-	"sort_spellbook_spells": true,
 	"party_invite_popup": true,
 	"can_click_self": false,
 	"display_loadscreen_hints_in_chatlog": true,
@@ -184,15 +183,15 @@ var _page_start := 0
 var _section := ""
 var _section_id := ""
 
-func registrations(alloy_spellbook: bool, alloy_nameplates: bool) -> Array:
+func registrations(alloy_nameplates: bool) -> Array:
 	_register = true
 	_fields = []
 	_page_start = 0
-	pages(alloy_spellbook, alloy_nameplates)
+	pages(alloy_nameplates)
 	_register = false
 	return _fields
 
-func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false) -> Array:
+func pages(alloy_nameplates: bool = false) -> Array:
 	# The stock ConfigWindow registers values 1–4. A connected client
 	# has no in-process server for the stock change callback to update.
 	var difficulty := choice("host_difficulty", [["Easy", 1], ["Normal", 2], ["D&D Hardcore Rules", 3], ["Very Difficult", 4]])
@@ -439,10 +438,6 @@ func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false) -> Arr
 			heading("Sorting"),
 			setting("ui.chargen.sort-classes", edit_row("Sort Character Creation Classes",
 				check("sort_creation_classes", "")), "Sort Character Creation Classes", "Sorting"),
-		] + ([] if alloy_spellbook else [
-			setting("ui.spellbook.sort-spells", edit_row("Sort Spellbook Spells",
-				check("sort_spellbook_spells", "")), "Sort Spellbook Spells", "Sorting"),
-		]) + [
 			heading("Radial Menu", "radial_menu_group"),
 			setting("ui.radial.spellcasting.always-show-as-subradial", edit_row("Spellcasting Always Show As Subradial",
 				check("group_spells", "")), "Spellcasting Always Show As Subradial", "Radial Menu"),

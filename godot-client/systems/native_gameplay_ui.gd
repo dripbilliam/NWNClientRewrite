@@ -271,8 +271,6 @@ func configure_stock_window_slots() -> void:
 		var alternate = inventory_windows.alternate
 		stock_window_slots.watch(alternate.ui, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return alternate.ui.wanted)
 	stock_window_slots.watch(desktop.sheet, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.sheet.wanted)
-	if not alloy_party:
-		stock_window_slots.watch(desktop.book, StockWindowSlots.REGULAR_PRIORITY, desktop.book.main_window_wanted, desktop.book.close_main_slot)
 	stock_window_slots.watch(desktop.area_map, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.area_map.wanted)
 	stock_window_slots.watch(desktop.journal, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.journal.wanted)
 	stock_window_slots.watch(desktop.players, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.players.wanted)
@@ -283,8 +281,6 @@ func configure_stock_window_slots() -> void:
 	stock_window_slots.set_map(desktop.area_map, desktop.area_map.open)
 	if not alloy_party:
 		stock_window_slots.set_dialogue(conversation, inventory.ui, desktop.sheet)
-		desktop.book_frame.native_slot_windows_changed.connect(watch_stock_memorization, CONNECT_DEFERRED)
-		watch_stock_memorization()
 	if alloy_party:
 		# CX owns its inventory window independently of the stock panel slots.
 		stock_window_slots.watch(inventory.store_skin, StockWindowSlots.REGULAR_PRIORITY, Callable(), Callable(), null,
@@ -293,12 +289,6 @@ func configure_stock_window_slots() -> void:
 		controls.child_entered_tree.connect(func(child: Node):
 			if child == inventory.ui.store_panel: watch_stock_store.call_deferred(child))
 	stock_window_slots.set_enabled(true)
-
-func watch_stock_memorization() -> void:
-	if closed or alloy_party or not is_instance_valid(desktop.book_frame) or not is_instance_valid(desktop.book_frame.memory): return
-	stock_window_slots.watch(desktop.book_frame.memory, StockWindowSlots.MEMORIZATION_PRIORITY,
-		desktop.book_frame.memory_slot_wanted, desktop.book_frame.close_memory_slot, desktop.book)
-	stock_window_slots.request_refresh()
 
 func watch_stock_store(child: Node) -> void:
 	if closed or not is_instance_valid(child) or child != inventory.ui.store_panel: return
@@ -324,8 +314,7 @@ func stock_window_eviction_ready() -> bool:
 		for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
 			if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
 	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
-		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty() \
-		and (alloy_party or not desktop.book.carries_spell())
+		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty()
 
 func close_stock_inventory() -> void:
 	if inventory.active_container_id() != InventoryOwner.INVALID:

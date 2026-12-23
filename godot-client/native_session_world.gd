@@ -333,7 +333,6 @@ func native_gameplay_ui_ready() -> void:
 		render_settings.target_options.set_key_service(gameplay_ui.key_bindings,
 			func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
 		apply_target_selection_preferences()
-	if not render_settings.alloy_spellbook: apply_spellbook_enhancements()
 	apply_window_appearance()
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
@@ -538,14 +537,6 @@ func arelith_door_option_changed(enabled: bool) -> void:
 		set_arelith_skill_observation(key, false)
 	finish_arelith_skill_read()
 	gameplay_ui.door_checks.deactivate()
-
-func apply_spellbook_enhancements() -> void:
-	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.desktop): return
-	if is_instance_valid(gameplay_ui.desktop.alloy_spells): return
-	if not is_instance_valid(gameplay_ui.desktop.book): return
-	var enabled: bool = render_settings.spellbook_enhancements_enabled
-	gameplay_ui.desktop.book.set_spellbook_enhancements_enabled(enabled)
-	gameplay_ui.desktop.book.set_spellbook_loadout_identity(current_character_profile() if enabled else "")
 
 func apply_quickbar_layout(banks: int, side_by_side: bool) -> void:
 	if not is_instance_valid(gameplay_ui): return
@@ -1074,7 +1065,6 @@ func run() -> void:
 	login_profiles.visibility_changed.connect(_profile_visibility_changed)
 	login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
-	render_settings.alloy_spellbook = true
 	render_settings.alloy_interact = true
 	render_settings.alloy_nameplates = true
 	render_settings.native_config = true
@@ -1232,7 +1222,6 @@ func run() -> void:
 	render_settings.arelith_door_character_rules_changed.connect(func(_pick: bool, _bash: bool):
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.door_checks.refresh_display())
-	if not render_settings.alloy_spellbook: render_settings.spellbook_enhancements_changed.connect(apply_spellbook_enhancements)
 	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
 	if not render_settings.alloy_nameplates: render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
 	render_settings.nui_scrolling_changed.connect(apply_nui_scrolling)
@@ -1819,8 +1808,6 @@ func receive_profiled(message: Dictionary) -> void:
 			await super.receive(message)
 			if initialized and not closing and int(message.connection)==session_connection:
 				gameplay_ui.creator.sort_classes_query=func() -> bool: return render_settings.sort_creation_classes
-				if not render_settings.alloy_spellbook:
-					gameplay_ui.desktop.sort_spells_query=func() -> bool: return render_settings.sort_spellbook_spells
 				gameplay_ui.desktop.players_frame.popup.bind_preferences(render_settings)
 				var shadow_updates: Array[Callable] = [
 					gameplay_ui.inventory.frame_skin.fonts.set_item_count_shadow,
@@ -1998,8 +1985,6 @@ func receive_profiled(message: Dictionary) -> void:
 			var phase:=str(message.state.get("phase",""))
 			if session_connection==cancelled_connection and phase not in ["disconnecting","closed","menu"]: return
 			session_connection=int(message.connection); character_lobby.apply_state(message)
-			if not render_settings.alloy_spellbook and render_settings.spellbook_enhancements_enabled:
-				apply_spellbook_enhancements()
 			if phase == "playing": remember_hud_transfer_character()
 			update_local_server_option_scope(message.state)
 			if not pending_creator.is_empty() and not creation_entry_current(int(pending_creator.connection)):pending_creator.clear()
@@ -2395,11 +2380,15 @@ func probe_native_desktop() -> void:
 	while is_instance_valid(gameplay_ui) and not gameplay_ui.tables_ready and Time.get_ticks_msec()<deadline: await process_frame
 	if not is_instance_valid(gameplay_ui) or not gameplay_ui.tables_ready: send({"kind":"native-desktop-proof","success":false,"reason":"Native UI tables did not become ready"}); return
 	var ui=gameplay_ui; var desktop=ui.desktop
+	var spells=desktop.alloy_spells
 	for panel in ["character","spells","inventory","map","journal","pvp"]: desktop.panel(panel)
 	deadline=Time.get_ticks_msec()+15000
-	while Time.get_ticks_msec()<deadline and (desktop.sheet.state.is_empty() or not desktop.actor().get("inventoryStats",{}).has("fields70") or desktop.map_set_job>=0 or not desktop.map_queue.is_empty() or not desktop.map_jobs.is_empty()): await process_frame
+	while Time.get_ticks_msec()<deadline and (desktop.sheet.state.is_empty() or not desktop.actor().get("inventoryStats",{}).has("fields70")
+			or (is_instance_valid(spells) and spells.wanted and not spells.opened)
+			or desktop.map_set_job>=0 or not desktop.map_queue.is_empty() or not desktop.map_jobs.is_empty()): await process_frame
 	var current: Dictionary=desktop.actor(); var inv: Dictionary=current.get("inventoryStats",{})
-	var windows: bool=desktop.sheet.visible and desktop.book.visible and ui.inventory.ui.visible and desktop.area_map.visible and desktop.journal.visible and desktop.players.visible
+	var windows: bool=desktop.sheet.visible and is_instance_valid(spells) and spells.installed and spells.opened \
+		and ui.inventory.ui.visible and desktop.area_map.visible and desktop.journal.visible and desktop.players.visible
 	var stats_ready: bool=inv.has("fields70") and desktop.sheet.state.get("model",{}).get("abilities",[]).size()==6
 	desktop.open_radial({"id":desktop.actor_id,"position":Vector3.ZERO},Vector2(600,350)); await process_frame
 	var radial_ready: bool=is_instance_valid(desktop.alloy_menu) and desktop.radial_active()
@@ -2415,7 +2404,8 @@ func probe_native_desktop() -> void:
 	var dialog: bool=ui.conversation.opened and ui.conversation.reply_ids.size()>0
 	if dialog: ui.conversation.choose(4294967295,true)
 	var proof:={"kind":"native-desktop-proof","success":windows and stats_ready and radial_ready and movement and dialog and desktop.area_map.board.art.size()>0,"windows":windows,"received_stats":stats_ready,"party_members":desktop.party.rows.size(),"portrait_resource":desktop.party.rows[0].portraitKey if not desktop.party.rows.is_empty() else "","party_portrait_loaded":desktop.party.cards[0].get_node("Box/Portrait/Image").texture!=null if desktop.party.cards.has(0) and desktop.party.cards[0].has_node("Box/Portrait/Image") else false,"quickbar_slots":desktop.quickbar.rows.size(),"map_art":desktop.area_map.board.art.size(),"map_exploration":desktop.area_map.board.explored.size(),"radial":radial_ready,"wasd_with_windows":movement,"server_skill_dialog":dialog,"ui_errors":ui.stats.errors.duplicate(true),"missing_art":desktop.art.failed.keys()}
-	for view in [desktop.sheet,desktop.book,desktop.area_map,desktop.journal,desktop.players]: view.hide(); view.wanted=false
+	if is_instance_valid(spells) and spells.wanted: spells.toggle_book()
+	for view in [desktop.sheet,desktop.area_map,desktop.journal,desktop.players]: view.hide(); view.wanted=false
 	ui.inventory.ui.close_inventory()
 	send(proof)
 func probe_render_settings() -> void:

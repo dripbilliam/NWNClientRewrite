@@ -365,10 +365,6 @@ func _target_camera_focus() -> Variant:
 		return null
 	return _target_selection.camera_focus()
 
-func queue_target_quickcast(id: int, dispatch: Callable) -> void:
-	if _target_selection != null and _target_selection.values.get("enabled", false) and _target_input_allowed():
-		_target_selection.queue_quickcast(id, dispatch)
-
 func _sync_target_frame() -> void:
 	if _target_selection == null or _target_selection.current.is_empty() or not _target_selection.values.show_frame:
 		if is_instance_valid(_target_frame) and _target_frame.visible: _target_frame.clear_target()

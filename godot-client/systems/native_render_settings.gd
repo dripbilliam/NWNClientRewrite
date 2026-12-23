@@ -60,7 +60,6 @@ signal arelith_crafting_changed(enabled: bool)
 signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
 signal target_selection_changed
 signal chat_enhancements_changed
-signal spellbook_enhancements_changed
 signal detached_camera_changed(enabled: bool)
 signal overhead_enhancements_changed
 signal reduced_flash_changed(enabled: bool)
@@ -216,7 +215,6 @@ const STOCK_CONFIG_KEYS := {
 	"render_cloaks": ["graphics.experimental", "render-cloaks"],
 	"generate_plt_with_shaders": ["graphics.experimental", "generate-plt-with-shaders"],
 	"sort_creation_classes": ["ui.chargen", "sort-classes"],
-	"sort_spellbook_spells": ["ui.spellbook", "sort-spells"],
 	"party_invite_popup": ["ui.party.invite-popup", "enabled"],
 	"can_click_self": ["ui", "can-click-self-while-walking"],
 	"display_loadscreen_hints_in_chatlog": ["ui", "display-loadscreen-hints-in-chatlog"],
@@ -374,7 +372,6 @@ var creature_wind_available := false
 var visible_creature_wind_available := false
 var targeting_feedback_mode := 2
 var sort_creation_classes := true
-var sort_spellbook_spells := true
 var party_invite_popup := true
 var can_click_self := false
 var display_loadscreen_hints_in_chatlog := true
@@ -524,9 +521,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"arelith_crafting_enabled": "enhancements",
 	"target_selection_enabled": "enhancements",
 	"chat_enhancements_enabled": "enhancements",
-	"spellbook_enhancements_enabled": "enhancements",
-	"quickcast_enabled": "enhancements",
-	"quickcast_target_hints": "enhancements",
 	"detached_camera_enabled": "enhancements",
 	"overhead_enhancements_enabled": "enhancements",
 	"reduced_flash_enabled": "enhancements",
@@ -562,12 +556,6 @@ var target_selection: Dictionary = {}
 const TargetOptions = preload("res://systems/native_data/target_selection_options.gd")
 var target_options: TargetOptions
 var chat_enhancements_enabled := false
-# The startup-selected Alloy spellbook owns its settings in the CX profile.
-var alloy_spellbook := false
-const GODOT_SPELLBOOK_TOGGLES := ["spellbook_enhancements_enabled", "quickcast_enabled", "quickcast_target_hints"]
-var spellbook_enhancements_enabled := false
-var quickcast_enabled := false
-var quickcast_target_hints := false
 var detached_camera_enabled := false
 var overhead_enhancements_enabled := false
 var reduced_flash_enabled := false
@@ -804,9 +792,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	targeting_feedback_mode = saved_targeting_feedback if saved_targeting_feedback is int and saved_targeting_feedback in [0,1,2] else 2
 	var saved_class_sort: Variant=config.get_value("ui.chargen","sort-classes",true)
 	sort_creation_classes=saved_class_sort if saved_class_sort is bool else true
-	if not alloy_spellbook:
-		var saved_spell_sort: Variant=config.get_value("ui.spellbook","sort-spells",true)
-		sort_spellbook_spells=saved_spell_sort if saved_spell_sort is bool else true
 	var saved_invite: Variant=config.get_value("ui.party.invite-popup","enabled","")
 	if saved_invite is bool:
 		party_invite_popup=saved_invite
@@ -1027,7 +1012,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
 		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS,
-		alloy_spellbook, alloy_interact, alloy_nameplates))
+		alloy_interact, alloy_nameplates))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
 	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
@@ -1062,7 +1047,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	crossfade_control.value_changed.connect(actions.audio_crossfade_duration)
 	if not alloy_interact:
 		nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
-		target_options.bind(built.nodes, target_selection, set_target_selection, alloy_spellbook)
+		target_options.bind(built.nodes, target_selection, set_target_selection)
 	for field: String in overhead_enhancements:
 		var control: Control = built.nodes["overhead_" + field]
 		if control is CheckBox:
@@ -1663,7 +1648,6 @@ func stock_values() -> Dictionary:
 	}.merged(camera_limits)
 	if not native_config: values.graphics_statistics = graphics_statistics_enabled
 	if not alloy_nameplates: values.text_bubble_mode = text_bubble_mode
-	if not alloy_spellbook: values.sort_spellbook_spells = sort_spellbook_spells
 	values.merge(self_cast_confirmation)
 	for field: String in KEYHOLE_KEYS:
 		values[field] = keyhole_preferences[KEYHOLE_KEYS[field]]
@@ -1913,11 +1897,6 @@ func set_generate_plt_with_shaders(enabled: bool) -> void:
 func set_sort_creation_classes(enabled: bool) -> void:
 	if stock_edit_originals.is_empty() or sort_creation_classes==enabled: return
 	sort_creation_classes=enabled
-	stock_values_changed.emit()
-
-func set_sort_spellbook_spells(enabled: bool) -> void:
-	if not stock_edit_originals.has("sort_spellbook_spells") or sort_spellbook_spells==enabled: return
-	sort_spellbook_spells=enabled
 	stock_values_changed.emit()
 
 func set_party_invite_popup(enabled: bool) -> void:
@@ -2616,7 +2595,6 @@ func cancel_stock_edit() -> void:
 	set_render_cloaks(stock_edit_originals.render_cloaks)
 	set_generate_plt_with_shaders(stock_edit_originals.generate_plt_with_shaders)
 	set_sort_creation_classes(stock_edit_originals.sort_creation_classes)
-	if not alloy_spellbook: set_sort_spellbook_spells(stock_edit_originals.sort_spellbook_spells)
 	set_party_invite_popup(stock_edit_originals.party_invite_popup)
 	set_can_click_self(stock_edit_originals.can_click_self)
 	set_display_loadscreen_hints_in_chatlog(stock_edit_originals.display_loadscreen_hints_in_chatlog)
@@ -2713,7 +2691,6 @@ func commit_stock_edit() -> Error:
 		for field: String in STOCK_CONFIG_KEYS:
 			if native_config and field == "graphics_statistics": continue
 			if alloy_nameplates and field == "text_bubble_mode": continue
-			if alloy_spellbook and field == "sort_spellbook_spells": continue
 			# An outdoor density edit must keep the torch preset from an older shared-density profile.
 			var keep_migrated_dust: bool = field == "atmosphere_torch_dust_density" \
 				and current.atmosphere_density != stock_edit_originals.atmosphere_density
@@ -2804,11 +2781,10 @@ func set_radial_preference(value: Variant,key: String) -> void:
 func _cx_owns_toggle(key: String) -> bool:
 	if native_config and key in ["show_server_ping", "show_asset_streaming", "nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
 	if alloy_nameplates and key == "overhead_enhancements_enabled": return true
-	if alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]: return true
-	return alloy_spellbook and key in GODOT_SPELLBOOK_TOGGLES
+	return alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
-	if _cx_owns_toggle(key): return
+	if not CLIENT_FEATURE_TOGGLE_SECTIONS.has(key) or _cx_owns_toggle(key): return
 	set(key, enabled)
 	persist(key, enabled, CLIENT_FEATURE_TOGGLE_SECTIONS[key])
 	match key:
@@ -2830,8 +2806,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 			reduced_flash_changed.emit(enabled)
 		"recover_invalid_visuals":
 			pass # The next area snapshots this policy before queuing terrain.
-		"spellbook_enhancements_enabled", "quickcast_enabled", "quickcast_target_hints":
-			spellbook_enhancements_changed.emit()
 		"chat_enhancements_enabled":
 			chat_enhancements_changed.emit()
 		"target_selection_enabled":

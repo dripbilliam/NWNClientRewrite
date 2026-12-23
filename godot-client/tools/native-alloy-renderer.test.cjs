@@ -5,6 +5,22 @@ const path=require('node:path');
 const {runInNewContext}=require('node:vm');
 const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
 
+test('retired Godot spellbook messages cannot reach shortcut or preparation handlers',()=>{
+ const {validateCommand}=require('./local-protocol.cjs');
+ const current={connection:4,areaId:17,generation:3};
+ const input={...current,viewId:2,entryId:1,index:12,quickbarId:1,classIndex:0,level:1,metamagic:0};
+ for(const kind of ['spellbook-open','spellbook-close','spellbook-query','book-family','book-family-back',
+  'book-inspect','book-activate','book-prepare','book-clear','quickbar-assign']){
+  assert.throws(()=>validateCommand({...input,kind},current),/Unsupported native command/,kind);
+ }
+ for(const kind of ['sheet-assign','inventory-shortcut']){
+  const message={...input,kind};
+  assert.equal(validateCommand(message,current),message);
+  assert.throws(()=>validateCommand({...message,entryId:-1},current));
+  assert.throws(()=>validateCommand({...message,index:36},current));
+ }
+});
+
 const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');
 const join=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
 const normal=['--local-only','--server=127.0.0.1:5123','--native-screen=1','--run=alloy-smoke'];

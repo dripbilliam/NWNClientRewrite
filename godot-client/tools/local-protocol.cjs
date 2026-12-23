@@ -87,7 +87,7 @@ function validateCommand(message,current){
  const vector=(value,size=3)=>Array.isArray(value)&&value.length===size&&value.every(v=>Number.isFinite(v)&&Math.abs(v)<=100000);
  const id=value=>Number.isInteger(value)&&value>=0&&value<=0xffffffff;
  const serial=value=>Number.isSafeInteger(value)&&value>=0;
- const entry=()=>{if(!serial(message.viewId)||!serial(message.entryId))throw Error('Invalid native spellbook entry');};
+ const entry=()=>{if(!serial(message.viewId)||!serial(message.entryId))throw Error('Invalid native shortcut entry');};
  const shortcut=()=>{if(!Number.isInteger(message.index)||message.index<0||message.index>=36)throw Error('Invalid native shortcut slot');};
  if(message.retainBackpackPage!==undefined&&(message.kind!=='inventory-open'||message.retainBackpackPage!==true||
     message.windowOnly!==undefined||message.allBackpackPages!==undefined&&message.allBackpackPages!==false||
@@ -150,13 +150,6 @@ function validateCommand(message,current){
   if(message.kind==='inventory-page'&&(!Number.isInteger(message.page)||message.page<0||message.page>5))throw Error('Invalid native inventory page');
   if(message.kind==='inventory-menu'&&!serial(message.requestId))throw Error('Invalid native inventory menu');
   if(message.kind==='inventory-action'&&!['toggle','equip','unequip','move','drop','examine'].includes(message.operation))throw Error('Invalid native inventory operation');
- }else if(['spellbook-open','spellbook-close'].includes(message.kind)){
- }else if(message.kind==='spellbook-query'){
-  if(!Number.isInteger(message.classIndex)||message.classIndex<0||message.classIndex>=8||!Number.isInteger(message.level)||message.level<0||message.level>9||![0,1,2,4,8,16,32].includes(message.metamagic))throw Error('Invalid native spellbook query');
- }else if(['book-family','book-inspect','book-activate','book-prepare','book-clear','quickbar-assign'].includes(message.kind)){
-  entry();if(message.kind==='book-prepare'&&message.destinationId!==undefined&&!serial(message.destinationId))throw Error('Invalid native preparation destination');if(message.kind==='quickbar-assign')shortcut();
- }else if(message.kind==='book-family-back'){
-  if(!serial(message.viewId))throw Error('Invalid native spell-family page');
  }else if(message.kind==='quickbar-menu'){
   shortcut();if(!serial(message.quickbarId)||!serial(message.requestId))throw Error('Invalid native shortcut menu owner');
  }else if(['quickbar-clear','quickbar-move','quickbar-activate'].includes(message.kind)){

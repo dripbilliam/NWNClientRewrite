@@ -147,7 +147,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 	}
 	if not preferences.native_config: setters.graphics_statistics = preferences.set_graphics_statistics
 	if not preferences.alloy_nameplates: setters.text_bubble_mode = preferences.set_text_bubble_mode
-	if not preferences.alloy_spellbook: setters.sort_spellbook_spells = preferences.set_sort_spellbook_spells
 	for field: String in Layout.CameraLimits.DEFAULTS:
 		setters[field]=preferences.set_camera_limit.bind(field)
 	for field: String in Layout.KEYHOLE_ROWS:

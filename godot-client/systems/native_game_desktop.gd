@@ -22,8 +22,6 @@ const Art=preload("res://systems/native_ui_art.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Draggable=preload("res://systems/draggable_panel.gd")
-const Preparation=preload("res://systems/native_data/spell_preparation.gd")
-const SpellbookSearch=preload("res://systems/native_data/spellbook_search.gd")
 const SpellTargetDescriptor=preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const SpellTargetVisual=preload("res://systems/native_render/native_target_preview_shader.gd")
 const INVALID:=2130706432
@@ -58,11 +56,7 @@ var sheet_context: Dictionary={}
 # A self record keeps its own disclosure. sheet_context denotes an associate
 # throughout gameplay (including level-up and shortcut permissions).
 var _self_sheet: Dictionary={}
-var book
-var book_frame
 var alloy_spells
-var preparation: Preparation
-var preparation_check_at:=0
 var journal
 var journal_frame
 var area_map
@@ -91,15 +85,6 @@ var target_prompt: Label
 var script_pointer:=RefCounted.new()
 var script_pointer_version:=-1
 var startup_notice: Label
-var book_class:=0
-var book_level:=0
-var book_meta:=0
-var family_path: Array=[]
-var family_domain:=false
-var sort_spells_query := Callable()
-var book_search_source: Array = []
-var book_search_rows: Array[Dictionary] = []
-var book_search_presented := ""
 var radial_target:=INVALID
 var radial_position:=Vector3.ZERO
 var radial_serial:=0
@@ -130,10 +115,6 @@ var map_set_job:=-1
 var map_view:=-1
 var map_tile_queued: Dictionary={}
 var closed:=false
-var spellbook_warmup_released_world := -1
-const SPELLBOOK_ENTRY_ICON_LIMIT := 32
-var spellbook_prime_generation := -1
-var spellbook_prime_actor := -1
 func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
 	dm_creator_layout=layout
 	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path)
@@ -164,19 +145,9 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout,ui.alloy_party); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty() and _self_sheet_valid():panel("level-up"))
 	if not ui.alloy_party: sheet.rendered.connect(bind_sheet_art)
 	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont),self if ui.alloy_party else null)
-	if ui.alloy_party:
-		alloy_spells=preload("res://tools/alloy/cx_spellbook.gd").new()
-		add_child(alloy_spells)
-		alloy_spells.setup(self)
-	else:
-		preparation=Preparation.new()
-		book=preload("res://systems/server_spellbook.gd").new(); ui.controls.add_child(book); book.setup(layout); book.request.connect(input_request)
-		book.rendered.connect(bind_book_art)
-		book_frame=preload("res://systems/native_spellbook_frame.gd").new(); add_child(book_frame)
-		var entry_icon_gate := Callable()
-		if get_tree().has_method("retain_world_diagnostics"):
-			entry_icon_gate=entry_spellbook_warmup_allowed
-		book_frame.configure(book,catalog,cache_path,ui.text,ui.inventory.frame_skin,refresh_book,entry_icon_gate)
+	alloy_spells=preload("res://tools/alloy/cx_spellbook.gd").new()
+	add_child(alloy_spells)
+	alloy_spells.setup(self)
 	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout,ui.alloy_party); journal.request.connect(input_request)
 	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self,catalog,cache_path)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
@@ -256,41 +227,6 @@ func request_rest() -> void:
 		owner_ui.chat.append_message({"system":true,"text":owner_ui.text.raw({"strRef":feedback_ref})})
 	else:
 		command({"kind":"native-rest"})
-func entry_spellbook_warmup_allowed() -> bool:
-	# The live SceneTree owns the currently admitted scene and its world epoch.
-	var client := get_tree()
-	if client==null or not client.has_method("retain_world_diagnostics"): return true
-	var current: Variant=client.get("world")
-	if not current is Node3D or not is_instance_valid(current) or current.get("generation")!=client.get("epoch"): return false
-	var world_id: int=current.get_instance_id()
-	if spellbook_warmup_released_world==world_id: return true
-	# An exhausted or unusable world stream should not strand optional UI work.
-	# Neither readiness path scans desired objects.
-	var terrain: Variant=current.get("terrain")
-	var terrain_failed: bool=is_instance_valid(terrain) and not terrain.diagnostics.get("errors",[]).is_empty()
-	var hard_failure: bool=terrain_failed or not current.stats.errors.is_empty() or current.failed_objects.has(current.controlled_id)
-	var soft_failure: bool=not current.failed_objects.is_empty() or current.base_scenery_unaddressable_omitted \
-		or not current.base_scenery_omitted.is_empty()
-	var control_ready: bool=current.ready_for_control()
-	# A soft failure can appear between disclosures. A drained queue then
-	# proves neither that control is ready nor that initial scene work ended.
-	if (hard_failure or (control_ready and soft_failure)) and current.batches.is_empty() \
-		or control_ready and current.object_visuals_complete():
-		spellbook_warmup_released_world=world_id
-		return true
-	return false
-
-func prime_entry_spellbook_icons() -> void:
-	if closed or generation<0 or actor_id<0 or (spellbook_prime_generation==generation and spellbook_prime_actor==actor_id): return
-	if not is_instance_valid(book_frame) or not book_frame.background_icons_allowed.is_valid() or book.wanted: return
-	var current:=actor()
-	if int(current.get("objectType",0))!=5 or current.get("replicationRemoved",false): return
-	var names: Variant=rules.entry_spellbook_icons(current,book_class,book_level,SPELLBOOK_ENTRY_ICON_LIMIT)
-	if names==null: return
-	spellbook_prime_generation=generation
-	spellbook_prime_actor=actor_id
-	book_frame.prime_entry_icons(names)
-
 func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,header: Dictionary) -> void:
 	var began:=Timing.begin()
 	if epoch!=generation or controlled!=actor_id: rules.party_indicators.reset()
@@ -299,23 +235,16 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	if epoch!=generation or area!=area_id or controlled!=actor_id:
 		_set_preparing(false)
 		clear_self_action()
-		if is_instance_valid(book_frame): book_frame.retire_entry_icons()
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
 		sheet_context.clear();_self_sheet.clear()
-		for view in [party,quickbar,sheet,book,journal,area_map,players,buffs,level_up,action_queue]:
+		for view in [party,quickbar,sheet,journal,area_map,players,buffs,level_up,action_queue]:
 			if is_instance_valid(view): view.reset()
 		Timing.finish("snapshot_ui_desktop_views_ms",began); began=Timing.begin()
-		if is_instance_valid(book):
-			book_search_source.clear(); book_search_rows.clear(); book_search_presented = ""
-			family_path.clear(); family_domain=false
 		signatures.clear(); pending_shortcuts.clear(); map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_definition.clear(); map_set_job=-1; map_view=-1; cancel_target(false)
 	Timing.finish("snapshot_ui_desktop_transient_ms",began); began=Timing.begin()
 	objects=raw_objects; generation=epoch; area_id=area; actor_id=controlled
-	if is_instance_valid(book_frame): prime_entry_spellbook_icons()
 	if is_instance_valid(quick_chat) and quick_chat.visible and quick_chat.lease.ticket.get("scope") != quick_chat_scope(): quick_chat.dismiss()
-	if is_instance_valid(book) and preparation.observe(actor(),[generation,area_id,actor_id],Time.get_ticks_msec()) and not book.loadouts.active():
-		signatures.erase("book")
 	Timing.finish("snapshot_ui_desktop_objects_ms",began); began=Timing.begin()
 	state=header; dirty=true
 	if not _preview_caster.is_empty() and not target_preview_scope_current():
@@ -521,12 +450,6 @@ func _process(_delta: float) -> void:
 			serial+=1; quickbar.receive({"kind":"quickbar-view","quickbarId":serial,"rows":rows})
 		return
 	if not party.alloy_party: pump_map_art()
-	if is_instance_valid(book) and (not preparation.pending.is_empty() or book.loadouts.active()) and (dirty or Time.get_ticks_msec()>=preparation_check_at):
-		preparation_check_at=Time.get_ticks_msec()+250
-		if preparation.observe(actor(),[generation,area_id,actor_id],Time.get_ticks_msec()) and not book.loadouts.active():
-			signatures.erase("book")
-			dirty = true
-		if book.loadouts.active(): pump_spellbook_loadout()
 	if not dirty: return
 	var began:=Timing.begin(); dirty=false; sync(); Timing.finish("callback_ui",began)
 func changed(key: String,value: Variant) -> bool:
@@ -565,11 +488,6 @@ func sync() -> void:
 			serial+=1
 			buffs.receive({"kind":"buff-begin","viewId":serial,"actorId":actor_id,"count":rows.size()}); buffs.receive({"kind":"buff-rows","viewId":serial,"rows":rows}); buffs.receive({"kind":"buff-commit","viewId":serial})
 	if sheet.wanted: refresh_sheet(true)
-	# A loadout keeps its cover view while each write waits for replication.
-	# Rebuild once from the final authoritative slots, including any partial result.
-	if is_instance_valid(book) and book.wanted and not book.loadouts.active() and changed("book", [effects.get("spellbooks", {}),
-		current.get("replicated", {}).get("stats", {}).get("classes", []), rules.feats(current)]):
-		refresh_book()
 	if journal.wanted and changed("journal",[state.get("journal",{}),rules.text.revision,journal_frame.minutes_per_hour]): refresh_journal(journal.page)
 	if players.wanted and changed("players",[players_frame.rows(),current.get("replicated",{}).get("party",{}),
 			current.get("nativeLifetime"),current.get("clientKnownLifetime"),rules.text.revision]): refresh_players()
@@ -642,9 +560,7 @@ func panel(id: String) -> void:
 			if sheet.wanted: sheet.close_sheet()
 			else: sheet.open()
 		"spells":
-			if owner_ui.alloy_party: alloy_spells.toggle_book()
-			elif book.main_window_wanted(): book.request_window_close()
-			else: book.open()
+			alloy_spells.toggle_book()
 		"map":
 			if area_map.wanted: area_map.close_map()
 			else: area_map.open()
@@ -807,112 +723,6 @@ func bind_sheet_art() -> void:
 		return
 	for entry in sheet.state.get("entries",[]):
 		if sheet.image_nodes.has("entry:"+str(entry.entryId)): art.bind(sheet.image_nodes["entry:"+str(entry.entryId)],str(entry.icon))
-func refresh_book() -> void:
-	if not is_instance_valid(book): return
-	serial += 1
-	var sorted: bool = sort_spells_query.call() if sort_spells_query.is_valid() else true
-	var model: Dictionary
-	if is_instance_valid(book_frame) and book_frame.layout_ready:
-		model = rules.spellbook_tree(actor(), book_class, book_level, book_meta, family_path, family_domain, sorted)
-	else:
-		model = rules.spellbook(actor(), book_class, book_level, book_meta, family_path, family_domain, sorted)
-	preparation.decorate(model)
-	model.kind = "spellbook-view"
-	model.viewId = serial
-	book_class = int(model.classIndex)
-	book.receive(model)
-	if not preparation.notice.is_empty(): book.notice.text=preparation.notice
-	if book.enhancements_open(): refresh_spellbook_tools()
-func refresh_spellbook_search(query: String) -> void:
-	if not is_instance_valid(book): return
-	query = query.strip_edges().to_lower()
-	if query.is_empty():
-		book_search_presented = ""
-		book.enhancement_tools.show_results([], "")
-		return
-	var current := actor()
-	var knowledge: Dictionary = {}
-	for key in current.get("playerState", {}).get("spellbooks", {}):
-		knowledge[key] = current.playerState.spellbooks[key].get("known", [])
-	var source := [generation, actor_id, rules.text.revision, current.get("replicated", {}).get("stats", {}).get("classes", []), knowledge]
-	if source != book_search_source:
-		book_search_source = source.duplicate(true)
-		book_search_rows = SpellbookSearch.build(current, rules)
-		book_search_presented = ""
-	if book_search_presented == query: return
-	book_search_presented = query
-	book.enhancement_tools.show_results(book_search_rows.filter(func(row: Dictionary) -> bool: return str(row.name).to_lower().contains(query)), query)
-
-func refresh_spellbook_tools() -> void:
-	if not is_instance_valid(book) or not book.enhancements_open(): return
-	refresh_spellbook_search(book.enhancement_tools.search.text)
-	var current := actor()
-	var owner: Dictionary = book.loadouts.class_rules(current, rules, book_class)
-	var class_id := int(owner.classRow.id) if not owner.is_empty() else -1
-	var available: bool = not book.loadouts.identity.is_empty() and not owner.is_empty() and not owner.book.get("memorized", {}).is_empty()
-	var message: String = book.loadouts.status
-	if message.is_empty() and not available: message = "Loadouts need this character’s received memorization slots."
-	book.enhancement_tools.show_loadouts(book_class, book.loadouts.presets(class_id), available, book.loadouts.active(), message)
-
-func book_tools_request(message: Dictionary) -> void:
-	if not is_instance_valid(book) or not book.enhancements_open() or not book.main_window_wanted(): return
-	match message.kind:
-		"book-tools-open":
-			book_search_presented = ""
-			refresh_spellbook_tools()
-		"book-search": refresh_spellbook_search(str(message.text))
-		"book-search-jump":
-			refresh_spellbook_search(book.enhancement_tools.search.text)
-			var location: Dictionary = message.location
-			if not book_search_rows.has(location): return
-			book_class = int(location.classIndex)
-			book_level = int(location.level)
-			book_meta = 0
-			family_path = location.family_path.duplicate()
-			family_domain = bool(location.domain)
-			book.search_jump = location.duplicate(true)
-			if is_instance_valid(book_frame) and book_frame.layout_ready:
-				book_frame.expanded["%d:%d:0" % [book_class, book_level]] = true
-			book.enhancement_tools.hide()
-			refresh_book()
-		"book-loadout-save":
-			if int(message.classIndex) != book_class or book.loadouts.active() or not preparation.pending.is_empty(): return
-			var error: String = book.loadouts.save(str(message.name), actor(), rules, book_class)
-			book.loadouts.status = "Saved this class’s loadout." if error.is_empty() else error
-			refresh_spellbook_tools()
-		"book-loadout-apply":
-			if book.loadouts.active():
-				book.loadouts.stop("Loadout cancelled.")
-				signatures.erase("book")
-				dirty = true
-			elif int(message.classIndex) != book_class or not preparation.pending.is_empty():
-				book.loadouts.status = "Wait for the current preparation change."
-			else:
-				var owner: Dictionary = book.loadouts.class_rules(actor(), rules, book_class)
-				var presets: Array = book.loadouts.presets(int(owner.classRow.id)) if not owner.is_empty() else []
-				var at := int(message.get("preset", -1))
-				if at >= 0 and at < presets.size() and presets[at] is Dictionary:
-					book.loadouts.begin(actor(), rules, book_class, presets[at], [generation,area_id,actor_id])
-					if book.loadouts.active():
-						book.lock_loadout_actions()
-						pump_spellbook_loadout()
-			refresh_spellbook_tools()
-
-func pump_spellbook_loadout() -> void:
-	if not is_instance_valid(book) or not book.loadouts.active(): return
-	var previous_status: String = book.loadouts.status
-	var value: Dictionary = book.loadouts.advance(actor(), [generation,area_id,actor_id], preparation, Time.get_ticks_msec())
-	if not value.is_empty(): command(value)
-	if not book.loadouts.active():
-		signatures.erase("book")
-		dirty = true
-	if previous_status != book.loadouts.status and book.enhancements_open():
-		book.enhancement_tools.show_loadout_status(book.loadouts.status)
-
-func bind_book_art() -> void:
-	if not is_instance_valid(book): return
-	for id in book.widgets:
-		if book.widgets[id].is_visible_in_tree(): art.bind(book.widgets[id].image,str(book.rows[id].icon))
 func quickbar_item(index: int,secondary: bool=false) -> Dictionary:
 	if index<0 or index>=quick_bindings.size() or int(quick_bindings[index].get("type",0))!=1:return {}
 	var id:=int(quick_bindings[index].get("secondaryItemId",INVALID)) if secondary else int(quick_bindings[index].get("itemId",INVALID))
@@ -1276,7 +1086,6 @@ func world_click(hit: Dictionary) -> bool:
 	cast_target(int(hit.get("id",-1)),hit.get("position",Vector3.ZERO)); return true
 func input_request(message: Dictionary) -> void:
 	var kind:=str(message.kind)
-	if not is_instance_valid(book) and (kind.begins_with("book-") or kind.begins_with("spellbook-") or kind=="quickbar-assign"): return
 	if kind.begins_with("quickbar-") and not owner_ui.tables_ready: return
 	match kind:
 		"sheet-open","sheet-page":
@@ -1296,25 +1105,6 @@ func input_request(message: Dictionary) -> void:
 			if not scope.is_empty():command({"kind":"native-panel","panel":"character","open":false}.merged(scope))
 			sheet_context.clear();_self_sheet.clear();signatures.erase("sheet")
 		"sheet-select": inspect_sheet_entry(message)
-		"spellbook-open","spellbook-query":
-			book_class=int(message.get("classIndex",book_class)); book_level=int(message.get("level",book_level)); book_meta=int(message.get("metamagic",book_meta)); family_path.clear(); family_domain=false; refresh_book()
-		"book-family":
-			if int(message.viewId)==book.view_id and book.rows.has(int(message.entryId)):
-				var entry: Dictionary=book.rows[int(message.entryId)]; book_class=int(entry.classIndex); book_level=int(entry.level); book_meta=int(entry.metamagic); family_domain=bool(entry.get("domain",false)); family_path.append(int(entry.spellId)); refresh_book()
-		"book-family-back":
-			if int(message.get("viewId",-1))==book.view_id and not family_path.is_empty():
-				family_path.pop_back()
-				if family_path.is_empty(): family_domain=false
-				refresh_book()
-		"book-family-close":
-			if int(message.get("viewId",-1))==book.view_id: family_path.clear(); family_domain=false; refresh_book()
-		"book-inspect":
-			if int(message.viewId)==book.view_id and book.rows.has(int(message.entryId)): book.receive({"kind":"book-description","viewId":book.view_id,"entryId":message.entryId,"rich":rules.description("spells",int(book.rows[int(message.entryId)].spellId))})
-		"book-activate":
-			if not book.loadouts.active() and int(message.viewId)==book.view_id and book.rows.has(int(message.entryId)) and book.rows[int(message.entryId)].canCast: activate(book.rows[int(message.entryId)].binding)
-		"book-tools-open","book-search","book-search-jump","book-loadout-save","book-loadout-apply": book_tools_request(message)
-		"book-prepare","book-clear":
-			if not book.loadouts.active(): prepare_spell(message)
 		"quickbar-activate":
 			var index:=int(message.index)
 			if int(message.quickbarId)!=quickbar.quickbar_id or index<0 or index>=quick_bindings.size(): return
@@ -1326,8 +1116,6 @@ func input_request(message: Dictionary) -> void:
 		"quickbar-move":
 			if int(message.quickbarId) == quickbar.quickbar_id:
 				swap_quickbar_slots(int(message.sourceIndex), int(message.index))
-		"quickbar-assign":
-			if not book.loadouts.active() and int(message.viewId)==book.view_id and book.rows.has(int(message.entryId)) and book.rows[int(message.entryId)].canDrag: assign(int(message.index),book.rows[int(message.entryId)].binding)
 		"sheet-assign":
 			if int(message.viewId)==sheet.view_id and (not owner_ui.alloy_party or current_sheet_target()==actor_id):
 				for entry in sheet.state.entries:
@@ -1350,33 +1138,6 @@ func input_request(message: Dictionary) -> void:
 				var player: Dictionary=players.rows[int(message.entryId)]
 				command({"kind":"native-player-attitude","playerId":player.playerId,"targetId":player.characterId,"likes":message.likes})
 		"map-open": refresh_map(true)
-func prepare_spell(message: Dictionary) -> void:
-	if not is_instance_valid(book): return
-	if int(message.get("viewId",-1))!=book.view_id or not book.rows.has(int(message.entryId)): return
-	var entry: Dictionary=book.rows[int(message.entryId)]
-	if not book.wanted or not bool(book.state.get("prepared",false)) or int(entry.spellId)<0 or bool(entry.get("pending",false)): return
-	if message.kind=="book-clear" and not book.state.memory.any(func(row):return int(row.entryId)==int(entry.entryId)): return
-	var destination: Dictionary=book.rows.get(int(message.get("destinationId",-1)),{})
-	for row in [entry,destination]:
-		if not row.is_empty() and int(row.get("slot",-1))>=0:
-			var actual:=Preparation.slot(actor(),row)
-			var expected: Array=[-1,0,false] if int(row.spellId)<0 else [int(row.spellId),int(row.metamagic),bool(row.domain)]
-			if actual.is_empty() or actual.slice(0,3)!=expected:
-				refresh_book(); book.notice.text="Spell preparations changed on the server. Select the current slot and try again."; return
-	if message.has("destinationId") and (destination.is_empty() or int(destination.get("slot",-1))<0): return
-	if not destination.is_empty() and (int(destination.classIndex)!=int(entry.classIndex) or int(destination.level)!=int(entry.level)): return
-	var slot:=int(destination.get("slot",entry.get("slot",-1)))
-	if slot<0 and message.kind!="book-clear":
-		for candidate in book.state.memory:
-			if int(candidate.spellId)<0 and not candidate.get("pending",false) and int(candidate.level)==int(entry.level) and int(candidate.classIndex)==int(entry.classIndex): slot=int(candidate.slot); destination=candidate; break
-	if slot<0: book.notice.text="No available preparation slot at this spell level."; return
-	if destination.is_empty() and message.kind!="book-clear": destination=entry
-	var plan:=Preparation.plan(entry,destination,message.kind=="book-clear",rules.meta_cost)
-	if not str(plan.error).is_empty(): book.notice.text=plan.error; return
-	var result:=preparation.submit(actor(),[generation,area_id,actor_id],plan.writes,Time.get_ticks_msec())
-	if not str(result.error).is_empty(): book.notice.text=result.error; return
-	for value in result.requests: command(value)
-	if not result.requests.is_empty(): refresh_book()
 func refresh_journal(page: int=0) -> void:
 	serial+=1; var entries: Array=[]; var data: Dictionary=state.get("journal",{})
 	journal_frame.observe()
@@ -1713,7 +1474,6 @@ func ability_table_ready() -> void:
 	# materialized children until their root closes.
 	if _menu_waits_for_classes and ensure_ability_tables(): cancel()
 	dirty=true
-	if is_instance_valid(book_frame): prime_entry_spellbook_icons()
 func class_ability_entry(descriptor: Dictionary,slot: int) -> Dictionary:
 	var index:=int(descriptor.classIndex); var cls: Dictionary=ability_rules.class_row(actor(),index)
 	var label:=rules.title("classes",int(ability_rules.classes(actor())[index].id)); var icon:=str(Rules.cell(cls,"Icon","ir_xability"))
@@ -2084,9 +1844,6 @@ func quickbar_covered(point: Vector2) -> bool:
 func quickbar_drag_binding(data: Dictionary) -> Dictionary:
 	var entry_id := int(data.get("entryId", -1))
 	match data.get("kind", ""):
-		"spell":
-			if is_instance_valid(book) and int(data.viewId) == book.view_id and not book.loadouts.active() and book.rows.has(entry_id) and book.rows[entry_id].canDrag:
-				return book.rows[entry_id].binding
 		"record-entry":
 			if sheet.can_drag(data) and (not owner_ui.alloy_party or current_sheet_target()==actor_id):
 				for entry in sheet.state.entries:
@@ -2104,13 +1861,10 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(players_frame) and players_frame.popup.blocks_pointer(point): return true
 	if is_instance_valid(map_frame) and map_frame.blocks_pointer(point): return true
 	if not for_cx_bar and is_instance_valid(alloy_spells) and alloy_spells.blocks_pointer(point): return true
-	if is_instance_valid(book) and book.enhancements_open() and book.enhancement_tools.is_visible_in_tree():
-		if (book.enhancement_tools.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, book.enhancement_tools.size)).has_point(point): return true
-	if is_instance_valid(book_frame) and book_frame.layout_ready and book_frame.blocks_pointer(point): return true
 	if is_instance_valid(journal_frame) and journal_frame.blocks_pointer(point): return true
 	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or (is_instance_valid(alloy_menu) and alloy_menu.blocks_pointer(point)): return true
 	if not for_cx_bar and quickbar.blocks_pointer(point): return true
-	for view in [sheet,book,journal,area_map,players]:
+	for view in [sheet,journal,area_map,players]:
 		if is_instance_valid(view) and view.visible and view.get_global_rect().has_point(point): return true
 	return false
 func panel_input_ready() -> bool:
@@ -2196,23 +1950,6 @@ func receive(message: Dictionary) -> void:
 		return
 	if message.action in ["native-players","native-party","native-player-attitude"]: players_frame.receive(message); return
 	if message.action=="native-map": map_frame.receive(message); return
-	if message.action=="native-prepare" and is_instance_valid(book):
-		if not message.accepted:
-			var scope := [int(message.get("generation",-1)),int(message.get("areaId",-1)),int(message.get("actorId",-1))]
-			var id := int(message.get("requestId",-1))
-			var reason := str(message.get("text","Spell preparation could not be sent."))
-			var was_applying: bool = book.loadouts.active()
-			book.loadouts.reject(id, scope, reason)
-			var rejected := preparation.reject(id, scope, reason)
-			if was_applying and not book.loadouts.active():
-				signatures.erase("book")
-				dirty = true
-				if book.enhancements_open(): book.enhancement_tools.show_loadout_status(book.loadouts.status)
-			elif rejected and book.wanted and not book.loadouts.active():
-				refresh_book()
-			elif book.enhancements_open():
-				refresh_spellbook_tools()
-		return # Transport acceptance is not a server preparation confirmation.
 	# Level-up owns its request/view/lifetime correlation and current error
 	# presentation. An old refusal must not show a global prompt over a new UI.
 	if message.action=="native-level-up":level_owner.receive_result(message);return
@@ -2234,7 +1971,7 @@ func radial_diagnostic() -> Dictionary:
 	return {"actor_id":actor_id,"area_id":area_id,"generation":generation,"classes":ability_rules.classes(current).duplicate(true),"feats":rules.feats(current).slice(0,512),"innate":current.get("playerState",{}).get("specialAbilities",[]).slice(0,512),"class_tables":tables,"pending_class_tables":ability_tables_pending.duplicate(),"errors":ability_rules.errors+spell_rules.errors,"active":radial_active(),"request":radial_request_id(),"target":radial_target if radial_active() else -1,"actions":actions,"worldContext":world_radial_coverage.duplicate(true)}
 func snapshot() -> Dictionary:
 	var menus: Dictionary={}
-	for pair in [["character",sheet],["spells",book],["journal",journal],["map",area_map],["players",players]]: menus[pair[0]]=is_instance_valid(pair[1]) and pair[1].visible
+	for pair in [["character",sheet],["journal",journal],["map",area_map],["players",players]]: menus[pair[0]]=is_instance_valid(pair[1]) and pair[1].visible
 	menus["level_up"] = is_instance_valid(level_up) and level_up.wanted
 	if is_instance_valid(alloy_spells): menus.spells=alloy_spells.opened
 	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_art":area_map.board.art.size(),"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
@@ -2252,11 +1989,9 @@ func close() -> void:
 	closed=true; cancel_target(false); _set_preparing(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear(); _self_sheet.clear()
 	rules.party_indicators.reset()
 	party_details.reset()
-	if preparation!=null: preparation.reset()
 	if is_instance_valid(sheet_frame): sheet_frame.close()
 	if is_instance_valid(quickbar_frame): quickbar_frame.close()
 	if is_instance_valid(party_frame): party_frame.close()
-	if is_instance_valid(book_frame): book_frame.close()
 	if is_instance_valid(journal_frame): journal_frame.close()
 	if is_instance_valid(map_frame): map_frame.close()
 	if is_instance_valid(players_frame): players_frame.close()

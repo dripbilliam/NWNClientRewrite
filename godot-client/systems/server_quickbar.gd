@@ -261,7 +261,6 @@ func render(index: int) -> void:
 			button.accepts = func(data):
 				if quickbar_id != owner_view: return false
 				match data.get("kind",""):
-					"spell": return data.has("viewId") and data.has("entryId")
 					"record-entry": return record_valid.is_valid() and record_valid.call(data)
 					"native-inventory-item": return inventory_valid.is_valid() and inventory_valid.call(data)
 					"shortcut": return not custom and not quickbar_lock_slots and int(data.get("quickbarId",-2)) == owner_view and data.has("sourceIndex")
@@ -269,9 +268,7 @@ func render(index: int) -> void:
 			button.dropped.connect(func(data):
 				if quickbar_id != owner_view:
 					return
-				if data.kind == "spell":
-					request.emit({"kind": "quickbar-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
-				elif data.kind == "record-entry":
+				if data.kind == "record-entry":
 					request.emit({"kind": "sheet-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
 				elif data.kind == "native-inventory-item":
 					request.emit({"kind": "inventory-shortcut", "quickbarId": owner_view, "viewId": data.viewId, "entryId": data.entryId, "index": slot})
