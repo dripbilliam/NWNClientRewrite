@@ -1,0 +1,227 @@
+extends SceneTree
+
+# No renderer or network session. Exercise the real strip input owners before
+# the first CX view, including callbacks already queued when a row retires.
+const Gameplay := preload("res://systems/native_gameplay_ui.gd")
+const Desktop := preload("res://systems/native_game_desktop.gd")
+const Inventory := preload("res://systems/native_inventory.gd")
+const Tips := preload("res://systems/native_item_tooltip.gd")
+const Catalog := preload("res://systems/native_data/resource_catalog.gd")
+const Table := preload("res://systems/native_data/two_da.gd")
+const Queue := preload("res://tools/alloy/cx_action_queue.gd")
+const Effects := preload("res://tools/alloy/cx_effect_bar.gd")
+
+var ui := Gameplay.new()
+var desktop := Desktop.new()
+var tips := Tips.new()
+var actions := Queue.new()
+var effects := Effects.new()
+var requests: Array = []
+var issues: Array[String] = []
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool, reason: String) -> bool:
+	if not ok: issues.append(reason)
+	return ok
+
+func _install(catalog) -> bool:
+	var path := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
+	if not _check(DisplayServer.get_name() == "headless" and not path.is_empty()
+			and catalog.mount_install(path), "Expected a headless installed catalog"): return false
+	catalog.build_resource_index()
+	for table in ["actions", "effecticons"]:
+		var parsed := Table.new().parse(catalog.get_resource(table, 2017).get_string_from_ascii())
+		if not _check(not parsed.get("orderedRows", []).is_empty(), table + ".2da"): return false
+		ui.text.publish_table(table, parsed)
+	return _check(ui.text.base.open_file(path.path_join("lang/en/data/dialog.tlk")), "Installed dialog.tlk")
+
+func _present() -> void:
+	var state: Dictionary = desktop.actor().playerState
+	actions.present(desktop.rules.queued_actions(state.actionQueue))
+	effects.present(desktop.rules.effect_icons(state))
+
+func _blocked(button: BaseButton) -> void:
+	button.pressed.emit()
+	_check(requests.is_empty() and actions.cancel_request_serial == 0 and actions.pending.is_empty(),
+			"An unpresented or retired button issued a command")
+
+func _retired(button: BaseButton) -> void:
+	_check(button.is_queued_for_deletion() and button.get_parent() == null
+			and not tips.controls.has(button.get_instance_id())
+			and not button.has_meta("native_tooltip_controller"), "Retired button kept an owner")
+	_blocked(button)
+
+func _inputs(strip, keys: Array) -> bool:
+	if not _check(strip._current() and strip._failure.is_empty() and strip.native_view < 0
+			and not strip.visible and not strip.blocks_pointer(Vector2.ZERO)
+			and strip.rows.size() == keys.size() and strip.buttons.size() == keys.size()
+			and strip.get_child_count(true) == keys.size(), "Strip admission or pointer gate"): return false
+	for index in keys.size():
+		var button = strip.buttons.get(keys[index])
+		if not _check(button is BaseButton and button.get_class() == "BaseButton" and button.get_child_count(true) == 0
+				and button.get_parent() == strip and button.slot == index and button.pressed.has_connections()
+				and not button._has_point(Vector2.ZERO), "Expected a bare input at slot " + str(index)): return false
+		for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+			_check(not button.has_theme_stylebox_override(state), "Retained style " + state)
+		var id: int = button.get_instance_id()
+		_check(tips.controls.has(id) and tips.controls[id].get_ref() == button
+				and button.get_meta("native_tooltip_controller").get_ref() == tips
+				and button.tooltip_text == strip.rows[index].label
+				and button.native_tooltip_content().get("owner") == id, "Tooltip lost its installed label or owner")
+		_blocked(button)
+	return true
+
+func _exercise() -> bool:
+	var kind := -1
+	for i in ui.text.tables.actions.orderedRows.size():
+		if i not in [4, 19] and not Desktop.Rules.action_icon(desktop.rules.row("actions", i)).is_empty():
+			kind = i
+			break
+	var icon := -1
+	for i in ui.text.tables.effecticons.orderedRows.size():
+		var entry: Dictionary = desktop.rules.row("effecticons", i)
+		if desktop.rules.icon("effecticons", i) in ["", "****"]: continue
+		var ref := Desktop.Rules.number(Desktop.Rules.cell(entry, "StrRef"))
+		if not ui.text.raw({"strRef":ref}).is_empty():
+			icon = i
+			break
+	if not _check(kind >= 0 and icon >= 0, "Missing installed action or named effect"): return false
+	var first := {"widgetSerial":12, "type":kind, "group":6, "special":false}
+	var state := {"actionQueue":[first], "effectIcons":{str(icon):true}, "effectIconSerials":{str(icon):21}}
+	var actor := {"id":75, "areaId":3, "objectType":5, "nativeLifetime":8, "clientKnownLifetime":4, "playerState":state}
+	desktop.set_world(1, 3, 75, {75:actor}, {})
+	_present()
+	if not _inputs(actions, [12]) or not _inputs(effects, [icon]): return false
+	var action: BaseButton = actions.buttons[12]
+	var effect: BaseButton = effects.buttons[icon]
+	state.actionQueue.push_front({"widgetSerial":13, "type":kind, "group":7, "special":false})
+	state.effectIcons[str(icon)] = false
+	_present()
+	if not _inputs(actions, [13, 12]) or not _inputs(effects, [icon]): return false
+	_check(actions.buttons[12] == action and effects.buttons[icon] == effect and not effects.rows[0].state,
+			"Reorder or nonidentity state change replaced the input")
+	first.group += 2
+	state.effectIconSerials[str(icon)] += 1
+	_present()
+	_retired(action)
+	_retired(effect)
+	_check(actions.buttons[12].get_meta("action_identity") == [kind, 8, false]
+			and effects.buttons[icon].get_meta("effect_serial") == 22, "Row replacement identity")
+	var removed: BaseButton = actions.buttons[13]
+	state.actionQueue.pop_front()
+	_present()
+	_retired(removed)
+	for key in ["clientKnownLifetime", "nativeLifetime"]:
+		action = actions.buttons[12]
+		effect = effects.buttons[icon]
+		actor[key] += 1
+		desktop.set_world(1, 3, 75, {75:actor}, {})
+		_check(not actions._current() and not effects._current(), "Old strip accepted a new " + key)
+		_present()
+		_retired(action)
+		_retired(effect)
+		if not _inputs(actions, [12]) or not _inputs(effects, [icon]): return false
+	action = actions.buttons[12]
+	effect = effects.buttons[icon]
+	actor.playerState = {"actionQueue":[], "effectIcons":{}, "effectIconSerials":{}}
+	_present()
+	_retired(action)
+	_retired(effect)
+	_check(_inputs(actions, []) and _inputs(effects, []) and tips.controls.is_empty(), "Rows survived withdrawal")
+	actor.playerState = state
+	_present()
+	action = actions.buttons[12]
+	effect = effects.buttons[icon]
+	desktop.set_world(2, 3, 75, {75:actor}, {})
+	_retired(action)
+	_retired(effect)
+	_check(actions.rows.is_empty() and effects.rows.is_empty() and tips.controls.is_empty(), "Cross-generation inputs")
+	_present()
+	action = actions.buttons[12]
+	effect = effects.buttons[icon]
+	desktop.close()
+	_retired(action)
+	_retired(effect)
+	for strip in [actions, effects]:
+		strip.close()
+		_check(strip._closed and strip.desktop == null and strip.tooltips == null
+				and strip.rows.is_empty() and strip.buttons.is_empty() and strip.get_child_count(true) == 0
+				and strip.release(2).is_empty(), "Strip retained resources after close")
+	return _check(tips.controls.is_empty() and tips.plate == null and tips.get_child_count(true) == 0,
+			"Legacy tooltip surface or registration survived")
+
+# Headers share these hit-only controls and must accept them before any view exists.
+func _shared_inputs() -> void:
+	var sheet = preload("res://systems/server_character_sheet.gd").new()
+	var journal = preload("res://systems/server_journal.gd").new()
+	var players = preload("res://systems/server_players.gd").new()
+	for panel in [sheet, journal, players]:
+		ui.controls.add_child(panel)
+		panel.setup("", true)
+	var skin = preload("res://systems/native_character_sheet_frame.gd").new()
+	skin.panel = sheet
+	skin.stage = sheet.alloy_inputs
+	var header = preload("res://tools/alloy/cx_character_header.gd").new(desktop)
+	header.attach(skin)
+	var log_skin = preload("res://systems/native_journal_frame.gd").new()
+	log_skin.desktop = desktop
+	log_skin.panel = journal
+	var log_header = preload("res://tools/alloy/cx_journal.gd").new(log_skin)
+	var roster_skin = preload("res://systems/native_players_frame.gd").new()
+	roster_skin.desktop = desktop
+	roster_skin.panel = players
+	var roster_header = preload("res://tools/alloy/cx_players.gd").new(roster_skin)
+	var details = preload("res://tools/alloy/cx_character_details.gd").new(skin, -1, -1, header.pick, Callable())
+	var controls: Array = header._buttons + [sheet.level_button, details.bar.up, details.bar.down]
+	controls.append_array(log_header._buttons.values())
+	controls.append_array(roster_header._buttons.values())
+	for control in controls:
+		_check(is_instance_valid(control) and control.get_class() == "BaseButton"
+				and control.get_child_count(true) == 0 and control.hit.is_valid(), "Legacy shared widget")
+	details.close()
+	for panel in [sheet, journal, players]: panel.free()
+	for frame in [skin, log_skin, roster_skin]: frame.free()
+
+func _run() -> void:
+	var catalog := Catalog.new()
+	var passed := false
+	if _install(catalog):
+		ui.alloy_party = true
+		ui.inventory = Inventory.new()
+		ui.inventory.item_tooltips = tips
+		ui.controls = Control.new()
+		root.add_child(ui.controls)
+		ui.controls.add_child(tips)
+		tips.configure(ui.controls, catalog, "", null)
+		tips.router.bind_alloy(ui)
+		desktop.owner_ui = ui
+		desktop.rules.text = ui.text
+		desktop.action_queue = actions
+		desktop.buffs = effects
+		desktop.request.connect(func(message): requests.append(message))
+		_shared_inputs()
+		# Header controls can be reparented. The router prunes their weak
+		# registrations on deferred tree exit, unlike explicit strip retirement.
+		await process_frame
+		_check(tips.controls.is_empty(), "Header tooltip registration survived deferred exit")
+		for strip in [actions, effects]:
+			ui.controls.add_child(strip)
+			strip.setup(desktop)
+		passed = _exercise()
+		desktop.close()
+		tips.router.unbind_alloy(ui)
+		tips.close()
+		ui.controls.free()
+		ui.inventory.free()
+	else:
+		actions.free()
+		effects.free()
+		tips.free()
+	desktop.free()
+	ui.text.base.close()
+	ui.free()
+	for issue in issues: push_error(issue)
+	if passed and issues.is_empty(): print("HUD strip inputs verified (CPU only)")
+	quit(0 if passed and issues.is_empty() else 1)

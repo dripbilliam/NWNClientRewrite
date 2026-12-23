@@ -12,6 +12,17 @@ const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Caption = preload("res://systems/native_data/popup_caption_state.gd")
 
+static func _native_bar(desktop, bar) -> bool:
+	if "buff_frame" in desktop or not is_instance_valid(bar) or desktop.buffs != bar \
+			or bar.get_script() != preload("res://tools/alloy/cx_effect_bar.gd") or bar.desktop != desktop \
+			or "native_skin" in bar or "images" in bar or "grid" in bar or "staged" in bar \
+			or bar.has_signal("effect_selected") or bar.get_child_count(true) != bar.buttons.size():
+		return false
+	for button in bar.buttons.values():
+		if not is_instance_valid(button) or button.get_class() != "BaseButton" \
+				or button.get_parent() != bar or button.get_child_count(true) != 0: return false
+	return true
+
 static func _cast(desktop, world, spell: Dictionary) -> String:
 	var actor: int = world.controlled_id
 	var sent: Array[Dictionary] = []
@@ -27,7 +38,7 @@ static func _cast(desktop, world, spell: Dictionary) -> String:
 		return "Expected one self cast of " + str(spell.spellId)
 	return ""
 
-static func _click(session, bar, button: Button, proof: Dictionary) -> String:
+static func _click(session, bar, button: BaseButton, proof: Dictionary) -> String:
 	var window: Window = session.root
 	var desktop = session.gameplay_ui.desktop
 	var slot: int = button.slot
@@ -80,8 +91,7 @@ static func run(check, world, visit: Dictionary) -> String:
 			or desktop.state.get("players", []).size() != 1 or desktop.area_map.wanted or desktop.radial_active() \
 			or not desktop.target.is_empty() or not source.playerState.get("actionQueue", []).is_empty():
 		return "Need the current solo Wizard with no pending target or action"
-	if desktop.buff_frame != null or not is_instance_valid(bar) or bar.get("native_skin") != null \
-			or not bar.find_children("*", "TextureRect", true, false).is_empty() \
+	if not _native_bar(desktop, bar) \
 			or source.playerState.get("effectIcons", {}).has(KEY) or bar.buttons.has(ICON):
 		return "Legacy effect bar preparation or Haste already present"
 	var first_serial := int(source.playerState.get("effectIconNextSerial", 0))
@@ -100,7 +110,7 @@ static func run(check, world, visit: Dictionary) -> String:
 		await RenderingServer.frame_post_draw
 		if not Wizard._scope(check, session, world, visit) or renderer != session._alloy_renderer \
 				or not is_instance_valid(desktop) or desktop != session.gameplay_ui.desktop or desktop.actor_id != actor \
-				or not is_instance_valid(bar) or desktop.buffs != bar or desktop.buff_frame != null \
+				or not _native_bar(desktop, bar) \
 				or not Lifetime.matches(desktop.actor(), lifetime):
 			return "Changed effect owner while checking Haste"
 		var state: Dictionary = renderer.stats()
@@ -116,7 +126,7 @@ static func run(check, world, visit: Dictionary) -> String:
 		if serial < first_serial: return "Stale Haste icon serial"
 		proof.waiting = "CX Haste presentation"
 		var panel: Variant = state.effectBar
-		var button: Button = bar.buttons.get(ICON)
+		var button: BaseButton = bar.buttons.get(ICON)
 		if not panel is Dictionary or panel.presents < 1 or not is_instance_valid(button) or not button.is_visible_in_tree(): continue
 		var index: int = button.slot
 		if panel.view != bar.native_view or bar.native_generation != visit.epoch or panel.owner != actor or bar.native_owner != actor \
@@ -140,8 +150,8 @@ static func run(check, world, visit: Dictionary) -> String:
 		issue = await Hud._hover(check, world, scope, button, "label", caption.bytes)
 		proof.tooltip = scope.hudTooltips.label
 		if not issue.is_empty(): return issue
-		if not Wizard._scope(check, session, world, visit) or not is_instance_valid(button) or not is_instance_valid(bar) \
-				or session.gameplay_ui.desktop != desktop or desktop.buffs != bar or not Lifetime.matches(desktop.actor(), lifetime) \
+		if not Wizard._scope(check, session, world, visit) or not is_instance_valid(button) \
+				or session.gameplay_ui.desktop != desktop or not _native_bar(desktop, bar) or not Lifetime.matches(desktop.actor(), lifetime) \
 				or bar.native_view != proof.view or bar.buttons.get(ICON) != button or not proof.tooltip.get("success", false) \
 				or desktop.actor().playerState.get("effectIconSerials", {}).get(KEY) != serial:
 			return "Haste owner changed before the viewport click"
@@ -164,13 +174,14 @@ const ARMOR := 35
 const ARMOR_KEY := "35"
 
 static func _verify_slots(session, panel: Dictionary, bar, ids: Array, serials: Dictionary) -> String:
-	if panel.owner != bar.native_owner or panel.view != bar.native_view or panel.presents < 1 \
+	if not _native_bar(session.gameplay_ui.desktop, bar) \
+			or panel.owner != bar.native_owner or panel.view != bar.native_view or panel.presents < 1 \
 			or panel.buttons.size() != ids.size() or bar.buttons.size() != ids.size() or bar.rows.size() != ids.size():
 		return "Unexpected effect bar owner, publication or count"
 	var root: Window = session.root
 	for i in ids.size():
 		var id: int = ids[i]
-		var button: Button = bar.buttons.get(id)
+		var button: BaseButton = bar.buttons.get(id)
 		var slot: Dictionary = panel.buttons[i]
 		var serial := int(serials.get(str(id), -1))
 		if serial < 0 or not is_instance_valid(button) or not button.is_visible_in_tree() or button.slot != i \
@@ -206,7 +217,7 @@ static func _expiry(check, world, visit: Dictionary, lifetime: Array, haste: Dic
 		await RenderingServer.frame_post_draw
 		if not Wizard._scope(check, session, world, visit) or renderer != session._alloy_renderer \
 				or not is_instance_valid(desktop) or desktop != session.gameplay_ui.desktop or desktop.actor_id != haste.owner \
-				or not is_instance_valid(bar) or desktop.buffs != bar or desktop.buff_frame != null \
+				or not _native_bar(desktop, bar) \
 				or not Lifetime.matches(desktop.actor(), lifetime):
 			return "Changed effect owner while waiting for Haste expiry"
 		var player: Dictionary = desktop.actor().playerState

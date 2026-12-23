@@ -7,6 +7,17 @@ const Presenter = preload("res://tools/alloy/live_world.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 
+static func _native_queue(desktop, queue) -> bool:
+	if not is_instance_valid(queue) or desktop.action_queue != queue \
+			or queue.get_script() != preload("res://tools/alloy/cx_action_queue.gd") or queue.desktop != desktop \
+			or "assets" in queue or "painter" in queue or "models" in queue or "jobs" in queue \
+			or queue.has_signal("cancel_requested") or queue.get_child_count(true) != queue.buttons.size():
+		return false
+	for button in queue.buttons.values():
+		if not is_instance_valid(button) or button.get_class() != "BaseButton" \
+				or button.get_parent() != queue or button.get_child_count(true) != 0: return false
+	return true
+
 static func _ground(session, origin: Vector3) -> Dictionary:
 	# Pick a real terrain segment in NWN axes. Reject intervening NPCs, props
 	# or transitions. Leave enough travel for a server admission and click.
@@ -24,7 +35,7 @@ static func _spell_hit(session, queue, spell: Dictionary, panel: Dictionary, ind
 		return "Light was not submitted by the current CX queue"
 	var serial := int(spell.widgetSerial)
 	var slot: Dictionary = panel.buttons[index]
-	var button: Button = queue.buttons.get(serial)
+	var button: BaseButton = queue.buttons.get(serial)
 	if not is_instance_valid(button) or button.slot != index or slot.serial != serial or slot.button == 0 \
 			or str(slot.icon).to_lower() != "is_light" or slot.pending or slot.alpha != 1.0 or slot.iconAlpha != 1.0:
 		return "Wrong native slot or image for Light " + str(slot)
@@ -66,7 +77,7 @@ static func _pair(check, world, visit: Dictionary, lifetime: Array) -> String:
 	var surviving: WeakRef
 	while check.is_processing() and not session.closing:
 		await RenderingServer.frame_post_draw
-		if not check._same_visit(world, visit) or session.gameplay_ui.desktop != desktop or desktop.action_queue != queue \
+		if not check._same_visit(world, visit) or session.gameplay_ui.desktop != desktop or not _native_queue(desktop, queue) \
 				or actor != desktop.actor_id or not Lifetime.matches(desktop.actor(), lifetime):
 			return "Lost controlled player during the queued spells"
 		var actions: Array = desktop.actor().get("playerState", {}).get("actionQueue", [])
@@ -82,7 +93,9 @@ static func _pair(check, world, visit: Dictionary, lifetime: Array) -> String:
 			if first.is_empty(): continue
 			if not proof.has("promoted"): return "Both Lights ended without a promotion"
 			var uses: int = desktop.rules.spell_uses(desktop.actor(), LIGHT, 0)
-			if uses != int(light.uses) - 2 or panel != null or surviving.get_ref() != null or not queue.buttons.is_empty(): continue
+			if uses != int(light.uses) - 2 or panel != null or surviving.get_ref() != null \
+					or not queue.buttons.is_empty() or not queue.rows.is_empty() or queue.native_view != -1 \
+					or queue.native_owner != -1 or queue.native_generation != -1 or queue.is_visible_in_tree(): continue
 			proof.after = uses
 			proof.success = true
 			proof.erase("waiting")
@@ -128,7 +141,7 @@ static func _pair(check, world, visit: Dictionary, lifetime: Array) -> String:
 static func _click(session, queue, row: Dictionary, proof: Dictionary) -> String:
 	var window: Window = session.root
 	var desktop = session.gameplay_ui.desktop
-	var button: Button = queue.buttons.get(int(row.widgetSerial))
+	var button: BaseButton = queue.buttons.get(int(row.widgetSerial))
 	var rect: Variant = ClassDB.class_call_static(&"NwnAlloy", &"action_queue_bounds",
 			queue.native_generation, queue.native_owner, queue.native_view, 0)
 	if not rect is Rect2 or not rect.is_finite() or not rect.has_area() or not is_instance_valid(button):
@@ -187,8 +200,7 @@ static func run(check, world, visit: Dictionary) -> String:
 			or not desktop.target.is_empty() or desktop.radial_active() or desktop.area_map.wanted \
 			or desktop.state.get("players", []).size() != 1 or not session.registry.alloy_pointer_bound:
 		return "Need a single admitted Wizard with no target or active menu"
-	if not is_instance_valid(queue) or queue.get("assets") != null or queue.get("painter") != null \
-			or not queue.find_children("*", "TextureRect", true, false).is_empty() \
+	if not _native_queue(desktop, queue) \
 			or not source.playerState.get("actionQueue", []).is_empty() or not queue.rows.is_empty() \
 			or not queue.buttons.is_empty() or not queue.pending.is_empty() or renderer.stats().get("actionQueue") != null:
 		return "Expected an empty native queue without old Godot artwork owners"
@@ -207,7 +219,7 @@ static func run(check, world, visit: Dictionary) -> String:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or renderer != session._alloy_renderer \
 				or not is_instance_valid(desktop) or session.gameplay_ui.desktop != desktop or desktop.actor_id != actor \
-				or not is_instance_valid(queue) or desktop.action_queue != queue or not Lifetime.matches(desktop.actor(), lifetime):
+				or not _native_queue(desktop, queue) or not Lifetime.matches(desktop.actor(), lifetime):
 			return "Lost the controlled Wizard or queue during the movement trial"
 		var state: Dictionary = renderer.stats()
 		if state.generation != visit.generation or state.faults != 0 or not state.has("actionQueue"):
@@ -219,6 +231,8 @@ static func run(check, world, visit: Dictionary) -> String:
 			if old_button == null: return "Walk ended before the native cancellation"
 			if panel != null or queue.native_view != -1 or not queue.pending.is_empty() or not queue.rows.is_empty() \
 					or not queue.buttons.is_empty() or old_button.get_ref() != null: continue
+			if queue.native_owner != -1 or queue.native_generation != -1 or queue.is_visible_in_tree() or queue.rejected(proof.request):
+				return "Withdrawn queue retained its owner, control or cancellation"
 			if int(session.report.get("pointer_commands", 0)) != before + 1 or queue.cancel_request_serial != proof.request:
 				return "Queue cancellation leaked another command"
 			var after: Dictionary = session.keyboard_context()

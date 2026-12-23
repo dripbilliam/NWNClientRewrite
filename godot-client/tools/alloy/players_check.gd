@@ -24,7 +24,8 @@ static func _legacy_idle(skin) -> bool:
 	for work in [skin.models,skin.layouts,skin.jobs,skin.requested,skin.definition,skin.buttons,skin.cards,skin.images]:
 		if not work.is_empty(): return false
 	for button in driver._buttons.values():
-		if button.text != "" or button.icon != null or skin.frame.button_geometry.has(button.get_instance_id()): return false
+		if button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
+				or skin.frame.button_geometry.has(button.get_instance_id()): return false
 	for type in ["Label","RichTextLabel","TextureRect","ScrollContainer"]:
 		if not panel.find_children("*", type, true, false).is_empty(): return false
 	return true
@@ -77,7 +78,7 @@ static func _verify(ui, current: Dictionary, caption: String) -> String:
 	for index in ICONS.size():
 		var slot: int = ICONS.keys()[index]
 		var button: Dictionary = current.buttons[index]
-		var input: Button = skin.alloy_header._buttons[slot]
+		var input: BaseButton = skin.alloy_header._buttons[slot]
 		if button.slot != slot or button.button == 0 or button.parent != current.panel or button.icon != ICONS[slot] \
 				or button.model != ("ctl_btn_x" if slot == 0 else "ctl_ig_btn_icon") \
 				or button.enabled != (slot == 0) or input.disabled != (slot != 0) \

@@ -70,7 +70,7 @@ func _confirmed(accepted: bool, value: String, ticket: Array) -> void:
 	var amount := Amount.confirmed(value, mini(65535, int(ticket[5].stack)))
 	if amount > 0: _failure = _inventory.alloy_inventory.split_stack(ticket[4], amount)
 
-func _bind_action(button: Button, slot: int) -> void:
+func _bind_action(button: BaseButton, slot: int) -> void:
 	match slot:
 		0, 1: super._bind_action(button, slot)
 		5: button.pressed.connect(_all.bind(view))
@@ -102,7 +102,7 @@ func _process(delta: float) -> void:
 	if _step == 0 or not allows_pointer_capture():
 		_stop_step()
 		return
-	var button: Button = buttons[7 if _step > 0 else 6]
+	var button: BaseButton = buttons[7 if _step > 0 else 6]
 	var held := button.get_draw_mode() in [BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED]
 	var tick := Amount.tick(_elapsed, _initial, roundi(delta * 1000000.0), held)
 	_elapsed = tick.elapsed

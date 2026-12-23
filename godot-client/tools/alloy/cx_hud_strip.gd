@@ -3,14 +3,12 @@ extends Control
 # the model attachment bounds and the identity of the control under the pointer.
 const BACKEND := &"NwnAlloy"
 
-class HudButton extends Button:
+class HudButton extends BaseButton:
 	var slot := -1
 	var hit: Callable
 
 	func _init() -> void:
 		focus_mode = Control.FOCUS_NONE
-		for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
-			add_theme_stylebox_override(state, StyleBoxEmpty.new())
 
 	func _has_point(at: Vector2) -> bool:
 		return is_visible_in_tree() and hit.is_valid() and hit.call(get_global_transform_with_canvas() * at) == slot
@@ -59,7 +57,7 @@ func _current() -> bool:
 		and not desktop.actor().get("replicationRemoved", false)
 
 func _retire(key: int) -> void:
-	var button: Button = buttons[key]
+	var button: HudButton = buttons[key]
 	buttons.erase(key)
 	if is_instance_valid(tooltips): tooltips.unregister_control(button)
 	remove_child(button)

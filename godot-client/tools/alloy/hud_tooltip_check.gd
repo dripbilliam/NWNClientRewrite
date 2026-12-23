@@ -679,7 +679,7 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				return ""
 	return ""
 
-static func _hover(check, world, visit: Dictionary, button: Button, model: String, raw: PackedByteArray) -> String:
+static func _hover(check, world, visit: Dictionary, button: BaseButton, model: String, raw: PackedByteArray) -> String:
 	var session = check.session
 	var window: Window = session.root
 	var renderer = session._alloy_renderer

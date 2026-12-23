@@ -31,7 +31,7 @@ static func observe(desktop, visit: Dictionary) -> void:
 static func _godot_clear(desktop, portrait: String) -> String:
 	var frame = desktop.sheet_frame
 	var sheet = desktop.sheet
-	var level: Button = sheet.level_button
+	var level: BaseButton = sheet.level_button
 	if not frame.prewarmed_page_keys.is_empty() or not frame.image_requests.is_empty() \
 			or sheet.description != null or not sheet.displayed_description.is_empty() \
 			or sheet.active_scrolls.has("description") or frame.resizable_scrolls.has("description") \
@@ -39,7 +39,7 @@ static func _godot_clear(desktop, portrait: String) -> String:
 		return "Godot prepared a sheet background, description or text scroll"
 	if frame.detail_fonts != null or sheet.active_scrolls.has("details") or frame.resizable_scrolls.has("details"):
 		return "The old Godot character detail font or scroll container is still active"
-	if not frame.icon_warm_targets.is_empty() or level.visible or not level.text.is_empty() or level.icon != null \
+	if not frame.icon_warm_targets.is_empty() or level.visible or level.get_class() != "BaseButton" or level.get_child_count(true) != 0 \
 			or frame.frame.button_geometry.has(level.get_instance_id()):
 		return "Godot still prepared character icons or a level control"
 	for key in sheet.image_nodes:
@@ -142,8 +142,8 @@ static func _list_controls(desktop, current: Dictionary) -> String:
 		var native: Dictionary = entries.rows[i]
 		var control = panel.entry_nodes.get(i)
 		if not row.description is PackedByteArray or not is_instance_valid(control) or not control.current() \
-				or control.get_parent() != list.body or control.entry_id != i or control.get_child_count() != 0 \
-				or not control.text.is_empty() or control.icon != null or frame.frame.button_geometry.has(control.get_instance_id()):
+				or control.get_parent() != list.body or control.entry_id != i or control.get_child_count(true) != 0 \
+				or control.get_class() != "BaseButton" or frame.frame.button_geometry.has(control.get_instance_id()):
 			return "Invalid row input or duplicate Godot rendering at entry " + str(i)
 		var icon := str(row.icon).to_lower()
 		var amount := str(int(row.value)) if current.page == 1 else ""
@@ -662,8 +662,8 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 			return "Wrong native character sheet close state"
 		if index in [1, 2, 3] and node.clip != ("checkedup" if index == page + 1 else "uncheckedup"):
 			return "Wrong native character sheet tab state " + str(node)
-		var control: Button = controls[index]
-		if not control.is_visible_in_tree() or not control.text.is_empty() or control.icon != null \
+		var control: BaseButton = controls[index]
+		if not control.is_visible_in_tree() or control.get_class() != "BaseButton" or control.get_child_count(true) != 0 \
 				or frame.frame.button_geometry.has(control.get_instance_id()):
 			return "Godot still owns artwork for " + node.model
 	return _statistics(desktop, current)

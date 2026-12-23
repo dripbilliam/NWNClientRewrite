@@ -48,8 +48,8 @@ func _enter(world, ui, state: Dictionary) -> void:
 		_fail("Expected one idle Wizard on the isolated 5135 connection")
 		return
 	var bar = desktop.buffs
-	if not state.has("effectBar") or state.effectBar != null or desktop.buff_frame != null or not is_instance_valid(bar) \
-			or bar.get("native_skin") != null or bar.native_view != -1 or not bar.buttons.is_empty() or not bar.rows.is_empty() \
+	if not state.has("effectBar") or state.effectBar != null or not Effects._native_bar(desktop, bar) \
+			or bar.native_view != -1 or not bar.buttons.is_empty() or not bar.rows.is_empty() \
 			or not current.playerState.get("effectIcons", {}).is_empty():
 		_fail("Expected an empty CX effect strip and no Godot effect bar")
 		return
@@ -79,7 +79,7 @@ func _effects(ui, state: Dictionary) -> String:
 	var desktop = ui.desktop
 	var bar = desktop.buffs
 	if desktop.actor_id != result.actor or not Lifetime.matches(desktop.actor(), _lifetime) or not is_instance_valid(bar) \
-			or _bar.get_ref() != bar or desktop.buff_frame != null or not bar.find_children("*", "TextureRect", true, false).is_empty():
+			or _bar.get_ref() != bar or not Effects._native_bar(desktop, bar) or not bar.find_children("*", "TextureRect", true, false).is_empty():
 		return "Effect owner changed or Godot art returned"
 	var player: Dictionary = desktop.actor().playerState
 	var icons: Dictionary = player.get("effectIcons", {})
@@ -119,7 +119,7 @@ func _effects(ui, state: Dictionary) -> String:
 		_long = weakref(bar.buttons[2])
 		_long_native = survivor
 		result.initial = panel
-		var button: Button = bar.buttons[1]
+		var button: BaseButton = bar.buttons[1]
 		var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 		_pixel = Presenter._pointer_pixel(point, session.root.get_final_transform(), session.root.size)
 		_advance("server flash", 25)

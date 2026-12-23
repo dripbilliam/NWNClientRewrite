@@ -21,7 +21,7 @@ var active_scrolls: Dictionary = {}
 var description: RichTextLabel
 var displayed_description: Dictionary={}
 var notice: Label
-var level_button: Button
+var level_button: BaseButton
 var native_skin
 var selection_timings:={"count":0,"last_ms":0.0,"max_ms":0.0,"text_ms":0.0,"selection_ms":0.0,"entry":-1,"characters":0}
 
@@ -46,14 +46,14 @@ func setup(storage: String = "user://native-menu-layout.cfg", alloy := false) ->
 		navigation = HBoxContainer.new()
 		content.add_child(navigation)
 	for index in 3:
-		var button: Button = HudButton.new() if alloy else Button.new()
-		if not alloy: button.text = ["Character", "Skills", "Feats"][index]
+		var button: BaseButton = HudButton.new() if alloy else Button.new()
+		if not alloy: (button as Button).text = ["Character", "Skills", "Feats"][index]
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func():
 			if view_id >= 0: request.emit({"kind": "sheet-page", "viewId": view_id, "page": index}))
 		navigation.add_child(button); tabs.append(button)
 	level_button = HudButton.new() if alloy else Button.new()
-	if not alloy: level_button.text = "Level Up"
+	if not alloy: (level_button as Button).text = "Level Up"
 	level_button.focus_mode = Control.FOCUS_NONE
 	level_button.pressed.connect(func(): level_requested.emit())
 	navigation.add_child(level_button)
@@ -117,7 +117,7 @@ func receive(message: Dictionary) -> void:
 				if alloy_inputs != null:
 					native_skin.alloy_header.cancel_input()
 				else:
-					for button: Button in tabs + [close_button]:
+					for button: BaseButton in tabs + [close_button]:
 						var was_disabled := button.disabled
 						button.disabled = true
 						button.disabled = was_disabled

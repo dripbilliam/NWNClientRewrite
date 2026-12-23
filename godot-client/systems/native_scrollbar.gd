@@ -12,8 +12,8 @@ var range_control: VScrollBar
 var plan: Dictionary={}
 var rail: TextureRect
 var thumb: TextureRect
-var up: Button
-var down: Button
+var up: BaseButton
+var down: BaseButton
 var rail_key:=""
 var thumb_key:=""
 var thumb_image_key:=""
@@ -86,7 +86,7 @@ func configure_input(owner: ScrollContainer,step_pixels: float) -> void:
 	visibility_changed.connect(func():
 		if not is_visible_in_tree(): cancel_drag(); stop_repeat())
 
-func bind_arrow(button: Button,direction: String) -> void:
+func bind_arrow(button: BaseButton,direction: String) -> void:
 	button.gui_input.connect(observe_arrow_pointer.bind(button))
 	button.button_down.connect(func():begin_arrow(-1 if direction=="up" else 1))
 	button.button_up.connect(stop_repeat)
@@ -197,7 +197,7 @@ func content_input(event: InputEvent) -> void:
 	# Signal precedes Godot's viewport-height-relative native wheel default.
 	# Only the visible original bar owns this scroll container in this mode.
 	if not closed and input_ready() and is_visible_in_tree() and wheel_input(event): scroll.accept_event()
-func observe_arrow_pointer(event: InputEvent,button: Button) -> void:
+func observe_arrow_pointer(event: InputEvent,button: BaseButton) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		arrow_mouse_down=event.pressed and not button.disabled
 func begin_arrow(direction: int) -> void:
@@ -233,7 +233,7 @@ func has_pointer_capture() -> bool:
 func advance_repeat(microseconds: int) -> void:
 	if not is_visible_in_tree(): stop_repeat(); return
 	if arrow_direction!=0:
-		var button: Button=up if arrow_direction<0 else down
+		var button: BaseButton=up if arrow_direction<0 else down
 		if button.disabled or not button.is_pressed(): stop_repeat(); return
 		var over: bool=alloy_hit(get_local_mouse_position())==button.get("model_name") if alloy_input else button.get_global_rect().has_point(button.get_global_mouse_position())
 		if repeat_clock.tick(microseconds,over): change(arrow_direction*line_step)
@@ -300,7 +300,7 @@ func publish_layout() -> void:
 	position=plan.attachment+plan.bounds.position; size=plan.bounds.size
 	var origin: Vector2=-plan.bounds.position
 	for name in ["up","down"]:
-		var button: Button=up if name=="up" else down; var data: Dictionary=frame.button_geometry[button.get_instance_id()]
+		var button: BaseButton=up if name=="up" else down; var data: Dictionary=frame.button_geometry[button.get_instance_id()]
 		data.offset=origin+plan.hooks[name]; data.rect=plan[name]; data.rect.position+=origin; frame.update_button(button.get_instance_id())
 	refresh(); set_process(true)
 func change(amount: float) -> void:

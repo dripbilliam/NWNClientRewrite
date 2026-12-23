@@ -5,7 +5,7 @@ const PartyScroll = preload("res://tools/alloy/party_scroll.gd")
 
 var updating_range := false
 
-func bind_document(picker: Callable, upper: Button, lower: Button, scrolled: Callable) -> void:
+func bind_document(picker: Callable, upper: BaseButton, lower: BaseButton, scrolled: Callable) -> void:
 	alloy_input = true
 	alloy_pick = picker
 	range_control = VScrollBar.new()

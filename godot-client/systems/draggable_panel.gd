@@ -14,7 +14,7 @@ var layout_key := ""
 var heading: Label
 var close_hides := true
 var window_column: VBoxContainer
-var close_button: Button
+var close_button: BaseButton
 var title_bar: HBoxContainer
 var visual_extent := Vector2.ZERO
 var pending_native_theme: Theme
@@ -96,7 +96,7 @@ func apply_native_theme(value: Theme) -> void:
 	if authored:
 		theme=value
 	else:
-		MenuBuilder.apply_window(self,value,close_button if is_instance_valid(close_button) and close_button.get_parent()==title_bar else null)
+		MenuBuilder.apply_window(self,value,(close_button as Button) if is_instance_valid(close_button) and close_button.get_parent()==title_bar else null)
 
 func stage_native_theme(value: Theme,source_id: int) -> bool:
 	if is_visible_in_tree():apply_native_theme(value);return false

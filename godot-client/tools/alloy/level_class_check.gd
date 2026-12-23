@@ -566,7 +566,7 @@ static func run(check, world, visit: Dictionary, submit := false) -> String:
 						or not desktop.sheet_frame.alloy_header.current_record(sheet.view_id): continue
 				if record.owner != world.controlled_id or record.subject != record.owner or record.page != 0 \
 						or record.statistics.level == null or not sheet.state.canLevelUp or panel != null \
-						or not sheet.level_button.text.is_empty() or sheet.level_button.icon != null:
+						or sheet.level_button.get_class() != "BaseButton" or sheet.level_button.get_child_count(true) != 0:
 					return "CX Level Up button does not belong to this player"
 				var at: Variant = Sheet._point(window, desktop, visit.epoch, 8)
 				if at is String: return at

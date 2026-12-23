@@ -105,7 +105,7 @@ func sync(generation: int) -> String:
 	for index in rows.size():
 		var row: Dictionary = rows[index]
 		var serial := int(row.widgetSerial)
-		var button: Button = buttons[serial]
+		var button: HudButton = buttons[serial]
 		var clip := "down" if button.is_pressed() else ("hilite" if button.is_hovered() else "up")
 		result = ClassDB.class_call_static(BACKEND, &"action_queue_button", generation, native_owner, native_view,
 			index, serial, clip, str(row.get("icon", "")), int(pending.has(serial)))

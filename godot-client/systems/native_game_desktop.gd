@@ -64,7 +64,6 @@ var map_frame
 var players
 var players_frame
 var buffs
-var buff_frame
 var action_queue
 var level_up
 var level_owner
@@ -156,17 +155,10 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self,catalog,cache_path)
 	level_up=preload("res://systems/server_level_up.gd").new(); ui.controls.add_child(level_up)
 	level_owner=preload("res://systems/native_level_up.gd").new(); level_owner.configure(self,level_up); level_up.request.connect(level_owner.input)
-	if ui.alloy_party:
-		buffs=preload("res://tools/alloy/cx_effect_bar.gd").new()
-		ui.controls.add_child(buffs)
-		buffs.setup(self)
-		action_queue=preload("res://tools/alloy/cx_action_queue.gd").new()
-	else:
-		buffs=load("res://systems/server_buffs.gd").new(); ui.controls.add_child(buffs); buffs.setup()
-		buff_frame=load("res://systems/native_effect_bar.gd").new(); add_child(buff_frame); buff_frame.configure(buffs,art,catalog,cache_path,ui.inventory.item_tooltips)
-		buffs.effect_selected.connect(func(id):command({"kind":"native-panel","panel":"effect","open":true,"effectId":id}))
-		action_queue=load("res://systems/server_action_queue.gd").new()
-		action_queue.cancel_requested.connect(func(id,group): command({"kind":"native-cancel-action","actionId":id,"groupId":group,"requestId":action_queue.cancel_request_serial}))
+	buffs=preload("res://tools/alloy/cx_effect_bar.gd").new()
+	ui.controls.add_child(buffs)
+	buffs.setup(self)
+	action_queue=preload("res://tools/alloy/cx_action_queue.gd").new()
 	ui.controls.add_child(action_queue)
 	action_queue.setup(self)
 	alloy_menu=preload("res://tools/alloy/cx_item_menu.gd").new()
@@ -481,12 +473,7 @@ func sync() -> void:
 	var spellbooks_changed := changed("shortcut-spellbooks", effects.get("spellbooks", {}))
 	if shortcut_inputs_changed or spellbooks_changed: refresh_quickbar(not shortcut_inputs_changed)
 	if changed("buffs",[current.get("nativeLifetime"),current.get("clientKnownLifetime"),effects.get("effectIcons",{}),effects.get("effectIconSerials",{}),rules.text.revision]):
-		var rows: Array=rules.effect_icons(effects)
-		if party.alloy_party:
-			buffs.present(rows)
-		else:
-			serial+=1
-			buffs.receive({"kind":"buff-begin","viewId":serial,"actorId":actor_id,"count":rows.size()}); buffs.receive({"kind":"buff-rows","viewId":serial,"rows":rows}); buffs.receive({"kind":"buff-commit","viewId":serial})
+		buffs.present(rules.effect_icons(effects))
 	if sheet.wanted: refresh_sheet(true)
 	if journal.wanted and changed("journal",[state.get("journal",{}),rules.text.revision,journal_frame.minutes_per_hour]): refresh_journal(journal.page)
 	if players.wanted and changed("players",[players_frame.rows(),current.get("replicated",{}).get("party",{}),
@@ -1996,8 +1983,7 @@ func close() -> void:
 	if is_instance_valid(map_frame): map_frame.close()
 	if is_instance_valid(players_frame): players_frame.close()
 	if is_instance_valid(action_queue): action_queue.close()
-	if is_instance_valid(buff_frame): buff_frame.close()
-	elif is_instance_valid(buffs): buffs.close()
+	if is_instance_valid(buffs): buffs.close()
 	if is_instance_valid(art): art.close()
 	if is_instance_valid(shortcut_dialogs):shortcut_dialogs.close()
 func _exit_tree() -> void: close()

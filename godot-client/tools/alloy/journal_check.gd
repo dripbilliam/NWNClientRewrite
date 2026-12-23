@@ -69,7 +69,8 @@ func _legacy_idle() -> bool:
 			or not _skin.models.is_empty() or not _skin.image_requests.is_empty() or _skin.edit != null or _skin.notes_ready \
 			or _skin.notes_bar != null or _skin.notes_scroll != null or _skin.stage != null or _skin.notes_image != null: return false
 	for button in _skin.alloy_header._buttons.values():
-		if button.text != "" or button.icon != null or _skin.frame.button_geometry.has(button.get_instance_id()): return false
+		if button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
+				or _skin.frame.button_geometry.has(button.get_instance_id()): return false
 	return true
 
 func _header(current: Dictionary) -> String:
@@ -109,7 +110,8 @@ func _header(current: Dictionary) -> String:
 
 func _hit(slot: int) -> String:
 	var driver = _skin.alloy_header
-	var button: Button = driver.rows._buttons[slot - 32] if slot >= 32 else driver._buttons[slot]
+	var button: BaseButton = driver.rows._buttons[slot - 32] if slot >= 32 else driver._buttons[slot]
+	if button.get_class() != "BaseButton" or button.get_child_count(true) != 0: return "Unexpected journal button artwork"
 	var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 	var window: Window = session.root
 	Pointer._move(window, point)

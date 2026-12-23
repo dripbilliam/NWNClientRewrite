@@ -32,8 +32,8 @@ func setup(storage: String = "user://native-menu-layout.cfg", alloy := false) ->
 		configure("Journal", "journal", Vector2(250, 100), storage)
 		navigation = HBoxContainer.new(); content.add_child(navigation)
 	for index in 4:
-		var button: Button = HudButton.new() if alloy else Button.new()
-		if not alloy: button.text = ["Quests", "Completed", "Notes", "Messages"][index]
+		var button: BaseButton = HudButton.new() if alloy else Button.new()
+		if not alloy: (button as Button).text = ["Quests", "Completed", "Notes", "Messages"][index]
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func(): choose(index))
 		navigation.add_child(button)

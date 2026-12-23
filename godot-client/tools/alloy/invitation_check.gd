@@ -82,9 +82,10 @@ func _presented(native: Dictionary, notice: Dictionary, held: bool) -> bool:
 	for b in native.buttons:
 		var slot := int(b.slot)
 		if b.slot != slot or not driver._buttons.has(slot): return false
-		var control: Button = driver._buttons[slot]
+		var control: BaseButton = driver._buttons[slot]
 		if not b.enabled or b.recipe < 0 or control.disabled or not control.is_visible_in_tree() \
-				or not control.text.is_empty() or control.icon != null or skin.frame.button_geometry.has(control.get_instance_id()): return false
+				or control.get_class() != "BaseButton" or control.get_child_count(true) != 0 \
+				or skin.frame.button_geometry.has(control.get_instance_id()): return false
 		if held and b.slot == 0 and (b.clip != "down" or not control.is_pressed()): return false
 	for label in native.labels:
 		if label.labelRef != LABELS.get(int(label.slot),-1) or label.vertices <= 0: return false
@@ -254,7 +255,7 @@ func _preference() -> bool:
 	if not folder.contains("/players-trials/") or path != folder.path_join("native-options.cfg"): return false
 	var config := ConfigFile.new()
 	if config.load(path) != OK or config.get_value("graphics.movies.intro","enabled",true) != false: return false
-	var checkbox: Button = driver._buttons[3]
+	var checkbox: BaseButton = driver._buttons[3]
 	var point := checkbox.get_global_transform_with_canvas() * (checkbox.size * 0.5)
 	Pointer._move(window,point)
 	if window.gui_get_hovered_control() != checkbox or driver.pick(point) != 3: return false
@@ -291,7 +292,7 @@ func _press(slot: int, hold: bool) -> bool:
 		evidence.windows.back().pressed = "escape"
 		preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
 		return error.is_empty()
-	var control: Button = driver._buttons[slot]
+	var control: BaseButton = driver._buttons[slot]
 	var at := control.get_global_transform_with_canvas() * (control.size * 0.5)
 	Pointer._move(window,at)
 	if control.disabled or driver.pick(at) != slot or window.gui_get_hovered_control() != control \

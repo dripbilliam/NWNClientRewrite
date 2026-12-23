@@ -31,7 +31,7 @@ var layout_ready:=false
 var closed:=false
 var failure:=""
 var labels: Dictionary={}
-var footer: Button
+var footer: BaseButton
 var window_height:=468.0
 var hud_height := -1.0
 var hud_height_baseline := 468.0

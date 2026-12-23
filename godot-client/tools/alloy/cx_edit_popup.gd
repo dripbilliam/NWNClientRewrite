@@ -161,7 +161,7 @@ func _publish(generation: int) -> String:
 func _controls() -> Array:
 	return [0, 1, 3]
 
-func _bind_action(button: Button, slot: int) -> void:
+func _bind_action(button: BaseButton, slot: int) -> void:
 	button.pressed.connect(_submit.bind(slot == 0, view))
 
 func _open(generation: int) -> String:

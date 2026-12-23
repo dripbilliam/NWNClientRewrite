@@ -252,6 +252,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'party_lifetime_check' 'Alloy party lifetime PASS'
             Invoke-AlloyClientCheck 'menu_input_check' 'failures []'
             Invoke-AlloyClientCheck 'spellbook_options_check' 'Spellbook options ownership verified'
+            Invoke-AlloyClientCheck 'hud_strip_inputs_check' 'HUD strip inputs verified (CPU only)'
             Invoke-AlloyClientCheck 'information_scope_test' '"success":true'
             Invoke-AlloyClientCheck 'dm_scene_inputs_check' 'Alloy DM scene command gates verified'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'

@@ -86,7 +86,7 @@ func _peer(current: Dictionary, own: bool, incoming: bool, held: bool) -> bool:
 			if button.clip not in ["uncheckedup","hilite"]: return false
 		elif button.clip != ("up" if enabled else "disabled"): return false
 	for button in driver.rows._buttons:
-		if button.disabled or not button.is_visible_in_tree() or button.text != "" or button.icon != null \
+		if button.disabled or not button.is_visible_in_tree() or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
 				or skin.frame.button_geometry.has(button.get_instance_id()): return false
 	evidence.playerId = row.playerId
 	evidence.objectId = row.objectId
@@ -135,7 +135,7 @@ func _settle(phase: String, own := true, incoming := true) -> bool:
 func _press(slot: int, hold := false) -> bool:
 	if not _current() or not error.is_empty() or not driver.current_record(skin.panel.view_id) \
 			or driver.view != evidence.windows.back().native.view or not skin.pending.is_empty(): return false
-	var target: Button = driver.rows._buttons[slot-32] if slot >= 32 else driver._buttons[slot]
+	var target: BaseButton = driver.rows._buttons[slot-32] if slot >= 32 else driver._buttons[slot]
 	var point := target.get_global_transform_with_canvas() * (target.size * Vector2(0.25 if slot == 32 else 0.5, 0.5))
 	Pointer._move(window, point)
 	if target.disabled or not target.is_visible_in_tree() or window.gui_get_hovered_control() != target or driver.pick(point) != slot \
