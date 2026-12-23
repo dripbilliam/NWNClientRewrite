@@ -424,7 +424,7 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 				return false
 			raster = bundle.textures[texture_name]
 		var keyhole := stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index] == 0)
-		var material := _source_material(shared_pool, row, raster, bundle, keyhole)
+		var material: Material = shared_pool.material(row, raster, true) if keyhole else shared_pool.material(row, raster)
 		if material == null: failure = shared_pool.failure; mesh.free(); return false
 		mesh.material_override = material
 		if actor_alpha != null:
@@ -442,11 +442,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	if not native and row.has("skin"): binding.skin = skin_source(row, model_index, index)
 	bindings.append(binding)
 	return true
-
-func _source_material(pool, row: Dictionary, raster: Dictionary, bundle: Dictionary, keyhole: bool) -> Material:
-	if row.has("enhanced_material"):
-		return pool.material(row, raster, keyhole, {}, bundle.get("enhanced_material_textures", {}))
-	return pool.material(row, raster, true) if keyhole else pool.material(row, raster)
 
 func _stamp_flexible_mesh(mesh: MeshInstance3D, data: Dictionary, parts: Array) -> void:
 	const FlexibleWind = preload("res://systems/native_render/flexible_mesh_wind.gd")

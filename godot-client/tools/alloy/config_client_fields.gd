@@ -105,7 +105,6 @@ func _visuals(f: Fields, p: Options) -> void:
 	f.number("atmosphere_distance", "Outdoor atmosphere distance", p.atmosphere_distance,
 		Options.ATMOSPHERE_MIN_DISTANCE, Options.ATMOSPHERE_MAX_DISTANCE, 1, no_atmosphere)
 	f.add("focused_fixture_lights", "Focused fixture lights", "check", p.focused_fixture_lights, not p.focused_fixture_lights_available)
-	f.choice("material_detail", "Enhanced material shading", p.material_detail, Layout.CHOICES.material_detail, not p.material_detail_available)
 	f.number("grass_density_scale", "Grass density", p.grass_density_scale, 0, 4, 0.05, not p.stock_grass_available)
 	f.number("grass_wind_scale", "Grass wind", p.grass_wind_scale, 0, 4, 0.05, not p.stock_grass_available)
 	f.add("grass_character_parting", "Grass parts around characters", "check", p.grass_character_parting, not p.stock_grass_available)

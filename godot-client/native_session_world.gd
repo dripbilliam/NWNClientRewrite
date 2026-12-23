@@ -10,7 +10,6 @@ const SoundOptions := preload("res://systems/native_data/sound_options.gd")
 const MainMenu=preload("res://systems/native_main_menu.gd")
 const HudLayoutStore = preload("res://systems/native_data/hud_layout_profile.gd")
 const LoadingScreen=preload("res://systems/native_loading_screen.gd")
-const MaterialDetail := preload("res://systems/native_render/material_detail_state.gd")
 const ParticleKernel=preload("res://systems/native_render/particle_kernel.gd")
 const Facelifts=preload("res://systems/native_data/stock_facelifts.gd")
 const SQLiteTrace=preload("res://systems/native_data/nwsync_reader.gd")
@@ -178,7 +177,6 @@ func configure_area_environment() -> void:
 	if is_instance_valid(render_settings):
 		apply_atmosphere()
 		apply_flexible_mesh_wind()
-		apply_material_detail(render_settings.material_detail)
 	environment.direction_calendar_source = direction_calendar_snapshot.bind(
 		weakref(environment), weakref(world), epoch)
 
@@ -239,13 +237,6 @@ func native_world_catalog_ready() -> void:
 func apply_flexible_mesh_wind() -> void:
 	if is_instance_valid(world) and is_instance_valid(render_settings):
 		world.set_flexible_mesh_wind(render_settings.flexible_mesh_wind_available and render_settings.flexible_mesh_wind_enabled, camera)
-
-func apply_material_detail(value: int) -> void:
-	var effective := value if render_settings.material_detail_available else MaterialDetail.ORIGINAL
-	MaterialDetail.set_quality(effective)
-	if is_instance_valid(world):
-		world.set_material_screen_reflections(effective == MaterialDetail.SCREEN_SPACE_REFLECTIONS, camera)
-		world.set_material_reflection_probe(effective >= MaterialDetail.LOCAL_REFLECTIONS)
 
 func apply_atmosphere() -> void:
 	if (not is_instance_valid(environment) or not is_instance_valid(world) or world.closed or world.retiring
@@ -1116,10 +1107,6 @@ func run() -> void:
 	render_settings.flexible_mesh_wind_available = (render_settings.creature_wind_available
 		and RenderingServer.get_rendering_device() != null)
 	render_settings.flexible_mesh_wind_changed.connect(apply_flexible_mesh_wind)
-	render_settings.material_detail_available = false
-	render_pool.material_detail_supported = render_settings.material_detail_available
-	render_settings.material_detail_changed.connect(apply_material_detail)
-	apply_material_detail(render_settings.material_detail)
 	render_settings.visible_creature_wind_available = (not _visibility_only_clock and render_settings.creature_wind_available
 		and native_clock_runtime != null and native_clock_runtime.ready)
 	render_settings.creature_wind_changed.connect(func(mode: int):

@@ -1977,11 +1977,12 @@ func _process(_delta: float) -> void:
 				return
 			if not world.get_meta("alloy_world_output", false) or "particle_stream_group" in world or "particle_metrics" in world \
 					or world.has_meta("native_particle_collision") or world.has_meta("native_particle_stream_group") \
-					or is_instance_valid(world.model_environment) or "gamma_controller" in session \
+					or "model_environment" in world or "gamma_controller" in session \
 					or world.has_meta("native_point_shadow_budget") or "stock_grass_source_requested" in world \
 					or "stock_grass_world" in world or world.has_method("grass_parting_roots") \
-					or is_instance_valid(world.material_reflection_probe) \
-					or world.material_screen_reflections != null:
+					or "material_reflection_probe" in world or "material_screen_reflections" in world or "_material_screen_camera" in world \
+					or world.has_method("set_material_reflection_probe") or world.has_method("set_material_screen_reflections") \
+					or world.has_method("_sync_material_screen_probe") or world.has_method("_material_reflection_focus"):
 				_fail("Duplicate world renderer resources in the Alloy session")
 				return
 			for id in world.motion.objects:

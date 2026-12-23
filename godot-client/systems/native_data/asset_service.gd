@@ -1240,28 +1240,11 @@ func _publish_enhanced_material_sources(job: Dictionary, result: Dictionary) -> 
 			or job.options.has("gui_texture_info") or not job.options.get("texture_overrides", {}).is_empty() \
 			or job.catalog.recording != null or not result.get("value") is Dictionary:
 		return
-	var reader = job.catalog
-	var binding := EnhancedMaterialSource.read(result.value, result.get("textures", {}), reader,
-		func(name: String) -> Dictionary: return _enhanced_material_raster(reader, job, name))
+	var binding := EnhancedMaterialSource.watch_sources(result.value, result.get("textures", {}), job.catalog)
 	if binding.is_empty():
 		return
 	result.value = binding.model
-	result.enhanced_material_textures = binding.textures
 	result.enhanced_material_identity = binding.identity
-	var dependencies: Array = result.get("dependencies", []).duplicate()
-	dependencies.append_array(binding.dependencies)
-	result.dependencies = dependencies
-
-func _enhanced_material_raster(reader, job: Dictionary, name: String) -> Dictionary:
-	if reader.has_resource(name, 2022):
-		var txi: PackedByteArray = reader.get_resource(name, 2022)
-		if not reader.failure.is_empty():
-			return {}
-		var attributes := TextureController.parse_txi(txi)
-		if attributes.cube or not attributes.controller.is_empty():
-			return {}
-	return model_raster(reader, job, name, false).get("raster", {})
-
 func bundle_content(result: Dictionary) -> Dictionary:
 	var content: Dictionary={}
 	for field in ["value","sha256","animation_sources","animation_view_identity","textures","dependencies","missing_textures","prework_inputs",ALLOY_ACTOR_MATERIALS,ALLOY_STATIC_GEOMETRY]:

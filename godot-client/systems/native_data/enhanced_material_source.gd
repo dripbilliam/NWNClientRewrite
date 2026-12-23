@@ -1,13 +1,12 @@
 extends RefCounted
-# Optional channels for the ordinary native material. This parser does not
-# replace the stock generic MTR program, texture overrides, or alpha policy.
+# Keep file names for the development reload watcher. CX resolves and
+# owns the images and material parameters used for drawing.
 const Digest = preload("res://systems/native_data/prepared_cache.gd")
-const REVISION := "authored-enhanced-material-v1"
+const REVISION := "watched-material-sources-v1"
 const MAX_MATERIAL_BYTES := 65536
 const MAP_SLOTS := {2: "spec", 3: "roughness", 5: "emissive", 11: "orm"}
 const MAP_PROGRAMS := ["vslit_nm/fslit_nm", "vslit_sm_nm/fslit_sm_nm"]
 const PLAIN_PROGRAMS := ["vslit/fslit", "vslit_sm/fslit_sm"]
-const MAP_HINTS := ["normalandspecmapped", "normalandtangents", "normaltangents"]
 const SCALAR_FIELDS := {
 	"specularity": "specularity", "roughness": "roughness", "metallicness": "metallicness",
 	"cxroughness": "cx_roughness", "cxmetallic": "cx_metallic", "cxemissivestrength": "cx_emissive_strength",
@@ -15,14 +14,9 @@ const SCALAR_FIELDS := {
 const RASTER_FORMATS := ["rgba8", "dxt1_rgb", "dxt1_rgba", "dxt3", "dxt5"]
 
 
-static func read(model: Dictionary, primary_rasters: Dictionary, catalog, raster_for: Callable) -> Dictionary:
+static func watch_sources(model: Dictionary, primary_rasters: Dictionary, catalog) -> Dictionary:
 	var materials: Dictionary = {}
-	var resolved_maps: Dictionary = {}
-	var texture_records: Dictionary = {}
-	var used_sources: Dictionary = {}
-	var bindings: Dictionary = {}
 	var watched_sources: Dictionary = {}
-	var dependencies: Array = []
 	var parts: Array = model.get("nodes", [])
 	var prior_failure: String = catalog.failure
 	for index in parts.size():
@@ -53,57 +47,21 @@ static func read(model: Dictionary, primary_rasters: Dictionary, catalog, raster
 		var material: Dictionary = materials[source]
 		if material.is_empty() or material.get("bitmap", bitmap) != bitmap:
 			continue
-		var maps: Dictionary = {}
-		var use_map_slots := _has_map_stage(part, material)
 		var watched_rasters := PackedStringArray()
 		for role: String in material.maps:
-			if role != "orm" and not use_map_slots:
-				continue
 			var name: String = material.maps[role]
 			if not watched_rasters.has(name): watched_rasters.append(name)
-			if not resolved_maps.has(name):
-				catalog.failure = ""
-				var raster: Dictionary = raster_for.call(name)
-				resolved_maps[name] = raster if catalog.failure.is_empty() and _raster_supported(raster) else {}
-				catalog.failure = prior_failure
-			var raster: Dictionary = resolved_maps[name]
-			if raster.is_empty():
-				continue
-			var texture_key := role + ":" + str(raster.sha256)
-			var map := {"texture_key": texture_key, "resource": name, "sha256": str(raster.sha256)}
-			maps[role] = map
-			if not texture_records.has(texture_key):
-				texture_records[texture_key] = raster
-				dependencies.append({"name": name, "role": "enhanced_material_" + role, "sha256": map.sha256})
 		watched_sources[index] = {"source":source, "rasters":watched_rasters}
-		var factors: Dictionary = material.factors.duplicate()
-		if not maps.has("orm"):
-			factors.erase("cx_orm")
-		if not maps.has("emissive"):
-			factors.erase("cx_emissive_strength")
-		if maps.is_empty() and factors.is_empty():
-			continue
-		if not used_sources.has(source):
-			used_sources[source] = true
-			dependencies.append({"name": source, "role": "enhanced_material_source", "sha256": material.sha256})
-		var identity := Digest.digest(var_to_bytes([REVISION, source, material.sha256, maps, factors]))
-		bindings[index] = {"identity": identity, "source": source, "material_sha256": material.sha256,
-			"maps": maps, "factors": factors}
 	catalog.failure = prior_failure
 	if watched_sources.is_empty():
 		return {}
 	var candidate := model.duplicate()
 	candidate.nodes = parts.duplicate()
-	var identities: Dictionary = {}
 	for index: int in watched_sources:
 		var row: Dictionary = parts[index].duplicate()
 		row.enhanced_material_sources = watched_sources[index]
-		if bindings.has(index): row.enhanced_material = bindings[index]
 		candidate.nodes[index] = row
-		if bindings.has(index): identities[index] = row.enhanced_material.identity
-	candidate.enhanced_material_parts = identities
-	return {"model": candidate, "textures": texture_records, "dependencies": dependencies,
-		"identity": Digest.digest(var_to_bytes([REVISION, identities, watched_sources]))}
+	return {"model": candidate, "identity": Digest.digest(var_to_bytes([REVISION, watched_sources]))}
 
 
 static func parse(bytes: PackedByteArray, strict := false) -> Dictionary:
@@ -175,19 +133,6 @@ static func _resref(name: String) -> bool:
 		if not (code == 95 or (code >= 48 and code <= 57) or (code >= 97 and code <= 122)):
 			return false
 	return true
-
-
-static func _has_map_stage(part: Dictionary, material: Dictionary) -> bool:
-	if material.program in MAP_PROGRAMS:
-		return true
-	if material.program in PLAIN_PROGRAMS:
-		return false
-	var mesh: Dictionary = part.mesh
-	var hint: int = mesh.get("static_light_hint", 0)
-	if hint != 0:
-		return hint in [2, 3]
-	var node_hint := str(part.get("properties", {}).get("renderhint", "")).to_lower()
-	return node_hint in MAP_HINTS or (node_hint.is_empty() and material.hint in MAP_HINTS)
 
 
 static func _raster_supported(record: Dictionary) -> bool:

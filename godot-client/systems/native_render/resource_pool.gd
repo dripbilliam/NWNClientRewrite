@@ -190,7 +190,6 @@ var native_surface_output:=false # Research carrier, never selected implicitly.
 var _stock_vertex_scene: Dictionary={}
 var _stock_legacy_mapped: Dictionary={}
 var _stock_quality_materials: Dictionary[int,WeakRef]={}
-var material_detail_supported := false
 var _stock_quality_mode:=2
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 var picking := false
@@ -975,12 +974,10 @@ func stock_normal_binding(part: Dictionary,textures: Dictionary,_stock_keyhole_t
 		binding.reflection_texture=environment
 	return binding
 
-func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={},
-		enhanced_textures: Dictionary={}) -> Material:
-	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal,enhanced_textures)
+func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
+	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal)
 	Timing.finish("publication_material_cpu_ms",began);return result
-func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={},
-		enhanced_textures: Dictionary={}) -> Material:
+func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
 	if not main_thread(): return null
 	var sampler := Anisotropy.filter_for_raster(texture_filter,raster)
 	var opacity := clampf(float(part.get("alpha",1)),0,1); var data: Dictionary = part.mesh
@@ -1021,12 +1018,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		key+="|stock-normal-map:"+JSON.stringify([source.material_sha256,source.normal_sha256,stock_normal.filter])
 		if stock_normal.has("reflection"): key+="|stock-combined-map:"+source.txi_sha256
 	var quality:=2 if stock_vertex_light.is_empty() and stock_normal.is_empty() else _stock_quality_mode
-	var detail_sources := {}
-	if (material_detail_supported and native_standard and native_lighting and not unshaded and not uses_godot_surface
-		and quality > 0 and garment_blend != "additive" and not part.has("stock_bumpy_shiny_identity")):
-		# Mapped stock variants can also declare separate specular or roughness channels.
-		detail_sources = _material_detail_sources(part, enhanced_textures, reflection.is_empty())
-		if not detail_sources.is_empty(): key += "|detail:" + str(detail_sources.identity)
 	var shiny_water: Dictionary=raster.get("stock_bumpy_shiny",{})
 	if not shiny_water.is_empty():
 		if not part.has("stock_bumpy_shiny_identity") or shiny_water.identity!=part.stock_bumpy_shiny_identity:shiny_water={}
@@ -1039,8 +1030,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	# Keep the previous material identity on branches with no RGB mix consumer.
 	if keyhole:
 		key+="|keyhole:"+Keyhole.source_identity()
-	if material_detail_supported:
-		key += "|probe-supported"
 	if materials.has(key):
 		if raster.get("stock_environment_marked",false):
 			var existing:=_environment_image(str(raster.sha256))
@@ -1061,7 +1050,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		var garment_shader: Dictionary={} if garment_blend.is_empty() else {"blend":garment_blend,"godot_shading":godot_garment_shading,"authored_transparency":authored_transparency}
 		if (native_standard or uses_godot_surface) and not reflection.is_empty():
 			reflection_texture=stock_normal.reflection_texture if stock_normal.has("reflection_texture") else garment_reflection(reflection)
-		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal,_bind_material_detail(detail_sources),material_detail_supported)
+		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal)
 		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
 		if not stock_vertex_light.is_empty() or not stock_normal.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
 		bind_bumpy_shiny_companion(corrected,shiny_water)
@@ -1094,40 +1083,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	bind_bumpy_shiny_companion(published,shiny_water)
 	retain("material",materials,key,published,maximum_materials); stats.materials_created += 1
 	return published
-# An optional map never turns a valid original material into a load failure.
-func _material_detail_sources(part: Dictionary, textures: Dictionary, allow_probe: bool) -> Dictionary:
-	var authored: Dictionary = part.get("enhanced_material", {})
-	if authored.is_empty():
-		return {}
-	var maps := {}
-	for role in authored.get("maps", {}):
-		var entry: Dictionary = authored.maps[role]
-		var raster: Dictionary = textures.get(entry.get("texture_key", ""), {})
-		if not raster.is_empty() and raster.get("sha256", "") == entry.get("sha256", "") and str(raster.get("error", "")).is_empty():
-			maps[StringName(role)] = raster
-	var factors: Dictionary = authored.get("factors", {})
-	var physical: bool = factors.has("cx_metallic") or factors.has("cx_roughness") or (factors.get("cx_orm", false) and maps.has(&"orm"))
-	var gloss := maps.has(&"spec") or maps.has(&"roughness") or factors.has("specularity") or factors.has("roughness")
-	var probe := allow_probe and (gloss or physical)
-	if maps.is_empty() and factors.is_empty() and not probe:
-		return {}
-	return {"identity": [authored.get("identity", ""), maps.keys(), probe], "maps": maps, "factors": factors, "probe": probe}
-
-func _bind_material_detail(sources: Dictionary) -> Dictionary:
-	if sources.is_empty():
-		return {}
-	var maps := {}
-	var original_failure := failure
-	for role in sources.maps:
-		var uploaded := texture(sources.maps[role])
-		if uploaded != null:
-			maps[role] = uploaded
-	failure = original_failure
-	var factors: Dictionary = sources.factors
-	if maps.is_empty() and factors.is_empty() and not sources.probe:
-		return {}
-	return {"maps": maps, "factors": factors, "probe": sources.probe}
-
 func bind_bumpy_shiny_companion(material: Material, binding: Dictionary) -> void:
 	if binding.is_empty():return
 	var cube:=garment_reflection(binding.cube_resource) as Cubemap

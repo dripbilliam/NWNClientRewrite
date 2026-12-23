@@ -84,8 +84,13 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 		if not error.is_empty() or stream.alloy_tiles_ready: break
 		error = stream.publish_alloy_tiles(generation)
 	if not _check(error.is_empty() and stream.alloy_tiles_ready, "installed grid " + name + " " + error): return false
-	if not _check(not is_instance_valid(stream.get_parent().model_environment) and stream.assets.serial == 0
-			and stream.instances.is_empty() and stream.requests.is_empty(), "Godot environment or terrain work"): return false
+	var room := stream.get_parent()
+	if not _check("model_environment" not in room and "material_reflection_probe" not in room
+			and "material_screen_reflections" not in room and "_material_screen_camera" not in room
+			and not room.has_method("set_material_reflection_probe") and not room.has_method("set_material_screen_reflections")
+			and not room.has_method("_sync_material_screen_probe") and not room.has_method("_material_reflection_focus")
+			and stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty(),
+			"Godot environment or terrain work"): return false
 	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(stream.definition.area.Flags), 0, 0,
 			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
 	if not _check(error.is_empty(), "installed area lights " + error): return false

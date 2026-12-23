@@ -74,7 +74,6 @@ signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
 signal water_quality_changed
 signal flexible_mesh_wind_changed
-signal material_detail_changed(value: int)
 signal focused_fixture_lights_changed(enabled: bool)
 signal atmosphere_changed
 signal creature_environment_mapping_changed(enabled: bool)
@@ -182,7 +181,6 @@ const STOCK_CONFIG_KEYS := {
 	"grass_wind_scale": ["graphics.grass", "wind-scale"],
 	"grass_character_parting": ["graphics.grass", "character-parting"],
 	"flexible_mesh_wind_enabled": ["graphics.wind", "flexible-meshes"],
-	"material_detail": ["graphics.materials", "detail"],
 	"focused_fixture_lights": ["graphics.lighting", "focused-fixture-lights"],
 	"creature_environment_mapping": ["graphics.effects", "creature-environment-mapping"],
 	"creature_wind": ["graphics.creature-wind", "mode"],
@@ -345,8 +343,6 @@ var grass_wind_scale := 1.0
 var grass_character_parting := false
 var flexible_mesh_wind_enabled := false
 var flexible_mesh_wind_available := false
-var material_detail := 0
-var material_detail_available := false
 var focused_fixture_lights := false
 var focused_fixture_lights_available := false
 var creature_environment_mapping := true
@@ -613,8 +609,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	flexible_mesh_wind_enabled = saved_mesh_wind is bool and saved_mesh_wind
 	var saved_focused_fixtures: Variant = config.get_value("graphics.lighting", "focused-fixture-lights", false)
 	focused_fixture_lights = saved_focused_fixtures is bool and saved_focused_fixtures
-	var saved_material_detail: Variant = config.get_value("graphics.materials", "detail", 0)
-	material_detail = saved_material_detail if saved_material_detail is int and saved_material_detail in [0, 1, 2, 3] else 0
 	texture_animations_available = TextureCycleView.native_cycle_version() == 1 and TextureArturoView.native_version() == 1
 	if texture_animations_available:
 		_apply_texture_animations()
@@ -1421,7 +1415,6 @@ func stock_values() -> Dictionary:
 		"grass_wind_scale": grass_wind_scale,
 		"grass_character_parting": grass_character_parting,
 		"flexible_mesh_wind_enabled": flexible_mesh_wind_enabled,
-		"material_detail": material_detail,
 		"focused_fixture_lights": focused_fixture_lights,
 		"creature_environment_mapping": creature_environment_mapping,
 		"creature_wind": creature_wind_mode,
@@ -2162,17 +2155,6 @@ func _apply_focused_fixture_lights(enabled: bool) -> void:
 	focused_fixture_lights_changed.emit(enabled)
 	stock_values_changed.emit()
 
-func set_material_detail(value: int) -> void:
-	if not stock_edit_originals.is_empty() and material_detail_available and value in [0, 1, 2, 3]:
-		_apply_material_detail(value)
-
-func _apply_material_detail(value: int) -> void:
-	if material_detail == value:
-		return
-	material_detail = value
-	material_detail_changed.emit(value)
-	stock_values_changed.emit()
-
 static func _grass_scale(value: Variant, maximum: float) -> float:
 	return clampf(float(value), 0.0, maximum) if (value is float or value is int) and is_finite(value) else 1.0
 
@@ -2397,7 +2379,6 @@ func cancel_stock_edit() -> void:
 	_apply_grass_enhancements(stock_edit_originals.grass_density_scale, stock_edit_originals.grass_wind_scale,
 		stock_edit_originals.grass_character_parting)
 	_apply_flexible_mesh_wind(stock_edit_originals.flexible_mesh_wind_enabled)
-	_apply_material_detail(stock_edit_originals.material_detail)
 	_apply_focused_fixture_lights(stock_edit_originals.focused_fixture_lights)
 	var restore_postprocess := false
 	for field: String in PostprocessPreferences.ROWS:

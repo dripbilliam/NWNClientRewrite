@@ -39,9 +39,6 @@ var owns_pool:=true
 var stock_legacy_mapped_bake_pilot:=false
 var recover_invalid_visuals := false
 var flexible_mesh_wind: Node
-var material_reflection_probe: Node
-var material_screen_reflections: CompositorEffect
-var _material_screen_camera: Camera3D
 var point_wind
 var _creature_wind_configured := false
 var _creature_wind_mode := CreatureWind.DEFAULT_MODE
@@ -132,7 +129,6 @@ var controlled_id:=-1
 var entry_terrain_published:=false
 var entry_player_placed:=false
 var focus_lighting
-var model_environment
 var placeable_lights
 var base_draw_merge
 var base_draw_merge_enabled:=OS.get_cmdline_user_args().has("--base-scenery-draw=merged")
@@ -396,7 +392,6 @@ func configure_stock_model_lod(preferences: Callable) -> void:
 	set_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE, preferences)
 
 func _terrain_definition_ready(value: Dictionary) -> void:
-	if is_instance_valid(model_environment): model_environment.receive_definition(value)
 	surface=Surface.new(); add_child(surface); surface.configure(catalog,value,cache_path)
 	if has_priority_origin: surface.set_priority_origin(priority_origin)
 	motion.height_query=surface.height
@@ -428,10 +423,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	border_disabled=border_disabled_from_network(area)
 	if is_instance_valid(point_wind): point_wind.set_area(area.get("fields",{}))
 	opened_at=Time.get_ticks_usec()
-	if not get_meta(&"alloy_world_output", false):
-		model_environment=preload("res://systems/native_render/model_environment.gd").new()
-		add_child(model_environment)
-		model_environment.configure(catalog,pool)
 	var stock_legacy_mapped_bound: bool = not get_meta(&"alloy_world_output", false) and stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
 	pool.bind_creature_environment_mapping_service(references.assets)
@@ -1361,55 +1352,6 @@ func set_flexible_mesh_wind(enabled: bool, camera: Camera3D = null) -> void:
 	add_child(flexible_mesh_wind)
 	flexible_mesh_wind.configure(self, camera)
 	flexible_mesh_wind.set_enabled(true)
-
-func set_material_reflection_probe(enabled: bool) -> void:
-	# The probe owns a separate SubViewport sharing this world. Disabling
-	# the main viewport's 3D draws alone cannot prevent its six captures.
-	if not enabled or get_meta("alloy_world_output", false):
-		if is_instance_valid(material_reflection_probe):
-			material_reflection_probe.close()
-			material_reflection_probe.queue_free()
-			material_reflection_probe = null
-		return
-	if closed or retiring or is_instance_valid(material_reflection_probe) or get_world_3d() == null:
-		return
-	material_reflection_probe = preload("res://systems/native_render/material_reflection_probe.gd").new()
-	add_child(material_reflection_probe)
-	material_reflection_probe.configure(self, _material_reflection_focus, pool.native_surface_output)
-	material_reflection_probe.probe_updated.connect(_sync_material_screen_probe)
-
-func set_material_screen_reflections(active: bool, view: Camera3D = null) -> void:
-	const Effects := preload("res://systems/native_render/camera_effects.gd")
-	const ScreenReflections := preload("res://systems/native_render/material_screen_reflections.gd")
-	var wanted: bool = active and is_instance_valid(view) and not closed and not retiring and not get_meta("alloy_world_output", false)
-	if material_screen_reflections != null:
-		if wanted and _material_screen_camera == view:
-			return
-		if is_instance_valid(_material_screen_camera):
-			Effects.remove(_material_screen_camera, material_screen_reflections)
-		material_screen_reflections.close()
-		material_screen_reflections = null
-		_material_screen_camera = null
-	if wanted:
-		material_screen_reflections = ScreenReflections.new()
-		material_screen_reflections.display_color = pool.native_surface_output
-		material_screen_reflections.set_quality(3)
-		_material_screen_camera = view
-		_sync_material_screen_probe()
-		Effects.install(view, material_screen_reflections)
-
-func _sync_material_screen_probe() -> void:
-	if material_screen_reflections != null:
-		const State := preload("res://systems/native_render/material_detail_state.gd")
-		material_screen_reflections.set_probe(State.probe_sample())
-
-func _material_reflection_focus() -> Variant:
-	if not ready_for_control():
-		return null
-	var actor: Node3D = instances.get(controlled_id)
-	if not is_instance_valid(actor) or not actor.visible:
-		return null
-	return actor.global_position + Vector3.UP * 2.15
 
 func _animate_creature_wind() -> void:
 	if _creature_wind_order.is_empty() or not is_instance_valid(point_wind) or point_wind.closed:
@@ -2994,14 +2936,11 @@ func worker_tasks() -> Array:
 func begin_retirement() -> void:
 	cancel_received_snapshot()
 	preload("res://systems/native_render/native_surface_state.gd").retire(self)
-	if is_instance_valid(model_environment): model_environment.close()
 	if is_instance_valid(borders):borders.begin_retirement()
 	if closed or retiring: return
 	var began:=FrameProfile.begin()
 	retiring=true
 	alloy_creature_models.clear()
-	set_material_screen_reflections(false)
-	set_material_reflection_probe(false)
 	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
@@ -3075,7 +3014,6 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.effects=effects.sample() if is_instance_valid(effects) else {}
 	state.focus_lighting=focus_lighting.snapshot() if is_instance_valid(focus_lighting) else {}
 	state.render_core_counters=preload("res://systems/native_render/native_feature_report.gd").feature_totals()
-	state.model_environment=model_environment.snapshot() if is_instance_valid(model_environment) else {}
 	state.placeable_lights=placeable_lights.snapshot() if is_instance_valid(placeable_lights) else {}
 	FrameProfile.finish("snapshot_combat_effects",snapshot_began); snapshot_began=FrameProfile.begin()
 	state.static_collision_index=static_collision_index.snapshot()
@@ -3104,10 +3042,6 @@ func snapshot(details: bool=true) -> Dictionary:
 	FrameProfile.finish("snapshot_preparation_cache",snapshot_began)
 	if is_instance_valid(surface): state.errors.append_array(surface.stats.errors)
 	state.merge({"area_id":area_id,"generation":generation,"controlled_id":controlled_id,"entities":instances.size(),"hidden":hidden.size(),"desired":desired.size(),"pending_batches":batches.size(),"admission_ready":ready_for_admission(),"ready":ready_for_control(),"terrain":terrain.snapshot() if is_instance_valid(terrain) else {},"pool":pool.snapshot(),"owns_pool":owns_pool,"native_rendering":true,"full_migration":false})
-	if is_instance_valid(material_reflection_probe):
-		state.material_reflection_probe = material_reflection_probe.status()
-	if material_screen_reflections != null:
-		state.material_screen_reflections = material_screen_reflections.snapshot()
 	state.area_border=borders.snapshot() if is_instance_valid(borders) else {"started":false,"enabled":tile_borders_enabled,"area_disabled":border_disabled}
 	return state
 func close() -> void:
@@ -3115,12 +3049,9 @@ func close() -> void:
 	cancel_received_snapshot()
 	if is_instance_valid(base_draw_merge):base_draw_merge.close()
 	preload("res://systems/native_render/native_surface_state.gd").retire(self)
-	if is_instance_valid(model_environment): model_environment.close()
 	if closed: return
 	closed=true
 	alloy_creature_models.clear()
-	set_material_screen_reflections(false)
-	set_material_reflection_probe(false)
 	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()

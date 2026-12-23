@@ -63,6 +63,7 @@ func _run() -> void:
 	seed.set_value("graphics.shadows", "forward-filter-quality", 3)
 	seed.set_value("graphics.shadows", "point-distance", 175.0)
 	seed.set_value("graphics.experimental", "render-grass-sorted", false)
+	seed.set_value("graphics.materials", "detail", 2)
 	seed.set_value("graphics.grass", "mode", Settings.StockGrass.FULL)
 	seed.set_value("graphics.grass", "render-distance", 2500.0)
 	seed.set_value("graphics.stats", "enabled", true)
@@ -103,6 +104,13 @@ func _run() -> void:
 			and not draft.setters.has("stock_grass_sorted") and not owner.stock_edit_originals.has("stock_grass_sorted")
 			and not Settings.StockGraphicsPresets.MEMBERS.has("graphics.experimental.render-grass-sorted"),
 			"Unsupported grass sorting still registered")
+	_expect(not fields.has("client/material_detail") and not fields.has("material_detail")
+			and not draft.defaults.has("material_detail") and not draft.setters.has("material_detail")
+			and not panel._client._actions.has("material_detail") and not Settings.STOCK_CONFIG_KEYS.has("material_detail")
+			and not owner.stock_edit_originals.has("material_detail") and "material_detail" not in owner
+			and "material_detail_available" not in owner and not owner.has_signal("material_detail_changed")
+			and not owner.has_method("set_material_detail") and not owner.has_method("_apply_material_detail"),
+			"Retired Godot material shading option still registered")
 	for key in ["stock_environment_shadows", "creature_shadow_detail"]:
 		_expect(not fields.has(key) and not draft.defaults.has(key) and not draft.setters.has(key)
 				and not owner.stock_edit_originals.has(key), "Retired shadow control " + key)
@@ -231,6 +239,7 @@ func _run() -> void:
 			and seed.get_value("graphics.weather-surfaces", "enabled", false)
 			and seed.get_value("graphics.weather-surfaces", "low-cost", false)
 			and seed.get_value("graphics.experimental", "render-grass-sorted", true) == false
+			and seed.get_value("graphics.materials", "detail", -1) == 2
 			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming")
 			and seed.get_value("graphics.shadows", "forward-filter-quality") == 3
 			and seed.get_value("graphics.shadows.environment", "enabled", true) == false

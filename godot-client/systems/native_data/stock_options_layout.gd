@@ -91,7 +91,6 @@ const DEFAULTS := {
 	"grass_wind_scale": 1.0,
 	"grass_character_parting": false,
 	"flexible_mesh_wind_enabled": false,
-	"material_detail": 0,
 	"graphics_statistics": false,
 	"debug_selector_visible": false,
 	"frame_limiter_enabled": WindowSettings.FRAME_LIMIT_DEFAULTS.frame_limiter_enabled,
