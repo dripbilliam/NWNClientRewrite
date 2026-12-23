@@ -88,6 +88,8 @@ const SETTINGS_VALUES := {
 	# Keep older preference bundles valid. These fields have no runtime effect.
 	"enhancements/backpack_search_enabled":"bool", "enhancements/continuous_backpack_enabled":"bool",
 	"enhancements/take_all_enabled":"bool",
+	"enhancements/nui_smooth_scroll":"bool", "enhancements/nui_visible_rows":"bool",
+	"enhancements/nui_clear_scrollbars":"bool",
 	"enhancements/overhead_enhancements_enabled":"bool",
 	"enhancements/spellbook_enhancements_enabled":"bool", "enhancements/quickcast_enabled":"bool",
 	"enhancements/quickcast_target_hints":"bool",

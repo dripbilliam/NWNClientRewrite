@@ -71,6 +71,18 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int NuiDebug(long connection, int enabled, int* count)
+    {
+        try
+        {
+            if (count == null) throw new ArgumentNullException(nameof(count));
+            *count = Nui(connection).PollBindDiagnostics(InputBit(enabled));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int ReadNuiEvent(long connection, nint context, delegate* unmanaged<nint, byte*, void> emit)
     {
         try

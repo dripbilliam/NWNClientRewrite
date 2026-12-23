@@ -53,7 +53,6 @@ signal chat_enhancements_changed
 signal detached_camera_changed(enabled: bool)
 signal reduced_flash_changed(enabled: bool)
 signal hilite_style_changed(style: String)
-signal nui_scrolling_changed
 signal window_appearance_requested
 signal development_assets_changed
 signal development_assets_status_changed(message: String)
@@ -478,9 +477,6 @@ var quickbar_scale: float=1.0
 var quickbar_lock_slots: bool=false
 var quickbar_position_locked: bool=false
 const CLIENT_FEATURE_TOGGLE_SECTIONS := {
-	"nui_smooth_scroll": "enhancements",
-	"nui_visible_rows": "enhancements",
-	"nui_clear_scrollbars": "enhancements",
 	"context_drawer_customization_enabled": "enhancements",
 	"context_drawer_hover_enabled": "enhancements",
 	"audio_crossfade_enabled": "enhancements",
@@ -505,9 +501,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 var development_assets_enabled := false
 var development_assets_folder := ""
 var development_assets_status := "Choose a local asset folder."
-var nui_smooth_scroll := false
-var nui_visible_rows := false
-var nui_clear_scrollbars := false
 var context_drawer_customization_enabled := false
 var context_drawer_hover_enabled := false
 var nearby_interaction_enabled := false
@@ -1846,7 +1839,6 @@ func set_log_debug_nui(enabled: bool) -> void:
 func apply_log_debug_nui(enabled: bool) -> void:
 	if log_debug_nui == enabled: return
 	log_debug_nui = enabled
-	preload("res://systems/native_data/nui_debug_log.gd").set_enabled(enabled)
 	stock_values_changed.emit()
 
 func set_stock_tracy_enabled(enabled: bool) -> void:
@@ -2593,7 +2585,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
-	if native_config and key in ["show_server_ping", "show_asset_streaming", "nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
+	if native_config and key in ["show_server_ping", "show_asset_streaming"]: return true
 	return alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
@@ -2601,8 +2593,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	set(key, enabled)
 	persist(key, enabled, CLIENT_FEATURE_TOGGLE_SECTIONS[key])
 	match key:
-		"nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars":
-			nui_scrolling_changed.emit()
 		"context_drawer_customization_enabled", "context_drawer_hover_enabled":
 			context_drawer_customization_changed.emit()
 		"detached_camera_enabled":

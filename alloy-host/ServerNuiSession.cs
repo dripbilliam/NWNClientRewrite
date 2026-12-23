@@ -122,6 +122,24 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
     }
 
+    // Debug Nui observes only this live connection. The CX policy may register
+    // its own names on first tick, so defer diagnostics until after that tick.
+    private List<(int Token, long Serial, string Name)>? _debugUpdates;
+    private int _unknownBindings;
+
+    internal int PollBindDiagnostics(bool enabled)
+    {
+        ObjectDisposedException.ThrowIf(_closed, this);
+        if (enabled != (_debugUpdates != null))
+        {
+            _debugUpdates = enabled ? [] : null;
+            foreach (var body in _windows.Values) body.Document.SetBindDiagnostics(enabled);
+        }
+        int count = _unknownBindings;
+        _unknownBindings = 0;
+        return enabled ? count : 0;
+    }
+
     internal void Receive(ReadOnlySpan<byte> json)
     {
         ObjectDisposedException.ThrowIf(_closed, this);
@@ -198,8 +216,10 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             foreach (var update in message.GetProperty("updates").EnumerateArray())
             {
                 var (owner, lifetime) = Identity(update);
-                Current(owner, lifetime)?.Document.Update(update.GetProperty("bind").GetString()!,
-                    update.GetProperty("value"));
+                if (Current(owner, lifetime) is not { } body) continue;
+                string name = update.GetProperty("bind").GetString()!;
+                body.Document.Update(name, update.GetProperty("value"));
+                _debugUpdates?.Add((owner, lifetime, name));
             }
             return;
         }
@@ -219,7 +239,11 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 if (_windows.Remove(token, out var old)) old.Dispose();
                 var window = new ServerNuiWindow(_owner.Live.Context, token, serial, id, json,
                     (body, close) => _outbound.Enqueue((token, serial, body, close)));
-                try { _windows.Add(token, new ServerNuiBody(window, _text, NextElement) { Retired = RetireInput }); }
+                try
+                {
+                    if (_debugUpdates != null) window.SetBindDiagnostics(true);
+                    _windows.Add(token, new ServerNuiBody(window, _text, NextElement) { Retired = RetireInput });
+                }
                 catch { window.Dispose(); throw; }
                 _lastSerial = serial;
                 break;
@@ -273,6 +297,13 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         Drain(catalog);
         foreach (var body in _windows.Values)
             body.Document.Tick();
+        if (_debugUpdates is { Count: > 0 } updates)
+        {
+            foreach (var (token, serial, name) in updates)
+                if (Current(token, serial) is { } live && !live.Document.HasDeclaredBind(name))
+                    ++_unknownBindings;
+            updates.Clear();
+        }
         RetireMenuPress(previous);
         Probe?.ReadBindings(_windows.Values);
     }
@@ -485,6 +516,8 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
             _windows.Clear();
             _incoming.Clear();
+            _debugUpdates = null;
+            _unknownBindings = 0;
             _outbound.Clear();
             try { NuiItemIcons.StopStandalone(_owner.Live.Context); }
             finally { _owner.Dispose(); }

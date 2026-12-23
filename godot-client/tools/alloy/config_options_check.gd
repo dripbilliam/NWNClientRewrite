@@ -74,6 +74,7 @@ func _run() -> void:
 		return
 	var owner := _settings(path, layout, false)
 	owner.set_stock_grass_available(true)
+	owner.set_log_debug_nui_available(true)
 	var panel := Config.new()
 	root.add_child(panel)
 	panel.setup(owner, layout)
@@ -95,6 +96,9 @@ func _run() -> void:
 			"number": _expect(row.value is float and row.step >= 0, "Invalid number " + row.id)
 			"action": pass
 			_: _expect(false, "Unknown setting " + row.id)
+	_expect(fields.has("log_debug_nui") and not fields.log_debug_nui.value, "Debug Nui should start disabled")
+	for obsolete in ["nui_clear_scrollbars", "nui_smooth_scroll", "nui_visible_rows"]:
+		_expect(not fields.has(obsolete) and not draft.setters.has(obsolete), "Retired renderer option " + obsolete)
 	_expect(not fields.has("stock_grass_sorted") and not draft.defaults.has("stock_grass_sorted")
 			and not draft.setters.has("stock_grass_sorted") and not owner.stock_edit_originals.has("stock_grass_sorted")
 			and not Settings.StockGraphicsPresets.MEMBERS.has("graphics.experimental.render-grass-sorted"),
@@ -176,7 +180,10 @@ func _run() -> void:
 	_expect(owner.stock_shadow_light_limit == 2 and FileAccess.get_file_as_bytes(path) == snapshot,
 			"Shadow edit was not staged")
 	_expect(owner.stock_shiny_water and not owner.block_gameplay_input_in_options, "Missing live draft")
+	panel._action("log_debug_nui", true)
+	_expect(owner.log_debug_nui, "Debug Nui was not staged")
 	draft.request_cancel()
+	_expect(not owner.log_debug_nui, "Debug Nui survived cancellation")
 	_expect(owner.stock_grass_mode == Settings.StockGrass.FULL and owner.stock_grass_distance == 2500.0
 			and owner.grass_density_scale == 1.0 and owner.grass_wind_scale == 1.0 and not owner.grass_character_parting,
 			"Cancelled grass settings leaked")

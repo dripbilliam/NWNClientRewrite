@@ -47,7 +47,6 @@ const ExamineContent=preload("res://systems/native_data/examine_content.gd")
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
 const SpeechText=preload("res://systems/native_data/ordinary_speech_text_receipt.gd")
 const ControlFonts=preload("res://systems/native_control_fonts.gd")
-const UiSkin=preload("res://systems/native_ui_skin.gd")
 const InventoryOwner=preload("res://systems/native_inventory.gd")
 var feedback=preload("res://systems/native_data/combat_feedback.gd").new()
 var script_floating
@@ -125,7 +124,7 @@ var quick_chat_talk_color:=ChatPreferences.TALK_COLOR
 var speech_text_revision:=-1
 var revision:=0
 var stats:={"messages":0,"speech":0,"dialogs":0,"examines":0,"stale_messages":0,"errors":[],"native_only":true,"full_ui_migration":false}
-func configure(source,install: String,cache_path: String,layout: String="user://native-menu-layout.cfg",custom_tlk: Dictionary={},language: String="en",nui_observer_version: int=0) -> void:
+func configure(source,install: String,cache_path: String,layout: String="user://native-menu-layout.cfg",custom_tlk: Dictionary={},language: String="en") -> void:
 	if alloy_party:
 		_alloy_tooltips=preload("res://systems/native_tooltip_router.gd").acquire(get_viewport())
 		_alloy_tooltips.bind_alloy(self)
@@ -184,7 +183,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	inventory=InventoryOwner.new(); add_child(inventory); inventory.configure(controls,catalog,cache_path,text,layout); inventory.request.connect(request.emit)
 	inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
 	inventory_windows=preload("res://systems/native_inventory_windows.gd").new(); add_child(inventory_windows); inventory_windows.configure(self,catalog,cache_path,layout)
-	skin_owner=ControlFonts.new() if alloy_party else UiSkin.new()
+	skin_owner=ControlFonts.new()
 	add_child(skin_owner)
 	skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme())
 	skin_owner.configure(catalog,cache_path)
@@ -207,9 +206,9 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,layout)
 	examine_skin=preload("res://tools/alloy/cx_examine.gd").new()
 	add_child(examine_skin); examine_skin.configure(self)
-	nui=preload("res://tools/alloy/cx_nui.gd").new() if alloy_party else preload("res://systems/native_nui.gd").new()
+	nui=preload("res://tools/alloy/cx_nui.gd").new()
 	add_child(nui)
-	nui.configure(self,nui_observer_version)
+	nui.configure(self)
 	nui.request.connect(request.emit)
 	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)

@@ -15,6 +15,8 @@ internal sealed class ServerNuiWindow : IDisposable
     private readonly Dictionary<string, JsonElement> _bindings = new(StringComparer.Ordinal);
     private readonly List<(string Name, string Json)> _updates = [];
     private readonly HashSet<string> _policyBinds = new(StringComparer.Ordinal);
+    private bool _diagnoseBinds;
+    private HashSet<string>? _declaredBinds;
     private Dictionary<string, JsonElement>? _targets;
     private readonly Dictionary<JsonElement, JsonElement> _replaced = [];
 
@@ -85,6 +87,97 @@ internal sealed class ServerNuiWindow : IDisposable
         return _policyBinds.Contains(bind);
     }
 
+    // Debug Nui observes names only. JsonWindow keeps a registered key even
+    // when the last referencing widget leaves the document.
+    internal void SetBindDiagnostics(bool enabled)
+    {
+        RequireLive();
+        if (_diagnoseBinds == enabled) return;
+        _diagnoseBinds = enabled;
+        if (!enabled) return;
+        _declaredBinds ??= new(StringComparer.Ordinal);
+        ObserveFields(_layout, "geometry", "resizable", "collapsed", "closable", "transparent", "border",
+            "accepts_input", "title", "foreground_color", "size_constraint", "edge_constraint", "font");
+        if (Headless) return;
+        // Each immutable fragment owns its original children. Visit the current
+        // replacements separately, including any admitted before logging began.
+        if (_layout.TryGetProperty("root", out var original) && !original.Equals(_root)) ObserveWidget(original);
+        ObserveWidget(_root);
+        foreach (var replacement in _replaced.Values) ObserveWidget(replacement);
+    }
+
+    internal bool HasDeclaredBind(string name)
+    {
+        RequireLive();
+        return _policyBinds.Contains(name) || _declaredBinds?.Contains(name) == true;
+    }
+
+    private void ObserveFields(JsonElement owner, params ReadOnlySpan<string> fields)
+    {
+        if (owner.ValueKind != JsonValueKind.Object) return;
+        foreach (string field in fields)
+            if (owner.TryGetProperty(field, out var property) && Text(property, "bind") is string bind)
+                _declaredBinds!.Add(bind);
+    }
+
+    // Only the stock typed property readers register binds. In particular,
+    // visibility and list row count do not gate the creation of observers.
+    private void ObserveWidget(JsonElement widget)
+    {
+        if (Text(widget, "type") is not string type) return;
+        switch (type)
+        {
+            case "group": case "row": case "col": case "spacer": case "movieplayer": break;
+            case "label": ObserveFields(widget, "text_valign", "text_halign", "value"); break;
+            case "text": case "progress": case "options": case "tabbar": case "color_picker":
+                ObserveFields(widget, "value"); break;
+            case "textedit": case "button_select": case "check": ObserveFields(widget, "label", "value"); break;
+            case "slider": case "sliderf": ObserveFields(widget, "step", "max", "value", "min"); break;
+            case "button": ObserveFields(widget, "label"); break;
+            case "button_image": ObserveFields(widget, "image_region", "label"); break;
+            case "combo": ObserveFields(widget, "elements", "value"); break;
+            case "image":
+                ObserveFields(widget, "image_region", "image_valign", "image_halign", "image_aspect", "value");
+                break;
+            case "chart":
+                if (widget.TryGetProperty("value", out var slots) && slots.ValueKind == JsonValueKind.Array)
+                    foreach (var slot in slots.EnumerateArray()) ObserveFields(slot, "legend", "color", "data");
+                break;
+            case "list":
+                ObserveFields(widget, "row_height", "row_count");
+                foreach (var cell in Template(widget, diagnostic: true)) ObserveWidget(cell);
+                break;
+            default: return;
+        }
+        ObserveFields(widget, "enabled", "visible", "tooltip", "disabled_tooltip", "encouraged",
+            "foreground_color", "font", "draw_list_scissor");
+        if (widget.TryGetProperty("draw_list", out var draws) && draws.ValueKind == JsonValueKind.Array)
+            foreach (var draw in draws.EnumerateArray()) ObserveDraw(draw);
+        // Construction visits all descriptors, even discarded group children.
+        if (widget.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
+            foreach (var child in children.EnumerateArray()) ObserveWidget(child);
+    }
+
+    private void ObserveDraw(JsonElement draw)
+    {
+        if (draw.ValueKind != JsonValueKind.Object || !draw.TryGetProperty("type", out var type) ||
+            type.ValueKind != JsonValueKind.Number || !type.TryGetDouble(out double kind)) return;
+        switch (kind)
+        {
+            case 0: ObserveFields(draw, "points"); break;
+            case 1: ObserveFields(draw, "a", "b", "ctrl0", "ctrl1"); break;
+            case 2: case 7: ObserveFields(draw, "rect"); break;
+            case 3: ObserveFields(draw, "c", "radius", "amin", "amax"); break;
+            case 4: ObserveFields(draw, "text", "font", "rect"); break;
+            case 5:
+                ObserveFields(draw, "image", "rect", "image_aspect", "image_halign", "image_valign", "image_region");
+                break;
+            case 6: ObserveFields(draw, "a", "b"); break;
+            default: return;
+        }
+        ObserveFields(draw, "enabled", "color", "fill", "line_thickness");
+    }
+
     internal JsonElement Value(JsonElement input, int index = -1)
     {
         RequireLive();
@@ -113,13 +206,15 @@ internal sealed class ServerNuiWindow : IDisposable
     }
 
     // Stock lists admit up to 16 template cells once, independently of row count.
-    private static IEnumerable<JsonElement> Template(JsonElement element)
+    private static IEnumerable<JsonElement> Template(JsonElement element, bool diagnostic = false)
     {
         if (Text(element, "type") != "list" || !element.TryGetProperty("row_template", out var cells)) yield break;
+        if (diagnostic && cells.ValueKind != JsonValueKind.Array) yield break;
         int count = Math.Min(16, cells.GetArrayLength());
         for (int i = 0; i < count; ++i)
         {
             var cell = cells[i];
+            if (diagnostic && cell.ValueKind == JsonValueKind.Array && cell.GetArrayLength() == 0) continue;
             yield return cell.ValueKind == JsonValueKind.Array ? cell[0] : cell;
         }
     }
@@ -185,6 +280,7 @@ internal sealed class ServerNuiWindow : IDisposable
             _replaced[group] = child;
         }
         RegisterTargets(child, true);
+        if (_diagnoseBinds) ObserveWidget(child);
     }
 
     internal void Event(string type, string element, int index = -1, object? payload = null)
@@ -232,6 +328,7 @@ internal sealed class ServerNuiWindow : IDisposable
         _updates.Clear();
         _bindings.Clear();
         _policyBinds.Clear();
+        _declaredBinds = null;
         _replaced.Clear();
         _targets?.Clear();
     }

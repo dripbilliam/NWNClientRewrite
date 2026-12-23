@@ -118,7 +118,7 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 		"Controls how bright scene colors fit the display range." if tone_mapping_available else unavailable_tone_mapping)
 	_rule(rules, "show_pregenerated", values.has("show_pregenerated"))
 	_rule(rules, "log_debug_nui", preferences.log_debug_nui_available,
-		"" if preferences.log_debug_nui_available else "Requires matching NUI observer support.")
+		"" if preferences.log_debug_nui_available else "Requires an active Alloy UI session.")
 	var tracy_available := preferences.stock_tracy_available
 	var tracy_hint := ("Applies after restarting. Connect to 127.0.0.1 with Tracy 0.13.0."
 		if tracy_available else "Requires a matching Tracy 0.13.0 engine for this client build.")

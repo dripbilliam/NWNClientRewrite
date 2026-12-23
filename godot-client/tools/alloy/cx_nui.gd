@@ -41,8 +41,12 @@ var _menu_keys := {}
 var _lost := false
 var _input_active := false
 
-func configure(ui, _version: int = 0) -> void:
+var _debug := false
+var _settings
+
+func configure(ui) -> void:
 	_ui = ui
+	_settings = ui.get_tree().get("render_settings")
 	_ui.mouse_cursor.cx_cursor = _cursor
 
 func _owner() -> int:
@@ -106,6 +110,14 @@ func pump(connection: int, ready: bool) -> String:
 	_connection = connection
 	_admitted = true
 	_can_send = ready
+	var logging: bool = is_instance_valid(_settings) and _settings.log_debug_nui
+	if logging or _debug:
+		var count: Variant = ClassDB.class_call_static(BACKEND, &"nui_debug", connection, int(logging))
+		if not count is int or count < 0:
+			_fail(count)
+			return _failure
+		_debug = logging
+		for _i in count: print("Debug Nui: unknown-bind")
 	for data in _before_device:
 		_deliver(data)
 		if not _failure.is_empty(): return _failure
@@ -287,6 +299,8 @@ func close() -> void:
 	_admitted = false
 	_can_send = false
 	_before_device.clear()
+	_settings = null
+	_debug = false
 	_keys.clear()
 	_menu_keys.clear()
 	_buttons.clear()

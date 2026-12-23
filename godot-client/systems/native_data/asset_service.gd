@@ -22,7 +22,6 @@ const GuiPalette=preload("res://systems/native_data/gui_palette_texture.gd")
 const ActorModel = preload("res://systems/native_data/actor_model.gd")
 const TileSurface = preload("res://systems/native_data/tile_surface.gd")
 const ObjectSurface = preload("res://systems/native_data/object_surface.gd")
-const UiSkin = preload("res://systems/native_data/ui_skin.gd")
 const FontData = preload("res://systems/native_data/font_data.gd")
 const WaveData = preload("res://systems/native_data/wave_data.gd")
 const SoundSet = preload("res://systems/native_data/sound_set.gd")
@@ -177,7 +176,7 @@ func _record_emitter_inputs(result: Dictionary) -> void:
 func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
-	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "programmed-material", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "nui-skin-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
+	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "programmed-material", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
 	if pending.size() + running.size() >= maximum_pending: failure = "Native asset queue is full"; return -1
 	var owned_options:=options.duplicate(true)
 	# Ownership is captured on the scene thread. This option participates in
@@ -1592,8 +1591,6 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 			var parser:=WaveData.new(); result.value=parser.parse(bytes); result.error=parser.failure
 		"ssf-native-v1":
 			var parser:=SoundSet.new(); result.value=parser.parse(bytes); result.error=parser.failure
-		"nui-skin-v1":
-			var parser := UiSkin.new(); result.value = parser.parse(bytes.get_string_from_utf8()); result.error = parser.failure
 		"bitmap-font-v1":
 			var parser:=preload("res://systems/native_data/bitmap_font.gd").new(); result.value=parser.parse(bytes.get_string_from_ascii()); result.error=parser.failure
 		"font-v1":

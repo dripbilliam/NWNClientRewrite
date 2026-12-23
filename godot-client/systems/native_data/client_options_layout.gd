@@ -160,15 +160,6 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 					label("Chat"),
 					preference_check("chat_enhancements_enabled_toggle", "chat_enhancements_enabled"),
 				]),
-				control("column", "enhancements_nui", {"name": "Server windows"}, [
-					label("Server windows"),
-					help_check("nui_smooth_scroll_toggle", "Smooth wheel scrolling",
-						"Scrolls smoothly in compatible server windows while retaining their normal wheel actions."),
-					help_check("nui_visible_rows_toggle", "Limit passive lists to visible rows",
-						"Keeps controls for the visible part of long, fixed-height server lists. Interactive or layout-sensitive lists keep their normal behavior."),
-					help_check("nui_clear_scrollbars_toggle", "Make server scrollbars easier to see",
-						"Improves the scrollbar track and thumb in supported layouts while respecting the server's visibility settings."),
-				]),
 				control("column", "enhancements_appearance", {"name": "Window appearance"}, [
 					label("Window appearance"),
 					control("button", "window_appearance_button", {

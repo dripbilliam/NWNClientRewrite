@@ -33,22 +33,17 @@ const replace = (token, element, layout) => packet(5, w => {
  w.writeInt(token); text(w, element); writeNuiJson(w, layout);
 });
 
-function connection(alloy = true, observer = false) {
+function connection() {
  const session = new NetworkGameSession({peer:new EventEmitter(), identity:{dispose(){}},
   build:{dispose(){}, build:{number:8193, revision:37, postfix:17}}, resources:{}, language:0});
  session.deferNuiResources = true;
- session.captureNuiDestroySerial = alloy;
- if (observer) {
-  session.preserveNuiInboundNumbers = () => true;
-  session.nativeNuiLayoutRecovery = () => true;
- }
+ session.captureNuiDestroySerial = true;
  const windows = session.world.nui.windows;
  const deliveries = [];
  session.on('message', ({message, areaGeneration, nuiLayoutSerial}) => {
   const recovery = nuiLayoutSerial === undefined ? undefined :
    {serial:nuiLayoutSerial, current:true, generation:session.areaGeneration};
-  const frame = alloy ? transport.alloyProtocolFrame(message, areaGeneration, windows, recovery) :
-   transport.protocolFrame(message, areaGeneration, windows.get(message.token)?.serial, observer, recovery);
+  const frame = transport.alloyProtocolFrame(message, areaGeneration, windows, recovery);
   deliveries.push({message, frame});
  });
  return {session, windows, async receive(bytes) {
@@ -56,12 +51,12 @@ function connection(alloy = true, observer = false) {
   await session.receive(bytes);
   assert.equal(deliveries.length, before + 1);
   const {message, frame} = deliveries.at(-1);
-  if (!frame || !alloy) return {message, frame};
+  if (!frame) return {message, frame};
   assert.deepEqual(Object.keys(frame.message), ['kind', 'nativeNuiJson']);
   assert.equal(frame.kind, 'ui-protocol');
   assert.equal(frame.generation, session.areaGeneration);
   assert.equal(frame.message.kind, message.kind);
-  const json = JSON.parse(transport.frameText(frame)).message.nativeNuiJson;
+  const json = JSON.parse(JSON.stringify(frame)).message.nativeNuiJson;
   assert.equal(typeof json, 'string');
   // Read integer lexemes directly to detect precision loss across the bridge.
   const data = JSON.parse(json, (_key, value, context) =>
@@ -104,7 +99,7 @@ test('55/1 and 55/4 preserve server layout, signed 64-bit numbers and duplicate 
 });
 
 test('Alloy closes its documents before reporting a closed connection without an observer', async () => {
- const {session, windows, receive} = connection(true, false);
+ const {session, windows, receive} = connection();
  await receive(create(1, 'root', {root:{type:'col', children:[]}}));
  await receive(resource(2, 'child', 'godot_nui_jui'));
  assert.equal(windows.size, 2);
@@ -141,20 +136,19 @@ test('55/5 replacement, 55/2 removal and reused token retain the right window se
  assert.equal((await receive(destroy(8))).data.nativeSerial, reused.nativeSerial);
 });
 
-test('independent Godot v0 and negotiated v1 keep their original fields and scoped observer receipts', async () => {
- for (const observer of [false, true]) {
-  const {receive} = connection(false, observer);
-  const {frame} = await receive(create(5, 'root', {root:{type:'label', value:42}}));
-  assert.equal(frame.message.nativeSerial, 1);
-  assert.equal(frame.message.layout.root.value, 42);
-  assert.ok(!Object.hasOwn(frame.message, 'nativeNuiJson'));
-  assert.equal(Object.hasOwn(frame.message, 'stockNuiNumbers'), observer);
-  assert.equal(Object.hasOwn(frame.message, 'stockNuiLayoutRecovery'), observer);
-  const {frame:changed} = await receive(binds([[5,'value',-0]]));
-  assert.equal(Object.hasOwn(changed.message, 'stockNuiNumbers'), observer);
-  assert.ok(!Object.hasOwn(changed.message.updates[0], 'nativeSerial'));
-  assert.ok(!Object.hasOwn((await receive(destroy(5))).message, 'nativeSerial'));
- }
+test('CX is the only NUI transport and a recovered layout must own its original window',async()=>{
+ const {windows, receive} = connection();
+ const {message, data} = await receive(create(5, 'root', {root:{type:'label',value:42}}));
+ assert.equal(data.nativeSerial, windows.get(5).serial);
+ assert.equal(data.layout.root.value, 42);
+ assert.equal(transport.protocolFrame, undefined);
+ const recovery = {current:true, generation:4, serial:data.nativeSerial};
+ assert.ok(transport.alloyProtocolFrame(message, 4, windows, recovery));
+ for (const change of [{current:false},{generation:3},{serial:0},{serial:data.nativeSerial+1}])
+  assert.equal(transport.alloyProtocolFrame(message, 4, windows, {...recovery,...change}),null);
+ const {data:changed} = await receive(binds([[5,'value',-0]]));
+ assert.ok(Object.is(changed.updates[0].value,-0));
+ assert.equal(changed.updates[0].nativeSerial,data.nativeSerial);
 });
 
 function outbound() {

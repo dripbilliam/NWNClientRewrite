@@ -317,7 +317,6 @@ func native_gameplay_ui_ready() -> void:
 	gameplay_ui.request.connect(observe_arelith_skill_owner)
 	gameplay_ui.set_manual_minimap_placement(render_settings.manual_minimap_placement)
 	gameplay_ui.set_native_window_placement(render_settings.native_window_placement)
-	apply_nui_scrolling()
 	if gameplay_ui.alloy_party:
 		gameplay_ui.alloy_interact = preload("res://tools/alloy/cx_interact.gd").new()
 		gameplay_ui.alloy_interact.ui = gameplay_ui
@@ -970,7 +969,6 @@ func send(value: Dictionary) -> void:
 		if stock_general_work_bridge.available(): scoped.generalWorkVersion=GeneralWorkBridge.VERSION
 		if is_instance_valid(render_settings): scoped.debugNetwork=render_settings.log_debug_network
 		if args.get("offline-replay", "") != "true" and is_instance_valid(render_settings):
-			if preload("res://systems/native_nui.gd").supports_observer_protocol(1): scoped.nuiObserverVersion=1
 			scoped.debugAssert=render_settings.log_debug_assert
 			if render_settings.log_debug_assert: set_module_resource_assert_observer(publish_module_assert)
 			scoped.chatSwearFilterEnabled = render_settings.chat_swear_filter_enabled
@@ -1062,6 +1060,7 @@ func run() -> void:
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
 	render_settings.alloy_interact = true
 	render_settings.native_config = true
+	render_settings.set_log_debug_nui_available(is_instance_valid(_alloy_renderer))
 	render_settings.configure_alloy_point_shadows(args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
 	render_settings.setup(str(args.get("render-preferences","user://native-options.cfg")),str(args.get("menu-layout","user://native-menu-layout.cfg")),args.get("profile","")=="true",str(args.get("static-parts","")),str(args.get("profile","")),sound_profile,args.get("offline-replay","")=="true")
@@ -1196,7 +1195,6 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.door_checks.refresh_display())
 	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
-	render_settings.nui_scrolling_changed.connect(apply_nui_scrolling)
 	render_settings.radial_preferences_changed.connect(func(value):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_radial_preferences(value))
 	particle_visibility.set_enabled(render_settings.particles_enabled)
@@ -1725,9 +1723,6 @@ func receive_profiled(message: Dictionary) -> void:
 		if stock_group_selection.sync_scope(session_connection,int(generation),int(area_id)):
 			stock_group_selection.apply(str(message.get("operation","")),ids)
 		return
-	if message.get("kind") in ["browser-open","main-menu-open"] and message.has("nuiObserverVersion"):
-		var version: Variant=message.nuiObserverVersion
-		render_settings.set_log_debug_nui_available(preload("res://systems/native_nui.gd").supports_debug_logging(version))
 	if message.get("kind")=="native-clock-protocol":
 		# Local constructor facts arrive from the canonical decoded lifecycle,
 		# independent of optional clock sampling and visual model preparation.
@@ -2644,11 +2639,6 @@ func target_selection_sight_clear(from: Vector3, to: Vector3) -> bool:
 	if not is_instance_valid(controller) or not controller.CameraSceneQuery.available(world): return false
 	var query: Callable = controller.camera_obstruction_query.bind_query(world)
 	return query.call([from.x, -from.z, from.y], [to.x, -to.z, to.y]) == null
-
-func apply_nui_scrolling() -> void:
-	if is_instance_valid(gameplay_ui) and not gameplay_ui.alloy_party and is_instance_valid(gameplay_ui.nui):
-		gameplay_ui.nui.set_nui_scrolling(render_settings.nui_smooth_scroll, render_settings.nui_visible_rows,
-			render_settings.nui_clear_scrollbars)
 
 func apply_nearby_interaction_preferences() -> void:
 	if render_settings.alloy_interact: return

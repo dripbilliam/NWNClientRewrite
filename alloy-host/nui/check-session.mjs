@@ -101,7 +101,7 @@ session.on('message', ({message, areaGeneration}) => {
     const frame = transport.alloyProtocolFrame(message, areaGeneration, windows);
     assert.equal(frame?.kind, 'ui-protocol');
     assert.equal(frame.generation, session.areaGeneration);
-    const json = JSON.parse(transport.frameText(frame)).message.nativeNuiJson;
+    const json = JSON.parse(JSON.stringify(frame)).message.nativeNuiJson;
     assert.equal(typeof json, 'string');
     assert.equal(json, frame.message.nativeNuiJson);
     frames.push(json);
