@@ -16,19 +16,6 @@ const ACTOR_RULE_TABLES: Array[String]=[
 	"appearance","racialtypes","gender","phenotype","capart","parts_robe",
 	"tailmodel","wingmodel","cloakmodel","baseitems","parts_chest",
 ]
-const PreviewRigHandoff := preload("res://systems/native_data/preview_rig_handoff.gd")
-var capture_preview_model_ticket := false
-var preview_appearance_recipe: Array = []
-var preview_model_tickets: Dictionary = {}
-
-func arm_preview_handoff(selected_source_digest: String) -> void:
-	var proofs := {}
-	for key in bundles:
-		var proof: Dictionary = bundles[key].get("preview_model_ticket", {})
-		if proof.is_empty(): continue
-		proofs[key] = proof
-	PreviewRigHandoff.arm(catalog,preview_appearance_recipe,proofs,selected_source_digest)
-
 var _actor_rules_scope: Array=[]
 var _borrowed_actor_rules:=false
 var _planning_active:=false
@@ -158,7 +145,7 @@ func object_failed(id: int,reason: String,model: String="",causes: Array=[]) -> 
 	stats.errors.append(diagnostic); stats.object_failures[id]=diagnostic
 func configure(source,shared_pool,snapshot: Array,area_id: int,cache_path: String,priority_id: int=-1) -> void:
 	catalog=source; pool=shared_pool; controlled_priority=priority_id
-	stats.configured_ms=Time.get_ticks_usec()/1000.0; stats.table_jobs=[]
+	stats.table_jobs=[]
 	stats.actor_rule_cache_hit=false
 	stats.actor_rule_cache_invalidations=0
 	stats.model_requests_before_planning_complete=0
@@ -167,7 +154,6 @@ func configure(source,shared_pool,snapshot: Array,area_id: int,cache_path: Strin
 			if int(object.id)==priority_id: objects.push_front(object)
 			else: objects.append(object)
 	assets=Assets.new(); add_child(assets);assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path; assets.completed.connect(prepared)
-	assets.capture_preview_model_ticket=capture_preview_model_ticket
 	_ordinary_asset_worker_limit=DEFAULT_ASSET_WORKERS
 	assets.maximum_workers=initial_asset_worker_limit if initial_asset_worker_limit>=0 else _ordinary_asset_worker_limit
 	assets.high_priority=objects.any(func(object):return int(object.id)==controlled_priority)
@@ -277,8 +263,7 @@ func row(name: String,index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
 func _alloy_actor_materials() -> bool:
-	return not capture_preview_model_ticket and is_instance_valid(admission_parent) \
-		and admission_parent.get_meta(&"alloy_world_output", false) == true
+	return is_instance_valid(admission_parent) and admission_parent.get_meta(&"alloy_world_output", false) == true
 
 func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,equipment_slot: int=0,owner_id: int=-1) -> Array:
 	var native_materials := _alloy_actor_materials()
@@ -391,8 +376,6 @@ func _plan_object(object: Dictionary) -> void:
 			return
 		var options: Dictionary
 		if native_materials:
-			# Original model selection belongs to this appearance, independent
-			# of any mesh, texture or palette prepared for a Godot preview.
 			piece.model = name
 			# Retain the original appearance name for CX admission. The CPU
 			# rig and its request key use the actual level-zero model.
@@ -420,17 +403,6 @@ func _plan_object(object: Dictionary) -> void:
 		if covered_by_cloak: piece.covered_by_cloak=true
 		if int(piece.get("nativeVisualScope",-1))==243: placement.cloak_key=key
 		resolved_pieces.append(piece)
-	if capture_preview_model_ticket:
-		preview_appearance_recipe = PreviewRigHandoff.recipe(resolved_pieces)
-	elif not native_materials and kind==5 and int(object.id)==controlled_priority and is_instance_valid(admission_parent) and publication_current(controlled_priority) and catalog.has_meta(PreviewRigHandoff.META):
-		var lease := PreviewRigHandoff.claim(catalog,PreviewRigHandoff.recipe(resolved_pieces))
-		var by_request: Dictionary = lease.get("tickets",{})
-		for piece in resolved_pieces:
-			if by_request.has(piece.key): preview_model_tickets[piece.key] = by_request[piece.key]
-		stats.preview_rig_handoff = {"status":str(lease.get("status","unavailable")),
-			"selected_source_digest":lease.get("source_digest",""),"preview_tickets":lease.get("preview_tickets",0),
-			"matching_request_options":preview_model_tickets.size(),"hits":0,
-			"first_hit_ms_after_stream":null,"last_hit_ms_after_stream":null,"drawable_assets_ready_ms_after_stream":null}
 	for piece in resolved_pieces:
 		if not piece.get("covered_by_cloak",false): queue_piece(piece)
 	placement.merge({"id":int(object.id),"kind":kind,"pieces":resolved_pieces,"maps":maps,"animation":int(object.get("replicated",{}).get("animation",0))}); plans.append(placement)
@@ -469,12 +441,6 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not model_jobs.has(id): return
 	var key: String=model_jobs[id]; model_jobs.erase(id); bundles[key]=result
 	if bool(result.get("memory_cache_hit",false)): stats.memory_hits+=1
-	if result.get("phases",{}).get("preview_rig_handoff_hit",false) and stats.has("preview_rig_handoff"):
-		stats.preview_rig_handoff.hits += 1
-		var elapsed := Time.get_ticks_usec()/1000.0 - float(stats.configured_ms)
-		stats.preview_rig_handoff.last_hit_ms_after_stream = elapsed
-		if stats.preview_rig_handoff.first_hit_ms_after_stream == null:
-			stats.preview_rig_handoff.first_hit_ms_after_stream = elapsed
 	stats.worker_ms+=float(result.worker_ms)
 	stats.jobs.append({"model":model_specs[key].name,"error":result.error,"memory_hit":bool(result.get("memory_cache_hit",false)),"read_ms":result.read_ms,"worker_ms":result.worker_ms,"phases":result.get("phases",{})})
 	for dependency in result.get("dependencies",[]):
@@ -502,7 +468,7 @@ func _profile_process(_delta: float) -> void:
 	refresh_priority()
 	while not waiting.is_empty() and assets.pending.size()+assets.running.size()<mini(assets.maximum_pending,assets.maximum_workers*2):
 		var key:=str(waiting.pop_front()); var spec: Dictionary=model_specs[key]
-		var id: int=assets.request(spec.name,2002,"actor-model",spec.options,preview_model_tickets.get(key,{}))
+		var id: int=assets.request(spec.name,2002,"actor-model",spec.options)
 		if id<0: bundles[key]={"error":assets.failure}
 		else:
 			model_jobs[id]=key; stats.model_jobs+=1
@@ -552,8 +518,6 @@ func _profile_process(_delta: float) -> void:
 			ready = plan.pieces.all(func(piece: Dictionary) -> bool:
 				return bundles.has(piece.key))
 		if not ready: continue
-		if int(plan.id)==controlled_priority and stats.has("preview_rig_handoff") and stats.preview_rig_handoff.drawable_assets_ready_ms_after_stream == null:
-			stats.preview_rig_handoff.drawable_assets_ready_ms_after_stream = Time.get_ticks_usec()/1000.0 - float(stats.configured_ms)
 		if entry_publication_allowed.is_valid() and not entry_publication_allowed.call(int(plan.id)):continue
 		if pool.has_method("can_publish") and not pool.can_publish(int(plan.id)==controlled_priority): break
 		plans.remove_at(index)

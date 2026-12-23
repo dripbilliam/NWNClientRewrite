@@ -77,9 +77,9 @@ func poll(session, creator) -> String:
 	var draft: Dictionary = creator.rules.draft
 	if front.child != CHILDREN[page] or not front.owns(front.ticket) or front.scope != creator.summary_identity() \
 			or not is_instance_valid(dialog) or dialog is Control or not dialog.wanted or not dialog.modal_lease.active \
-			or dialog.scope != front.ticket or front.main.visible or front.surface.visible or draft.classId != _data.classId \
-			or draft.packageId != _data.packageId or front.packages_art != null or front.skills_art != null \
-			or front.feats_art != null or front.spells_art != null:
+			or dialog.scope != front.ticket or front.main.visible or "surface" in front or draft.classId != _data.classId \
+			or draft.packageId != _data.packageId or "packages_art" in front or "skills_art" in front \
+			or "feats_art" in front or "spells_art" in front:
 		return "Package retry lost the current package or exclusive modal owner"
 	if not dialog.is_visible_in_tree(): return ""
 	var state: Dictionary = session._alloy_renderer.stats()

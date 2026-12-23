@@ -17,7 +17,7 @@ var _polls := 0
 func begin(session, creator, receipt: Dictionary) -> String:
 	var front = creator.source_frontend
 	if creator.rules.draft.classId != 3 or not receipt.appearance.cancelled or front.main.view != receipt.finalView \
-			or not front.flow.enabled.customize or front.flow.enabled.play or creator.preview != null:
+			or not front.flow.enabled.customize or front.flow.enabled.play or "preview" in creator:
 		return "Information requires the restored CX Appearance draft"
 	_accept = receipt.has("information")
 	_probe = {"previous":receipt.finalView, "picks":[8], "accept":_accept}
@@ -56,7 +56,7 @@ func poll(session, creator) -> String:
 	var front = creator.source_frontend
 	var tail = creator.tail
 	if not is_instance_valid(tail) or not front.owns(_ticket) or not tail.current() or tail.ticket != _ticket \
-			or creator.preview != null or front.surface.visible or front.main.visible:
+			or "preview" in creator or "surface" in front or front.main.visible:
 		return "Lost Information draft ownership or restored the Godot form"
 	if not tail.failure.is_empty(): return tail.failure
 	if tail.stage == "preparing": return _pending("appearance")

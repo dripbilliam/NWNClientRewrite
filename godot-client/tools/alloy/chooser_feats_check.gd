@@ -40,7 +40,7 @@ func begin(creator, receipt: Dictionary) -> String:
 	var front = creator.source_frontend
 	var dialog = front.feats
 	if not receipt.has("subraceOK") or front.child != "package-feats" or not front.owns(front.ticket) \
-			or dialog is Control or not dialog.visible or front.feats_art != null or "frame" in dialog or "assets" in dialog \
+			or dialog is Control or not dialog.visible or "feats_art" in front or "frame" in dialog or "assets" in dialog \
 			or "icons" in dialog or "data_art" in dialog or "bodies" in dialog or "foreground_labels" in dialog:
 		return "Unexpected Feats owner on Skills acceptance"
 	_former = receipt.skills.view
@@ -228,7 +228,7 @@ func poll(session, creator) -> String:
 	var dialog = front.feats
 	if not front.owns(_ticket) or front.child != "package-feats" or dialog.scope != _ticket or not dialog.wanted \
 			or not dialog.modal_lease.active or front.scope != creator.summary_identity() or front.main.visible \
-			or front.surface.visible or front.skills.visible or front.skills.modal_lease.active or front.feats_art != null \
+			or "surface" in front or front.skills.visible or front.skills.modal_lease.active or "feats_art" in front \
 			or creator.package_request != _package_request or creator.skills_request != _skill_request or creator.rules.draft != _draft:
 		return "Feats lost its Skills owner or committed the draft before acceptance"
 	if _step == Step.POPUPS and _popups.covered(): return _popups.modal(session, dialog)

@@ -138,9 +138,7 @@ func _run() -> void:
 		var invalid := NATIVE.duplicate()
 		invalid[field] = []
 		_check(native.request("auditbody", 2002, "actor-model", invalid) == -1, "reject mixed ownership for " + field)
-	native.capture_preview_model_ticket = true
-	_check(native.request("auditbody", 2002, "actor-model", NATIVE) == -1, "preview cannot claim native materials")
-	native.capture_preview_model_ticket = false
+	_check("capture_preview_model_ticket" not in native and not native.has_method("preview_model_result"), "no offline preview material override")
 
 	# Exercise both load orders. A non-creature in the same world shares the
 	# emitter policy and differs from the native job only in material ownership.

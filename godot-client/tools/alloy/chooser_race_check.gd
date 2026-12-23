@@ -222,7 +222,7 @@ func poll(session, creator) -> String:
 	var front = creator.source_frontend
 	var race = front.race
 	if _step == Step.MAIN or front.child != "racebutton" or not front.owns(_ticket) or race.scope != _ticket \
-			or not race.wanted or front.main.visible or front.surface.visible or not race.modal_lease.active \
+			or not race.wanted or front.main.visible or "surface" in front or not race.modal_lease.active \
 			or creator.rules.draft != _draft or front.scope != creator.summary_identity():
 		return "Race lost ownership or changed the draft before OK"
 	var editing := _step in [Step.EDIT, Step.TYPED]

@@ -167,7 +167,7 @@ func poll(session, creator) -> String:
 	var front = creator.source_frontend
 	var dialog = front.portrait
 	if _stage == Stage.MAIN or front.child != "portraitbutton" or not front.owns(_ticket) or dialog.scope != _ticket \
-			or not dialog.wanted or front.main.visible or front.surface.visible or creator.rules.draft != _draft \
+			or not dialog.wanted or front.main.visible or "surface" in front or creator.rules.draft != _draft \
 			or front.scope != creator.summary_identity() or dialog.portrait_catalog != creator.ui.catalog:
 		return "Portrait lost its owner or changed the draft before OK"
 	if not dialog.is_visible_in_tree(): return ""

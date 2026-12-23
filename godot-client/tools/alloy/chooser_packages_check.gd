@@ -41,7 +41,7 @@ func _open(session, creator) -> String:
 	var front = creator.source_frontend
 	var dialog = front.packages
 	if dialog is Control or "row_buttons" in dialog or "assets" in dialog or "frame" in dialog or "list" in dialog \
-			or "help_body" in dialog or dialog.visible or front.packages_art != null or front.flow.completed.packages \
+			or "help_body" in dialog or dialog.visible or "packages_art" in front or front.flow.completed.packages \
 			or front.flow.enabled.customize:
 		return "Unexpected Package owner or prior progress"
 	_previous = front.main.view
@@ -204,7 +204,7 @@ func poll(session, creator) -> String:
 	var dialog = front.packages
 	if _step == Step.AUTOMATIC and creator.phase == "editing": return _error(dialog.operation_status)
 	if front.child != "packagesbutton" or not front.owns(_ticket) or dialog.scope != _ticket \
-			or not dialog.wanted or front.main.visible or front.surface.visible or not dialog.modal_lease.active \
+			or not dialog.wanted or front.main.visible or "surface" in front or not dialog.modal_lease.active \
 			or front.scope != creator.summary_identity():
 		return "Package lost the active draft or child ticket"
 	if _step != Step.AUTOMATIC and creator.rules.draft != _entry: return "Package preview mutated the draft"

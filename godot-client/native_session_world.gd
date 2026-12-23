@@ -54,8 +54,6 @@ var particle_visibility
 var settings_at:=0
 var server_browser
 var character_lobby
-var character_preview_receipt:=""
-var character_preview_probe
 var chooser_ready_connection:=-1
 var fixture_filter_connection:=-1
 var session_connection:=0
@@ -1406,7 +1404,7 @@ func open_pending_creation() -> void:
 	if not is_instance_valid(gameplay_ui.creator.source_frontend):
 		var pregame=render_menu.pregame if is_instance_valid(render_menu) else null
 		if not is_instance_valid(pregame) or pregame.catalog==null:return
-		gameplay_ui.creator.configure_source(null,pregame.text,pregame.catalog,pregame.cache_path)
+		gameplay_ui.creator.configure_source(pregame.text,pregame.catalog)
 	pending_creator.clear()
 	if gameplay_ui.creator.phase=="closed":gameplay_ui.creator.open(int(request.connection))
 func apply_window_appearance() -> void:
@@ -1933,8 +1931,8 @@ func receive_profiled(message: Dictionary) -> void:
 				if not probe_before.is_empty() and not probe_after.is_empty():
 					receipt.probe={"before":probe_before,"after":probe_after,"probe_delta":int(probe_after.probes)-int(probe_before.probes),"initial_delta":int(probe_after.initial_clears)-int(probe_before.initial_clears),"reused_delta":int(probe_after.reused_clears)-int(probe_before.reused_clears),"fallback_delta":int(probe_after.fallback_clears)-int(probe_before.fallback_clears),"collection_delta":int(probe_after.collections)-int(probe_before.collections),"height_query_delta":int(probe_after.height_queries)-int(probe_before.height_queries)}
 			send(receipt)
-		"probe-native-creation":
-			if args.get("settings-check","")!="true": return
+		"probe-native-creation-reconnect":
+			if args.get("settings-check","")!="true" or not args.has("creation-reconnect-report"): return
 			run_optional_live_probe("res://tests/native_creation_live_probe.gd")
 		"native-creation-result":
 			if is_instance_valid(gameplay_ui): gameplay_ui.creator.result(message)
@@ -2600,7 +2598,6 @@ func shutdown() -> void:
 	camera_fov_binding.close()
 	if is_instance_valid(development_assets): development_assets.close()
 	save_last_seen_appearance()
-	if is_instance_valid(character_preview_probe): character_preview_probe.stop()
 	if is_instance_valid(character_lobby):
 		if is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
 		character_lobby.close_native(); report.lobby_preferences=character_lobby.preferences.snapshot(); character_lobby.local_catalog.close(); report.local_character_catalog=character_lobby.local_catalog.snapshot()

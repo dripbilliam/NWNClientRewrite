@@ -63,8 +63,8 @@ func poll(session, creator) -> String:
 	var dialog = front.domains
 	if step > (8 if _accept else 13) or creator.phase != "editing" or front.child != "package-domains" or front.alloy_dialog() != dialog \
 			or not front.owns(front.ticket) or front.scope != creator.summary_identity() or dialog.scope != front.ticket \
-			or not dialog.wanted or not dialog.modal_lease.active or front.main.visible or front.surface.visible \
-			or front.feats.visible or front.feats.modal_lease.active or front.domains_art != null or dialog is Control \
+			or not dialog.wanted or not dialog.modal_lease.active or front.main.visible or "surface" in front \
+			or front.feats.visible or front.feats.modal_lease.active or "domains_art" in front or dialog is Control \
 			or "frame" in dialog or "assets" in dialog or "row_nodes" in dialog or "icons" in dialog or "help_body" in dialog:
 		return "CG_DOMAIN lost the exclusive modal owner"
 	if creator.source_post.stage != 1 or draft.classId != 2 or draft.packageId != _data.packageId \

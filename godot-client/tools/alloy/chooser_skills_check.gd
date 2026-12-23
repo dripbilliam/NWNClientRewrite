@@ -37,7 +37,7 @@ func begin(session, creator, receipt: Dictionary) -> String:
 			or not front.flow.enabled.packages or not front.flow.enabled.customize:
 		return "Configure requires the accepted automatic package"
 	if dialog is Control or "frame" in dialog or "assets" in dialog or "list" in dialog or "row_buttons" in dialog \
-			or "icons" in dialog or "ranks" in dialog or "data_art" in dialog or front.skills_art != null or dialog.visible:
+			or "icons" in dialog or "ranks" in dialog or "data_art" in dialog or "skills_art" in front or dialog.visible:
 		return "Unexpected Godot Skills owner"
 	_automatic = creator.rules.draft.skills.duplicate()
 	_balance = creator.rules.skill_balance()
@@ -245,8 +245,8 @@ func poll(session, creator) -> String:
 		var issue := _transfer(creator)
 		if not issue.is_empty(): return issue
 	if not front.owns(_ticket) or dialog.scope != _ticket or not dialog.wanted or not dialog.modal_lease.active \
-			or front.scope != creator.summary_identity() or front.main.visible or front.surface.visible \
-			or front.packages.visible or front.skills_art != null or creator.package_request != _package_request + 1:
+			or front.scope != creator.summary_identity() or front.main.visible or "surface" in front \
+			or front.packages.visible or "skills_art" in front or creator.package_request != _package_request + 1:
 		return "CG_SKILLS lost exclusive draft ownership"
 	if preparing(creator) or not dialog.is_visible_in_tree(): return ""
 	var state: Dictionary = session._alloy_renderer.stats()

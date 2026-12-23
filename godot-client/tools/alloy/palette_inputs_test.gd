@@ -145,9 +145,7 @@ func _check_stream() -> void:
 	var helmet := {"baseItem":0,"parts":[7],"colors":[10,20,30,40,50,255]}
 	var equipped := stream.item_descriptors(helmet, "head_g")
 	_check(equipped.size() == 1 and equipped[0].get("itemPalette") == "helmet_007" and equipped[0].plt_rows[3] == 1023, "named item, no node indices")
-	stream.capture_preview_model_ticket = true
-	var preview := stream.item_descriptors(helmet, "head_g")
-	_check(preview.size() == 1 and preview[0].paletteColors[3] == 255 and not preview[0].has("plt_rows"), "preview independence")
+	_check("capture_preview_model_ticket" not in stream and not stream.has_method("arm_preview_handoff"), "no offline picker rig handoff")
 	stream.free()
 	world.free()
 

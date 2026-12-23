@@ -30,7 +30,7 @@ var _information_probe
 
 func begin(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
-	if creator.phase != "closed" or creator.view != null or not session.pending_creator.is_empty() \
+	if creator.phase != "closed" or "view" in creator or not session.pending_creator.is_empty() \
 			or not lobby.state.get("canCreate", false) or not session.creation_entry_current(proof.connection):
 		return "New Character is unavailable for the current selection"
 	_ticket = lobby.native_preview.accepted.duplicate()
@@ -134,7 +134,7 @@ func _poll_gender(session, creator, front, evidence: Dictionary) -> String:
 			or not gender.visible or front.main.visible or creator.rules.draft != _initial_draft:
 		return "Gender changed the draft or lost its child ticket before OK"
 	if not gender.is_visible_in_tree(): return ""
-	if front.surface.visible or not gender.modal_lease.active or not gender.modal_lease.admits():
+	if "surface" in front or not gender.modal_lease.active or not gender.modal_lease.admits():
 		return "CG_SEX did not own the active modal"
 	var state: Dictionary = session._alloy_renderer.stats()
 	var panel: Variant = state.get("preBrowser")
@@ -222,7 +222,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	var creator = session.gameplay_ui.creator
 	var receipt: Dictionary = proof.creation
 	var ack: Variant = lobby.state.get("selectionAck")
-	if is_instance_valid(session.world) or creator.view != null or not ack is Dictionary \
+	if is_instance_valid(session.world) or "view" in creator or not ack is Dictionary \
 			or ack.connection != proof.connection or ack.key != _ticket[1] or ack.requestId != proof.requestId \
 			or lobby.native_serial != proof.requestId or not lobby.native_selection.is_empty() \
 			or lobby.selected_local_row().get("nativeFile") != _source or not lobby.delete_lease.is_empty():
@@ -271,7 +271,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 		if _ticket_gender.is_empty(): return "Unexpected child before Gender"
 		return _poll_gender(session, creator, front, receipt.gender)
 	if not front.main.is_visible_in_tree(): return ""
-	if front.surface.visible or front.gender.visible or front.gender.modal_lease.active:
+	if "surface" in front or front.gender.visible or front.gender.modal_lease.active:
 		return "A child covered CG_MAIN before the next draft action"
 	if _information_probe != null: _child_view = _information_probe.retired_view
 	elif _appearance_probe != null: _child_view = _appearance_probe.retired_view
@@ -287,7 +287,7 @@ func poll(session, lobby, chooser, proof: Dictionary) -> String:
 	elif _subrace_probe != null: _child_view = _subrace_probe.retired_view
 	elif _race_probe != null: _child_view = _race_probe.retired_view
 	var main = front.main
-	if main is Control or main.summary_view != null or not front.child.is_empty() or creator.source_fallback \
+	if main is Control or "summary_view" in main or not front.child.is_empty() or "source_fallback" in creator \
 			or creator.source_entered != creator.summary_identity() or front.scope != creator.source_entered \
 			or main.scope != front.scope or main.summary_index != 0:
 		return "CG_MAIN did not own the active creation draft"

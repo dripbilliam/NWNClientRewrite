@@ -2592,8 +2592,6 @@ func base_scenery_stream(objects: Array,before_control: bool):
 	return owner
 func finish_stream_owner(batch: Dictionary) -> void:
 	var owner=batch.owner;var close_began:=Time.get_ticks_usec()
-	if batch.actors and owner.stats.has("preview_rig_handoff"):
-		stats.preview_rig_handoff = owner.stats.preview_rig_handoff.duplicate()
 	if owner==_entry_npc_prep:_entry_npc_prep=null
 	var parked:=false
 	if reuse_base_scenery_owner and batch.get("base_scenery",false) and owner==retained_base_owner:

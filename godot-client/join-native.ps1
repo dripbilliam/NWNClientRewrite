@@ -48,6 +48,7 @@ if(($DirectHandoffCheck-or$ScriptFloatingCheck-or$ScriptFloatingVisual)-and$nati
 if($PlayersCheck-and(-not$ActionCheck-or-not$BarterCheck)){throw 'Players checks require the owned two-participant action harness'}
 if($BarterPeerKeyFile -and (-not $ActionCheck -or -not $BarterCheck)){throw 'Participant credentials require an isolated two-participant check'}
 if($ActionCheck-and($LocalCheck-or$MenuCheck)){throw 'Choose either action or ordinary local checks'}
+if($CreationCheck -and !$CreationReconnectFrom){throw 'The Godot creation wizard test was retired. Use the Alloy connection trial for character creation.'}
 if($CreationCheck-and($ActionCheck-or$LocalCheck-or$MenuCheck-or$LocalCycles-ne1-or$LocalStreamAbort)){throw 'Creation checks require one isolated local connection'}
 if($LocalCycles-ne1-and-not$LocalCheck){throw 'Repeated connection checks require LocalCheck'}
 if($LocalStreamAbort-and(-not$LocalCheck-or$LocalCycles-lt2)){throw 'Streaming abort check requires LocalCheck and at least two full cycles'}

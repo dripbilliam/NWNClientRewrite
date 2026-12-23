@@ -59,7 +59,7 @@ func poll(session, creator, receipt: Dictionary) -> String:
 	var race = front.race
 	var edit = race.subrace
 	if front.child != "racebutton" or not front.owns(_ticket) or race.scope != _ticket \
-			or front.main.visible or front.surface.visible or not race.wanted or creator.rules.draft != _draft \
+			or front.main.visible or "surface" in front or not race.wanted or creator.rules.draft != _draft \
 			or race.state.selected != _data.index or race.state.selected_race() != _data.id:
 		return "Reopened Race lost its draft, ticket or selection"
 	var editing := not _scope.is_empty()

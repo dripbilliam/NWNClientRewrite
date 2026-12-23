@@ -70,8 +70,10 @@ if(levelSourceCheck&&(!headless||engineRuntime!=='editor'||!process.argv.include
 if(!levelSourceCheck&&(levelSourceName||levelSourceDirectory))throw Error('Source level-up parameters require their explicit check');
 const creationCheck=process.argv.includes('--creation-check');
 const creationPackage=arg('creation-package')??'manual';if(!['manual','recommended'].includes(creationPackage)||!creationCheck&&arg('creation-package')!==undefined)throw Error('Package route requires its isolated creation check');
-const creationCompletion=creationCheck?new(require('./native-creation-completion.cjs').CreationCompletion)():null;let creationHpOwner=null;
 const creationDirectory=arg('creation-directory'),creationReconnectFrom=arg('creation-reconnect-from');
+// Only the separate vault reconnect probe does not drive the retired Godot wizard.
+if(creationCheck&&!creationReconnectFrom)throw Error('The Godot creation wizard test was retired. Use the Alloy connection trial for character creation.');
+const creationCompletion=creationCheck?new(require('./native-creation-completion.cjs').CreationCompletion)():null;let creationHpOwner=null;
 if((creationDirectory||arg('creation-port')||creationReconnectFrom)&&(!creationCheck||!creationDirectory||arg('creation-port')!=='5129'))throw Error('Vault parameters require isolated creation5129');
 const actionCheck=process.argv.includes('--action-check'),localPort=directHandoffCheck||scriptFloatingOwned||levelSourceCheck||creationDirectory?5129:actionAssociateRecordCheck?5127:actionCheck?5125:5121;
 const headlessPlayersCheck=actionCheck&&(actionPlayersCheck||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionAssociateRecordCheck||actionNpcCombatCheck||actionNuiObserverCheck)&&headless;
@@ -4325,7 +4327,7 @@ async function finish(reason){
    if(localWalkOrigin&&localWalkGeneration===session.areaGeneration){const p=session.world.registry.get(session.world.localObjectId)?.replicated?.position;if(p)authoritativeDistance=Math.max(authoritativeDistance,Math.hypot(...p.map((value,index)=>value-localWalkOrigin[index])));}
    if(localCheck&&!directHandoffCheck&&!localPlaying&&!localWork&&lobby.snapshot().canSelect&&(!creationCheck||catalogReady)&&(headlessPlayersCheck||creationCheck||report.nativeChooserReady?.success&&report.nativeChooserReady.connection===lobby.connection)){
     localPlaying=true;
-    if(creationCheck)send({kind:'probe-native-creation'});
+    if(creationCheck&&creationReconnectFrom)send({kind:'probe-native-creation-reconnect'});
     else localWork=(async()=>{
      const connection=lobby.connection,key=checkedCharacterKey;if(lobby.selected!==key||!lobby.preview?.sha256)await lobby.choose({connection,key});
      await lobby.play({connection,key});

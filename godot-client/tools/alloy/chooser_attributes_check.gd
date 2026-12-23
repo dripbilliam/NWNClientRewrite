@@ -216,7 +216,7 @@ func poll(session, creator) -> String:
 	var front = creator.source_frontend
 	var dialog = front.attributes
 	if _step == Step.MAIN or front.child != "abilitiesbutton" or not front.owns(_ticket) or dialog.scope != _ticket \
-			or not dialog.wanted or front.main.visible or front.surface.visible or not dialog.modal_lease.active \
+			or not dialog.wanted or front.main.visible or "surface" in front or not dialog.modal_lease.active \
 			or front.scope != creator.summary_identity():
 		return "Abilities lost its owner or changed an unexpected draft field"
 	if _step == Step.HELD: return _held(session, creator, dialog)

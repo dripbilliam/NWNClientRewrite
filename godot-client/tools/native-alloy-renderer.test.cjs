@@ -38,6 +38,16 @@ test('A removed Godot preview cannot satisfy an action test or leave the launche
  run(true,true,false);
 });
 
+test('the retired creation wizard cannot run and the separate vault reconnect guard survives',()=>{
+ const gate=host.match(/^if\(creationCheck&&!creationReconnectFrom\)throw Error\(.*?\);$/m);
+ assert.ok(gate && gate.index < host.indexOf('const creationCompletion='));
+ assert.throws(()=>runInNewContext(gate[0],{creationCheck:true,creationReconnectFrom:''}),/creation wizard test was retired/);
+ runInNewContext(gate[0],{creationCheck:true,creationReconnectFrom:'owned-report'});
+ runInNewContext(gate[0],{creationCheck:false,creationReconnectFrom:''});
+ assert.doesNotMatch(host,/kind:'probe-native-creation'/);
+ assert.match(join,/if\(\$CreationCheck -and !\$CreationReconnectFrom\)/);
+});
+
 test('Every graphical launch prepares Alloy and prefers a secondary display',()=>{
  assert.match(join,/\[switch\]\$AlloyRenderer\b/);
  assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);

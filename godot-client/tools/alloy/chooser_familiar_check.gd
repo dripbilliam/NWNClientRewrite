@@ -37,8 +37,8 @@ func poll(session, creator) -> String:
 		_books = draft.known.duplicate(true)
 		return _click(session, front.spells, "okbutton", 0)
 	var dialog = front.associate
-	if front.child != "package-associate" or front.alloy_dialog() != dialog or dialog is Control or front.associate_art != null \
-			or front.surface.visible or front.spells.visible or front.spells.modal_lease.active or front.spells_applying \
+	if front.child != "package-associate" or front.alloy_dialog() != dialog or dialog is Control or "associate_art" in front \
+			or "surface" in front or front.spells.visible or front.spells.modal_lease.active or front.spells_applying \
 			or creator.source_post.stage != 4 or not book.receipt.completed or book.receipt != creator.rules.creation_spell_selection \
 			or draft.known != _books or draft.memorized.size() != 10:
 		return "Wizard Spells OK did not transfer the book to CX Familiar"

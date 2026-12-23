@@ -18,7 +18,7 @@ func _pending(detail: String) -> String:
 func begin(session, creator, receipt: Dictionary) -> String:
 	var front = creator.source_frontend
 	if creator.rules.draft.classId != 3 or not front.flow.enabled.customize or front.flow.enabled.play \
-			or front.main.view != receipt.finalView or creator.preview != null:
+			or front.main.view != receipt.finalView or "preview" in creator:
 		return "Customize needs the accepted native companion draft"
 	_draft = creator.rules.draft.duplicate(true)
 	_probe = {"previous":receipt.finalView,"picks":[8],"revisions":[],"pieces":[],"issued":[]}
@@ -41,9 +41,9 @@ func poll(session, creator) -> String:
 		return "Lost the Customize ticket or changed the draft before OK"
 	var dialog = tail.appearance
 	if not tail.failure.is_empty(): return tail.failure
-	if creator.preview != null or dialog is Control or "preview_slot" in dialog or "buttons" in dialog \
-			or "assets" in dialog or front.surface.visible or front.main.visible or front.alloy_dialog() != dialog \
-			or tail.information != null or tail.status_label != null:
+	if "preview" in creator or dialog is Control or "preview_slot" in dialog or "buttons" in dialog \
+			or "assets" in dialog or "surface" in front or front.main.visible or front.alloy_dialog() != dialog \
+			or tail.information != null or "status_label" in tail:
 		return "Godot Appearance or a second preview is still active"
 	if tail.stage == "preparing" or not dialog.is_visible_in_tree(): return _pending(tail.stage)
 	if tail.stage != "appearance" or not dialog.available() or not dialog.modal_lease.admits() \

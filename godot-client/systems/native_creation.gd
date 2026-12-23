@@ -6,40 +6,29 @@ const Rules=preload("res://systems/native_data/creation_rules.gd")
 const Builder=preload("res://systems/native_data/creation_bic.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const ClassMetadata=preload("res://systems/native_data/creation_class_metadata.gd")
-const STEPS=["Gender","Race","Portrait","Class","Alignment","Package","Abilities","Domains & school","Skills","Feats","Spells","Appearance","Voice","Name","Review"]
 var rules:=Rules.new()
 var ui
-var view
-var alloy:=false
 var begin_refused:=false
 var assets
 var connection:=-1
 var phase:="closed"
-var step:=0
 var serial:=0
-var controls: Dictionary={}
 var resource_queue: Array=[]
 var jobs: Dictionary={}
 var requested: Dictionary={}
 var resource_errors: Array=[]
 var dependencies:=false
 var status:=""
-var feat_kind:="bonus"
-var filter:=""
-var show_unavailable:=false
-var portrait_page:=0
 var build_task:=-1
 var build_result: Dictionary={}
 var build_timings: Dictionary={}
 var draft_scope:=0
 var dead:=false
-var preview
 var voice
 var tail
 var source_frontend
 var sort_classes_query := Callable()
 var source_entered: Array=[]
-var source_fallback:=false
 var source_portrait_signature: Array=[]
 var source_text_revision:=-1
 var summary_projection_key: Array=[]
@@ -69,62 +58,30 @@ var associate_work
 var associate_table_revision:=0
 const SummaryValues=preload("res://systems/native_data/creation_summary_values.gd")
 func summary_identity() -> Array: return [connection,draft_scope]
-func configure_source(painter,text,base_catalog,cache_path: String) -> void:
+func configure_source(text,base_catalog) -> void:
 	if dead or is_instance_valid(source_frontend): return
 	source_frontend=preload("res://systems/native_creation_frontend.gd").new()
-	if alloy: source_frontend.alloy_creator=self
+	source_frontend.alloy_creator=self
 	add_child(source_frontend)
-	source_frontend.configure(painter,text,base_catalog,cache_path)
+	source_frontend.configure(text,base_catalog)
 	source_frontend.finished.connect(source_finished)
 	source_frontend.command_requested.connect(source_command)
 	source_frontend.status_dismissed.connect(source_status_dismissed)
 	source_frontend.child_requested.connect(source_child_requested)
-	if not alloy:
-		source_frontend.main.prepared.connect(try_enter_source)
-		tail=preload("res://systems/native_creation_tail.gd").new();add_child(tail);tail.configure(self,painter,text,base_catalog,cache_path)
-	source_frontend.gender.set_modal_owner(ui.modal_order,"other")
-	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.gender,source_frontend)
-	source_frontend.portrait.set_modal_owner(ui.modal_order,"other")
-	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.portrait,source_frontend)
-	source_frontend.race.set_modal_owner(ui.modal_order,"other")
-	source_frontend.race.subrace.set_modal_owner(ui.modal_order,"other")
-	if not alloy:
-		ui.modal_surfaces.bind_layer(source_frontend.race,source_frontend)
-		ui.modal_surfaces.bind_layer(source_frontend.race.subrace,source_frontend)
-	source_frontend.class_chooser.set_modal_owner(ui.modal_order,"other")
-	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.class_chooser,source_frontend)
-	source_frontend.alignment.set_modal_owner(ui.modal_order,"other")
-	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.alignment,source_frontend)
-	if alloy: source_frontend.attributes.set_modal_owner(ui.modal_order,"other")
-	source_frontend.packages.set_modal_owner(ui.modal_order,"other")
-	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.packages,source_frontend)
-	source_frontend.skills.set_modal_owner(ui.modal_order,"other")
-	if not alloy: ui.modal_surfaces.bind_layer(source_frontend.skills,source_frontend)
-	source_frontend.feats.set_modal_owner(ui.modal_order,"other")
-	if not alloy:
-		ui.modal_surfaces.bind_layer(source_frontend.feats,source_frontend)
-		source_frontend.feats.info_popup.set_modal_order(ui.modal_order);source_frontend.feats.group_popup.set_modal_order(ui.modal_order)
-		ui.modal_surfaces.bind_layer(source_frontend.feats.info_popup,source_frontend);ui.modal_surfaces.bind_layer(source_frontend.feats.group_popup,source_frontend)
-	if alloy:
-		source_frontend.domains.set_modal_owner(ui.modal_order,"other")
-		source_frontend.school.set_modal_owner(ui.modal_order,"other")
-		source_frontend.spells.set_modal_owner(ui.modal_order,"other")
-		source_frontend.associate.set_modal_owner(ui.modal_order,"other")
-	else:
-		source_frontend.spells.info_popup.set_modal_order(ui.modal_order)
-		ui.modal_surfaces.bind_layer(source_frontend.spells.info_popup,source_frontend)
-		source_frontend.associate.info_popup.set_modal_order(ui.modal_order)
-		ui.modal_surfaces.bind_layer(source_frontend.associate.info_popup,source_frontend)
+	for dialog in [source_frontend.gender,source_frontend.portrait,source_frontend.race,
+			source_frontend.race.subrace,source_frontend.class_chooser,source_frontend.alignment,
+			source_frontend.attributes,source_frontend.packages,source_frontend.skills,
+			source_frontend.feats,source_frontend.domains,source_frontend.school,
+			source_frontend.spells,source_frontend.associate]:
+		dialog.set_modal_owner(ui.modal_order,"other")
 	if phase!="closed": stage_source(); refresh_source()
 func try_enter_source() -> void:
 	if dead or phase!="editing" or not is_instance_valid(source_frontend) or source_entered==summary_identity() or not source_frontend.main.layout_ready:return
-	var identity:=summary_identity();source_entered=identity.duplicate();source_fallback=false
-	# The generic wizard supplied placeholder names. The original chooser
-	# generates an actual active-LTR name when an unedited new name is empty.
+	var identity:=summary_identity();source_entered=identity.duplicate()
+	# Generate the initial associate name from the active LTR when still unedited.
 	if rules.draft.get("familiarName")=="Familiar":rules.draft.familiarName=""
 	if rules.draft.get("companionName")=="Companion":rules.draft.companionName=""
 	refresh_source()
-	if is_instance_valid(view): view.reset()
 	source_frontend.begin(identity,{"classBase":int(rules.draft.get("classId",-1))},rules.rows("classes"))
 func source_finished(cancelled: bool,identity: Array) -> void:
 	if dead or phase=="closed" or identity!=summary_identity() or source_entered!=identity:return
@@ -146,7 +103,7 @@ func source_command(operation: String,identity: Array) -> void:
 func source_child_requested(tag: String,value_ticket: Array) -> void:
 	if dead or phase!="editing" or not source_frontend.owns(value_ticket) or source_entered!=summary_identity():return
 	if tag not in ["appearance","customizebutton"]:return
-	if alloy and not is_instance_valid(tail):
+	if not is_instance_valid(tail):
 		# The appearance and voice children own these resources only while
 		# the creation workflow needs them. CG_MAIN never opens a generic wizard.
 		var menu=get_tree().render_menu.pregame
@@ -155,13 +112,13 @@ func source_child_requested(tag: String,value_ticket: Array) -> void:
 		_attach_creation_voice(player)
 		tail=preload("res://systems/native_creation_tail.gd").new()
 		add_child(tail)
-		tail.configure(self,null,menu.text,menu.catalog,menu.cache_path)
+		tail.configure(self,menu.text,menu.catalog)
 	if is_instance_valid(tail):tail.open(value_ticket)
 func stage_source() -> void:
 	if not is_instance_valid(source_frontend): return
 	source_portrait_signature=[]
 	source_frontend.stage_draft(summary_identity(),{"classBase":int(rules.draft.get("classId",-1))},rules.rows("classes"))
-	source_frontend.bind_summary(summary_identity(),summary_source,null if alloy else ui.desktop.art)
+	source_frontend.bind_summary(summary_identity(),summary_source)
 func summary_source(identity: Array,mask: int,prefix: String) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity() or rules.draft.is_empty(): return {}
 	var projection_key:=identity+[mask,prefix,serial,int(ui.text.revision),associate_table_revision]
@@ -178,9 +135,8 @@ func summary_source(identity: Array,mask: int,prefix: String) -> Dictionary:
 	if vitals.ready: source.merge(vitals.fields)
 	var result:=SummaryValues.compose(source,mask,rules.tables)
 	result.scope=identity.duplicate(); result.draft_revision=serial
-	if alloy: result.portrait=preload("res://systems/native_data/portrait_resources.gd").sized(str(d.portrait),4,ui.catalog.has_resource)
-	else: result.portrait=str(d.portrait)+"l" if not str(d.portrait).is_empty() else ""
-	result.lists=preload("res://systems/native_data/creation_summary_lists.gd").compose(rules,ui.desktop.rules,alloy)
+	result.portrait=preload("res://systems/native_data/portrait_resources.gd").sized(str(d.portrait),4,ui.catalog.has_resource)
+	result.lists=preload("res://systems/native_data/creation_summary_lists.gd").compose(rules,ui.desktop.rules,true)
 	result.text_revision=int(ui.text.revision)
 	result.pending.append_array(["details","experience"])
 	for page in ["1","2","3"]:
@@ -218,24 +174,24 @@ func refresh_source() -> void:
 		# Parent activation still republishes all contexts before another child
 		# can open. No inactive menu scans the active feat/spell tables per click.
 		if source_binding_needed("genderbutton",active):source_frontend.bind_gender(summary_identity(),int(rules.draft.gender),commit_source_gender)
-		if source_binding_needed("racebutton",active):source_frontend.bind_races(summary_identity(),preload("res://systems/native_data/creation_race_state.gd").choices(rules.rows("racialtypes"),ui.text),int(rules.draft.raceId),str(rules.draft.subrace),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,commit_source_race)
-		if source_binding_needed("classbutton",active):source_frontend.bind_classes(summary_identity(),{},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,commit_source_class,class_choices)
+		if source_binding_needed("racebutton",active):source_frontend.bind_races(summary_identity(),preload("res://systems/native_data/creation_race_state.gd").choices(rules.rows("racialtypes"),ui.text),int(rules.draft.raceId),str(rules.draft.subrace),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_race)
+		if source_binding_needed("classbutton",active):source_frontend.bind_classes(summary_identity(),{},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_class,class_choices)
 		if source_binding_needed("alignbutton",active):source_frontend.bind_alignment(summary_identity(),{"data":rules.cls().duplicate(true),"classId":int(rules.draft.classId),"goodEvil":int(rules.draft.goodEvil),"lawChaos":int(rules.draft.lawChaos)},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_alignment)
 		if source_binding_needed("abilitiesbutton",active):source_frontend.bind_attributes(summary_identity(),attribute_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_attributes,commit_source_attributes)
-		if source_binding_needed("packagesbutton",active):source_frontend.bind_packages(summary_identity(),preload("res://systems/native_data/creation_package_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,enter_source_packages,commit_source_package)
-		if (not alloy or active=="package-configuration") and source_binding_needed("package-configuration",active):bind_source_skills()
-		if (not alloy or active=="package-feats") and source_binding_needed("package-feats",active):source_frontend.bind_feats(summary_identity(),feat_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_feats,commit_source_feats)
-		if (not alloy or active=="package-school") and source_binding_needed("package-school",active):bind_source_school()
-		if (not alloy or active=="package-domains") and source_binding_needed("package-domains",active):bind_source_domains()
-		if source_binding_needed("package-spells",active):source_frontend.bind_spells(summary_identity(),spell_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,enter_source_spells,edit_source_spells,commit_source_spells)
+		if source_binding_needed("packagesbutton",active):source_frontend.bind_packages(summary_identity(),preload("res://systems/native_data/creation_package_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,enter_source_packages,commit_source_package)
+		if (active=="package-configuration") and source_binding_needed("package-configuration",active):bind_source_skills()
+		if (active=="package-feats") and source_binding_needed("package-feats",active):source_frontend.bind_feats(summary_identity(),feat_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_feats,commit_source_feats)
+		if (active=="package-school") and source_binding_needed("package-school",active):bind_source_school()
+		if (active=="package-domains") and source_binding_needed("package-domains",active):bind_source_domains()
+		if source_binding_needed("package-spells",active):source_frontend.bind_spells(summary_identity(),spell_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,enter_source_spells,edit_source_spells,commit_source_spells)
 		source_frontend.bind_post(summary_identity(),continue_source_creation)
-		if (not alloy or active=="package-associate") and source_binding_needed("package-associate",active):bind_source_associate()
+		if (active=="package-associate") and source_binding_needed("package-associate",active):bind_source_associate()
 		if active=="package-associate" and source_text_revision!=int(ui.text.revision) and not associate_preview.is_empty():
 			project_associate()
 		source_text_revision=int(ui.text.revision); source_frontend.classes=rules.rows("classes"); source_frontend.context.classBase=int(rules.draft.classId)
 		var signature:=summary_identity()+[int(rules.draft.gender),int(rules.draft.raceId)]
 		if source_binding_needed("portraitbutton",active) and signature!=source_portrait_signature:
-			source_portrait_signature=signature; source_frontend.bind_portraits(summary_identity(),rules.portraits(),str(rules.draft.portrait),null if alloy else ui.desktop.art,ui.catalog,commit_source_portrait)
+			source_portrait_signature=signature; source_frontend.bind_portraits(summary_identity(),rules.portraits(),str(rules.draft.portrait),ui.catalog,commit_source_portrait)
 		else: source_frontend.current_portrait=str(rules.draft.portrait)
 	source_frontend.refresh()
 	source_projection_stats.lastRefreshMs=(Time.get_ticks_usec()-began)/1000.0
@@ -251,7 +207,7 @@ func enter_source_packages(identity: Array) -> bool:
 	rules.draft.packageSource=true;rules.draft.packageEquipment=[];render();return true
 func bind_source_skills() -> void:
 	var identity:=summary_identity()
-	source_frontend.bind_skills(identity,skill_source_model(identity),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_skills,commit_source_skills)
+	source_frontend.bind_skills(identity,skill_source_model(identity),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_skills,commit_source_skills)
 
 func skill_source_model(identity: Array) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity():return {"ready":false}
@@ -288,7 +244,7 @@ func commit_source_skills(accepted: bool,identity: Array) -> Dictionary:
 		# model before transferring its callback, rather than showing a cached
 		# pre-Skills pane while discarding the warm immutable feat definitions.
 		var feats_identity:=summary_identity()
-		source_frontend.bind_feats(feats_identity,feat_source_model(feats_identity),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,edit_source_feats,commit_source_feats)
+		source_frontend.bind_feats(feats_identity,feat_source_model(feats_identity),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_feats,commit_source_feats)
 	render()
 	return {"accepted":true,"next":"package-feats" if int(slots.normal)!=0 or int(slots.bonus)!=0 else "package-post-skills"}
 func feat_source_model(identity: Array) -> Dictionary:
@@ -334,7 +290,7 @@ func continue_source_creation(identity: Array,code: int) -> Dictionary:
 	return result
 func bind_source_associate() -> void:
 	var identity:=summary_identity()
-	source_frontend.bind_associate(identity,associate_source_model(identity),ui.text,null if alloy else ui.desktop.art,associate_source_action,commit_source_associate)
+	source_frontend.bind_associate(identity,associate_source_model(identity),ui.text,associate_source_action,commit_source_associate)
 
 func associate_source_model(identity: Array) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity():return {}
@@ -402,7 +358,7 @@ func associate_projected() -> void:
 	if not dependencies.is_empty():return
 	var source:=preload("res://systems/native_data/creation_associate_preview.gd").source(associate_templates.get(str(associate_preview.value.resource),{}))
 	if not source.get("ready",false):return
-	var value:=preload("res://systems/native_data/creation_associate_preview.gd").compose(source.value,associate_work.result,ui.text,ui.desktop.rules,int(ui.text.revision),alloy)
+	var value:=preload("res://systems/native_data/creation_associate_preview.gd").compose(source.value,associate_work.result,ui.text,ui.desktop.rules,int(ui.text.revision),true)
 	source_frontend.associate.present_preview(value,associate_preview.ticket,int(associate_preview.value.selection))
 func release_associate_requests() -> void:
 	associate_preview={}
@@ -446,7 +402,7 @@ func commit_source_school(accepted: bool,selected: int,identity: Array) -> Dicti
 	return {"accepted":true,"code":0x800f,"next":"package-post-skills"}
 func bind_source_domains() -> void:
 	var choices:=preload("res://systems/native_data/creation_domains_state.gd").choices(rules,ui.text)
-	source_frontend.bind_domains(summary_identity(),choices,rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,null if alloy else ui.desktop.art,commit_source_domains)
+	source_frontend.bind_domains(summary_identity(),choices,rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_domains)
 
 func commit_source_domains(accepted: bool,selected: Array,identity: Array) -> Dictionary:
 	if dead or phase!="editing" or identity!=summary_identity():return {}
@@ -572,18 +528,11 @@ func commit_source_alignment(selected: int,identity: Array) -> Dictionary:
 	var result:=state.result(int(rules.draft.goodEvil),int(rules.draft.lawChaos));rules.draft.goodEvil=int(result.goodEvil);rules.draft.lawChaos=int(result.lawChaos)
 	if is_instance_valid(source_frontend) and source_frontend.flow.enabled.packages:rules.reset_choices()
 	render();result.accepted=true;return result
-func _attach_creation_media(surface,player) -> void:
-	preview=preload("res://systems/native_creation_preview.gd").new(); add_child(preview); preview.configure(ui,surface,assets)
-	_attach_creation_voice(player)
 func _attach_creation_voice(player) -> void:
 	voice=preload("res://systems/native_creation_voice.gd").new(); add_child(voice); voice.configure(ui.catalog,player)
-func configure(owner,use_alloy:=false) -> void:
-	alloy=use_alloy
+func configure(owner) -> void:
 	ui=owner; rules.tables=ui.text.tables.duplicate(); rules.catalog=ui.catalog;synchronize_source_tables()
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(ui.catalog); assets.cache_directory=ui.assets.cache_directory; assets.completed.connect(prepared)
-	if not alloy:
-		view=preload("res://systems/server_creation.gd").new(); add_child(view); view.request.connect(input)
-		_attach_creation_media(view.appearance_preview,view.voice_audio)
 	associate_names=preload("res://systems/native_associate_names.gd").new();add_child(associate_names);associate_names.prepared.connect(dispatch_associate_name);associate_names.name_ready.connect(associate_name_ready)
 	associate_work=preload("res://systems/native_data/character_picker_work.gd").new();add_child(associate_work);associate_work.completed.connect(associate_projected)
 func publish_source_table(name: String,value: Variant) -> void:
@@ -635,15 +584,12 @@ func commit_source_attributes(identity: Array) -> Dictionary:
 	render();return {"accepted":true,"code":0x8003}
 func open(scope: int) -> void:
 	if dead or phase!="closed": return
-	draft_scope+=1; connection=scope; phase="loading"; step=0; dependencies=false; status="Reading character choices…";source_feats=preload("res://systems/native_data/creation_feat_state.gd").new();source_post.reset();source_spells.close();spells_request+=1;spells_status={"ready":false};source_entered=[];source_fallback=false
+	draft_scope+=1; connection=scope; phase="loading"; dependencies=false; status="Reading character choices…";source_feats=preload("res://systems/native_data/creation_feat_state.gd").new();source_post.reset();source_spells.close();spells_request+=1;spells_status={"ready":false};source_entered=[]
 	begin_refused=false
-	if not alloy: view.open()
 	stage_source()
-	if alloy: source_frontend.main.show_loading()
+	source_frontend.main.show_loading()
 	request.emit({"kind":"native-creation-begin","connection":connection,"draft":draft_scope})
-	for name in ["packages","appearance","gender","phenotype","soundset","chargenclothes","masterfeats"]: table(name)
-	if alloy:
-		for name in ["capart","parts_robe","racialtypes"]:table(name)
+	for name in ["packages","appearance","gender","phenotype","soundset","chargenclothes","masterfeats","capart","parts_robe","racialtypes"]: table(name)
 	for palette in preload("res://systems/native_data/creation_tail_provider.gd").PALETTES.values():
 		enqueue(palette,3,"palette",palette)
 	render()
@@ -697,211 +643,27 @@ func _process(_delta: float) -> void:
 				phase="waiting"; status="Waiting for the server to admit your character…"; render()
 				request.emit({"kind":"native-creation-submit","connection":connection,"draft":draft_scope,"data":Marshalls.raw_to_base64(build_result.bytes)})
 		build_result.clear()
-	if begin_refused or phase not in ["loading","recommending"] or not ui.tables_ready or not jobs.is_empty() or not resource_queue.is_empty(): return
-	if phase=="loading" and not dependencies:
+	if begin_refused or phase!="loading" or not ui.tables_ready or not jobs.is_empty() or not resource_queue.is_empty(): return
+	if not dependencies:
 		dependencies=true
 		for data in rules.rows("racialtypes"): table(str(rules.cell(data,"FeatsTable","")))
 		for data in rules.rows("classes"):
 			if rules.num(data,"PlayerClass")==0: continue
 			for field in ["PreReqTable","StatGainTable","SkillsTable","FeatsTable","BonusFeatsTable","SpellGainTable","SpellKnownTable","AttackBonusTable","SavingThrowTable"]: table(str(rules.cell(data,field,"")))
 		return
-	if phase=="loading":
-		rules.model_names=ui.catalog.resource_names(2002); rules.initialize(); phase="editing"; status=""; render()
-		try_enter_source()
-	else: phase="editing"; status=rules.recommend(); render()
-func title(table_name: String,id: int,column: String="Name") -> String:
-	var data:=rules.row(table_name,id); var ref:=rules.num(data,column,-1); var label: String=ui.text.raw({"strRef":ref&0xffffffff}) if ref>=0 else ""
-	return label if not label.is_empty() else str(rules.cell(data,"Label",rules.cell(data,"NAME",table_name+" "+str(id))))
-func add(items: Array,type: String,label: String,operation: String="",value: Variant=null,extra: Dictionary={}) -> void:
-	var id:=controls.size(); controls[id]={"operation":operation,"value":value,"type":type}; var entry:={"controlId":id,"type":type,"label":label,"disabled":phase!="editing"}; entry.merge(extra); controls[id].merge(entry); items.append(entry)
-func text(items: Array,label: String) -> void: items.append({"type":"text","label":label})
-func choices(items: Array,label: String,table_name: String,ids: Array,selected: int,operation: String,column: String="Name") -> void:
-	var labels: Array=[]
-	for id in ids: labels.append(title(table_name,int(id),column))
-	add(items,"select",label,operation,ids,{"options":labels,"value":ids.find(selected),"disabled":ids.is_empty(),"tag":operation})
-func input_field(items: Array,label: String,key: String,max_length: int=32,multiline: bool=false) -> void:
-	add(items,"input",label,"field",key,{"value":str(rules.draft[key]),"maxLength":max_length,"multiline":multiline,"tag":key})
+	rules.model_names=ui.catalog.resource_names(2002); rules.initialize(); phase="editing"; status=""; render()
+	try_enter_source()
+
 func render() -> void:
 	if phase=="closed" or dead: return
-	if alloy and source_entered!=summary_identity():
+	if source_entered!=summary_identity():
 		if phase=="editing" and rules.num(rules.cls(),"LearnScroll")!=0 and not rules.draft.get("sourceSpellChoices",false) and not rules.draft.get("packageSource",false):
 			rules.draft.known[0]=rules.spell_options(0)
 		return
-	if source_entered==summary_identity() and not source_fallback:
-		controls.clear();serial+=1;refresh_source();source_frontend.set_phase(phase,status);return
-	controls.clear(); serial+=1; var items: Array=[]; var d: Dictionary=rules.draft
-	if phase=="editing":
-		if rules.num(rules.cls(),"LearnScroll")!=0 and not d.get("sourceSpellChoices",false) and not d.get("packageSource",false) and (not is_instance_valid(source_frontend) or not source_frontend.wanted):d.known[0]=rules.spell_options(0)
-		match step:
-			0:
-				for id in mini(2,rules.rows("gender").size()): add(items,"button",title("gender",id,"NAME"),"gender",id,{"selected":int(d.gender)==id,"tag":"gender","value":id})
-			1:
-				for id in range(rules.rows("racialtypes").size()&255):
-					if rules.num(rules.row("racialtypes",id),"PlayerRace")!=0: add(items,"button",title("racialtypes",id),"race",id,{"selected":int(d.raceId)==id,"tag":"race","value":id})
-				input_field(items,"Subrace","subrace")
-			2:
-				var images:=rules.portraits(); var pages:=maxi(1,ceili(images.size()/48.0)); portrait_page=mini(portrait_page,pages-1); text(items,"Portraits · "+str(portrait_page+1)+" / "+str(pages))
-				add(items,"button","Previous portraits","portrait-page",-1,{"disabled":portrait_page==0}); add(items,"button","Next portraits","portrait-page",1,{"disabled":portrait_page>=pages-1})
-				for name in images.slice(portrait_page*48,(portrait_page+1)*48): add(items,"portrait",name,"portrait",name,{"selected":d.portrait==name,"resource":name,"tag":"portrait"})
-			3:
-				for entry in class_choices().entries:
-					var id: int=entry.id
-					var reason:=rules.class_requirement(id); add(items,"button",title("classes",id),"class",id,{"selected":int(d.classId)==id,"disabled":not reason.is_empty(),"reason":reason,"tag":"class","value":id})
-			4:
-				for id in 9:
-					var a:=rules.alignment(id); add(items,"button",Rules.ALIGNMENTS[id],"alignment",id,{"selected":int(d.goodEvil)==int(a.goodEvil) and int(d.lawChaos)==int(a.lawChaos),"disabled":not rules.alignment_allowed(rules.cls(),int(a.goodEvil),int(a.lawChaos)),"tag":"alignment"})
-			5:
-				for id in rules.packages(): add(items,"button",title("packages",id),"package",id,{"selected":int(d.packageId)==id,"tag":"package"})
-				text(items,"Packages supply starting equipment and recommendations. Every choice can be customized.")
-			6:
-				text(items,"Ability points remaining: "+str(rules.point_balance())); var scores:=rules.abilities()
-				for key in Rules.ABILITIES:
-					text(items,key+": "+str(d.abilities[key])+" · total "+str(scores[key]))
-					for delta in [-1,1]: add(items,"button","−" if delta<0 else "+","ability",[key,delta],{"disabled":not rules.can_decrease(key) if delta<0 else rules.point_cost(int(d.abilities[key])+1)-rules.point_cost(int(d.abilities[key]))>rules.point_balance(),"tag":"ability","delta":delta})
-			7:
-				if rules.num(rules.cls(),"PickDomains")!=0:
-					for index in 2: choices(items,"Domain "+str(index+1),"domains",range(rules.rows("domains").size()),int(d.domains[index]) if d.domains.size()>index else -1,"domain-"+str(index))
-				if rules.num(rules.cls(),"PickSchool")!=0: choices(items,"Spell school","spellschools",range(rules.rows("spellschools").size()),int(d.school),"school","StringRef")
-			8:
-				text(items,"Skill points remaining: "+str(rules.skill_balance()))
-				for id in rules.rows("skills").size():
-					var rule:=rules.skill_rule(id)
-					if not rule.allowed or rules.num(rules.row("skills",id),"HideFromLevelUp")!=0: continue
-					text(items,title("skills",id)+": "+str(d.skills.get(id,0))+" / "+str(rule.max)+" · "+str(rule.cost)+" points/rank")
-					for delta in [-1,1]: add(items,"button","−" if delta<0 else "+","skill",[id,delta],{"disabled":int(d.skills.get(id,0))<=0 if delta<0 else int(d.skills.get(id,0))>=int(rule.max) or rules.skill_balance()<int(rule.cost),"tag":"skill","delta":delta})
-			9: render_feats(items)
-			10:
-				for level in 10:
-					var count:=rules.spell_count(level)
-					if count>0:
-						text(items,"Level "+str(level)+" · "+str(d.known.get(level,[]).size())+" / "+str(count)+" known")
-						if level!=0 or rules.num(rules.cls(),"LearnScroll")==0:
-							for id in rules.spell_options(level):
-								var selected: bool=d.known.get(level,[]).has(id); add(items,"button",title("spells",id),"spell",[level,id],{"selected":selected,"disabled":not selected and d.known.get(level,[]).size()>=count,"tag":"spell"})
-					if rules.num(rules.cls(),"MemorizesSpells")==0: continue
-					for slot in rules.spell_slots(level):
-						var domain:=rules.num(rules.cls(),"PickDomains")!=0 and level>0 and slot==rules.spell_slots(level)-1; var ids: Array=[-1]+rules.prepared_options(level,domain); var labels: Array=["Unprepared"]
-						for id in ids.slice(1): labels.append(title("spells",id))
-						var prepared: Array=d.memorized.get(level,[]); var selected:=int(prepared[slot]) if slot<prepared.size() and prepared[slot]!=null else -1
-						add(items,"select","Level "+str(level)+" · "+("Domain" if domain else "Slot "+str(slot+1)),"prepared",[level,slot,ids],{"options":labels,"value":ids.find(selected),"tag":"prepared"})
-			11:
-				choices(items,"Body type","phenotype",rules.phenotypes(),int(d.phenotype),"phenotype")
-				var heads:=rules.heads(); var labels: Array=[]
-				for id in heads: labels.append("Head "+str(id))
-				add(items,"select","Head","head",heads,{"options":labels,"value":heads.find(int(d.head)),"disabled":heads.is_empty(),"tag":"head"})
-				var clothing:=rules.clothes(); labels=[]
-				for id in clothing: labels.append("Clothing "+str(id+1))
-				add(items,"select","Clothing","clothing",clothing,{"options":labels,"value":clothing.find(int(d.clothes)),"disabled":clothing.is_empty(),"tag":"clothing"})
-				for key in ["skin","hair","tattoo1","tattoo2"]:
-					labels=[]; var ids: Array=[]
-					for id in mini(256,int(rules.palette_sizes.get(key,176))): ids.append(id); labels.append("Colour "+str(id))
-					add(items,"select",key.capitalize(),"palette",[key,ids],{"options":labels,"value":int(d[key]),"tag":"palette"})
-			12:
-				choices(items,"Voice","soundset",rules.voices(),int(d.soundset),"voice","STRREF")
-				add(items,"voice-sample","Play sample","voice-sample")
-			13:
-				for pair in [["First name","firstName"],["Last name","lastName"],["Age","age"],["Deity","deity"],["Biography","biography"]]: input_field(items,pair[0],pair[1],32768 if pair[1]=="biography" else 10 if pair[1]=="age" else 32,pair[1]=="biography")
-				for spec in [[303,"hen_familiar","familiar"],[199,"hen_companion","companion"]]:
-					if rules.granted_feats().has(spec[0]): choices(items,str(spec[2]).capitalize(),spec[1],range(rules.rows(spec[1]).size()),int(d[spec[2]]),spec[2],"STRREF"); input_field(items,str(spec[2]).capitalize()+" name",spec[2]+"Name")
-			14:
-				text(items,(str(d.firstName)+" "+str(d.lastName)).strip_edges()); text(items,title("racialtypes",int(d.raceId))+" · "+title("classes",int(d.classId))+" 1"); text(items,str(rules.abilities())); text(items,"Play submits this character to the connected server.")
-	var problems: Array=rules.errors() if not d.is_empty() and phase=="editing" else []
-	view.receive({"kind":"creation-begin","viewId":serial,"step":step,"steps":STEPS,"phase":phase,"status":status,"errors":problems if step==14 else [],"canEdit":phase=="editing","canFinish":phase=="editing" and problems.is_empty(),"canRecommend":phase=="editing" and rules.default_package()>=0,"canCancel":phase!="waiting","count":items.size()})
-	view.receive({"kind":"creation-items","viewId":serial,"items":items}); view.receive({"kind":"creation-commit","viewId":serial})
-	view.panel.theme=ui.skin_owner.theme()
-	if step==11 and phase=="editing": preview.refresh(rules)
-	else: preview.stop()
-	if step!=12 or phase!="editing": voice.reset()
-	else: view.voice_caption=title("soundset",int(d.soundset),"STRREF")
-	for id in controls:
-		if controls[id].type=="portrait" and view.controls.has(id):
-			var button: Button=view.controls[id]; ui.desktop.art.bind_portrait(button.get_meta("portrait"),str(controls[id].resource)+"m"); button.text=""
+	serial+=1
 	refresh_source()
-func render_feats(items: Array) -> void:
-	var d: Dictionary=rules.draft; var slots:=rules.feat_slots(); var owned:=rules.granted_feats(); var counts:={"normal":0,"bonus":0}
-	for index in d.feats.size():
-		var choice: Dictionary=d.feats[index]; owned.append(int(choice.id)); counts[choice.kind]+=1; add(items,"button",title("feat",int(choice.id),"FEAT")+" · Remove","feat-remove",index)
-	var kinds: Array=[]
-	for kind in ["bonus","normal"]:
-		if int(counts[kind])<int(slots[kind]): kinds.append(kind)
-	if kinds.is_empty(): text(items,"All feat choices complete."); return
-	if not kinds.has(feat_kind): feat_kind=str(kinds[0])
-	add(items,"select","Feat slot","feat-kind",kinds,{"options":kinds,"value":kinds.find(feat_kind)})
-	add(items,"toggle","Show unavailable feats","feat-unavailable",null,{"value":show_unavailable})
-	add(items,"input","Filter feats","feat-filter",null,{"value":filter,"maxLength":128})
-	for id in rules.rows("feat").size():
-		if not rules.feat_allowed(id,feat_kind): continue
-		var reason:=rules.feat_requirement(id,owned); var label:=title("feat",id,"FEAT")
-		if not filter.is_empty() and not label.to_lower().contains(filter.to_lower()) or not show_unavailable and not reason.is_empty(): continue
-		add(items,"button",label+(" · "+reason if not reason.is_empty() else ""),"feat",id,{"disabled":not reason.is_empty(),"tag":"feat"})
-func apply_texts(values: Array) -> void:
-	for entry in values:
-		var control: Dictionary=controls.get(int(entry.get("controlId",-1)),{})
-		if control.get("operation")=="field": rules.draft[str(control.value)]=int(str(entry.value)) if control.value=="age" else str(entry.value)
-		elif control.get("operation")=="feat-filter": filter=str(entry.value).left(128)
-func input(message: Dictionary) -> void:
-	var operation:=str(message.get("operation",""))
-	if operation=="cancel" and phase!="waiting": cancel(); return
-	if phase!="editing" or int(message.get("viewId",-1))!=serial: return
-	if operation=="voice":
-		var control: Dictionary=controls.get(int(message.get("controlId",-1)),{})
-		if step==12 and control.get("operation")=="voice-sample": voice.play(int(rules.draft.soundset),str(rules.cell(rules.row("soundset",int(rules.draft.soundset)),"RESREF","")))
-		return
-	apply_texts(message.get("texts",[])); var d: Dictionary=rules.draft; status=""
-	if operation=="page":
-		# The staged original Skills child will call the same commit on OK.
-		# For the shipping sidebar, accept only a finished skill allocation
-		# when leaving that page; ordinary rank edits do not rebuild the mask.
-		if step==8 and int(message.step)!=8 and rules.skill_balance()==0: rules.commit_skill_summary()
-		step=clampi(int(message.step),0,14)
-	elif operation=="preview": preview.stop()
-	elif operation=="recommend": phase="recommending"; status="Reading package recommendations…"; package_tables()
-	elif operation=="submit":
-		var problems:=rules.errors()
-		if not problems.is_empty(): step=14
-		else: phase="preparing"; status="Preparing your character…"; package_tables(); begin_build()
-	elif operation=="control":
-		var c: Dictionary=controls.get(int(message.get("controlId",-1)),{})
-		if c.is_empty() or c.disabled: render(); return
-		var value: Variant=message.get("value"); var id:=int(c.value) if c.value is int else -1
-		if c.type=="select":
-			if not (value is int or value is float) or float(value)!=floor(float(value)) or int(value)<0 or int(value)>=c.options.size(): render(); return
-		match str(c.operation):
-			"gender": d.gender=id; d.portrait=""
-			"race": rules.select_race(id,ui.text); rules.reset_choices()
-			"class": rules.select_class(id)
-			"alignment": d.merge(rules.alignment(id),true); rules.reset_choices()
-			"package": d.packageId=id
-			"portrait": d.portrait=c.value
-			"portrait-page": portrait_page+=id
-			"ability": d.abilities[c.value[0]]=int(d.abilities[c.value[0]])+int(c.value[1]); rules.reset_choices()
-			"skill": d.skills[c.value[0]]=int(d.skills.get(c.value[0],0))+int(c.value[1]); d.feats=[]
-			"feat-kind": feat_kind=str(c.value[int(value)])
-			"feat-unavailable": show_unavailable=bool(value)
-			"feat-filter": filter=str(value).left(128)
-			"feat": d.feats.append({"id":id,"kind":feat_kind})
-			"feat-remove": d.feats.remove_at(id)
-			"spell":
-				var selected: Array=d.known.get(c.value[0],[]).duplicate(); var spell: int=int(c.value[1])
-				if selected.has(spell): selected.erase(spell)
-				else: selected.append(spell)
-				d.known[c.value[0]]=selected; d.memorized={}
-			"prepared":
-				var prepared: Array=d.memorized.get(c.value[0],[]).duplicate()
-				while prepared.size()<=int(c.value[1]): prepared.append(null)
-				var spell: int=int(c.value[2][int(value)]); prepared[int(c.value[1])]=null if spell<0 else spell; d.memorized[c.value[0]]=prepared
-			"school": d.school=c.value[int(value)]; d.known={}
-			"domain-0","domain-1":
-				while d.domains.size()<2: d.domains.append(-1)
-				d.domains[int(str(c.operation).right(1))]=c.value[int(value)]; d.feats=[]
-			"head": d.head=c.value[int(value)]
-			"phenotype": d.phenotype=c.value[int(value)]
-			"clothing": d.clothes=c.value[int(value)]
-			"voice": d.soundset=c.value[int(value)]; voice.reset()
-			"familiar","companion": d[c.operation]=c.value[int(value)]
-			"palette": d[c.value[0]]=c.value[1][int(value)]
-			"field": d[c.value]=int(str(value)) if c.value=="age" else str(value)
-	render()
+	source_frontend.set_phase(phase,status)
+
 func begin_build() -> void:
 	var requested_at:=Time.get_ticks_usec();var scope:=draft_scope
 	while not dead and phase=="preparing" and scope==draft_scope and (build_task>=0 or not jobs.is_empty() or not resource_queue.is_empty()): await get_tree().process_frame
@@ -927,19 +689,17 @@ func begin_build() -> void:
 	build_task=WorkerThreadPool.add_task(func():
 		var worker_at:=Time.get_ticks_usec();var builder:=Builder.new(); var bytes:=builder.build(source); build_result={"bytes":bytes,"error":builder.failure,"scope":scope,"workerUsec":Time.get_ticks_usec()-worker_at},false,"Native character BIC")
 func observe(state: Dictionary) -> void:
-	if phase=="waiting" and str(state.get("phase",""))=="character-rejected": phase="editing"; step=14; status="The server rejected the character. Review your choices."; render()
+	if phase=="waiting" and str(state.get("phase",""))=="character-rejected": phase="editing"; status="The server rejected the character. Review your choices."; render()
 	elif phase=="waiting" and str(state.get("phase","")) in ["area-loading","playing"]: finish_view()
 func finish_view() -> void:
 	if is_instance_valid(tail):tail.retire()
 	release_associate_requests()
-	draft_scope+=1; phase="closed";spells_request+=1;source_spells.close();spells_status={"ready":false};source_entered=[];source_fallback=false
-	if is_instance_valid(preview): preview.stop()
+	draft_scope+=1; phase="closed";spells_request+=1;source_spells.close();spells_status={"ready":false};source_entered=[]
 	if is_instance_valid(voice): voice.reset()
-	if is_instance_valid(view): view.reset()
 	if is_instance_valid(source_frontend): source_frontend.dismiss()
 	closed.emit()
 func cancel() -> void:
-	if alloy and begin_refused:
+	if begin_refused:
 		finish_view()
 		get_tree().character_lobby.resume_lobby()
 		return
@@ -949,7 +709,7 @@ func result(message: Dictionary) -> void:
 	var operation:=str(message.get("operation",""))
 	if operation not in ["native-creation-begin","native-creation-submit"]:return
 	if operation=="native-creation-submit" and phase!="waiting" or operation=="native-creation-begin" and phase not in ["loading","editing"]:return
-	if alloy and operation=="native-creation-begin" and not message.get("accepted",false):
+	if operation=="native-creation-begin" and not message.get("accepted",false):
 		begin_refused=true
 		phase="loading"
 		status=str(message.get("text","Character creation failed."))
@@ -961,7 +721,6 @@ func close() -> void:
 	if dead: return
 	dead=true
 	if is_instance_valid(tail):tail.close()
-	if is_instance_valid(preview): preview.close()
 	if is_instance_valid(voice): voice.close()
 	assets.close()
 	associate_names.close();associate_work.close();associate_name_jobs.clear();associate_templates.clear();associate_preview={};associate_name_request={}
@@ -970,5 +729,4 @@ func close() -> void:
 	if is_instance_valid(source_frontend): source_frontend.close()
 	if build_task>=0: WorkerThreadPool.wait_for_task_completion(build_task); build_task=-1
 	build_result.clear(); resource_queue.clear(); jobs.clear()
-	if is_instance_valid(view): view.reset()
 func _exit_tree() -> void: close()

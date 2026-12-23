@@ -42,7 +42,7 @@ func poll(session, creator) -> String:
 	if step > 9: return "School did not return to CG_MAIN"
 	var front = creator.source_frontend
 	var draft: Dictionary = creator.rules.draft
-	if not front.owns(front.ticket) or front.scope != creator.summary_identity() or front.main.visible or front.surface.visible \
+	if not front.owns(front.ticket) or front.scope != creator.summary_identity() or front.main.visible or "surface" in front \
 			or front.feats.visible or front.feats.modal_lease.active or draft.classId != 10 or draft.packageId != _data.packageId \
 			or draft.skills != _skills or _feats.is_empty() or draft.feats != _feats or creator.package_request != _requests[0]+1 \
 			or creator.skills_request != _requests[1]+1 or creator.feats_request != _requests[2]+1:
@@ -139,7 +139,7 @@ func _spells(session, creator) -> String:
 	var source = creator.source_spells
 	if preparing(creator): return ""
 	if front.owns(_ticket) or front.child != "package-spells" or front.alloy_dialog() != dialog \
-			or dialog is Control or "frame" in dialog or "assets" in dialog or "rows" in dialog or front.spells_art != null \
+			or dialog is Control or "frame" in dialog or "assets" in dialog or "rows" in dialog or "spells_art" in front \
 			or dialog.scope != front.ticket or not dialog.wanted or not dialog.modal_lease.active \
 			or creator.source_post.stage != 3 or creator.spells_request != _requests[3]+1 \
 			or not source.current(rules, creator.ui.text, creator.summary_identity()) or source.receipt.completed \

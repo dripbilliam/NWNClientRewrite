@@ -308,7 +308,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	add_child(nui)
 	nui.configure(self,nui_observer_version)
 	nui.request.connect(request.emit)
-	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self,alloy_party); creator.request.connect(request.emit)
+	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)
 	configure_stock_window_slots()
 	if alloy_party:

@@ -13,7 +13,6 @@ const TABS := 15 << 16
 var catalog
 var base_catalog
 var text_owner
-var summary_view
 var summary_index: int:
 	get: return record_index
 var record := preload("res://tools/alloy/cx_record_pages.gd").new()
@@ -27,7 +26,7 @@ var _text_revision := -1
 var _labels_bound := false
 var _status := ""
 
-func setup(creator, frontend, _painter, text, source, _cache_path: String) -> void:
+func setup(creator, frontend, text, source) -> void:
 	_creator = creator
 	_front = frontend
 	_session = get_tree()

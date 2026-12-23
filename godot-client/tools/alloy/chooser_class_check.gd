@@ -43,7 +43,7 @@ func begin(session, creator, receipt: Dictionary) -> String:
 func _open(session, front) -> String:
 	var dialog = front.class_chooser
 	if dialog is Control or "assets" in dialog or "row_buttons" in dialog or "help_body" in dialog \
-			or "list" in dialog or "frame" in dialog or dialog.visible or front.class_art != null \
+			or "list" in dialog or "frame" in dialog or dialog.visible or "class_art" in front \
 			or front.flow.completed["class"] or front.flow.enabled.align:
 		return "Unexpected Class owner or prior progress"
 	_previous = front.main.view
@@ -187,7 +187,7 @@ func poll(session, creator) -> String:
 	var front = creator.source_frontend
 	var dialog = front.class_chooser
 	if _step == Step.MAIN or front.child != "classbutton" or not front.owns(_ticket) or dialog.scope != _ticket \
-			or not dialog.wanted or front.main.visible or front.surface.visible or not dialog.modal_lease.active \
+			or not dialog.wanted or front.main.visible or "surface" in front or not dialog.modal_lease.active \
 			or creator.rules.draft != _draft or front.scope != creator.summary_identity():
 		return "Class lost its owner or changed the draft before OK"
 	if not dialog.is_visible_in_tree(): return ""

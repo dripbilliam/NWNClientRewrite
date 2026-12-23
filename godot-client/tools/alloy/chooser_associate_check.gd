@@ -96,8 +96,8 @@ func poll(session, creator) -> String:
 	var dialog = front.associate
 	if creator.phase != "editing" or creator.source_post.stage != 4 or front.child != "package-associate" \
 			or not front.owns(front.ticket) or front.scope != creator.summary_identity() or dialog.scope != front.ticket \
-			or not dialog.wanted or not dialog.modal_lease.active or front.main.visible or front.surface.visible \
-			or front.feats.visible or front.feats.modal_lease.active or front.associate_art != null \
+			or not dialog.wanted or not dialog.modal_lease.active or front.main.visible or "surface" in front \
+			or front.feats.visible or front.feats.modal_lease.active or "associate_art" in front \
 			or dialog is Control or "frame" in dialog or "assets" in dialog or "name_edit" in dialog \
 			or "summary_view" in dialog or "data_art" in dialog or "content" in dialog or "list" in dialog:
 		return "Missing exclusive native companion owner"

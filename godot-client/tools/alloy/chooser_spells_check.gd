@@ -28,7 +28,7 @@ func begin(creator, receipt: Dictionary, previous_request: int) -> String:
 			or creator.source_post.stage != 3 or creator.spells_request != previous_request + 1 \
 			or not front.owns(front.ticket) or front.child != "package-spells" or not dialog.wanted \
 			or dialog is Control or "frame" in dialog or "assets" in dialog or "content" in dialog or "rows" in dialog \
-			or "data_art" in dialog or "empty_label" in dialog or "bodies" in dialog or front.spells_art != null:
+			or "data_art" in dialog or "empty_label" in dialog or "bodies" in dialog or "spells_art" in front:
 		return "Unexpected Spells owner after Feats OK"
 	_request = previous_request
 	_previous = receipt.feats.view
@@ -194,8 +194,8 @@ func poll(session, creator) -> String:
 	var dialog = front.spells
 	var draft: Dictionary = creator.rules.draft
 	if not front.owns(_ticket) or front.child != "package-spells" or dialog.scope != _ticket or not dialog.wanted \
-			or not dialog.modal_lease.active or front.scope != creator.summary_identity() or front.spells_art != null \
-			or front.main.visible or front.surface.visible or front.feats.visible or front.feats.modal_lease.active \
+			or not dialog.modal_lease.active or front.scope != creator.summary_identity() or "spells_art" in front \
+			or front.main.visible or "surface" in front or front.feats.visible or front.feats.modal_lease.active \
 			or creator.source_post.stage != 3 or draft.classId != _data.classId or draft.packageId != _data.packageId \
 			or draft.skills != _skills or draft.feats != _feats:
 		return "CG_SPELLS lost the accepted Feats draft or its child owner"

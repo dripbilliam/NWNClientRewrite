@@ -96,7 +96,7 @@ func poll(session, creator) -> String:
 	var front = creator.source_frontend
 	var dialog = front.alignment
 	if _step == Step.MAIN or front.child != "alignbutton" or not front.owns(_ticket) or dialog.scope != _ticket \
-			or not dialog.wanted or front.main.visible or front.surface.visible or not dialog.modal_lease.active \
+			or not dialog.wanted or front.main.visible or "surface" in front or not dialog.modal_lease.active \
 			or creator.rules.draft != _draft or front.scope != creator.summary_identity():
 		return "Alignment lost its owner or changed the draft before acceptance"
 	if not dialog.is_visible_in_tree(): return ""
