@@ -3,6 +3,44 @@ extends RefCounted
 ## cancel after editing. Never submit a note or synthesize a server receipt.
 const BACKEND := &"NwnAlloy"
 
+# The map and note retain only routing, focus and native control input.
+static func inputs_only(skin) -> bool:
+	var issue := _input_issue(skin)
+	if not issue.is_empty(): push_error("CX map input check • " + issue)
+	return issue.is_empty()
+
+static func _input_issue(skin) -> String:
+	var panel = skin.panel
+	var editor = skin.editor
+	if not is_instance_valid(editor) or not editor.layout_ready or editor.owner_frame != skin \
+			or panel.native_skin != skin or not is_instance_valid(panel.alloy_inputs) \
+			or panel.scroll.get_parent() != panel.alloy_inputs or panel.board.get_parent() != panel.scroll:
+		return "Invalid map or note input ownership"
+	for field in ["map_jobs", "map_queue", "map_definition", "map_tile_queued", "map_set_job", "map_cells"]:
+		if field in skin.desktop: return "Retired desktop field " + field
+	for method in ["map_prepared", "prepare_map_level", "pump_map_art", "map_art_ready"]:
+		if skin.desktop.has_method(method): return "Retired desktop method " + method
+	for field in ["frame", "assets", "models", "layouts", "jobs", "main_image", "image_requests", "requested_names"]:
+		if field in skin: return "Retired frame field " + field
+	for field in ["native_view", "alloy_view", "art", "tile_banks", "cells", "controls"]:
+		if field in panel.board: return "Retired board field " + field
+	if "note" in panel or panel.board.has_method("picture") or panel.board.has_signal("pin_selected"): return "Legacy map note or board artwork"
+	for window in [panel, editor.panel]:
+		if window.window_column != null or window.content != null or window.title_bar != null \
+				or window.heading != null or window.close_button != null: return "Legacy title on " + window.name
+		for widget in ["Button", "Label", "RichTextLabel", "TextureRect", "LineEdit", "TextEdit"]:
+			var painters: Array = window.find_children("*", widget, true, false)
+			for node in painters:
+				# An empty ScrollContainer creates two internal, hidden hint nodes.
+				if node is TextureRect and node.get_parent() == panel.scroll and node not in panel.scroll.get_children() \
+						and not node.visible and node.get_script() == null \
+						and node.texture in [null, panel.scroll.get_theme_icon("scroll_hint_horizontal"), panel.scroll.get_theme_icon("scroll_hint_vertical")] \
+						and panel.scroll.scroll_hint_mode == ScrollContainer.SCROLL_HINT_MODE_DISABLED: continue
+				return "%s at %s" % [widget, node.get_path()]
+	for button in editor.buttons.values():
+		if button.get_class() != "BaseButton" or button.get_child_count(true) != 0: return "Old map note control " + button.name
+	return "" if editor.edit.get_class() == "Control" and editor.edit.get_meta(&"alloy_edit", false) else "Missing CX input focus"
+
 static func _move(window: Window, point: Vector2, drag := Vector2.ZERO) -> void:
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
@@ -149,10 +187,10 @@ static func run(check, world, visit: Dictionary) -> String:
 	visit.map.note = result
 	if not check._same_visit(world, visit) or view != visit.map.view or not skin.display_ready() \
 			or not skin.pending.is_empty() or not editor.state.is_empty() or editor.panel.visible \
-			or not skin.models.is_empty() or not skin.requested_names.is_empty() or start.get("mapNote") != null \
+			or not inputs_only(skin) or start.get("mapNote") != null \
 			or not start.get("mapPanel") is Dictionary or not start.mapPanel.has("drag") or start.mapPanel.drag != null:
 		return "Unexpected map editor ownership before opening"
-	var source: Button = skin.buttons.pinbutton
+	var source: BaseButton = skin.buttons.pinbutton
 	var source_at := source.get_global_transform_with_canvas() * (source.size * 0.5)
 	var at: Vector2 = board.center(board.point)
 	var cell: int = board.tile_at_point(at)
@@ -243,8 +281,8 @@ static func run(check, world, visit: Dictionary) -> String:
 	for tag in ["title", "okbutton", "cancelbutton"]:
 		if note.labels.get(tag, 0) <= 0: return "Missing native map note label " + tag
 	for tag in ["okbutton", "cancelbutton"]:
-		var button: Button = editor.buttons[tag]
-		if not button.call(&"_has_point", button.size * 0.5) or not button.text.is_empty() \
+		var button: BaseButton = editor.buttons[tag]
+		if not button.call(&"_has_point", button.size * 0.5) or button.get_class() != "BaseButton" \
 				or not note.buttons.get(tag, "") in ["up", "hilite"]:
 			return "Missing CX map-note model or hit for " + tag
 	_key(window, KEY_A, 97)
@@ -271,7 +309,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	if session.closing: return ""
 	if edited.is_empty() or edited.mapNote.edit != note.edit or edited.mapNote.length != 2:
 		return "The updated note did not reach the original GUI pass"
-	var cancel: Button = editor.buttons.cancelbutton
+	var cancel: BaseButton = editor.buttons.cancelbutton
 	var point := cancel.get_global_transform_with_canvas() * (cancel.size * 0.5)
 	if editor.hit(point) != "cancelbutton" or not cancel.call(&"_has_point", cancel.size * 0.5):
 		return "Missing the native cancel hit"

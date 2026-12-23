@@ -2,7 +2,6 @@ extends Node
 ## Modal routing and map-note requests. The editable document, selection,
 ## text measurements, attachments and all displayed controls belong to CX.
 const BACKEND := &"NwnAlloy"
-const NotePanel = preload("res://systems/native_map_note_editor.gd").NotePanel
 const Lease = preload("res://systems/native_data/modal_lease.gd")
 const Capture = preload("res://systems/native_data/modal_button_capture.gd")
 const Scrollbar = preload("res://tools/alloy/cx_text_scroll.gd")
@@ -10,7 +9,19 @@ const Rail = preload("res://systems/native_data/scrollbar_layout.gd")
 const Codec = preload("res://systems/native_data/native_text_encoding.gd")
 const BUTTONS := ["okbutton", "cancelbutton", "deletebutton"]
 
-class NoteButton extends Button:
+class NotePanel extends "res://systems/draggable_panel.gd":
+	var pointer_capture: Callable
+	var cancel_pointer_capture: Callable
+
+	func has_pointer_capture() -> bool:
+		return pointer_capture.is_valid() and pointer_capture.call()
+
+	func _notification(what: int) -> void:
+		super(what)
+		if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT] and cancel_pointer_capture.is_valid():
+			cancel_pointer_capture.call()
+
+class NoteButton extends BaseButton:
 	var editor: WeakRef
 	var model_name: String
 	var bounds_ready := false
@@ -70,8 +81,7 @@ func configure(frame, layout: Dictionary) -> void:
 	panel.pointer_capture = has_pointer_capture
 	panel.cancel_pointer_capture = reset_pointer_capture
 	parent.add_child(panel)
-	panel.configure("Map Note", "map-note", Vector2(250, 160), frame.panel.settings_path)
-	panel.window_column.hide()
+	panel.configure_placement("Map Note", "map-note", Vector2(250, 160), frame.panel.settings_path)
 	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	panel.close_requested.connect(cancel)
 	modal_lease.configure(panel, Lease.property(ui, "modal_order"), surfaces,
@@ -118,8 +128,6 @@ func _button(tag: String) -> NoteButton:
 	button.model_name = tag
 	button.editor = weakref(self)
 	button.focus_mode = Control.FOCUS_NONE
-	for style in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
-		button.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 	return button
 
 func _make_bar(stage: Control) -> void:

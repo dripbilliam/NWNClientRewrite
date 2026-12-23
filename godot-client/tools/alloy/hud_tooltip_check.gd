@@ -43,8 +43,11 @@ static func run(check, world, visit: Dictionary) -> String:
 	if ui.desktop.target_prompt != null or ui.desktop.startup_notice != null:
 		return "Godot desktop labels are still installed"
 	var skin = ui.desktop.map_frame
-	var button: Button = skin.buttons.get("upbutton")
+	var button: BaseButton = skin.buttons.get("upbutton")
 	if not check._same_visit(world, visit) or not is_instance_valid(button) \
+			or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
+			or not is_instance_valid(skin.tooltips) or skin.tooltips != ui.inventory.item_tooltips \
+			or not skin.tooltips.controls.has(skin.panel.board.get_instance_id()) \
 			or skin.alloy_view != visit.map.view or not skin.display_ready():
 		return "Missing current map zoom control for tooltip check"
 	var text: String = ui.text.raw({"strRef":MapLayout.TOOLTIPS.upbutton})

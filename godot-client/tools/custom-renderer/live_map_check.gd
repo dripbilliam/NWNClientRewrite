@@ -2,7 +2,7 @@ extends RefCounted
 ## Loopback DensePerf only. Use the visible party HUD control on each side
 ## of travel. Do not create notes, reveal tiles or synthesize a map view.
 const MapLayout = preload("res://systems/native_data/area_map_layout.gd")
-const MapFrame = preload("res://systems/native_map_frame.gd")
+const NoteCheck = preload("res://tools/alloy/map_note_check.gd")
 
 static func _button(party) -> BaseButton:
 	for action in party.actions:
@@ -39,7 +39,7 @@ static func _close_under_chat(check, world, visit: Dictionary, state: Dictionary
 	var desktop = session.gameplay_ui.desktop
 	var panel = desktop.area_map
 	var skin = desktop.map_frame
-	var button: Button = skin.buttons.xbutton
+	var button: BaseButton = skin.buttons.xbutton
 	var chat: Dictionary = state.chat
 	var window: Window = session.root
 	var transform := window.get_final_transform().affine_inverse()
@@ -51,7 +51,7 @@ static func _close_under_chat(check, world, visit: Dictionary, state: Dictionary
 	if is_instance_valid(panel): panel.position = before
 	return issue
 
-static func _overlap(check, world, visit: Dictionary, state: Dictionary, button: Button) -> String:
+static func _overlap(check, world, visit: Dictionary, state: Dictionary, button: BaseButton) -> String:
 	var session = check.session
 	var ui = session.gameplay_ui
 	var desktop = ui.desktop
@@ -121,12 +121,10 @@ static func _check_native(desktop, scope: Array, state: Dictionary, disclosed: A
 			or native.camera in [0, party.camera] or native.eye in [0, party.camera, native.camera] \
 			or native.player == 0 or native.issued < 1:
 		return "Stale or unsubmitted CX map " + str(native)
-	if not board.alloy_view or not board.alloy_pick.is_valid() or not board.art.is_empty() or not board.tile_banks.is_empty() \
-			or not desktop.map_jobs.is_empty() or not desktop.map_queue.is_empty() or not desktop.map_tile_queued.is_empty() \
-			or desktop.map_set_job >= 0 or not desktop.map_definition.is_empty() or is_instance_valid(skin.main_image):
-		return "Godot map drawing or asset preparation is still active"
-	if not skin.image_requests.is_empty() or not skin.requested_names.is_empty() or not skin.models.is_empty():
-		return "Duplicate map or note editor artwork request"
+	if not NoteCheck.inputs_only(skin) or skin.stage != panel.alloy_inputs \
+			or not board.alloy_pick.is_valid() or board.alloy_pick != skin.alloy_pick \
+			or skin._note_request >= 0 or is_instance_valid(skin._note_source) or not skin._note_layout.is_empty():
+		return "Map retained legacy art or a note request or lost its native input owner"
 	var submitted: Array[int] = []
 	for index in native.indices: submitted.append(int(index))
 	submitted.sort()
@@ -143,14 +141,16 @@ static func _check_native(desktop, scope: Array, state: Dictionary, disclosed: A
 	if native.pins != pins or skin.alloy_pins.size() != pins: return "Unexpected CX map pins"
 	var bars := 0
 	for bar in skin.bars:
-		if is_instance_valid(bar.texture): return "Godot map panbar artwork still present"
+		if "texture" in bar or "frame" in bar or bar.get_child_count(true) != 0 or bar.alloy_pick != skin.alloy_pick:
+			return "Duplicate map panbar artwork or missing CX pick"
 		if bar.visible: bars += 1
 	if native.bars != bars: return "Incorrect CX map panbar count"
 	for hook in MapLayout.TOOLS:
-		var button: Button = skin.buttons.get(hook)
+		var button: BaseButton = skin.buttons.get(hook)
 		var model: String = MapLayout.TOOLS[hook]
 		if not button or button.get("model") != model or not button.is_visible_in_tree() \
-				or skin.frame.button_geometry.has(button.get_instance_id()) \
+				or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
+				or desktop.owner_ui.inventory.frame_skin.button_geometry.has(button.get_instance_id()) \
 				or not native.buttons.get(model, "") in ["up", "down", "hilite", "disabled"] \
 				or not button.call(&"_has_point", button.size * 0.5):
 			return "Missing CX map control hit or clip " + model + " " + str(native)
@@ -210,16 +210,16 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		if not panel.wanted or skin.scope() != scope or skin.context != scope or panel.view_id <= prior or panel.view_id != desktop.map_view:
 			return "Map view did not belong to the current area and actor"
 		var board = panel.board
-		if button == null or not board.is_visible_in_tree() or not skin.display_ready() or not board.native_view:
+		if button == null or not board.is_visible_in_tree() or not skin.display_ready():
 			continue
-		if board.columns != 10 or board.rows != 10 or board.cells.size() != 100:
+		if board.columns != 10 or board.rows != 10:
 			return "Unexpected DensePerf map dimensions"
 		result.waiting = "exploration and tile art"
 		var explored: Array = desktop.actor().get("playerState", {}).get("mapExploration", {}).get(str(visit.area_id), [])
 		if board.explored != explored: continue
 		var tiles := 0
 		var disclosed: Array[int] = []
-		for i in mini(explored.size(), board.cells.size()):
+		for i in mini(explored.size(), board.columns * board.rows):
 			if int(explored[i]) == 1:
 				disclosed.append(i)
 		var state := {}
@@ -249,7 +249,7 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		result.native = state.mapPanel
 		var tip_issue: String = await preload("res://tools/alloy/hud_tooltip_check.gd").run(check, world, visit)
 		if not tip_issue.is_empty(): return tip_issue
-		var note_issue: String = await preload("res://tools/alloy/map_note_check.gd").run(check, world, visit)
+		var note_issue: String = await NoteCheck.run(check, world, visit)
 		if not note_issue.is_empty(): return note_issue
 		state = renderer.stats()
 		if OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") == "1" and check.result.functional_only \

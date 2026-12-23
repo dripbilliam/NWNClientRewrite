@@ -363,6 +363,69 @@ func _party_inputs() -> void:
 	party.free()
 	skin.free()
 
+# Read the installed map note through the production gameplay asset service.
+# This tests data, controls and withdrawal only. Actual picks need live CX.
+func _map_inputs(catalog) -> void:
+	var panel := preload("res://systems/server_map.gd").new()
+	var skin := preload("res://systems/native_map_frame.gd").new()
+	ui.assets = preload("res://systems/native_data/asset_service.gd").new()
+	root.add_child(ui.assets)
+	ui.assets.configure(catalog)
+	ui.assets.completed.connect(ui.prepared)
+	ui.modal_order = preload("res://systems/native_data/modal_order.gd").new()
+	desktop.area_map = panel
+	desktop.map_frame = skin
+	ui.controls.add_child(panel)
+	panel.setup("")
+	root.add_child(skin)
+	skin.configure(desktop)
+	panel.open()
+	panel.set_area(3, 2, 1)
+	panel.set_area(2, 1, 1)
+	var board = panel.board
+	var entry := {"viewId":3, "type":1, "reference":4, "visible":true, "rich":{"text":"Marker"}}
+	panel.set_disclosure(3, [1, 0], [entry])
+	panel.set_disclosure(2, [0, 0], [])
+	_check(not panel.visible and panel.view_id == 3 and board.columns == 2 and board.explored == [1, 0],
+			"Map admitted a stale view or displayed without CX")
+	for i in 250:
+		if is_instance_valid(skin.editor) or not skin.failure.is_empty(): break
+		await process_frame
+	if _check(is_instance_valid(skin.editor) and skin.editor.layout_ready, "Map note not loaded " + skin.failure):
+		_check(skin._note_request < 0 and skin._note_source == null and not ui.assets.completed.is_connected(skin._note_prepared)
+				and skin.editor.panel.window_column == null and panel.window_column == null,
+				"Map retained a worker callback or hidden window widgets")
+		preload("res://tools/alloy/map_panel.gd")._make_inputs(skin)
+		for button in skin.buttons.values() + skin.editor.buttons.values():
+			_check(button.get_class() == "BaseButton" and button.get_child_count(true) == 0, "Map created a painted button")
+		_check(tips.controls.has(board.get_instance_id()) and board._get_tooltip(Vector2.ZERO).is_empty(),
+				"Map pin tooltip owner")
+		board.hovered = 0
+		var tip: Dictionary = board.native_tooltip_content()
+		tip.control = board
+		tip.point = Vector2.ZERO
+		var payload := preload("res://tools/alloy/tooltip_content.gd").admit(tip)
+		_check(payload.get("label") == "Marker" and payload.get("primary") == "Marker".to_ascii_buffer(),
+				"Pin text missing from CX tooltip input")
+		entry.visible = false
+		panel.set_disclosure(3, [0, 0], [entry])
+		_check(board.hovered < 0 and board.native_tooltip_content().is_empty(), "Withdrawal retained pin text")
+		board.hovered = 0
+		_check(board.native_tooltip_content().is_empty(), "Hidden pin exposed text")
+	panel.close_map()
+	panel.set_disclosure(3, [1, 1], [])
+	skin.close()
+	_check(tips.controls.is_empty() and panel.native_skin == null and not board.current(),
+			"Map tooltip or input owner survived teardown")
+	panel.free()
+	skin.free()
+	desktop.area_map = null
+	desktop.map_frame = null
+	ui.assets.close()
+	ui.assets.free()
+	ui.assets = null
+	await process_frame
+
 func _run() -> void:
 	var catalog := Catalog.new()
 	var passed := false
@@ -386,6 +449,7 @@ func _run() -> void:
 		await process_frame
 		_check(tips.controls.is_empty(), "Header tooltip registration survived deferred exit")
 		_party_inputs()
+		await _map_inputs(catalog)
 		for strip in [actions, effects]:
 			ui.controls.add_child(strip)
 			strip.setup(desktop)

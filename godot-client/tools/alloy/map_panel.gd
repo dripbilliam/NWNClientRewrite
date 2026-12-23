@@ -75,7 +75,7 @@ class PinButton extends MapButton:
 static func _can_retain(skin, panel, generation: int, owner: int) -> bool:
 	return not skin.closed and skin.alloy_view >= 0 and is_instance_valid(panel) \
 			and panel.wanted and skin.panel == panel and panel.native_skin == skin \
-			and panel.board.alloy_view and skin.alloy_view == panel.view_id \
+			and skin.alloy_view == panel.view_id \
 			and panel.view_id == skin.desktop.map_view and skin.context == skin.scope() \
 			and skin.desktop.generation == generation and skin.desktop.actor_id == owner \
 			and is_instance_valid(skin.stage) and is_instance_valid(skin.editor)
@@ -175,16 +175,10 @@ static func sync(ui, world, generation: int, pixel: Callable) -> String:
 
 static func _make_inputs(skin) -> void:
 	var panel = skin.panel
-	var stage := Control.new()
+	var stage: Control = panel.alloy_inputs
 	skin.stage = stage
-	panel.add_child(stage)
-	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.window_column.hide()
-	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	panel.scroll.reparent(stage)
-	panel.scroll.custom_minimum_size = Vector2.ZERO
-	panel.scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	panel.scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	skin.tooltips = skin.desktop.owner_ui.inventory.item_tooltips
+	if is_instance_valid(skin.tooltips): skin.tooltips.register_control(panel.board)
 	skin.drag_header = Control.new()
 	stage.add_child(skin.drag_header)
 	skin.drag_header.gui_input.connect(panel._title_input)
@@ -193,14 +187,11 @@ static func _make_inputs(skin) -> void:
 		button.owner_ref = weakref(skin)
 		button.model = Plan.TOOLS[hook]
 		button.focus_mode = Control.FOCUS_NONE
-		button.add_theme_font_size_override("font_size", 1)
-		for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
-			button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		stage.add_child(button)
 		skin.buttons[hook] = button
 		if Plan.TOOLTIPS.has(hook):
 			button.tooltip_text = skin.desktop.owner_ui.text.raw({"strRef": Plan.TOOLTIPS[hook]})
-			if is_instance_valid(skin.frame.tooltips): skin.frame.tooltips.register_control(button)
+			if is_instance_valid(skin.tooltips): skin.tooltips.register_control(button)
 	skin.buttons.xbutton.pressed.connect(panel.request_window_close)
 	skin.buttons.upbutton.pressed.connect(func(): skin.set_level(skin.level + 1))
 	skin.buttons.downbutton.pressed.connect(func(): skin.set_level(skin.level - 1))
@@ -220,7 +211,6 @@ static func _publish_layout(skin, generation: int, view: int, target: Dictionary
 		if not rect is Rect2: return str(rect)
 		bounds[name] = rect
 	if not is_instance_valid(skin.stage): _make_inputs(skin)
-	panel.board.native_view = true
 	panel.board.alloy_pick = skin.alloy_pick
 	panel.board.zoom = target.pixels
 	panel.board.resize_map()
@@ -266,7 +256,7 @@ static func _controls(skin, generation: int, view: int) -> String:
 	return skin.buttons.pinbutton.sync_drag(generation, view)
 
 static func _tiles(skin, definition: Dictionary, generation: int, view: int) -> String:
-	# The board replaces this receipt on map-state. Tile definitions already
+	# A disclosure replaces the explored array. Tile definitions already
 	# belong to the accepted area, including the winning SET and orientations.
 	var explored: Array = skin.panel.board.explored
 	var previous: Array = skin.alloy_explored

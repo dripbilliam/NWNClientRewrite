@@ -66,17 +66,23 @@ func _note(catalog, ui, desktop, panel) -> void:
 	skin.panel = panel
 	skin.editor = editor
 	panel.native_skin = skin
-	panel.board.alloy_view = true
 	skin.add_child(editor)
 	editor.configure(skin, gui.root)
 	_check(editor.layout_ready, "Map note controls unavailable " + editor.failure)
 	if editor.layout_ready:
+		_check(preload("res://tools/alloy/map_note_check.gd").inputs_only(skin), "Retained Godot map or note controls")
 		_write_inputs(catalog, editor)
 		desktop.generation = 7
 		desktop.actor_id = 23
 		desktop.area_id = 41
 		desktop.map_view = 5
-		panel.receive({"kind":"map-view", "viewId":desktop.map_view, "width":1, "height":1, "cells":[0], "controls":{}})
+		panel.set_area(desktop.map_view, 1, 1)
+		var exploration := [1]
+		panel.set_disclosure(desktop.map_view, exploration, [])
+		exploration[0] = 0
+		panel.set_disclosure(desktop.map_view - 1, exploration, [])
+		_check(panel.view_id == desktop.map_view and panel.board.explored == [1] and not panel.visible,
+				"Stale exploration accepted or map shown before native admission")
 		# Open a new note before its first native draw. No document or
 		# synthetic native handles are needed to exercise the modal.
 		editor.open({"type":-1, "scope":skin.scope(), "viewId":panel.view_id})
@@ -84,8 +90,7 @@ func _note(catalog, ui, desktop, panel) -> void:
 		# Exercise the input stage with the map serial, without allocating
 		# a renderer, a native scene or a note document.
 		skin.alloy_view = panel.view_id
-		skin.stage = Control.new()
-		panel.add_child(skin.stage)
+		skin.stage = panel.alloy_inputs
 		var source := MapPanel.PinButton.new()
 		source.owner_ref = weakref(skin)
 		skin.stage.add_child(source)
@@ -112,6 +117,9 @@ func _note(catalog, ui, desktop, panel) -> void:
 		panel.close_map()
 		_check(not MapPanel._can_retain(skin, panel, 7, 23), "Closed map still eligible for retention")
 		_check(not panel.wanted and editor.state.is_empty() and not editor.modal_lease.active, "Explicit close kept a stale editor")
+		var closed: Array = panel.board.explored.duplicate()
+		panel.set_disclosure(desktop.map_view, [0], [])
+		_check(panel.board.explored == closed and not panel.visible, "Closed map accepted disclosure")
 		editor.close()
 	desktop.map_frame = null
 	skin.free()
@@ -223,14 +231,19 @@ func _run() -> void:
 	if failures.is_empty():
 		var chord := Bindings.native_chord(keys.active.normal.values.get(68, 0))
 		_check(chord.key != 0, "Missing installed Map action")
-		# Positive control through the independently selected desktop.
-		ui.alloy_party = false
-		_key(chord, true)
-		_check(requests.is_empty(), "Echo or key-up toggled the map")
-		_key(chord)
-		_key(chord)
-		_check(requests == ["map-open", "map-close"] and not panel.wanted, "Map binding did not toggle")
 		ui.alloy_party = true
+		# Check the installed binding and its panel independently of window
+		# admission. The live session verifies delivery after a CX presentation.
+		var event := InputEventKey.new()
+		event.keycode = chord.key
+		event.physical_keycode = chord.key
+		event.ctrl_pressed = bool(chord.modifiers & Bindings.CTRL)
+		event.shift_pressed = bool(chord.modifiers & Bindings.SHIFT)
+		event.pressed = true
+		_check(keys.action(event, [65,66,67,68,69,107]) == 68, "Map chord resolved to a different panel")
+		desktop.panel("map")
+		desktop.panel("map")
+		_check(requests == ["map-open", "map-close"] and not panel.wanted, "Map panel did not toggle")
 		_check(not desktop.panel_input_ready(), "Hidden desktop admitted panel input")
 		requests.clear()
 		_key(chord, true)

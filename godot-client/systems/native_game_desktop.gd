@@ -106,13 +106,7 @@ var dm_creator_text_prompt
 var dm_creator_layout:=""
 var dm_creator_commit_serial:=0
 const DM_CREATOR_TARGET:=-459
-var map_cells: Array=[]
-var map_jobs: Dictionary={}
-var map_queue: Array=[]
-var map_definition: Dictionary={}
-var map_set_job:=-1
 var map_view:=-1
-var map_tile_queued: Dictionary={}
 var closed:=false
 func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
 	dm_creator_layout=layout
@@ -148,7 +142,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout); journal.request.connect(input_request)
 	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
-	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self,catalog,cache_path)
+	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self)
 	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout); players.opened.connect(refresh_players)
 	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self)
 	level_up=preload("res://systems/server_level_up.gd").new(); ui.controls.add_child(level_up)
@@ -231,7 +225,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		for view in [party,quickbar,sheet,journal,area_map,players,buffs,level_up,action_queue]:
 			if is_instance_valid(view): view.reset()
 		Timing.finish("snapshot_ui_desktop_views_ms",began); began=Timing.begin()
-		signatures.clear(); pending_shortcuts.clear(); map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_definition.clear(); map_set_job=-1; map_view=-1; cancel_target(false)
+		signatures.clear(); pending_shortcuts.clear(); map_view=-1; cancel_target(false)
 	Timing.finish("snapshot_ui_desktop_transient_ms",began); began=Timing.begin()
 	objects=raw_objects; generation=epoch; area_id=area; actor_id=controlled
 	if is_instance_valid(quick_chat) and quick_chat.visible and quick_chat.lease.ticket.get("scope") != quick_chat_scope(): quick_chat.dismiss()
@@ -1112,18 +1106,15 @@ func refresh_map(reopening: bool=false) -> void:
 	var area_changed:=changed("map-area",[area_id,area.get("width",0),area.get("height",0),area.get("tileset",""),area.get("tiles",[])])
 	var rebuild: bool=area_changed or area_map.view_id<0
 	if rebuild:
-		map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_set_job=-1; map_definition.clear()
-		serial+=1; map_view=serial; map_cells=[]
-		for tile in area.get("tiles",[]): map_cells.append(map_cells.size())
-		var controls:={"pin":map_cells.size(),"hilite":map_cells.size()+1,"down":map_cells.size()+2,"player":map_cells.size()+3}
-		area_map.receive({"kind":"map-view","viewId":map_view,"width":int(area.get("width",0)),"height":int(area.get("height",0)),"cells":map_cells,"controls":controls})
+		serial+=1; map_view=serial
+		area_map.set_area(map_view,int(area.get("width",0)),int(area.get("height",0)))
 		signatures.erase("map-exploration")
 	elif reopening:
 		# A fresh input lifetime leaves the area's prepared tiles and layout intact.
 		serial+=1; map_view=serial; area_map.view_id=map_view
 	var pins:=map_pins(area,exploration)
 	if changed("map-exploration",[exploration,pins]):
-		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins})
+		area_map.set_disclosure(map_view,exploration,pins)
 	refresh_map_marker()
 
 func refresh_map_marker() -> void:
@@ -1134,7 +1125,6 @@ func refresh_map_marker() -> void:
 		board.point = map_point(pose, state.get("area", {}))
 		var direction: Vector3=preload("res://systems/network_motion.gd").facing(received.get("orientation",[0,1,0]))
 		board.heading=rad_to_deg(atan2(-direction.x,direction.y))
-		board.queue_redraw()
 func map_point(position: Array,area: Dictionary) -> Array:
 	return [(float(position[0])/10.0-float(area.get("width",0))/2.0)*0.16,(float(position[1])/10.0-float(area.get("height",0))/2.0)*0.16] if position.size()>=2 else []
 func map_pins(area: Dictionary,explored: Array) -> Array:
@@ -1155,44 +1145,6 @@ func map_pins(area: Dictionary,explored: Array) -> Array:
 		var source: Variant=pin.get("name",pin.get("text",{}))
 		result.append({"key":key,"type":entry.type,"reference":entry.reference,"viewId":map_view,"scope":[generation,area_id,actor_id],"position":position.duplicate(),"text":owner_ui.text.raw(source),"visible":visible,"point":map_point(position,area),"rich":owner_ui.text.rich(source,actor_id)})
 	return map_frame.apply_overlays(result) if is_instance_valid(map_frame) else result
-func map_prepared(id: int,result: Dictionary) -> void:
-	if closed or id!=map_set_job or area_map.view_id!=map_view: return
-	map_set_job=-1
-	if not str(result.error).is_empty(): area_map.note.text="Map artwork unavailable: "+str(result.error); return
-	map_definition=preload("res://systems/native_data/area_definition.gd").new().parse_set(result.bytes.get_string_from_utf8())
-	prepare_map_level(map_frame.level)
-func prepare_map_level(level: int) -> void:
-	if map_definition.is_empty() or area_map.view_id!=map_view or level<0 or level>2: return
-	var area: Dictionary=state.get("area",{}); var tiles: Array=map_definition.get("tiles",[])
-	var exploration: Array=actor().get("playerState",{}).get("mapExploration",{}).get(str(area_id),[])
-	for index in area.get("tiles",[]).size():
-		var key:=str(level)+":"+str(index)
-		if map_tile_queued.has(key) or index>=exploration.size() or int(exploration[index])!=1: continue
-		var tile: Dictionary=area.tiles[index]; var fields: Dictionary=tile.get("fields",{}); var tile_id:=int(fields.get("14",tile.get("id",0))); var turn:=int(fields.get("24",tile.get("orientation",0)))
-		if tile_id<0 or tile_id>=tiles.size(): continue
-		var raster:=str(tiles[tile_id].get("fields",{}).get("ImageMap2D","")).left(16)
-		if raster.is_empty() or raster=="****": continue
-		map_tile_queued[key]=true
-		map_queue.append({"index":index,"bank":level,"model":preload("res://systems/native_data/area_map_layout.gd").ICONS[level],"clip":"","overrides":{"gui_replace01":raster},"turn":turn})
-func pump_map_art() -> void:
-	if map_queue.is_empty() or closed or not area_map.wanted or area_map.view_id!=map_view or art.models.pending.size()>=80: return
-	for count in mini(2,map_queue.size()):
-		var job: Dictionary=map_queue.pop_front(); var key: String=art.request_model(str(job.model),str(job.clip),job.overrides,int(job.turn))
-		if key.is_empty(): area_map.note.text="Some installed map artwork could not be loaded."; continue
-		if not map_jobs.has(key): map_jobs[key]=[]
-		map_jobs[key].append({"index":job.index,"bank":int(job.get("bank",-1))})
-		if art.textures.has(key): map_art_ready(key,art.textures[key],art.bounds.get(key,{}))
-func map_art_ready(key: String,texture: Texture2D,bounds: Dictionary) -> void:
-	if closed or area_map.view_id!=map_view or not map_jobs.has(key) or bounds.is_empty(): return
-	# Jobs belong to the area's tile data. A fresh input lifetime can reuse them.
-	for job in map_jobs[key]:
-		var image: Dictionary={"texture":texture,"min":bounds.min,"max":bounds.max}; var bank:=int(job.get("bank",-1))
-		if bank>=0:
-			var pixels: int=preload("res://systems/native_data/area_map_layout.gd").PIXELS[bank]
-			if not area_map.board.tile_banks.has(pixels): area_map.board.tile_banks[pixels]={}
-			area_map.board.tile_banks[pixels][int(job.index)]=image
-		if bank in [-1,1]: area_map.board.art[int(job.index)]=image
-	map_jobs.erase(key); area_map.board.queue_redraw()
 func entry(slot: int,label: String,action: String,icon: String="",extra: Dictionary={}) -> Dictionary:
 	var value:={"slot":slot,"label":label,"action":action,"icon":icon,"submenu":extra.has("children") or extra.has("menu"),"disabled":false,"canDrag":extra.has("binding"),"uses":null}; value.merge(extra,true); return value
 func player_target(id: int) -> bool:
@@ -1810,7 +1762,6 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 		if is_instance_valid(view) and view.visible and view.get_global_rect().has_point(point): return true
 	return false
 func panel_input_ready() -> bool:
-	if not owner_ui.alloy_party: return true
 	# Logical gameplay admission survives minimize. Resume panel input only
 	# after CX has presented the current world at the restored window size.
 	var window:=get_window()
@@ -1916,7 +1867,7 @@ func snapshot() -> Dictionary:
 	for pair in [["character",sheet],["journal",journal],["map",area_map],["players",players]]: menus[pair[0]]=is_instance_valid(pair[1]) and pair[1].visible
 	menus["level_up"] = is_instance_valid(level_up) and level_up.wanted
 	if is_instance_valid(alloy_spells): menus.spells=alloy_spells.opened
-	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_art":area_map.board.art.size(),"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
+	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_view":map_frame.alloy_view,"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
 func close() -> void:
 	if closed: return
 	clear_self_action()
