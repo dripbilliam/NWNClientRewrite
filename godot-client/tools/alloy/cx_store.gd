@@ -4,7 +4,6 @@ extends "res://systems/draggable_panel.gd"
 const BACKEND := &"NwnAlloy"
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
 const ItemIcon = preload("res://systems/native_data/item_icon.gd")
-const Models = preload("res://systems/native_item_icon_scene_service.gd")
 const Icons = preload("res://tools/alloy/quickbar_icons.gd")
 const Tooltip = preload("res://systems/native_data/item_tooltip.gd")
 const Rich = preload("res://systems/native_data/rich_text.gd")
@@ -360,10 +359,10 @@ static func publish_item(ui, generation: int, panel: int, slot: int, row: Dictio
 	if plan.is_empty(): return decoder.failure
 	var selected := decoder.select(plan, ui.catalog)
 	if selected.is_empty(): return decoder.failure
-	var model := Models.presentation_model(selected, "normal")
+	var model := ItemIcon.presentation_model(selected, "normal")
 	var base := ItemIcon.row(ui.text.tables, "baseitems", int(item.baseItem))
 	var kind := ItemIcon.number(base.get("ModelType"), -1)
-	var small := Models._small_presentation_for_plan(plan, item, ui.text.tables)
+	var small := ItemIcon.small_presentation_for_plan(plan, item, ui.text.tables)
 	if small.is_empty(): return "Missing item menu icon information"
 	var names: Array[String] = []
 	var palette := PackedInt32Array()

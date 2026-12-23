@@ -7,8 +7,6 @@ static func register(p) -> Dictionary:
 		"particles_enabled": _toggle.bind(p, "particles_enabled", "particles_enabled", "rendering", p.particles_changed),
 		"profiling_enabled": _toggle.bind(p, "profiling_enabled", "profiling_enabled", "rendering", p.profiling_changed),
 		"show_blockers_enabled": _toggle.bind(p, "show_blockers_enabled", "show_blockers", "rendering", p.show_blockers_changed),
-		"creature_slots": _toggle.bind(p, "creature_slots", "creature_slots", "interface", p.creature_slots_changed),
-		"inventory_click_pickup": _toggle.bind(p, "inventory_click_pickup", "inventory_click_pickup", "interface", p.inventory_click_pickup_changed),
 		"drawer_context_menu": _toggle.bind(p, "drawer_context_menu", "drawer_context_menu", "enhancements", p.drawer_context_menu_changed),
 		"quickbar_position_reset": p._reset_quickbar_position,
 		"block_gameplay_input_in_options": p.set_block_gameplay_input_in_options,
@@ -25,10 +23,6 @@ static func register(p) -> Dictionary:
 		"manual_minimap_placement": p.set_manual_minimap_placement,
 		"show_world_while_loading": p.set_show_world_while_loading,
 		"client_ui_scale": p.set_client_ui_scale,
-		"dialog_text_shadow": func(on: bool): p.set_dialog_text_shadows(on, p.dialog_text_shadow_thickness),
-		"dialog_text_shadow_thickness": func(value: int): p.set_dialog_text_shadows(p.dialog_text_shadow, value),
-		"inventory_background": func(mode: int): p.set_menu_background(mode, p.inventory_opacity),
-		"inventory_opacity": _opacity.bind(p),
 		"tooltip_delay": p.set_tooltip_delay,
 		"tooltip_doubletap": p.set_tooltip_doubletap,
 		"window_appearance": p.window_appearance_requested.emit,
@@ -36,12 +30,6 @@ static func register(p) -> Dictionary:
 		"login_profiles": p.login_profiles_requested.emit,
 		"entity_inspector": p.entity_inspector_requested.emit,
 	}
-	if p.combined_backpack_available:
-		actions.combined_backpack = _toggle.bind(p, "combined_backpack", "combined_backpack", "enhancements", p.combined_backpack_changed)
-		actions.loot_placement = func(value: int):
-			p.loot_placement = value
-			p.persist("loot_placement", value, "enhancements")
-			p.loot_placement_changed.emit(value)
 	for key: String in p.CLIENT_FEATURE_TOGGLE_SECTIONS:
 		if not p._cx_owns_toggle(key):
 			actions[key] = p._set_client_feature_toggle.bind(key)
@@ -79,10 +67,6 @@ static func _spatial(enabled: bool, p, field: String) -> void:
 	p.spatial_audio_effects[field] = enabled
 	p.persist("spatial_audio_" + field, enabled, "enhancements")
 	p.area_mix_changed.emit()
-
-static func _opacity(amount: float, p) -> void:
-	if p.inventory_background == p.InventoryBackground.ADJUSTABLE:
-		p.set_menu_background(p.inventory_background, roundi(amount))
 
 static func backup_available() -> bool:
 	var launcher := OS.get_environment("NWN_PORTABLE_LAUNCHER")

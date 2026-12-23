@@ -19,7 +19,7 @@ for(const [index,row] of native.door_probes.entries()){
  assert.equal(row.retirement.retired,index+1);assert.equal(row.retirement.released,index+1);assert.equal(row.retirement.pending_workers,0);assert.equal(row.retirement.pending_worlds,0);assert.equal(row.retirement.forced_drains,0);
 }
 assert.equal(native.world_retirement.retired,3);assert.equal(native.world_retirement.released,3);assert.equal(native.world_retirement.pending_workers,0);assert.equal(native.world_retirement.pending_worlds,0);
-assert.ok(native.inventory_probe.visible_pixels>0&&native.inventory_reopen_probe.visible_pixels>0);assert.equal(report.inventoryProofs.at(-1).generation,4);assert.equal(report.inventoryProofs.at(-1).reopen,true);assert.equal(native.keyboard_probe.released,true);assert.equal(native.interaction_probe.server_dialog_closed,true);assert.equal(native.camera.valid,true);
+assert.ok(native.alloy_renderer&&native.inventory_probe.draws>0&&native.inventory_reopen_probe.draws>0&&native.inventory_probe.rendered_equipment_roundtrip);assert.equal(report.inventoryProofs.at(-1).generation,4);assert.equal(report.inventoryProofs.at(-1).reopen,true);assert.equal(native.keyboard_probe.released,true);assert.equal(native.interaction_probe.server_dialog_closed,true);assert.equal(native.camera.valid,true);
 assert.ok(report.authoritativeClickDistance>.2&&report.authoritativeClickDistance<2);assert.ok(report.authoritativeDriveDistance>.2);assert.ok(report.keyboardOperations.includes('stop'));
 for(const suffix of ['.engine.log','.cdb.log'])assert.ok(!/SCRIPT ERROR|^ERROR:|ObjectDB instances leaked|resources still in use/m.test(String(await read('reports/'+name+suffix))),suffix);
 assert.ok((await read('reports/'+name+'.native.png')).length>1000);

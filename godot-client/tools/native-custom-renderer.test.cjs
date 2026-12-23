@@ -17,6 +17,15 @@ test('old renderer selectors cannot bypass the Alloy startup path',()=>{
  }
 });
 
+test('the inventory uses CX without the retired backpack selector',()=>{
+ const launcher=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
+ assert.doesNotMatch(launcher,/CombinedBackpack|combined-backpack/);
+ for(const flag of ['--combined-backpack','--combined-backpack=on','--combined-backpack=off']){
+  for(const parser of [validateHostOptions,resolvePerformanceOptions])
+   assert.throws(()=>parser([flag]),/Retired Godot inventory option/);
+ }
+});
+
 test('retired Godot light options cannot be requested',()=>{
  for(const option of ['light-input-registry=builtin','light-input-registry=script','light-input-read=typed',
    'light-input-proof=segments','light-pair-layer-repair=exact','light-pair-filter=consumers',

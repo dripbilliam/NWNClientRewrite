@@ -683,7 +683,7 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		var control: BaseButton = party.action_buttons.get(action.index)
 		var model: String = PartyLayout.ACTIONS[action.id][0]
 		if not control or not control.is_visible_in_tree() or not control.get("bounds_ready") or control.get("model_name") != model \
-				or not card.is_ancestor_of(control) or ui.inventory.frame_skin.button_geometry.has(control.get_instance_id()) \
+				or not card.is_ancestor_of(control) or "frame_skin" in ui.inventory \
 				or not control.get_meta("native_tooltip_managed", false) \
 				or not native.buttons.get(model, "") in ["up", "hilite", "down", "disabled"] \
 				or not control.call(&"_has_point", control.size * 0.5) \
@@ -1926,7 +1926,7 @@ func _process(_delta: float) -> void:
 				var panel: Variant = renderer.stats().get("desktopNotices")
 				if panel is Dictionary and panel.preparing is Dictionary and panel.presents > 0:
 					var label: Dictionary = panel.preparing
-					if desktop.startup_notice != null or panel.owner != world.controlled_id \
+					if "startup_notice" in desktop or panel.owner != world.controlled_id \
 							or label.value != desktop.PREPARING_NOTICE or label.bytes <= 0 or label.text <= 0 \
 							or label.atlas == 0 or label.vertices <= 0:
 						_fail("Invalid native preparation notice")

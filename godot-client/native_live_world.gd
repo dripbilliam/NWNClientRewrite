@@ -886,7 +886,7 @@ func receive(message: Dictionary) -> void:
 			if is_instance_valid(keyboard) and int(message.get("generation",-1))==epoch and is_instance_valid(world) and int(message.get("areaId",-1))==world.area_id: keyboard.result(message)
 		"probe-walk": probe_walk(message)
 		"probe-drive": probe_drive()
-		"probe-inventory": probe_inventory(bool(message.get("reopen",false)))
+		"probe-inventory": preload("res://tools/alloy/prelude_inventory_probe.gd").run(self,bool(message.get("reopen",false)))
 		"probe-interact": probe_interact(int(message.targetId))
 		"probe-door": probe_door(int(message.targetId))
 		"finish":
@@ -2041,45 +2041,9 @@ func probe_drive() -> void:
 		keyboard.key(code,false); keyboard.require_focus=true
 		report.strafe_probes.append({"key":"Q" if code==KEY_Q else "E","distance":state.render.distance_to(origin),"minimum_facing_dot":min_dot,"frames":steps,"stationary_frames":still,"walkRate":state.walkRate,"runRate":state.runRate,"collision":world.drive_collision.snapshot()})
 		if min_dot<0.99 or state.render.distance_to(origin)<0.2: fail("Local original-server strafe did not retain forward facing and sideways movement"); return
-	report.keyboard_probe={"released":keyboard.held.is_empty(),"drive_requests":keyboard.stats.drive,"stop_requests":keyboard.stats.stop,"stats":keyboard.stats.duplicate(true),"collision":world.drive_collision.snapshot(),"inventory_open":gameplay_ui.inventory.ui.visible,"scope":"Native input owner exercised without OS focus with inventory open; accepted movement must be checked in original server replication"}
+	report.keyboard_probe={"released":keyboard.held.is_empty(),"drive_requests":keyboard.stats.drive,"stop_requests":keyboard.stats.stop,"stats":keyboard.stats.duplicate(true),"collision":world.drive_collision.snapshot(),"inventory_open":gameplay_ui.inventory.alloy_inventory.opened,"scope":"Native input owner exercised without OS focus with inventory open; accepted movement must be checked in original server replication"}
 	gameplay_ui.inventory.ui.close_inventory()
 	send({"kind":"drive-probe-done","generation":epoch})
-func probe_inventory(reopen: bool) -> void:
-	var owner=gameplay_ui.inventory; owner.ui.open()
-	var deadline:=Time.get_ticks_msec()+20000
-	while not closing and (owner.views.is_empty() or not owner.icons.pending.is_empty()) and Time.get_ticks_msec()<deadline: await process_frame
-	if closing: return
-	if owner.views.is_empty() or not owner.icons.stats.errors.is_empty() or not owner.icons.pending.is_empty(): fail("Native inventory/items/icons did not finish: "+str(owner.icons.snapshot())); return
-	var id:=-1; var slot:=-1
-	for row in owner.ui.items.values():
-		if row.channel=="I" and int(row.slotMask)!=0: id=int(row.itemId); slot=int(row.slot); break
-	if id<0: fail("Original wizard has no server-replicated equipped item for the local inventory test"); return
-	var pixels:=0
-	for texture in owner.icons.textures.values():
-		var image: Image=texture.get_image()
-		for y in image.get_height():
-			for x in image.get_width():
-				if image.get_pixel(x,y).a>0.01: pixels+=1
-	if pixels==0: fail("Original GUI item icons rendered no visible pixels"); return
-	if not reopen:
-		var equipped_key:=str(world.installed.get(world.controlled_id,""))
-		owner.ui.operation(id,"unequip")
-		deadline=Time.get_ticks_msec()+12000
-		while not closing and (str(owner.objects.get(id,{}).get("inventoryLocation",{}).get("channel",""))!="R" or str(owner.ui.items.get(id,{}).get("channel",""))!="R" or str(world.installed.get(world.controlled_id,""))==equipped_key) and Time.get_ticks_msec()<deadline: await process_frame
-		if closing: return
-		if str(owner.objects.get(id,{}).get("inventoryLocation",{}).get("channel",""))!="R" or str(world.installed.get(world.controlled_id,""))==equipped_key: fail("Original server unequip did not reach inventory and rendered appearance"); return
-		owner.ui.drop_slot({"entryId":id},slot)
-		deadline=Time.get_ticks_msec()+15000
-		while not closing and (str(owner.objects.get(id,{}).get("inventoryLocation",{}).get("channel",""))!="I" or not world.batches.is_empty() or str(world.installed.get(world.controlled_id,""))!=equipped_key) and Time.get_ticks_msec()<deadline: await process_frame
-		if closing: return
-		if str(owner.objects.get(id,{}).get("inventoryLocation",{}).get("channel",""))!="I" or str(world.installed.get(world.controlled_id,""))!=equipped_key: fail("Original server re-equip did not restore inventory and rendered appearance"); return
-	await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
-	if closing: return
-	root.get_texture().get_image().save_png(str(args.report).trim_suffix(".json")+(".inventory-reopen.png" if reopen else ".inventory.png"))
-	var result:={"item":id,"slot":slot,"visible_pixels":pixels,"items":owner.views.size(),"icons":owner.icons.snapshot(),"creature_slots_hidden":not owner.ui.creature_slots,"rendered_equipment_roundtrip":not reopen,"reopen":reopen,"scope":"Native original GUI icon pixels and inventory controls; item moves accepted only from original server replication. Initial probe also checks rendered appearance changes/restoration."}
-	report["inventory_reopen_probe" if reopen else "inventory_probe"]=result
-	if not reopen: owner.ui.close_inventory()
-	send({"kind":"inventory-probe-done","itemId":id,"slot":slot,"reopen":reopen,"generation":epoch})
 func probe_interact(id: int) -> void:
 	if not registry.entities.has(id): fail("Local interaction probe target is not rendered"); return
 	var before:=int(gameplay_ui.stats.examines)

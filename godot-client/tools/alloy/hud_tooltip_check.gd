@@ -15,7 +15,7 @@ static func target_notice(check, world, visit: Dictionary, desktop, proof: Dicti
 				or desktop != check.session.gameplay_ui.desktop or desktop.actor_id != world.controlled_id \
 				or desktop.generation != visit.epoch or renderer != check.session._alloy_renderer:
 			return "Lost the desktop during targeting"
-		if desktop.target_prompt != null or desktop.startup_notice != null or desktop.target_notice != expected:
+		if "target_prompt" in desktop or "startup_notice" in desktop or desktop.target_notice != expected:
 			return "Target notice changed or retained a Godot label"
 		if renderer.frame_count <= before: continue
 		var state: Dictionary = renderer.stats()
@@ -40,7 +40,7 @@ static func target_notice(check, world, visit: Dictionary, desktop, proof: Dicti
 static func run(check, world, visit: Dictionary) -> String:
 	if OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") != "1": return ""
 	var ui = check.session.gameplay_ui
-	if ui.desktop.target_prompt != null or ui.desktop.startup_notice != null:
+	if "target_prompt" in ui.desktop or "startup_notice" in ui.desktop:
 		return "Godot desktop labels are still installed"
 	var skin = ui.desktop.map_frame
 	var button: BaseButton = skin.buttons.get("upbutton")
@@ -73,21 +73,17 @@ static func world_menu_only(desktop) -> bool:
 
 static func _legacy_inventory_idle(ui) -> bool:
 	for owner in [ui.inventory, ui.inventory_windows.alternate]:
-		var panel = owner.ui
-		if not panel.deferred_window or panel.visible or panel.is_processing_input() \
-				or panel.equipment != null or panel.repository != null or panel.scene_host != null \
-				or panel.loot_window != null or not panel.buttons.is_empty() or not panel.pages.is_empty() \
-				or panel.native_frame != null or panel.native_equipment != null or owner.equipment_skin != null \
-				or owner.is_processing() or owner.stats.views != 0 or not owner.views.is_empty() \
-				or not owner.prewarm_items.is_empty():
+		if not (owner.ui is RefCounted) or not is_instance_valid(owner.alloy_inventory) \
+				or "frame_skin" in owner or "equipment_skin" in owner or "gold" in owner \
+				or "icons" in owner or "views" in owner or owner.ui.has_method("setup") \
+				or owner.has_method("_refresh_rows") or owner.has_method("prewarm_icons"):
 			return false
 		if owner == ui.inventory:
 			if not item_menu_only(owner.item_context): return false
-			if owner.stack_dialog.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") or owner.gold != null or panel.gold_owner != null \
-					or owner.frame_skin.get_script() != preload("res://systems/native_gameplay_painter.gd"): return false
-		elif owner.frame_skin != null or owner.icons != null or owner.item_tooltips != null \
-				or owner.store_skin != null or owner.stack_dialog != null or owner.gold != null \
-				or owner.item_context != null or panel.item_count_fonts != null: return false
+			if owner.stack_dialog.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") \
+					or owner.store_skin.get_script() != preload("res://tools/alloy/cx_store.gd"): return false
+		elif owner.item_tooltips != null or owner.store_skin != null \
+				or owner.stack_dialog != null or owner.item_context != null: return false
 	return true
 
 static func _button(window: Window, at: Vector2, down: bool, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:

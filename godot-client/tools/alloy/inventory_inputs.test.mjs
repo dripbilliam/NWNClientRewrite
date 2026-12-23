@@ -351,7 +351,10 @@ test('CX owns the away and return requests, including repeated replies to the sa
  await s.inventoryWindow({...scope,open:true});
  await disclose();
  assert.equal(s.world.registry.get(id).inventoryLocation.addSerial,1);
- const pump=new NativeCommandPump((message,scanSignal)=>s.inventoryPanel({...scope,panel:message.page,retainBackpackRows:true,scanSignal}),error=>{throw error;});
+ const pump=new NativeCommandPump((message,...obsolete)=>{
+  assert.equal(obsolete.length,0);
+  return s.inventoryPanel({...scope,panel:message.page,retainBackpackRows:true});
+ },error=>{throw error;});
  await Promise.all([1,0,0].map(page=>pump.push({kind:'inventory-page',page,retainBackpackRows:true})));
  assert.deepEqual(h.sent.slice(1),[1,0,0].map(panel=>[...inventoryPanelRequest({panel})]));
  await disclose();

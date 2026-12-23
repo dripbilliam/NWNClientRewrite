@@ -95,7 +95,6 @@ var presentation_admitted:=true
 var gui_suspended:=false
 var screenshot_gui_hidden := false
 var playing_options_active:=false
-var inventory_reveal_surface: Control
 var tables_ready:=false
 var hud_ready:=false
 var bindings_installed:=false
@@ -182,11 +181,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	var examine_surface: Control=modal_surfaces.create_root(controls,layer)
 	examine=preload("res://tools/alloy/cx_examine_panel.gd").new()
 	examine_surface.add_child(examine); examine.setup(layout);examine.set_modal_order(modal_order,modal_surfaces,examine_surface.get_parent())
-	inventory=InventoryOwner.new(); inventory.alloy_session=alloy_party; add_child(inventory); inventory.configure(controls,catalog,cache_path,text,layout); inventory.request.connect(request.emit)
-	if not alloy_party:
-		inventory.gold.set_modal_order(modal_order,modal_surfaces,layer)
-		inventory.gold.world_pick=func(point): return world_registry.pick(world_camera,point) if is_instance_valid(world_registry) and is_instance_valid(world_camera) else {}
-		inventory.gold.world_blocked=blocks_pointer
+	inventory=InventoryOwner.new(); add_child(inventory); inventory.configure(controls,catalog,cache_path,text,layout); inventory.request.connect(request.emit)
 	inventory.stack_dialog.set_modal_order(modal_order,modal_surfaces,layer)
 	inventory_windows=preload("res://systems/native_inventory_windows.gd").new(); add_child(inventory_windows); inventory_windows.configure(self,catalog,cache_path,layout)
 	skin_owner=ControlFonts.new() if alloy_party else UiSkin.new()
@@ -209,7 +204,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	gui_panel_access=preload("res://systems/native_gui_panel_access.gd").new(); add_child(gui_panel_access); gui_panel_access.configure(self)
 	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path,false,alloy_party)
 	if not alloy_party: mouse_cursor.target_presentation_origin=spell_target_origin
-	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,catalog,cache_path,layout)
+	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,layout)
 	examine_skin=preload("res://tools/alloy/cx_examine.gd").new()
 	add_child(examine_skin); examine_skin.configure(self)
 	nui=preload("res://tools/alloy/cx_nui.gd").new() if alloy_party else preload("res://systems/native_nui.gd").new()
@@ -229,11 +224,6 @@ func configure_stock_window_slots() -> void:
 	stock_window_slots = StockWindowSlots.new()
 	add_child(stock_window_slots)
 	stock_window_slots.configure(controls, stock_window_eviction_ready)
-	if not alloy_party:
-		stock_window_slots.watch(inventory.ui, StockWindowSlots.REGULAR_PRIORITY,
-			func() -> bool: return inventory.ui.wanted and not inventory.use_combined_backpack(), close_stock_inventory)
-		var alternate = inventory_windows.alternate
-		stock_window_slots.watch(alternate.ui, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return alternate.ui.wanted)
 	stock_window_slots.watch(desktop.sheet, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.sheet.wanted)
 	stock_window_slots.watch(desktop.area_map, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.area_map.wanted)
 	stock_window_slots.watch(desktop.journal, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.journal.wanted)
@@ -241,19 +231,10 @@ func configure_stock_window_slots() -> void:
 	stock_window_slots.watch(barter.view, StockWindowSlots.REGULAR_PRIORITY, barter.active, Callable(), null,
 		func() -> int: return int(barter.state.get("serial", -1)))
 	stock_window_slots.set_map(desktop.area_map, desktop.area_map.open)
-	if alloy_party:
-		# CX owns its inventory window independently of the stock panel slots.
-		stock_window_slots.watch(inventory.store_skin, StockWindowSlots.REGULAR_PRIORITY, Callable(), Callable(), null,
-			func() -> int: return int(inventory.store.get("generation", -1)))
-	else:
-		controls.child_entered_tree.connect(func(child: Node):
-			if child == inventory.ui.store_panel: watch_stock_store.call_deferred(child))
+	# CX owns its inventory window independently of the stock panel slots.
+	stock_window_slots.watch(inventory.store_skin, StockWindowSlots.REGULAR_PRIORITY, Callable(), Callable(), null,
+		func() -> int: return int(inventory.store.get("generation", -1)))
 	stock_window_slots.set_enabled(true)
-
-func watch_stock_store(child: Node) -> void:
-	if closed or not is_instance_valid(child) or child != inventory.ui.store_panel: return
-	stock_window_slots.set_shop(child, inventory.ui)
-	stock_window_slots.watch(child)
 
 func set_native_window_placement(enabled: bool) -> void:
 	if is_instance_valid(stock_window_slots): stock_window_slots.set_enabled(enabled)
@@ -263,23 +244,12 @@ func set_manual_minimap_placement(enabled: bool) -> void:
 
 func stock_window_eviction_ready() -> bool:
 	if closed or not presentation_admitted or playing_options_active or get_viewport().gui_is_dragging(): return false
-	if alloy_party and (inventory.alloy_inventory.dragging or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return false
-	if alloy_party:
-		var merchant = inventory.store_skin
-		if is_instance_valid(merchant) and (merchant.has_pointer_capture() or
-				is_instance_valid(merchant.confirmation) and merchant.confirmation.visible): return false
-		if inventory.stack_dialog.wanted: return false
-	else:
-		if is_instance_valid(inventory.ui.store_panel) and inventory.ui.store_panel.selection.visible: return false
-		for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
-			if is_instance_valid(amount) and is_instance_valid(amount.modal) and amount.modal.visible: return false
-	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
-		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty()
-
-func close_stock_inventory() -> void:
-	if inventory.active_container_id() != InventoryOwner.INVALID:
-		inventory.ui.request.emit({"kind": "inventory-container", "operation": "close", "viewId": inventory.ui.view_id})
-	inventory.ui.request_window_close()
+	if (inventory.alloy_inventory.dragging or inventory_windows.alternate.alloy_inventory.dragging or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return false
+	var merchant = inventory.store_skin
+	if is_instance_valid(merchant) and (merchant.has_pointer_capture() or
+			is_instance_valid(merchant.confirmation) and merchant.confirmation.visible): return false
+	if inventory.stack_dialog.wanted: return false
+	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty()
 
 func set_gameplay_visible(value: bool) -> void:
 	if closed or value==presentation_admitted: return
@@ -330,26 +300,18 @@ func apply_gameplay_visibility() -> void:
 	if is_instance_valid(desktop.quick_chat) and (playing_options_active or not presentation_admitted):
 		desktop.quick_chat.dismiss()
 func inventory_revealed() -> bool:
-	if alloy_party: return _alloy_inventory_revealed and inventory.ui.wanted and not screenshot_gui_hidden and not playing_options_active and presentation_admitted
-	return is_instance_valid(inventory_reveal_surface) and inventory.ui.get_parent()==inventory_reveal_surface
+	return _alloy_inventory_revealed and inventory.ui.wanted and not screenshot_gui_hidden and not playing_options_active and presentation_admitted
 func restore_inventory_parent() -> void:
-	if alloy_party:
-		_alloy_inventory_revealed=false
-		return
-	if inventory_revealed(): inventory.ui.set_visibility_parent(controls)
+	_alloy_inventory_revealed=false
 func project_inventory_visibility() -> void:
 	var revealed:=inventory_revealed()
 	var interactive:=presentation_enabled or revealed
-	if is_instance_valid(inventory_reveal_surface):
-		inventory_reveal_surface.get_parent().visible=revealed
-		inventory_reveal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_DISABLED
 	if not interactive and inventory.item_context.active(): inventory.item_context.cancel()
-	for dialog in [inventory.stack_dialog] if alloy_party else [inventory.gold,inventory.stack_dialog]:
-		if is_instance_valid(dialog.modal_surface):
-			dialog.modal_surface.get_parent().visible=interactive
-			dialog.modal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
-		dialog.process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
-	if not alloy_party: inventory.gold.set_process_input(interactive)
+	var dialog=inventory.stack_dialog
+	if is_instance_valid(dialog.modal_surface):
+		dialog.modal_surface.get_parent().visible=interactive
+		dialog.modal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
+	dialog.process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
 func toggle_inventory() -> void:
 	var active: bool=inventory.ui.wanted and (presentation_enabled or inventory_revealed())
 	var container_id: int=inventory.active_container_id()
@@ -357,33 +319,9 @@ func toggle_inventory() -> void:
 	if container_id!=InventoryOwner.INVALID:
 		inventory.activate_open_container(container_id)
 		return
-	if alloy_party:
-		if inventory.alloy_inventory.toggle() and inventory.ui.wanted:
-			_alloy_inventory_revealed=gui_suspended
-			project_inventory_visibility()
-		return
-	if active:
-		inventory.ui.close_inventory()
-		restore_inventory_parent()
+	if inventory.alloy_inventory.toggle() and inventory.ui.wanted:
+		_alloy_inventory_revealed=gui_suspended
 		project_inventory_visibility()
-		return
-	if int(inventory.objects.get(controlled_id,{}).get("replicated",{}).get("field908",0))==3:
-		if preload("res://systems/native_data/character_record_values.gd").cfg(text.tables,"ALL_ASSOCIATES_CAN_INTERACT",0)==0:
-			chat.append_message({"system":true,"text":text.raw({"strRef":68708})})
-			return
-	if gui_suspended and not inventory_revealed():
-		# Stock 0x14085829a clears suspension on the existing inventory.
-		# Keep the other HUD and script windows on their suspended surfaces.
-		if not is_instance_valid(inventory_reveal_surface):
-			inventory_reveal_surface=modal_surfaces.create_root(controls,layer)
-			if not is_instance_valid(inventory_reveal_surface): return
-			inventory_reveal_surface.theme=controls.theme
-		inventory.ui.set_visibility_parent(inventory_reveal_surface)
-		project_inventory_visibility()
-	if inventory.ui.wanted:
-		inventory.refresh_open_window()
-	else:
-		inventory.ui.open()
 func request_startup_table(name: String) -> void:
 	# UI rule projection only reads these graphs. Borrow the decoder's immutable
 	# source instead of deep-copying aliased physical/keyed/ordered row views at
@@ -423,10 +361,6 @@ func startup_snapshot() -> Dictionary:
 	if is_instance_valid(desktop): result.merge({"party_visible":desktop.party.visible,"quickbar_visible":desktop.quickbar.visible,"party_layout_ready":desktop.party_frame.layout_ready,"quickbar_layout_ready":desktop.quickbar_frame.layout_ready})
 	if is_instance_valid(desktop) and desktop.radial_active(): result.radial=desktop.radial_diagnostic()
 	return result
-func set_inventory_backdrop_opacity(opacity: float) -> void:
-	inventory.frame_skin.set_backdrop_opacity(opacity)
-	if not alloy_party: inventory_windows.alternate.frame_skin.set_backdrop_opacity(opacity)
-
 func desktop_world_header(header: Dictionary) -> Dictionary:
 	var ui: Dictionary = header.get("ui", {})
 	return {
@@ -679,8 +613,6 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 	# Native CC/11 types 50 and 51 announce acquired and lost items.
 	# Invalidate at receipt, before presentation can spread a burst over
 	# many frames. Continue through the normal chat queue unmodified.
-	if epoch == generation and message.kind == "combat-feedback" and int(message.get("type", -1)) in [50, 51] and is_instance_valid(inventory):
-		inventory.observe_item_feedback(Time.get_ticks_msec())
 	if message.kind in ["inventory-result","inventory-ack","inventory-command-result","store-transaction","store-close"]:
 		if epoch==generation:
 			if message.get("inventoryRole","")=="alternate" or bool(message.get("alternate",false)):

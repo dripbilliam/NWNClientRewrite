@@ -440,7 +440,7 @@ func _stages(ui, state: Dictionary) -> String:
 	var native: Variant = state.get("store")
 	var gold: int = inv.gold_balance()
 	var proof: Dictionary = result.store
-	if inv.ui.store_panel != null or inv.ui.store_icon_host != null or not inv.views.is_empty() or not inv.ui.items.is_empty():
+	if inv.ui is Node or "store_panel" in inv.ui or "store_icon_host" in inv.ui or "views" in inv or "items" in inv.ui:
 		return "Godot merchant assets or rows ran beside CX"
 	if step == "setup grant":
 		if gold == result.startGold + 50000: _fixture(ui, "-native-store", "merchant")

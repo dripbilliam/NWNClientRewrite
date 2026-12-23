@@ -55,11 +55,6 @@ class Fields:
 func fields() -> Array:
 	var p := _preferences
 	var f := Fields.new()
-	f.section = "Inventory"
-	if p.combined_backpack_available:
-		f.toggle(p, "combined_backpack")
-		f.choice("loot_placement", "Container and corpse loot", p.loot_placement, Layout.CHOICES.loot_placement,
-			not p.combined_backpack, "Choose whether loot opens against the backpack, in a separate window, or beside equipment.")
 	f.section = "Interaction"
 	f.toggle(p, "block_gameplay_input_in_options")
 	f.toggle(p, "arelith_door_checks_enabled")
@@ -165,17 +160,8 @@ func _debug(f: Fields, p: Options) -> void:
 	f.add("show_world_while_loading", "Show world while loading", "check", p.show_world_while_loading, false,
 		"Shows the area as it loads. Movement and interaction stay blocked until the normal loading checks pass.")
 	f.resettable = false
-	f.add("creature_slots", "Show creature equipment slots", "check", p.creature_slots)
 	f.add("login_profiles", "Login profiles…", "action", null)
 	if Actions.backup_available(): f.add("backup", "Create backup…", "action", null)
-	f.add("dialog_text_shadow", "Dialogue and item count shadows", "check", p.dialog_text_shadow)
-	f.choice("dialog_text_shadow_thickness", "Text shadow thickness", p.dialog_text_shadow_thickness,
-		Layout.CHOICES.dialog_text_shadow_thickness, not p.dialog_text_shadow)
-	f.add("inventory_click_pickup", "Click to pick up and place inventory items", "check", p.inventory_click_pickup)
-	f.choice("inventory_background", "Menu background", p.inventory_background, Layout.CHOICES.inventory_background, false,
-		"Applies to inventory, shops, containers, spell menus, and the character sheet.")
-	f.number("inventory_opacity", "Menu backdrop opacity (%)", p.inventory_opacity, 0, 100, 1,
-		p.inventory_background != Options.InventoryBackground.ADJUSTABLE)
 	f.number("tooltip_delay", "Tooltip delay (ms)", p.tooltip_delay_usec / 1000.0,
 		Layout.TooltipPreferences.MIN_USEC / 1000.0, Layout.TooltipPreferences.MAX_USEC / 1000.0, 0.001)
 	f.number("tooltip_doubletap", "Highlight double-tap (ms)", p.tooltip_doubletap_ms, Layout.TooltipPreferences.Highlight.MIN_MS,

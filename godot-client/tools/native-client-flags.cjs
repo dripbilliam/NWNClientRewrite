@@ -21,6 +21,7 @@ function parseManagedOptions(argv=[],{native=false}={}){
   if(!argument.startsWith('--'))continue;
   const split=argument.indexOf('='),name=argument.slice(2,split<0?undefined:split),definition=definitions.get(name);
   if(retiredLightOptions.has(name))throw Error('Retired Godot light option --'+name);
+  if(name==='combined-backpack')throw Error('Retired Godot inventory option --'+name);
   if(!definition)continue;
   if(!native&&definition.directHost===false)throw Error('--'+name+' is a native output; select --loading-pipeline instead');
   if(explicit.includes(name))throw Error('Repeated client option --'+name);
@@ -80,7 +81,7 @@ function resolvePerformanceOptions(argv=[],context={}){
   if(parsed.explicit.includes('detailed-profiling')&&parsed.values['detailed-profiling']!=='saved')throw Error('Do not combine --native-profile with an explicit detailed-profiling policy');
   if(!parsed.explicit.includes('detailed-profiling'))parsed.values['detailed-profiling']='saved';
  }
- for(const name of ['drive-collision','drive-height-plan','drive-preview-height-index','drive-preview-worker','drive-preview-surface-cache','world-snapshot-preparation','world-snapshot-verified-packet','entry-commit','entry-commit-budget','binary-clips','particle-animation-snapshot','particle-sim-reuse','combined-backpack']){
+ for(const name of ['drive-collision','drive-height-plan','drive-preview-height-index','drive-preview-worker','drive-preview-surface-cache','world-snapshot-preparation','world-snapshot-verified-packet','entry-commit','entry-commit-budget','binary-clips','particle-animation-snapshot','particle-sim-reuse']){
   if(parsed.explicit.includes(name))nativeArguments.push('--'+name+'='+parsed.values[name]);
  }
  if(parsed.values['detailed-profiling']!=='saved')nativeArguments.push('--profile='+(parsed.values['detailed-profiling']==='on'?'true':'false'));

@@ -86,6 +86,8 @@ const SETTINGS_VALUES := {
 	"enhancements/quickbar_scale":["num",0.5,2], "enhancements/quickbar_slot_spacing":["num",0,12],
 	"enhancements/quickbar_position":"placement", "enhancements/quickbar_positions":"bank_placements",
 	# Keep older preference bundles valid. These fields have no runtime effect.
+	"enhancements/backpack_search_enabled":"bool", "enhancements/continuous_backpack_enabled":"bool",
+	"enhancements/take_all_enabled":"bool",
 	"enhancements/overhead_enhancements_enabled":"bool",
 	"enhancements/spellbook_enhancements_enabled":"bool", "enhancements/quickcast_enabled":"bool",
 	"enhancements/quickcast_target_hints":"bool",

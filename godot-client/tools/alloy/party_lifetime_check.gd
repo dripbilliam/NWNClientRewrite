@@ -190,10 +190,9 @@ func _inventory_checks(ui, desk, presenter, world) -> void:
 		var cx := preload("res://tools/alloy/cx_inventory.gd").new()
 		var view := preload("res://systems/server_inventory.gd").new()
 		owners.append(inventory)
-		view.deferred_window = true
-		view.cx_inventory = true
+		_check(view.is_class("RefCounted") and "deferred_window" not in view and "cx_inventory" not in view,
+				"inventory retained a legacy visual owner")
 		inventory.ui = view
-		inventory.alloy_session = true
 		inventory.alloy_inventory = cx
 		inventory.objects = desk.objects
 		inventory.generation = desk.generation
@@ -208,7 +207,8 @@ func _inventory_checks(ui, desk, presenter, world) -> void:
 			windows.handled.alternate = 7
 			windows.metadata.alternate = {"ownerId":id, "actorId":ACTOR, "receivedOpen":true,
 					"open":true, "areaId":desk.area_id, "serial":4, "receiptSerial":7}
-		view.wanted = true
+		view.present_received(true)
+		_check(view.wanted and not view.alloy_notify, "inventory echoed a server visibility request")
 		cx.setup(inventory, ui)
 		root.add_child(cx)
 		_check(cx.suspend(desk.generation, ACTOR, desk.area_id).is_empty() and cx.generation < 0,
@@ -252,7 +252,6 @@ func _inventory_checks(ui, desk, presenter, world) -> void:
 	for inventory in owners: inventory.alloy_inventory.generation = -1
 	for inventory in owners:
 		inventory.alloy_inventory.free()
-		inventory.ui.free()
 		inventory.free()
 	ui.inventory = null
 	ui.inventory_windows = null

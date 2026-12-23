@@ -5,6 +5,8 @@ const Players = preload("res://tools/alloy/players_check.gd")
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 const Chat = preload("res://tools/alloy/chat_check.gd")
+const TradePanel = preload("res://tools/alloy/cx_barter.gd")
+const Inventory = preload("res://tools/alloy/cx_inventory.gd")
 
 var check
 var ui
@@ -15,12 +17,13 @@ var state := {}
 var error := ""
 
 func _current() -> bool:
-	if not Players._scope(check, ui, world) or check.step != "players panel" or not ui.alloy_party: return false
+	if not Players._scope(check, ui, world) or check.step != "players panel": return false
 	var barter = ui.barter
-	return barter.alloy and barter.assets == null and barter.scene_host == null and not barter.is_processing() \
-			and barter.jobs.is_empty() and barter.models.is_empty() and barter.icon_bindings.is_empty() \
-			and barter.icon_targets.is_empty() and barter.failure.is_empty() and barter.stats.rejected == 0 \
-			and ui.inventory.gold == null and ui.inventory.views.is_empty() \
+	var inventory = ui.inventory.alloy_inventory
+	return is_instance_valid(barter) and not barter.closed and barter.owner_ui == ui \
+			and barter.get_child_count() == 0 and not barter.is_processing() and barter.stats.rejected == 0 \
+			and barter.view is TradePanel and barter.view.get_parent() == ui.controls and barter.view._failure.is_empty() \
+			and inventory is Inventory and inventory.inventory == ui.inventory and inventory.ui == ui \
 			and ui.desktop.players_frame.panel.settings_path.replace("\\", "/").contains("/players-trials/")
 
 func _peer() -> Dictionary:

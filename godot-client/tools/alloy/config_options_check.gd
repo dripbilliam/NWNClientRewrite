@@ -131,6 +131,11 @@ func _run() -> void:
 	for key in ["drawer_context_menu", "backpack_search_enabled", "chat_settings", "chat_enhancements_enabled",
 			"radial_hide_icons", "nui_smooth_scroll"]:
 		_expect(not fields.has("client/" + key), "Legacy preference registered " + key)
+	for key in ["backpack_search_enabled","continuous_backpack_enabled","take_all_enabled",
+			"combined_backpack","loot_placement","inventory_click_pickup","creature_slots",
+			"inventory_background","inventory_opacity","dialog_text_shadow","dialog_text_shadow_thickness"]:
+		_expect(not fields.has("client/" + key) and not draft.defaults.has(key)
+				and not draft.setters.has(key) and not panel._client._actions.has(key), "Retired inventory option " + key)
 	_expect(not fields.has("graphics_statistics") and not fields.has("client/show_server_ping")
 			and not draft.defaults.has("graphics_statistics") and not draft.setters.has("graphics_statistics")
 			and not draft.values().has("graphics_statistics") and not owner.stock_edit_originals.has("graphics_statistics")

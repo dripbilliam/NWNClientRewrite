@@ -216,16 +216,17 @@ func _page(ui, inv: Dictionary, second: bool) -> void:
 	if not native is Dictionary or not native.open or not cx.opened or not other.ui.wanted:
 		if second: _fail("Associate closed before its second page")
 		return
+	var window: Dictionary = windows.owner_snapshot("alternate")
 	result.disclosure = {"record":record, "controlled":native.player, "owner":native.owner,
 			"serial":native.serial, "receipt":native.receipt, "cxView":cx.view, "nativeView":native.view,
 			"current":cx._current(), "readOnly":native.readOnly, "slots":native.slots, "rows":native.rows,
-			"windowActive":windows.owner_snapshot("alternate").active, "displayed":other.displayed_owner(),
+			"windowActive":window.active, "windowBound":window.ready, "displayed":other.displayed_owner(),
 			"windowReceipt":other.window_receipt, "windowSerial":other.window_serial, "startingReceipt":_prior_receipt}
 	if record.get("source") != "server13/1" or not record.receivedOpen or not record.open \
 			or record.actorId != result.actor or record.areaId != _visit.area_id or record.rawOwnerId != _speaker \
 			or record.ownerId != _speaker or record.receiptSerial <= _prior_receipt \
 			or record.receiptSerial != other.window_receipt or record.serial != other.window_serial \
-			or not windows.owner_snapshot("alternate").active or other.displayed_owner() != _speaker \
+			or not window.active or not window.ready or other.displayed_owner() != _speaker \
 			or not cx._current() or native.owner != _speaker or native.player != result.actor \
 			or native.serial != record.serial or native.receipt != record.receiptSerial \
 			or native.view != cx.view or native.view == result.playerView:
@@ -359,7 +360,11 @@ func _process(delta: float) -> void:
 		"alternate close":
 			var other = ui.inventory_windows.alternate
 			if inv.associate != null or other.ui.wanted or other.alloy_inventory.opened \
-					or other.alloy_inventory.generation >= 0 or ui.inventory_windows.owner_snapshot("alternate").active: return
+					or other.alloy_inventory.generation >= 0: return
+			var window: Dictionary = ui.inventory_windows.owner_snapshot("alternate")
+			if window.active or window.ready:
+				_fail("Retired associate retained an inventory binding")
+				return
 			if other.displayed_owner() != _speaker or other.window_receipt != result.receipt:
 				_fail("Alternate close lost its actual receipt or owner")
 				return

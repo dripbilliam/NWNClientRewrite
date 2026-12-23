@@ -9,10 +9,9 @@ const ABILITY_LABELS := {"str":"lstrength", "dex":"ldexterity", "con":"lconstitu
 		"int":"lintelligence", "wis":"lwisdom", "cha":"lcharisma"}
 const BUTTONS := ["ctl_btn_x", "ctl_chr_btn_tab1", "ctl_chr_btn_tab2", "ctl_chr_btn_tab3", "ctl_chrsht_resiz"]
 
-# Watch both shared caches directly. A sheet request can bind an existing
-# inventory or desktop image without issuing a new resource job.
+# The previous inventory painter and its shared artwork cache are retired.
 static func _art_owners(desktop) -> Array:
-	return [desktop.owner_ui.inventory.frame_skin.art, desktop.art]
+	return [desktop.art]
 
 static func stop_observing(desktop) -> void:
 	for art in _art_owners(desktop):
@@ -55,7 +54,7 @@ static func _godot_clear(desktop, portrait: String) -> String:
 		if not sheet.find_children("*", type, true, false).is_empty(): return "Unexpected character sheet widget: " + type
 	if level.visible or level.get_class() != "BaseButton" or level.get_child_count(true) != 0 \
 			or level.get_parent() != sheet.alloy_inputs or level.slot != 8 or not level.hit.is_valid() \
-			or desktop.owner_ui.inventory.frame_skin.button_geometry.has(level.get_instance_id()):
+			or "frame_skin" in desktop.owner_ui.inventory:
 		return "Godot still prepared a level control or CX lost its input"
 	var watch: Dictionary = sheet.get_meta(&"sheet_art_proof")
 	if watch.portrait != portrait or not watch.requests.is_empty(): return "Unexpected Godot sheet bindings " + str(watch)
@@ -148,7 +147,7 @@ static func _list_controls(desktop, current: Dictionary) -> String:
 		if not row.description is PackedByteArray or not is_instance_valid(control) or not control.current() \
 				or control.get_parent() != list.body or control.entry_id != i or control.get_child_count(true) != 0 \
 				or control.get_class() != "BaseButton" or control.slot != 32 + i or not control.hit.is_valid() \
-				or desktop.owner_ui.inventory.frame_skin.button_geometry.has(control.get_instance_id()):
+				or "frame_skin" in desktop.owner_ui.inventory:
 			return "Invalid row input or duplicate Godot rendering at entry " + str(i)
 		var icon := str(row.icon).to_lower()
 		var amount := str(int(row.value)) if current.page == 1 else ""
@@ -670,7 +669,7 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 		var control: BaseButton = controls[index]
 		if not control.is_visible_in_tree() or control.get_class() != "BaseButton" or control.get_child_count(true) != 0 \
 				or control.get_parent() != frame.stage or control.slot != index or not control.hit.is_valid() \
-				or desktop.owner_ui.inventory.frame_skin.button_geometry.has(control.get_instance_id()):
+				or "frame_skin" in desktop.owner_ui.inventory:
 			return "Godot still owns artwork for " + node.model
 	return _statistics(desktop, current)
 

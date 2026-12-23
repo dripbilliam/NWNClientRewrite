@@ -7,7 +7,6 @@ const TooltipPreferences = preload("res://systems/native_data/tooltip_preference
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
 # Source captions shared with the local Game Options editor.
 const CHOICES := {
-	"loot_placement": ["Docked", "Floating", "Inline beside equipment"],
 	"quickbar_banks": [["One", 1], ["Two", 2], ["Three", 3]],
 	"quickbar_labels_always": [["Always show", 1], ["Occupied slots only", 0]],
 	"water": [["Original", 0], ["Low", 1], ["Medium", 2], ["High", 3]],
@@ -15,20 +14,10 @@ const CHOICES := {
 	"material_detail": [["Off", 0], ["Materials", 1], ["Local reflections", 2], ["Screen-space reflections", 3]],
 	"spatial_audio_mode": ["Original", "Headphones", "Speakers"],
 	"hilite_style": ["Glow", "Outline"],
-	"dialog_text_shadow_thickness": [["Standard",1],["Thick",2],["Extra thick",3]],
-	"inventory_background": ["Installed artwork","Adjustable","Classic opaque"],
 	"radial_submenu_mode": ["Off","Hovered branch","All branches"],
 	"radial_text_mode": ["Off","Hovered action","All actions"],
 }
 const CHECKS := {
-	"backpack_search_enabled": ["Search all backpack tabs",
-		"Adds a search box to your inventory. Type an item name to see match counts on each tab. Press Enter to jump between matches."],
-	"continuous_backpack_enabled": ["Scroll through backpack pages",
-		"Shows all six backpack pages in one vertical list. Page headings keep their slot boundaries clear when you move items."],
-	"take_all_enabled": ["Show Take All in loot windows",
-		"Adds a Take All button to supported containers and corpses. Each item moves after server confirmation, and the transfer stops if an item is refused."],
-	"combined_backpack": ["Show all backpack pages in one window",
-		"Shows all six backpack pages together. Items stay in their original pages and slots."],
 	"quickbar_side_by_side": ["Arrange quickbar banks side by side",
 		"Place multiple visible banks in a row. Turn this off to stack them vertically."],
 	"quickbar_lock_slots": ["Lock quickbar slots",
@@ -83,25 +72,10 @@ const CHECKS := {
 		"Shows queued and active asset work, plus pending tiles or placements while the area loads."],
 }
 
-enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
-static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float,
+static func definition(atmosphere_min_distance: float, atmosphere_max_distance: float,
 		render_scales: Array, upscalers: Array, alloy_interact: bool = false) -> Array:
 	var water_choices: Array = CHOICES.water
-	var inventory: Array = [
-		label("Inventory"),
-		preference_check("backpack_search_enabled_toggle", "backpack_search_enabled"),
-		preference_check("continuous_backpack_enabled_toggle", "continuous_backpack_enabled"),
-		preference_check("take_all_enabled_toggle", "take_all_enabled"),
-	]
-	if combined_backpack_available:
-		inventory.append(preference_check("combined_backpack_toggle", "combined_backpack"))
-		inventory.append(control("row", "", {}, [label("Container and corpse loot"),
-			choice("loot_placement", CHOICES.loot_placement, {
-				"size_flags_horizontal": Control.SIZE_EXPAND_FILL,
-				"focus_mode": Control.FOCUS_ALL,
-				"tooltip_text": "Choose whether loot opens against the backpack, in a separate window, or beside equipment.",
-			})]))
 	var spacing_help := "Adds space between quickbar slots before scaling. Set to 0 to use the standard spacing."
 	var quickbars: Array = [
 		label("Quickbars and compass"),
@@ -143,10 +117,6 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 	return [control("column","sections",{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"size_flags_vertical":Control.SIZE_EXPAND_FILL},[
 		control("column", "enhancements", {"name": "Enhancements"}, [
 			label("Enhancements"),
-			control("column", "enhancements_group_items_spells", {"name": "Items"}, [
-				label("Items"),
-				control("column", "enhancements_inventory", {"name": "Inventory"}, inventory),
-			]),
 			control("column", "enhancements_group_controls_camera", {"name": "Controls and camera"}, [
 				label("Controls and camera"),
 				control("column", "enhancements_context", {"name": "Context menus"}, [
@@ -348,12 +318,7 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					}),
 					button("show_world_while_loading_reset", "Reset")
 				]),
-				check("creature_toggle","Show creature equipment slots"),button("login_profiles_button","Login profiles…"),button("chat_settings_button","Chat settings…"),
-				check("dialog_text_shadow_toggle","Dialogue and item count shadows"),
-				control("row","",{},[label("Text shadow thickness"),choice("dialog_text_shadow_thickness_select",CHOICES.dialog_text_shadow_thickness,{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})]),
-				check("inventory_click_pickup_toggle","Click to pick up and place inventory items"),
-				control("row","",{},[label("Menu background"),choice("inventory_background_select",CHOICES.inventory_background,{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL,"tooltip_text":"Applies to inventory, shops, containers, spell menus, and the character sheet."})]),
-				control("row","",{},[label("Menu backdrop opacity (%)"),control("number","inventory_opacity_control",{"min_value":0,"max_value":100,"step":1,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
+				button("login_profiles_button","Login profiles…"),button("chat_settings_button","Chat settings…"),
 				control("row","",{},[label("Tooltip delay (ms)"),control("number","tooltip_delay_control",{"min_value":TooltipPreferences.MIN_USEC/1000.0,"max_value":TooltipPreferences.MAX_USEC/1000.0,"step":0.001,"value":TooltipPreferences.DEFAULT_USEC/1000.0,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
 				control("row","",{},[label("Highlight double-tap (ms)"),control("number","tooltip_doubletap_control",{"min_value":TooltipPreferences.Highlight.MIN_MS,"max_value":TooltipPreferences.Highlight.MAX_MS,"step":1,"value":TooltipPreferences.Highlight.DEFAULT_MS,"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"tooltip_text":"Double-tap the highlight key to keep highlighting on. Set 0 to disable double-tap."})]),
 				check("radial_group_abilities","Always group class abilities"),check("radial_group_spells","Always group spellcasting classes"),

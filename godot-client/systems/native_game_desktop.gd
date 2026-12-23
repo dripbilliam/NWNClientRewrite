@@ -80,10 +80,8 @@ var _preview_caster: Dictionary={}
 var target_notice := ""
 var preparing_notice := ""
 const PREPARING_NOTICE := "Preparing spell and feat menus…"
-var target_prompt: Label
 var script_pointer:=RefCounted.new()
 var script_pointer_version:=-1
-var startup_notice: Label
 var radial_target:=INVALID
 var radial_position:=Vector3.ZERO
 var radial_serial:=0
@@ -133,7 +131,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	quickbar.assignment_requested.connect(shortcut_menu)
 	shortcut_rules.rules=rules
 	shortcut_dialogs=preload("res://systems/native_quickbar_context.gd").new();add_child(shortcut_dialogs);shortcut_dialogs.configure(self)
-	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,ui.text,ui.inventory.frame_skin.tooltips)
+	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,ui.text,ui.inventory.item_tooltips)
 	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty() and _self_sheet_valid():panel("level-up"))
 	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(self,true)
 	alloy_spells=preload("res://tools/alloy/cx_spellbook.gd").new()
@@ -158,7 +156,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	alloy_menu.setup(self,ui.inventory.alloy_inventory)
 	quickbar.suppress_chords=ui.inventory.alloy_inventory.suppress_chords
 	ui.inventory.item_context.opened.connect(cancel)
-	quickbar.record_valid=sheet.can_drag; quickbar.inventory_valid=func(data): return owner_ui.inventory.ui.can_shortcut(data)
+	quickbar.record_valid=sheet.can_drag
 	owner_ui.inventory.ability_requested.connect(use_inventory_item)
 	quick_chat = preload("res://systems/native_data/quick_chat_menu.gd").new()
 	add_child(quick_chat)
@@ -167,26 +165,17 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	owner_ui.inventory.item_context.ability_selected.connect(item_menu_ability)
 	owner_ui.inventory.item_context.spell_entries=func():return spell_branches(8)
 	owner_ui.inventory.item_context.spell_menu=func(menu):return spell_entries(menu,8)
-	if not ui.alloy_party:
-		target_prompt=Label.new(); target_prompt.add_theme_color_override("font_shadow_color",Color.BLACK); target_prompt.add_theme_constant_override("shadow_offset_x",2); target_prompt.add_theme_constant_override("shadow_offset_y",2); target_prompt.position=Vector2(20,65); target_prompt.hide(); ui.controls.add_child(target_prompt)
-		startup_notice=Label.new(); startup_notice.text=PREPARING_NOTICE; startup_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE; startup_notice.position=Vector2(12,40); startup_notice.hide(); ui.controls.add_child(startup_notice)
-		ui.inventory.frame_skin.font_style(startup_notice,{"AurString_Font":"fnt_dialog16x16"}); startup_notice.add_theme_color_override("font_color",Color(1,0.85,0.5)); startup_notice.add_theme_color_override("font_shadow_color",Color.BLACK); startup_notice.add_theme_constant_override("shadow_offset_x",2); startup_notice.add_theme_constant_override("shadow_offset_y",2)
 
 func show_notice(message: String) -> void:
 	if closed: return
 	target_notice = message
-	if is_instance_valid(target_prompt):
-		target_prompt.text = message
-		target_prompt.show()
 
 func clear_notice(expected := "") -> void:
 	if not expected.is_empty() and target_notice != expected: return
 	target_notice = ""
-	if is_instance_valid(target_prompt): target_prompt.hide()
 
 func _set_preparing(active: bool) -> void:
 	preparing_notice = PREPARING_NOTICE if active else ""
-	if is_instance_valid(startup_notice): startup_notice.visible = active
 
 func command(value: Dictionary) -> void:
 	if closed or not objects.has(actor_id): return
@@ -1071,8 +1060,6 @@ func input_request(message: Dictionary) -> void:
 		"sheet-assign":
 			if sheet.can_drag(message) and current_sheet_target()==actor_id:
 				assign(int(message.index),sheet.entry_data[int(message.entryId)].binding)
-		"inventory-shortcut":
-			if int(message.viewId)==owner_ui.inventory.ui.view_id and owner_ui.inventory.views.has(int(message.entryId)): assign(int(message.index),{"type":1,"itemId":owner_ui.inventory.views[int(message.entryId)].row.itemId,"intParam":16711935})
 		"journal-open":
 			var opening_lifetime: Variant=message.get("journalLifetime")
 			if not closed and objects.has(actor_id) and opening_lifetime is int and opening_lifetime>0 and journal.wanted and opening_lifetime==journal.journal_lifetime:
@@ -1742,9 +1729,6 @@ func quickbar_drag_binding(data: Dictionary) -> Dictionary:
 		"record-entry":
 			if sheet.can_drag(data) and current_sheet_target()==actor_id:
 				return sheet.entry_data[entry_id].binding
-		"native-inventory-item":
-			if owner_ui.inventory.ui.can_shortcut(data) and owner_ui.inventory.views.has(entry_id):
-				return {"type":1, "itemId":owner_ui.inventory.views[entry_id].row.itemId, "intParam":16711935}
 	return {}
 
 func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
@@ -1785,7 +1769,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		var candidates: Array=owner_ui.controls.get_children(); candidates.reverse()
-		if owner_ui.inventory_revealed(): candidates.push_front(owner_ui.inventory.ui)
 		for view in candidates:
 			if (view == dm_creator or view == dm_chooser) and not dm_creator_input_allowed(): continue
 			if view is Draggable and view.is_visible_in_tree():

@@ -3,7 +3,6 @@ extends Node
 # This owner never moves or captures the pointer.
 const Policy=preload("res://systems/native_data/mouse_cursor.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
-const Slot=preload("res://systems/inventory_slot.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const SpellTargetVisual=preload("res://systems/native_render/native_target_preview_shader.gd")
 var publisher: Callable
@@ -106,7 +105,7 @@ func world_pointer(hit: Dictionary,blocked: bool) -> void:
 		select(Policy.selection(),pressed)
 		return
 	var desktop=ui.desktop
-	# GUI hover is resolved separately so slots win over the generic menu arrow.
+	# Resolve GUI hover separately from the world cursor.
 	if not is_instance_valid(desktop):
 		clear_target_preview_hover()
 		select(Policy.selection(),pressed)
@@ -156,15 +155,8 @@ func present_target_preview(desktop,hit: Dictionary,targeting: Dictionary) -> vo
 		clear_target_preview_hover()
 		return
 	SpellTargetVisual.set_hover(kind,native_point,native_origin,target_preview_owner)
-func hovered_selection(control: Control,dragging: bool) -> Dictionary:
+func hovered_selection() -> Dictionary:
 	if not is_processing_input(): return Policy.selection()
-	while is_instance_valid(control):
-		if control is Slot and control.current() and control.row.has("entryId"):
-			if is_instance_valid(ui) and is_instance_valid(ui.desktop):
-				var targeting: Dictionary=ui.desktop.target_cursor(int(control.row.get("itemId",control.row.entryId)))
-				if not targeting.is_empty(): return targeting
-			return Policy.selection(92 if dragging else 91,true)
-		control=control.get_parent() as Control
 	if is_instance_valid(ui) and is_instance_valid(ui.desktop):
 		var fallback: Dictionary=ui.desktop.target_cursor(-1)
 		if not fallback.is_empty(): return fallback
@@ -175,16 +167,6 @@ func _input(event: InputEvent) -> void:
 	if closed or not event is InputEventMouseButton or not event.pressed or not is_instance_valid(ui) or not is_instance_valid(ui.desktop): return
 	if event.button_index==MOUSE_BUTTON_RIGHT and not ui.desktop.target.is_empty():
 		ui.desktop.cancel_target(true); get_viewport().set_input_as_handled()
-	elif event.button_index==MOUSE_BUTTON_LEFT and target_slot(get_viewport().gui_get_hovered_control()): get_viewport().set_input_as_handled()
-func target_slot(control: Control) -> bool:
-	if not is_instance_valid(ui) or not is_instance_valid(ui.desktop) or ui.desktop.target.is_empty(): return false
-	while is_instance_valid(control):
-		if control is Slot and control.current() and control.row.has("entryId"):
-			var id:=int(control.row.get("itemId",control.row.entryId)); var targeting: Dictionary=ui.desktop.target_cursor(id)
-			if targeting.get("valid",false): ui.desktop.cast_target(id,Vector3.ZERO)
-			return true
-		control=control.get_parent() as Control
-	return false
 func _process(_delta: float) -> void:
 	var began:=Timing.begin()
 	cursor_step()
@@ -206,7 +188,7 @@ func cursor_step() -> void:
 		value=Policy.selection()
 	else:
 		var hover:=get_viewport().gui_get_hovered_control()
-		if hover!=null: value=hovered_selection(hover,get_viewport().gui_is_dragging())
+		if hover!=null: value=hovered_selection()
 	# Physical camera capture owns its cursor visibility; never force it visible.
 	if Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE:
 		if not is_instance_valid(ui) or ui.get("alloy_interact") == null or not ui.alloy_interact.mouse.action:
@@ -214,7 +196,10 @@ func cursor_step() -> void:
 		cx_visible=false
 		if is_instance_valid(software_pointer): software_pointer.hide()
 		return
-	publish_for_pointer(value,get_viewport().gui_get_drag_data(),float(window.content_scale_factor))
+	# CX barter owns the drag image. Preserve the pickup cursor during its viewport drag.
+	var drag: Variant=get_viewport().gui_get_drag_data()
+	var item_drag: bool=drag is Dictionary and drag.get("kind")=="native-barter-item"
+	publish(Policy.selection(92,true) if item_drag else value,pressed,float(window.content_scale_factor),item_drag)
 	if not hardware_enabled: place_software_pointer(point)
 func set_publishing(enabled: bool) -> void:
 	if publishing==enabled: return
@@ -247,9 +232,6 @@ func place_software_pointer(point: Vector2) -> void:
 	if not is_instance_valid(software_pointer): return
 	software_pointer.position=point+software_origin
 	software_pointer.show()
-func publish_for_pointer(value: Dictionary,drag: Variant,scale: float) -> void:
-	var item_drag: bool=drag is Dictionary and str(drag.get("kind","")) in ["native-inventory-item","native-barter-item"]
-	publish(Policy.selection(92,true) if item_drag else value,pressed,scale,item_drag)
 func publish(value: Dictionary,down: bool,scale: float,item_drag: bool=false) -> void:
 	if closed or not publishing: return
 	var requested:=Policy.variant(int(value.id),bool(value.allow_pressed),down)
@@ -340,7 +322,7 @@ func publish_system_shapes(image: Image) -> void:
 func publish_hardware(image: Image,hotspot: Vector2,item_drag: bool=false) -> void:
 	for shape in [Input.CURSOR_ARROW,Input.CURSOR_POINTING_HAND,Input.CURSOR_HELP]:
 		set_hardware_shape(image,shape,hotspot)
-	# Godot changes to these shapes on each drag motion. Only our item drags
+	# Godot changes to these shapes on each drag motion. Only trade drags
 	# own the pickup artwork for them, so restore the defaults when they end.
 	if item_drag or drag_shapes_installed:
 		for shape in [Input.CURSOR_CAN_DROP,Input.CURSOR_FORBIDDEN]:

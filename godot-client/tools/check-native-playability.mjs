@@ -25,10 +25,12 @@ assert.ok(live.native.door_probe.opened_by_server&&live.native.door_probe.new_ar
 assert.ok(live.uiMessages.examine>=2&&live.uiMessages['dialog-entry']>=2&&live.uiMessages['dialog-close']>=2);
 assert.equal(live.native.retired_areas[0].terrain.rendered_tiles,9);assert.equal(live.native.world.terrain.rendered_tiles,100);assert.equal(live.native.world.entities,92);
 assert.ok(live.native.pointer_probe.terrain_hit&&live.native.pointer_probe.error<0.001&&live.native.pointer_probe.runtime_geometry_reads===0);
-assert.ok(live.native.keyboard_probe.inventory_open&&live.native.inventory_probe.rendered_equipment_roundtrip&&live.native.inventory_probe.creature_slots_hidden);
-assert.ok(live.native.inventory_probe.visible_pixels>0&&live.native.inventory_reopen_probe.visible_pixels>0);
-assert.equal(live.native.inventory_probe.icons.errors.length,0);assert.equal(live.native.inventory_reopen_probe.icons.errors.length,0);
-assert.equal(live.native.inventory_probe.icons.rendered,live.native.inventory_reopen_probe.icons.rendered);assert.ok(live.native.inventory_reopen_probe.icons.reused>live.native.inventory_probe.icons.reused);
+assert.ok(live.native.alloy_renderer&&live.native.keyboard_probe.inventory_open&&live.native.inventory_probe.rendered_equipment_roundtrip);
+for(const probe of [live.native.inventory_probe,live.native.inventory_reopen_probe]){
+ assert.ok(probe.draws>0&&probe.texture>0&&probe.view>0);
+ assert.equal(probe.item,live.inventoryProofs[0].itemId);
+ assert.equal(probe.slot,live.inventoryProofs[0].slot);
+}
 assert.equal(live.inventoryProofs.length,2);assert.equal(live.inventoryProofs[0].itemId,live.inventoryProofs[1].itemId);assert.ok(live.uiMessages['inventory-result']>=2);
 const iconOracle=await read(base+'reports/native-item-icon-oracle-v1.json');assert.equal(iconOracle.cases.length,192);
 for(const [file,digest]of Object.entries(iconOracle.sources))assert.equal(await sha(file),digest,file);

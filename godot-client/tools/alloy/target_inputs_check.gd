@@ -48,29 +48,17 @@ func _run() -> bool:
 		if not _check(not table.get("orderedRows", []).is_empty(), name + ".2da"): return false
 		ui.text.publish_table(name, table)
 	if not _check(ui.text.base.open_file(install.path_join("lang/en/data/dialog.tlk")), ui.text.base.failure): return false
-	ui.alloy_party = not OS.get_cmdline_user_args().has("--godot-control")
+	ui.alloy_party = true
 	ui.modal_order = Modal.new()
 	desktop.owner_ui = ui
 	desktop.rules.text = ui.text
-	if not ui.alloy_party:
-		desktop.target_prompt = Label.new()
-		desktop.add_child(desktop.target_prompt)
 	pointer.focused = true
 	pointer.target_preview_owner = desktop.get_instance_id()
 	var source := {"id":ID, "areaId":AREA, "objectType":5, "clientKnownLifetime":1, "nativeLifetime":1}
-	if ui.alloy_party:
-		Target.use_alloy()
-	else:
-		if not _check(Target.load_profile(catalog), str(Target.source_profile)): return false
-		source.replicated = {"position":[4, 8, 0]}
+	Target.use_alloy()
 	desktop.set_world(1, AREA, ID, {ID:source}, {})
 	if not _begin(): return false
-	if not _check(not desktop.target_notice.is_empty() and (desktop.target_prompt == null if ui.alloy_party else
-			desktop.target_prompt.visible and desktop.target_prompt.text == desktop.target_notice), "target notice owner"): return false
-	if not ui.alloy_party:
-		if not _check(Target.current.get("player") == Vector3(4, 8, 0), "Godot player origin"): return false
-		desktop.cancel_target()
-		return _check(Target.loaded() and Target.registered and not Target.current.enabled and not desktop.target_prompt.visible and desktop.target_notice.is_empty(), "Godot profile or cancellation")
+	if not _check(not desktop.target_notice.is_empty() and "target_prompt" not in desktop, "target notice owner"): return false
 	if not _check(not Target.loaded() and not Target.registered and not Target.current.has("player"),
 			"Godot shader or player lookup active"): return false
 	var previous := Target.current
@@ -117,5 +105,5 @@ func _initialize() -> void:
 	pointer.free()
 	desktop.free()
 	ui.free()
-	if passed and not failed: print("Target preview inputs verified for ", "Alloy" if Target.alloy_output else "Godot")
+	if passed and not failed: print("Target preview inputs verified for Alloy")
 	quit(0 if passed and not failed else 1)

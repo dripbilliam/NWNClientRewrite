@@ -317,9 +317,6 @@ func native_gameplay_ui_ready() -> void:
 	gameplay_ui.request.connect(observe_arelith_skill_owner)
 	gameplay_ui.set_manual_minimap_placement(render_settings.manual_minimap_placement)
 	gameplay_ui.set_native_window_placement(render_settings.native_window_placement)
-	gameplay_ui.inventory.set_backpack_search_enabled(render_settings.backpack_search_enabled)
-	gameplay_ui.inventory.set_continuous_backpack_enabled(render_settings.continuous_backpack_enabled)
-	gameplay_ui.inventory.set_take_all_enabled(render_settings.take_all_enabled)
 	apply_nui_scrolling()
 	if gameplay_ui.alloy_party:
 		gameplay_ui.alloy_interact = preload("res://tools/alloy/cx_interact.gd").new()
@@ -1186,30 +1183,10 @@ func run() -> void:
 	render_settings.hilite_style_changed.connect(apply_hilite_style)
 	render_settings.combat_feedback_changed.connect(func(values):
 		if is_instance_valid(gameplay_ui): gameplay_ui.apply_combat_feedback_preferences(values))
-	render_settings.creature_slots_changed.connect(func(on):
-		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.creature_slots=on; gameplay_ui.inventory.signature="")
-	render_settings.inventory_backdrop_changed.connect(func(opacity):
-		if is_instance_valid(gameplay_ui): gameplay_ui.set_inventory_backdrop_opacity(opacity))
 	render_settings.native_window_placement_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_native_window_placement(enabled))
 	render_settings.manual_minimap_placement_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_manual_minimap_placement(enabled))
-	render_settings.inventory_click_pickup_changed.connect(func(enabled):
-		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.click_pickup=enabled)
-	render_settings.backpack_search_changed.connect(func(enabled: bool):
-		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.set_backpack_search_enabled(enabled))
-	render_settings.continuous_backpack_changed.connect(func(enabled: bool):
-		if not is_instance_valid(gameplay_ui): return
-		gameplay_ui.inventory.set_continuous_backpack_enabled(enabled)
-		gameplay_ui.stock_window_slots.request_refresh())
-	render_settings.take_all_changed.connect(func(enabled: bool):
-		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.set_take_all_enabled(enabled))
-	render_settings.combined_backpack_changed.connect(func(enabled):
-		if is_instance_valid(gameplay_ui):
-			gameplay_ui.inventory.ui.combined_backpack=enabled
-			gameplay_ui.stock_window_slots.request_refresh())
-	render_settings.loot_placement_changed.connect(func(placement):
-		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.loot_placement=placement)
 	render_settings.quickbar_layout_changed.connect(apply_quickbar_layout)
 	render_settings.arelith_door_checks_changed.connect(arelith_door_option_changed)
 	render_settings.arelith_crafting_changed.connect(func(enabled: bool):
@@ -1799,15 +1776,6 @@ func receive_profiled(message: Dictionary) -> void:
 			if initialized and not closing and int(message.connection)==session_connection:
 				gameplay_ui.creator.sort_classes_query=func() -> bool: return render_settings.sort_creation_classes
 				gameplay_ui.desktop.players_frame.popup.bind_preferences(render_settings)
-				var shadow_updates: Array[Callable] = [
-					gameplay_ui.inventory.frame_skin.fonts.set_item_count_shadow,
-				]
-				if not gameplay_ui.alloy_party:
-					shadow_updates.append(gameplay_ui.inventory_windows.alternate.frame_skin.fonts.set_item_count_shadow)
-				for update_shadow in shadow_updates:
-					if not render_settings.dialog_text_shadow_changed.is_connected(update_shadow):
-						render_settings.dialog_text_shadow_changed.connect(update_shadow)
-					update_shadow.call(render_settings.dialog_text_shadow, render_settings.dialog_text_shadow_thickness)
 				for command in pending_server_audio: play_server_audio(command)
 				pending_server_audio.clear()
 		"audio-stream":
@@ -2385,7 +2353,7 @@ func probe_native_desktop() -> void:
 			and map_state.view == desktop.area_map.view_id and map_state.presents > 0 else 0
 	var current: Dictionary=desktop.actor(); var inv: Dictionary=current.get("inventoryStats",{})
 	var windows: bool=desktop.sheet.visible and is_instance_valid(spells) and spells.installed and spells.opened \
-		and ui.inventory.ui.visible and desktop.area_map.visible and desktop.journal.visible and desktop.players.visible
+		and ui.inventory.alloy_inventory.opened and desktop.area_map.visible and desktop.journal.visible and desktop.players.visible
 	var stats_ready: bool=inv.has("fields70") and desktop.sheet.state.get("model",{}).get("abilities",[]).size()==6
 	desktop.open_radial({"id":desktop.actor_id,"position":Vector3.ZERO},Vector2(600,350)); await process_frame
 	var radial_ready: bool=is_instance_valid(desktop.alloy_menu) and desktop.radial_active()
@@ -2698,8 +2666,8 @@ func enhancement_world_input_allowed() -> bool:
 		return false
 	if gameplay_ui.modal_order.has_live_top() or not gameplay_ui.desktop.target.is_empty():
 		return false
-	return gameplay_ui.inventory.ui.active_item_drag().is_empty() \
-		and gameplay_ui.inventory_windows.alternate.ui.active_item_drag().is_empty()
+	return not gameplay_ui.inventory.alloy_inventory.dragging \
+		and not gameplay_ui.inventory_windows.alternate.alloy_inventory.dragging
 
 func nearby_interaction_context() -> Dictionary:
 	if not enhancement_world_input_allowed(): return {}
@@ -2919,13 +2887,6 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 				creation_trace("raw-world:menu-configure-after");entry_snapshot_tail_next(state,tail,"options_connect")
 		"options_connect":
 			if not gameplay_ui.options_requested.is_connected(open_game_options):gameplay_ui.options_requested.connect(open_game_options)
-			entry_snapshot_tail_next(state,tail,"creature_slots")
-		"creature_slots":
-			gameplay_ui.inventory.ui.creature_slots=render_settings.creature_slots
-			gameplay_ui.inventory.ui.click_pickup=render_settings.inventory_click_pickup
-			gameplay_ui.inventory.ui.combined_backpack=render_settings.combined_backpack
-			gameplay_ui.inventory.ui.loot_placement=render_settings.loot_placement
-			gameplay_ui.set_inventory_backdrop_opacity(render_settings.inventory_backdrop_opacity())
 			entry_snapshot_tail_next(state,tail,"radial")
 		"radial":
 			if is_instance_valid(gameplay_ui):
@@ -3059,11 +3020,6 @@ func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentat
 		if not raw_snapshot_current(snapshot,context):return
 		creation_trace("raw-world:menu-configure-after")
 		gameplay_ui.options_requested.connect(open_game_options)
-		gameplay_ui.inventory.ui.creature_slots=render_settings.creature_slots
-		gameplay_ui.inventory.ui.click_pickup=render_settings.inventory_click_pickup
-		gameplay_ui.inventory.ui.combined_backpack=render_settings.combined_backpack
-		gameplay_ui.inventory.ui.loot_placement=render_settings.loot_placement
-		gameplay_ui.set_inventory_backdrop_opacity(render_settings.inventory_backdrop_opacity())
 		FrameProfile.finish("entry_options_configure_ms",entry_began)
 	if not raw_snapshot_current(snapshot,context):return
 	entry_began=FrameProfile.begin()

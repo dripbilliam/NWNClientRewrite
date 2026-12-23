@@ -87,15 +87,7 @@ function validateCommand(message,current){
  const vector=(value,size=3)=>Array.isArray(value)&&value.length===size&&value.every(v=>Number.isFinite(v)&&Math.abs(v)<=100000);
  const id=value=>Number.isInteger(value)&&value>=0&&value<=0xffffffff;
  const serial=value=>Number.isSafeInteger(value)&&value>=0;
- const entry=()=>{if(!serial(message.viewId)||!serial(message.entryId))throw Error('Invalid native shortcut entry');};
  const shortcut=()=>{if(!Number.isInteger(message.index)||message.index<0||message.index>=36)throw Error('Invalid native shortcut slot');};
- if(message.retainBackpackPage!==undefined&&(message.kind!=='inventory-open'||message.retainBackpackPage!==true||
-    message.windowOnly!==undefined||message.allBackpackPages!==undefined&&message.allBackpackPages!==false||
-    message.inventoryRole!==undefined&&message.inventoryRole!=='primary'||message.windowSerial!==undefined||
-    message.inventoryReceipt!==undefined||message.ownerId!==undefined&&!id(message.ownerId)||
-    !serial(message.requestId)||!Number.isInteger(message.page)||message.page<0||message.page>5)){
-  throw Error('Invalid native backpack reopen');
- }
  if(['world-audio-resource','world-audio-observed'].includes(message.kind)){
   if(!serial(message.transferId))throw Error('Invalid native audio world ticket');
   if(message.kind==='world-audio-resource'&&(!serial(message.resourceId)||message.resourceId<1||typeof message.name!=='string'||message.name.length<1||message.name.length>16||/[\\/:\0]/.test(message.name)))throw Error('Invalid private native audio resource');
@@ -114,30 +106,14 @@ function validateCommand(message,current){
  }else if(message.kind==='particle-frame'){
   const matrix=value=>Array.isArray(value)&&value.length===16&&value.every(Number.isFinite);
   if(!serial(message.epoch)||!serial(message.sequence)||!Number.isFinite(message.delta)||message.delta<0||message.delta>10||!matrix(message.camera)||!Array.isArray(message.poses)||message.poses.length>4096||message.poses.some(row=>!serial(row.id)||!matrix(row.matrix)||!matrix(row.rootMatrix)||row.referenceMatrix!==undefined&&row.referenceMatrix!==null&&!matrix(row.referenceMatrix)))throw Error('Invalid native particle frame');
- }else if(['inventory-open','inventory-close'].includes(message.kind)){
-  if(message.windowOnly!==undefined&&(message.kind!=='inventory-open'||message.windowOnly!==true||message.inventoryRole!==undefined&&message.inventoryRole!=='primary'))throw Error('Invalid native inventory visibility refresh');
  }else if(['level-open','level-cancel'].includes(message.kind)){
  }else if(['level-page','level-control','level-submit'].includes(message.kind)){
   if(!serial(message.viewId))throw Error('Invalid native level-up view');
   if(message.kind==='level-page'&&(!Number.isInteger(message.step)||message.step<0||message.step>6))throw Error('Invalid native level-up page');
   if(message.kind==='level-control'&&!serial(message.controlId))throw Error('Invalid native level-up control');
   if(message.texts!==undefined&&(!Array.isArray(message.texts)||message.texts.length>4||message.texts.some(v=>!serial(v.controlId)||typeof v.value!=='string'||v.value.length>128)))throw Error('Invalid native level-up text fields');
- }else if(message.kind==='inventory-store'){
-  if(!serial(message.viewId)||!['close','panel','page','buy','sell','identify'].includes(message.operation))throw Error('Invalid native store request');
-  if(['buy','sell','identify'].includes(message.operation)&&!serial(message.entryId))throw Error('Invalid native store item');
-  if(message.operation==='panel'&&(!Number.isInteger(message.panel)||message.panel<0||message.panel>=5))throw Error('Invalid native store category');
-  if(message.operation==='page'&&(!Number.isInteger(message.page)||message.page<0||message.page>255))throw Error('Invalid native store page');
- }else if(message.kind==='inventory-container'){
-  if(!serial(message.viewId)||!['close','next','previous','use'].includes(message.operation))throw Error('Invalid native container selection');
  }else if(message.kind==='radial-shortcut'){
   shortcut();if(!serial(message.quickbarId)||!serial(message.menuId)||message.menuId<1||!serial(message.requestId)||!Number.isInteger(message.slot)||message.slot<0||message.slot>7)throw Error('Invalid native radial shortcut owner');
- }else if(message.kind==='inventory-shortcut'){
-  entry();shortcut();if(!serial(message.quickbarId))throw Error('Invalid native item shortcut owner');
- }else if(['inventory-page','inventory-action','inventory-activate','inventory-menu'].includes(message.kind)){
-  if(!serial(message.viewId)||message.kind!=='inventory-page'&&!serial(message.entryId))throw Error('Invalid native inventory selection');
-  if(message.kind==='inventory-page'&&(!Number.isInteger(message.page)||message.page<0||message.page>5))throw Error('Invalid native inventory page');
-  if(message.kind==='inventory-menu'&&!serial(message.requestId))throw Error('Invalid native inventory menu');
-  if(message.kind==='inventory-action'&&!['toggle','equip','unequip','move','drop','examine'].includes(message.operation))throw Error('Invalid native inventory operation');
  }else if(message.kind==='quickbar-menu'){
   shortcut();if(!serial(message.quickbarId)||!serial(message.requestId))throw Error('Invalid native shortcut menu owner');
  }else if(['quickbar-clear','quickbar-move','quickbar-activate'].includes(message.kind)){

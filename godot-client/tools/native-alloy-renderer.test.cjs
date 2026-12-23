@@ -22,10 +22,17 @@ test('retired Godot spellbook messages cannot reach shortcut or preparation hand
   'book-inspect','book-activate','book-prepare','book-clear','quickbar-assign']){
   assert.throws(()=>validateCommand({...input,kind},current),/Unsupported native command/,kind);
  }
- const message={...input,kind:'inventory-shortcut'};
- assert.equal(validateCommand(message,current),message);
- assert.throws(()=>validateCommand({...message,entryId:-1},current));
- assert.throws(()=>validateCommand({...message,index:36},current));
+});
+
+test('retired widget commands cannot reach the local inventory protocol',()=>{
+ const {validateCommand}=require('./local-protocol.cjs');
+ const current={connection:4,areaId:17,generation:3};
+ for(const kind of ['inventory-open','inventory-close','inventory-page','inventory-action','inventory-activate',
+  'inventory-menu','inventory-store','inventory-container','inventory-shortcut']){
+  const message={...current,kind,viewId:2,entryId:1,index:12,quickbarId:1,requestId:1,page:0,
+   operation:kind==='inventory-action'?'equip':'close'};
+  assert.throws(()=>validateCommand(message,current),/Unsupported native command/,kind);
+ }
 });
 
 const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');

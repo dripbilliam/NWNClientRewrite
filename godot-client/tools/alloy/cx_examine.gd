@@ -7,7 +7,6 @@ enum Form { BASIC, ITEM, INFORMATION }
 const HudButton = preload("res://tools/alloy/cx_hud_strip.gd").HudButton
 const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const ItemIcon = preload("res://systems/native_data/item_icon.gd")
-const Models = preload("res://systems/native_item_icon_scene_service.gd")
 const Icons = preload("res://tools/alloy/quickbar_icons.gd")
 
 class Document extends "res://tools/alloy/cx_character_details.gd":
@@ -120,8 +119,8 @@ func _image() -> String:
 		if plan.is_empty(): return decoder.failure
 		var selected := decoder.select(plan, owner_ui.catalog)
 		if selected.is_empty(): return decoder.failure
-		var size := Models._small_presentation_for_plan(plan, item, owner_ui.text.tables) if int(plan.width) >= 3 else "normal"
-		model = Models.presentation_model(selected, size)
+		var size := ItemIcon.small_presentation_for_plan(plan, item, owner_ui.text.tables) if int(plan.width) >= 3 else "normal"
+		model = ItemIcon.presentation_model(selected, size)
 		var issue := Icons._layers(selected, names, rows)
 		if not issue.is_empty(): return issue
 	elif panel.information():

@@ -6,16 +6,8 @@ signal dust_light_bounds_changed(enabled: bool)
 signal gamma_changed(value: float)
 signal fov_changed(value: float)
 signal profiling_changed(value: bool)
-signal creature_slots_changed(value: bool)
-signal inventory_backdrop_changed(opacity: float)
-signal inventory_click_pickup_changed(enabled: bool)
-signal combined_backpack_changed(enabled: bool)
-signal loot_placement_changed(placement: int)
 signal drawer_context_menu_changed(enabled: bool)
 signal quickbar_layout_changed(banks: int, side_by_side: bool)
-signal backpack_search_changed(enabled: bool)
-signal continuous_backpack_changed(enabled: bool)
-signal take_all_changed(enabled: bool)
 signal context_drawer_customization_changed
 signal area_mix_changed
 signal performance_indicators_changed(show_ping: bool, show_streaming: bool)
@@ -33,7 +25,6 @@ signal chat_swear_filter_changed(enabled: bool)
 signal sqlite_trace_changed
 signal game_object_cache_bits_changed(bits: int)
 signal large_dialog_font_changed(enabled: bool)
-signal dialog_text_shadow_changed(enabled: bool, thickness: int)
 signal option_applicability_filter_changed(enabled: bool)
 signal native_window_placement_changed(enabled: bool)
 signal manual_minimap_placement_changed(enabled: bool)
@@ -159,15 +150,11 @@ const STOCK_CONFIG_KEYS := {
 	"gamma": ["rendering", "gamma"],
 	"tooltip_delay": ["interface", "tooltip_delay_usec"],
 	"tooltip_doubletap": ["interface", "tooltip_doubletap_ms"],
-	"dialog_text_shadow": ["interface", "dialog_text_shadow"],
-	"dialog_text_shadow_thickness": ["interface", "dialog_text_shadow_thickness"],
 	"hide_host_and_single_player_options": ["interface", "hide_host_and_single_player_options"],
 	"native_window_placement": ["interface", "native_window_placement"],
 	"manual_minimap_placement": ["interface", "manual_minimap_placement"],
 	"show_world_while_loading": ["interface", "show_world_while_loading"],
 	"block_gameplay_input_in_options": ["enhancements", "block_gameplay_input_in_options"],
-	"inventory_background": ["interface", "inventory_background"],
-	"inventory_opacity": ["interface", "inventory_opacity"],
 	"ui_scale_unconstrained": ["interface", "ui_scale_unconstrained"],
 	"client_ui_scale": ["interface", "ui_scale"],
 	"window_mode": ["graphics.window", "mode"],
@@ -424,8 +411,6 @@ var radial_toggles: Dictionary={}
 var radial_choices: Dictionary={}
 const TooltipPreferences=preload("res://systems/native_data/tooltip_preferences.gd")
 const CameraFov=preload("res://systems/native_render/camera_fov_projection.gd")
-enum InventoryBackground { INSTALLED, ADJUSTABLE, CLASSIC }
-const DEFAULT_INVENTORY_OPACITY:=70
 var fov_degrees:=CameraFov.DEFAULT_DEGREES
 var fov_control: HSlider
 var fov_value: Label
@@ -435,10 +420,6 @@ var tooltip_delay_control: SpinBox
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
 var tooltip_doubletap_control: SpinBox
 var large_dialog_font := LargeDialogFont.DEFAULT
-var dialog_text_shadow := false
-var dialog_text_shadow_thickness := 1
-var dialog_text_shadow_toggle: CheckBox
-var dialog_text_shadow_thickness_select: OptionButton
 var hide_host_and_single_player_options := true
 var hide_host_and_single_player_options_toggle: CheckBox
 var native_window_placement := true
@@ -489,11 +470,6 @@ var gamma_control: SpinBox
 var particle_collision_enabled:=true
 var profiling_enabled:=false
 var drive_group_cell_size:=0
-var creature_slots:=false
-var inventory_click_pickup:=false
-var combined_backpack:=false
-const LootPlacement=preload("res://systems/native_data/client_options_layout.gd").LootPlacement
-var loot_placement: int=LootPlacement.DOCKED
 var drawer_context_menu:=false
 var quickbar_banks: int=1
 var quickbar_side_by_side: bool=false
@@ -502,9 +478,6 @@ var quickbar_scale: float=1.0
 var quickbar_lock_slots: bool=false
 var quickbar_position_locked: bool=false
 const CLIENT_FEATURE_TOGGLE_SECTIONS := {
-	"backpack_search_enabled": "enhancements",
-	"continuous_backpack_enabled": "enhancements",
-	"take_all_enabled": "enhancements",
 	"nui_smooth_scroll": "enhancements",
 	"nui_visible_rows": "enhancements",
 	"nui_clear_scrollbars": "enhancements",
@@ -529,9 +502,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"show_server_ping": "presentation",
 	"show_asset_streaming": "presentation",
 }
-var backpack_search_enabled := false
-var continuous_backpack_enabled := false
-var take_all_enabled := false
 var development_assets_enabled := false
 var development_assets_folder := ""
 var development_assets_status := "Choose a local asset folder."
@@ -583,14 +553,9 @@ var _quickbar_positions: Dictionary[int, Vector2]={}
 var quickbar_positions: Dictionary[int, Vector2]:
 	get: return _quickbar_positions.duplicate()
 var quickbar_position_reset: Button
-var inventory_background:=InventoryBackground.INSTALLED
-var inventory_opacity:=DEFAULT_INVENTORY_OPACITY
-var inventory_background_select: OptionButton
-var inventory_opacity_control: SpinBox
 var gore:=1
 var compact_scenery_enabled:=false
 var gore_select: OptionButton
-var creature_toggle: CheckBox
 var particles_toggle: CheckBox
 var profile_toggle: CheckBox
 var performance: RichTextLabel
@@ -598,14 +563,11 @@ var sections: VBoxContainer
 var client_option_nodes: Dictionary
 const ClientActions = preload("res://systems/native_data/client_option_actions.gd")
 var native_config := false
-var combined_backpack_available := false
 var reduced_flash_available := true
 
 func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
 	preference_path=preferences
 	stock_offline_replay=offline_replay
-	var arguments:=OS.get_cmdline_user_args()
-	combined_backpack_available = arguments.has("--combined-backpack=on") or arguments.has("--combined-backpack")
 	var config:=ConfigFile.new(); config.load(preference_path)
 	var saved_tracy: Variant = config.get_value("instrumentation.tracy", "enabled", false)
 	var saved_tracy_port: Variant = config.get_value("instrumentation.tracy", "port", 8086)
@@ -857,10 +819,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	SoundOptions.apply_volume(SoundOptions.STREAMS_BUS, sound_streams_volume)
 	tooltip_delay_usec=TooltipPreferences.apply(config.get_value("interface","tooltip_delay_usec",TooltipPreferences.DEFAULT_USEC))
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(config.get_value("interface","tooltip_doubletap_ms",TooltipPreferences.Highlight.DEFAULT_MS))
-	var saved_dialog_shadow: Variant = config.get_value("interface", "dialog_text_shadow", false)
-	dialog_text_shadow = saved_dialog_shadow is bool and saved_dialog_shadow
-	var saved_shadow_thickness: Variant = config.get_value("interface", "dialog_text_shadow_thickness", 1)
-	dialog_text_shadow_thickness = saved_shadow_thickness if saved_shadow_thickness is int and saved_shadow_thickness in [1, 2, 3] else 1
 	var saved_applicability_filter: Variant = config.get_value("interface", "hide_host_and_single_player_options", true)
 	hide_host_and_single_player_options = saved_applicability_filter if saved_applicability_filter is bool else true
 	var saved_window_placement: Variant = config.get_value("interface", "native_window_placement", true)
@@ -902,14 +860,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	if profiling_override in ["true","false"]: profiling_enabled=profiling_override=="true"
 	value=config.get_value("rendering","drive_group_cell_size",0)
 	drive_group_cell_size=value if value is int and value in [0,5,10,20,40] else 0
-	value=config.get_value("interface","creature_slots",false)
-	creature_slots=value if value is bool else false
-	value=config.get_value("interface","inventory_click_pickup",false)
-	inventory_click_pickup=value if value is bool else false
-	value=config.get_value("enhancements","combined_backpack",false)
-	combined_backpack=combined_backpack_available and value is bool and bool(value)
-	value=config.get_value("enhancements","loot_placement",LootPlacement.DOCKED)
-	loot_placement=value if value is int and value in LootPlacement.values() else LootPlacement.DOCKED
 	value=config.get_value("enhancements","drawer_context_menu",false)
 	drawer_context_menu=value if value is bool else false
 	value=config.get_value("enhancements","quickbar_banks",1)
@@ -961,10 +911,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		for bank in value:
 			if bank is int and bank>=0 and bank<=2 and _valid_quickbar_position(value[bank]):
 				_quickbar_positions[bank]=value[bank]
-	value=config.get_value("interface","inventory_background",InventoryBackground.INSTALLED)
-	inventory_background=value if value is int and value in InventoryBackground.values() else InventoryBackground.INSTALLED
-	value=config.get_value("interface","inventory_opacity",DEFAULT_INVENTORY_OPACITY)
-	inventory_opacity=clampi(value,0,100) if value is int else DEFAULT_INVENTORY_OPACITY
 	value=config.get_value("rendering","gore",1)
 	gore=value if value is int and value>=0 and value<=2 else 1
 	value=config.get_value("rendering","compact_scenery",false)
@@ -985,7 +931,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	window_column.add_child(editor_scroll)
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.reparent(editor_scroll, false)
-	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
+	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(
 		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS,
 		alloy_interact))
 	assert(str(built.error).is_empty(),str(built.error))
@@ -1074,14 +1020,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	client_ui_scale_select = built.nodes.client_ui_scale_select
 	client_ui_scale_select.item_selected.connect(func(index: int): actions.client_ui_scale.call(float(client_ui_scale_select.get_item_id(index)) / 1000.0))
 	refresh_client_ui_scale()
-	dialog_text_shadow_toggle = built.nodes.dialog_text_shadow_toggle
-	dialog_text_shadow_toggle.set_pressed_no_signal(dialog_text_shadow)
-	dialog_text_shadow_thickness_select = built.nodes.dialog_text_shadow_thickness_select
-	dialog_text_shadow_thickness_select.select(dialog_text_shadow_thickness_select.get_item_index(dialog_text_shadow_thickness))
-	dialog_text_shadow_thickness_select.disabled = not dialog_text_shadow
-	dialog_text_shadow_toggle.toggled.connect(actions.dialog_text_shadow)
-	dialog_text_shadow_thickness_select.item_selected.connect(func(index: int):
-		actions.dialog_text_shadow_thickness.call(dialog_text_shadow_thickness_select.get_item_id(index)))
 	gamma_control=built.nodes.gamma_control; gamma_control.set_value_no_signal(gamma_value)
 	gamma_control.value_changed.connect(actions.gamma)
 	fov_value=built.nodes.fov_value;fov_reset=built.nodes.fov_reset
@@ -1116,22 +1054,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	performance=built.nodes.performance
 	performance.fit_content = true
 	performance.scroll_active = false
-	creature_toggle=built.nodes.creature_toggle
-	var pickup_toggle: CheckBox=built.nodes.inventory_click_pickup_toggle
-	pickup_toggle.set_pressed_no_signal(inventory_click_pickup)
-	pickup_toggle.tooltip_text="Click an item to hold it. Click a backpack tab to switch pages while holding it. Right-click or Esc cancels."
-	pickup_toggle.toggled.connect(actions.inventory_click_pickup)
-	if combined_backpack_available:
-		var backpack_toggle: CheckBox=built.nodes.combined_backpack_toggle
-		var loot_choice: OptionButton=built.nodes.loot_placement
-		loot_choice.select(loot_placement)
-		loot_choice.disabled=not combined_backpack
-		loot_choice.item_selected.connect(actions.loot_placement)
-		backpack_toggle.set_pressed_no_signal(combined_backpack)
-		backpack_toggle.tooltip_text="Opening inventory shows all six backpack pages together, with collapsible equipment."
-		backpack_toggle.toggled.connect(func(enabled: bool):
-			loot_choice.disabled = not enabled
-			actions.combined_backpack.call(enabled))
 	var drawer_toggle: CheckBox=built.nodes.drawer_context_menu_toggle
 	drawer_toggle.set_pressed_no_signal(drawer_context_menu)
 	drawer_toggle.tooltip_text="List right-click actions in a drawer. Click an action with an arrow to open its submenu."
@@ -1164,18 +1086,10 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	quickbar_position_reset=built.nodes.quickbar_position_reset
 	quickbar_position_reset.disabled=not _has_quickbar_position()
 	quickbar_position_reset.pressed.connect(actions.quickbar_position_reset)
-	inventory_background_select=built.nodes.inventory_background_select
-	inventory_background_select.select(inventory_background_select.get_item_index(inventory_background))
-	inventory_opacity_control=built.nodes.inventory_opacity_control
-	inventory_opacity_control.set_value_no_signal(inventory_opacity)
-	inventory_opacity_control.editable=inventory_background==InventoryBackground.ADJUSTABLE
-	inventory_background_select.item_selected.connect(func(index: int):
-		actions.inventory_background.call(inventory_background_select.get_item_id(index)))
-	inventory_opacity_control.value_changed.connect(actions.inventory_opacity)
 	particles_toggle.set_pressed_no_signal(particles_enabled)
 	tile_borders_toggle.set_pressed_no_signal(tile_borders_enabled)
 	show_blockers_toggle.set_pressed_no_signal(show_blockers_enabled)
-	profile_toggle.set_pressed_no_signal(profiling_enabled); creature_toggle.set_pressed_no_signal(creature_slots)
+	profile_toggle.set_pressed_no_signal(profiling_enabled)
 	gore_select.select(gore)
 	particles_toggle.toggled.connect(actions.particles_enabled)
 	tile_borders_toggle.toggled.connect(actions.tile_borders_enabled)
@@ -1183,7 +1097,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	gore_select.item_selected.connect(actions.gore)
 	profile_toggle.toggled.connect(actions.profiling_enabled)
 	entity_inspector_button.pressed.connect(actions.entity_inspector)
-	creature_toggle.toggled.connect(actions.creature_slots)
 	hide()
 func set_gore(value: int) -> void:
 	if gore == value: return
@@ -1220,23 +1133,6 @@ func set_large_dialog_font(enabled: bool) -> void:
 	if stock_edit_originals.is_empty(): persist("large-font", enabled, "ui")
 	large_dialog_font_changed.emit(enabled)
 	stock_values_changed.emit()
-func set_dialog_text_shadows(enabled: bool, thickness: int) -> void:
-	if thickness not in [1, 2, 3]: return
-	var enabled_changed := dialog_text_shadow != enabled
-	var thickness_changed := dialog_text_shadow_thickness != thickness
-	if not enabled_changed and not thickness_changed: return
-	dialog_text_shadow = enabled
-	dialog_text_shadow_thickness = thickness
-	if not native_config:
-		dialog_text_shadow_toggle.set_pressed_no_signal(enabled)
-		dialog_text_shadow_thickness_select.select(dialog_text_shadow_thickness_select.get_item_index(thickness))
-		dialog_text_shadow_thickness_select.disabled = not enabled
-	if stock_edit_originals.is_empty():
-		if enabled_changed: persist("dialog_text_shadow", enabled, "interface")
-		if thickness_changed: persist("dialog_text_shadow_thickness", thickness, "interface")
-	dialog_text_shadow_changed.emit(enabled, thickness)
-	stock_values_changed.emit()
-
 func set_hide_host_and_single_player_options(enabled: bool) -> void:
 	if hide_host_and_single_player_options == enabled: return
 	hide_host_and_single_player_options = enabled
@@ -1493,16 +1389,12 @@ func stock_values() -> Dictionary:
 		"gamma": gamma_value,
 		"tooltip_delay": tooltip_delay_usec,
 		"tooltip_doubletap": tooltip_doubletap_ms,
-		"dialog_text_shadow": dialog_text_shadow,
-		"dialog_text_shadow_thickness": dialog_text_shadow_thickness,
 		"hide_host_and_single_player_options": hide_host_and_single_player_options,
 		"native_window_placement": native_window_placement,
 		"manual_minimap_placement": manual_minimap_placement,
 		"show_world_while_loading": show_world_while_loading,
 		"block_gameplay_input_in_options": block_gameplay_input_in_options,
 		"show_dust_light_bounds": show_dust_light_bounds,
-		"inventory_background": inventory_background,
-		"inventory_opacity": inventory_opacity,
 		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
 		"client_ui_scale": window_settings.written_scale if is_instance_valid(window_settings) else 1.0,
 		"client_ui_fixed_scale": window_settings.fixed_scale if is_instance_valid(window_settings) else 1.0,
@@ -2575,8 +2467,6 @@ func cancel_stock_edit() -> void:
 	set_stock_lod_scale(stock_edit_originals.lod_scale)
 	_apply_stock_second_story_mode(stock_edit_originals.second_story_mode)
 	set_large_dialog_font(stock_edit_originals.large_dialog_font)
-	set_dialog_text_shadows(stock_edit_originals.dialog_text_shadow, stock_edit_originals.dialog_text_shadow_thickness)
-	set_menu_background(stock_edit_originals.inventory_background, stock_edit_originals.inventory_opacity)
 	set_hide_host_and_single_player_options(stock_edit_originals.hide_host_and_single_player_options)
 	set_native_window_placement(stock_edit_originals.native_window_placement)
 	set_manual_minimap_placement(stock_edit_originals.manual_minimap_placement)
@@ -2688,30 +2578,6 @@ func set_fov_degrees(value: float) -> void:
 		fov_degrees = fov_control.value
 		fov_value.text = "%d°" % roundi(fov_degrees)
 	persist("fov_degrees",fov_degrees);fov_changed.emit(fov_degrees)
-func inventory_backdrop_opacity() -> float:
-	match inventory_background:
-		InventoryBackground.ADJUSTABLE: return float(inventory_opacity)/100.0
-		InventoryBackground.CLASSIC: return 1.0
-		_: return 0.0
-
-func set_menu_background(mode: int, opacity: int) -> void:
-	if mode not in InventoryBackground.values(): return
-	opacity = clampi(opacity, 0, 100)
-	if inventory_background == mode and inventory_opacity == opacity: return
-	inventory_background = mode
-	inventory_opacity = opacity
-	if not native_config:
-		inventory_background_select.select(inventory_background_select.get_item_index(mode))
-		inventory_opacity_control.set_value_no_signal(opacity)
-		inventory_opacity_control.editable = mode == InventoryBackground.ADJUSTABLE
-	if stock_edit_originals.is_empty() and not preference_path.is_empty():
-		var config := ConfigFile.new()
-		config.load(preference_path)
-		config.set_value("interface", "inventory_background", mode)
-		config.set_value("interface", "inventory_opacity", opacity)
-		config.save(preference_path)
-	inventory_backdrop_changed.emit(inventory_backdrop_opacity())
-
 func set_radial_preference(value: Variant,key: String) -> void:
 	if not radial_preferences.has(key) or typeof(value)!=typeof(radial_preferences[key]): return
 	if value is int and value not in [0,1,2]: return
@@ -2735,14 +2601,8 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	set(key, enabled)
 	persist(key, enabled, CLIENT_FEATURE_TOGGLE_SECTIONS[key])
 	match key:
-		"backpack_search_enabled":
-			backpack_search_changed.emit(enabled)
-		"continuous_backpack_enabled":
-			continuous_backpack_changed.emit(enabled)
 		"nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars":
 			nui_scrolling_changed.emit()
-		"take_all_enabled":
-			take_all_changed.emit(enabled)
 		"context_drawer_customization_enabled", "context_drawer_hover_enabled":
 			context_drawer_customization_changed.emit()
 		"detached_camera_enabled":

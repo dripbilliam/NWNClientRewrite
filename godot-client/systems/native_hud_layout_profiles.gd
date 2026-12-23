@@ -88,8 +88,8 @@ func open_for(value: String, ui) -> void:
 func _panels() -> Dictionary:
 	if not is_instance_valid(owner_ui) or not is_instance_valid(owner_ui.desktop) or not is_instance_valid(owner_ui.inventory): return {}
 	var desktop = owner_ui.desktop
-	# CX owns spellbook geometry. Profiles only request its visibility.
-	return {"inventory":owner_ui.inventory.ui, "character-sheet":desktop.sheet,
+	# CX owns inventory and spellbook geometry. Profiles only request visibility.
+	return {"character-sheet":desktop.sheet,
 		"area-map":desktop.area_map, "journal":desktop.journal, "players":desktop.players}
 
 func _layout_ready() -> bool:
@@ -102,6 +102,7 @@ func capture_layout() -> Dictionary:
 	var windows := {}
 	var panels := _panels()
 	windows.spellbook = {"visible":desktop.alloy_spells.wanted}
+	windows.inventory = {"visible":owner_ui.inventory.ui.wanted}
 	for key in panels:
 		var panel: Control = panels[key]
 		if not is_instance_valid(panel): continue
@@ -125,6 +126,7 @@ func apply_layout(value: Dictionary) -> bool:
 	if not active:
 		for key in panels: visibility_baseline[key] = {"visible":panels[key].wanted}
 		visibility_baseline.spellbook = {"visible":desktop.alloy_spells.wanted}
+		visibility_baseline.inventory = {"visible":owner_ui.inventory.ui.wanted}
 	for key in panels:
 		var panel: Control = panels[key]
 		panel.set_hud_layout_position(next.windows.get(key, {}).get("position"))
@@ -162,6 +164,9 @@ func _apply_visibility(windows: Dictionary) -> void:
 		if windows.get("spellbook", {}).get("visible") == desired \
 				and desktop.alloy_spells.wanted != desired:
 			desktop.panel(PANEL_COMMANDS.spellbook)
+		if windows.get("inventory", {}).get("visible") == desired \
+				and owner_ui.inventory.ui.wanted != desired:
+			desktop.panel(PANEL_COMMANDS.inventory)
 		for key in panels:
 			var row: Dictionary = windows.get(key, {})
 			if not row.has("visible") or row.visible != desired or panels[key].wanted == desired: continue
@@ -173,6 +178,7 @@ func restore_default() -> bool:
 	var windows := {}
 	var panels := _panels()
 	windows.spellbook = {"visible":false}
+	windows.inventory = {"visible":false}
 	for key in panels: windows[key] = {"position":panels[key].default_hud_layout_position(), "visible":false}
 	return apply_layout({"windows":windows, "character_height":owner_ui.desktop.sheet_frame.default_hud_height()})
 

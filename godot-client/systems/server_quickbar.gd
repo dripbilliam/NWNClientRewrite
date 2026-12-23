@@ -60,7 +60,6 @@ var rows: Array = []
 var buttons: Dictionary = {}
 var cells: Control
 var record_valid: Callable
-var inventory_valid: Callable
 var native_skin
 var key_bindings
 # Explicit owner selection. The installed GuiPass model is a single locked
@@ -262,7 +261,6 @@ func render(index: int) -> void:
 				if quickbar_id != owner_view: return false
 				match data.get("kind",""):
 					"record-entry": return record_valid.is_valid() and record_valid.call(data)
-					"native-inventory-item": return inventory_valid.is_valid() and inventory_valid.call(data)
 					"shortcut": return not custom and not quickbar_lock_slots and int(data.get("quickbarId",-2)) == owner_view and data.has("sourceIndex")
 				return false
 			button.dropped.connect(func(data):
@@ -270,8 +268,6 @@ func render(index: int) -> void:
 					return
 				if data.kind == "record-entry":
 					request.emit({"kind": "sheet-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
-				elif data.kind == "native-inventory-item":
-					request.emit({"kind": "inventory-shortcut", "quickbarId": owner_view, "viewId": data.viewId, "entryId": data.entryId, "index": slot})
 				elif data.kind == "shortcut":
 					request.emit({"kind": "quickbar-move", "quickbarId": quickbar_id, "sourceIndex": data.sourceIndex, "index": slot}))
 			cells.add_child(button)

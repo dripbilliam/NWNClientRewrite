@@ -2,6 +2,25 @@ extends RefCounted
 # Original UpdateIcons14083f6f0 / base-item resource naming29dd90/29dc80.
 # Data-only native selection; no browser renderer or hardcoded module items.
 var failure:=""
+
+# Model resource inputs for CX Examine, the merchant and quickbar.
+static func presentation_model(selected: Dictionary,presentation: String) -> String:
+	if presentation=="normal": return str(selected.model)
+	if presentation not in ["small_r","small_s"]: return ""
+	if str(selected.kind)=="armor": return "gui_icon_armr"+str(selected.layers.size())+"s"
+	var stem:="gui_icon_%sx%s"%[int(selected.width),int(selected.height)]
+	if str(selected.kind)=="composite": return stem+("rc" if presentation=="small_r" else "sc")
+	return stem+("r" if presentation=="small_r" else "s")
+
+static func small_presentation_for_plan(plan: Dictionary,item: Dictionary,tables: Dictionary) -> String:
+	match str(plan.kind):
+		"armor": return "small_s"
+		"layered": return "small_r" # Native layered constructor passes literal 10.
+		"flat","composite":
+			var base: Dictionary=row(tables,"baseitems",int(item.get("baseItem",-1)))
+			return "small_r" if number(base.get("CanRotateIcon"),0)!=0 else "small_s"
+	return ""
+
 static func row(tables: Dictionary,name: String,index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}

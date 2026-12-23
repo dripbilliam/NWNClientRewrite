@@ -1,0 +1,232 @@
+extends SceneTree
+## Detached command/lifetime checks. No native views, frame submissions or sockets.
+const ACTOR := 0x80000001
+const ASSOCIATE := 0x80000002
+const ITEM := 0x80000031
+const STOCK := 0x80000032
+const BAG := 0x80000033
+const LOOT := 0x80000034
+
+var sent: Array[Dictionary] = []
+var failures: Array[String] = []
+var ui
+var inventory
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _check(ok: bool, reason: String) -> void:
+	if not ok: failures.append(reason)
+
+func _capture(command: Dictionary) -> void:
+	sent.append(command.duplicate(true))
+
+func _bind() -> void:
+	ui = preload("res://systems/native_gameplay_ui.gd").new()
+	ui.presentation_enabled = false
+	ui.generation = 3
+	ui.area_id = 7
+	ui.controlled_id = ACTOR
+	ui.text.tables.baseitems = {"orderedRows":[{"InvSlotWidth":"1","InvSlotHeight":"1","EquipableSlots":"16"}]}
+	ui.request.connect(_capture)
+	inventory = preload("res://systems/native_inventory.gd").new()
+	ui.inventory = inventory
+	ui.add_child(inventory)
+	# Bind the same owners without configuring a viewport, tooltip router or modal surfaces.
+	inventory.text_owner = ui.text
+	inventory.ui = preload("res://systems/server_inventory.gd").new()
+	inventory.alloy_inventory = preload("res://tools/alloy/cx_inventory.gd").new()
+	inventory.store_skin = preload("res://tools/alloy/cx_store.gd").new()
+	inventory.stack_dialog = preload("res://tools/alloy/cx_stack_popup.gd").new()
+	inventory.item_context = preload("res://systems/native_item_context.gd").new()
+	for owner in [inventory.alloy_inventory, inventory.store_skin, inventory.stack_dialog, inventory.item_context]:
+		inventory.add_child(owner)
+	inventory.alloy_inventory.setup(inventory, ui)
+	inventory.store_skin._inventory = inventory
+	inventory.store_skin._ui = ui
+	inventory.stack_dialog.setup(inventory, ui)
+	inventory.item_context.configure(inventory)
+	inventory.ui.presentation_status.connect(inventory._alloy_visibility)
+	inventory.request.connect(ui.request.emit)
+	ui.inventory_windows = preload("res://systems/native_inventory_windows.gd").new()
+	ui.add_child(ui.inventory_windows)
+	ui.inventory_windows.configure(ui, null, "", "")
+
+func _item(id: int, channel: String, owner: int) -> Dictionary:
+	return {"id":id,"objectType":6,"nativeLifetime":3,"clientKnownLifetime":5,
+		"inventoryAdmission":12,"inventoryLocationStatus":"current",
+		"inventoryLocation":{"channel":channel,"ownerId":owner,"x":2,"y":1},
+		"item":{"baseItem":0,"cost":80,"stackSize":4,"name":{"text":"Inventory check"}}}
+
+func _command(id: int, operation: String) -> Dictionary:
+	return {"kind":"inventory-action","viewId":inventory.view_serial,"entryId":id,"operation":operation}
+
+func _items(raw: Dictionary, item: Dictionary) -> void:
+	var panel = inventory.ui
+	panel.open()
+	var first: int = inventory.view_serial
+	panel.open()
+	_check(panel.wanted and panel.alloy_notify and first > 0 and inventory.view_serial == first, "duplicate local open")
+	panel.present_received(true)
+	_check(not panel.alloy_notify and inventory.view_serial == first, "server visibility echoed or replaced current view")
+	var stale := _command(ITEM, "examine")
+	panel.close_inventory()
+	inventory.input_request(stale)
+	panel.present_received(true)
+	inventory.input_request(stale)
+	_check(sent.is_empty() and inventory.view_serial > first, "closed or superseded item command")
+	var examine := _command(ITEM, "examine")
+	item.inventoryLocation.x = 3
+	inventory.input_request(examine)
+	item.inventoryLocation.x = 2
+	item.inventoryLocationStatus = "last-disclosed"
+	inventory.input_request(examine)
+	item.inventoryLocationStatus = "current"
+	item.replicationRemoved = true
+	inventory.input_request(examine)
+	item.replicationRemoved = false
+	inventory.input_request(_command(ITEM, "equip").merged({"slot":2}))
+	inventory.input_request(_command(ITEM, "split").merged({"amount":5}))
+	_check(sent.is_empty(), "stale or withdrawn cell, invalid equipment slot or oversized split")
+	inventory.input_request(examine)
+	_check(sent.size() == 1 and sent[0].kind == "examine" and sent[0].actorId == ACTOR and
+		sent[0].actorLifetime == 8 and sent[0].sourceCell == inventory._action_cell(ITEM), "missing actor or cell on Examine")
+	sent.clear()
+	inventory.stack_dialog.open_item(examine)
+	_check(inventory.stack_dialog._current(), "stack edit had no live source")
+	item.inventoryAdmission += 1
+	_check(not inventory.stack_dialog._current(), "reused item inherited old stack edit")
+	inventory.stack_dialog.cancel()
+	var drop := _command(ITEM, "drop")
+	inventory.input_request(drop)
+	inventory.input_request(drop)
+	_check(sent.size() == 1 and sent[0].sourceCell.inventoryAdmission == 13 and inventory.pending.has(ITEM), "drop duplicate or lost new admission")
+	if sent.is_empty(): return
+	var old: int = sent[0].requestId
+	inventory.receive({"kind":"inventory-command-result","accepted":false,"requestId":old})
+	inventory.input_request(drop)
+	inventory.receive({"kind":"inventory-command-result","accepted":false,"requestId":old})
+	inventory.receive({"kind":"inventory-result","success":true,"itemId":ITEM,"operation":"equip"})
+	inventory.receive({"kind":"inventory-result","success":true,"itemId":ITEM,"operation":"drop","alternate":true})
+	_check(sent.size() == 2 and sent[1].requestId > old and inventory.pending.get(ITEM, {}).get("request_id") == sent[1].requestId,
+		"retired, unrelated or alternate result settled retry")
+	inventory.receive({"kind":"inventory-result","success":true,"itemId":ITEM,"operation":"drop"})
+	_check(inventory.pending.get(ITEM, {}).get("accepted", false) and inventory.objects.has(ITEM), "accepted drop changed source before disclosure")
+	inventory.update_world(2, 7, ACTOR, [], [ITEM], {})
+	_check(inventory.objects.has(ITEM), "previous generation withdrew current item")
+	raw.inventories[0][1].entries.clear()
+	inventory.update_world(3, 7, ACTOR, [], [ITEM], raw)
+	inventory._settle_pending_items()
+	inventory.input_request(examine)
+	_check(inventory.pending.is_empty() and sent.size() == 2 and not inventory.objects.has(ITEM), "item survived repository withdrawal")
+	sent.clear()
+
+func _container(raw: Dictionary) -> void:
+	raw.containers = [["C",BAG]]
+	raw.inventories.append(["C",{"receipt":31,"entries":[{"id":LOOT,"x":2,"y":1}]}])
+	inventory.update_world(3, 7, ACTOR, [_item(LOOT, "C", BAG)], [], raw)
+	inventory.input_request(_command(LOOT, "pickup"))
+	_check(sent.size() == 1 and sent[0].operation == "move" and sent[0].destinationId == ACTOR and
+		sent[0].sourceCell.receipt == 31 and sent[0].containerReceipt == 31, "container move lost server receipt")
+	inventory.receive({"kind":"inventory-result","success":true,"itemId":LOOT,"operation":"move"})
+	_check(inventory.pending.has(LOOT), "container transfer retired before receipt")
+	raw.inventories[1][1].receipt = 32
+	inventory.update_inventory(raw)
+	inventory._settle_pending_items()
+	_check(not inventory.pending.has(LOOT), "superseded container receipt stayed pending")
+	raw.containers.clear()
+	raw.inventories.pop_back()
+	inventory.update_world(3, 7, ACTOR, [], [LOOT], raw)
+	sent.clear()
+
+func _merchant(raw: Dictionary, item: Dictionary) -> void:
+	raw.store = {"open":true,"generation":9,"sellRate":150,"buyRate":50,"identifyPrice":20,"panel":0,"page":0}
+	raw.inventories[0][1].entries.append({"id":ITEM,"x":2,"y":1})
+	raw.inventories.append(["M",{"entries":[{"id":STOCK,"x":2,"y":1}]}])
+	inventory.update_world(3, 7, ACTOR, [item,_item(STOCK, "M", 0x7f000000)], [], raw)
+	var buy := _command(STOCK, "buy")
+	buy.kind = "inventory-store"
+	inventory.input_request(buy.merged({"x":3}))
+	inventory.input_request(buy.merged({"viewId":-1}, true))
+	inventory.input_request(buy.merged({"entryId":ITEM}, true))
+	inventory.input_request(buy.merged({"operation":"sell"}, true))
+	inventory.send_command({"kind":"native-store","operation":"buy","storeGeneration":8,"itemId":STOCK})
+	_check(sent.is_empty(), "invalid merchant view, coordinates, side or generation admitted")
+	inventory.input_request(buy)
+	inventory.input_request(buy)
+	inventory.input_request(buy.merged({"operation":"identify","entryId":ITEM}, true))
+	_check(sent.size() == 2 and sent[0].storeGeneration == 9 and sent[0].sourceCell == inventory._action_cell(STOCK) and
+		sent[1].identifyPrice == 20 and sent[1].sourceCell == inventory._action_cell(ITEM), "merchant commands lost item identity or quote")
+	if sent.size() != 2: return
+	var rejected := {"kind":"native-action-result","action":"native-store","accepted":false,"itemId":STOCK,"requestId":sent[1].requestId}
+	inventory.receive(rejected)
+	_check(inventory.pending.size() == 2, "mismatched item and request cleared a transaction")
+	rejected.requestId = sent[0].requestId
+	inventory.receive(rejected)
+	_check(not inventory.pending.has(STOCK) and inventory.pending.has(ITEM), "merchant rejection settled a different item")
+	inventory.receive({"kind":"examine","type":"item","targetId":ITEM})
+	_check(inventory.pending.is_empty(), "identify reply left item pending")
+	inventory.ui.examine_mode = true
+	inventory.ui.close_inventory()
+	inventory.update_inventory(raw)
+	_check(sent.size() == 3 and sent[2].operation == "close" and sent[2].storeGeneration == 9 and
+		not inventory.ui.wanted and not inventory.ui.examine_mode and inventory.ui.blocked_store_generation == 9, "closed merchant reopened on unchanged generation")
+	raw.store.generation = 10
+	inventory.update_inventory(raw)
+	_check(inventory.ui.wanted and inventory.store_skin._wanted(), "next merchant generation was blocked")
+	inventory.input_request(buy)
+	inventory.ui.present_received(false)
+	_check(sent.size() == 3 and not inventory.ui.alloy_notify and inventory.ui.blocked_store_generation == 10, "expired quote accepted or server close echoed")
+	raw.store = {}
+	raw.inventories.pop_back()
+	inventory.update_world(3, 7, ACTOR, [], [STOCK], raw)
+	sent.clear()
+
+func _associate(raw: Dictionary) -> void:
+	var windows = ui.inventory_windows
+	var other = windows.alternate
+	var record := {"actorId":ACTOR,"areaId":7,"ownerId":ASSOCIATE,"rawOwnerId":ASSOCIATE,
+		"receivedOpen":true,"open":true,"serial":4,"receiptSerial":11}
+	raw.windows = {"alternate":record}
+	raw.inventories.append(["r",{"entries":[]}])
+	inventory.ui.present_received(true)
+	windows.synchronize(3, 7, ACTOR, raw)
+	_check(not other.ui.wanted and windows.handled.alternate == 0, "associate opened before owner disclosure")
+	inventory.update_world(3, 7, ACTOR, [{"id":ASSOCIATE,"objectType":5,"nativeLifetime":9,"clientKnownLifetime":10}], [], raw)
+	windows.synchronize(3, 7, ACTOR, raw)
+	_check(other.ui.wanted and other.alloy_inventory._disclosed(ASSOCIATE) and not other.ui.alloy_notify and
+		other.inventories.has("r") and not other.inventories.has("R") and not inventory.inventories.has("r"), "associate ownership or repository crossed roles")
+	other.send_command({"kind":"item-action","operation":"drop","itemId":ITEM})
+	other.input_request(_command(ITEM, "examine"))
+	other.send_command({"kind":"inventory-page","page":1})
+	record.receiptSerial = 12
+	windows.observe(raw.windows)
+	other.send_command({"kind":"inventory-page","page":2})
+	_check(sent.size() == 2 and sent[0].inventoryRole == "alternate" and sent[0].ownerId == ASSOCIATE and
+		sent[0].windowSerial == 4 and sent[0].inventoryReceipt == 11 and sent[1].windowSerial == 4 and
+		sent[1].inventoryReceipt == 12, "alternate command escaped its window receipt")
+	record.receivedOpen = false
+	record.open = false
+	record.receiptSerial = 13
+	windows.observe(raw.windows)
+	_check(not other.ui.wanted and not other.alloy_inventory._disclosed(ASSOCIATE) and inventory.ui.wanted and
+		inventory.objects.has(ITEM) and sent.size() == 2, "associate withdrawal closed or modified player inventory")
+	windows.close()
+	_check(inventory.objects.has(ITEM), "associate shutdown erased shared primary objects")
+
+func _run() -> void:
+	_bind()
+	var actor := {"id":ACTOR,"objectType":5,"nativeLifetime":7,"clientKnownLifetime":8}
+	var item := _item(ITEM, "R", ACTOR)
+	var raw := {"inventories":[["R",{"entries":[{"id":ITEM,"x":2,"y":1}]}]]}
+	inventory.set_world(3, 7, ACTOR, [actor,item], raw)
+	_items(raw, item)
+	_container(raw)
+	_merchant(raw, item)
+	_associate(raw)
+	inventory.close()
+	_check(not inventory.ui.wanted and inventory.ui.blocked_store_generation == -1 and inventory.pending.is_empty(), "inventory shutdown retained state")
+	ui.free()
+	for failure in failures: push_error(failure)
+	if failures.is_empty(): print("CX_INVENTORY_SCOPE_OK")
+	quit(0 if failures.is_empty() else 1)

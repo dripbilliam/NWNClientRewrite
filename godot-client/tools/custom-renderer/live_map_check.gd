@@ -150,7 +150,7 @@ static func _check_native(desktop, scope: Array, state: Dictionary, disclosed: A
 		var model: String = MapLayout.TOOLS[hook]
 		if not button or button.get("model") != model or not button.is_visible_in_tree() \
 				or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
-				or desktop.owner_ui.inventory.frame_skin.button_geometry.has(button.get_instance_id()) \
+				or "frame_skin" in desktop.owner_ui.inventory \
 				or not native.buttons.get(model, "") in ["up", "down", "hilite", "disabled"] \
 				or not button.call(&"_has_point", button.size * 0.5):
 			return "Missing CX map control hit or clip " + model + " " + str(native)

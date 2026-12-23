@@ -15,8 +15,6 @@ var map_id := 0
 var restore_map: Callable
 var map_displaced := false
 var manual_minimap := false
-var shop_id := 0
-var shop_inventory := 0
 var can_evict: Callable
 var chat_bounds: Callable
 var _right_first := false
@@ -34,7 +32,7 @@ func watch(panel: WindowPanel, priority: int = REGULAR_PRIORITY, logical_open: C
 	windows[id] = {"panel": panel, "rank": priority, "is_open": logical_open,
 		"close": close_slot if close_slot.is_valid() else panel.request_window_close,
 		"protected_id": protected.get_instance_id() if is_instance_valid(protected) else 0,
-		"lifetime": lifetime, "token": null, "slot": -1, "closing": false, "shop_closes": 0, "waiting_for": 0}
+		"lifetime": lifetime, "token": null, "slot": -1, "closing": false, "waiting_for": 0}
 	panel.visibility_changed.connect(_visibility_changed.bind(id))
 	panel.close_requested.connect(request_refresh)
 	panel.tree_exited.connect(request_refresh)
@@ -54,10 +52,6 @@ func set_manual_minimap(value: bool) -> void:
 	# evict a live occupant or participate in the temporary map reopen rule.
 	opening.erase(map_id)
 	request_refresh()
-
-func set_shop(panel: WindowPanel, inventory: WindowPanel) -> void:
-	shop_id = panel.get_instance_id()
-	shop_inventory = inventory.get_instance_id()
 
 func end_gameplay_scope() -> void:
 	map_displaced = false
@@ -121,10 +115,7 @@ func _capture_window(id: int) -> void:
 		admission_order.append(id)
 		if id == map_id: map_displaced = false
 		if enabled:
-			var paired := opening.find(shop_inventory) if id == shop_id else -1
-			if paired >= 0: opening.insert(paired, id)
-			else: opening.append(id)
-			if id == shop_id: row.shop_closes = 2
+			opening.append(id)
 
 func _retire(id: int) -> void:
 	admission_order.erase(id)
@@ -184,7 +175,6 @@ func _drain_openings(capacity: int) -> void:
 	while not opening.is_empty():
 		var id := opening[0]
 		var row: Dictionary = windows[id]
-		if id == shop_id and not _prepare_shop(row): return
 		if id != map_id and admission_order.has(map_id) and windows[map_id].slot >= 0:
 			if not _request_close(map_id): return
 			map_displaced = true
@@ -203,38 +193,6 @@ func _drain_openings(capacity: int) -> void:
 		if slot < 0: return
 		row.slot = slot
 		opening.pop_front()
-
-func _prepare_shop(row: Dictionary) -> bool:
-	if admission_order.has(row.waiting_for): return false
-	row.waiting_for = 0
-	while row.shop_closes > 0:
-		var victim := 0
-		var highest := -1
-		for id in admission_order:
-			var candidate: Dictionary = windows[id]
-			if candidate.slot <= highest: continue
-			highest = candidate.slot
-			victim = id
-		if victim == 0 or (victim == map_id and highest == 0):
-			row.shop_closes = 0
-			break
-		if victim == shop_inventory:
-			if not _safe_to_close(): return false
-			# The incoming shop shares the inventory session. Reassign its slot
-			# after the shop without ending the newly admitted server session.
-			var inventory: Dictionary = windows[victim]
-			admission_order.erase(victim)
-			_release_slot(inventory)
-			admission_order.append(victim)
-			opening.insert(1, victim)
-		else:
-			if not _request_close(victim): return false
-			row.waiting_for = victim
-			_capture_window(victim)
-		row.shop_closes -= 1
-		if admission_order.has(row.waiting_for): return false
-		row.waiting_for = 0
-	return true
 
 func _request_close(id: int) -> bool:
 	var row: Dictionary = windows[id]

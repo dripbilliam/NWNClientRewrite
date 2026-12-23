@@ -250,6 +250,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'light_input_owner_check' 'Alloy client verified animated light facts without a Godot light or registry'
             Invoke-AlloyClientCheck 'creation_bindings_check' 'Alloy bindings verified across 17 creation and 9 level-up panels, refusal, reopening and teardown'
             Invoke-AlloyClientCheck 'party_lifetime_check' 'Alloy party lifetime PASS'
+            Invoke-AlloyClientCheck 'inventory_scope_check' 'CX_INVENTORY_SCOPE_OK'
             Invoke-AlloyClientCheck 'menu_input_check' 'failures []'
             Invoke-AlloyClientCheck 'spellbook_options_check' 'Spellbook options ownership verified'
             Invoke-AlloyClientCheck 'hud_strip_inputs_check' 'HUD strip inputs verified (CPU only)'
@@ -270,7 +271,6 @@ if ($TilePixels -or $ModelLifetime) {
                 Invoke-AlloyClientCheck 'rain_cover_check' 'Alloy rain cover verified'
             } finally { $env:NWNANALOG_WEATHER_INPUTS = $oldWeather }
             Invoke-AlloyClientCheck 'target_inputs_check' 'Target preview inputs verified for Alloy'
-            Invoke-AlloyClientCheck 'target_inputs_check' 'Target preview inputs verified for Godot' @('--','--godot-control') '-godot'
             Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy keyhole ownership verified'
             Invoke-AlloyClientCheck 'actor_picking_check' 'CX installed actor picks verified'
             Invoke-AlloyClientCheck 'door_picking_check' 'Alloy installed door and chest picks verified'

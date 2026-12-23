@@ -25,7 +25,6 @@ func _inventory_examine(ui, panel, skin, actor: Dictionary) -> void:
 	inventory.controlled_id = actor.id
 	inventory.text_owner = ui.text
 	inventory.ui = window
-	inventory.alloy_session = true
 	inventory.alloy_inventory = cx
 	window.wanted = true
 	var id := 0x80000041
@@ -59,7 +58,6 @@ func _inventory_examine(ui, panel, skin, actor: Dictionary) -> void:
 	actor.clientKnownLifetime += 1
 	check(not skin._same_item(), "Displayed item survived player replacement")
 	panel.reset()
-	window.free()
 	cx.free()
 	inventory.free()
 

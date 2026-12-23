@@ -4,7 +4,6 @@ const BACKEND := &"NwnAlloy"
 const ItemIcon := preload("res://systems/native_data/item_icon.gd")
 const ItemRadial := preload("res://systems/native_data/item_radial.gd")
 const Rules := preload("res://systems/native_data/game_ui_rules.gd")
-const Models := preload("res://systems/native_item_icon_scene_service.gd")
 const RECEIPTS := &"alloy_quickbar_icon_receipts"
 # The inventory icon constructor selects pal_armor02 for BOTH metal channels.
 const ICON_BANKS := [0, 1, 3, 3, 4, 4, 5, 5, 6, 6]
@@ -107,7 +106,7 @@ static func item_icon(ui, item: Dictionary, gender: int, base_cells: bool) -> Va
 	# The original BASEITEMS.ModelType values are CX.Services.Radial.IconKind.
 	var base := ItemIcon.row(ui.text.tables, "baseitems", int(item.baseItem))
 	var kind := ItemIcon.number(base.get("ModelType"), -1)
-	var size := Models._small_presentation_for_plan(plan, item, ui.text.tables)
+	var size := ItemIcon.small_presentation_for_plan(plan, item, ui.text.tables)
 	if size.is_empty(): return "Unsupported CX item icon"
 	var width := (ItemIcon.number(base.get("InvSlotWidth")) & 255) if base_cells else int(plan.width)
 	var height := (ItemIcon.number(base.get("InvSlotHeight")) & 255) if base_cells else int(plan.height)
@@ -155,8 +154,8 @@ static func sync(desktop, generation: int, owner: int, view: int, index: int, ro
 				if plan.is_empty(): return decoder.failure
 				var selected := decoder.select(plan, ui.catalog)
 				if selected.is_empty(): return decoder.failure
-				var size := Models._small_presentation_for_plan(plan, item, ui.text.tables)
-				model = Models.presentation_model(selected, size)
+				var size := ItemIcon.small_presentation_for_plan(plan, item, ui.text.tables)
+				model = ItemIcon.presentation_model(selected, size)
 				if model.is_empty(): return "Missing small quickbar icon model"
 				var layer_error := _layers(selected, names, rows)
 				if not layer_error.is_empty(): return layer_error

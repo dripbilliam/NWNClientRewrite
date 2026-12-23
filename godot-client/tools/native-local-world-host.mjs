@@ -35,7 +35,7 @@ const sourceFiles=['native_live_world.gd','tools/native-local-world-host.mjs','p
 sourceFiles.push(transitionScript,'tools/test-native-local-world.ps1','native/particle_kernel.cpp','native/particle_simulation.hpp','native/particle_kernel.gdextension','.cache/native-kernel/nwn-particle-kernel.dll','.cache/native-kernel/build-manifest.json','tools/build-particle-kernel.ps1','tools/ensure-particle-kernel.ps1');
 sourceFiles.push('systems/native_ui_skin.gd','systems/native_interaction_policy.gd','systems/native_loading_screen.gd');
 sourceFiles.push('systems/native_keyboard.gd','systems/keyboard_drive.gd','systems/game_camera_state.gd','../electron/network_peer.mjs');
-sourceFiles.push('systems/native_inventory.gd','systems/native_item_icons.gd','systems/server_inventory.gd','systems/inventory_slot.gd','systems/inventory_repository.gd','systems/server_store.gd');
+sourceFiles.push('systems/native_inventory.gd','systems/server_inventory.gd','systems/native_inventory_windows.gd','tools/alloy/cx_inventory.gd','tools/alloy/cx_store.gd','tools/alloy/prelude_inventory_probe.gd');
 for(const directory of ['native_data','native_render'])for(const file of await fs.readdir(path.join(project,'systems',directory)))if(file.endsWith('.gd'))sourceFiles.push('systems/'+directory+'/'+file);
 for(const file of ['model_rigs','model_native_animation','model_native_pose','model_runs','model_controllers'])sourceFiles.push('systems/'+file+'.gd');
 for(const file of await fs.readdir(path.join(project,'native')))if(file.endsWith('.hpp')&&!sourceFiles.includes('native/'+file))sourceFiles.push('native/'+file);
@@ -75,12 +75,12 @@ async function command(message){
   try{
    if(message.generation!==session.areaGeneration||message.areaId!==session.world.areaId||session.phase!=='playing')throw Error('Inventory owner is stale');
    const scope={areaId:message.areaId,areaGeneration:message.generation};
-   if(message.kind==='inventory-open'){await session.inventoryWindow({...scope,open:true});await session.inventoryPanel({...scope,panel:message.page});}
-   else if(message.kind==='inventory-close'){const targetId=session.world.containers.get('C');if(targetId!==undefined&&targetId!==0x7f000000)await session.containerInput({...scope,targetId,operation:'close'});await session.inventoryWindow({...scope,open:false});}
-   else if(message.kind==='inventory-page')await session.inventoryPanel({...scope,panel:message.page});
-   else if(message.kind==='inventory-container')await session.containerInput({...scope,targetId:message.targetId,operation:message.operation});
-   else if(message.kind==='item-use')await session.interact({...scope,targetId:message.itemId,action:'object.use'});
-   else await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,...Object.fromEntries(['slot','x','y','destinationId'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});
+   const view=Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]));
+   if(message.kind==='inventory-open'||message.kind==='inventory-close')await session.inventoryWindow({...scope,...view,open:message.kind==='inventory-open'});
+   else if(message.kind==='inventory-page')await session.inventoryPanel({...scope,...view,panel:message.page,retainBackpackRows:message.retainBackpackRows===true});
+   else if(message.kind==='inventory-container')await session.containerInput({...scope,targetId:message.targetId,operation:message.operation,containerReceipt:message.containerReceipt});
+   else if(message.kind==='item-use')await session.useInventoryItem({...scope,itemId:message.itemId,targetId:message.targetId,sourceCell:message.sourceCell});
+   else await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,...Object.fromEntries(['slot','x','y','destinationId','amount','containerReceipt','targetItemId','sourceCell','targetCell','destinationReceipt','destinationCell','position'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});
    report.inventoryRequests??=[];report.inventoryRequests.push({kind:message.kind,operation:message.operation,itemId:message.itemId});
    send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,accepted:true}});
   }catch{send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,accepted:false,reason:'The inventory request is stale or unavailable.'}});}
@@ -142,6 +142,7 @@ async function command(message){
   transitionsDone++;doorFinished=Date.now();return;
  }
  if(message.kind==='inventory-probe-done'){
+  if(interactive||message.generation!==session.areaGeneration)throw Error('Stale local inventory test');
   const item=session.world.registry.get(message.itemId),location=item?.inventoryLocation;
   if(location?.channel!=='I'||location.ownerId!==session.world.localObjectId||location.slot!==message.slot)throw Error('Original server inventory differs from native equipped view');
   report.inventoryProofs??=[];report.inventoryProofs.push({itemId:message.itemId,slot:location.slot,reopen:message.reopen,generation:session.areaGeneration});
@@ -155,6 +156,7 @@ try{
  if(!pin||!serverLog.includes('Loading Module: '+moduleName))throw Error('Owned local server identity/module unavailable');
  if(dense){const fixture=JSON.parse(await fs.readFile(path.join(root,'backups/animations/dense-server-fixture-v1.json'),'utf8'));if(hash(await fs.readFile(moduleFile))!==fixture.sha256)throw Error('Authored dense module differs');report.fixture=fixture;}
  const created=await createInstalledNetworkSession({install,host:'127.0.0.1',port,name:'GodotLocalTest',credentials:request.credentials,onDiagnostic:d=>report.diagnostics.push(d)});session=created.session;delete request.credentials;
+ session.world.cxInventory=true;
  report.packets=[];session.peer.on('packet',p=>{if(report.packets.length<1000)report.packets.push(p);});
  session.on('state',s=>{if(report.states.at(-1)!==s.phase)report.states.push(s.phase);});
  session.on('message',({message,areaGeneration})=>{
@@ -180,7 +182,7 @@ try{
  await fs.writeFile(ticket,JSON.stringify({host:'127.0.0.1',port:server.address().port,token}),{flag:'wx'});
  const breakpoint='.echo NATIVE_LOCAL_EXCEPTION;.exr -1;.ecxr;kv;~* k;q';await fs.writeFile(commands,['.echo NATIVE_LOCAL_START',...['av','0xc0000374','0xc0000409','0xc000001d'].map(v=>`sxe -c "${breakpoint}" ${v}`),'.echo NATIVE_LOCAL_ARMED','g'].join('\n')+'\n',{flag:'wx'});
  const executable=path.join(project,'.tools/Godot_v4.7.2-stable_win64.exe');report.nativeExecutableSha256=hash(await fs.readFile(executable));
- child=spawn('C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe',['-hd','-G','-sins','-y',path.join(project,'.tools'),'-logo',debugLog,'-cf',commands,executable,'--path',project,'--rendering-method','forward_plus','--rendering-driver','vulkan','--log-file',engineLog,'--script','res://'+transitionScript,'--','--ticket='+ticket,'--report='+nativeReport,...(coldCache?['--prepared-cache='+coldCache]:[]),...(request.profile===true?['--profile=true','--profile-control='+path.join(project,'reports',run+'.control.json')]:[])],{windowsHide:true,stdio:['ignore','pipe','pipe']});
+ child=spawn('C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe',['-hd','-G','-sins','-y',path.join(project,'.tools'),'-logo',debugLog,'-cf',commands,executable,'--path',project,'--rendering-method','forward_plus','--rendering-driver','vulkan','--log-file',engineLog,'--script','res://'+transitionScript,'--','--ticket='+ticket,'--report='+nativeReport,...(coldCache?['--prepared-cache='+coldCache]:[]),...(request.profile===true?['--profile=true','--profile-control='+path.join(project,'reports',run+'.control.json')]:[])],{windowsHide:true,env:interactive?process.env:{...process.env,NWNANALOG_ALLOY_HUD_CHECK:'1'},stdio:['ignore','pipe','pipe']});
  const logs=[];child.stdout.on('data',b=>logs.push(b));child.stderr.on('data',b=>logs.push(b));
  const exited=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',code=>resolve(code));});
  if(!interactive)timer=setTimeout(()=>{void finish('Native local rendering exceeded its '+testDeadline+' ms deadline');},testDeadline);
@@ -200,7 +202,7 @@ try{
  report.sourceSha256=sources;report.loadedProtocolModules={};for(const file of loadedModules)if(file.startsWith(root+path.sep))report.loadedProtocolModules[path.relative(root,file).replaceAll('\\','/')]=hash(await fs.readFile(file));
  report.nativeUiReady=Boolean(native.gameplay_ui?.tables_ready&&native.gameplay_ui?.skin?.done&&native.gameplay_ui?.skin?.fonts_ready&&!native.gameplay_ui.errors.length&&!native.gameplay_ui.skin.errors.length);
  report.requestedTransitions=transitionCount;report.completedTransitions=transitionsDone;
- const gameplayPassed=interactive||(transitionsDone===transitionCount&&walkSent&&clickDistance>0.2&&clickDistance<2.0&&driveDistance>0.2&&native.keyboard_probe?.released&&native.keyboard_probe?.inventory_open&&native.inventory_probe?.visible_pixels>0&&native.inventory_reopen_probe?.visible_pixels>0&&native.interaction_probe?.server_dialog_closed&&native.door_probe?.new_area_ready&&native.camera?.valid&&report.keyboardOperations?.includes('stop'));
+ const gameplayPassed=interactive||(transitionsDone===transitionCount&&walkSent&&clickDistance>0.2&&clickDistance<2.0&&driveDistance>0.2&&native.keyboard_probe?.released&&native.keyboard_probe?.inventory_open&&native.inventory_probe?.draws>0&&native.inventory_reopen_probe?.draws>0&&native.interaction_probe?.server_dialog_closed&&native.door_probe?.new_area_ready&&native.camera?.valid&&report.keyboardOperations?.includes('stop'));
  report.success=!report.failure&&native.success&&gameplayPassed&&report.nativeUiReady&&report.nativeFinished&&report.debuggerArmed&&!report.nativeException&&!report.engineErrors&&report.debuggerExit===0&&report.sourceUnchanged;
 }catch(error){report.failure=error.message;await finish();}
 finally{
