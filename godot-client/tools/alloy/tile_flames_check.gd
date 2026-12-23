@@ -1,6 +1,7 @@
 extends "res://tools/alloy/tile_pixels_check.gd"
 
 const LiveWorld := preload("res://systems/native_render/live_world.gd")
+const TerrainChecks := preload("res://tools/alloy/window_terrain.gd")
 const DUNGEON := "map_m1q5j"
 const SINGLE := "map_m1q4q"
 const MISSING_CLIP := "townhouse1"
@@ -57,7 +58,7 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 		if not _check(stream.definition.tiles[3].source_lights == [255,255], "missing clip input") \
 				or not _observe(generation, 3, 255, 0): return false
 	return _check(stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty()
-			and not is_instance_valid(stream.batcher), "Godot terrain work during native flame admission")
+			and TerrainChecks.unbatched(stream), "Godot terrain work during native flame admission")
 
 func _visit(catalog: Catalog, lights: Dictionary, name: String, generation: int) -> bool:
 	var parser := Definition.new()

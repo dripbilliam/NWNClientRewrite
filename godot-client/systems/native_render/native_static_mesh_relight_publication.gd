@@ -82,7 +82,7 @@ static func private_mesh(source: ArrayMesh, vertices: PackedFloat32Array, rgba: 
 static func tile_is_current(world: Node3D, placement: Dictionary, instance: Node3D) -> bool:
 	if not is_instance_valid(world) or world.closed or world.retiring: return false
 	var terrain = world.terrain
-	if not is_instance_valid(terrain) or terrain.closed or terrain.use_terrain_batches: return false
+	if not is_instance_valid(terrain) or terrain.closed: return false
 	return placement.get("world_generation",-1) == world.generation and placement.get("terrain_generation",-1) == terrain.generation \
 		and is_instance_valid(instance) and instance.is_inside_tree() and not instance.retired and not instance.is_queued_for_deletion() \
 		and terrain.instances.get(placement.get("tile_index",-1)) == instance

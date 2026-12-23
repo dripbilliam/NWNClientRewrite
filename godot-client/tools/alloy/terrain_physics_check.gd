@@ -5,6 +5,7 @@ extends SceneTree
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const Definition = preload("res://systems/native_data/area_definition.gd")
 const Terrain = preload("res://systems/native_render/area_stream.gd")
+const TerrainChecks := preload("res://tools/alloy/window_terrain.gd")
 const Surface = preload("res://systems/native_render/terrain_surface.gd")
 const Registry = preload("res://systems/native_render/door_entity_registry.gd")
 const Drive = preload("res://systems/native_render/stock_world_drive.gd")
@@ -226,7 +227,8 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	root.add_child(grid)
 	grid.add_child(terrain)
 	terrain.native_tile_order = true
-	terrain.use_terrain_batches = true
+	var published: Array[int] = []
+	terrain.tile_published.connect(func(index: int, _model): published.append(index))
 	terrain.stock_shader_quality_pilot = true
 	terrain.stock_tile_lod_preferences = func():
 		_failures.append("Godot selected a terrain LOD")
@@ -246,6 +248,8 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 		await process_frame
 	if not _expect(terrain.done and terrain.completed_tiles == 2 and terrain.diagnostics.errors.is_empty()
 			and surface.ready() and surface.meshes.size() == 2, "area load " + str(terrain.diagnostics.errors) + " " + str(surface.stats.errors)): return
+	_expect(terrain.native_order_active() and terrain.native_tile_cursor == 2 and published == [0, 1],
+			"Unexpected terrain publication order " + str(published))
 	_expect(_admission(grid,true), "valid area blocked server acknowledgment")
 	_expect(_models == 2 and _uploads == 0, "worker built render uploads " + str(_uploads) + " across " + str(_models) + " models")
 	_expect(pool.unexpected.is_empty() and pool.stats.prepared_hidden_uses == 0 and pool.stats.prepared_mesh_uses == 0
@@ -254,7 +258,7 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	_expect(terrain._tile_lod == null and not terrain.diagnostics.has("tile_lights")
 		and not terrain.has_method("stock_grass_source") and "_stock_grass_source" not in terrain
 		and "stock_grass_source_requested" not in terrain
-		and not is_instance_valid(terrain.batcher) and "static_scenery_batches" not in terrain and "static_scenery_mode" not in terrain
+		and TerrainChecks.unbatched(terrain)
 		and grid.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot terrain renderer is still connected")
 	for index in 2:
 		var model: Node3D = terrain.instances[index]

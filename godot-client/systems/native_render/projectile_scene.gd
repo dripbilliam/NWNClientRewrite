@@ -116,14 +116,6 @@ static func trace(world,start: Array,end: Array,details: bool=false,indexed: boo
 				if hit!=null:
 					best=hit.position if details else hit; limit=best
 					if details: normal=hit.normal
-		if is_instance_valid(terrain.batcher):
-			for mesh in terrain.batcher.owners:
-				var geometry=mesh.mesh if mesh is MeshInstance3D else mesh.multimesh.mesh; var data=geometry.get_meta("native_scene_geometry",null)
-				for i in (1 if mesh is MeshInstance3D else mesh.multimesh.instance_count):
-					var pose: Transform3D=mesh.global_transform if mesh is MeshInstance3D else mesh.global_transform*mesh.multimesh.get_instance_transform(i); var hit: Variant=mesh_hit(mesh,data,pose,start,limit,details)
-					if hit!=null:
-						best=hit.position if details else hit; limit=best
-						if details: normal=hit.normal
 	Profile.finish("native_scene_terrain",phase); phase=Profile.begin()
 	var static_index=world.get("static_collision_index")
 	if indexed and static_index!=null and static_index.native_ready():

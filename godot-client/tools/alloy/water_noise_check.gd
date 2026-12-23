@@ -74,7 +74,7 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 			and not stream.assets.has_method("prepare_bumpy_shiny_companions")
 			and not stream.assets.has_method("resolve_bumpy_shiny_companion")
 			and stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty()
-			and not is_instance_valid(stream.batcher), "Godot water work on the Alloy path")
+			and TerrainChecks.unbatched(stream), "Godot water work on the Alloy path")
 
 func _run_water(install: String) -> void:
 	var catalog := Catalog.new()

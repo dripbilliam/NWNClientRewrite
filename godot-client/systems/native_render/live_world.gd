@@ -419,7 +419,7 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	# Selection shapes are lazy and instance eligibility is decided from the
 	# latest server state, independently of immutable shared render resources.
 	pool.picking=false
-	terrain=Terrain.new(); terrain.use_terrain_batches=false; terrain.native_tile_order=true; add_child(terrain)
+	terrain=Terrain.new(); terrain.native_tile_order=true; add_child(terrain)
 	terrain.recover_invalid_visuals = recover_invalid_visuals
 	terrain.stock_shader_quality_pilot=stock_legacy_mapped_bound
 	if has_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE):

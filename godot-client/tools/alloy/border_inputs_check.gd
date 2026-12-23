@@ -3,6 +3,7 @@ extends "res://tools/alloy/tile_pixels_check.gd"
 # The five-wide input strips are complete for both installed maps. CX expands
 # the small one and trims the large one. Never manufacture the outer cells.
 const LiveWorld := preload("res://systems/native_render/live_world.gd")
+const TerrainChecks := preload("res://tools/alloy/window_terrain.gd")
 const CITY := "map_m1q3p001"
 const FOREST := "q7highforest"
 const ACTIVE := {"fields":{"10c":false}}
@@ -43,7 +44,7 @@ func _publish_borders(room: LiveWorld, stream: AreaStream, seeds: int, width: in
 	error = stream.publish_alloy_borders(generation, room.tile_borders_enabled, room.border_disabled)
 	if not _check(error.is_empty(), "repeat area border request " + error): return false
 	if not _check(not is_instance_valid(room.borders) and stream.assets.serial == 0
-			and stream.instances.is_empty() and stream.requests.is_empty() and not is_instance_valid(stream.batcher),
+			and stream.instances.is_empty() and stream.requests.is_empty() and TerrainChecks.unbatched(stream),
 			"Godot decorative model work during CX border publication"): return false
 	return _observe(generation, seeds, width)
 

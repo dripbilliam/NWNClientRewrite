@@ -16,7 +16,6 @@ const ServerTextureFilter = preload("res://systems/native_render/native_texture_
 const Template = preload("res://systems/native_render/model_template.gd")
 const Keyhole = preload("res://systems/native_render/native_keyhole_shader.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
-const TerrainBatches = preload("res://systems/native_render/terrain_batches.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
 const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
@@ -56,14 +55,10 @@ var priority_origin:=Vector3.ZERO
 var has_priority_origin:=false
 var priority_dirty:=false
 var native_tile_order:=OS.get_cmdline_user_args().has("--terrain-publication-order=native")
-var native_tile_batch_forced_off:=false
 var native_tile_cursor:=0
 var native_tile_failure_index:=-1
 var failed_models: Dictionary={}
-func native_order_active() -> bool:return native_tile_order and not use_terrain_batches
-func enforce_native_order_batch_contract() -> void:
-	native_tile_batch_forced_off=native_tile_order and use_terrain_batches
-	if native_tile_batch_forced_off:use_terrain_batches=false
+func native_order_active() -> bool:return native_tile_order
 func fail_native_tile(index: int,reason: String) -> void:
 	if not native_order_active() or done:return
 	native_tile_failure_index=index
@@ -149,11 +144,6 @@ var waiting: Array = []
 var bundles := {}
 var templates := {}
 var template_keys := {}
-var use_terrain_batches := false
-var batcher
-var batch_queue: Array=[]
-var batch_remaining: Dictionary={}
-var maximum_batches_per_frame:=8
 var publish_queue: Array = []
 var instances: Dictionary = {}
 var collision_index=preload("res://systems/native_render/scene_query_index.gd").new()
@@ -383,18 +373,13 @@ func open_network_area(catalog, state: Dictionary, shared_pool, cache_path: Stri
 func open_source(catalog, area_name: String, shared_pool, cache_path: String, network_area: Dictionary) -> void:
 	if closed: failure="Native area owner is closed"; return
 	retire_scope(); pool=shared_pool; load_started=Time.get_ticks_usec()
-	enforce_native_order_batch_contract()
 	var world := get_parent()
-	if _alloy_world():
-		# Keep per-tile collision and query data. Only CX owns the visible grid.
-		use_terrain_batches = false
 	if not is_instance_valid(assets):
 		assets=Assets.new(); add_child(assets); assets.completed.connect(model_prepared)
-	if not _alloy_world() and not is_instance_valid(batcher): batcher=TerrainBatches.new(); add_child(batcher)
 	assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path
 	definition_wait={"catalog":catalog.fork(),"name":area_name,"generation":generation,"network_area":network_area,
 		"alloy_tile_inputs":is_instance_valid(world) and world.get_meta("alloy_world_output", false)}
-	diagnostics={"generation":generation,"name":area_name,"unique_models":0,"model_jobs":0,"worker_ms":0.0,"publish_ms":0.0,"publish_frames":0,"max_publish_ms":0.0,"max_tile_publish_ms":0.0,"template_ms":0.0,"clone_ms":0.0,"attach_ms":0.0,"batch_prepare_ms":0.0,"batches_published":0,"batched":use_terrain_batches,"templates_built":0,"templates_reused":0,"cache_hits":0,"limitations":[],"errors":[],"definition_thread":0}
+	diagnostics={"generation":generation,"name":area_name,"unique_models":0,"model_jobs":0,"worker_ms":0.0,"publish_ms":0.0,"publish_frames":0,"max_publish_ms":0.0,"max_tile_publish_ms":0.0,"template_ms":0.0,"clone_ms":0.0,"attach_ms":0.0,"templates_built":0,"templates_reused":0,"cache_hits":0,"limitations":[],"errors":[],"definition_thread":0}
 	diagnostics.visual_omissions = {}
 	diagnostics.rejected_tile_textures = []
 	light_table_job=assets.request("lightcolor",2017,"2da")
@@ -517,7 +502,7 @@ func refresh_development_tile_model(name: String) -> bool:
 func _development_tile_plan(name: String) -> Dictionary:
 	if _alloy_world() or _alloy_generation >= 0:
 		return {"error":"Alloy owns live model replacement."}
-	if use_terrain_batches or not diagnostics.errors.is_empty():
+	if not diagnostics.errors.is_empty():
 		return {"error":"Re-enter the area to apply terrain outside the individual-tile renderer."}
 	var world := get_parent()
 	var surface: Variant = world.get("surface") if is_instance_valid(world) else null
@@ -624,7 +609,7 @@ func model_prepared(id: int, result: Dictionary) -> void:
 		return
 	if closed or not requests.has(id): return
 	var model_name := str(requests[id]); requests.erase(id)
-	if not _alloy_world() and str(result.error).is_empty() and stock_tile_lod_preferences.is_valid() and not use_terrain_batches:
+	if not _alloy_world() and str(result.error).is_empty() and stock_tile_lod_preferences.is_valid():
 		if _tile_lod == null: _tile_lod = TileLodPublication.new()
 		if _tile_lod.request(assets, model_name, result, stock_tile_lod_preferences): return
 	accept_model(model_name, result)
@@ -643,19 +628,6 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 		if diagnostics.rejected_tile_textures.size() >= 32: break
 		diagnostics.rejected_tile_textures.append({"model":model_name, "texture":warning.texture, "reason":warning.reason})
 	if result.cache_hit: diagnostics.cache_hits+=1
-	if use_terrain_batches:
-		var tiles: Array=[]
-		for index in definition.models[model_name]: tiles.append(definition.tiles[index])
-		var begin:=Time.get_ticks_usec(); var prepared: Dictionary=batcher.prepare(result,pool,tiles)
-		diagnostics.batch_prepare_ms+=(Time.get_ticks_usec()-begin)/1000.0
-		if prepared.is_empty(): failed_tiles+=tiles.size(); diagnostics.errors.append(model_name+": "+batcher.failure); return
-		instances.merge(prepared.records)
-		for feature in prepared.limitations:
-			if not diagnostics.limitations.has(feature): diagnostics.limitations.append(feature)
-		batch_remaining[model_name]={"groups":prepared.groups.size(),"tiles":tiles.size()}
-		if prepared.groups.is_empty(): completed_tiles+=tiles.size(); batch_remaining.erase(model_name)
-		for group in prepared.groups: group.model_name=model_name; batch_queue.append(group)
-		return
 	if not _alloy_world() and keyhole_renderer_available(pool):
 		result = KeyholePolicy.ownerless_placement_bundle(result)
 	bundles[model_name]=result
@@ -683,8 +655,6 @@ func _profile_process(_delta: float) -> void:
 			failed_tiles+=definition.models[model_name].size(); diagnostics.errors.append(assets.failure)
 		else: requests[id]=model_name; diagnostics.model_jobs+=1
 	if check_native_tile_failure():return
-	if use_terrain_batches:
-		publish_batches(); return
 	if light_table.is_empty(): return
 	_resume_clone_head()
 	var begin := Time.get_ticks_usec(); var published := 0 ; var attempted:=0
@@ -793,24 +763,10 @@ func _profile_process(_delta: float) -> void:
 		diagnostics.publish_frames+=1; diagnostics.publish_ms+=elapsed; diagnostics.max_publish_ms=maxf(diagnostics.max_publish_ms,elapsed); progress.emit(snapshot())
 	if check_native_tile_failure():return
 	if waiting.is_empty() and requests.is_empty() and publish_queue.is_empty() and (_tile_lod == null or not _tile_lod.requests.pending()): complete()
-func publish_batches() -> void:
-	var begin:=Time.get_ticks_usec(); var published:=0
-	while not batch_queue.is_empty() and published<maximum_batches_per_frame:
-		if published>0 and Time.get_ticks_usec()-begin>=Template.callback_budget(pool,int(publication_budget_ms*1000)): break
-		if pool.has_method("can_publish") and not pool.can_publish(): break
-		var unit_began:=Time.get_ticks_usec()
-		var group: Dictionary=batch_queue.pop_front(); batcher.publish(group); published+=1
-		if pool.has_method("publication_finished"): pool.publication_finished(unit_began)
-		var remaining: Dictionary=batch_remaining[group.model_name]; remaining.groups-=1
-		if int(remaining.groups)==0: completed_tiles+=int(remaining.tiles); batch_remaining.erase(group.model_name)
-	if published>0:
-		var elapsed:=(Time.get_ticks_usec()-begin)/1000.0
-		diagnostics.batches_published+=published; diagnostics.publish_ms+=elapsed; diagnostics.publish_frames+=1; diagnostics.max_publish_ms=maxf(diagnostics.max_publish_ms,elapsed); progress.emit(snapshot())
-	if waiting.is_empty() and requests.is_empty() and batch_queue.is_empty(): complete()
 func snapshot() -> Dictionary:
 	var state := diagnostics.duplicate(true)
 	state.collision_index=collision_index.snapshot()
-	state.streaming_priority={"player_centered":has_priority_origin,"origin":[priority_origin.x,priority_origin.y,priority_origin.z],"policy":"native ascending tile index; unique model work ranked by first tile" if native_order_active() else "nearest ready tile; unique model work ranked by nearest placement","native_tile_order_requested":native_tile_order,"native_tile_order_active":native_order_active(),"native_tile_cursor":native_tile_cursor,"native_tile_failure_index":native_tile_failure_index,"native_tile_batch_forced_off":native_tile_batch_forced_off}
+	state.streaming_priority={"player_centered":has_priority_origin,"origin":[priority_origin.x,priority_origin.y,priority_origin.z],"policy":"native ascending tile index; unique model work ranked by first tile" if native_order_active() else "nearest ready tile; unique model work ranked by nearest placement","native_tile_order_requested":native_tile_order,"native_tile_order_active":native_order_active(),"native_tile_cursor":native_tile_cursor,"native_tile_failure_index":native_tile_failure_index}
 	state.merge({"complete":done,"success":done and diagnostics.errors.is_empty(),"tiles":definition.get("tiles",[]).size(),"rendered_tiles":completed_tiles,"recovered_tiles":recovered_tiles,"failed_tiles":failed_tiles,"instances":instances.size(),"elapsed_ms":(Time.get_ticks_usec()-load_started)/1000.0,"rendering_native":true,"full_world":false})
 	return state
 func complete() -> void:
@@ -839,10 +795,8 @@ func retire_scope() -> void:
 	_stock_scene_bsp=null
 	_stock_bsp_definition={}
 	if _tile_lod != null: _tile_lod.clear(pool)
-	generation+=1; definition_wait={}; waiting.clear(); requests.clear(); publish_queue.clear(); bundles.clear(); template_keys.clear(); definition={}; light_table={}; light_table_job=-1; failure=""; done=false; completed_tiles=0; failed_tiles=0; recovered_tiles=0;native_tile_cursor=0;native_tile_failure_index=-1;native_tile_batch_forced_off=false;failed_models.clear()
-	batch_queue.clear(); batch_remaining.clear()
+	generation+=1; definition_wait={}; waiting.clear(); requests.clear(); publish_queue.clear(); bundles.clear(); template_keys.clear(); definition={}; light_table={}; light_table_job=-1; failure=""; done=false; completed_tiles=0; failed_tiles=0; recovered_tiles=0;native_tile_cursor=0;native_tile_failure_index=-1;failed_models.clear()
 	publication_remaining.clear(); priority_dirty=true
-	if is_instance_valid(batcher): batcher.retire_scope()
 	server_texture_requests.clear()
 	server_texture_latest.clear()
 	server_texture_deferred.clear()
@@ -858,7 +812,6 @@ func close() -> void:
 	if definition_task!=-1: WorkerThreadPool.wait_for_task_completion(definition_task); definition_task=-1
 	definition_mutex.lock(); definition_result={}; definition_mutex.unlock()
 	templates.clear()
-	if is_instance_valid(batcher): batcher.close()
 	pool=null
 func detach_prepared_data() -> Dictionary:
 	_reset_tile_inputs()

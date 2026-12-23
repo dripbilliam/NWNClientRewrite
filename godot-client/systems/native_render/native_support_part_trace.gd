@@ -57,7 +57,6 @@ func trace(world,start: Array,end: Array) -> Dictionary:
 			if hit.hit:
 				best=[start[0],start[1],M.f(hit.position[2]+tile.position.y)];limit=best;normal=Query.tile_normal(hit.normal,int(tile.orientation))
 	if is_instance_valid(terrain):
-		if is_instance_valid(terrain.batcher) and not terrain.batcher.owners.is_empty():return unavailable("Support Part policy for batched terrain unavailable")
 		if not terrain.has_method("collision_candidates"):return unavailable("Published terrain query index unavailable")
 		for instance in terrain.collision_candidates(Query.engine(start),Query.engine(limit)):
 			var hit:=model_hit(instance,start,limit)

@@ -336,7 +336,6 @@ func trace(world,start: Array,end: Array) -> Dictionary:
 	var world_start: Vector3
 	var world_limit: Vector3
 	if has_terrain:
-		if is_instance_valid(terrain.batcher) and not terrain.batcher.owners.is_empty():return unavailable("Support Part policy for batched terrain unavailable")
 		if not terrain.has_method("collision_candidates"):return unavailable("Published terrain query index unavailable")
 		world_start=Query.engine(start)
 		world_limit=Query.engine(limit)

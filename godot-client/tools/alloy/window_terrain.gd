@@ -3,6 +3,13 @@ extends RefCounted
 const AreaStream := preload("res://systems/native_render/area_stream.gd")
 const Grass := preload("res://systems/native_data/grass_options.gd")
 
+static func unbatched(stream: AreaStream) -> bool:
+	return ("batcher" not in stream and "use_terrain_batches" not in stream
+			and "batch_queue" not in stream and "batch_remaining" not in stream
+			and "maximum_batches_per_frame" not in stream and "native_tile_batch_forced_off" not in stream
+			and "static_scenery_batches" not in stream and "static_scenery_mode" not in stream
+			and not stream.has_method("publish_batches") and not stream.has_method("enforce_native_order_batch_contract"))
+
 # The window check owns the live catalog and retires the area, including on failure.
 static func prepare(tree: SceneTree, world, catalog, area_name: String) -> String:
 	if area_name not in ["dense_a", "dense_b"]: return "Expected a DensePerf area"
@@ -40,8 +47,10 @@ static func prepare(tree: SceneTree, world, catalog, area_name: String) -> Strin
 	var pool: Dictionary = world.pool.stats
 	if stream.instances.size() != 100 or pool.meshes_created != before.meshes_created \
 			or pool.materials_created != before.materials_created or pool.textures_created != before.textures_created \
-			or stream.diagnostics.has("tile_lights") or is_instance_valid(stream.batcher):
+			or stream.diagnostics.has("tile_lights") or not unbatched(stream):
 		return "Unexpected Godot draw resources or missing terrain for " + area_name
+	if not stream.native_order_active() or stream.native_tile_cursor != definition.tiles.size():
+		return "Incomplete ordered terrain publication for " + area_name
 	var surfaces := 0
 	for tile in stream.instances.values():
 		if not tile.meshes.is_empty() or tile.pick_surfaces.is_empty(): return "Missing CPU-only tile geometry"
