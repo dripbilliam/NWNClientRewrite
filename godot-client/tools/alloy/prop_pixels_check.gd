@@ -96,15 +96,23 @@ func _checkpoint(stage: String, delta: float) -> void:
 		_check(_presenter._fault.is_empty(), "retired callback reached CX")
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_prop_animation", stage, delta)): return
 	if stage == "closed_again":
+		# The native pixel check leaves a real Tab claim on the door.
+		var active: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+		if not _check(active.glow.scene == active.worldScene and active.glow.roots == 1 and active.glow.quads == 0,
+				"Missing door highlight before concealment"): return
 		_check(_door_model.set_presentation_draw_enabled(false) and _presenter._sync_props(_world)
 				and _presenter.prop_count() == 1 and not _door_model.rigs.entities[DOOR_ID].models[0].has("play_animation"),
 				"concealed door retained a clip binding")
+		var concealed: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+		if not _check(concealed.glow.scene == active.worldScene and concealed.glow.roots == 0,
+				"Concealed door retained its scene highlight"): return
 		_check(_door_model.set_presentation_draw_enabled(true) and _presenter._sync_props(_world)
 				and _presenter.owns_prop(DOOR_ID, _door_model), "re-admitting the door")
 		_last_run.call("opening1", 1.0, -1, 0.0)
 		_check(_presenter._fault.is_empty() and _door_model.rigs.alloy_error.is_empty(), "old callback reached replacement")
 		_last_run = _door_model.rigs.entities[DOOR_ID].models[0].play_animation
-		_ok(ClassDB.class_call_static(BACKEND, &"check_prop_animation", "rebound", 0.0))
+		if not _ok(ClassDB.class_call_static(BACKEND, &"check_prop_animation", "rebound", 0.0)): return
+		print("CX door outline, effect glow and withdrawal verified")
 		if not _failed and OS.get_environment("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1": _check_reload_height()
 	if stage == "removed": print("Alloy installed prop pixels verified")
 
@@ -114,6 +122,7 @@ func _before_close() -> void:
 		else: _ok(ClassDB.class_call_static(BACKEND, &"retire"))
 		var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
 		_check(stats.get("generation") == -1 and stats.get("props") == 0 and stats.get("textureReferences") == 0
+				and stats.glow.scene == 0 and stats.glow.roots == 0 and stats.glow.texture.is_empty()
 				and stats.modelRetirement.remaining == 0 and stats.modelRetirement.held.is_empty(), "retirement " + str(stats))
 		_ok(ClassDB.class_call_static(BACKEND, &"shutdown"))
 	_presenter.free()

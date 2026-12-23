@@ -91,7 +91,6 @@ async function build() {
  write('runtime/godot-client/.godot/global_script_class_cache.cfg', 'list=[]\n');
  for (const name of [
   'client-runtime-lock.json', 'native/particle_kernel.gdextension', 'native/resource_index.gdextension',
-  'native/highlight_geometry.gdextension', '.cache/highlight-kernel/nwn-highlight-geometry.dll',
   '.cache/native-kernel/nwn-particle-kernel.dll', '.cache/native-resource-index/nwn-resource-index.dll',
   '.cache/native-window/nwn-window-modes.exe', '.cache/native-window/build-manifest.json',
   'native/window_modes.c', 'tools/build-window-modes.ps1', 'native/CX-LICENSE.txt',
@@ -113,7 +112,7 @@ async function build() {
 
  const windows = process.env.SystemRoot ?? 'C:/Windows';
  for (const dir of [engineHome, 'runtime/godot-client/.cache/native-window', 'runtime/godot-client/.cache/native-kernel',
-  'runtime/godot-client/.cache/native-resource-index', 'runtime/godot-client/.cache/highlight-kernel',
+  'runtime/godot-client/.cache/native-resource-index',
   'runtime/bin', 'runtime/tooling/native', 'runtime/tooling/native/content-reader']) {
   for (const dll of ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'])
    copy(path.join(windows, 'System32', dll), dir + '/' + dll);

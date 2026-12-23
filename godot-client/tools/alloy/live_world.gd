@@ -69,7 +69,7 @@ var _placed: Dictionary[int, int] = {}
 # CreatureStream delivers both creature rigs (5) and ground items (6).
 var _creatures: Dictionary[int, int] = {}
 var _actors: Dictionary[int, Dictionary] = {}
-var _glowing: Dictionary[int, Vector3] = {}
+var _glowing: Dictionary[int, Array] = {}
 var _placeable_lights
 var _transition_targets
 var _view_lights: Dictionary[int, bool] = {}
@@ -2082,10 +2082,10 @@ func _sync_lock_highlight(world, registry, selection, ui, active: bool) -> bool:
 func _sync_highlights(world, registry, camera: Camera3D, ui) -> bool:
 	var selection = registry.native_highlight if is_instance_valid(registry) else null
 	var active: bool = is_instance_valid(selection) and not selection.closed and selection.camera != null \
-			and selection.camera.get_ref() == camera and selection.glow_enabled and selection.style == "glow"
+			and selection.camera.get_ref() == camera and selection.glow_enabled
 	if is_instance_valid(selection) and not _sync_lock_highlight(world, registry, selection, ui, active): return false
 	if _glowing.is_empty() and (not active or selection.scene_glow_members().is_empty()): return true
-	var wanted: Dictionary[int, Vector3] = {}
+	var wanted: Dictionary[int, Array] = {}
 	if active:
 		for id: int in selection.scene_glow_members():
 			var owner: Node3D = world.instances.get(id)
@@ -2094,16 +2094,30 @@ func _sync_highlights(world, registry, camera: Camera3D, ui) -> bool:
 				continue
 			if not owns_prop(id, owner) and (not _actors.has(id) or _actors[id].owner != owner.get_instance_id()):
 				continue
-			var colour: Variant = selection.scene_glow_colour(id, owner)
-			if colour is Vector3 and colour.is_finite(): wanted[id] = colour
+			var state = selection.scene_highlight_state(id, owner)
+			if state == null: continue
+			var rgb: Vector3 = state.scene_glow_rgb
+			if not rgb.is_finite(): return _accept("Invalid CX highlight colour")
+			# The same colour can move from an effect to a claimed channel.
+			# Snapshot both inputs so later in-place changes reach CX.
+			var previous: Array = _glowing.get(id, [])
+			var outline: bool = selection.style == "outline"
+			if not previous.is_empty() and previous[0] == rgb and previous[1] == outline \
+					and previous[2] == state.vector_active and previous[3] == state.vector_glow:
+				wanted[id] = previous
+			else:
+				wanted[id] = [rgb, outline, state.vector_active.duplicate(), state.vector_glow.duplicate()]
 	for id in _glowing:
 		if wanted.has(id): continue
-		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 0, 0.0, 0.0, 0.0)):
+		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 0, 0.0, 0.0, 0.0,
+				0, PackedInt32Array(), PackedInt32Array())):
 			return false
 	for id in wanted:
-		var rgb: Vector3 = wanted[id]
-		if _glowing.has(id) and _glowing[id] == rgb: continue
-		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 1, rgb.x, rgb.y, rgb.z)):
+		var inputs: Array = wanted[id]
+		if is_same(_glowing.get(id), inputs): continue
+		var rgb: Vector3 = inputs[0]
+		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 1, rgb.x, rgb.y, rgb.z,
+				int(inputs[1]), inputs[2], inputs[3])):
 			return false
 	_glowing = wanted
 	return true

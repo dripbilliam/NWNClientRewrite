@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Graphics.Rhi;
 
@@ -194,6 +195,76 @@ internal sealed partial class LiveArea
                 $"{stage} shadows");
             Sun(true);
         }
+        if (stage == "closed_again") CheckDoorHighlight(Frame, log);
+        if (stage is "rebound" or "removed")
+            PropCheck(SceneFeed.HighlightCount(Scene) == 0 && CX.Alloy.Highlight.ClaimCount == 0,
+                $"door highlight survived {stage}");
+    }
+
+    // Use the installed door at rest. A claim alone does not prove a mask
+    // draw, and even a culled object can have zero staged glow quads.
+    private void CheckDoorHighlight(Func<byte[]> frame, ExtenderLog log)
+    {
+        const uint id = 741;
+        DbId door = _props[id];
+        var colour = Vector3.UnitZ;
+        void Select(int channel)
+        {
+            int[] flags = new int[5];
+            flags[channel] = 1;
+            Highlight(id, true, colour, true, flags, flags);
+            nint shell = Facade.ObjectShell(door);
+            PropCheck(shell != 0 && Facade.ObjectId(shell) == door &&
+                SceneFeed.HighlightCount(Scene) == 1 && SceneFeed.HighlightAt(Scene, 0, out var root, out var rgb) &&
+                root == door && rgb == colour && CX.Alloy.Highlight.OwnedHighlightDb(door) == (channel != 3) &&
+                CX.Alloy.Highlight.ClaimCount == (channel == 3 ? 0 : 1), $"door channel {channel} ownership");
+        }
+        void Clear()
+        {
+            Highlight(id, false, default, true, default, default);
+            PropCheck(SceneFeed.HighlightCount(Scene) == 0 && CX.Alloy.Highlight.ClaimCount == 0,
+                "door retained a highlight after withdrawal");
+        }
+        var before = frame();
+        PropCheck(CX.Alloy.Highlight.ObjectHasOutlineMesh(door), "no outline geometry on the closed door");
+        Select(1);
+        frame(); // First use can admit the scene texture.
+        var active = frame();
+        PropCheck(GobGlow.Staged().IsEmpty, "hover fell through to glow");
+        Clear();
+        var after = frame();
+
+        // BGRA, fixed camera. Require a strong blue stroke outside the
+        // normal fill range and check a disjoint patch of ground as well.
+        int Stroke(byte[] image, int left, int top, int right, int bottom)
+        {
+            int n = 0;
+            for (int y = top; y < bottom; ++y)
+            for (int x = left; x < right; ++x)
+            {
+                int i = (640 * y + x) * 4;
+                int blue = image[i] - Math.Max(image[i + 1], image[i + 2]);
+                int prior = before[i] - Math.Max(before[i + 1], before[i + 2]);
+                if (blue > 100 && blue > prior + 80) ++n;
+            }
+            return n;
+        }
+        int stroke = Stroke(active, 100, 20, 390, 270);
+        int cleared = Stroke(after, 100, 20, 390, 270);
+        int ground = Stroke(active, 535, 290, 595, 350);
+        log.Info($"Door outline pixels={stroke}, after withdrawal={cleared}, ground={ground}");
+        PropCheck(stroke > 100 && cleared < 10 && ground < 10, "missing or persistent door outline");
+
+        Select(3);
+        frame();
+        uint image = GobGlow.TexName(out _, out var name);
+        PropCheck(!GobGlow.Staged().IsEmpty && name == "fxpa_dot02" && image != 0 && VkTextures.Resident(image),
+            "effect channel did not retain CX glow");
+        // Same owner and RGB. The real conceal/re-admit sequence in the
+        // caller must release this Tab claim before the replacement draws.
+        Select(2);
+        frame();
+        PropCheck(GobGlow.Staged().IsEmpty, "Tab did not take back the door outline");
     }
 
     private void CheckAnimatedLights(ExtenderLog log, string stage, byte[] pixels)

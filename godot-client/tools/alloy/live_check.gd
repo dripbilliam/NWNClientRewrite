@@ -419,6 +419,7 @@ func _record() -> void:
 func _restore_input() -> void:
 	if not _checking_glow: return
 	_checking_glow = false
+	if step == "outline" and is_instance_valid(session.registry): session.registry.set_hilite_style("glow")
 	var input: Variant = _glow_input.get_ref()
 	_glow_input = null
 	if is_instance_valid(input):
@@ -442,10 +443,13 @@ func _same_visit(world, visit: Dictionary) -> bool:
 
 func glow_owner_error(state: Dictionary, scene: int) -> String:
 	var selection = session.registry.native_highlight
-	if not is_instance_valid(selection) or not selection.glow_enabled or selection.style != "glow":
-		return "Expected the normal DensePerf selection glow"
-	if not session.registry.alloy_pointer_bound or not selection.alloy_projection or selection.is_processing() \
-			or selection.bounds != null or selection.texture_source != null:
+	var expected_style := "outline" if step == "outline" else "glow"
+	if not is_instance_valid(selection) or not selection.glow_enabled or selection.style != expected_style:
+		return "Expected DensePerf selection style " + expected_style
+	if not session.registry.alloy_pointer_bound or selection.camera == null or selection.camera.get_ref() != session.camera:
+		return "Selection is not bound to the active world camera"
+	if selection.is_processing() or selection.get_child_count() != 0 or selection.has_method("configure_assets") \
+			or "alloy_projection" in selection or "bounds" in selection or "outline_hulls" in selection or "texture_source" in selection:
 		return "Godot highlight bounds, texture preparation or processing still active"
 	if scene <= 0 or state.worldScene != scene or state.glow.scene != scene or state.generation != session.epoch:
 		return "CX glow does not belong to the current world scene"
@@ -2633,7 +2637,7 @@ func _process(_delta: float) -> void:
 					return
 			_capture_client(result.visits[0], "alloy")
 			_advance("moving target", 20)
-		"moving target", "spell preview", "clear preview", "pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":
+		"moving target", "spell preview", "clear preview", "pick", "hover", "outline", "restore glow", "clear hover", "tab", "clear tab", "examine", "examine visible":
 			var world = session.world
 			if session.session_connection != previous_connection or not is_instance_valid(world) \
 					or world.get_instance_id() != _world_id or world.retiring or world.closed:
@@ -2749,6 +2753,20 @@ func _process(_delta: float) -> void:
 				var evidence: Dictionary = result.visits[0].highlights
 				evidence.scene = state.worldScene
 				evidence.detached = true
+				if step == "outline" or step == "restore glow":
+					registry.mark([_target], _target, false)
+					if not renderer.owns_glow(_target) or selection.hovered != _target or glow.roots != 1 or glow.claims != 1:
+						return
+					if step == "outline":
+						if not glow.outline or glow.quads != 0: return
+						evidence.outline = glow
+						registry.set_hilite_style("glow")
+						_advance("restore glow", 10)
+					else:
+						if glow.outline or glow.quads <= 0: return
+						evidence.restored = glow
+						_advance("clear hover", 10)
+					return
 				if step == "hover" or step == "tab":
 					var tab := step == "tab"
 					if not tab: registry.mark([_target], _target, false)
@@ -2780,12 +2798,16 @@ func _process(_delta: float) -> void:
 						return
 					evidence[step] = glow
 					_glow_frames = 0
+					if not tab and result.functional_only:
+						registry.set_hilite_style("outline")
+						_advance("outline", 10)
+						return
 					if tab:
 						keys.apply_highlight(keys.highlight_policy.key(false, Time.get_ticks_msec(), keys.TooltipPreferences.doubletap_ms))
 					_advance("clear " + step, 10)
 					return
 				if step == "clear hover": registry.mark([], -1, false)
-				var clear: bool = glow.roots == 0 and glow.quads == 0 and selection.hovered == -1 and selection.tab_members.is_empty()
+				var clear: bool = glow.claims == 0 and glow.roots == 0 and glow.quads == 0 and selection.hovered == -1 and selection.tab_members.is_empty()
 				_glow_frames = _glow_frames + 1 if clear else 0
 				if _glow_frames < 3: return
 				if step == "clear hover":

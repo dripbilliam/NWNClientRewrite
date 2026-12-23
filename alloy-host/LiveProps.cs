@@ -188,7 +188,7 @@ internal sealed partial class LiveArea
             throw new InvalidDataException($"Removal for missing Alloy object {id}.");
         if (_lamps.TryGetValue(id, out var lamp) && SceneDb.Objects.Valid(lamp) && SceneDb.ObjAttachTo[lamp.Index] == obj)
             throw new InvalidOperationException($"Detach the light before removing Alloy object {id}.");
-        DbScene.RemoveHighlight(Scene, obj);
+        ClearHighlight(obj);
         // A gameplay instance can be withdrawn or replaced while the
         // terrain cell keeps its original ClientArea placement.
         if (SceneDb.HitObjStatic[obj.Index]) return;

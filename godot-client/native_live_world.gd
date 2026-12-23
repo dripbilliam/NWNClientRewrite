@@ -1774,7 +1774,7 @@ func native_hilite_glow_enabled() -> bool:return true
 func native_hilite_colors() -> Dictionary:return Registry.HighlightPalette.DEFAULTS
 func native_hilite_channel_palette() -> Dictionary:return {}
 func configure_world_highlights() -> void:
-	registry.configure_live_highlights(world.references.assets,catalog,world.pool,
+	registry.configure_live_highlights(
 		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors(),native_hilite_channel_palette())
 	if is_instance_valid(world.effects):world.effects.configure_effect_highlight_writer(registry.set_effect_highlight)
 func native_can_click_self() -> bool:return true

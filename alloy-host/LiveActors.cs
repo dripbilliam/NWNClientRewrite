@@ -597,7 +597,7 @@ internal sealed partial class LiveArea
             SceneDb.CamFollow[Camera.Index] = default;
             WorldShaderInputs.ReleaseHostCamera(Camera);
         }
-        DbScene.RemoveHighlight(Scene, body.Root);
+        ClearHighlight(body.Root);
         FreeBody(body);
     }
 

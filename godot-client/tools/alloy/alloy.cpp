@@ -291,7 +291,7 @@ struct Client {
  int (*check_add_in)(int, int64_t, int, const char*, const char*, int);
  int (*check_chunk_retirement)(int, int64_t, int);
  int (*play_animation)(int, int64_t, int, const char*, double, int, double, int);
- int (*highlight)(int, int64_t, int, double, double, double);
+ int (*highlight)(int, int64_t, int, double, double, double, int, const int32_t*, const int32_t*);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
  int (*camera)(int, double, double, double, double, double, double, double, double, int);
  int (*keyhole_inputs)(int, int, int, int, int, double, double, double);
@@ -2913,7 +2913,7 @@ Method methods[] = {
  {Op::CheckChunkRetirement, "check_chunk_retirement", "iui", {"generation", "object_id", "step"}},
  {Op::RequestAnimation, "request_animation", "iuisfif", {"generation", "id", "index", "clip", "speed", "flags", "start"}},
  {Op::PlayAnimation, "play_animation", "iuisfifi", {"generation", "id", "index", "clip", "speed", "flags", "start", "initial_run"}},
- {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
+ {Op::Highlight, "highlight", "iuifffiII", {"generation", "id", "enabled", "red", "green", "blue", "outline", "active", "glow"}},
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
  {Op::Camera, "camera", "iffffffffi", {"generation", "x", "y", "z", "w", "qx", "qy", "qz", "fovy", "cut"}},
@@ -4055,7 +4055,16 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PlayAnimation:
    rc = client.play_animation(integers[0], id, integers[2], text[0].c_str(), numbers[4], integers[5], numbers[6],
                               method.op == Op::PlayAnimation ? integers[7] : 0); break;
-  case Op::Highlight: rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5]); break;
+  case Op::Highlight: {
+   PackedInput channels(args[7], as_indices), glow(args[8], as_indices);
+   const int size = integers[2] ? 5 : 0;
+   if (channels.count != size || glow.count != size) return "Invalid CX highlight channels";
+   const auto* a = size ? index_at(channels.data, 0) : nullptr;
+   const auto* g = size ? index_at(glow.data, 0) : nullptr;
+   if (size && (!a || !g)) return "Missing CX highlight channel storage";
+   rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5], integers[6], a, g);
+   break;
+  }
   case Op::Target:
    rc = client.target(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
                       numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11],

@@ -46,20 +46,6 @@ static func refresh(material, previous_generation: int = -1) -> void:
 			if changed(material,context,generation,local_revision): continue
 		else:
 			var addition: Vector3 = context.selected_emission
-			var outlined := false
-			if context.selection_style_mode != 0 or (enhanced and material.selection_outline_color != null):
-				var style: int = context.selection_style()
-				if enhanced and (style == 1 or material.selection_outline_color != null):
-					outlined = material.set_selection_outline(vector if style == 1 else null)
-					if changed(material,context,generation,local_revision):continue
-				if outlined:
-					context.selection_outline_drawn = true
-					vector = Vector3.ONE
-					addition = Vector3.ZERO
-				elif style == 2:
-					# Give the retained halo precedence over broad model tint.
-					vector = Vector3.ONE.lerp(vector, 0.25)
-					addition *= 0.25
 			material.albedo_color=Color(color.r*vector.x,color.g*vector.y,color.b*vector.z,alpha)
 			# Certify this write alone. Later synchronous writes must make the
 			# next fade step restore the complete authored tint.
@@ -88,10 +74,6 @@ static func refresh(material, previous_generation: int = -1) -> void:
 			if changed(material,context,generation,local_revision):continue
 			if material.transparency != transparency: material.transparency = transparency
 			if changed(material,context,generation,local_revision):continue
-			if enhanced and (outlined or material.selection_hull_pass != null):
-				material.update_selection_hull(context.selection_outline_hulls,
-					context.selection_outline_channel() if outlined else -1, alpha, draw)
-				if changed(material,context,generation,local_revision):continue
 			if material is StandardMaterial3D:
 				var depth: int = BaseMaterial3D.DEPTH_DRAW_DISABLED if blend else material.actor_base_depth_draw
 				if material.depth_draw_mode != depth: material.depth_draw_mode = depth
@@ -149,7 +131,7 @@ static func _stock_layout(source: ShaderMaterial) -> Dictionary:
 	# A setter may trigger a nested copy. Leave the outer copy's entry intact.
 	var layout := {
 		"program": weakref(program), "code": program.code, "metadata": metadata,
-		"properties": reflected, "names": names, "uniforms": uniforms
+		"names": names, "uniforms": uniforms
 	}
 	_last_layout = layout
 	return layout
@@ -159,15 +141,11 @@ static func copy_storage(source: Material,target: Material, stock_script: bool =
 	# The target Material is new and never enters ResourcePool.materials.
 	var batched: bool=target.has_method("begin_actor_storage_copy") and target.begin_actor_storage_copy(source)
 	var layout: Dictionary = _stock_layout(source as ShaderMaterial) if batched and stock_script else {}
-	var reflected: Array[Dictionary] = layout.properties if not layout.is_empty() else source.get_property_list()
-	var copied:=false
-	if batched and ClassDB.class_exists(&"NwnHighlightGeometry") and ClassDB.class_has_method(&"NwnHighlightGeometry",&"copy_actor_material_storage"):
-		copied=ClassDB.class_call_static(&"NwnHighlightGeometry",&"copy_actor_material_storage",source,target,reflected)
-	if not copied and not layout.is_empty():
+	if not layout.is_empty():
 		for name in layout.names:
 			target.set(name,source.get(name))
-	elif not copied:
-		for property in reflected:
+	else:
+		for property in source.get_property_list():
 			var name:=str(property.name)
 			if (int(property.usage)&PROPERTY_USAGE_STORAGE)==0 or name in ["script","resource_path","resource_name"] or name.begins_with("actor_"):continue
 			target.set(name,source.get(name))

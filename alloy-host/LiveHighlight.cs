@@ -60,6 +60,7 @@ public static unsafe partial class LiveClient
         return new
         {
             scene = scene.Value, roots, quads = staged.Length, texture,
+            claims = CX.Alloy.Highlight.ClaimCount, outline = Renderer.OutlineHighlight,
             axis = staged.IsEmpty ? 0f : staged[0].AxisU.Length(),
             resident = image != 0 && VkTextures.Resident(image),
             rejectedOwners = scene.IsNull ? 0 : _rejectedGlowOwners
@@ -67,12 +68,16 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int Highlight(int generation, long id, int enabled, double red, double green, double blue)
+    public static int Highlight(int generation, long id, int enabled, double red, double green, double blue,
+                                int outline, int* active, int* glow)
     {
         try
         {
-            if (enabled is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(enabled));
-            CurrentArea(generation, id).Highlight((uint)id, enabled != 0, new((float)red, (float)green, (float)blue));
+            if (enabled is not (0 or 1) || outline is not (0 or 1) ||
+                (enabled == 1 && (active == null || glow == null)))
+                throw new ArgumentException("Invalid CX highlight inputs.");
+            CurrentArea(generation, id).Highlight((uint)id, enabled != 0, new((float)red, (float)green, (float)blue),
+                outline != 0, new ReadOnlySpan<int>(active, enabled * 5), new ReadOnlySpan<int>(glow, enabled * 5));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -81,14 +86,35 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    internal void Highlight(uint id, bool enabled, Vector3 colour)
+    internal void Highlight(uint id, bool enabled, Vector3 colour, bool outline,
+                            ReadOnlySpan<int> active, ReadOnlySpan<int> glow)
     {
         if (!_props.TryGetValue(id, out var root) && _actors.TryGetValue(id, out var actor) && actor.Posed)
             root = actor.Root;
         if (!SceneDb.Objects.Valid(root) || SceneDb.ObjScene[root.Index] != Scene ||
             _unposed.Contains(root) || !float.IsFinite(colour.LengthSquared()))
             throw new InvalidOperationException($"Invalid Alloy highlight owner {id} in area {Generation}.");
-        if (enabled) DbScene.AddHighlight(Scene, root, colour);
-        else DbScene.RemoveHighlight(Scene, root);
+        if (!enabled)
+        {
+            ClearHighlight(root);
+            return;
+        }
+        if (active.Length != 5 || glow.Length != 5 || active.ContainsAnyExcept(0, 1) || glow.ContainsAnyExcept(0, 1))
+            throw new ArgumentException("Invalid CX highlight channels.");
+        string style = outline ? "outline" : "glow";
+        if (Renderer.Highlight.Own != style) Renderer.Highlight.Set(style);
+        // The real record may be a scale-one terrain placement with no shell yet.
+        // CX keys a claim by the same shell used for camera follow and removal.
+        nint shell = RequirePlacementShell(root, id);
+        if (CX.Alloy.Highlight.ClaimDecision(active, glow, CX.Alloy.Highlight.HlChannels, out _, out bool claim))
+            CX.Alloy.Highlight.SetClaim(shell, claim);
+        DbScene.AddHighlight(Scene, root, colour);
+    }
+
+    private void ClearHighlight(DbId root)
+    {
+        nint shell = Facade.ObjectShell(root);
+        if (shell != 0) CX.Alloy.Highlight.SetClaim(shell, false);
+        DbScene.RemoveHighlight(Scene, root);
     }
 }

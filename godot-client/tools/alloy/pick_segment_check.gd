@@ -74,17 +74,26 @@ func _projection(eye: Vector3, focus: Vector3, forward: Vector3) -> bool:
 	var registry_test := Registry.new()
 	root.add_child(registry_test)
 	_alloy_renderer.bind_camera(camera, registry_test, world)
-	registry_test.configure_live_highlights(null, catalog, world.pool, true, true)
+	registry_test.configure_live_highlights(true, true)
 	registry_test.configure_highlights(camera)
 	var selection = registry_test.native_highlight
 	registry_test.set_hilite_glow(false)
 	registry_test.set_hilite_style("outline")
-	var isolated: bool = selection.alloy_projection and selection.outline_hulls == null \
-		and selection.bounds == null and not selection.configure_assets(null, catalog, world.pool)
+	var isolated: bool = registry_test.alloy_pointer_bound and selection.camera != null \
+		and selection.camera.get_ref() == camera and not selection.glow_enabled and selection.style == "outline"
 	registry_test.set_hilite_style("glow")
 	registry_test.set_hilite_glow(true)
-	isolated = isolated and not selection.is_processing() and selection.texture_source == null \
-		and selection.get_child_count() == 0 and selection.snapshot().bounds.is_empty()
+	isolated = isolated and selection.glow_enabled and selection.style == "glow" \
+		and not selection.is_processing() and selection.get_child_count() == 0 \
+		and not registry_test.has_method("configure_highlight_assets") and not registry_test.has_method("_mark_mesh_overlays")
+	for field in ["native_highlight_enabled", "whole_character_highlight_enabled", "_retained_gpu_highlight_default",
+			"legacy_marked", "overlays", "original_overlays"]:
+		if field in registry_test: isolated = false
+	for field in ["alloy_projection", "bounds", "outline_hulls", "texture_source"]:
+		if field in selection: isolated = false
+	var script: Script = selection.get_script()
+	for method: Dictionary in script.get_script_method_list():
+		if method.name in [&"_process", &"configure_assets", &"retained_gpu_available"]: isolated = false
 	registry_test.free()
 	if not _require(isolated, "legacy selection projection remained active"): return false
 	if not _require(not ScreenPosition.world_point(camera,Vector3.ZERO).is_finite(), "unpresented projection used Godot"): return false

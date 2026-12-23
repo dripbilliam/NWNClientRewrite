@@ -18,13 +18,7 @@ var parts: Dictionary = {}
 var entity_nodes: Dictionary = {}
 var bounds: Dictionary = {}
 var meshes_by_name: Dictionary = {}
-var marked: Dictionary = {}
-var legacy_marked: Dictionary={}
-var whole_character_highlight_enabled:=OS.get_cmdline_user_args().has("--highlight=whole-character")
-var native_highlight_enabled:=whole_character_highlight_enabled or OS.get_cmdline_user_args().has("--highlight=native-bounds")
 var native_highlight
-var _retained_gpu_highlight_default:=false
-var highlight_camera: Camera3D
 var hilite_enabled:=true
 var hilite_glow:=true
 var hilite_palette: Dictionary={}
@@ -37,7 +31,6 @@ var _live_targets:=false
 var _eligible_dirty:=true
 var _eligible_targets: Array=[]
 var _tab_discovery_targets: Array=[]
-var _overlay_targets: Array=[]
 var _tab_blocked_targets: Dictionary={}
 var _tab_only_targets: Dictionary={}
 var _tab_hidden_targets: Dictionary={}
@@ -56,18 +49,14 @@ func set_hilite_enabled(enabled: bool) -> void:
 func set_hilite_glow(enabled: bool) -> void:
 	hilite_glow=enabled
 	if native_highlight!=null:native_highlight.set_glow_enabled(enabled)
-func configure_live_highlights(assets: Node,catalog,pool: RefCounted,enabled: bool,glow: bool,colors: Dictionary=HighlightPalette.DEFAULTS,channel_colors: Dictionary={}) -> void:
+func configure_live_highlights(enabled: bool,glow: bool,colors: Dictionary=HighlightPalette.DEFAULTS,channel_colors: Dictionary={}) -> void:
 	_live_targets=true
 	_eligible_dirty=true
-	if not native_highlight_enabled:
-		_retained_gpu_highlight_default=not alloy_pointer_bound and SelectionHighlight.retained_gpu_available()
-		whole_character_highlight_enabled=not alloy_pointer_bound and not _retained_gpu_highlight_default
-		native_highlight_enabled=true
 	set_hilite_enabled(enabled)
 	set_hilite_glow(glow)
 	for role: String in colors:
 		hilite_palette[role]=HighlightPalette.color(colors[role])
-	configure_highlight_assets(assets,catalog,pool)
+	_ensure_native_highlight()
 	set_hilite_channel_colors(channel_colors.get(HighlightPalette.HOVER),channel_colors.get(HighlightPalette.TAB))
 
 func set_effect_highlight(id: int,instance: Node3D,value: Variant) -> bool:
@@ -126,30 +115,21 @@ func _highlight_pointer_role(role: String, row: Dictionary) -> String:
 	if role=="self": return role
 	return str(row.get("hilite_pointer_role","item" if role=="placeable" else role))
 func configure_highlights(view: Camera3D) -> void:
-	highlight_camera=view
-	if native_highlight_enabled:
-		_ensure_native_highlight()
-		native_highlight.configure(view)
-func configure_highlight_assets(assets: Node,catalog,pool: RefCounted) -> void:
-	if not native_highlight_enabled:return
 	_ensure_native_highlight()
-	if not alloy_pointer_bound:native_highlight.configure_assets(assets,catalog,pool)
+	native_highlight.configure(view)
+
 func _ensure_native_highlight() -> void:
 	if native_highlight!=null:return
-	if whole_character_highlight_enabled and not alloy_pointer_bound:
-		native_highlight=preload("res://systems/native_render/highlighting/whole_character_selection.gd").new()
-	else:
-		native_highlight=SelectionHighlight.new(_retained_gpu_highlight_default,alloy_pointer_bound)
+	native_highlight=SelectionHighlight.new()
 	add_child(native_highlight)
 	native_highlight.set_glow_enabled(hilite_glow)
 	native_highlight.set_style(_hilite_style)
-	if is_instance_valid(highlight_camera):native_highlight.configure(highlight_camera)
+
 func _register_highlight(id: int,row: Dictionary,instance) -> void:
 	if instance is TransitionTargets.Target:
 		instance.set_highlight_color(_transition_hilite_color)
 		return
-	if not native_highlight_enabled:return
-	_ensure_native_highlight()
+	if native_highlight==null:return
 	var role:=_highlight_role(id,row)
 	var tab_color: Variant
 	var hover_color: Variant
@@ -160,8 +140,6 @@ func _register_highlight(id: int,row: Dictionary,instance) -> void:
 	elif _tab_hilite_color!=null and _hover_hilite_color==null:
 		hover_color=Color.from_string(str(row.get("color","#55ddff")),Color.CYAN)
 	native_highlight.register_entity(id,row,instance,_tab_hilite_color if _tab_hilite_color!=null else tab_color,_hover_hilite_color if _hover_hilite_color!=null else hover_color)
-var overlays: Dictionary = {}
-var original_overlays: Dictionary = {}
 var cpu_faces: Dictionary = {}
 var native_owners: Dictionary = {}
 var native_bounds: Dictionary = {}
@@ -222,11 +200,9 @@ func forget_entity(id: int) -> bool:
 			if is_instance_valid(body): body.collision_layer=0; body.collision_mask=0; body.queue_free()
 	for mesh in entity_nodes.get(id, []):
 		if mesh is MeshInstance3D:
-			if original_overlays.has(mesh): mesh.material_overlay=original_overlays[mesh]
 			if was_native: mesh.remove_meta("collision_body")
 			else: meshes_by_name.erase(str(mesh.name))
-			original_overlays.erase(mesh)
-	for collection in [entities, parts, entity_nodes, bounds, marked, legacy_marked, overlays]:
+	for collection in [entities, parts, entity_nodes, bounds]:
 		collection.erase(id)
 	native_owners.erase(id); native_bounds.erase(id); native_bodies.erase(id)
 	if was_native: stats.entities=entities.size()
@@ -477,7 +453,6 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		_set_tab_blocked(id,not row.get("tab_admitted",true))
 		_set_tab_only(id,row.get("tab_only",false))
 		if changed:
-			_overlay_targets=[]
 			_register_highlight(id,row,instance)
 		return changed
 	forget_entity(id)
@@ -626,49 +601,8 @@ func mark(ids: Array,hovered: int=-1,tab_active: bool=true) -> void:
 	if not tab_active and _tab_retained_placeable:
 		_tab_retained_placeable=false
 		_tab_candidates_dirty=true
-	if not hilite_enabled:return
-	if not native_highlight_enabled:
-		_mark_mesh_overlays(ids);marked=legacy_marked;return
-	_ensure_native_highlight()
+	if not hilite_enabled or native_highlight==null:return
 	native_highlight.mark(ids,hovered,tab_active,_tab_hidden_targets)
-	if _live_targets and is_same(ids,_overlay_targets):return
-	# Only imported meshes use material overlays. CX owns trigger presentation.
-	var legacy: Array=[];var desired: Dictionary={}
-	for id in ids:
-		var row: Dictionary=entities.get(id,{})
-		if not row.get("eligible",false) and not (tab_active and row.get("tab_only",false)):continue
-		desired[id]=true
-		if not native_owners.has(id):legacy.append(id)
-	_mark_mesh_overlays(legacy);marked=desired
-	_overlay_targets=ids if _live_targets and ids.is_read_only() else []
-func _mark_mesh_overlays(ids: Array) -> void:
-	var desired: Dictionary = {}
-	for id in ids:
-		if entities.has(id) and entities[id].get("eligible", false):
-			desired[id] = true
-	for id in legacy_marked:
-		if not desired.has(id):
-			for mesh in parts.get(id, []):
-				if original_overlays.has(mesh): mesh.material_overlay = original_overlays[mesh]
-	for id in desired:
-		# A transition keeps logical mark membership without a mesh overlay.
-		if legacy_marked.has(id) or native_owners.get(id) is TransitionTargets.Target:
-			continue
-		if not overlays.has(id):
-			var material := StandardMaterial3D.new()
-			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			material.albedo_color = Color.from_string(str(entities[id].get("color", "#00ffff")), Color.CYAN)
-			material.albedo_color.a = 0.28
-			material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-			overlays[id] = material
-		for mesh in parts.get(id, []):
-			if not original_overlays.has(mesh):
-				original_overlays[mesh] = mesh.material_overlay
-			mesh.material_overlay = overlays[id]
-	legacy_marked = desired
-func highlight_snapshot() -> Dictionary:
-	return native_highlight.snapshot() if native_highlight!=null else {"enabled":false,"legacy":true}
 
 func _owner_pickable(id: int) -> bool:
 	# Invisible hit Parts on a *visible* object are intentional. A hidden or

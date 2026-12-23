@@ -18,17 +18,14 @@ var revision:=0
 var closed:=false
 var presentation_draw_enabled:=true
 var disclosure_opacity := 1.0
-var vector_active:=PackedByteArray([0,0,0,0,0])
+var vector_active:=PackedInt32Array([0,0,0,0,0])
 var vectors:=PackedVector3Array([Vector3.ONE,Vector3.ONE,Vector3.ONE,Vector3.ONE,Vector3.ONE])
 var selected_vector:=Vector3.ONE
 var scene_glow_member:=false
 var scene_glow_rgb:=Vector3.ZERO
-var _vector_glow:=PackedByteArray([0,0,0,0,0])
+var vector_glow:=PackedInt32Array([0,0,0,0,0])
 var _selected_slot:=-1
 var selected_emission:=Vector3.ZERO
-var selection_style_mode := 0
-var selection_outline_drawn := false
-var selection_outline_hulls: RefCounted
 var plain:=true
 var materials: Dictionary={}
 # RefreshHilite (0x140966170) sends the winning colour through the Gob.
@@ -61,7 +58,7 @@ class OpacityRun:
 		# Owner staging visits before the revision bump, local runs after it.
 		var tinted: bool = model.selected_emission != Vector3.ZERO
 		if tinted and (model._selected_slot != 3 or model.selected_vector != model.selected_emission \
-				or model.closed or model.selection_outline_drawn or model.disclosure_opacity != 1.0 \
+				or model.closed or model.disclosure_opacity != 1.0 \
 				or model.gob_flag18 or not model.colour_shift_active or model.alpha <= 0.0 or model.alpha >= 1.0 \
 				or previous < 0 or (generation != previous and generation != previous + 1)):
 			return false
@@ -148,7 +145,7 @@ func _set_validated_effect_tint(value: Vector3) -> bool:
 	if closed: return false
 	# An already winning glow keeps its slot and membership on an RGB tick.
 	# Equal values take the regular path for signed-zero comparisons.
-	if _selected_slot == 3 and _vector_glow[3] and value != vectors[3]:
+	if _selected_slot == 3 and vector_glow[3] and value != vectors[3]:
 		vectors[3] = value
 		selected_vector = value
 		selected_emission = value
@@ -166,7 +163,7 @@ func _set_vector(channel: int,value: Variant,request_glow: Variant) -> bool:
 	if value==null:
 		if vector_active[channel]==0:return true
 		vector_active[channel]=0
-		_vector_glow[channel]=0
+		vector_glow[channel]=0
 	else:
 		var decoded: Variant = value if value is Vector3 and value.is_finite() else vector_input(value)
 		if decoded==null:return false
@@ -177,10 +174,10 @@ func _set_vector(channel: int,value: Variant,request_glow: Variant) -> bool:
 			# Equal float values can still differ in their stored signed-zero bits.
 			var words:=PackedFloat32Array([decoded.x,decoded.y,decoded.z])
 			rgb_changed=words.to_byte_array()!=PackedFloat32Array([prior.x,prior.y,prior.z]).to_byte_array()
-		if vector_active[channel]!=0 and not rgb_changed and _vector_glow[channel]==glow:return true
+		if vector_active[channel]!=0 and not rgb_changed and vector_glow[channel]==glow:return true
 		vectors[channel]=decoded
 		vector_active[channel]=1
-		_vector_glow[channel]=glow
+		vector_glow[channel]=glow
 	# A lower-priority write owns its slot, but cannot change the current
 	# Gob tint, retained Scene entry, or material publication.
 	if old_slot>=0 and old_slot<channel:return true
@@ -194,7 +191,7 @@ func _set_vector(channel: int,value: Variant,request_glow: Variant) -> bool:
 	if _selected_slot<0:
 		scene_glow_member=false
 		scene_glow_rgb=Vector3.ZERO
-	elif _vector_glow[_selected_slot]!=0:
+	elif vector_glow[_selected_slot]!=0:
 		scene_glow_member=true
 		scene_glow_rgb=selected_vector
 	if old_slot!=_selected_slot or _selected_slot==channel and rgb_changed:
@@ -205,21 +202,6 @@ func _set_vector(channel: int,value: Variant,request_glow: Variant) -> bool:
 		highlight_state_changed.emit()
 	if not closed and old_member!=scene_glow_member:scene_glow_membership_changed.emit()
 	return not closed
-func selection_style() -> int:
-	return selection_style_mode if _selected_slot == 1 or _selected_slot == 2 else 0
-
-func selection_outline_channel() -> int:
-	return _selected_slot if selection_style() == 1 else -1
-
-func set_selection_style(value: int, hulls: RefCounted = null) -> bool:
-	if closed or (selection_style_mode == value and selection_outline_hulls == hulls): return not closed
-	selection_style_mode = value
-	selection_outline_hulls = hulls
-	if _selected_slot == 1 or _selected_slot == 2:
-		revision += 1
-		return publish()
-	return true
-
 func set_disclosure_opacity(value: float) -> bool:
 	if closed: return false
 	if disclosure_opacity == value: return true
@@ -278,7 +260,6 @@ func publish(previous_generation: int = -1, previous_effect_rgb: int = -1) -> bo
 		if published:
 			highlight_state_changed.emit()
 			return not closed
-	selection_outline_drawn = false
 	# Empty and single-surface models need no allocation. Multiple surfaces
 	# need a fresh ordered snapshot because a callback may rebind a sibling.
 	var direct := materials.size() <= 1
@@ -299,16 +280,10 @@ func publish(previous_generation: int = -1, previous_effect_rgb: int = -1) -> bo
 	if not closed:highlight_state_changed.emit()
 	return not closed
 func snapshot() -> Dictionary:
-	return {"alpha":alpha,"gob_flag18":gob_flag18,"colour_shift_active":colour_shift_active,"multiplications":multiplications,"disclosure_opacity":disclosure_opacity,"revision":revision,"closed":closed,"registered_materials":materials.size(),"presentation_draw_enabled":presentation_draw_enabled,"vector_active":Array(vector_active),"vectors":Array(vectors),"selected_vector":selected_vector,"selected_emission":selected_emission,"scene_glow_member":scene_glow_member,"scene_glow_rgb":scene_glow_rgb,"scene_glow_slots":Array(_vector_glow)}
+	return {"alpha":alpha,"gob_flag18":gob_flag18,"colour_shift_active":colour_shift_active,"multiplications":multiplications,"disclosure_opacity":disclosure_opacity,"revision":revision,"closed":closed,"registered_materials":materials.size(),"presentation_draw_enabled":presentation_draw_enabled,"vector_active":Array(vector_active),"vectors":Array(vectors),"selected_vector":selected_vector,"selected_emission":selected_emission,"scene_glow_member":scene_glow_member,"scene_glow_rgb":scene_glow_rgb,"scene_glow_slots":Array(vector_glow)}
 func close() -> void:
 	if closed:return
 	closed=true;plain=false;revision+=1
-	if selection_outline_hulls != null:
-		for reference: WeakRef in materials.values():
-			var material: Variant = reference.get_ref()
-			if is_instance_valid(material) and material.has_method("clear_selection_hull"):
-				material.clear_selection_hull()
-	selection_outline_hulls = null
 	materials.clear()
 	var was_member:=scene_glow_member
 	scene_glow_member=false;scene_glow_rgb=Vector3.ZERO

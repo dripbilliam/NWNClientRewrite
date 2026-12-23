@@ -63,19 +63,26 @@ internal sealed partial class LiveArea
         if (_actors.TryGetValue(id, out var actor) && actor.Posed && !actor.IsItem) return actor.Root;
         if (!_props.TryGetValue(id, out DbId obj) || _unposed.Contains(obj) || !_placeables.Contains(obj))
             return default;
-        // An ordinary prop only needs its scene record. Follow takes a Gob
-        // reference. Bind CX's facade to that same placement for its remaining
-        // lifetime. ObjectSlots or the owning static cell retires it.
+        RequirePlacementShell(obj, id);
+        return obj;
+    }
+
+    // Follow and outline claims refer to the same placement. The owning
+    // static cell or ObjectSlots releases the shell with the scene record.
+    private nint RequirePlacementShell(DbId obj, uint id)
+    {
         if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != Scene)
-            throw new InvalidOperationException($"Stale camera placement {id}.");
-        if (Facade.ObjectShell(obj) == 0)
+            throw new InvalidOperationException($"Stale placement {id}.");
+        nint shell = Facade.ObjectShell(obj);
+        if (shell == 0)
         {
-            nint shell = Facade.Mint(FacadeKind.Object, obj);
-            if (shell == 0) throw new InvalidOperationException($"CX could not bind camera placement {id}.");
+            shell = Facade.Mint(FacadeKind.Object, obj);
+            if (shell == 0) throw new InvalidOperationException($"CX could not bind placement {id}.");
             ObjectFns.SeedShell(shell);
+            Facade.SetSceneWord(shell, SceneDb.SceneFacade[Scene.Index]);
             Facade.SetXform(obj, shell, SceneDb.ObjPos[obj.Index], SceneDb.ObjRot[obj.Index]);
         }
-        return obj;
+        return shell;
     }
 
     internal void AdvanceWorldFollow(float delta, long controlled, int geometry, Vector3 focus, uint attached,
