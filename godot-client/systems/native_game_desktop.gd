@@ -382,6 +382,14 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		var id:=int(member.get("id",INVALID)) if member is Dictionary else int(member)
 		if not roster.has(id): roster.append(id)
 	party_details.observe(roster,objects,owner_ui.text)
+	# An input event can arrive before the next desktop update. Retire
+	# superseded party controls now, even when the player has disappeared
+	# and _process will wait for a fresh disclosure.
+	if is_instance_valid(party) and party.alloy_party and not party.rows.is_empty():
+		for row in party.rows:
+			if not roster.has(row.id) or row.identity != _party_identity(row.id):
+				sync_party()
+				break
 	if is_instance_valid(journal_frame) and journal_frame.observe(): signatures.erase("journal")
 	Timing.finish("snapshot_ui_desktop_header_ms",began)
 func retain_replaced_raw_state(replacement: Dictionary) -> void:
@@ -650,8 +658,18 @@ func party_locator_context() -> Dictionary:
 		var q: Quaternion=Quaternion(Vector3.RIGHT,PI/2)*owner_ui.world_camera.global_basis.get_rotation_quaternion()
 		yaw=preload("res://systems/game_camera_state.gd").quaternion_yaw([q.w,q.x,q.y,q.z])
 	return {"yaw":yaw,"area":area_id,"actor":party_position(actor_id),"position":party_position}
+func _party_identity(id: int) -> Array:
+	var source: Dictionary = objects.get(id, {})
+	if source.get("id") != id or source.get("objectType") != 5 or source.get("replicationRemoved", false) or source.get("destroyed", false):
+		return []
+	return preload("res://systems/native_data/overhead_speech_anchor.gd").witness(source)
+
 func sync_party() -> void:
 	var party_rows:=rules.party(objects,actor_id,state.get("party",[]),state.get("players",[]))
+	if party.alloy_party:
+		for row in party_rows:
+			row.identity = _party_identity(row.id)
+			row.available = not row.identity.is_empty()
 	if changed("party",party_rows):
 		serial+=1; var hud_actions: Array=[]
 		for index in Rules.HUD_ACTIONS.size():
@@ -667,7 +685,8 @@ func sync_party() -> void:
 					var style:=StyleBoxTexture.new(); button.add_theme_stylebox_override(definition[1],style); art.bind(style,str(Rules.HUD_ACTIONS[index][2]),"texture",true,str(definition[0]))
 				button.text=""
 	for index in party.action_buttons:
-		party.action_buttons[index].disabled=not owner_ui.panel_ready(str(Rules.HUD_ACTIONS[int(index)][0]))
+		party.action_buttons[index].disabled=not owner_ui.panel_ready(str(Rules.HUD_ACTIONS[int(index)][0])) \
+			or (party.alloy_party and not party_rows[0].available)
 	owner_ui.mark_hud_started()
 func panel(id: String) -> void:
 	if not owner_ui.panel_ready(id): return

@@ -654,20 +654,29 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			or native.buttons.has("ctl_btn_pb_lvlup") != card.get_node("Box/Level").is_visible_in_tree():
 		_fail("Missing native player controls " + str(native))
 		return false
-	visit.partyInput = {"owner":player.id, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
+	var disclosed: Dictionary = ui.text.objects.get(world.controlled_id, {})
+	if party.rows.is_empty() or not preload("res://systems/native_data/overhead_speech_anchor.gd").matches_witness(disclosed, player.get("identity", [])) \
+			or party.rows[0].identity != player.identity:
+		_fail("Player party controls survived a change of character or disclosure")
+		return false
+	visit.partyInput = {"owner":player.id, "identity":player.identity, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
 		"hits":hits, "layoutModels":desktop.party_frame.layout_models,
 		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
 		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":not with_level, "levelInput":with_level}
+	visit.hudCheck = "party tooltip"
 	_advance("party tooltip", 65)
 	issue = await PartyTipCheck.run(self, visit)
 	if issue.is_empty() and not session.closing and is_processing():
+		visit.hudCheck = "inventory"
 		issue = await preload("res://tools/alloy/hud_tooltip_check.gd").run_inventory(self, world, visit)
 	if issue.is_empty() and visit.has("dmPrompt") and not session.closing and is_processing():
+		visit.hudCheck = "DM command notice"
 		issue = await preload("res://tools/alloy/dm_popup_check.gd").new().command_notice(self, world, visit)
 	if session.closing or not is_processing(): return false
 	if not issue.is_empty():
 		_fail(issue)
 		return false
+	visit.erase("hudCheck")
 	return true
 
 # DensePerf has one light per slot. A fading light still binds its old map

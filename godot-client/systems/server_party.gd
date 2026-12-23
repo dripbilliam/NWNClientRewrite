@@ -180,7 +180,9 @@ func receive(message: Dictionary) -> void:
 	if message.kind == "party-view":
 		if int(message.viewId) <= view_id: return
 		var new_rows: Array=message.rows
-		var owner_changed:=alloy_party and actor_id!=int(message.actorId)
+		var previous := rows
+		var owner_changed: bool = alloy_party and (actor_id != int(message.actorId) or
+			(not previous.is_empty() and not new_rows.is_empty() and previous[0].identity != new_rows[0].identity))
 		var needs_art: bool=not alloy_party and is_instance_valid(native_skin) and (not native_skin.layout_ready or art_pending or not visible or not art_error.is_empty() or new_rows.size()!=rows.size())
 		if not alloy_party and is_instance_valid(native_skin) and not needs_art:
 			for row in new_rows:
@@ -192,7 +194,8 @@ func receive(message: Dictionary) -> void:
 		if owner_changed and is_instance_valid(native_skin): native_skin.reset_view()
 		view_id = int(message.viewId); actor_id = int(message.actorId); rows = message.rows; actions = message.actions
 		for entry_id in cards.keys():
-			if owner_changed or entry_id >= rows.size() or int(cards[entry_id].get_meta("object_id")) != int(rows[entry_id].id) or bool(cards[entry_id].get_meta("self")) != bool(rows[entry_id].self):
+			if owner_changed or entry_id >= rows.size() or (alloy_party and previous[entry_id].identity != rows[entry_id].identity) \
+					or int(cards[entry_id].get_meta("object_id")) != int(rows[entry_id].id) or bool(cards[entry_id].get_meta("self")) != bool(rows[entry_id].self):
 				if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.retire_card(cards[entry_id])
 				cards[entry_id].get_parent().remove_child(cards[entry_id]); cards[entry_id].queue_free(); cards.erase(entry_id)
 		action_buttons.clear()

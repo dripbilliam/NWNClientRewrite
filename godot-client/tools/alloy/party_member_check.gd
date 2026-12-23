@@ -175,6 +175,10 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 		var row: Dictionary = party.rows[1]
 		result.waiting = "available associate type 4 in the server roster"
 		if not row.available or not _owned(desktop, row.id): continue
+		var disclosed: Dictionary = desktop.objects.get(row.id, {})
+		if not preload("res://systems/native_data/overhead_speech_anchor.gd").matches_witness(disclosed, row.get("identity", [])):
+			return "Summoned member control does not match the current server disclosure"
+		result.identity = row.identity
 		result.waiting = "replicated spell use"
 		var remaining: int = desktop.rules.spell_uses(desktop.actor(), SUMMON, 0)
 		if remaining != int(spell.uses) - 1: continue
