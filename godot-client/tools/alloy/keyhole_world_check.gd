@@ -132,6 +132,14 @@ func _sequence() -> void:
 	if not _check(_policy.values.enabled and not _policy.draw_requested, "toggle state") or not _view("toggled off", false): return
 	_policy.toggle()
 	if not _view("toggled on", true): return
+	_policy.configure({"with-tooltip":true})
+	if not _view("waiting for tooltip", false): return
+	_policy.tooltip_edge(true)
+	if not _view("tooltip pressed", true): return
+	_policy.tooltip_edge(false)
+	if not _view("tooltip released", false): return
+	_policy.configure({"with-tooltip":false})
+	if not _view("tooltip mode off", true): return
 	# PresentCamera consumes each pose. Submit this view first, then try to
 	# replace its policy from an old generation before the native pass.
 	if not _step_view(false, false): return

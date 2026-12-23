@@ -32,7 +32,7 @@ class PhysicalPool extends "res://systems/native_render/resource_pool.gd":
 	func texture(_record: Dictionary) -> Texture2D:
 		unexpected.append("texture")
 		return null
-	func material(_part: Dictionary, _raster: Dictionary = {}, _keyhole: bool = false) -> Material:
+	func material(_part: Dictionary, _raster: Dictionary = {}) -> Material:
 		unexpected.append("material")
 		return null
 

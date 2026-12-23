@@ -6,7 +6,6 @@ const Scene := preload("res://systems/native_render/projectile_scene.gd")
 const Triangle := preload("res://systems/native_data/native_support_triangle.gd")
 const Surface := preload("res://systems/native_data/tile_surface.gd")
 const BaseScenery := preload("res://systems/native_render/base_world_scenery.gd")
-const PlacementParts := preload("res://systems/native_render/native_keyhole_policy.gd")
 const HIDDEN_REFERENCE := &"native_camera_reference_collision"
 
 var _bound_world: WeakRef
@@ -23,6 +22,29 @@ static func tile_local(point: Array, origin: Vector2, orientation: int, height: 
 static func tile_world(point: Array, origin: Vector2, orientation: int, height: float) -> Array:
 	var xy := Surface.canonical(point, posmod(4 - orientation, 4))
 	return [Surface.f(xy[0] + origin.x), Surface.f(xy[1] + origin.y), Surface.f(point[2] + height)]
+static func gob_owned_tile_parts(model_name: String, parts: Array) -> PackedByteArray:
+	# SpawnTile0d41a0 creates a Gob only for the authored <model>a branch.
+	# CollapsePartTree0c5b60 clears ownership on the flattened Parts, retaining
+	# the original root and that named animation subtree on the Gob.
+	var owned := PackedByteArray()
+	owned.resize(parts.size())
+	var animated_name := model_name.to_lower() + "a"
+	var root := -1
+	var animated := false
+	for index in parts.size():
+		var part: Dictionary = parts[index]
+		var parent := int(part.parent)
+		if parent < 0:
+			root = index
+		elif str(part.name).to_lower() == animated_name:
+			owned[index] = 1
+			animated = true
+		elif parent < index:
+			owned[index] = owned[parent]
+	if animated and root >= 0:
+		owned[root] = 1
+	return owned
+
 
 static func owned_parts(instance: Node3D) -> PackedByteArray:
 	if not instance.has_meta("native_camera_owned_parts"):
@@ -31,7 +53,7 @@ static func owned_parts(instance: Node3D) -> PackedByteArray:
 		var rows := []
 		for part in instance.parts:
 			rows.append({"name":part.get_meta("native_part_name", ""), "parent":part.get_meta("native_part_parent", -1)})
-		var owned := PlacementParts.gob_owned_tile_parts(str(instance.get_meta("native_model_name", "")), rows)
+		var owned := gob_owned_tile_parts(str(instance.get_meta("native_model_name", "")), rows)
 		instance.set_meta("native_camera_owned_parts", owned)
 	return instance.get_meta("native_camera_owned_parts")
 

@@ -11,7 +11,6 @@ const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_run
 const NativeDrawCodec=preload("res://systems/native_render/native_mesh_resource_cache.gd")
 const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
 const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
-const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const CycleFrames=preload("res://systems/native_data/native_texture_cycle_frames.gd")
 const TextureFrameView=preload("res://systems/native_render/native_texture_frame_view.gd")
 const TextureArturoView=preload("res://systems/native_render/native_texture_arturo_view.gd")
@@ -862,10 +861,10 @@ func hidden_geometry(source_sha: String,index: int,data: Dictionary) -> Resource
 		while hidden_hit_geometry.size()>=maximum_meshes and not hidden_hit_order.is_empty(): hidden_hit_geometry.erase(hidden_hit_order.pop_front())
 		hidden_hit_geometry[key]=hit; hidden_hit_order.append(key)
 	return hit
-func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false) -> Material:
-	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain)
+func material(part: Dictionary, raster: Dictionary = {}) -> Material:
+	var began:=Timing.begin();var result:=prepare_material(part,raster)
 	Timing.finish("publication_material_cpu_ms",began);return result
-func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false) -> Material:
+func prepare_material(part: Dictionary, raster: Dictionary = {}) -> Material:
 	if not main_thread(): return null
 	var sampler := Anisotropy.filter_for_raster(texture_filter,raster)
 	var opacity := clampf(float(part.get("alpha",1)),0,1); var data: Dictionary = part.mesh
@@ -883,7 +882,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	var authored_transparency: bool=garment_blend=="normal" and (garment.get("transparent",false) or (not reflection_alpha and raster.get("garment_has_alpha",false)))
 	var godot_reflection:=reflection_alpha and not native_lighting and not unshaded
 	var uses_godot_surface:=godot_reflection or (not garment_blend.is_empty() and not godot_garment_shading.is_empty())
-	var keyhole:=stock_keyhole_terrain and Keyhole.loaded() and native_lighting and not unshaded and not uses_godot_surface
 	var alpha_mode:=BaseMaterial3D.TRANSPARENCY_DISABLED
 	if garment_blend=="normal":
 		if opacity<1 or authored_transparency: alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -895,10 +893,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	var controlled_reflection:=texture_controller_identity(reflection)
 	if not controlled_texture.is_empty() or not controlled_reflection.is_empty():
 		key+="|controller:"+controlled_texture+":"+controlled_reflection
-	# Stock source changes affect the compiled model program, not the textures.
-	# Keep the previous material identity on branches with no RGB mix consumer.
-	if keyhole:
-		key+="|keyhole:"+Keyhole.source_identity()
 	if materials.has(key):
 		if raster.get("stock_environment_marked",false):
 			var existing:=_environment_image(str(raster.sha256))
@@ -919,7 +913,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		var garment_shader: Dictionary={} if garment_blend.is_empty() else {"blend":garment_blend,"godot_shading":godot_garment_shading,"authored_transparency":authored_transparency}
 		if (native_standard or uses_godot_surface) and not reflection.is_empty():
 			reflection_texture=garment_reflection(reflection)
-		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,2,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole)
+		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,2,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy)
 		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
 		Timing.finish("publication_material_native_configure_ms",configure_began)
 		retain("material",materials,key,corrected,maximum_materials);stats.materials_created+=1
@@ -940,7 +934,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	var published: Material=result
 	if native_lighting and not unshaded:
 		var configure_began:=Timing.begin()
-		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,2,native_surface_output,reflection_alpha,keyhole); published=corrected
+		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,2,native_surface_output,reflection_alpha); published=corrected
 		if native_standard and not reflection.is_empty():
 			corrected.named_reflection_anisotropy=reflection_anisotropy
 			corrected.reflection_texture=garment_reflection(reflection)

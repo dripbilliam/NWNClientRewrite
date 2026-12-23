@@ -95,7 +95,7 @@ func _publish_hull_color() -> void:
 func update_selection_hull(budget: OutlineHull, channel: int, alpha: float, draw: bool) -> void:
 	if budget == null or channel < 1 or not draw or alpha != 1.0 or not _selection_outline_bound \
 			or transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or scissor or programmed_two_sided \
-			or not garment_blend.is_empty() or uses_godot_surface() or stock_keyhole_terrain \
+			or not garment_blend.is_empty() or uses_godot_surface() \
 			or (next_pass != null and next_pass != selection_hull_pass):
 		clear_selection_hull()
 		return

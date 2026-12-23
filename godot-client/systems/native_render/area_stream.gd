@@ -9,6 +9,7 @@ signal definition_ready(value: Dictionary)
 const Definition = preload("res://systems/native_data/area_definition.gd")
 const BorderSource = preload("res://systems/native_render/area_border_loader.gd")
 const Objects = preload("res://systems/native_render/object_stream.gd")
+const BaseScenery = preload("res://systems/native_render/base_world_scenery.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
@@ -301,9 +302,9 @@ func publish_alloy_statics(world_generation: int, rows: Array) -> String:
 	var seen := {}
 	var names := {}
 	for row in rows:
-		if not row is Dictionary or not Objects.BaseScenery.integer(row.get("id"), 0, 0xffffffff) \
-				or not Objects.BaseScenery.integer(row.get("appearance"), 0, 65535) \
-				or not Objects.BaseScenery.vector(row.get("position")) or not Objects.BaseScenery.vector(row.get("orientation")):
+		if not row is Dictionary or not BaseScenery.integer(row.get("id"), 0, 0xffffffff) \
+				or not BaseScenery.integer(row.get("appearance"), 0, 65535) \
+				or not BaseScenery.vector(row.get("position")) or not BaseScenery.vector(row.get("orientation")):
 			return "Invalid ClientArea static placeable at index " + str(seen.size())
 		var id := int(row.id)
 		if seen.has(id): return "Duplicate ClientArea static placeable " + str(id)

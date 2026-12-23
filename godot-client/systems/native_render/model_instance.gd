@@ -117,10 +117,6 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		# need a new scene node just to support a possible later flag change.
 		part.set_meta("native_pick_geometry",hit); pick_surfaces.append(part)
 		return true
-	var keyhole := false
-	if bundle.get("stock_keyhole_terrain",false):
-		var owned: PackedByteArray = bundle.stock_keyhole_owned_parts
-		keyhole = owned[index] == 0
 	var mesh: ArrayMesh = pool.geometry(str(bundle.sha256),index,data)
 	if phase_began>0: install_timings.geometry_ms=float(install_timings.get("geometry_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	if mesh == null: failure = pool.failure; _clear_parts(); return false
@@ -130,7 +126,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		if not texture_name.is_empty() and texture_name != "null":
 			if not bundle.get("textures",{}).has(texture_name): failure = "Original bitmap not prepared: "+texture_name; _clear_parts(); return false
 			raster = bundle.textures[texture_name]
-	var material: Material = pool.material(row,raster,keyhole)
+	var material: Material = pool.material(row,raster)
 	if phase_began>0: install_timings.material_ms=float(install_timings.get("material_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	if material == null: failure = pool.failure; _clear_parts(); return false
 	var binding_began:=Time.get_ticks_usec() if _completion_diagnostics else Timing.begin()

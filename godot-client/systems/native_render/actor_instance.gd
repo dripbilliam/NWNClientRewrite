@@ -15,13 +15,10 @@ const PointLight=preload("res://systems/native_render/model_point_light.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
-const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const ActorAlpha=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd")
 # Explicit world-owner enrollment only. GUI/preview and ordinary actors retain
 # their existing materials until the caller opts in before install().
 var actor_alpha_enabled:=false
-var stock_keyhole_geometry:=false
-var stock_keyhole_owned_parts:=PackedByteArray()
 var actor_alpha
 var _renderer_disclosure_tween: Tween
 var renderer_alpha_primary_models: Array[int]=[]
@@ -403,7 +400,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	mesh.set_meta("native_source_part_index", index)
 	mesh.set_meta("native_source_model_index", model_index)
 	mesh.set_meta("native_mesh_source", source_facts)
-	var bind_keyhole := false
 	if native:
 		# Rig bindings and EntityRegistry keep a typed anchor, with only the
 		# shared CPU triangles. No draw surface, skeleton, material or caster.
@@ -423,18 +419,15 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 				mesh.free()
 				return false
 			raster = bundle.textures[texture_name]
-		var keyhole := stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index] == 0)
-		var material: Material = shared_pool.material(row, raster, true) if keyhole else shared_pool.material(row, raster)
+		var material: Material = shared_pool.material(row, raster)
 		if material == null: failure = shared_pool.failure; mesh.free(); return false
 		mesh.material_override = material
 		if actor_alpha != null:
 			if not actor_alpha.enroll(mesh, model_index): failure = actor_alpha.failure; mesh.free(); return false
 		_stamp_flexible_mesh(mesh, data, parts)
-		bind_keyhole = keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain") == true
 	holder.add_child(mesh)
 	meshes.append(mesh)
 	registry.meshes_by_name[str(mesh.name)] = mesh
-	if bind_keyhole: Keyhole.bind_terrain_part(mesh)
 	var binding := {"name":str(mesh.name), "objectId":object_id, "rigNode":target, "rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
 	# Bind the physical Part for picking on both renderers. Only Godot
 	# consumes an expanded skin, bind palette and rendering skeleton.

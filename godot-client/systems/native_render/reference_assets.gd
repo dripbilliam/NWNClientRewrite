@@ -1,5 +1,4 @@
 extends Node
-const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const CameraCollision=preload("res://systems/native_render/native_camera_scene_query.gd")
 # One bounded native preparation owner per world, shared by all physical
 # references. Requests deduplicate resource reads; instantiated Parts stay private.
@@ -188,12 +187,6 @@ func _profile_process(_delta: float) -> void:
 			model = TerrainModel.new()
 		else:
 			model = Actor.new()
-			var ancestor: Node=reference.get_parent()
-			while ancestor!=null:
-				if ancestor.has_meta(Keyhole.GEOMETRY_ORIGIN):
-					model.stock_keyhole_geometry=true
-					break
-				ancestor=ancestor.get_parent()
 		if not reference.install_model(model,generation): model.free(); stats.stale+=1; continue
 		var installed: bool
 		if gameplay_only:

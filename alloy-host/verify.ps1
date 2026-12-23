@@ -272,6 +272,7 @@ if ($TilePixels -or $ModelLifetime) {
                 Invoke-AlloyClientCheck 'rain_cover_check' 'Alloy rain cover verified'
             } finally { $env:NWNANALOG_WEATHER_INPUTS = $oldWeather }
             Invoke-AlloyClientCheck 'target_inputs_check' 'Target preview inputs verified for Alloy'
+            Invoke-AlloyClientCheck 'keyhole_inputs_check' 'Alloy keyhole preferences verified'
             Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy keyhole ownership verified'
             Invoke-AlloyClientCheck 'actor_picking_check' 'CX installed actor picks verified'
             Invoke-AlloyClientCheck 'door_picking_check' 'Alloy installed door and chest picks verified'

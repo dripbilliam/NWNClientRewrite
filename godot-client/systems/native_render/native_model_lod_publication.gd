@@ -2,8 +2,6 @@ extends RefCounted
 
 const Template := preload("res://systems/native_render/model_template.gd")
 const Owner := preload("res://systems/native_render/native_model_lod_instance.gd")
-const Keyhole := preload("res://systems/native_render/native_keyhole_shader.gd")
-const KeyholePolicy := preload("res://systems/native_render/native_keyhole_policy.gd")
 
 var _tier := 0
 var _materializing = null
@@ -13,17 +11,12 @@ var _thresholds := PackedFloat32Array()
 var _bundles: Array = []
 var _template_progress: Dictionary = {}
 var _placement_progress: Dictionary = {}
-var _keyhole := false
 var _failed := false
 
-func configure(data: Dictionary,keyhole: bool) -> void:
+func configure(data: Dictionary) -> void:
 	_bundles=data.alternates.duplicate()
 	_spheres.assign(data.spheres)
 	_thresholds=data.thresholds
-	_keyhole=keyhole
-	for index in _bundles.size():
-		if _keyhole and not _bundles[index].is_empty():
-			_bundles[index]=KeyholePolicy.ownerless_placement_bundle(_bundles[index])
 
 # Reuse the same staged template and placement constructors as the primary.
 # Drive a single alternate through the originating publication budget.
@@ -67,7 +60,6 @@ func commit(base: Node3D,preferences: Callable) -> void:
 		var alternate:=_models[index]
 		if alternate==null:continue
 		alternate.hide()
-		if _keyhole:Keyhole.bind_placement(alternate,alternate.meshes)
 		base.add_child(alternate)
 	var owner:=Owner.new()
 	owner.configure(base,_models,_spheres.duplicate(),_thresholds,preferences)

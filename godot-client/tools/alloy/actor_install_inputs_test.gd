@@ -36,7 +36,7 @@ class CheckedPool extends "res://systems/native_render/resource_pool.gd":
 	var material_calls := 0
 	var texture_calls := 0
 
-	func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool = false) -> Material:
+	func material(part: Dictionary, raster: Dictionary = {}) -> Material:
 		material_calls += 1
 		failure = "Actor installer requested a Godot material in Alloy mode"
 		return null
@@ -81,7 +81,7 @@ func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
 	var label := "staged Alloy " if staged else "atomic Alloy "
 	var actor := Actor.new()
 	actor.actor_alpha_enabled = true
-	actor.stock_keyhole_geometry = true
+	_check("stock_keyhole_geometry" not in actor and "stock_keyhole_owned_parts" not in actor, label + "legacy keyhole owner")
 	actor.alloy_object_references = true
 	root.add_child(actor)
 	var pool := CheckedPool.new()

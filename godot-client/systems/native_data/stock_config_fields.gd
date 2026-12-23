@@ -198,7 +198,7 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 		_rule(rules, field, available, "" if available else "Requires the enhanced lighting renderer.")
 	for field: String in Layout.KEYHOLE_ROWS:
 		var available := preferences.keyhole_available
-		_rule(rules, field, available, "" if available else "Requires the installed keyhole shader and individual terrain rendering.")
+		_rule(rules, field, available, "" if available else "Available when the Alloy renderer is active.")
 	var targeting_available := preferences.spell_targeting_available
 	_rule(rules, "spell_targeting_effect_enabled", targeting_available,
 		"" if targeting_available else "Requires the enhanced renderer and its spell targeting shader.")
