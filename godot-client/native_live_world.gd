@@ -2124,11 +2124,6 @@ func accepted_bundle_shutdown_snapshot() -> Dictionary:
 	out.diagnostics={"profiling":FrameProfile.enabled,"pacing":{}}
 	if not _alloy_functional_check and ClassDB.class_exists("NwnFramePacing") and ClassDB.class_has_method("NwnFramePacing","snapshot"):
 		out.diagnostics.pacing=ClassDB.class_call_static("NwnFramePacing","snapshot",1)
-	out.skin_owners=[]
-	if not is_instance_valid(world):return out
-	for owner: Node in world.find_children("*","Node",true,false):
-		if owner.get_script()==preload("res://systems/model_rigs.gd"):
-			out.skin_owners.append(owner.call("native_skin_publication_snapshot"))
 	return out
 
 func shutdown() -> void:

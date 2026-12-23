@@ -113,7 +113,7 @@ test('Alloy and its live check use the font-enabled client and retain normal gam
  const gui=require('./alloy/gui-runtime.json'),base=resolvePerformanceOptions(normal);
  assert.equal(base.renderCore.engineSha256,gui.sha256);
  assert.match(gui.nativeKernelSha256,/^[a-f0-9]{64}$/);
- assert.deepEqual(base.renderCore.flags,["--visibility-chain-cache=epochs","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once"]);
+ assert.deepEqual(base.renderCore.flags,["--visibility-chain-cache=epochs","--pair-record-reuse=exact"]);
  for(const flag of ['particle-animation-snapshot','particle-sim-reuse'])
   assert.throws(()=>resolvePerformanceOptions([...normal,'--'+flag+'=on']),/Retired Godot particle option/);
  assert.equal(base.renderCore.nativeKernelSha256,gui.nativeKernelSha256);

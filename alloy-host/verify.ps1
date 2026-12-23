@@ -64,7 +64,7 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
                 process.stdout.write(JSON.stringify(core.flags));
             }).catch(error => { console.error(error.message); process.exitCode = 1; });
         " (Join-Path $project 'tools/native-performance-runtime.cjs') $project | ConvertFrom-Json
-        $expectedFlags = @('--visibility-chain-cache=epochs','--pair-record-reuse=exact','--rig-skin-publisher=native','--skeleton-force-pass=once')
+        $expectedFlags = @('--visibility-chain-cache=epochs','--pair-record-reuse=exact')
         if ($LASTEXITCODE -or ($coreFlags -join ',') -cne ($expectedFlags -join ',')) { throw 'Alloy runtime or production flag check failed' }
         $Parameters = @('--') + $coreFlags
     }

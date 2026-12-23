@@ -7,7 +7,6 @@ const REVERSE_BODY_ANIMATIONS := [3, 81, 83, 212, 238, 240, 256, 258]
 # clothing Gobs before continuing into the body dispatcher.
 const SKIP_GARMENT_ANIMATIONS := [0x1d, 0x1e, 0x22, 0x26, 0x27, 0x28, 0x29, 0x46, 0x47]
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
-const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
 static var scalar_values:=preload("res://systems/native_data/scalar_representation.gd").configured()
 
 signal animation_event(id: int, name: String, serial: int)
@@ -234,25 +233,6 @@ func _resume_gameplay(model: Dictionary, slots: Array) -> bool:
 
 
 var registry
-# This table is separate from entities: a publisher retains its input entry,
-# and putting the publisher inside that entry would create a reference cycle.
-static func configured_native_skin_publisher() -> bool:
-	return ClassDB.class_exists("NwnRigSkinPublisher") and OS.get_cmdline_user_args().has("--rig-skin-publisher=native")
-var use_native_skin_publisher: bool=configured_native_skin_publisher()
-var compact_skin_palette := not OS.get_cmdline_user_args().has("--rig-skin-palette=full")
-static var compact_render_binds := not OS.get_cmdline_user_args().has("--rig-render-binds=full")
-static var native_bind_remap := ClassDB.class_exists(&"NwnRigSkinPublisher") and ClassDB.class_has_method(&"NwnRigSkinPublisher", &"remap_skin_indices")
-var use_combined_skin_setter: bool=not OS.get_cmdline_user_args().has("--rig-script-skin-combined=off")
-var use_identity_skin_setter: bool=OS.get_cmdline_user_args().has("--rig-script-skin-identity=on")
-var use_skip_identity_skin_setter: bool=not OS.get_cmdline_user_args().has("--rig-script-skin-sparse-skip=off")
-var use_skip_unchanged_skin_setter: bool=not OS.get_cmdline_user_args().has("--rig-script-skin-unchanged-skip=off")
-var skin_unchanged_setter_skips: int=0
-var native_skin_publishers: Dictionary={}
-var native_skin_reentrant_fallbacks: int=0
-# Optional single-owner profiling. Include publisher selection, the
-# synchronous update and its return status. No clock reads by default.
-var sample_skin_boundary := false
-var last_skin_usec := -1
 var idle_suspended: bool=true
 var _pose_advancement_suspended := false
 var stock_gob_bounds_after_pose := Callable()
@@ -319,10 +299,10 @@ func _refresh_processing() -> void:
 			idle_suspended = false
 		return
 	# A rigid, unanimated model has no per-frame rig work. Its Node3D parts
-	# still follow their parent normally. A completed one-shot with no skin,
-	# attachment or manual pose work is likewise dormant until its next play.
+	# still follow their parent. A completed one-shot needs no more work
+	# unless it has attachments or a manual pose.
 	for entry in entities.values():
-		if not entry.get("manual_poses",{}).is_empty() or not entry.get("attachments",[]).is_empty() or not entry.get("skins",[]).is_empty():
+		if not entry.get("manual_poses",{}).is_empty() or not entry.get("attachments",[]).is_empty():
 			if idle_suspended:set_process(true);idle_suspended=false
 			return
 		# Legacy/ad-hoc entries without the construction index retain their
@@ -380,56 +360,18 @@ func _bind_animation_lifecycle(player: AnimationPlayer,source: Node=null) -> voi
 	var started: Callable=_animation_started.bind(player)
 	if not player.animation_started.is_connected(started):player.animation_started.connect(started)
 
-func _publish_skin_native(id: int,entry: Dictionary) -> Variant:
-	if not use_native_skin_publisher:return 1
-	const EMPTY_BINDING := []
-	var binding: Array=native_skin_publishers.get(id,EMPTY_BINDING)
-	if binding.is_empty() or not is_same(binding[0],entry):
-		var publisher: RefCounted=ClassDB.instantiate("NwnRigSkinPublisher")
-		if not bool(publisher.call("configure",entry)):return 1
-		binding=[entry,publisher];native_skin_publishers[id]=binding
-	var status: int=int(binding[1].call("publish"))
-	# Existing ModelRigs allows a force-update listener to recurse into _update.
-	# The engine rejects before touching its outer scratch, so this nested call
-	# must use the original script branch and its own local rigid array.
-	if status==3:
-		native_skin_reentrant_fallbacks+=1
-		return 1
-	if status==2:
-		var continuation: Dictionary=binding[1].call("take_continuation")
-		if not continuation.is_empty():return continuation
-	if status>1:
-		var message: String="Native skin publication interrupted at a callback boundary: "+str(status)
-		if not stats.failures.has(message):stats.failures.append(message)
-		push_error(message)
-	return status
-
-func native_skin_snapshot(id: int) -> Dictionary:
-	var binding: Array=native_skin_publishers.get(id,[])
-	return binding[1].call("inspect") if not binding.is_empty() else {}
-
-func native_skin_publication_snapshot() -> Dictionary:
-	var out: Dictionary={"enabled":use_native_skin_publisher,"publishers":native_skin_publishers.size(),"reentrant_fallbacks":native_skin_reentrant_fallbacks,"totals":{},"entries":[]}
-	for id: int in native_skin_publishers:
-		var row: Dictionary=native_skin_snapshot(id)
-		for key: String in ["calls","completed","fallbacks","partial_failures","continuations","node_reads","bone_writes","force_calls"]:out.totals[key]=int(out.totals.get(key,0))+int(row.get(key,0))
-		row.id=id;out.entries.append(row)
-	return out
-
-
 static func configured_prepared_clips() -> bool: return not OS.get_cmdline_user_args().has("--clip-preparation=main")
 var use_prepared_clips:=configured_prepared_clips()
-var stats := {"entities": 0, "nodes": 0, "players": 0, "clips": 0, "indexed_clip_models":0,"indexed_clip_metadata":0,"skin_meshes": 0, "skin_prepared_meshes":0,"skin_main_meshes":0,"rigid_meshes": 0, "skin_vertices": 0, "unsupported_channels": [], "pose_frames": 0, "missing_requested_clips": [], "failures": []}
+var stats := {"entities": 0, "nodes": 0, "players": 0, "clips": 0, "indexed_clip_models":0,"indexed_clip_metadata":0,"rigid_meshes": 0, "unsupported_channels": [], "pose_frames": 0, "missing_requested_clips": [], "failures": []}
 
 var _configuration
 var configuration_steps:=0
 var configuration_max_step_us:=0
-func construction_skeletal() -> bool:return false
 func begin_configure(value,pivots: Dictionary,metadata: Dictionary) -> bool:
 	if _configuration!=null or OS.get_thread_caller_id()!=OS.get_main_thread_id():return false
 	registry=value
-	if not construction_skeletal() and metadata.get("rigs",{}).get("version",0)!=1:return false
-	_configuration=preload("res://systems/native_render/rig_construction.gd").new();_configuration.configure(self,pivots,metadata,construction_skeletal());return true
+	if metadata.get("rigs",{}).get("version",0)!=1:return false
+	_configuration=preload("res://systems/native_render/rig_construction.gd").new();_configuration.configure(self,pivots,metadata);return true
 func configure_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 	if OS.get_thread_caller_id()!=OS.get_main_thread_id():return {"status":"failed","reason":"Rig construction requires main thread","units":0}
 	if _configuration==null:return {"status":"failed","reason":"No pending rig construction","units":0}
@@ -451,7 +393,6 @@ func configure(value,pivots: Dictionary,metadata: Dictionary) -> void:
 func forget_entity(id: int) -> void:
 	if not entities.has(id):
 		return
-	native_skin_publishers.erase(id)
 	for model in entities[id].models:
 		_close_playback(model)
 	for key in entities[id].get("counts", {}):
@@ -459,8 +400,8 @@ func forget_entity(id: int) -> void:
 	entities.erase(id)
 	_refresh_processing()
 
-# Stateless between calls, including recursive updates. Older engines keep
-# the same script implementation and external anchors still run in script.
+# The native helper writes gameplay attachments up to the first external
+# anchor. CX owns the drawable parts and their skinning.
 static var _attachment_writer: RefCounted = ClassDB.instantiate("NwnRigSkinPublisher") \
 	if ClassDB.class_exists("NwnRigSkinPublisher") and ClassDB.class_has_method("NwnRigSkinPublisher", &"sync_attachments") else null
 
@@ -470,7 +411,7 @@ func sync_attachments(id: int) -> void:
 	var wearer_scale:=float(entry.get("wearer_visual_scale",1.0))
 	var rows: Array = entry.attachments
 	var next := 0
-	if use_native_skin_publisher and _attachment_writer != null:
+	if _attachment_writer != null:
 		next = _attachment_writer.call(&"sync_attachments", entry, rows, wearer_scale)
 	# A setter can change later rows or replace entry.nodes. Continue in
 	# the original live Array from the first row that has not been written.
@@ -644,7 +585,6 @@ func adopt_entities(source, ids: Array) -> void:
 	for id in ids:
 		if not source.entities.has(id):
 			continue
-		native_skin_publishers.erase(id)
 		entities[id] = source.entities[id]
 		for model in entities[id].models:
 			var player: AnimationPlayer=model.get("player")
@@ -716,15 +656,9 @@ func _clip_resource(root: Node3D, nodes: Array[Node3D], source: Dictionary, defa
 	for channel_key in controlled:
 		var part := int(controlled[channel_key].part)
 		var property: String = controlled[channel_key].property
-		var target_path: String
-		var property_path: String
-		if source.has("skeleton_target"):
-			var skeleton_path:=str(root.get_path_to(source.skeleton_target))
-			target_path=skeleton_path+":part_"+str(source.parts[part])
-			property_path=skeleton_path+":bones/"+str(source.parts[part])+"/"+property
-		else:
-			var node: Node3D = nodes[int(source.parts[part])]
-			target_path=str(root.get_path_to(node)); property_path=target_path+":"+property
+		var node: Node3D = nodes[int(source.parts[part])]
+		var target_path := str(root.get_path_to(node))
+		var property_path := target_path + ":" + property
 		var channel: Dictionary = channels.get(channel_key, {"keys": [{"time": 0.0, "value": defaults[part][property]}], "sourceInterpolation": "linear"})
 		if controlled[channel_key].bezier and property != "quaternion":
 			var keys: Array = ClipKeyCache.keys(channel)
@@ -939,7 +873,7 @@ func _play_stock_body(id: int, model_index: int, animation: int, name: String, r
 			_sync_pole_idle(entry, model, null, animation, immediate)
 		return true
 	if model.has("play_animation") and not model.has("stock_body_owner"): return false
-	if model.has("stock_body_rejected") or model.has("native_owner") or not model.has("asset_source") or model.part_source.has("skeleton_target"):
+	if model.has("stock_body_rejected") or model.has("native_owner") or not model.has("asset_source"):
 		return false
 	var player: AnimationPlayer = model.player
 	var owner: CreatureBodyPlayback = model.get("stock_body_owner")
@@ -1406,139 +1340,6 @@ func _model_clip_length(id: int, index: int, model: Dictionary, name: String) ->
 		return model.player.get_animation(model.names[name]).length
 	return 0.0
 
-func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary:
-	var skeleton := Skeleton3D.new()
-	mesh.get_parent().add_child(skeleton)
-	var bind := Skin.new()
-	var bones: Array[int] = []
-	var inverses: Array[Transform3D] = []
-	var accumulated: Dictionary = {}
-	var root_seen := false
-	var stopped := false
-	for slot in 64:
-		var part := int(source.slots[slot]) if slot < source.slots.size() else -1
-		if stopped:
-			part = -1
-		if part == 0:
-			if root_seen:
-				part = -1
-				stopped = true
-			else:
-				root_seen = true
-		var inverse := Transform3D.IDENTITY
-		if part >= 0 and part < parts.size():
-			if part >= source.inverseQuaternions.size() or part >= source.inversePositions.size():
-				_fail("Native skin part is missing an inverse transform")
-				return {}
-			var q: Array = source.inverseQuaternions[part]
-			var p: Array = source.inversePositions[part]
-			var step := Transform3D(Basis(Quaternion(float(q[1]), float(q[3]), -float(q[2]), float(q[0]))), Vector3(float(p[0]), float(p[2]), -float(p[1])))
-			inverse = accumulated.get(part, Transform3D.IDENTITY) * step
-			accumulated[part] = inverse
-		bones.append(int(parts[part]) if part >= 0 and part < parts.size() else -1)
-		inverses.append(inverse)
-	# ExecuteSkinGPU (1400deb90) skips missing palette entries. Preserve all
-	# authored slots for CPU consumers. The renderer needs one bind per real
-	# slot, including repeated parts, and the final unweighted identity.
-	var compact := use_native_skin_publisher and compact_skin_palette and not construction_skeletal()
-	var dense := compact and compact_render_binds
-	var published_bones: Array[int] = []
-	var slot_to_bone := PackedInt32Array()
-	for slot in bones.size():
-		if compact and bones[slot] < 0:
-			slot_to_bone.append(-1)
-			continue
-		var bone := published_bones.size()
-		slot_to_bone.append(bone)
-		published_bones.append(bones[slot])
-		skeleton.add_bone("slot_%s" % slot)
-		skeleton.set_bone_rest(bone, Transform3D.IDENTITY)
-	var identity := published_bones.size()
-	skeleton.add_bone("unweighted")
-	skeleton.set_bone_rest(identity, Transform3D.IDENTITY)
-	var render_binds := PackedInt32Array()
-	render_binds.resize(65)
-	for slot in bones.size():
-		var mapped := slot_to_bone[slot]
-		render_binds[slot] = (mapped if mapped >= 0 else identity) if dense else slot
-		if dense and mapped < 0:
-			continue
-		bind.add_bind(mapped if mapped >= 0 else identity, inverses[slot])
-	render_binds[64] = identity if dense else 64
-	bind.add_bind(identity, Transform3D.IDENTITY)
-	var rebuilt := ArrayMesh.new()
-	var groups: Array = source.groups if not source.groups.is_empty() else [{"start": 0, "count": source.position.size() / 3, "materialIndex": 0}]
-	var vertex_count := int(source.position.size() / 3)
-	var prepared: Dictionary=source.get("native_upload",{})
-	var use_prepared: bool=source.groups.is_empty() and str(prepared.get("revision",""))==SkinPreparation.REVISION
-	if use_prepared:
-		var invalid: bool=prepared.invalid_weights
-		for slot in prepared.used_slots:
-			if int(slot)<0 or int(slot)>=bones.size() or bones[int(slot)]<0: invalid=true
-		if invalid:
-			_fail("A native skin weight/slot needs an explicit nonstandard-weight adapter"); return {}
-		stats.skin_prepared_meshes+=1
-	else: stats.skin_main_meshes+=1
-	for surface in groups.size():
-		var group: Dictionary = groups[surface]
-		var arrays: Array = []
-		arrays.resize(Mesh.ARRAY_MAX)
-		var positions := PackedVector3Array()
-		var normals := PackedVector3Array()
-		var uv := PackedVector2Array()
-		var indices := PackedInt32Array()
-		var weights := PackedFloat32Array()
-		if use_prepared:
-			positions=prepared.positions; normals=prepared.normals; uv=prepared.uv; indices=prepared.bones; weights=prepared.weights
-			if dense and identity < 64:
-				# Upload a private, translated index stream. Prepared meshes
-				# are immutable and may be reused with different skeletons.
-				if native_bind_remap:
-					indices = ClassDB.class_call_static(&"NwnRigSkinPublisher", &"remap_skin_indices", indices, render_binds)
-					if indices.size() != positions.size() * 4:
-						_fail("Invalid prepared skin slot stream")
-						return {}
-				else:
-					indices = indices.duplicate()
-					for i in indices.size():
-						var slot := indices[i]
-						if slot < 0 or slot > 64:
-							_fail("Invalid prepared skin slot")
-							return {}
-						indices[i] = render_binds[slot]
-		for vertex in ([] if use_prepared else range(int(group.start), int(group.start + group.count))):
-			positions.append(Vector3(float(source.position[vertex * 3]), float(source.position[vertex * 3 + 1]), float(source.position[vertex * 3 + 2])))
-			normals.append(Vector3(float(source.normal[vertex * 3]), float(source.normal[vertex * 3 + 1]), float(source.normal[vertex * 3 + 2])))
-			uv.append(Vector2(float(source.uv[vertex * 2]), float(source.uv[vertex * 2 + 1])))
-			var total := 0.0
-			for component in 4:
-				total += maxf(0, float(source.weights[vertex * 4 + component]))
-			for component in 4:
-				var weight := maxf(0, float(source.weights[vertex * 4 + component]))
-				var index := int(source.bones[vertex * 4 + component])
-				if weight > 1.0 or weight > 0.0 and (index < 0 or index >= bones.size() or bones[index] < 0):
-					_fail("A native skin weight/slot needs an explicit nonstandard-weight adapter")
-					return {}
-				indices.append(render_binds[64 if total == 0.0 or weight == 0.0 else index])
-				weights.append((1.0 if component == 0 else 0.0) if total == 0.0 else weight)
-		arrays[Mesh.ARRAY_VERTEX] = positions
-		arrays[Mesh.ARRAY_NORMAL] = normals
-		arrays[Mesh.ARRAY_TEX_UV] = uv
-		arrays[Mesh.ARRAY_BONES] = indices
-		arrays[Mesh.ARRAY_WEIGHTS] = weights
-		rebuilt.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		rebuilt.surface_set_material(surface, mesh.get_active_material(surface))
-	mesh.mesh = rebuilt
-	mesh.skin = bind
-	mesh.skeleton = mesh.get_path_to(skeleton)
-	mesh.custom_aabb = rebuilt.get_aabb().grow(maxf(1.0, rebuilt.get_aabb().size.length()))
-	stats.skin_meshes += 1
-	stats.skin_vertices += vertex_count
-	# bones is indexed by the publisher's physical bone. slot_bones and
-	# inverse retain the authored 64-slot table, including holes and repeats.
-	return {"mesh": mesh, "skeleton": skeleton, "bones": published_bones, "slot_bones": bones, "render_binds": render_binds,
-		"inverse": inverses, "part": int(parts[int(source.part)]), "source": source}
-
 func _process(delta: float) -> void:
 	if not FrameProfile.enabled:
 		_profile_process(delta)
@@ -1553,7 +1354,6 @@ func _exit_tree() -> void:
 	if _alloy_generation >= 0: unbind_alloy_models(_alloy_generation, _alloy_object)
 	cancel_configure()
 	_event_batches.clear()
-	native_skin_publishers.clear()
 	var began:=FrameProfile.begin()
 	for entry in entities.values():
 		for model in entry.models:
@@ -1749,7 +1549,7 @@ func _update(delta: float) -> void:
 			if phase_began > 0: _finish_animation(entry, phase_began)
 			continue
 		# Native Part60 gates the entire part's control while its children still
-		# animate. Apply saved manual fields before events/attachments/skin work.
+		# animate. Apply saved manual fields before events and attachments.
 		for index in entry.manual_poses:
 			var manual: Dictionary = entry.manual_poses[index]
 			var node: Node3D=entry.nodes[index]
@@ -1774,89 +1574,14 @@ func _update(delta: float) -> void:
 			phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
 			sync_attachments(int(id))
 			if phase_began>0:FrameProfile.finish("actor_attachments",phase_began)
-		# Gameplay owns cues, hit anchors, bounds and attachments above.
-		# An admitted Alloy actor is skinned by CX on its own part tree.
-		if entry.skins.is_empty() or (_alloy_generation >= 0 and id == _alloy_object):
-			continue
-		phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
-		var skin_start_usec := Time.get_ticks_usec() if sample_skin_boundary else -1
-		var native_skin_result: Variant=_publish_skin_native(int(id),entry)
-		if skin_start_usec >= 0: last_skin_usec = Time.get_ticks_usec() - skin_start_usec
-		if native_skin_result is int and int(native_skin_result)!=1:
-			if phase_began>0:FrameProfile.finish("actor_skin",phase_began)
-			if int(native_skin_result)>1:return
-			continue
-		var rigid: Array[Transform3D] = []
-		var skin_rows: Array=entry.skins
-		var skin_start: int=0
-		if native_skin_result is Dictionary:
-			rigid.assign(native_skin_result.rigid);skin_rows=native_skin_result.skins;skin_start=int(native_skin_result.start)
-		else:
-			for index in entry.nodes.size():
-				# A listener may retire a node before the owner replaces its
-				# entry. Partial transforms cannot be used to build a palette.
-				if not is_instance_valid(entry.nodes[index]):
-					rigid.clear()
-					break
-				var node: Node3D = entry.nodes[index]
-				var local := Transform3D(Basis(node.quaternion), node.position)
-				var parent := int(entry.parents[index])
-				rigid.append(local if parent == -1 else rigid[parent] * local)
-			if rigid.size() != entry.nodes.size():
-				if phase_began>0:FrameProfile.finish("actor_skin",phase_began)
-				continue
-		var skin_cursor: int=0
-		for skin in skin_rows:
-			if skin_cursor<skin_start:
-				skin_cursor+=1;continue
-			skin_cursor+=1
-			# A force callback can free a later target in the same live list.
-			# Continue with later skins using the original pose snapshot.
-			if not is_instance_valid(skin.skeleton): continue
-			var inverse: Transform3D = rigid[skin.part].affine_inverse()
-			var skeleton: Skeleton3D = skin.skeleton
-			for slot in skin.bones.size():
-				var index := int(skin.bones[slot])
-				if use_skip_identity_skin_setter and index<0:
-					# Read the stored components, not the composed transform: a
-					# negative identity quaternion can compose to an identity basis.
-					if skeleton.get_bone_pose_position(slot)==Vector3.ZERO and skeleton.get_bone_pose_rotation(slot)==Quaternion.IDENTITY and skeleton.get_bone_pose_scale(slot)==Vector3.ONE:
-						continue
-					skeleton.set_bone_pose(slot,Transform3D.IDENTITY)
-					continue
-				if use_identity_skin_setter and index<0:
-					# Empty authored slots still need a pose write each frame to
-					# overwrite external edits. One setter restores all components.
-					skeleton.set_bone_pose(slot,Transform3D.IDENTITY)
-					continue
-				var transform: Transform3D = Transform3D.IDENTITY if index < 0 else inverse * rigid[index]
-				# Retain the actual Skeleton3D state as authority. Static bones in an
-				# otherwise active rig need no repeated setter/dirty propagation, but
-				# an external pose edit is restored on this same frame.
-				if use_skip_unchanged_skin_setter:
-					var expected_rotation:=transform.basis.get_rotation_quaternion()
-					if skeleton.get_bone_pose_position(slot)==transform.origin and skeleton.get_bone_pose_rotation(slot)==expected_rotation and skeleton.get_bone_pose_scale(slot)==Vector3.ONE:
-						skin_unchanged_setter_skips+=1
-						continue
-				if use_combined_skin_setter:
-					# The combined setter writes the same origin and basis-derived
-					# quaternion. Authored skin publication still forces unit scale.
-					skeleton.set_bone_pose(slot, transform)
-				else:
-					skeleton.set_bone_pose_position(slot, transform.origin)
-					skeleton.set_bone_pose_rotation(slot, transform.basis.get_rotation_quaternion())
-				skeleton.set_bone_pose_scale(slot, Vector3.ONE)
-			skeleton.force_update_all_bone_transforms()
-		if phase_began>0:FrameProfile.finish("actor_skin",phase_began)
 	stats.pose_frames += 1
 
 func _vec(value: Array) -> Vector3:
 	return Vector3(float(value[0]), float(value[1]), float(value[2]))
 
-func diagnostic_sample(ids: Array = [],include_skins: bool=true) -> Dictionary:
-	# Explicit regression probe only. Production animation never reads GPU
-	# geometry back; these arrays stay in memory and only deltas enter reports.
-	var sample := {"nodes": {}, "skins": {}, "clocks": {}}
+func diagnostic_sample(ids: Array = []) -> Dictionary:
+	# Physical transforms and gameplay clocks only. CX owns the vertex buffers.
+	var sample := {"nodes": {}, "clocks": {}}
 	for id in entities:
 		if not ids.is_empty() and not ids.has(id):
 			continue
@@ -1867,40 +1592,24 @@ func diagnostic_sample(ids: Array = [],include_skins: bool=true) -> Dictionary:
 			var player: AnimationPlayer = entry.models[index].player
 			if player != null and player.is_playing():
 				sample.clocks[str(id) + ":" + str(index)] = {"clip": entry.models[index].clip, "time": player.current_animation_position}
-		if not include_skins: continue
-		for index in entry.skins.size():
-			var mesh: MeshInstance3D = entry.skins[index].mesh
-			var baked := mesh.bake_mesh_from_current_skeleton_pose()
-			var vertices := PackedVector3Array()
-			for surface in baked.get_surface_count():
-				vertices.append_array(baked.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX])
-			sample.skins[str(id) + ":" + str(index)] = vertices
 	return sample
 
 func compare_samples(before: Dictionary, after: Dictionary) -> Dictionary:
 	var changed_nodes := 0
 	var changed_clocks := 0
-	var vertex_delta := 0.0
 	for key in before.get("nodes", {}):
 		if after.nodes.has(key) and not before.nodes[key].is_equal_approx(after.nodes[key]):
 			changed_nodes += 1
 	for key in before.get("clocks", {}):
 		if after.clocks.has(key) and (before.clocks[key].clip != after.clocks[key].clip or absf(float(before.clocks[key].time) - float(after.clocks[key].time)) > 0.0001):
 			changed_clocks += 1
-	for key in before.get("skins", {}):
-		if not after.skins.has(key):
-			continue
-		var a: PackedVector3Array = before.skins[key]
-		var b: PackedVector3Array = after.skins[key]
-		for index in mini(a.size(), b.size()):
-			vertex_delta = maxf(vertex_delta, a[index].distance_to(b[index]))
 	var active_clips: Array = []
 	for key in after.clocks:
 		active_clips.append({"model": key, "clip": after.clocks[key].clip, "time": after.clocks[key].time})
 	var requested: Array = []
 	for id in entities:
 		requested.append({"id": id, "animation": entities[id].animation, "clip": entities[id].clip_map.get(str(entities[id].animation), "")})
-	return {"changed_local_parts": changed_nodes, "advanced_model_clocks": changed_clocks, "maximum_local_skin_vertex_delta": vertex_delta, "skin_meshes_sampled": before.get("skins", {}).size(), "pose_frames": stats.pose_frames, "active_clips": active_clips, "requested": requested, "missing_requested_clips": stats.missing_requested_clips}
+	return {"changed_local_parts": changed_nodes, "advanced_model_clocks": changed_clocks, "pose_frames": stats.pose_frames, "active_clips": active_clips, "requested": requested, "missing_requested_clips": stats.missing_requested_clips}
 
 func _quat(value: Array) -> Quaternion:
 	return Quaternion(float(value[0]), float(value[1]), float(value[2]), float(value[3]))

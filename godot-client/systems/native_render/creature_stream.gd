@@ -63,8 +63,7 @@ func _finish_actor(plan: Dictionary,actor) -> void:
 	for diagnostic in actor.unattached_equipment + actor.unattached_appearance:
 		var warning: Dictionary=diagnostic.duplicate(true);warning.id=plan.id;stats.warnings.append(warning)
 	actor.set_meta("native_movement",plan.get("movement",{}))
-	stats["rendered_creatures" if int(plan.kind)==5 else "rendered_items"]+=1;stats.skin_meshes+=int(actor.rigs.stats.skin_meshes);stats.meshes+=actor.meshes.size()
-	stats.skin_prepared_meshes+=int(actor.rigs.stats.skin_prepared_meshes);stats.skin_main_meshes+=int(actor.rigs.stats.skin_main_meshes)
+	stats["rendered_creatures" if int(plan.kind)==5 else "rendered_items"]+=1;stats.meshes+=actor.meshes.size()
 func begin_planning() -> void:
 	_planning_active=true;_planning_cursor=0
 func planning_step() -> bool:
@@ -133,7 +132,7 @@ var entry_publication_allowed: Callable
 var entry_resume_publication_allowed: Callable
 var entry_resident_plan_only := false
 var closed:=false
-var stats:={"planned_creatures":0,"rendered_creatures":0,"planned_items":0,"rendered_items":0,"model_jobs":0,"skin_meshes":0,"skin_prepared_meshes":0,"skin_main_meshes":0,"meshes":0,"publication_ms":0.0,"max_publication_ms":0.0,"publications":[],"errors":[],"scope_errors":[],"object_failures":{},"warnings":[],"memory_hits":0,"worker_ms":0.0,"jobs":[]}
+var stats:={"planned_creatures":0,"rendered_creatures":0,"planned_items":0,"rendered_items":0,"model_jobs":0,"meshes":0,"publication_ms":0.0,"max_publication_ms":0.0,"publications":[],"errors":[],"scope_errors":[],"object_failures":{},"warnings":[],"memory_hits":0,"worker_ms":0.0,"jobs":[]}
 func object_failed(id: int,reason: String,model: String="",causes: Array=[]) -> void:
 	var diagnostic:={"id":id,"reason":reason}
 	if not model.is_empty(): diagnostic.model=model

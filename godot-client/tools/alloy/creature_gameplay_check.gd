@@ -136,14 +136,13 @@ func _admit_population(rows: Array) -> bool:
 		await process_frame
 	if not _check(stream.done and stream.stats.errors.is_empty(), "stream " + str(stream.stats.errors.slice(0,3))): return false
 	var profile: Dictionary = stream.stats
-	if not _check(profile.rendered_creatures == rows.size() and profile.skin_meshes == 0
-			and profile.skin_prepared_meshes == 0 and profile.skin_main_meshes == 0,
-			"unexpected installer or Godot skin count"): return false
+	if not _check(profile.rendered_creatures == rows.size() and not profile.has("skin_meshes")
+			and not profile.has("skin_prepared_meshes") and not profile.has("skin_main_meshes"),
+			"unexpected creature count or legacy skin accounting"): return false
 	for entry in profile.publications:
 		if not _check(entry.get("staged", false) == _world.pool.cooperative_templates, "unexpected installer"): return false
 	print("Creature assembly staged=", _world.pool.cooperative_templates, " ", profile.rendered_creatures, " bodies ", profile.model_jobs, " model jobs ",
-		profile.meshes, " pick anchors ", profile.publications.size(), " publications ",
-		profile.skin_prepared_meshes, " prepared skins ", profile.skin_main_meshes, " main-thread skins")
+		profile.meshes, " pick anchors ", profile.publications.size(), " publications")
 	while not _world.batches.is_empty() and Time.get_ticks_msec() < deadline:
 		_world._profile_process(0.0)
 		if not _world.batches.is_empty(): await process_frame
@@ -156,13 +155,14 @@ func _admit_population(rows: Array) -> bool:
 		actor.rigs._update(0.0)
 		var pieces: Array = _world.alloy_creature_models.get(row.id, [])
 		_check(actor.installation_complete and not pieces.is_empty() and not actor.meshes.is_empty()
-			and pieces.size() == actor.model_names.size() and actor.rigs.entities[row.id].skins.is_empty()
+			and pieces.size() == actor.model_names.size() and not actor.rigs.entities[row.id].has("skins")
+			and not actor.rigs.has_method("_skin") and actor.find_children("*", "Skeleton3D", true, false).is_empty()
 			and _world.combat.rigs.targets.get(row.id) == actor.rigs and _world.motion.objects.has(row.id),
 			"model, combat or motion ownership " + str(row.id))
 		_check(actor.actor_alpha != null and "endpoints" not in actor.actor_alpha and not actor.actor_alpha.has_method("enroll"),
 			"material ownership " + str(row.id))
 		for mesh: MeshInstance3D in actor.meshes:
-			if not _check(mesh.mesh == null and mesh.layers == 0 and mesh.material_override == null
+			if not _check(mesh.mesh == null and mesh.skin == null and mesh.layers == 0 and mesh.material_override == null
 				and mesh.has_meta("native_pick_bounds") and not mesh.has_meta("native_pick_shape")
 				and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Godot draw or caster " + str(row.id)): break
 	print("Installed creatures admitted ", rows.size(), " wizard pieces ", _world.alloy_creature_models.get(WIZARD_ID, []).size())

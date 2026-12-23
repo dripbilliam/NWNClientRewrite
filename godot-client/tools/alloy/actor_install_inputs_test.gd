@@ -80,6 +80,10 @@ func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
 			break
 	if _check(ok and actor.installation_complete and actor.meshes.size() == 2, label + actor.failure + pool.failure):
 		_check(not staged or actor.installation_steps > 1, label + "cooperative steps")
+		_check(not actor.rigs.has_method("_skin") and not actor.rigs.has_method("_publish_skin_native")
+			and not actor.rigs.has_method("construction_skeletal") and "native_skin_publishers" not in actor.rigs
+			and not actor.rigs.entities[42].has("skins") and actor.find_children("*", "Skeleton3D", true, false).is_empty(),
+			label + "legacy skin owner")
 		var hand := actor.physical_part("rhand")
 		var blade := actor.equipment_part(16, "edge")
 		_check(hand != null and hand.position.is_equal_approx(Vector3(1, 3, -2)) and blade != null, label + "rig and equipment")
@@ -102,10 +106,57 @@ func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
 	actor.retire()
 	pool.clear()
 
+# A stale second binding must not leave the first hit anchor or its
+# collision body under the private, half-built rig.
+func _rollback(issue: String) -> void:
+	var pivot := Node3D.new()
+	root.add_child(pivot)
+	var rigs := Actor.Rigs.new()
+	pivot.add_child(rigs)
+	var anchor := MeshInstance3D.new()
+	var second := MeshInstance3D.new()
+	var collision := StaticBody3D.new()
+	for child in [anchor, second, collision]: pivot.add_child(child)
+	anchor.position = Vector3(7, 8, 9)
+	collision.position = Vector3(4, 5, 6)
+	anchor.set_meta(&"collision_body", collision)
+	var registry := {"meshes_by_name":{"first":anchor,"second":second}}
+	var local := {"position":[1,2,3],"quaternion":[0,0,0,1],"scale":[1,1,1]}
+	var part := local.merged({"name":"rhand","parent":-1})
+	var first := {"objectId":51,"name":"first","rigNode":0,"rigLocal":local}
+	var next := first.merged({"name":"second"}, true)
+	match issue:
+		"skin_row": next.skin = {}
+		"bound_skin": second.skin = Skin.new()
+		"drawable": second.mesh = ArrayMesh.new()
+		"invalid_part": next.rigNode = 5
+	var source := {"id":51, "nodes":[part], "models":[]}
+	var data := {"rigs":{"version":1,"entities":[source]},"meshes":[first,next]}
+	_check(rigs.begin_configure(registry, {51:pivot}, data), "start rollback " + issue)
+	var moved := false
+	var result := {}
+	for step in 12:
+		result = rigs.configure_step(1, 0)
+		if result.status != "pending": break
+		if anchor.get_parent() != pivot:
+			moved = collision.get_parent() == anchor.get_parent()
+			if issue == "cancel":
+				rigs.cancel_configure()
+				break
+	_check(moved and (issue == "cancel" or (result.status == "failed" and not result.reason.is_empty())),
+		"did not exercise partial admission " + issue)
+	_check(rigs.entities.is_empty() and rigs.stats.rigid_meshes == 0 and rigs.get_child_count() == 0
+		and anchor.get_parent() == pivot and anchor.position == Vector3(7, 8, 9)
+		and collision.get_parent() == pivot and collision.position == Vector3(4, 5, 6)
+		and second.get_parent() == pivot, "incomplete anchor rollback " + issue)
+	pivot.free()
+
 func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	for issue in ["skin_row", "bound_skin", "drawable", "invalid_part", "cancel"]:
+		_rollback(issue)
 	var body := _bundle(SOURCE)
 	var blade := _bundle(SOURCE.replace("auditactor", "auditblade").replace("rhand", "edge").replace("alpha 1", "alpha 0"))
 	if not _check(not body.is_empty() and not blade.is_empty(), "fixture sources"):

@@ -473,9 +473,7 @@
       "version": 3,
       "flags": [
         "--visibility-chain-cache=epochs",
-        "--pair-record-reuse=exact",
-        "--rig-skin-publisher=native",
-        "--skeleton-force-pass=once"
+        "--pair-record-reuse=exact"
       ],
       "rawInternalFlagsExposed": false,
       "diagnosticTimers": false,

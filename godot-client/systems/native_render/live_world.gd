@@ -2826,15 +2826,14 @@ func snapshot(details: bool=true) -> Dictionary:
 		if not details and field in ["batches","admissions","object_errors"]: continue
 		var value: Variant=stats[field]
 		state[field]=value.duplicate(details) if value is Array or value is Dictionary else value
-	var skins:=0; var prepared_skins:=0; var main_skins:=0; var pose_frames:=0; var clips:=0; var indexed_clips:=0; var clip_metadata:=0; var missing: Array=[]
+	var pose_frames:=0; var clips:=0; var indexed_clips:=0; var clip_metadata:=0; var missing: Array=[]
 	for id in instances:
 		if not desired.has(id) or int(desired[id].object.objectType)!=5: continue
 		var rig_state: Dictionary=instances[id].rigs.stats
-		skins+=int(rig_state.skin_meshes); pose_frames+=int(rig_state.pose_frames); clips+=int(rig_state.clips)
-		prepared_skins+=int(rig_state.get("skin_prepared_meshes",0)); main_skins+=int(rig_state.get("skin_main_meshes",0))
+		pose_frames+=int(rig_state.pose_frames); clips+=int(rig_state.clips)
 		indexed_clips+=int(rig_state.get("indexed_clip_models",0)); clip_metadata+=int(rig_state.get("indexed_clip_metadata",0))
 		missing.append_array(rig_state.missing_requested_clips)
-	state.actor_rigs={"skin_meshes":skins,"skin_prepared_meshes":prepared_skins,"skin_main_meshes":main_skins,"pose_frames":pose_frames,"clips":clips,"indexed_clip_models":indexed_clips,"indexed_clip_metadata":clip_metadata,"missing_requested_clips":missing}
+	state.actor_rigs={"pose_frames":pose_frames,"clips":clips,"indexed_clip_models":indexed_clips,"indexed_clip_metadata":clip_metadata,"missing_requested_clips":missing}
 	state.clip_preparation={"enabled":preload("res://systems/model_rigs.gd").configured_prepared_clips(),"revision":"actor-rig-emitter-v10-clip-index","policy":"Shared immutable clip indices/controller definitions; private requested Animation resources, events, libraries and playback clocks"}
 	var snapshot_began:=FrameProfile.begin()
 	state.combat=combat.snapshot() if is_instance_valid(combat) else {}

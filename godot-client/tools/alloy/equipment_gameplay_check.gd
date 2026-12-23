@@ -139,10 +139,11 @@ func _models(stage: String) -> void:
 		_attachment(plan, index, held[0] if secondary else 0, "root" if secondary else ("lhand" if bow else "rhand"), 0.8)
 	_check(is_equal_approx(_actor.renderer_visual_scale(), WEARER_SCALE), stage + " wearer visual scale")
 	_check(_actor.actor_alpha != null and "endpoints" not in _actor.actor_alpha and not _actor.actor_alpha.has_method("enroll")
-		and _actor.rigs.entities[WIZARD_ID].skins.is_empty(),
+		and not _actor.rigs.entities[WIZARD_ID].has("skins") and not _actor.rigs.has_method("_publish_skin_native")
+		and _actor.find_children("*", "Skeleton3D", true, false).is_empty(),
 		stage + " unexpected Godot materials or skin")
 	for mesh: MeshInstance3D in _actor.meshes:
-		if not _check(mesh.mesh == null and mesh.layers == 0 and mesh.material_override == null
+		if not _check(mesh.mesh == null and mesh.skin == null and mesh.layers == 0 and mesh.material_override == null
 				and mesh.has_meta("native_pick_bounds") and not mesh.has_meta("native_pick_shape")
 				and not mesh.has_meta("collision_body"), stage + " unexpected Godot equipment draw or pick body"): break
 

@@ -108,7 +108,7 @@ func _inspect(actor: Actor, bundle: Dictionary, pool: Pool, staged: bool, warm: 
 	var lights := torch.get_children().filter(func(node): return node.has_meta(&"native_model_light_properties"))
 	_check(lights.is_empty(), "Godot light metadata survived")
 	var entity: Dictionary = actor.rigs.entities[ID]
-	_check(entity.skins.is_empty() and actor.rigs.stats.skin_meshes == 0
+	_check(not entity.has("skins") and not actor.rigs.has_method("_skin") and not actor.rigs.stats.has("skin_meshes")
 		and actor.find_children("*", "Skeleton3D", true, false).is_empty(), "Godot skin binding")
 	_check(mesh.mesh == null and mesh.skin == null and mesh.material_override == null and mesh.layers == 0
 		and not pool.has_method("material") and not pool.has_method("texture") and not pool.has_method("geometry") and pool.stats.meshes_created == 0 and pool.stats.textures_created == 0

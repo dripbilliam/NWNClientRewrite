@@ -66,7 +66,7 @@ func can_adopt_body(id: int) -> bool:
 	if not model.get("follow", false) or not model.has("asset_source") or model.has("native_owner") or model.has("stock_body_rejected"):
 		return false
 	var source: Dictionary = model.get("part_source", {})
-	if source.has("skeleton_target") or not source.get("body_playback_rate", model.get("event_source", false)):
+	if not source.get("body_playback_rate", model.get("event_source", false)):
 		return false
 	# A new player may have no initial clip. After a stock handoff the
 	# stopped player alone cannot stand in for an owner that was removed.

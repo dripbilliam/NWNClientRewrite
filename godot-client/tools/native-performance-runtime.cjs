@@ -11,7 +11,8 @@ function resolveRenderThread(requested='default'){
 }
 function acceptedRenderCore(enabled=true,alloy=false){
  const historical=enabled?["--particle-scene-boundary=native","--particle-scene-direct=pod","--particle-setup-boundary=bound","--particle-hot-parameters=bound","--visibility-chain-cache=epochs","--pair-record-reuse=exact","--rig-skin-publisher=native","--skeleton-force-pass=once","--particle-resident-text=borrow","--particle-empty-clips=skip"]:[];
- const flags=alloy?historical.filter(flag=>!flag.startsWith("--particle-")):historical;
+ // CX owns the skeleton. The gameplay attachment writer needs no skin pass.
+ const flags=alloy?historical.filter(flag=>flag==="--visibility-chain-cache=epochs"||flag==="--pair-record-reuse=exact"):historical;
  return {version:3,enabled,flags,engineSha256:enabled?(alloy?guiRuntime().sha256:sha256):null,nativeKernelSha256:alloy?guiRuntime().nativeKernelSha256:nativeSha256,policy:enabled?"accepted-normal-combined-e":"conservative-or-isolated",diagnosticTimers:false,scope:"Exact selected component bundle. Diagnostic timers are off."};
 }
 async function selectPerformanceRuntime(project,requested='standard',alloy=false){
