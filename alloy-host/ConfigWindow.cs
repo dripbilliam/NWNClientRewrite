@@ -9,7 +9,7 @@ namespace NWNAnalog.AlloyHost;
 // The local game settings are not a server JsonWindow. Like the original
 // ConfigWindow, they publish widgets into the one active Nuklear context.
 // Only the settings owner can accept changes, restore a draft or write it.
-internal sealed unsafe class ConfigWindow
+internal sealed unsafe partial class ConfigWindow
 {
     private sealed record Choice(string Label, JsonElement Value);
     private sealed record Field(string Id, string Page, string Label, string Kind, JsonElement Value,
@@ -20,7 +20,7 @@ internal sealed unsafe class ConfigWindow
         string Detail, string Status, bool CanExport, int Revision, int Selected = -1);
     private sealed record Settings(Field[]? Fields = null, bool CanSave = false, bool CanCancel = false,
         string Error = "", bool Covered = false, string Title = "Game Options", Notices? Licences = null,
-        bool Auxiliary = false, Inspection? Inspector = null);
+        bool Auxiliary = false, Inspection? Inspector = null, StorageData? Storage = null);
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Queue<string> _events = new();
     private readonly Queue<PointerEvent> _edges = new();
@@ -42,6 +42,13 @@ internal sealed unsafe class ConfigWindow
     {
         if (view <= 0 || (View != 0 && view != View)) throw new InvalidOperationException("Invalid ConfigWindow identity.");
         var settings = JsonSerializer.Deserialize<Settings>(data, Options);
+        if (settings?.Storage is { } storage)
+        {
+            AcceptStorage(ctx, settings, storage);
+            View = view;
+            _settings = settings;
+            return;
+        }
         if (settings?.Inspector is { } inspection)
         {
             if (settings.Fields != null || settings.Licences != null || settings.Auxiliary ||
@@ -76,7 +83,7 @@ internal sealed unsafe class ConfigWindow
         // An immediate button can change pages while the native button
         // is down. Retire both already submitted presses and queued edges.
         if (settings.Auxiliary != _settings.Auxiliary) _search = "";
-        if (_settings.Inspector != null || settings.Auxiliary != _settings.Auxiliary ||
+        if (_settings.Inspector != null || _settings.Storage != null || settings.Auxiliary != _settings.Auxiliary ||
             settings.Licences?.Selected != _settings.Licences?.Selected || (settings.Covered && !Covered))
             CancelInput(ctx);
         View = view;
@@ -341,6 +348,11 @@ internal sealed unsafe class ConfigWindow
             if (!visible) return;
             if (_clearFocus) { nk_edit_unfocus(ctx); _clearFocus = false; }
             var content = nk_window_get_content_region(ctx);
+            if (_settings.Storage is { } storage)
+            {
+                DrawStorage(ctx, storage, content);
+                return;
+            }
             if (_settings.Inspector is { } inspection)
             {
                 DrawInspector(ctx, inspection, content);

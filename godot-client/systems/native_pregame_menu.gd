@@ -33,7 +33,7 @@ var bindings
 var keys
 var _child_order: ModalOrder
 var video
-var storage: StorageManager
+var storage
 var main
 var alloy_renderer
 var options
@@ -324,7 +324,8 @@ func options_action(tag: String,_from_button: bool=true) -> void:
 		"controlbutton": bindings.install(text.tables.keymap,text.base.language); page="keys"; options.dismiss(); refresh(); keys.show_page(scope())
 		"nwsyncbutton":
 			if not is_instance_valid(storage):
-				storage=StorageManager.new(); add_child(storage)
+				storage=preload("res://tools/alloy/cx_storage.gd").new() if is_instance_valid(alloy_renderer) else StorageManager.new()
+				add_child(storage)
 				storage.stock_general_work=stock_general_work
 				storage.configure(sources,text,layout_path)
 				storage.finished.connect(return_options)

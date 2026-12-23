@@ -401,9 +401,48 @@ static func check_capture(session) -> String:
 			break
 		await RenderingServer.frame_post_draw
 	if not proof.has("noise"): return "No resident CX solid_noise before menu teardown"
+	var storage_issue := await _storage(session, ui)
+	if not storage_issue.is_empty(): return storage_issue
 	session.report.pre_main_check.options.restored = ui.options.view
 	if not OS.get_environment("NWNANALOG_ALLOY_LOGIN_CHECK").is_empty():
 		return await _settings_profiles(session, ui)
+	return ""
+
+static func _storage(session, ui) -> String:
+	var renderer = session._alloy_renderer
+	var hides: int = renderer.stats().surfaceHides
+	if not session.probe_pre_main_click(ui, "nwsyncbutton"): return "Storage button missed"
+	var storage = ui.storage
+	if ui.page != "storage" or not is_instance_valid(storage) or storage is CanvasItem \
+			or not storage.find_children("*", "CanvasItem", true, false).is_empty():
+		return "Storage did not enter the native local window"
+	var view: int = storage.view
+	for attempt in 180:
+		await RenderingServer.frame_post_draw
+		if session.closing or not storage.visible or storage.view != view: return "Storage retired early"
+		if storage.task < 0 and storage.bounds("@cancel").has_area() and storage.bounds("@sort").has_area(): break
+	var box: Rect2 = storage.bounds("@cancel")
+	if storage.task >= 0 or not box.has_area() or not storage.bounds("@sort").has_area() or not storage.bounds("@modules").has_area() \
+			or not storage.bounds("@servers").has_area() or not storage.bounds("@delete").has_area() \
+			or not storage.bounds("@clean").has_area() or ui.options.button_admitted("nwsyncbutton"):
+		return "Missing native Storage controls or Options still clickable"
+	var window: Window = session.root
+	var point := window.get_final_transform().affine_inverse() * box.get_center()
+	Pointer.Tips._move(window, point)
+	Pointer._button(window, point, true)
+	Pointer._button(window, point, false)
+	for attempt in 120:
+		await RenderingServer.frame_post_draw
+		if session.closing: return "Session closed in Storage"
+		if not storage.visible: break
+	if storage.visible or storage.view != 0 or not await session.await_pregame_page(ui, ui.options, "options"):
+		return "Storage did not release to Options"
+	var state: Dictionary = renderer.stats()
+	var stale: Variant = ClassDB.class_call_static(Main.BACKEND, &"config_flags", view)
+	if not stale is String or "Stale local" not in stale or state.surfaceHides != hides \
+			or not state.surfaceAligned or not window.transparent_bg:
+		return "Storage kept input or lost the presenting window"
+	session.report.pre_main_check.storage = {"view":view,"retired":true,"legacyIdle":true}
 	return ""
 
 static func _settings_profiles(session, ui) -> String:

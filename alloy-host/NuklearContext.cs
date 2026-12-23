@@ -58,13 +58,39 @@ internal sealed unsafe class NuklearContext : IDisposable
     internal uint Atlas => _atlas;
     internal nuint Queued => nwn_nui_queued(_owner);
 
-    internal static NuklearContext FromEmbeddedFont(ExtenderLog log)
+    internal static NuklearContext FromEmbeddedFont(ExtenderLog log) => new(log, EmbeddedFont(), 16);
+
+    private static byte[] EmbeddedFont()
     {
         using var ttf = typeof(Program).Assembly.GetManifestResourceStream("DejaVuSans")
             ?? throw new InvalidDataException("The NUI font is missing.");
         byte[] font = new byte[checked((int)ttf.Length)];
         ttf.ReadExactly(font);
-        return new NuklearContext(log, font, 16);
+        return font;
+    }
+
+    // CPU input check only. Use real baked glyph metrics and inspect the
+    // Nuklear command queue before clearing it. Never register a GPU source.
+    internal static void CheckLocalInput(Action<nint, Action<bool>> run)
+    {
+        byte[] font = EmbeddedFont();
+        nint owner;
+        fixed (byte* data = font)
+            owner = nwn_nui_bake(data, font.Length, 16, out _, out _, out _);
+        if (owner == 0) throw new InvalidOperationException("Nuklear font bake failed.");
+        try
+        {
+            if (nwn_nui_attach(owner, VkTextures.NewName(), out var input, (nuint)sizeof(Inputs)) == 0 ||
+                input.Context == 0 || input.Clear == 0)
+                throw new InvalidOperationException("Nuklear context creation failed.");
+            run(input.Context, populated =>
+            {
+                if ((nwn_nui_queued(owner) != 0) != populated)
+                    throw new InvalidOperationException("Unexpected local window command queue.");
+                ((delegate* unmanaged[Cdecl]<nint, void>)input.Clear)(input.Context);
+            });
+        }
+        finally { nwn_nui_release(owner); }
     }
 
     internal NuklearContext(ExtenderLog log, ReadOnlySpan<byte> font, float height)

@@ -648,7 +648,20 @@ internal static class NuiInputCheck
         Console.WriteLine("NUI heldpick/heldimage: two admissions, each 2/3, 0/0, 2/3, disconnected.");
     }
 
+    internal static string CheckLocalWindows()
+    {
+        NuklearContext.CheckLocalInput((ctx, finish) => CheckConfig(ctx, 1, 1280, 800, finish));
+        NuklearContext.CheckLocalInput((ctx, finish) => CheckConfig(ctx, 2, 800, 600, finish));
+        return "Local Nuklear input and command queues verified without a display.";
+    }
+
     private static void CheckConfig(VkBackend vk, InstalledScene scene, NuklearContext owner, int view)
+    {
+        if (!GuiPass.Screen(out int width, out int height)) throw new InvalidOperationException("Missing CX screen.");
+        CheckConfig(owner.Live.Context, view, width, height, populated => LiveArea.CheckNuiSubmission(vk, scene, owner, populated));
+    }
+
+    private static void CheckConfig(nint ctx, int view, int width, int height, Action<bool> finish)
     {
         // The two stock Game registrations are local. No JsonWindow or server
         // token participates in changing the draft or requesting cancellation.
@@ -665,9 +678,8 @@ internal static class NuiInputCheck
         });
 
         var window = new ConfigWindow();
-        nint ctx = owner.Live.Context;
         string name = "ConfigWindow/" + view;
-        if (!GuiPass.Screen(out int width, out int height) || nk_window_find(ctx, name) != 0 ||
+        if (nk_window_find(ctx, name) != 0 ||
             window.Flags != 0 || window.Next() != null)
             throw new InvalidOperationException("Inherited a local settings window or event.");
 
@@ -677,7 +689,7 @@ internal static class NuiInputCheck
             nk_input_end(ctx);
             try { window.Draw(ctx, width, height); }
             finally { nk_input_begin(ctx); }
-            LiveArea.CheckNuiSubmission(vk, scene, owner, populated: true);
+            finish(true);
             if ((window.Flags & 1) == 0 || nk_window_find(ctx, name) == 0)
                 throw new InvalidOperationException("Missing native ConfigWindow after submission.");
         }
@@ -716,7 +728,7 @@ internal static class NuiInputCheck
         void RetireInput()
         {
             window.CancelInput(ctx);
-            LiveArea.CheckNuiSubmission(vk, scene, owner, populated: false);
+            finish(false);
             if (window.Flags != 0 || window.BoundsFor(field).W != 0 || window.Next() != null ||
                 nk_input_is_mouse_down(nwn_nui_input(ctx), Left) != 0 || nk_window_find(ctx, name) != 0)
                 throw new InvalidOperationException("The local settings window retained stale input or a native window.");
@@ -725,8 +737,12 @@ internal static class NuiInputCheck
         nk_input_begin(ctx);
         window.Accept(ctx, view, Settings(true));
         Draw();
-        if (window.Next() != null || window.Pointer(ctx, 0, 0, -1, false, 0))
-            throw new InvalidOperationException("Game Options activated on admission or captured an outside hit.");
+        // At 800x600 the window fills the viewport, including the origin.
+        var outer = window.BoundsFor("");
+        if (window.Next() != null || outer.W <= 0 || outer.H <= 0 ||
+            window.Pointer(ctx, (int)outer.X - 1, (int)outer.Y, -1, false, 0) ||
+            !window.Pointer(ctx, (int)outer.X + 1, (int)outer.Y + 1, -1, false, 0))
+            throw new InvalidOperationException("Game Options activated on admission or lost its hit boundary.");
         // Both edges and the next move can arrive before a single UI
         // submission. The later hover must not relocate the search press.
         var search = Point("@search");
@@ -844,6 +860,109 @@ internal static class NuiInputCheck
         Expect("@cancel", JsonValueKind.Null);
         RetireInput();
         Console.WriteLine($"NUI Inspector view={inspectorView} select=1 stale=0 filter=1 export=1 retired=clean");
+
+        // Exercise the local Storage controls without opening a cache or
+        // dispatching a maintenance operation to the application.
+        static string Storage(int revision, bool selected = false, bool confirm = false,
+            bool working = false, bool canClose = true, int progress = -1) => JsonSerializer.Serialize(new {
+            title = "NWSync Storage Manager", covered = false,
+            storage = new {
+                revision, modules = true, servers = true, sort = 0,
+                sortLabels = new[] { "Stale", "Recent", "A-Z", "Z-A" },
+                headers = new[] { "Name/Manifest", "Origin", "Last Played", "Unique Data" },
+                rows = new[] {
+                    new { name = "Installed", origin = "Module", played = "Never", size = "1 KB",
+                        help = "Installed cache", selectable = false, selected = false },
+                    new { name = "Download", origin = "Server", played = "Never", size = "2 KB",
+                        help = "Client cache", selectable = true, selected }
+                },
+                status = "", summary = "3 KB", confirmation = confirm ? "Delete selected manifests?" : "",
+                working, progress, canDelete = selected && !working, canClean = !working, canClose,
+                captions = new { modules = "Modules", servers = "Servers", delete = "Delete selected",
+                    clean = "Housekeeping", close = "Close", confirm = "OK", cancel = "Cancel",
+                    title = "Delete all selected manifests" }
+            }
+        });
+        void Revision(string action, int expected)
+        {
+            if (Expect(action, JsonValueKind.Number).GetInt32() != expected)
+                throw new InvalidOperationException($"Storage action {action} lost its revision.");
+        }
+        window = new ConfigWindow();
+        int storageView = view + 4;
+        name = "ConfigWindow/" + storageView;
+        window.Accept(ctx, storageView, Storage(1));
+        Draw();
+        Click("@row/0");
+        Click("@delete");
+        if (window.Next() != null || window.BoundsFor("@progress").W != 0)
+            throw new InvalidOperationException("Storage accepted an installed row or empty deletion.");
+        Click("@modules");
+        Expect("@modules", JsonValueKind.False);
+        Click("@servers");
+        Expect("@servers", JsonValueKind.False);
+        Click("@sort");
+        Click("@sort/1");
+        Revision("@sort", 1); // Zero-based index, not the persisted sort ID.
+
+        (x, y) = Point("@row/1");
+        if (!window.Pointer(ctx, x, y, Left, true, 0))
+            throw new InvalidOperationException("Missing Storage row capture.");
+        window.Accept(ctx, storageView, Storage(2));
+        Draw();
+        window.Pointer(ctx, x, y, Left, false, 0);
+        Draw();
+        if (window.Next() != null || (window.Flags & 4) != 0)
+            throw new InvalidOperationException("Storage replayed a press on a new manifest list.");
+        Click("@row/1");
+        var row = Expect("@row", JsonValueKind.Object);
+        if (row.GetProperty("index").GetInt32() != 1 || row.GetProperty("revision").GetInt32() != 2 ||
+            !row.GetProperty("selected").GetBoolean())
+            throw new InvalidOperationException("Storage changed the wrong client row.");
+        window.Accept(ctx, storageView, Storage(3, selected: true));
+        Draw();
+        Click("@delete");
+        Revision("@delete", 3);
+        window.Accept(ctx, storageView, Storage(4, selected: true, confirm: true));
+        Draw();
+        if (window.BoundsFor("@row/1").W != 0 || window.BoundsFor("@delete").W != 0)
+            throw new InvalidOperationException("Storage confirmation retained underlying actions.");
+        Click("@cancel");
+        Revision("@cancel", 4);
+        window.Accept(ctx, storageView, Storage(5, selected: true));
+        Draw();
+        Click("@delete");
+        Revision("@delete", 5);
+        window.Accept(ctx, storageView, Storage(6, selected: true, confirm: true));
+        Draw();
+        Click("@confirm");
+        Revision("@confirm", 6);
+        window.Accept(ctx, storageView, Storage(7, working: true, canClose: false));
+        Draw();
+        Click("@cancel");
+        Click("@row/1");
+        if (window.Next() != null) throw new InvalidOperationException("Storage accepted input during deletion.");
+        window.Accept(ctx, storageView, Storage(8));
+        Draw();
+        Click("@clean");
+        Revision("@clean", 8);
+        window.Accept(ctx, storageView, Storage(9, working: true, progress: 25));
+        Draw();
+        Point("@progress");
+        (x, y) = Point("@cancel");
+        if (!window.Pointer(ctx, x, y, Left, true, 0))
+            throw new InvalidOperationException("Missing Storage maintenance Cancel press.");
+        window.Accept(ctx, storageView, Storage(9, working: true, progress: 50));
+        Draw();
+        window.Pointer(ctx, x, y, Left, false, 0);
+        Draw();
+        Revision("@cancel", 9);
+        window.Accept(ctx, storageView, Storage(10));
+        Draw();
+        Click("@cancel");
+        Revision("@cancel", 10);
+        RetireInput();
+        Console.WriteLine($"NUI Storage view={storageView} filters=2 sort=1 row=1 stale=0 confirm=1 progress=1 retired=clean");
         Console.WriteLine($"NUI ConfigWindow view={view} queued-search=1 change=1 disabled=0 covered-reset=0 inherited-press=0 notices=1 cancel=1 retired=clean");
     }
 

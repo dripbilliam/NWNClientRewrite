@@ -644,6 +644,7 @@ async function finish(reason){
     main.video?.legacyIdle&&main.video.cancelled&&main.video.escaped&&main.video.stale&&main.video.unchanged&&
     main.video.rolledBack&&main.video.samples?.length===5&&main.video.samples.every(s=>
      s.owner==null&&s.issued>0&&s.count>0&&s.count===s.lines&&s.vertices>0)&&
+    main.storage?.view>0&&main.storage.legacyIdle&&main.storage.retired&&
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
