@@ -1401,9 +1401,9 @@ func _protocol_disconnected(poll_error: int, reason: String) -> void:
 	fail(reason)
 
 func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
-	# Availability is only a snapshot. A failed get_data can still return a
-	# request-sized buffer. Decode only the bytes a nonblocking read confirms.
-	var requested := mini(available, 1048576)
+	# A connected StreamPeerSocket.poll() infers FIN from readiness and a
+	# separate byte count. Let nonblocking recv distinguish idle from EOF.
+	var requested := clampi(available, 1, 1048576)
 	var began := FrameProfile.begin()
 	var chunk := peer.get_partial_data(requested)
 	if chunk[0] != OK:
@@ -1414,6 +1414,9 @@ func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
 			creation_runtime.event("protocol:read-error", report.protocol_read_error)
 		if not closing: _protocol_disconnected(poll_error, "Local protocol read failed")
 		return false
+	if chunk[1].is_empty():
+		FrameProfile.finish("protocol_read_decode", began)
+		return true
 	var messages := frames.feed(chunk[1])
 	FrameProfile.finish("protocol_read_decode", began)
 	if not frames.failure.is_empty():
@@ -1429,11 +1432,10 @@ func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
 	return true
 
 func _poll_protocol_finish() -> bool:
-	if peer.poll() != OK or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
+	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
 	flush_protocol_output()
 	if protocol_output.failure != OK or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
-	var available := peer.get_available_bytes()
-	return available <= 0 or _receive_protocol_input(available)
+	return _receive_protocol_input(peer.get_available_bytes())
 
 func _profile_tick() -> void:
 	if closing: return
@@ -1443,12 +1445,11 @@ func _profile_tick() -> void:
 	if closing:return
 	if creation_runtime.enabled:creation_runtime.begin_frame(creation_runtime_values())
 	phase_began = FrameProfile.begin()
-	var poll_error:=peer.poll()
+	var poll_error := peer.poll() if peer.get_status() == StreamPeerTCP.STATUS_CONNECTING else OK
 	creation_runtime_phase("frame:poll-after")
 	if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
 		if not authenticated: authenticated=true; send({"kind":"hello","token":ticket.token,"runtimeFeatures":runtime_features_snapshot()}); ticket.clear()
-		var count:=peer.get_available_bytes()
-		if count > 0 and not _receive_protocol_input(count, poll_error): return
+		if not _receive_protocol_input(peer.get_available_bytes(), poll_error): return
 	elif authenticated:
 		_protocol_disconnected(poll_error, "Local protocol session disconnected")
 		return

@@ -45,7 +45,6 @@ func _pair() -> bool:
 func _transfer(bytes: PackedByteArray) -> bool:
 	if _writer.put_data(bytes) != OK: return false
 	for attempt in 1000:
-		peer.poll()
 		if peer.get_available_bytes() >= bytes.size(): return true
 		OS.delay_msec(1)
 	return false
@@ -69,6 +68,8 @@ func _test_live() -> void:
 	_expect(cut > 1 and _transfer(line.slice(0, cut)), "First part of UTF-8 message")
 	_profile_tick()
 	_expect(_deliveries.is_empty() and frames.pending.size() == cut, "Delivered an incomplete UI message")
+	for tick in 8: _profile_tick()
+	_expect(not closing and _deliveries.is_empty() and frames.pending.size() == cut, "Idle socket retired or consumed a partial UTF-8 frame")
 	_expect(_transfer(line.slice(cut) + line + line.slice(0, cut)), "Complete and partial messages")
 	_profile_tick()
 	_expect(_deliveries == ["Étoile", "Étoile"] and frames.pending.size() == cut, "Fragmented UI message lost or duplicated")
@@ -87,10 +88,13 @@ func _test_live() -> void:
 
 func _closed_read() -> bool:
 	_writer.disconnect_from_host()
-	# Read without a preceding poll to exercise a close between availability
-	# and read. A nonblocking socket may have no new data before FIN arrives.
+	# Use production frame and finish handling. A real EOF must come from recv.
 	for attempt in 1000:
-		if not _receive_protocol_input(1): return true
+		if closing:
+			if not _poll_protocol_finish(): return true
+		else:
+			_profile_tick()
+			if closing: return true
 		OS.delay_msec(1)
 	return false
 
@@ -122,6 +126,7 @@ func _test_finish() -> void:
 	closing = true
 	report.failure = "Original failure"
 	_expect(_transfer(prefix) and _poll_protocol_finish(), "Cannot read partial finish")
+	_expect(_poll_protocol_finish() and frames.pending == prefix and not finish_acknowledged, "Idle socket lost partial finish")
 	_expect(_closed_read(), "No read failure on shutdown EOF")
 	_expect(not finish_acknowledged and frames.pending == prefix, "Shutdown accepted a truncated acknowledgement")
 	_expect(report.get("protocol_read_error", {}).get("closing") == true and not report.has("protocol_disconnect"), "Shutdown EOF misclassified as live loss")
