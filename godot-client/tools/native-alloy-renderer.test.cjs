@@ -5,11 +5,12 @@ const path=require('node:path');
 const {runInNewContext}=require('node:vm');
 const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
 
-test('journal and Players messages cannot reenter retired JS services',()=>{
+test('journal, Players and character sheet messages cannot reenter retired JS services',()=>{
  const {validateCommand}=require('./local-protocol.cjs');
  const current={connection:4,areaId:17,generation:3};
- for(const kind of ['journal-open','journal-close','journal-page','players-open','players-close','players-attitude']){
-  assert.throws(()=>validateCommand({...current,kind,viewId:1,entryId:1,likes:true,page:3},current),/Unsupported native command/);
+ for(const kind of ['journal-open','journal-close','journal-page','players-open','players-close','players-attitude',
+  'sheet-open','sheet-page','sheet-close','sheet-assign']){
+  assert.throws(()=>validateCommand({...current,kind,viewId:1,entryId:1,likes:true,page:1,index:0},current),/Unsupported native command/,kind);
  }
 });
 
@@ -21,12 +22,10 @@ test('retired Godot spellbook messages cannot reach shortcut or preparation hand
   'book-inspect','book-activate','book-prepare','book-clear','quickbar-assign']){
   assert.throws(()=>validateCommand({...input,kind},current),/Unsupported native command/,kind);
  }
- for(const kind of ['sheet-assign','inventory-shortcut']){
-  const message={...input,kind};
-  assert.equal(validateCommand(message,current),message);
-  assert.throws(()=>validateCommand({...message,entryId:-1},current));
-  assert.throws(()=>validateCommand({...message,index:36},current));
- }
+ const message={...input,kind:'inventory-shortcut'};
+ assert.equal(validateCommand(message,current),message);
+ assert.throws(()=>validateCommand({...message,entryId:-1},current));
+ assert.throws(()=>validateCommand({...message,index:36},current));
 });
 
 const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');

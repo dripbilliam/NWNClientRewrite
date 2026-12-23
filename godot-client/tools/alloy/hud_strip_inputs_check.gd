@@ -250,7 +250,7 @@ func _shared_inputs() -> void:
 	var players = preload("res://systems/server_players.gd").new()
 	for panel in [sheet, journal, players]:
 		ui.controls.add_child(panel)
-	sheet.setup("", true)
+	sheet.setup("")
 	var scratch := DirAccess.create_temp("alloy-journal-inputs")
 	if not _check(scratch != null, "Journal scratch directory"): return
 	journal.setup(scratch.get_current_dir().path_join("layout.cfg"))
@@ -259,10 +259,31 @@ func _shared_inputs() -> void:
 			and journal.alloy_inputs.get_parent() == journal and journal.tabs.size() == 4,
 			"Journal did not start with input-only tabs")
 	var skin = preload("res://systems/native_character_sheet_frame.gd").new()
-	skin.panel = sheet
+	desktop.sheet = sheet
+	desktop.sheet_frame = skin
+	skin.configure(desktop, false)
 	skin.stage = sheet.alloy_inputs
-	var header = preload("res://tools/alloy/cx_character_header.gd").new(desktop)
+	var header = skin.alloy_header
 	header.attach(skin)
+	var small: String = skin.detail_font
+	skin.set_large_dialog_font(true)
+	_check("assets" not in skin and "selection_timings" not in sheet and sheet.window_column == null
+			and header.view == -1 and skin.detail_font != small and sheet.tabs.size() == 3,
+			"Character sheet created retired widgets or lost the dialog font setting")
+	skin.set_large_dialog_font(false)
+	sheet.open()
+	sheet.receive({"kind":"sheet-view", "viewId":11, "page":1, "model":{"identity":"local"},
+			"entries":[{"entryId":5, "id":19, "canDrag":true}]})
+	sheet.render()
+	_check(not sheet.visible and skin.selection_snapshot().is_empty() and sheet.entry_data.is_empty()
+			and not sheet.can_drag({"viewId":11,"entryId":5}), "Sheet accepted a record without a CX view")
+	sheet.selected["1"] = 19
+	sheet.scrolls["1"] = 4
+	header._press(2)
+	sheet.receive({"kind":"sheet-view", "viewId":12, "page":1, "model":{"identity":"other"}, "entries":[]})
+	_check(sheet.selected.is_empty() and sheet.scrolls.is_empty() and header._pressed == -1,
+			"New subject inherited a selection, scroll or press")
+	sheet.reset()
 	var log_skin = preload("res://systems/native_journal_frame.gd").new()
 	desktop.journal = journal
 	desktop.journal_frame = log_skin
@@ -284,6 +305,10 @@ func _shared_inputs() -> void:
 		_check(is_instance_valid(control) and control.get_class() == "BaseButton"
 				and control.get_child_count(true) == 0 and control.hit.is_valid(), "Legacy shared widget")
 	details.close()
+	skin.close()
+	_check(sheet.native_skin == null and header._buttons.is_empty(), "Sheet input survived teardown")
+	desktop.sheet = null
+	desktop.sheet_frame = null
 	_journal_inputs(journal, log_skin)
 	_players_inputs(players, roster_skin)
 	for panel in [sheet, journal, players]: panel.free()

@@ -1620,7 +1620,7 @@ func _profile_tick() -> void:
 			phase_began = FrameProfile.begin()
 			observation.ui_startup = gameplay_ui.startup_snapshot() if is_instance_valid(gameplay_ui) else {}
 			observation.protocol_output = protocol_output.snapshot()
-			observation.record_selection = gameplay_ui.desktop.sheet.selection_timings.duplicate() if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) else {}
+			observation.record_selection = gameplay_ui.desktop.sheet_frame.selection_snapshot() if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) and is_instance_valid(gameplay_ui.desktop.sheet_frame) else {}
 			observation.controlledDistance = maximum_distance
 			if not _alloy_functional_check:
 				observation.fps = Engine.get_frames_per_second()

@@ -119,17 +119,12 @@ function validateCommand(message,current){
  }else if(['map-open','map-close'].includes(message.kind)){
  }else if(['inventory-open','inventory-close'].includes(message.kind)){
   if(message.windowOnly!==undefined&&(message.kind!=='inventory-open'||message.windowOnly!==true||message.inventoryRole!==undefined&&message.inventoryRole!=='primary'))throw Error('Invalid native inventory visibility refresh');
- }else if(message.kind==='sheet-close'){
  }else if(['level-open','level-cancel'].includes(message.kind)){
  }else if(['level-page','level-control','level-submit'].includes(message.kind)){
   if(!serial(message.viewId))throw Error('Invalid native level-up view');
   if(message.kind==='level-page'&&(!Number.isInteger(message.step)||message.step<0||message.step>6))throw Error('Invalid native level-up page');
   if(message.kind==='level-control'&&!serial(message.controlId))throw Error('Invalid native level-up control');
   if(message.texts!==undefined&&(!Array.isArray(message.texts)||message.texts.length>4||message.texts.some(v=>!serial(v.controlId)||typeof v.value!=='string'||v.value.length>128)))throw Error('Invalid native level-up text fields');
- }else if(['sheet-open','sheet-page','sheet-assign'].includes(message.kind)){
-  if(message.kind!=='sheet-open'&&!serial(message.viewId))throw Error('Invalid native character record view');
-  if(message.kind==='sheet-assign'){entry();shortcut();}
-  else if(!Number.isInteger(message.page)||message.page<0||message.page>2)throw Error('Invalid native character record page');
  }else if(message.kind==='inventory-store'){
   if(!serial(message.viewId)||!['close','panel','page','buy','sell','identify'].includes(message.operation))throw Error('Invalid native store request');
   if(['buy','sell','identify'].includes(message.operation)&&!serial(message.entryId))throw Error('Invalid native store item');

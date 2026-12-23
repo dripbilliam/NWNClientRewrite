@@ -175,8 +175,11 @@ func page(window: Window, desktop, current: Variant, epoch: int, button: Callabl
 func retired(desktop, current: Variant, epoch: int, withdrawn: bool) -> String:
 	var panel = desktop.sheet
 	if current != null or panel.visible or panel.wanted or desktop.sheet_frame.alloy_view >= 0: return ""
+	var header = desktop.sheet_frame.alloy_header
 	if desktop.actor_id != proof.actor or desktop.current_sheet_target() != null or not desktop.sheet_context.is_empty() \
-			or not panel.entry_nodes.is_empty() or not panel.image_nodes.is_empty() or desktop.quick_bindings != _shortcuts:
+			or not panel.entry_nodes.is_empty() or "image_nodes" in panel or desktop.quick_bindings != _shortcuts \
+			or header._record >= 0 or header._subject >= 0 or header._pixel.is_valid() \
+			or header.rows != null or header.description != null or header.details != null:
 		return "The retired associate retained a gameplay or rendering owner"
 	for sample in proof.pages:
 		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_pick", epoch, int(sample.view), 0, 0)
@@ -186,10 +189,7 @@ func retired(desktop, current: Variant, epoch: int, withdrawn: bool) -> String:
 		return ""
 	if desktop.open_character_record(proof.target) or panel.wanted or not _watch.sheetArt.requests.is_empty():
 		return "The withdrawn creature reopened or requested Godot artwork"
-	for art in [desktop.sheet_frame.frame.art, desktop.art]:
-		art.binding_requested.disconnect(art.get_meta(&"sheet_check_watch"))
-		art.remove_meta(&"sheet_check_watch")
-	panel.remove_meta(&"sheet_art_proof")
+	Check.stop_observing(desktop)
 	proof.protected = true
 	proof.stale = true
 	proof.retired = true

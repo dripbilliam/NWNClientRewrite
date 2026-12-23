@@ -9,13 +9,22 @@ const ABILITY_LABELS := {"str":"lstrength", "dex":"ldexterity", "con":"lconstitu
 		"int":"lintelligence", "wis":"lwisdom", "cha":"lcharisma"}
 const BUTTONS := ["ctl_btn_x", "ctl_chr_btn_tab1", "ctl_chr_btn_tab2", "ctl_chr_btn_tab3", "ctl_chrsht_resiz"]
 
-# The same raster may already belong to a different window. Observe bind()
-# before the pin click so even an immediate shared-cache hit is visible.
+# Watch both shared caches directly. A sheet request can bind an existing
+# inventory or desktop image without issuing a new resource job.
+static func _art_owners(desktop) -> Array:
+	return [desktop.owner_ui.inventory.frame_skin.art, desktop.art]
+
+static func stop_observing(desktop) -> void:
+	for art in _art_owners(desktop):
+		art.binding_requested.disconnect(art.get_meta(&"sheet_check_watch"))
+		art.remove_meta(&"sheet_check_watch")
+	desktop.sheet.remove_meta(&"sheet_art_proof")
+
 static func observe(desktop, visit: Dictionary) -> void:
 	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
 	var watch := {"portrait":portrait, "existing":[], "requests":[]}
 	visit.sheetArt = watch
-	for art in [desktop.sheet_frame.frame.art, desktop.art]:
+	for art in _art_owners(desktop):
 		var image: Texture2D = art.textures.get(portrait)
 		watch.existing.append(str(image.get_instance_id()) if image != null else "")
 		var event := func(key: String):
@@ -32,31 +41,26 @@ static func _godot_clear(desktop, portrait: String) -> String:
 	var frame = desktop.sheet_frame
 	var sheet = desktop.sheet
 	var level: BaseButton = sheet.level_button
-	if not frame.prewarmed_page_keys.is_empty() or not frame.image_requests.is_empty() \
-			or sheet.description != null or not sheet.displayed_description.is_empty() \
-			or sheet.active_scrolls.has("description") or frame.resizable_scrolls.has("description") \
-			or not sheet.find_children("*", "RichTextLabel", true, false).is_empty():
-		return "Godot prepared a sheet background, description or text scroll"
-	if frame.detail_fonts != null or sheet.active_scrolls.has("details") or frame.resizable_scrolls.has("details"):
-		return "The old Godot character detail font or scroll container is still active"
-	if not frame.icon_warm_targets.is_empty() or level.visible or level.get_class() != "BaseButton" or level.get_child_count(true) != 0 \
-			or frame.frame.button_geometry.has(level.get_instance_id()):
-		return "Godot still prepared character icons or a level control"
-	for key in sheet.image_nodes:
-		if key == "portrait" or key.begins_with("ability:"):
-			return "Godot still bound the character image " + key
-	if frame.assets != null or frame.page_root != null or not frame.models.is_empty() or not frame.jobs.is_empty() \
-			or not frame.definition.get("models", {}).is_empty() or not frame.labels.is_empty() or not frame.bars.is_empty() \
-			or not sheet.active_scrolls.is_empty() or not frame.resizable_scrolls.is_empty() \
-			or not frame.current_icon_bindings().is_empty() or not sheet.image_nodes.is_empty() \
-			or not sheet.find_children("*", "ScrollContainer", true, false).is_empty():
-		return "Character page still has Godot model, caption, image or scroll owners"
-	# Check both art owners. The painter loaded the frame and prewarmed
-	# abilities, whereas the desktop bound the actual portrait and icons.
+	if sheet.native_skin != frame or frame.alloy_header.desktop != desktop \
+			or sheet.has_signal("rendered") or desktop.has_method("bind_sheet_art"):
+		return "Wrong sheet input owner or a second artwork publisher"
+	for field in ["body", "notice", "description", "displayed_description", "active_scrolls", "image_nodes", "selection_timings"]:
+		if field in sheet: return "Retired character sheet widget or state: " + field
+	for field in ["frame", "detail_fonts", "assets", "models", "jobs", "backdrop", "page_root", "bars",
+			"labels", "resizable_scrolls", "image_requests", "icon_catalog", "ui_assets", "icon_warm_targets", "prewarmed_page_keys"]:
+		if field in frame: return "Retired character sheet artwork owner: " + field
+	if frame.definition.has("models") or frame.has_method("current_icon_bindings") or frame.has_method("prepared"):
+		return "Godot still owns character page models or icon preparation"
+	for type in ["Button", "Label", "RichTextLabel", "TextureRect", "ColorRect", "ScrollContainer"]:
+		if not sheet.find_children("*", type, true, false).is_empty(): return "Unexpected character sheet widget: " + type
+	if level.visible or level.get_class() != "BaseButton" or level.get_child_count(true) != 0 \
+			or level.get_parent() != sheet.alloy_inputs or level.slot != 8 or not level.hit.is_valid() \
+			or desktop.owner_ui.inventory.frame_skin.button_geometry.has(level.get_instance_id()):
+		return "Godot still prepared a level control or CX lost its input"
 	var watch: Dictionary = sheet.get_meta(&"sheet_art_proof")
 	if watch.portrait != portrait or not watch.requests.is_empty(): return "Unexpected Godot sheet bindings " + str(watch)
-	var keys: Array = frame.prewarmed_page_keys.duplicate()
-	var owners := [frame.frame.art, desktop.art]
+	var keys: Array = []
+	var owners := _art_owners(desktop)
 	for index in owners.size():
 		var art = owners[index]
 		var image: Texture2D = art.textures.get(portrait)
@@ -83,7 +87,7 @@ static func _details(desktop, body: Dictionary) -> String:
 	if owner == null or not owner.body.is_visible_in_tree() or not owner.bar.is_visible_in_tree() \
 			or not owner.bar.alloy_input or not owner.bar.alloy_bounds_ready or owner.bar.range_control.visible \
 			or owner.bar.rail != null or owner.bar.thumb != null or owner.bar.scroll != null \
-			or not frame.bars.is_empty() or not panel.active_scrolls.is_empty() \
+			or owner.body.get_parent() != frame.stage or owner.bar.get_parent() != frame.stage \
 			or not panel.find_children("*", "RichTextLabel", true, false).is_empty():
 		return "Character detail controls are missing or still use Godot text/scroll rendering"
 	var native: Variant = body.get("details")
@@ -143,7 +147,8 @@ static func _list_controls(desktop, current: Dictionary) -> String:
 		var control = panel.entry_nodes.get(i)
 		if not row.description is PackedByteArray or not is_instance_valid(control) or not control.current() \
 				or control.get_parent() != list.body or control.entry_id != i or control.get_child_count(true) != 0 \
-				or control.get_class() != "BaseButton" or frame.frame.button_geometry.has(control.get_instance_id()):
+				or control.get_class() != "BaseButton" or control.slot != 32 + i or not control.hit.is_valid() \
+				or desktop.owner_ui.inventory.frame_skin.button_geometry.has(control.get_instance_id()):
 			return "Invalid row input or duplicate Godot rendering at entry " + str(i)
 		var icon := str(row.icon).to_lower()
 		var amount := str(int(row.value)) if current.page == 1 else ""
@@ -645,7 +650,7 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 			or frame.stage != sheet.alloy_inputs or not frame.stage.is_visible_in_tree():
 		return "Invalid CX character sheet owner, title or page " + str(current)
 	if sheet.window_column != null or sheet.heading != null or sheet.title_bar != null \
-			or sheet.body != null or sheet.notice != null or sheet.content != null:
+			or "body" in sheet or "notice" in sheet or sheet.content != null:
 		return "The generic Godot character record widgets are still installed"
 	if current.buttons.size() != BUTTONS.size() or sheet.tabs.size() != 3:
 		return "Incomplete character sheet controls"
@@ -664,7 +669,8 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 			return "Wrong native character sheet tab state " + str(node)
 		var control: BaseButton = controls[index]
 		if not control.is_visible_in_tree() or control.get_class() != "BaseButton" or control.get_child_count(true) != 0 \
-				or frame.frame.button_geometry.has(control.get_instance_id()):
+				or control.get_parent() != frame.stage or control.slot != index or not control.hit.is_valid() \
+				or desktop.owner_ui.inventory.frame_skin.button_geometry.has(control.get_instance_id()):
 			return "Godot still owns artwork for " + node.model
 	return _statistics(desktop, current)
 
@@ -956,7 +962,9 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 				or session._alloy_renderer.stats().characterSheet != null:
 			return "CX character sheet retained a client or native owner after close"
 		proof.closed = true
-		if desktop.sheet_frame.alloy_header.rows != null or not desktop.sheet.entry_nodes.is_empty() \
+		var header = desktop.sheet_frame.alloy_header
+		if header._record >= 0 or header._subject >= 0 or header._pixel.is_valid() \
+				or header.rows != null or not desktop.sheet.entry_nodes.is_empty() \
 				or not proof.entries.any(func(row): return not row.rowInput.wheel.is_empty()):
 			return "Character row inputs remained active or no disclosed list overflowed"
 		if desktop.sheet_frame.alloy_header.description != null or not proof.entries.any(func(row): return not row.scroll.is_empty()):
@@ -980,10 +988,7 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 		if not refused is String or refused.is_empty() or session._alloy_renderer.stats().characterSheet != null \
 				or desktop.sheet.wanted or desktop.sheet.visible:
 			return "A retired view accepted another character page or reopened the sheet"
-		for art in [desktop.sheet_frame.frame.art, desktop.art]:
-			art.binding_requested.disconnect(art.get_meta(&"sheet_check_watch"))
-			art.remove_meta(&"sheet_check_watch")
-		desktop.sheet.remove_meta(&"sheet_art_proof")
+		stop_observing(desktop)
 		if not visit.sheetArt.requests.is_empty(): return "Godot requested sheet art during close"
 		proof.staleCharacter = true
 		proof.detached = true
