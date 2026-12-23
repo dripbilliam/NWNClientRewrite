@@ -191,14 +191,14 @@ func escape_profile() -> bool:
 	return true
 
 func _scope_current() -> bool:
-	if not visible or not art_ready() or not _browser.visible or not _browser.wanted or _browser.join_handoff_pending: return false
+	if not visible or not art_ready() or not _browser.is_inside_tree() or not _browser.wanted or _browser.join_handoff_pending: return false
 	var state: Dictionary = _browser.state
 	# An opening failure precedes the first service receipt. Only its OK
 	# notice may own input here. No list or player editor is admitted.
 	if _browser.view_id < 0:
 		return role == NOTICE and _browser.opening_failed and _browser.profile_dialog.external_notice \
-				and _browser.modal_shield.visible and scope == [_browser.connection, _browser.view_id]
-	if scope != [_browser.connection, _browser.view_id] or not _browser.modal_shield.visible \
+				and _browser.modal_active and scope == [_browser.connection, _browser.view_id]
+	if scope != [_browser.connection, _browser.view_id] or not _browser.modal_active \
 			or state.get("kind") != "browser-view" or int(state.get("connection", -1)) != _browser.connection \
 			or int(state.get("viewId", -1)) != _browser.view_id: return false
 	return true
@@ -214,7 +214,7 @@ func is_current() -> bool:
 		return is_instance_valid(profile) and profile.notice == self and profile.visible and profile.scope == scope
 	return _browser.direct_dialog == self and _browser.entry_stage == "direct" \
 			and state.get("canJoin", false) and not state.get("busy", false) \
-			and _browser.pending_dialog.is_empty() and not _browser.profile_dialog.visible \
+			and not _browser.profile_dialog.visible \
 			and not _browser.filter_dialog.visible and not _browser.password_dialog.visible
 
 func is_visible_in_tree() -> bool:

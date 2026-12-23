@@ -155,7 +155,7 @@ func source_child_requested(tag: String,value_ticket: Array) -> void:
 		_attach_creation_voice(player)
 		tail=preload("res://systems/native_creation_tail.gd").new()
 		add_child(tail)
-		tail.configure(self,menu.painter,menu.text,menu.catalog,menu.cache_path)
+		tail.configure(self,null,menu.text,menu.catalog,menu.cache_path)
 	if is_instance_valid(tail):tail.open(value_ticket)
 func stage_source() -> void:
 	if not is_instance_valid(source_frontend): return

@@ -5,7 +5,7 @@ import path from 'node:path';
 const maximumDirectoryEntries = 4096;
 const maximumObservedAssets = 512;
 const debounceMilliseconds = 180;
-const acceptedAsset = process.argv.includes('--alloy-renderer')
+const acceptedAsset = !process.argv.includes('--native-headless')
   ? /^[a-z0-9_-]{1,32}\.(?:tga|dds|ktx|mdl|wok|mtr|txi|ttf)$/i
   : /^[a-z0-9_-]{1,32}\.(?:tga|dds|ktx|mdl|mtr|txi|ttf)$/i;
 

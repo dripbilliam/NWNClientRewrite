@@ -25,8 +25,8 @@ func run(session, ui) -> void:
 	if not session.closing: failure = "Installed CX movie playback did not reach pre_main"
 
 func _legacy_idle() -> bool:
-	return _movie.alloy and not _movie.visible and _movie.mouse_filter == Control.MOUSE_FILTER_IGNORE \
-		and _movie.surface == null and _movie.picture == null and _movie.get_child_count() == 0
+	return not _movie is CanvasItem and not "surface" in _movie and not "picture" in _movie \
+		and _movie.get_child_count() == 0
 
 func _enabled() -> bool:
 	return _client.render_settings.movies_enabled and _client.render_settings.intro_movie_enabled

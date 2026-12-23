@@ -13,7 +13,7 @@ const trial=[...normal,'--alloy-renderer','--alloy-live-trial'];
 // Exercise just the real option guards and forwarding without launching a client.
 function forwarded(argv,portableData=null){
  validateHostOptions(argv);
- const guard=host.match(/const localOnly=process\.argv\.includes\('--local-only'\);[\s\S]*?if\(denseRendererTrial\)\{[\s\S]*?\n\}/);
+ const guard=host.match(/const localOnly=process\.argv\.includes\('--local-only'\);[\s\S]*?if\(alloyLiveTrial\)\{[\s\S]*?\n\}/);
  const forward=host.match(/if\(alloyRenderer\)nativeArgs\.push\('--alloy-renderer'\);\s*if\(alloyLiveTrial\)nativeArgs\.push\('--alloy-live-check'\);/);
  const separator=host.indexOf("'res://native_session_world.gd']:[]),'--'");
  assert.ok(guard&&forward&&separator>=0&&forward.index>separator&&forward.index<host.indexOf('launchArgs=nativeArgs'));
@@ -27,32 +27,36 @@ function forwarded(argv,portableData=null){
  return nativeArgs;
 }
 
-test('Alloy builds only on request and prefers a secondary display for the owned smoke test',()=>{
+test('Every graphical launch prepares Alloy and prefers a secondary display',()=>{
  assert.match(join,/\[switch\]\$AlloyRenderer\b/);
  assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);
- assert.match(join,/if\(\$AlloyRenderer\)\{\s*if\(-not \$serverNuiTrial\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/build\.ps1'\)\s*& \(Join-Path \$PSScriptRoot 'tools\/alloy\/ensure-alloy\.ps1'\)\s*\}\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
- assert.match(join,/if\(\$DenseRendererCheck -or \$AlloyLiveCheck\)\{[\s\S]*?\$Server -cne '127\.0\.0\.1:5123'[\s\S]*?\$denseOwners\.Count -ne 1[\s\S]*?Loading Module: DensePerf/);
+ assert.match(join,/if\(-not \$Headless\)\{\s*if\(-not \$serverNuiTrial\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/build\.ps1'\)\s*& \(Join-Path \$PSScriptRoot 'tools\/alloy\/ensure-alloy\.ps1'\)\s*\}\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
+ assert.match(join,/if\(\$AlloyLiveCheck\)\{[\s\S]*?\$Server -cne '127\.0\.0\.1:5123'[\s\S]*?\$denseOwners\.Count -ne 1[\s\S]*?Loading Module: DensePerf/);
  assert.match(join,/if\(\$AlloyLiveCheck\)\{\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)/);
  assert.match(join,/if\(\$nativeSecondaryScreen-ge0\).*'--native-screen='/);
- assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)policy\.allowed\.delete\('127\.0\.0\.1:5121'\)/);
- assert.match(host,/if\(!loginTrial&&\(localCheck\|\|menuCheck\|\|denseRendererTrial\|\|alloyLiveTrial\)\)nativeArgs\.push\('--lobby-preferences='/);
+ assert.match(host,/alloyLiveTrial\)policy\.allowed\.delete\('127\.0\.0\.1:5121'\)/);
+ assert.match(host,/if\(!loginTrial&&\(localCheck\|\|menuCheck\|\|alloyLiveTrial\)\)nativeArgs\.push\('--lobby-preferences='/);
 });
 
 test('Alloy and its live check use the font-enabled client and retain normal gameplay flags',()=>{
- assert.deepEqual(forwarded(normal),[]);
+ assert.deepEqual(forwarded(normal),['--alloy-renderer']);
+ assert.deepEqual(forwarded(normal,'portable'),['--alloy-renderer']);
+ assert.deepEqual(forwarded(['--menu-check']),['--alloy-renderer']);
+ assert.deepEqual(forwarded(['--native-headless']),[]);
+ assert.deepEqual(forwarded(['--native-headless','--native-runtime=editor']),[]);
  assert.deepEqual(forwarded(['--alloy-renderer']),['--alloy-renderer']);
  assert.deepEqual(forwarded(trial),['--alloy-renderer','--alloy-live-check']);
  assert.deepEqual(forwarded([...trial,'--native-shadow-lights=4','--detailed-profiling=on']),forwarded(trial));
  const gui=require('./alloy/gui-runtime.json'),base=resolvePerformanceOptions(normal);
- assert.equal(base.renderCore.engineSha256,gui.baseSha256);
+ assert.equal(base.renderCore.engineSha256,gui.sha256);
  assert.notEqual(gui.sha256,gui.baseSha256);
- const expected={...base,renderCore:{...base.renderCore,engineSha256:gui.sha256}};
- assert.deepEqual(resolvePerformanceOptions(trial),expected);
- assert.deepEqual(resolvePerformanceOptions([...normal,'--alloy-renderer']),expected);
+ assert.deepEqual(resolvePerformanceOptions(trial),base);
+ assert.deepEqual(resolvePerformanceOptions([...normal,'--alloy-renderer']),base);
  const menu=resolvePerformanceOptions(['--menu-check','--alloy-renderer']);
  assert.equal(menu.runtime,'verified-native');
  assert.equal(menu.renderCore.enabled,false);
- assert.equal(resolvePerformanceOptions(['--menu-check']).runtime,'standard');
+ assert.deepEqual(resolvePerformanceOptions(['--menu-check']),menu);
+ assert.equal(resolvePerformanceOptions(['--menu-check','--native-headless']).runtime,'standard');
  for(const option of ['--alloy-renderer','--alloy-live-trial']){
   assert.throws(()=>forwarded([...trial,option]),/Repeated/);
   assert.throws(()=>forwarded([option+'=true']),/bare switch/);
@@ -61,10 +65,12 @@ test('Alloy and its live check use the font-enabled client and retain normal gam
 });
 
 test('Alloy refuses mixed renderers and headless, and its smoke check is loopback-only',()=>{
- for(const option of ['--custom-renderer','--native-headless','--dense-renderer-trial'])
-  assert.throws(()=>forwarded(['--alloy-renderer',option]),/Alloy requires/);
+ assert.throws(()=>forwarded(['--alloy-renderer','--native-headless']),/Alloy requires/);
+ for(const option of ['--performance-runtime=standard','--native-runtime=editor','--native-runtime=release'])
+  assert.throws(()=>forwarded([option]),/Alloy requires/);
  assert.deepEqual(forwarded(trial.filter(arg=>!arg.startsWith('--native-screen='))),forwarded(trial));
- for(const required of [...normal.slice(0,2),'--alloy-renderer'])
+ assert.deepEqual(forwarded(trial.filter(arg=>arg!=='--alloy-renderer')),forwarded(trial));
+ for(const required of normal.slice(0,2))
   assert.throws(()=>forwarded(trial.filter(arg=>arg!==required)),/Alloy live check/);
  const isolated=trial.map(arg=>arg.startsWith('--server=')?'--server=127.0.0.1:5135':arg);
  assert.deepEqual(forwarded(isolated),forwarded(trial));

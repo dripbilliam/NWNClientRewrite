@@ -15,8 +15,7 @@ func bind(session) -> void:
 
 func _opened(panel, owner: int, epoch: int) -> void:
 	if not failure.is_empty(): return
-	if not panel.alloy or panel.veil != null or panel.image != null or panel.heading != null \
-			or panel.back != null or panel._badge != null or not panel.art_key.is_empty() or panel.get_child_count() != 0:
+	if panel.get_class() != "Node" or panel.get_child_count(true) != 0:
 		failure = "Godot controls or artwork still active on an Alloy load"
 		return
 	var state: Dictionary = _renderer.stats()
@@ -43,8 +42,7 @@ func _opened(panel, owner: int, epoch: int) -> void:
 
 func _observe(panel, owner: int, epoch: int, world: bool, ready: bool) -> void:
 	if not failure.is_empty(): return
-	if not panel.alloy or panel.veil != null or panel.image != null or panel.heading != null \
-			or panel.back != null or panel._badge != null or not panel.art_key.is_empty() or panel.get_child_count() != 0:
+	if panel.get_class() != "Node" or panel.get_child_count(true) != 0:
 		failure = "Godot controls or artwork still active on an Alloy load"
 		return
 	if panel.has_opaque_loading_cover(epoch) != (ready and not panel.compact and panel.error.is_empty()):

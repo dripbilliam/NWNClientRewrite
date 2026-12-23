@@ -97,9 +97,9 @@ func set_view(state: Dictionary) -> void:
 
 func is_current() -> bool:
 	if not visible or not art_ready() or _browser.native_browser != self or not _browser.wanted \
-			or not _browser.visible or not _browser.entry_context or _browser.entry_stage != "browser" \
+			or not _browser.is_inside_tree() or not _browser.entry_context or _browser.entry_stage != "browser" \
 			or _browser.join_handoff_pending or _browser.profile_first or _browser.details_wanted \
-			or _browser.modal_shield.visible or not _browser.pending_dialog.is_empty(): return false
+			or _browser.modal_active: return false
 	var state: Dictionary = _browser.state
 	return _browser.view_id >= 0 and scope == [_browser.connection, _browser.view_id] \
 			and state.get("kind") == "browser-view" and state.get("tab") == active_tab \

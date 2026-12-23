@@ -14,8 +14,8 @@ func bind(session, mode: String) -> void:
 
 func _presented(splash, view: int, menu_shown: bool) -> void:
 	if not failure.is_empty(): return
-	if not splash.alloy or splash.artwork != null or splash.painter != null or splash.get_child_count() != 0 \
-			or splash.visible or splash.mouse_filter != Control.MOUSE_FILTER_IGNORE or not splash.is_native_active():
+	if splash is CanvasItem or "artwork" in splash or "painter" in splash or splash.get_child_count() != 0 \
+			or not splash.is_native_active():
 		failure = "Legacy startup artwork or input still active"
 		return
 	if data.get("released",false):

@@ -128,7 +128,8 @@ async function main() {
  if (args.has('--import-existing')) return importExisting();
  const manifest = JSON.parse(await fs.readFile(path.join(bundle, 'manifest.json'), 'utf8'));
  const runtime = manifest?.runtime;
- if (runtime !== 'verified-native' && runtime !== 'standard') throw Error('The portable bundle does not declare a supported engine runtime.');
+ if (runtime !== 'verified-native' || manifest.renderer !== 'alloy' || manifest.engine !== require('./alloy/gui-runtime.json').sha256)
+  throw Error('This preview requires the verified Alloy bundle. The old renderer is unavailable.');
  const config = path.join(data, 'config');
  const [install, userDirectory] = (await fs.readFile(path.join(config, 'folders.txt'), 'utf8')).split(/\r?\n/);
  if (!path.isAbsolute(install ?? '') || !path.isAbsolute(userDirectory ?? '')) throw Error('Set the game and Documents folders in the launcher.');
@@ -152,7 +153,7 @@ async function main() {
  const run = 'portable-' + randomUUID();
  const flags = ['--performance-runtime=' + runtime];
  if (process.argv.includes('--menu-smoke')) flags.push('--native-headless', '--startup-feature-check');
- else flags.push('--public-servers');
+ else flags.push('--public-servers', '--alloy-renderer');
  const log = await fs.open(path.join(logs, run + '.host.log'), 'wx');
  try {
   const env = {

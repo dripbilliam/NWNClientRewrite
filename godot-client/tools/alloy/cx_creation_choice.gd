@@ -132,7 +132,7 @@ func _owns_ticket() -> bool:
 			or not is_instance_valid(_session.gameplay_ui) or _session.gameplay_ui != _creator.ui \
 			or _creator.ui.closed or _creator.ui.creator != _creator: return false
 	var lobby = _session.character_lobby
-	return is_instance_valid(lobby) and lobby.alloy and lobby.connection == _creator.connection \
+	return is_instance_valid(lobby) and lobby.connection == _creator.connection \
 			and lobby.state.get("connected", false) and lobby.state.get("phase") in ["character-selection", "character-rejected"]
 
 func is_current() -> bool:

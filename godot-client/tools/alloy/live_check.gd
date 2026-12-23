@@ -97,7 +97,7 @@ func _inspect_canvas() -> void:
 			RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME) != 0
 	if step == "menu mouse overlay" and stages[step]:
 		var ui = session.render_menu.pregame
-		result.activeControls = [ui.page, ui.main.presented, is_instance_valid(ui.status), is_instance_valid(ui.icon_loading_bar)]
+		result.activeControls = [ui.page, ui.main.presented, "status" in ui, "icon_loading_bar" in ui]
 		for node in root.find_children("*","CanvasItem",true,false):
 			if node.is_visible_in_tree() and node.get_viewport() == root: result.activeControls.append(node.get_class())
 
@@ -110,8 +110,8 @@ func _ready() -> void:
 	if not OS.get_environment("NWNANALOG_ALLOY_RASTER_CHECK").is_empty():
 		# Select the diagnostic before the standalone runtime starts.
 		OS.set_environment("NWNANALOG_ALLOY_TRACE_TEXTURE", "wspsc_031_s")
-	if session.label != null or is_instance_valid(session.native_output) or is_instance_valid(session.material_prewarm) \
-			or session.model_pipeline_warmup != null or session.glow_pipeline_warmup != null \
+	if "label" in session or is_instance_valid(session.native_output) or "material_prewarm" in session \
+			or "model_pipeline_warmup" in session or "glow_pipeline_warmup" in session \
 			or session.render_pool.native_lighting or session.render_pool.native_surface_output:
 		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
@@ -357,7 +357,7 @@ func _tools_trial(ui) -> bool:
 	var before: Dictionary = session._alloy_renderer.stats()
 	var current: Dictionary = before.preMain
 	var button: Dictionary = current.controls[6]
-	if is_instance_valid(ui.client_tools_button) or button.tag.to_lower() != "reponewsbutton" or button.caption != "Client Tools" or not button.enabled \
+	if "client_tools_button" in ui or button.tag.to_lower() != "reponewsbutton" or button.caption != "Client Tools" or not button.enabled \
 			or button.visibleCaption != button.caption or button.vertices <= 0 or button.recipe < 0 or current.issued < 1:
 		_fail("Client Tools did not reach the installed CX main menu")
 		return false
@@ -1283,7 +1283,7 @@ func _observe_transfer() -> void:
 	var unavailable := phase == "resources-unavailable"
 	if phase != "resources" and not unavailable: return
 	var status = lobby.connect_status
-	if is_instance_valid(lobby.native_wait) or is_instance_valid(lobby.panel):
+	if lobby.get_class() != "Node" or not lobby.find_children("*", "Control", true, false).is_empty():
 		_fail("Godot still owns resource transfer")
 		return
 	if not status.is_visible_in_tree(): return
@@ -1356,7 +1356,7 @@ func _observe_connect_status() -> void:
 	var lobby = session.character_lobby
 	var status = lobby.connect_status
 	if not status.visible: return
-	if status is Control or is_instance_valid(lobby.panel) or is_instance_valid(lobby.native_wait):
+	if status is Control or lobby.get_class() != "Node" or not lobby.find_children("*", "Control", true, false).is_empty():
 		_fail("Godot wait controls active during SERVER_CONNECT")
 		return
 	# The provisional handoff before the lobby publishes the new connection
@@ -1644,10 +1644,7 @@ func _check_chooser(lobby, renderer) -> String:
 		return ""
 	if lobby.connection != session.session_connection or not lobby.can_select() \
 			or not is_instance_valid(chooser) or not chooser.is_visible_in_tree(): return ""
-	if chooser is Control or is_instance_valid(lobby.panel) or is_instance_valid(lobby.window_column) \
-			or is_instance_valid(lobby.choices) or is_instance_valid(lobby.preview) \
-			or is_instance_valid(lobby.play_button) or is_instance_valid(lobby.create_button) \
-			or is_instance_valid(lobby.native_wait):
+	if chooser is Control or lobby.get_class() != "Node" or not lobby.find_children("*", "Control", true, false).is_empty():
 		return "Legacy Godot character chooser still active"
 	if lobby.connection == previous_connection: return "Reused the previous connection"
 	if _chooser_sample.is_empty():
@@ -1779,7 +1776,7 @@ func _check_chooser(lobby, renderer) -> String:
 
 func _process(_delta: float) -> void:
 	if session.closing: return
-	if session.label != null or session.session_telemetry != null:
+	if "label" in session or "session_telemetry" in session:
 		_fail("Godot status label or telemetry attached during Alloy presentation")
 		return
 	if _startup_probe != null and not _startup_probe.failure.is_empty():
@@ -1792,7 +1789,7 @@ func _process(_delta: float) -> void:
 		_fail("Timed out")
 		return
 	var renderer = session._alloy_renderer
-	if not session.root.disable_3d or not is_instance_valid(renderer) or is_instance_valid(session._custom_renderer):
+	if not session.root.disable_3d or not is_instance_valid(renderer) or "_custom_renderer" in session:
 		_fail("Renderer ownership changed")
 		return
 	var menu = session.render_menu
@@ -1801,7 +1798,7 @@ func _process(_delta: float) -> void:
 	match step:
 		"main menu":
 			if is_instance_valid(menu) and is_instance_valid(menu.pregame):
-				if is_instance_valid(menu.pregame.status) or is_instance_valid(menu.pregame.icon_loading_bar):
+				if "status" in menu.pregame or "icon_loading_bar" in menu.pregame or "painter" in menu.pregame:
 					_fail("Godot startup controls exist in the Alloy menu")
 					return
 				if renderer._startup_active and session.root.transparent_bg and not result.has("startupStatus"):
@@ -1881,7 +1878,7 @@ func _process(_delta: float) -> void:
 				var source: int = browser.view_id
 				preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ESCAPE)
 				if not status.is_current() or not status.pending or not browser.join_handoff_pending \
-						or status.scope[2] != source or is_instance_valid(lobby.panel):
+						or status.scope[2] != source or not lobby.find_children("*", "Control", true, false).is_empty():
 					_fail("New join lost its provisional CX dialog before the lobby receipt")
 					return
 				result.connectPending.append(lobby.connection)

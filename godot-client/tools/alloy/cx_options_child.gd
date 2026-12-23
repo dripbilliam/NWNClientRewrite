@@ -104,7 +104,7 @@ func _configure_pregame(page_name: String, opener: StringName, order) -> void:
 	set_modal_order(order, null, null)
 
 func _pregame_scope(value: Array) -> bool:
-	return is_instance_valid(menu) and not menu.closed and menu.wanted and menu.is_visible_in_tree() \
+	return is_instance_valid(menu) and not menu.closed and menu.wanted and menu.is_inside_tree() \
 		and menu.page == _pregame_page and menu.get(_pregame_page) == self and value == menu.scope() \
 		and is_instance_valid(menu.options) and menu.options.view > 0
 

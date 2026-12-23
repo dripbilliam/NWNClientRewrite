@@ -603,7 +603,7 @@ static func _notice(session, browser, ref: int, parent_view: int, blocked: Vecto
 	if panel.is_empty() or panel.role != 4 or panel.model.to_lower() != "pnl_util_ok" \
 			or panel.controls.size() != 2 or panel.controls[0].model.to_lower() != "ctl_btn_pre_176" \
 			or owner.external_notice == nested or owner.notice_ref != ref or owner.pending or browser.join_handoff_pending \
-			or not browser.modal_shield.visible or browser.direct_dialog.visible:
+			or not browser.modal_active or browser.direct_dialog.visible:
 		return {}
 	var state: Dictionary = session._alloy_renderer.stats()
 	if nested:
@@ -725,13 +725,16 @@ static func _login_window(session, parent, source: int) -> String:
 	session.report.pre_main_check.loginProfiles.append(proof)
 	return ""
 
+static func _has_browser_widgets(browser: Node) -> bool:
+	return browser is CanvasLayer or not browser.find_children("*", "CanvasItem", true, false).is_empty()
+
 static func _profile_input(session, browser, proof: Dictionary) -> String:
 	var dialog = browser.profile_dialog
 	var labels := [0, 1, 5, 6, 9, 10]
 	var panel := await _browser_panel(session, dialog, false, labels)
 	if panel.is_empty() or panel.role != 3 or panel.model.to_lower() != "pnl_vidopts" or panel.focus != 3 \
 			or panel.controls.size() != 10 or panel.checkedState or dialog.save_default or dialog.external_notice \
-			or dialog.notice.visible or browser.join_handoff_pending or is_instance_valid(browser.panel):
+			or dialog.notice.visible or browser.join_handoff_pending or _has_browser_widgets(browser):
 		return "Missing CX player profile, labels or initial focus"
 	var view: int = dialog.view
 	var scope: Array = dialog.scope.duplicate()
@@ -910,8 +913,7 @@ static func _list_presented(session, tab: String, retired := -1) -> bool:
 	var panel := await _browser_panel(session,page,false,labels)
 	if panel.is_empty() or panel.role!=role or panel.model.to_lower()!="pnl_srv_lst" or panel.page<=0 \
 			or page.active_tab!=tab or page.scope!=[browser.connection,browser.view_id] \
-			or browser.modal_shield.visible or is_instance_valid(browser.panel) or is_instance_valid(browser.tree) \
-			or browser.fallback_list_builds!=0: return false
+			or browser.modal_active or _has_browser_widgets(browser): return false
 	var state: Dictionary = session._alloy_renderer.stats()
 	if state.preMain!=null or state.catalog==null or not session.root.transparent_bg or state.mainGate or state.inModule: return false
 	if retired>0 and (panel.view<=retired or state.preBrowserRetired!=retired or not _retired_browser(retired)): return false
@@ -993,13 +995,13 @@ static func check_open_failure(session,ui) -> String:
 	while not session.closing and Time.get_ticks_msec()<deadline and not dialog.visible:
 		await session.process_frame
 	if not browser.opening_failed or browser.view_id>=0 or not browser.profile_dialog.external_notice \
-			or not browser.modal_shield.visible or browser.native_browser.visible or browser.entry_menu.visible:
+			or not browser.modal_active or browser.native_browser.visible or browser.entry_menu.visible:
 		return "Rejected store left the opening without an exclusive CX notice"
 	var panel:=await _browser_panel(session,dialog,false,[0,1])
 	if panel.is_empty() or panel.role!=4 or panel.model.to_lower()!="pnl_util_ok" or not session.probe_browser_click(dialog,"okbutton",0):
 		return "Failed opening did not draw or accept OK"
 	if not await session.await_pregame_page(ui,ui.main,"main") or browser.wanted or browser.opening_failed \
-			or dialog.visible or browser.modal_shield.visible or not _retired_browser(panel.view):
+			or dialog.visible or browser.modal_active or not _retired_browser(panel.view):
 		return "Failed opening retained its notice or did not restore Main"
 	if not session.probe_pre_main_click(ui,"multibutton"): return "Could not retry Multiplayer"
 	while not session.closing and Time.get_ticks_msec()<deadline and not browser.opening_failed:
@@ -1106,7 +1108,7 @@ static func _protected_history(session) -> String:
 	var window: Window = session.root
 	var page = browser.native_browser
 	var dialog = browser.password_dialog
-	if is_instance_valid(browser.password_edit): return "Legacy password editor installed in Alloy"
+	if _has_browser_widgets(browser): return "Godot controls installed during CX password entry"
 	if not await _list_tab(session, "tab2", "History"): return "History page not reached"
 	if browser.state.rows.size()!=40: return "Missing private History rows"
 	var inputs := await _history_inputs(session)
@@ -1133,7 +1135,7 @@ static func _protected_history(session) -> String:
 		var panel := await _browser_panel(session,dialog,false,[0,1,5])
 		if panel.is_empty() or panel.view <= view or panel.role != 5 or panel.focus != 4 or not panel.masked \
 				or not panel.blankOnOpen or panel.model.to_lower() != "pnl_util_ok_save" or panel.controls.size() != 4 \
-				or not browser.modal_shield.visible or page.visible or not dialog.is_current():
+				or not browser.modal_active or page.visible or not dialog.is_current():
 			return "Protected CX panel, mask, cleared document or input owner missing on visit " + str(attempt)
 		view = panel.view
 		if not session.probe_browser_click(dialog,"passwordeditbox",4): return "Protected edit not pickable"
@@ -1211,9 +1213,9 @@ static func _server_details(session) -> String:
 			for item in observed.controls:
 				if item.drawn: missing.erase(int(item.slot))
 		return "Details submission failed. Visible %s, presented %s, missing slots %s" % [dialog.visible, dialog.presented, missing]
-	if is_instance_valid(browser.details_shield): return "Godot Details shield still installed"
+	if _has_browser_widgets(browser): return "Godot controls installed during CX server details"
 	if panel.role != 6 or panel.model.to_lower() != "pnl_chr_genm" or not dialog.is_current() \
-			or page.visible or not browser.modal_shield.visible or is_instance_valid(browser.panel) or not browser.details_wanted:
+			or page.visible or not browser.modal_active or not browser.details_wanted:
 		return "Unexpected Details input owner"
 	var proof := {"role":panel.role,"model":panel.model.to_lower(),"scene":panel.scene,"issued":panel.issued,
 		"labels":0,"fields":0,"legacyIdle":true,"enabled":panel.enabled,"checks":panel.checks}
@@ -1302,7 +1304,7 @@ static func check_filters(session) -> String:
 			if not _list_click(session,14): return "Internet filters button unavailable"
 		var panel := await _browser_panel(session,dialog,false,labels)
 		if panel.is_empty() or panel.role!=7 or panel.focus!=3 or panel.view<=previous or panel.model.to_lower()!="pnl_opt_gen" \
-				or not dialog.is_current() or page.visible or not browser.modal_shield.visible:
+				or not dialog.is_current() or page.visible or not browser.modal_active:
 			return "CX filters owner or captions missing on visit " + str(attempt)
 		previous = panel.view
 		if attempt == 0:

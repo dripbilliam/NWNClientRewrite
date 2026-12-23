@@ -84,8 +84,8 @@ func _eligible() -> bool:
 	if not art_ready() or get_tree() != _session or _session.closing or is_instance_valid(_session.world) \
 			or not is_instance_valid(_pregame) or _pregame.closed or not is_instance_valid(_session.render_menu) \
 			or _session.render_menu.pregame != _pregame or not is_instance_valid(owner_ui) \
-			or _session.character_lobby != owner_ui or owner_ui.native_chooser != self or not owner_ui.alloy \
-			or owner_ui.native_catalog != catalog or not owner_ui.native_frontend or owner_ui.native_base_only \
+			or _session.character_lobby != owner_ui or owner_ui.native_chooser != self \
+			or owner_ui.native_catalog != catalog \
 			or owner_ui.connection != _session.session_connection \
 			or owner_ui.connection == _session.cancelled_connection: return false
 	return owner_ui.selecting_character() and owner_ui.state.get("connected", false)

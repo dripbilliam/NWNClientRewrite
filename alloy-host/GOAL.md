@@ -1,5 +1,9 @@
 # GOAL — COMPLETE NATIVE ALLOY INTEGRATION
 
+## User direction — retire the original Godot renderer
+
+Alloy is the sole rendering path for this client. Remove the original Godot renderer, its startup option, duplicate presentation code, work done for unused controls and renderer fallback paths. This direction supersedes all earlier instructions in this document to preserve an independently selectable Godot client or run new comparisons against it, including historical approval notes. Keep the existing server, gameplay, input, UI features, custom enhancements and debug tools working through their proper owners. The Godot runtime can continue to host the application and backend services that Alloy does not provide. Headless data checks do not constitute a rendering path.
+
 ## ABSOLUTE DIRECTIVE — ALLOY OWNS EVERYTHING ALLOY CAN DO
 
 **ANY AND ALL functionality that Alloy provides WILL be performed by Alloy. NO EXCEPTIONS without explicit user authorization.**
@@ -101,7 +105,7 @@ Begins ONLY after Phase 1 is complete.
 - Verify functional and visual parity using real content.
 - Resolve graphical defects through correct backend integration.
 - Verify complete DensePerf gameplay.
-- Compare against the independently selected Godot renderer where appropriate.
+- Check visual fidelity against real content and recorded references where available.
 
 ## PHASE 3 — PERFORMANCE
 
@@ -701,7 +705,7 @@ Resolve the missing Alloy connection.
 
 **Do not reconnect the old implementation as a fallback.**
 
-The independently startup-selected Godot client must remain functional for future comparisons. Its existence does not justify executing its functionality in Alloy mode.
+Remove the retired renderer's code and runtime dependencies as each responsibility is handed over. A hidden fallback or duplicate startup work still counts as an incomplete removal.
 
 ---
 
@@ -987,7 +991,7 @@ Do not create a replacement work plan.
 - Preserve server authority.
 - Preserve gameplay and networking behavior.
 - Preserve existing UI functionality.
-- Preserve the independently startup-selected Godot renderer.
+- Use Alloy for every graphical client launch and fail explicitly if it cannot initialize.
 - No automatic renderer fallback.
 - No silent error recovery through alternative implementations.
 - Respect already running user games.
@@ -1052,7 +1056,7 @@ The finished client must demonstrate:
 - Reliable window movement, resizing, maximizing and fullscreen transitions.
 - Functional parity.
 - Visual parity.
-- Matched Godot and Alloy performance comparisons under equivalent conditions.
+- Matched Alloy performance measurements under equivalent conditions, using existing reference captures where applicable.
 - Stable resource ownership and teardown.
 
 All applicable functionality must remain under Alloy's native ownership throughout.

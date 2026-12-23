@@ -1,11 +1,15 @@
-# Implicit ordinary gameplay policy is resolved centrally in native-client-flags.
-# An implicit editor fallback is not an explicit EngineRuntime choice; explicit
-# standard/editor/release and NWN_GODOT_RUNTIME choices remain authoritative.
-param([string]$PlayerName='',[string]$ProtectedKeyFile='',[string]$Server='',[switch]$LocalOnly,[switch]$MenuCheck,[switch]$LocalCheck,[switch]$ActionCheck,[switch]$CreationCheck,[ValidatePattern('^[a-z0-9_]+$')][string]$CreationClass='fighter',[ValidateSet('manual','recommended')][string]$CreationPackage='manual',[string]$CreationDirectory='',[ValidateSet(5121,5129)][int]$CreationPort=5121,[string]$CreationReconnectFrom='',[switch]$NuiCheck,[switch]$EffectsCheck,[switch]$Headless,[switch]$Debugger,[ValidatePattern('^[a-z0-9-]+$')][string]$Run='',[switch]$GdParticles,[switch]$SharedParticles,[switch]$ParticleSimReuse,[switch]$CombinedBackpack,[switch]$ListFlags,[ValidateSet('standard','verified-native')][string]$PerformanceRuntime='standard',[ValidateSet('default','safe','separate')][string]$RenderThread='default',[ValidateSet('legacy','indexed')][string]$DriveCollision='indexed',[ValidateSet('off','worker')][string]$DriveHeightPlan='off',[ValidateSet('off','on')][string]$DrivePreviewHeightIndex='off',[ValidateSet('script','builtin')][string]$LightInputRegistry='script',[ValidateSet('script','workers')][string]$WorldSnapshotPreparation='script',[ValidateSet('on','off')][string]$WorldSnapshotVerifiedPacket='on',[ValidateSet('saved','on','off')][string]$DetailedProfiling='saved',[ValidateSet('gameplay','legacy')][string]$RenderProfile,[ValidateSet('ordinary','streamed','merged')][string]$LoadingPipeline='ordinary',[switch]$SharedAnimationPreparation,[switch]$NativeDrawCache,[ValidateScript({ $_ -cmatch '^[1-9][0-9]{1,3}$' -and [int]$_ -ge 25 -and [int]$_ -le 1024 })][string]$NativeCacheGiB='25',[ValidateRange(1,8)][int]$LocalCycles=1,[switch]$LocalStreamAbort,[switch]$LocalCancelCheck,[switch]$Profile,[switch]$RangedCheck,[ValidateSet('bow','sling')][string]$RangedWeapon='bow',[switch]$DeflectionCheck,[switch]$MissCheck,[switch]$ParryCheck,[switch]$ShieldCheck,[ValidateSet('small','large','tower')][string]$ShieldKind='small',[switch]$SpecialAttackCheck,[ValidateSet('stun','quivering','ki')][string]$SpecialAttackKind='stun',[switch]$ParticleCrowdCheck,[switch]$CorrectionCheck,[switch]$RadialCheck,[switch]$FeatCheck,[switch]$BarterCheck,[string]$BarterPeerKeyFile='',[switch]$PlayersCheck,[switch]$LobbyPagesCheck,[switch]$LocalVaultCheck,[switch]$LocalDeleteCheck,[ValidateSet('standard','wizard','cleric')][string]$RadialCaster='standard',[ValidateSet('editor','release','review-rig-apply')][string]$EngineRuntime,[ValidateSet('godot','enhanced')][string]$Lighting,[ValidateRange(0,4)][int]$ShadowLights=1,[switch]$QuickbarCheck,[switch]$PolymorphCheck,[switch]$WorldRadialCheck,[switch]$CombatPresentationCheck,[switch]$AssociateRecordCheck,[string]$AssociateRecordDirectory='',[string]$AssociateRecordDistinctAudit='',[switch]$NpcCombatCheck,[string]$NpcCombatDistinctAudit='',[switch]$LevelUpSourceCheck,[ValidateSet('wizard-multiclass','sorcerer-caster','cleric-new-class')][string]$LevelUpSourceCase='wizard-multiclass',[string]$LevelUpSourceDirectory='',[switch]$ScriptFloatingCheck,[string]$ScriptFloatingDirectory='',[switch]$OrdinarySpeechCheck,[switch]$ScriptFloatingVisual,[ValidateRange(30,180)][int]$VisualSeconds=120,[switch]$DirectHandoffCheck,[string]$DirectHandoffDirectory='',[ValidateSet('roundtrip','cancel','failure')][string]$DirectHandoffScenario='roundtrip',[switch]$CustomRenderer,[switch]$DenseRendererCheck,[switch]$AlloyRenderer,[switch]$AlloyLiveCheck)
+# Every graphical session uses CX Alloy. -AlloyRenderer remains valid for existing shortcuts.
+[CmdletBinding()]
+param([string]$PlayerName='',[string]$ProtectedKeyFile='',[string]$Server='',[switch]$LocalOnly,[switch]$MenuCheck,[switch]$LocalCheck,[switch]$ActionCheck,[switch]$CreationCheck,[ValidatePattern('^[a-z0-9_]+$')][string]$CreationClass='fighter',[ValidateSet('manual','recommended')][string]$CreationPackage='manual',[string]$CreationDirectory='',[ValidateSet(5121,5129)][int]$CreationPort=5121,[string]$CreationReconnectFrom='',[switch]$NuiCheck,[switch]$EffectsCheck,[switch]$Headless,[switch]$Debugger,[ValidatePattern('^[a-z0-9-]+$')][string]$Run='',[switch]$GdParticles,[switch]$SharedParticles,[switch]$ParticleSimReuse,[switch]$CombinedBackpack,[switch]$ListFlags,[ValidateSet('standard','verified-native')][string]$PerformanceRuntime='standard',[ValidateSet('default','safe','separate')][string]$RenderThread='default',[ValidateSet('legacy','indexed')][string]$DriveCollision='indexed',[ValidateSet('off','worker')][string]$DriveHeightPlan='off',[ValidateSet('off','on')][string]$DrivePreviewHeightIndex='off',[ValidateSet('script','builtin')][string]$LightInputRegistry='script',[ValidateSet('script','workers')][string]$WorldSnapshotPreparation='script',[ValidateSet('on','off')][string]$WorldSnapshotVerifiedPacket='on',[ValidateSet('saved','on','off')][string]$DetailedProfiling='saved',[ValidateSet('gameplay','legacy')][string]$RenderProfile,[ValidateSet('ordinary','streamed','merged')][string]$LoadingPipeline='ordinary',[switch]$SharedAnimationPreparation,[switch]$NativeDrawCache,[ValidateScript({ $_ -cmatch '^[1-9][0-9]{1,3}$' -and [int]$_ -ge 25 -and [int]$_ -le 1024 })][string]$NativeCacheGiB='25',[ValidateRange(1,8)][int]$LocalCycles=1,[switch]$LocalStreamAbort,[switch]$LocalCancelCheck,[switch]$Profile,[switch]$RangedCheck,[ValidateSet('bow','sling')][string]$RangedWeapon='bow',[switch]$DeflectionCheck,[switch]$MissCheck,[switch]$ParryCheck,[switch]$ShieldCheck,[ValidateSet('small','large','tower')][string]$ShieldKind='small',[switch]$SpecialAttackCheck,[ValidateSet('stun','quivering','ki')][string]$SpecialAttackKind='stun',[switch]$ParticleCrowdCheck,[switch]$CorrectionCheck,[switch]$RadialCheck,[switch]$FeatCheck,[switch]$BarterCheck,[string]$BarterPeerKeyFile='',[switch]$PlayersCheck,[switch]$LobbyPagesCheck,[switch]$LocalVaultCheck,[switch]$LocalDeleteCheck,[ValidateSet('standard','wizard','cleric')][string]$RadialCaster='standard',[ValidateSet('editor','release','review-rig-apply')][string]$EngineRuntime,[ValidateSet('godot','enhanced')][string]$Lighting,[ValidateRange(0,4)][int]$ShadowLights=1,[switch]$QuickbarCheck,[switch]$PolymorphCheck,[switch]$WorldRadialCheck,[switch]$CombatPresentationCheck,[switch]$AssociateRecordCheck,[string]$AssociateRecordDirectory='',[string]$AssociateRecordDistinctAudit='',[switch]$NpcCombatCheck,[string]$NpcCombatDistinctAudit='',[switch]$LevelUpSourceCheck,[ValidateSet('wizard-multiclass','sorcerer-caster','cleric-new-class')][string]$LevelUpSourceCase='wizard-multiclass',[string]$LevelUpSourceDirectory='',[switch]$ScriptFloatingCheck,[string]$ScriptFloatingDirectory='',[switch]$OrdinarySpeechCheck,[switch]$ScriptFloatingVisual,[ValidateRange(30,180)][int]$VisualSeconds=120,[switch]$DirectHandoffCheck,[string]$DirectHandoffDirectory='',[ValidateSet('roundtrip','cancel','failure')][string]$DirectHandoffScenario='roundtrip',[switch]$AlloyRenderer,[switch]$AlloyLiveCheck)
 $ErrorActionPreference='Stop'
+if($Headless -and ($AlloyRenderer -or $AlloyLiveCheck)){throw 'Alloy requires a graphical client.'}
+if(-not $Headless -and $PSBoundParameters.ContainsKey('AlloyRenderer') -and -not $AlloyRenderer){throw 'The graphical client requires Alloy.'}
+if(-not $Headless -and ($EngineRuntime -or $env:NWN_GODOT_RUNTIME -or ($PSBoundParameters.ContainsKey('PerformanceRuntime') -and $PerformanceRuntime -ne 'verified-native'))){
+ throw 'Alloy requires the verified native GUI engine. Remove the explicit engine override.'
+}
 if($env:NWNANALOG_ALLOY_LOGIN_CHECK){
  $profileProbeArgs=@('Run','MenuCheck','AlloyRenderer','DetailedProfiling','LocalOnly')
- if(!$MenuCheck -or !$AlloyRenderer -or $env:NWNANALOG_ALLOY_PRE_MAIN_CHECK -ne '1' -or
+ if(!$MenuCheck -or $Headless -or $env:NWNANALOG_ALLOY_PRE_MAIN_CHECK -ne '1' -or
     $env:NWNANALOG_ALLOY_LOGIN_CHECK -notin @('locked','draft') -or
     ($PSBoundParameters.Keys | Where-Object {$_ -notin $profileProbeArgs})){
   throw 'An isolated login window check accepts only an offline Alloy menu, no account, server or gameplay arguments.'
@@ -48,10 +52,6 @@ if($LocalCycles-ne1-and-not$LocalCheck){throw 'Repeated connection checks requir
 if($LocalStreamAbort-and(-not$LocalCheck-or$LocalCycles-lt2)){throw 'Streaming abort check requires LocalCheck and at least two full cycles'}
 if($LocalCancelCheck-and-not$LocalCheck){throw 'Cancel checks require LocalCheck'}
 $nativeRoot=Split-Path $PSScriptRoot -Parent
-if($AlloyRenderer -and ($CustomRenderer -or $Headless -or $DenseRendererCheck)){
- throw 'AlloyRenderer requires a graphical client without CustomRenderer or DenseRendererCheck.'
-}
-if($AlloyLiveCheck -and -not $AlloyRenderer){throw 'AlloyLiveCheck requires -AlloyRenderer.'}
 $dmPopupTrial = $env:NWNANALOG_ALLOY_DM_CHECK -ceq '1'
 if($dmPopupTrial -and (-not $AlloyLiveCheck -or -not $LocalOnly -or $Server -cne '127.0.0.1:5135' -or
    $Run -cnotmatch '^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$' -or
@@ -83,10 +83,9 @@ if($serverNuiModelTrial -and -not $serverNuiLookTrial){throw 'The NUI model chec
 if($serverNuiLookTrial -and (-not $serverNuiTrial -or -not $serverNuiItemTrial)){throw 'The NUI look check requires the isolated server NUI and item checks.'}
 if($serverNuiItemTrial -and -not $serverNuiTrial){throw 'The NUI item check requires the isolated server NUI trial.'}
 if($serverNuiTrial -and -not $AlloyLiveCheck){throw 'The server NUI trial requires the isolated Alloy launcher.'}
-if($DenseRendererCheck -or $AlloyLiveCheck){
+if($AlloyLiveCheck){
  $denseAllowed=@('LocalOnly','Server','Run','ShadowLights','DetailedProfiling')
- if($AlloyLiveCheck){$denseAllowed+=@('AlloyLiveCheck','AlloyRenderer')}
- else{$denseAllowed+=@('DenseRendererCheck','CustomRenderer')}
+ $denseAllowed+=@('AlloyLiveCheck','AlloyRenderer')
  $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
  $interactTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_INTERACT_STATE_CHECK -ceq '1'
  $cameraAttachTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK -ceq '1'
@@ -146,8 +145,7 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
   throw "This HUD check requires the dedicated isolated $trialModule launcher."
  }
  if(-not $LocalOnly -or ($Server -cne '127.0.0.1:5123' -and -not $isolatedTrial) -or @($PSBoundParameters.Keys | Where-Object {$_ -notin $denseAllowed}).Count -or $env:NWN_RECORD_LOADING -eq '1' -or $env:NWN_GODOT_RUNTIME -or $env:NWN_PORTABLE_DATA){
-  if($AlloyLiveCheck){throw 'AlloyLiveCheck requires ordinary -AlloyRenderer -LocalOnly -Server 127.0.0.1:5123 or the isolated 127.0.0.1:5135 with optional -ShadowLights, -Run and -DetailedProfiling.'}
-  throw 'DenseRendererCheck requires ordinary -LocalOnly -Server 127.0.0.1:5123 with optional -CustomRenderer, -ShadowLights, -Run and -DetailedProfiling.'
+  throw 'AlloyLiveCheck requires -LocalOnly -Server 127.0.0.1:5123 or the isolated 127.0.0.1:5135 with optional -ShadowLights, -Run and -DetailedProfiling.'
  }
  # Verify the existing fixture without starting or stopping any process.
  $denseHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-server'
@@ -288,8 +286,6 @@ if($PSBoundParameters.ContainsKey('NativeCacheGiB')){$nativeStart.ArgumentList.A
 if($SharedParticles){$nativeStart.ArgumentList.Add('--particle-presentation=shared');$nativeStart.ArgumentList.Add('--particle-lighting=pooled')}
 if($ParticleSimReuse){$nativeStart.ArgumentList.Add('--particle-sim-reuse=on')}
 if($CombinedBackpack){$nativeStart.ArgumentList.Add('--combined-backpack')}
-if($CustomRenderer){& (Join-Path $PSScriptRoot 'tools/custom-renderer/ensure-terrain-reader.ps1')}
-if($CustomRenderer){$nativeStart.ArgumentList.Add('--custom-renderer')}
 if($RenderProfile){$nativeStart.ArgumentList.Add('--render-profile='+$RenderProfile)}
 elseif($GdParticles){$nativeStart.ArgumentList.Add('--render-profile=legacy')}
 if($Lighting){$nativeStart.ArgumentList.Add('--native-lighting='+$Lighting)}
@@ -307,20 +303,15 @@ if(-not$Headless){
   }
  }
  catch {
-  if(-not $AlloyRenderer){throw}
   Write-Warning 'Display discovery failed. Using the default display for Alloy.'
   $nativeSecondaryScreen=-1
- }
- if($DenseRendererCheck){
-  if($nativeSecondaryScreen -lt 0){throw 'DenseRendererCheck requires a secondary display.'}
-  $nativeStart.ArgumentList.Add('--dense-renderer-trial')
  }
  if($AlloyLiveCheck){
   $nativeStart.ArgumentList.Add('--alloy-live-trial')
  }
  if($nativeSecondaryScreen-ge0){$nativeStart.ArgumentList.Add('--native-screen='+$nativeSecondaryScreen)}
 }
-if($AlloyRenderer){
+if(-not $Headless){
  if(-not $serverNuiTrial){
   & (Join-Path $nativeRoot 'alloy-host/build.ps1')
   & (Join-Path $PSScriptRoot 'tools/alloy/ensure-alloy.ps1')
@@ -332,7 +323,7 @@ if($PlayerName){$nativeStart.ArgumentList.Add('--player-name='+$PlayerName)}
 if($Server){$nativeStart.ArgumentList.Add('--server='+$Server)}
 if($MenuCheck){
  $nativeStart.ArgumentList.Add('--menu-check')
- if($AlloyRenderer -and $LocalOnly -and $Server -ceq '127.0.0.1:5135' -and $env:NWNANALOG_ALLOY_DETAILS_CHECK -eq '1'){
+ if(-not $Headless -and $LocalOnly -and $Server -ceq '127.0.0.1:5135' -and $env:NWNANALOG_ALLOY_DETAILS_CHECK -eq '1'){
   $nativeStart.ArgumentList.Add('--local-only')
  }
 }

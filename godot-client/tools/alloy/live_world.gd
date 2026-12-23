@@ -631,7 +631,7 @@ func _main_frame(session, delta: float) -> void:
 	var lobby = session.get("character_lobby")
 	var status = lobby.connect_status if is_instance_valid(lobby) else null
 	var joining: bool = is_instance_valid(status) and status.visible
-	var chooser = lobby.native_chooser if is_instance_valid(lobby) and lobby.alloy else null
+	var chooser = lobby.native_chooser if is_instance_valid(lobby) else null
 	var selecting: bool = is_instance_valid(chooser) and chooser.visible
 	var game = session.get("gameplay_ui")
 	var creator = game.creator if is_instance_valid(game) and game.alloy_party else null

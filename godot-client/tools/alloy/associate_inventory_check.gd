@@ -297,7 +297,7 @@ func _process(delta: float) -> void:
 		return
 	var world = session.world
 	var ui = session.gameplay_ui
-	if not is_instance_valid(session._alloy_renderer) or not session.root.disable_3d or is_instance_valid(session._custom_renderer):
+	if not is_instance_valid(session._alloy_renderer) or not session.root.disable_3d or "_custom_renderer" in session:
 		_fail("The live Alloy renderer lost ownership")
 		return
 	if step == "enter world" and (not is_instance_valid(world) or not world.ready_for_control()): return

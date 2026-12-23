@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Settings := preload("res://systems/native_render_settings.gd")
-const Options := preload("res://systems/native_stock_options.gd")
+const Options := preload("res://tools/alloy/cx_config.gd")
 
 var _failures := 0
 
@@ -32,61 +32,47 @@ func _run() -> void:
 
 	var settings := Settings.new()
 	root.add_child(settings)
+	settings.native_config = true
+	settings.alloy_spellbook = true
+	settings.alloy_interact = true
+	settings.alloy_nameplates = true
 	settings.setup(path, layout)
 	settings.use_alloy_shiny_water()
-	var changes := []
-	settings.stock_shiny_water_changed.connect(func(value: bool): changes.append(value))
 	var options := Options.new()
 	root.add_child(options)
 	options.setup(settings, layout)
-	options.open()
-	var controls := options.controls
-	var toggle: CheckBox = controls.stock_shiny_water
-	_check(not toggle.disabled and not controls.stock_shiny_water_reset.disabled and not toggle.button_pressed,
-		"Alloy did not admit the stored Shiny Water preference")
-	_check(toggle.tooltip_text.contains("Alloy") and toggle.tooltip_text.contains("immediately"),
-		"The help must describe live Alloy changes")
-	controls.stock_shiny_water_reset.pressed.emit()
-	_check(toggle.button_pressed and settings.stock_shiny_water and changes == [true],
-		"Reset did not apply the stock default")
-	for field in ["water_wave_quality", "water_reflection_quality"]:
-		_check(controls[field].disabled and controls[field + "_reset"].disabled,
-			"Alloy exposed an unsupported water setting " + field)
+	options._draft.open()
+	var fields := {}
+	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
+	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
+	var changes := []
+	settings.stock_shiny_water_changed.connect(func(value: bool): changes.append(value))
+	_check(not fields.stock_shiny_water.disabled and not fields.stock_shiny_water.value,
+			"Missing Shiny Water setting or stored value")
+	_check(fields["client/water_wave_quality"].disabled and fields["client/water_reflection_quality"].disabled,
+			"Unsupported water quality controls are editable")
 	settings.set_water_wave_quality(1)
 	settings.set_water_reflection_quality(1)
 	_check(settings.water_wave_quality == 2 and settings.water_reflection_quality == 3,
-		"Quality controls changed the separate Godot water settings")
-	controls.cancel.pressed.emit()
-	_check(not options.visible and not settings.stock_shiny_water and changes == [true, false],
-		"Cancel did not restore the prior water state")
-	_check(saved.load(path) == OK and saved.get_value("graphics.water", "shiny") == false,
-		"Cancel wrote the staged edit to disk")
-	options.open()
-	toggle.button_pressed = true
-	controls.save.pressed.emit()
-	_check(not options.visible and settings.stock_shiny_water and changes == [true, false, true],
-		"Saving the checkbox did not preserve its live value")
+			"Retired water quality fields changed")
+	options._draft.reset("stock_shiny_water")
+	_check(settings.stock_shiny_water and changes == [true], "Reset did not apply the stock default")
+	options._draft.request_cancel()
+	_check(not settings.stock_shiny_water and changes == [true, false] and saved.load(path) == OK
+			and saved.get_value("graphics.water", "shiny") == false, "Cancel changed the stored water state")
+	options._draft.open()
+	options._action("stock_shiny_water", true)
+	options._action("@save", null)
+	_check(settings.stock_shiny_water and changes == [true, false, true], "Saving lost the live change")
 	options.free()
 	settings.free()
-
-	# Reopen the same profile in the independently selected Godot settings.
 	var other := Settings.new()
 	root.add_child(other)
+	other.native_config = true
 	other.setup(path, layout)
-	_check(saved.load(path) == OK and saved.get_value("graphics.water", "shiny") == true
-		and other.stock_shiny_water and other.water_wave_quality == 2 and other.water_reflection_quality == 3,
-		"The water preferences did not survive reload")
-	var ordinary := Options.new()
-	root.add_child(ordinary)
-	ordinary.setup(other, layout)
-	ordinary.open()
-	_check(ordinary.controls.stock_shiny_water.disabled, "Godot lost its water capability check")
-	other.set_stock_shiny_water_availability(true, true)
-	_check(not ordinary.controls.stock_shiny_water.disabled and not ordinary.controls.water_wave_quality.disabled
-		and not ordinary.controls.water_reflection_quality.disabled,
-		"Godot water controls were not enabled with its own receiver")
-	ordinary.controls.cancel.pressed.emit()
-	ordinary.free()
+	other.use_alloy_shiny_water()
+	_check(saved.load(path) == OK and saved.get_value("graphics.water", "shiny") == true and other.stock_shiny_water
+			and other.water_wave_quality == 2 and other.water_reflection_quality == 3, "Water preferences lost on reload")
 	other.free()
 	if not _failures:
 		print("Shiny Water options verified")

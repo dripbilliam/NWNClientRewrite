@@ -342,19 +342,19 @@ func command_notice(pilot, world, visit: Dictionary) -> String:
 	var ui = session.gameplay_ui
 	if OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") != "1" or not visit.dmPrompt.creator.retired \
 			or not pilot._same_visit(world, visit) or pilot.result.endpoint != "127.0.0.1:5135" \
-			or not pilot.result.functional_only or not ui.chat.active() or session.label != null:
+			or not pilot.result.functional_only or not ui.chat.active() or "label" in session:
 		return "Missing private notice scope"
 	var owner := int(visit.hudTooltips.item.examined)
 	if owner <= 0 or owner == world.controlled_id or ui.inventory._action_cell(owner).get("ownerId") != world.controlled_id:
 		return "Missing observed backpack item"
 	var rejected: int = ui.inventory.stats.rejected_results
 	var before: Dictionary = session._alloy_renderer.stats().chat
-	var proof := {"success":false, "view":before.view, "label":session.label != null}
+	var proof := {"success":false, "view":before.view, "label":"label" in session}
 	visit.dmPrompt.notice = proof
 	ui.inventory.send_command({"kind":"inventory-page","page":0,"ownerId":owner})
 	for frame in 180:
 		await RenderingServer.frame_post_draw
-		if not pilot._same_visit(world, visit) or session.closing or ui != session.gameplay_ui or session.label != null:
+		if not pilot._same_visit(world, visit) or session.closing or ui != session.gameplay_ui or "label" in session:
 			return "Changed session during local notice"
 		var after: Dictionary = session._alloy_renderer.stats().chat
 		if not after.active or after.view != before.view: return "Lost native notice owner"

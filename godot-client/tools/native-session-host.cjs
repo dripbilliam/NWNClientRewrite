@@ -101,8 +101,9 @@ const privateNuiInboundNumbers=nuiInboundNumbers.enabled({requested:process.env.
 const privateNuiLayoutRecovery=nuiInboundNumbers.enabled({requested:process.env.NWN_PRIVATE_NUI_LAYOUT_RECOVERY,localCheck,headless,runtime:engineRuntime,portable:portableData,publicServers:process.argv.includes('--public-servers')});
 const localOnly=process.argv.includes('--local-only');
 // Keep the regular gameplay policy. The host reserves *-check for isolated fixtures.
-const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
-const alloyRenderer=process.argv.includes('--alloy-renderer');
+const alloyRenderer=!headless;
+if(headless&&process.argv.includes('--alloy-renderer'))throw Error('Alloy requires a graphical client');
+if(alloyRenderer&&performanceOptions.runtime!=='verified-native')throw Error('Alloy requires the verified native GUI engine. Remove the explicit engine override.');
 const movieTrial=process.env.NWNANALOG_ALLOY_MOVIE_CHECK==='1';
 if(movieTrial&&(!menuExitCheck||!alloyRenderer||arg('server')||arg('player-name')||portableData||
    process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
@@ -225,27 +226,17 @@ if(voiceMenuTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135'
 const selfTellCheck=chatTrial&&process.env.NWNANALOG_ALLOY_SELF_TELL_CHECK==='1';
 if(chatTrial&&(!process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'))
  throw Error('CX chat checks require the isolated renderer trial');
-if(alloyRenderer&&(headless||denseRendererTrial||process.argv.includes('--custom-renderer')))
- throw Error('Alloy requires a graphical client without the custom renderer or Dense renderer trial');
 if(alloyLiveTrial){
  const endpoint=process.argv.includes('--server=127.0.0.1:5135')?'--server=127.0.0.1:5135':'--server=127.0.0.1:5123';
  const allowed=new Set(['--alloy-live-trial','--alloy-renderer','--local-only',endpoint,
   '--detailed-profiling=on','--detailed-profiling=off','--detailed-profiling=saved']);
  const incompatible=process.argv.slice(2).some(value=>!allowed.has(value)&&!/^--(?:run=[a-z0-9-]+|native-screen=(?:0|[1-9][0-9]*)|native-shadow-lights=[0-4])$/.test(value));
  if(!alloyRenderer||!localOnly||!process.argv.includes(endpoint)||incompatible||portableData||!performanceOptions.policy.normalGameplay)
-  throw Error('Alloy live check requires ordinary graphical --alloy-renderer --local-only with the owned DensePerf endpoint (127.0.0.1:5123 or 127.0.0.1:5135)');
-}
-if(denseRendererTrial){
- const endpoint='--server=127.0.0.1:5123';
- const allowed=new Set(['--dense-renderer-trial','--custom-renderer','--local-only',endpoint,
-  '--detailed-profiling=on','--detailed-profiling=off','--detailed-profiling=saved']);
- const incompatible=process.argv.slice(2).some(value=>!allowed.has(value)&&!/^--(?:run=[a-z0-9-]+|native-screen=(?:0|[1-9][0-9]*)|native-shadow-lights=[0-4])$/.test(value));
- if(!localOnly||!process.argv.includes(endpoint)||nativeScreen===undefined||incompatible||portableData||!performanceOptions.policy.normalGameplay)
-  throw Error('Dense renderer trial requires ordinary graphical --local-only --server=127.0.0.1:5123 with a secondary display');
+  throw Error('Alloy live check requires ordinary graphical --local-only with the owned DensePerf endpoint (127.0.0.1:5123 or 127.0.0.1:5135)');
 }
 const lightFadeView=arg('light-fade-view');
 if(lightFadeView!==undefined&&!['script','native'].includes(lightFadeView))throw Error('Invalid light fade view mode');
-const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg,env:process.env,isolated:localCheck||menuCheck});
+const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg,env:process.env,isolated:localCheck||menuCheck,headless});
 if(actionLocalVaultCheck&&(!actionCheck||actionSpecialAttackCheck||actionParryCheck||actionRangedCheck||actionFeatCheck||actionNuiCheck||actionEffectsCheck||actionBarterCheck))throw Error('Local vault checks require the isolated standard action fixture');
 if(actionLocalDeleteCheck&&(!actionLocalVaultCheck||headless||actionLobbyPagesCheck))throw Error('Local Delete requires the graphical isolated local-vault fixture');
 const checkedCharacterKey=levelSourceCheck?(levelSourceName==='sorcerer-caster'?'installed:sorcerer.bic':levelSourceName==='cleric-new-class'?'installed:fighter.bic':'installed:wizard.bic'):actionAssociateRecordCheck?'installed:bard.bic':actionLocalVaultCheck?'local:nwn_local_ui.bic':actionSpecialAttackCheck?'installed:monk.bic':actionParryCheck?'installed:fighter.bic':actionRangedCheck?'installed:ranger.bic':actionFeatCheck?'installed:druid.bic':radialCaster==='cleric'?'installed:cleric.bic':'installed:wizard.bic';
@@ -1991,84 +1982,6 @@ async function finish(reason){
    }
    }
   }
-  if(denseRendererTrial){
-   // A normal close from the menu can succeed without completing the trial.
-   const check=value.dense_renderer_check??null,visits=check?.visits,custom=process.argv.includes('--custom-renderer');
-   report.denseRendererCheck=check;
-   const walk=visits?.[0]?.walk;
-   // The first visit issues one 1.5-unit click. Compare settled displacements in world units.
-   const walked=walk?.success===true&&Number.isSafeInteger(walk.frames)&&walk.frames>0&&
-    [walk.server_distance,walk.display_distance].every(d=>Number.isFinite(d)&&d>0.2&&d<2)&&
-    Math.abs(walk.server_distance-walk.display_distance)<=0.25;
-   const first=visits?.[0],travel=first?.travel;
-   const orbit=first?.orbit;
-   const turned=orbit?.success===true&&orbit.frames===120&&Number.isSafeInteger(orbit.changed_frames)&&
-    orbit.changed_frames>=100&&orbit.changed_frames<=orbit.frames&&Number.isFinite(orbit.peak_degrees)&&
-    orbit.peak_degrees>=1&&orbit.peak_degrees<=180&&Number.isFinite(orbit.end_degrees)&&
-    orbit.end_degrees>=0&&orbit.end_degrees<orbit.peak_degrees*0.5&&
-    ['mean','p95','p99'].every(k=>Number.isFinite(orbit.wall_ms?.[k])&&orbit.wall_ms[k]>0);
-   // Only intervals with observed actor displacement AND a camera turn count.
-   // Preserve the actual population and shadow range for matched comparisons.
-   const busy=first?.busy;
-   const combined=busy?.success===true&&Number.isSafeInteger(busy.frames)&&busy.frames>=15&&
-    Number.isSafeInteger(busy.moving_frames)&&busy.moving_frames>=busy.frames&&
-    [busy.server_distance,busy.display_distance].every(d=>Number.isFinite(d)&&Math.abs(d-3)<=0.25)&&
-    Math.abs(busy.server_distance-busy.display_distance)<=0.25&&
-    Number.isFinite(busy.peak_degrees)&&busy.peak_degrees>=1&&busy.peak_degrees<=180&&
-    Number.isFinite(busy.end_degrees)&&busy.end_degrees>=0&&busy.end_degrees<busy.peak_degrees*0.5&&
-    [busy.instances_min,busy.instances_max,busy.shadow_min,busy.shadow_max].every(Number.isSafeInteger)&&
-    busy.instances_min>0&&busy.instances_max>=busy.instances_min&&busy.shadow_min>=0&&
-    busy.shadow_max>=busy.shadow_min&&busy.shadow_max<=4&&
-    ['mean','p95','p99'].every(k=>Number.isFinite(busy.wall_ms?.[k])&&busy.wall_ms[k]>0)&&
-    (!first.particles?.enabled||[busy.particle_members,busy.particle_draws,busy.particle_vertices,busy.particle_generations]
-     .every(n=>Number.isSafeInteger(n)&&n>0));
-   const interaction=first?.interaction;
-   const tab=interaction?.tab;
-   const tabVerified=tab?.success===true&&tab.cleared===true&&
-    [tab.eligible,tab.marked,tab.owners,tab.parts].every(Number.isSafeInteger)&&
-    tab.eligible>=tab.marked&&tab.marked>=tab.owners&&tab.owners>=2&&tab.parts>=tab.owners&&
-    (!custom||(tab.rejected_stale===true&&Number.isSafeInteger(tab.rgb_pixels)&&tab.rgb_pixels>0));
-   const examined=tabVerified&&interaction?.success===true&&interaction.cleared===true&&
-    Number.isSafeInteger(interaction.picked)&&interaction.picked>=0&&interaction.picked===interaction.hovered&&
-    interaction.picked===interaction.examined&&Number.isSafeInteger(interaction.parts)&&interaction.parts>0&&
-    (!custom||(interaction.rejected_stale===true&&Number.isSafeInteger(interaction.rgb_pixels)&&interaction.rgb_pixels>0));
-   const particles=visit=>{
-    const p=visit?.particles;
-    if(!p||p.custom!==custom||typeof p.enabled!=='boolean')return false;
-    if(!p.enabled)return true;
-    const positive=key=>Number.isSafeInteger(p[key])&&p[key]>0;
-    return ['members','draws','vertices','generation'].every(positive)&&
-     (!custom||visit.draw?.particle_stream===true&&positive('rgb_pixels'));
-   };
-   const grass=visit=>{
-    const g=visit?.grass;
-    if(!g||![0,1,2].includes(g.mode)||!Number.isFinite(g.density)||g.density<0||g.enabled!==(g.mode!==0&&g.density>0))return false;
-    if(!custom||!g.enabled)return true;
-    return [g.rgb_pixels,visit.draw?.grass_draws,visit.draw?.grass_vertices].every(n=>Number.isSafeInteger(n)&&n>0);
-   };
-   const mapped=visit=>{
-    const map=visit.map;
-    return map?.success===true&&map.marker===true&&
-     [visit.epoch,visit.area_id,visit.controlled_id,map.view,map.prior_view,map.tiles,map.explored].every(Number.isSafeInteger)&&
-     map.view>map.prior_view&&map.view>=0&&map.tiles===map.explored&&map.tiles>0&&map.tiles<=100&&
-     Array.isArray(map.scope)&&map.scope.length===3&&map.scope[0]===visit.epoch&&map.scope[1]===visit.area_id&&
-     map.scope[2]===visit.controlled_id&&visit.controlled_id>=0;
-   };
-   const rendered=visit=>Number.isSafeInteger(visit?.connection)&&visit.disabled_3d===custom&&
-    mapped(visit)&&particles(visit)&&grass(visit)&&
-    (!custom||visit.draw?.player===true&&['tiles','placeables','draws','actors','actor_parts'].every(key=>Number.isSafeInteger(visit.draw[key])&&visit.draw[key]>0));
-   const changedArea=travel?.success===true&&travel.connection===first.connection&&
-    [first.epoch,travel.epoch,first.area_id,travel.area_id].every(Number.isSafeInteger)&&
-    travel.epoch>first.epoch&&travel.area_id!==first.area_id&&rendered(travel);
-   const complete=walked&&turned&&combined&&examined&&changedArea&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
-    check.custom===custom&&(value.custom_renderer===true)===custom&&Array.isArray(visits)&&visits.length===2&&
-    visits.every(rendered)&&
-    visits[0].connection!==visits[1].connection;
-   if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||value.protocol_finish_ack!==true||
-      value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
-    report.success=false;report.failure??='DensePerf renderer trial or clean shutdown was incomplete';
-   }
-  }
   if(value.runtime_features?.valid===false){report.success=false;report.failure='Native feature configuration rejected: '+(value.runtime_features.errors??[]).join('; ');if(startupFeatureManifest){startupFeatureManifest.nativeStartup=value.runtime_features;startupFeatureManifest.verification={status:'rejected',errors:value.runtime_features.errors??[]};await fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify(startupFeatureManifest,null,2)+'\n');}}
   if(directHandoffCheck){await directHandoffHarness.flushDiagnostics();directHandoffHarness.terminal({nativeExit:report.nativeExit,disconnected:!session||session.closed===true,workersRemaining:value.workers_remaining,forcedStop:Boolean(report.forcedNativeStop)});report.directHandoff=directHandoffHarness.snapshot();report.directHandoffProof=directHandoffHarness.evaluate();if(!report.directHandoffProof.success||!value.success||value.protocol_finish_ack!==true||report.failure){report.success=false;report.failure??='Current direct-route handoff evidence rejected';}directHandoffHarness.close();}
   if(creationApplyDiagnostic){report.creationNativeRuntimeTrace=value.creation_runtime_trace??null;if(!require('./native-creation-apply-diagnostic.cjs').runtimeTraceReady(report.creationNativeRuntimeTrace)){report.success=false;report.failure??='Owned native diagnostic trace did not retain valid armed evidence';}}
@@ -2410,15 +2323,9 @@ async function finish(reason){
  for(const file of ['../src/network_item_text_bubble.js','systems/native_item_tooltip.gd','systems/inventory_slot.gd','systems/native_barter_slot.gd','systems/server_inventory.gd','systems/native_barter.gd','systems/native_barter_view.gd','systems/native_nameplate.gd'])if(!sourceFiles.includes(file))sourceFiles.push(file);
  if(actionBarterCheck||playersPeer)sourceFiles.push('tools/native-barter-peer.mjs');
  for(const directory of ['native_data','native_render'])for(const file of await fs.readdir(path.join(project,'systems',directory)))if(file.endsWith('.gd'))sourceFiles.push('systems/'+directory+'/'+file);
- sourceFiles.push('systems/character_lobby.gd','systems/native_character_lobby.gd');
+ sourceFiles.push('systems/character_lobby.gd','tools/alloy/cx_character_chooser.gd','tools/alloy/cx_chooser_record.gd');
  sourceFiles.push('tools/native-engine-runtime.cjs','tools/native-performance-runtime.cjs','client-runtime-lock.json','tools/ensure-client-runtime.ps1','tools/prepare-release-test.ps1','tools/prepare-release-pack.gd','native/engine_patches/animation-mixer-batch-position-rotation.patch','native/engine_patches/pack-runtime-mesh-storage-properties.patch','tools/perf140/render/godot-rd-thread-return.patch');
  report.compiledParticlesRequested=process.env.NWN_PARTICLE_KERNEL!=='gd';
- if(process.argv.includes('--custom-renderer')){
-  for(const file of await fs.readdir(path.join(project,'tools/custom-renderer'))){
-   if(/^(admitted_.+\.gd|live_check\.gd|terrain_reader\.(cpp|gdextension)|custom_(terrain|actor_packet|rd_batch)\.hpp|ensure-terrain-reader\.ps1)$/.test(file))sourceFiles.push('tools/custom-renderer/'+file);
-  }
-  sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
- }
  if(macroTrial)sourceFiles.push('tools/alloy/macro_receipts.cjs','../src/network_quickbar.js');
  if(playersFixture)sourceFiles.push('tools/alloy/players_receipts.cjs');
  if(barterFixture)sourceFiles.push('tools/alloy/barter_receipts.cjs');
@@ -2432,7 +2339,7 @@ async function finish(reason){
   sourceFiles.push('tools/alloy/effect_receipts.cjs');
  if(levelClassTrial)sourceFiles.push('tools/native-level-up-source-fixture.mjs',levelClassFile);
  if(levelSchoolTrial)sourceFiles.push(levelSchoolFile);
- if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
+ if(alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
  if(alloyRenderer){
   sourceFiles.push('tools/alloy/alloy.cpp','tools/alloy/alloy.gdextension','tools/alloy/live_world.gd',
    'tools/alloy/ensure-alloy.ps1','tools/alloy/gui-runtime.json','tools/alloy/build_gui_runtime.py',
@@ -2449,10 +2356,6 @@ async function finish(reason){
      sourceFiles.push(dir+'/'+entry.name);
    }
   }
- }
- if(denseRendererTrial)for(const name of ['live_check.gd','live_interaction_check.gd','live_map_check.gd']){
-  const file='tools/custom-renderer/'+name;
-  if(!sourceFiles.includes(file))sourceFiles.push(file);
  }
  if(report.compiledParticlesRequested)sourceFiles.push('native/particle_kernel.cpp','native/particle_simulation.hpp','native/particle_kernel.gdextension','tools/build-particle-kernel.ps1','tools/ensure-particle-kernel.ps1','join-native.ps1','.cache/native-kernel/nwn-particle-kernel.dll','.cache/native-kernel/build-manifest.json');
  if(report.compiledParticlesRequested)for(const file of await fs.readdir(path.join(project,'native')))if(file.endsWith('.hpp')&&!sourceFiles.includes('native/'+file))sourceFiles.push('native/'+file);
@@ -2506,7 +2409,7 @@ async function finish(reason){
   }))throw Error('Invalid or unavailable native SQLite trace configuration');
  };
  // The renderer trial is scoped to the selected DensePerf loopback server.
- if(scriptFloatingOwned||denseRendererTrial||alloyLiveTrial)policy.allowed.delete('127.0.0.1:5121');
+ if(scriptFloatingOwned||alloyLiveTrial)policy.allowed.delete('127.0.0.1:5121');
  if(directHandoffCheck){policy.allowed.clear();for(const target of directHandoffFixture.servers)policy.allowed.add(target.host+':'+target.port);}
  const vault=new NetworkCharacterVault(path.join(startup.settingsDirectory,'network-characters')),localCatalog=new Map();
  const sourceDescriptor=current=>{
@@ -4127,7 +4030,7 @@ async function finish(reason){
  const ticket=path.join(temporary,'ticket.json');await fs.writeFile(ticket,JSON.stringify({host:'127.0.0.1',port:server.address().port,token,preworkSources,featureSelection:performanceOptions.requested,localCharacterRoots:[path.join(install,'data/lcv'),path.join(vault.directory,'blobs')]}),{flag:'wx'});
  // Debug ordinary gameplay with the same engine selected for gameplay. Owned probes keep their existing engine selection.
  const useInstalledClient=Boolean(portableData)||!performanceOptions.nativeRuntime.explicit&&!nativeOverheadClocks&&(!performanceOptions.policy.isolated||(startupFeatureCheck&&!debuggerCheck));
- const ordinaryRuntime=(await require('./native-performance-runtime.cjs').selectPerformanceRuntime(project,performanceOptions.runtime,alloyRenderer))??await require('./native-engine-runtime.cjs').selectNativeRuntime(project,engineRuntime,enginePackage,useInstalledClient,Boolean(portableData));
+ const ordinaryRuntime=(await require('./native-performance-runtime.cjs').selectPerformanceRuntime(project,performanceOptions.runtime,alloyRenderer||Boolean(portableData)))??await require('./native-engine-runtime.cjs').selectNativeRuntime(project,engineRuntime,enginePackage,useInstalledClient,Boolean(portableData));
  const stockTracy=require('./native-stock-tracy-runtime.cjs');
  const tracyLaunch=await stockTracy.selectForLaunch(project,ordinaryRuntime,
   useInstalledClient&&engineRuntime==='editor'&&ordinaryRuntime.kind==='client'&&!portableData,process.env.APPDATA);
@@ -4157,8 +4060,6 @@ async function finish(reason){
  if(runtimeSelection.kind==='verified-native'&&nativeArgs.includes('--profile=true'))nativeArgs.push('--frame-pacing-metrics=on');
  if(lightFadeView!==undefined)nativeArgs.push('--light-fade-view='+lightFadeView);
  if(process.argv.includes('--gui-art-gpu-snapshot'))nativeArgs.push('--gui-art-gpu-snapshot');
- if(process.argv.includes('--custom-renderer'))nativeArgs.push('--custom-renderer');
- if(denseRendererTrial)nativeArgs.push('--dense-renderer-check');
  if(alloyRenderer)nativeArgs.push('--alloy-renderer');
  if(alloyLiveTrial)nativeArgs.push('--alloy-live-check');
  nativeArgs.push(...loadingPipeline.arguments);
@@ -4206,7 +4107,7 @@ async function finish(reason){
   nativeArgs.push('--render-preferences='+settingsPath);
  }
  // The login trial supplies fresh render preferences and has no previous chooser file to import.
- if(!loginTrial&&(localCheck||menuCheck||denseRendererTrial||alloyLiveTrial))nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
+ if(!loginTrial&&(localCheck||menuCheck||alloyLiveTrial))nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');
  if(actionCheck)nativeArgs.push('--preview-check-key='+checkedCharacterKey);

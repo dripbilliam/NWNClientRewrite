@@ -2,7 +2,6 @@ extends SceneTree
 
 const Settings := preload("res://systems/native_render_settings.gd")
 const Config := preload("res://tools/alloy/cx_config.gd")
-const GodotOptions := preload("res://systems/native_stock_options.gd")
 var _failed := false
 
 func _initialize() -> void:
@@ -120,18 +119,8 @@ func _run() -> void:
 	draft.request_cancel()
 	panel.free()
 	owner.free()
-	var godot := Settings.new()
-	root.add_child(godot)
-	godot.setup(path, layout)
-	var options := GodotOptions.new()
-	root.add_child(options)
-	options.setup(godot, layout)
-	options.open()
-	_expect(options.controls.graphics_statistics.button_pressed and godot.client_option_nodes.show_server_ping_toggle.button_pressed
-			and godot.client_option_nodes.show_asset_streaming_toggle.button_pressed,
-			"Alloy changed an independent Godot status preference")
-	options.request_cancel()
-	options.free()
-	godot.free()
+	_expect(seed.load(path) == OK and seed.get_value("graphics.stats","enabled")
+			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming"),
+			"Saving CX options modified retired preferences")
 	if not _failed: print("Local settings verified ", fields.size(), " declarations, cancel, stale identity, reject and commit")
 	quit(1 if _failed else 0)

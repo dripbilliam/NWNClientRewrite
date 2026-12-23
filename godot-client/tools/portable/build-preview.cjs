@@ -8,14 +8,13 @@ const { values: options } = parseArgs({
  options: { runtime: { type: 'string' }, workspace: { type: 'string' }, output: { type: 'string' } },
 });
 const runtimeName = options.runtime ?? 'verified-native';
-if (!['verified-native', 'standard'].includes(runtimeName))
- throw Error('Choose --runtime=verified-native (Core E) or explicitly opt in to --runtime=standard.');
+if (runtimeName !== 'verified-native') throw Error('The portable preview requires the verified Alloy GUI runtime.');
 const root = path.resolve(options.workspace ?? path.join(__dirname, '../../..'));
 const project = path.join(root, 'godot-client');
 const output = path.resolve(options.output ?? path.join(project, '.cache', 'portable-preview'));
 const bootstrap = path.join(project, 'tools', 'portable-bootstrap.cjs');
 const stagedBootstrap = path.join(__dirname, 'portable-bootstrap.cjs');
-const runtimeLabel = runtimeName === 'verified-native' ? 'Core E and the accepted movement DLL' : 'Standard engine';
+const runtimeLabel = 'Alloy with the verified native GUI engine';
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const dependencies = /\b(?:from\s*|import\s*\(?\s*|require\s*\(\s*)['"](\.[^'"\r\n]+)['"]/g;
 const resourcePaths = /["']res:\/\/([^"'\\\r\n]+)["']/g;
@@ -27,10 +26,7 @@ async function build() {
   path.join(project, 'tools', 'portable', nodeLicenceName)].find(file => fs.existsSync(file));
  if (!nodeLicence) throw Error('The portable package needs the LICENSE distributed with Node.js ' + process.version + '.');
  const { selectPerformanceRuntime } = require(path.join(project, 'tools', 'native-performance-runtime.cjs'));
- const { selectNativeRuntime } = require(path.join(project, 'tools', 'native-engine-runtime.cjs'));
- const runtime = runtimeName === 'verified-native'
-  ? await selectPerformanceRuntime(project, runtimeName)
-  : await selectNativeRuntime(project, 'editor', undefined, true);
+ const runtime = await selectPerformanceRuntime(project, runtimeName, true);
  const sourceArt = path.join(__dirname, 'launcher-background.png');
  if (!fs.lstatSync(sourceArt).isFile()) throw Error('Expected a regular launcher background PNG.');
  const artHeader = fs.readFileSync(sourceArt).subarray(0, 8);
@@ -100,24 +96,15 @@ async function build() {
   '.cache/native-window/nwn-window-modes.exe', '.cache/native-window/build-manifest.json',
   'native/window_modes.c', 'tools/build-window-modes.ps1', 'native/CX-LICENSE.txt',
  ]) copy(path.join(project, name), 'runtime/godot-client/' + name);
- for (const name of runtime.stockRendererPatchFiles ?? []) {
-  if (!/^native\/engine_patches\/[a-z0-9-]+\.patch$/.test(name)) throw Error('Unexpected verified renderer patch path');
-  copy(path.join(project, name), 'runtime/godot-client/' + name);
- }
- const engineHome = runtimeName === 'verified-native' ? 'runtime/godot-client/.tools/native-core' : 'runtime/engine';
- if (runtimeName === 'verified-native') {
-  copy(runtime.executable, engineHome + '/' + path.basename(runtime.executable));
-  const descriptor = runtime.selectionEvidence.referenceEngineDescriptor.relative;
-  copy(path.join(project, descriptor), 'runtime/godot-client/' + descriptor);
-  const stagedProject = path.join(bundle, 'runtime', 'godot-client');
-  const stagedRuntime = await selectPerformanceRuntime(stagedProject, runtimeName);
-  if (stagedRuntime.executableSha256 !== runtime.executableSha256 ||
-      JSON.stringify(stagedRuntime.requiredProjectFiles) !== JSON.stringify(runtime.requiredProjectFiles))
-   throw Error('Packaged Core E runtime does not match its accepted engine, movement DLL and project file receipts.');
- } else {
-  copy(runtime.executable, engineHome + '/Godot_client_win64.exe');
-  copy(runtime.buildReceipt, engineHome + '/runtime.json');
- }
+ const engineHome = 'runtime/godot-client/.tools/native-core';
+ copy(runtime.executable, engineHome + '/' + path.basename(runtime.executable));
+ const descriptor = runtime.selectionEvidence.referenceEngineDescriptor.relative;
+ copy(path.join(project, descriptor), 'runtime/godot-client/' + descriptor);
+ const stagedProject = path.join(bundle, 'runtime', 'godot-client');
+ const stagedRuntime = await selectPerformanceRuntime(stagedProject, runtimeName, true);
+ if (stagedRuntime.executableSha256 !== runtime.executableSha256 ||
+     JSON.stringify(stagedRuntime.requiredProjectFiles) !== JSON.stringify(runtime.requiredProjectFiles))
+  throw Error('Packaged Alloy GUI runtime does not match the accepted engine, movement DLL and project file receipts.');
  copy(process.execPath, 'runtime/node/node.exe');
  copy(nodeLicence, 'runtime/node/LICENSE');
  for (const file of ['nwn-network-crypto.exe', 'libhydrogen-LICENSE.txt', 'content-reader/nwn-content-reader.exe', 'content-reader/zstd-LICENSE.txt'])
@@ -146,10 +133,14 @@ async function build() {
   const bytes = fs.readFileSync(path.join(bundle, file));
   return { path: file, size: bytes.length, sha256: digest(bytes) };
  });
- write('manifest.json', JSON.stringify({ kind: 'portable-windows-preview', runtime: runtimeName, engine: runtime.executableSha256, files: manifest }, null, 2) + '\n');
- const zip = path.join(stage, 'NWNAnalog-Windows-x64-' + (runtimeName === 'verified-native' ? 'Core-E' : 'Standard') + '-preview.zip');
+ write('manifest.json', JSON.stringify({ kind: 'portable-windows-preview', runtime: runtimeName, renderer: 'alloy', engine: runtime.executableSha256, files: manifest }, null, 2) + '\n');
+ const zip = path.join(stage, 'NWNAnalog-Windows-x64-Alloy-preview.zip');
  execFileSync(path.join(windows, 'System32/tar.exe'), ['-a', '-cf', zip, '-C', stage, 'NWNAnalog'], { stdio: 'inherit' });
  console.log(JSON.stringify({ bundle, stage, zip, runtime: runtimeName, files: manifest.length, sourceAssetsIncluded: false }));
 }
 
-build().catch(error => { console.error(error.stack); process.exitCode = 1; });
+// The development host embeds an extracted game mesh (ChartFixture) and golden
+// captures. Do not call build() or stage a partial release until the portable
+// inventory includes a fixture-free host, its local .NET runtime and the extension.
+console.error('Portable preview unavailable. A redistributable Alloy host without embedded game fixtures is required.');
+process.exitCode = 1;

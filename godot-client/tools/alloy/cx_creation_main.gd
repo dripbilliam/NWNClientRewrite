@@ -56,7 +56,7 @@ func is_current() -> bool:
 			or _creator.connection == _session.cancelled_connection or not is_instance_valid(_session.gameplay_ui) \
 			or _session.gameplay_ui != _creator.ui or _creator.ui.closed or _creator.ui.creator != _creator: return false
 	var lobby = _session.character_lobby
-	if not is_instance_valid(lobby) or not lobby.alloy or lobby.connection != _creator.connection \
+	if not is_instance_valid(lobby) or lobby.connection != _creator.connection \
 			or not lobby.state.get("connected", false) \
 			or lobby.state.get("phase") not in ["character-selection", "character-rejected"]: return false
 	return _creator.phase == "loading" or (_front.wanted and _creator.source_entered == scope)

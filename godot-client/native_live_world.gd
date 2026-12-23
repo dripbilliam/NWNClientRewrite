@@ -39,7 +39,6 @@ var gamma_controller
 var native_output
 var native_output_settings: Dictionary={}
 var camera: Camera3D
-var _custom_renderer: Node
 var _alloy_renderer: Node
 var controller
 var registry
@@ -75,8 +74,6 @@ var world_retirement
 var data_retirement
 var prepared_write_session_lease:=false
 var loading_screen
-var model_pipeline_warmup
-var glow_pipeline_warmup
 var camera_memory: Dictionary={}
 var active_camera_mode:=1
 var last_non_driving_camera_mode:=1
@@ -90,7 +87,6 @@ var pending_camera_constraints: Array[Dictionary]=[]
 var camera_cutscene:=false
 var host: Node3D
 var screen_capture=preload("res://systems/native_screen_capture.gd").new()
-var label: Label
 var authenticated:=false
 var closing:=false
 var finish_acknowledged:=false
@@ -283,7 +279,6 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 		"camera":
 			if camera==null:
 				camera=Camera3D.new();host.add_child(camera);camera.near=0.1;camera.far=150;camera.current=true;camera.position=Vector3(0,15,15)
-				if not is_instance_valid(_alloy_renderer): gamma_controller.attach(camera)
 				controller=CameraController.new();host.add_child(controller);controller.configure(camera,Vector3.ZERO)
 				configure_camera_preferences()
 			controller.keyboard_pan=false;_native_entry_next(state,"registry")
@@ -515,27 +510,12 @@ func _install_alloy_renderer() -> String:
 	report.alloy_renderer = true
 	return ""
 
-func _install_custom_renderer() -> bool:
-	# The optional renderer belongs to the session, across area and camera changes.
-	var script := load("res://tools/custom-renderer/admitted_world.gd") as GDScript
-	if script == null or not script.can_instantiate(): return false
-	_custom_renderer = script.new() as Node
-	if _custom_renderer == null: return false
-	_custom_renderer.connect("failed", fail, CONNECT_DEFERRED)
-	root.disable_3d = true
-	root.add_child(_custom_renderer)
-	report.custom_renderer = true
-	return true
-
-func _diagnostic_status(text: String) -> void:
-	if is_instance_valid(label): label.text = text
-
 func run() -> void:
 	auto_accept_quit=false; root.close_requested.connect(shutdown)
 	for arg in OS.get_cmdline_user_args():
 		var pair:=arg.trim_prefix("--").split("=",true,1)
 		if pair.size()==2: args[pair[0]]=pair[1]
-		elif arg == "--custom-renderer": args["custom-renderer"] = "true"
+		elif arg in ["--custom-renderer", "--dense-renderer-trial"]: args[arg.trim_prefix("--")] = "true"
 		elif arg == "--alloy-renderer": args["alloy-renderer"] = "true"
 	creation_runtime.configure(args)
 	if not args.has("ticket") or not args.has("report") or FileAccess.file_exists(args.report): quit(2); return
@@ -547,14 +527,13 @@ func run() -> void:
 	if ticket.get("host")!="127.0.0.1" or not ticket.get("port") is float or str(ticket.get("token","")).length()!=64: quit(2); return
 	if not runtime_feature_report.configure(OS.get_cmdline_user_args(),ticket.get("featureSelection",{})):
 		report.failure="Native startup feature validation failed";report.runtime_features=runtime_feature_report.snapshot()
+	elif args.has("custom-renderer") or args.has("dense-renderer-trial") or args.get("alloy-renderer", "true") != "true":
+		report.failure = "All graphical sessions require Alloy"
+	elif DisplayServer.get_name() != "headless":
+		var reason := _install_alloy_renderer()
+		if not reason.is_empty(): report.failure = reason
 	elif args.has("alloy-renderer"):
-		if args.has("custom-renderer") or args["alloy-renderer"] != "true":
-			report.failure = "Conflicting or invalid Alloy renderer selection"
-		else:
-			var reason := _install_alloy_renderer()
-			if not reason.is_empty(): report.failure = reason
-	elif args.get("custom-renderer", "") in ["1", "true"] and not _install_custom_renderer():
-		report.failure = "Could not load the requested custom renderer (tools/custom-renderer/admitted_world.gd)"
+		report.failure = "Alloy requires a graphical display"
 	if report.has("failure"):
 		var failure_file:=FileAccess.open(str(args.report),FileAccess.WRITE)
 		if failure_file!=null:failure_file.store_string(JSON.stringify(report));failure_file.close()
@@ -563,39 +542,13 @@ func run() -> void:
 	# releases this lease only after every asset owner has joined at shutdown.
 	if GameplayUi.Assets.CacheWrites.configured_enabled(): GameplayUi.Assets.CacheWrites.acquire(); prepared_write_session_lease=true
 	host=Node3D.new(); root.add_child(host)
-	if not is_instance_valid(_alloy_renderer):
-		var canvas := CanvasLayer.new()
-		host.add_child(canvas)
-		label = Label.new()
-		canvas.add_child(label)
-		label.position = Vector2(12,12)
-		label.add_theme_color_override("font_shadow_color",Color.BLACK)
-		label.add_theme_constant_override("shadow_offset_x",2)
-		label.add_theme_constant_override("shadow_offset_y",2)
-		label.text = "Opening native Prelude renderer…"
-	# Retain the settings binding in both clients. The Alloy camera is used for
-	# gameplay rays and view publication, with no Godot world compositor.
+	# The host supplies camera geometry and settings. Alloy owns the scene.
+	root.disable_3d = true
 	gamma_controller=preload("res://systems/native_render/native_gamma.gd").new(); host.add_child(gamma_controller)
-	if not is_instance_valid(_alloy_renderer):
-		model_pipeline_warmup=preload("res://systems/native_render/native_model_pipeline_warmup.gd").new()
-		glow_pipeline_warmup=preload("res://systems/native_render/highlighting/native_glow_pipeline_warmup.gd").new()
-		render_pool.native_lighting=args.get("native-lighting","")=="enhanced"
-		native_output_settings=preload("res://systems/native_render/native_scene_output.gd").options(args,OS.get_cmdline_user_args().has("--native-light-history"))
-		if native_output_settings.has("error"):
-			report.failure=native_output_settings.error; call_deferred("shutdown"); return
-		render_pool.native_surface_output=bool(native_output_settings.enabled)
-		render_pool.weather_surface_supported = render_pool.native_surface_output \
-			and World.particle_presentation_mode() == "cx" \
-			and preload("res://systems/native_render/native_weather_surface_state.gd").supports_renderer()
-		if render_pool.native_surface_output:
-			gamma_controller.effect.set_surface_output(true)
-			native_output=preload("res://systems/native_render/native_scene_output.gd").new(); host.add_child(native_output)
-		if render_pool.native_lighting: host.add_child(preload("res://systems/native_render/native_light_palette.gd").new())
 	if args.has("native-gamma") and str(args["native-gamma"]).is_valid_float(): gamma_controller.set_gamma(float(args["native-gamma"]))
 	world_retirement=WorldRetirement.new(); host.add_child(world_retirement)
 	data_retirement=preload("res://systems/native_data/data_retirement.gd").new(); host.add_child(data_retirement)
 	loading_screen=preload("res://systems/native_loading_screen.gd").new()
-	loading_screen.alloy=is_instance_valid(_alloy_renderer)
 	host.add_child(loading_screen)
 	loading_screen.back_requested.connect(cancel_loading)
 	if is_instance_valid(_alloy_renderer):
@@ -694,8 +647,8 @@ func receive(message: Dictionary) -> void:
 				return
 			var install:=str(message.install)
 			interactive=bool(message.get("interactive",false)); report.interactive=interactive
-			module_name=str(message.get("moduleName","Prelude")); server_label=str(message.get("serverLabel","LOCAL")); root.title="Native Godot · "+module_name+" · "+server_label
-			catalog_loading=true; _diagnostic_status("Indexing native game and server resources…")
+			module_name=str(message.get("moduleName","Prelude")); server_label=str(message.get("serverLabel","LOCAL")); root.title="Alloy · "+module_name+" · "+server_label
+			catalog_loading=true
 			var sources: Dictionary=message.get("resourceSources",{"install":install,"archives":[{"path":str(message.get("moduleFile",install.path_join("data/nwm/Prelude.nwm"))),"priority":100000000}]})
 			var language:=str(sources.get("language","en"))
 			if args.has("prepared-cache"): sources=sources.duplicate(); sources.rawCacheDirectory=str(args["prepared-cache"]).path_join("original-bytes")
@@ -827,7 +780,6 @@ func receive(message: Dictionary) -> void:
 				creation_trace("snapshot:camera-before")
 				if camera==null:
 					camera=Camera3D.new(); host.add_child(camera); camera.near=0.1; camera.far=150; camera.current=true; camera.position=Vector3(0,15,15)
-					if not is_instance_valid(_alloy_renderer): gamma_controller.attach(camera)
 					controller=CameraController.new(); host.add_child(controller); controller.configure(camera,Vector3.ZERO)
 					configure_camera_preferences()
 				controller.keyboard_pan=false
@@ -1086,7 +1038,6 @@ func configure_area_environment() -> void:
 	environment.camera=camera
 	environment.controller=controller
 	environment.set_sky_boxes_enabled(sky_boxes_enabled)
-	if is_instance_valid(native_output): native_output.bind(world,environment,gamma_controller,native_output_settings)
 
 func set_sky_boxes_enabled(enabled: bool) -> void:
 	sky_boxes_enabled=enabled
@@ -1613,9 +1564,6 @@ func _profile_tick() -> void:
 		var stats_began := FrameProfile.begin()
 		presentation_stats=preload("res://systems/native_render/presentation_counters.gd").capture(world); stats_at=now
 		FrameProfile.finish("root_stats", stats_began)
-		if is_instance_valid(label) and not _alloy_functional_check:
-			label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
-			if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
 	var state: Dictionary=presentation_stats
 	creation_runtime_phase("frame:stats-after")
 	if not walkmesh_registered and is_instance_valid(world.surface) and world.surface.ready(): registry.register_walkmesh(world.surface); walkmesh_registered=true
@@ -1674,7 +1622,6 @@ func _profile_tick() -> void:
 	loading_screen.advance(epoch, milestones)
 	if milestones.has("presented") and not loading_screen.active and is_instance_valid(controller):
 		controller.set_gameplay_input_blocked(camera_input_blocked())
-	if model_pipeline_warmup != null and loading_screen.blocks_input():model_pipeline_warmup.prepare(root,world,loading_screen)
 	complete_native_entry_loading(load_errors)
 	if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:update_native_publication_loading(load_errors)
 	gameplay_ui.set_gameplay_visible(gameplay_presentation_allowed())
@@ -1742,9 +1689,6 @@ func profile_control(command: Dictionary) -> void:
 	if not is_instance_valid(world): return
 	var mode:=str(command.get("mode","baseline"))
 	if mode=="close": shutdown(); return
-	root.disable_3d=is_instance_valid(_custom_renderer) or is_instance_valid(_alloy_renderer) or mode=="no-3d"
-	root.scaling_3d_scale=0.5 if mode=="half-resolution" else 1.0
-	root.debug_draw=Viewport.DEBUG_DRAW_UNSHADED if mode=="unshaded" else Viewport.DEBUG_DRAW_DISABLED
 	for actor in world.instances.values():
 		if actor.has_method("set_animation") and is_instance_valid(actor.rigs):
 			actor.rigs.set_process(mode!="no-animation")
@@ -1939,7 +1883,6 @@ func configure_world_highlights() -> void:
 	registry.configure_live_highlights(world.references.assets,catalog,world.pool,
 		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors(),native_hilite_channel_palette())
 	if is_instance_valid(world.effects):world.effects.configure_effect_highlight_writer(registry.set_effect_highlight)
-	if glow_pipeline_warmup != null: glow_pipeline_warmup.request(root,world,registry.native_highlight,loading_screen,environment)
 func native_can_click_self() -> bool:return true
 func native_loadscreen_hints_in_chatlog() -> bool:return true
 func native_hide_quick_chat_log() -> bool:return false
@@ -2321,7 +2264,6 @@ func retain_world_diagnostics(reason: String,connection: int=0) -> void:
 	var value:={"reason":reason,"connection":connection,"generation":world.generation,"area_id":world.area_id,"ticks_ms":Time.get_ticks_msec(),"world":world.snapshot(),"interactive":interactive,"controlled_distance":maximum_distance,"environment_accepted":report.get("environment_accepted",false)}
 	if is_instance_valid(environment): value.environment=environment.snapshot(); value.environment_source=environment.source
 	if is_instance_valid(gamma_controller): value.gamma=gamma_controller.snapshot()
-	if is_instance_valid(native_output): value.native_scene_output=native_output.snapshot()
 	if world.desired.has(world.controlled_id): value.controlled=world.desired[world.controlled_id].object
 	if is_instance_valid(camera) and is_instance_valid(controller): value.camera={"position":[camera.position.x,camera.position.y,camera.position.z],"target":[controller.target.x,controller.target.y,controller.target.z],"quaternion":[camera.quaternion.x,camera.quaternion.y,camera.quaternion.z,camera.quaternion.w]}
 	# One detailed last-world packet, with a bounded compact history. Do not retain
@@ -2359,8 +2301,6 @@ func accepted_bundle_shutdown_snapshot() -> Dictionary:
 func shutdown() -> void:
 	if closing: return
 	closing=true
-	if glow_pipeline_warmup != null: glow_pipeline_warmup.cancel()
-	if model_pipeline_warmup != null: model_pipeline_warmup.close()
 	if creation_runtime.enabled:creation_runtime.event("finish:shutdown-start",creation_runtime_values())
 	shutdown_stage("snapshot")
 	report.runtime_features=runtime_features_snapshot()
@@ -2370,10 +2310,6 @@ func shutdown() -> void:
 	report.presentation_state={"headless":DisplayServer.get_name()=="headless","engine":Engine.get_version_info(),"method":RenderingServer.get_current_rendering_method(),"driver":RenderingServer.get_current_rendering_driver_name(),"viewport":[root.size.x,root.size.y],"msaa_3d":root.msaa_3d,"vsync":DisplayServer.window_get_vsync_mode(root.get_window_id()) if DisplayServer.get_name()!="headless" else -1,"focused":root.has_focus(),"detailed_profiling":is_instance_valid(frame_profile) and FrameProfile.enabled,"nodes":Performance.get_monitor(Performance.OBJECT_NODE_COUNT),"draws":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"triangles":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"static_memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"texture_memory_bytes":Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED),"configured_threaded_cull_threshold":ProjectSettings.get_setting("rendering/limits/spatial_indexer/threaded_cull_minimum_instances",-1),"scope":"One cached-counter/configuration observation before shutdown captures; no forced GPU timing queries. Not a clean benchmark by itself."}
 	if is_instance_valid(frame_profile):
 		report.frame_hitches=frame_profile.hitch_snapshot(true)
-		var glow_preparation: Dictionary=glow_pipeline_warmup.snapshot() if glow_pipeline_warmup != null else {}
-		if not glow_preparation.is_empty():report.glow_pipeline_warmup=glow_preparation
-		var model_preparation: Dictionary=model_pipeline_warmup.snapshot() if model_pipeline_warmup != null else {}
-		if not model_preparation.is_empty():report.model_pipeline_warmup=model_preparation
 	report.diagnostic_preview_policy={"enabled":interactive and str(args.get("capture-preview","false"))=="true" and DisplayServer.get_name()!="headless","captured":preview_captured,"scope":"Automatic ready screenshot is opt-in; explicit diagnostic and shutdown captures are separate"}
 	report.animation_validation={"compiled_available":preload("res://systems/native_data/packed_animation_keys.gd").native_available,"forced_gd":OS.get_cmdline_user_args().has("--animation-keys=gd"),"scope":"Read-only binary key finite/time/range validation; ASCII precision and playback channels unchanged"}
 	if is_instance_valid(loading_screen): report.loading_screen=loading_screen.snapshot()
@@ -2386,7 +2322,6 @@ func shutdown() -> void:
 	report.accepted_render_bundle=accepted_bundle_shutdown_snapshot()
 	if is_instance_valid(environment): report.environment=environment.snapshot(); report.environment_source=environment.source.duplicate(true)
 	if is_instance_valid(gamma_controller): report.gamma=gamma_controller.snapshot()
-	if is_instance_valid(native_output): report.native_scene_output=native_output.snapshot()
 	if is_instance_valid(registry): report.picking=registry.stats.duplicate(true)
 	if is_instance_valid(world) and world.instances.has(world.controlled_id):
 		var player: Vector3=world.instances[world.controlled_id].global_position
@@ -2404,15 +2339,8 @@ func shutdown() -> void:
 	report.exit_acceptance=preload("res://systems/native_render/exit_acceptance.gd").classify(report,args,application_exit_policy())
 	report.gameplay_success=report.exit_acceptance.gameplay_success
 	report.success=report.exit_acceptance.success
-	shutdown_stage("screenshot")
-	# A forced draw during shutdown re-enters the custom world's teardown.
-	# Custom captures are taken after a completed frame, while the world is live.
-	if not is_instance_valid(_custom_renderer) and not is_instance_valid(_alloy_renderer) and camera!=null and DisplayServer.get_name()!="headless":
-		RenderingServer.force_draw(false)
-		root.get_texture().get_image().save_png(str(args.report).trim_suffix(".json")+".png")
 	shutdown_stage("world_close")
 	if is_instance_valid(_alloy_renderer): _alloy_renderer.free()
-	if is_instance_valid(_custom_renderer): _custom_renderer.free()
 	if is_instance_valid(world):
 		native_scene_retiring(world)
 		world.close()

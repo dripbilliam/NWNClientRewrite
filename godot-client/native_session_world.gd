@@ -4,18 +4,13 @@ extends "res://native_live_world.gd"
 const Browser=preload("res://systems/server_browser.gd")
 const Lobby=preload("res://systems/character_lobby.gd")
 const RenderSettings=preload("res://systems/native_render_settings.gd")
-const StockOptions=preload("res://systems/native_stock_options.gd")
 const WindowSettings=preload("res://systems/native_window_settings.gd")
-const GraphicsStatistics=preload("res://systems/native_graphics_statistics.gd")
 const AreaAudioHandoff := preload("res://systems/native_render/area_audio_handoff.gd")
 const SoundOptions := preload("res://systems/native_data/sound_options.gd")
-const SessionTelemetry=preload("res://systems/native_session_telemetry.gd")
 const MainMenu=preload("res://systems/native_main_menu.gd")
-const ClientTools = preload("res://systems/native_portable_preferences.gd")
 const HudLayoutStore = preload("res://systems/native_data/hud_layout_profile.gd")
 const LoadingScreen=preload("res://systems/native_loading_screen.gd")
 const ParticleVisibility=preload("res://systems/native_render/particle_visibility.gd")
-const MaterialPrewarm=preload("res://systems/native_render/material_prewarm.gd")
 const MaterialDetail := preload("res://systems/native_render/material_detail_state.gd")
 const KeyholeShader=preload("res://systems/native_render/native_keyhole_shader.gd")
 const ParticleKernel=preload("res://systems/native_render/particle_kernel.gd")
@@ -36,8 +31,6 @@ const NativeAtmosphere := preload("res://systems/native_render/native_atmosphere
 const DustLightDebug := preload("res://systems/native_render/dust_light_debug.gd")
 var _atmosphere: NativeAtmosphere
 var _dust_light_debug: DustLightDebug
-var session_telemetry: SessionTelemetry
-var graphics_statistics: GraphicsStatistics
 var screenshot_canvas_visibility: Dictionary = {}
 var area_audio_handoff: AreaAudioHandoff
 var stock_options
@@ -52,10 +45,8 @@ var pending_server_audio: Array[Dictionary]=[]
 var pending_resource_overrides: Array[Dictionary] = []
 var resource_override_catalog_ready := false
 var login_profiles
-var login_profiles_layer
 var window_settings
 var render_settings_layer: CanvasLayer
-var appearance_editor: Control
 var client_tools
 var last_remembered_hud_character := ""
 var development_assets: Node
@@ -65,7 +56,6 @@ var development_watch_files: Dictionary = {}
 var development_assets_started := false
 var development_asset_names := RegEx.create_from_string("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|wok|mtr|txi|ttf)$")
 var particle_visibility
-var material_prewarm
 var settings_at:=0
 var server_browser
 var character_lobby
@@ -208,7 +198,6 @@ func native_material_policy_ready() -> void:
 		_prepare_stock_second_story_scene()
 		_prepare_stock_ambient_occlusion_world()
 	prepare_stock_legacy_lighting_world()
-	if is_instance_valid(material_prewarm):material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
 	if is_instance_valid(render_settings):
 		render_settings.set_stock_grass_available(false)
 		set_stock_shader_quality(render_settings.shader_quality)
@@ -461,7 +450,6 @@ func configure_spell_targeting_profile(source) -> void:
 	var available := is_instance_valid(_alloy_renderer)
 	if available: preview.use_alloy()
 	else: available = preview.load_profile(source) and render_pool.native_lighting
-	if is_instance_valid(material_prewarm):material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
 	if render_settings.spell_targeting_available != available:
 		render_settings.spell_targeting_available = available
 		render_settings.stock_values_changed.emit()
@@ -1818,9 +1806,6 @@ func accept_connection(message: Dictionary) -> bool:
 	return true
 func run() -> void:
 	print("NATIVE_SESSION_START")
-	# Prewarmed chooser materials can reference probe globals before area entry.
-	if RenderingServer.get_current_rendering_method() == "forward_plus":
-		MaterialDetail.ensure()
 	install_entity_api()
 	_configure_native_scene_visibility()
 	super.run()
@@ -1828,7 +1813,7 @@ func run() -> void:
 	print("NATIVE_SESSION_PROTOCOL_OPEN ",host!=null)
 	if closing or host==null: return
 	catalog_retirement=WorldRetirement.new(); host.add_child(catalog_retirement)
-	root.title="NWN · Native Godot"
+	root.title="NWN · Alloy"
 	if DisplayServer.get_name() != "headless" and args.get("offline-replay", "") != "true":
 		var imported: Dictionary = preload("res://systems/native_data/portable_preferences.gd").activate_pending(
 			str(args.get("render-preferences", "user://native-options.cfg")),
@@ -1840,22 +1825,16 @@ func run() -> void:
 	particle_visibility=ParticleVisibility.new(); host.add_child(particle_visibility)
 	render_settings_layer=CanvasLayer.new(); render_settings_layer.layer=31; host.add_child(render_settings_layer)
 	var login_layout:=str(args.get("menu-layout","user://native-menu-layout.cfg"))
-	if is_instance_valid(_alloy_renderer):
-		login_profiles=load("res://tools/alloy/cx_login_profiles.gd").new()
-		root.add_child(login_profiles)
-		login_profiles.configure_profiles(_alloy_renderer,login_layout)
-		login_profiles.visibility_changed.connect(_profile_visibility_changed)
-	else:
-		login_profiles_layer=CanvasLayer.new(); login_profiles_layer.layer=60; host.add_child(login_profiles_layer)
-		login_profiles=preload("res://systems/native_login_profiles.gd").new()
-		login_profiles_layer.add_child(login_profiles)
-		login_profiles.setup(login_layout)
+	login_profiles=load("res://tools/alloy/cx_login_profiles.gd").new()
+	root.add_child(login_profiles)
+	login_profiles.configure_profiles(_alloy_renderer,login_layout)
+	login_profiles.visibility_changed.connect(_profile_visibility_changed)
 	login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
-	render_settings.alloy_spellbook = is_instance_valid(_alloy_renderer)
-	render_settings.alloy_interact = is_instance_valid(_alloy_renderer)
-	render_settings.alloy_nameplates = is_instance_valid(_alloy_renderer)
-	render_settings.native_config = is_instance_valid(_alloy_renderer)
+	render_settings.alloy_spellbook = true
+	render_settings.alloy_interact = true
+	render_settings.alloy_nameplates = true
+	render_settings.native_config = true
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and not StockShadowSessionView.renderer_supported(args):
 		render_settings.configure_forward_plus_point_shadows(_apply_native_point_shadow_limit, args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
@@ -1873,13 +1852,9 @@ func run() -> void:
 	start_stock_general_work()
 	render_settings.shader_quality_editable = stock_shader_quality_profile_supported()
 	render_settings.shader_quality_changed.connect(set_stock_shader_quality)
+	render_settings.use_alloy_shiny_water()
 	if is_instance_valid(_alloy_renderer):
-		render_settings.use_alloy_shiny_water()
 		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
-	else:
-		render_settings.stock_shiny_water_changed.connect(set_stock_water_requested)
-		render_settings.water_quality_changed.connect(apply_water_quality)
-		set_stock_water_requested(render_settings.stock_shiny_water)
 	render_settings.set_weather_surfaces_available(render_pool.weather_surface_supported)
 	render_settings.weather_surfaces_changed.connect(apply_weather_surfaces)
 	render_settings.weather_surfaces_quality_changed.connect(apply_weather_surfaces_quality)
@@ -1895,27 +1870,6 @@ func run() -> void:
 	if render_settings.anisotropy_available:
 		render_pool.texture_filter = RenderSettings.Anisotropy.MATERIAL_FILTER
 		render_settings.anisotropy_changed.connect(func(level: int): RenderSettings.Anisotropy.apply(root, level))
-	if args.get("native-max-lights-preference") == "true" and ClassDB.class_exists("NwnLightHistory"):
-		render_settings.maximum_dynamic_lights_available = true
-		render_settings.maximum_dynamic_lights_changed.connect(set_maximum_dynamic_lights)
-	if args.get("native-lighting") == "enhanced" and RenderingServer.get_rendering_device() != null:
-		render_settings.enhanced_light_curve_available = true
-		render_settings.enhanced_light_curve_changed.connect(set_enhanced_light_curve)
-	if is_instance_valid(native_output) and RenderingServer.get_rendering_device() != null:
-		render_settings.postprocess_preference_fields = str(args.get("native-postprocess-preferences", "")).split(",", false)
-		var ao_index: int = render_settings.postprocess_preference_fields.find("ssao")
-		if ao_index >= 0:
-			render_settings.postprocess_preference_fields.remove_at(ao_index)
-		var dof_index: int = render_settings.postprocess_preference_fields.find("dof")
-		if dof_index >= 0:
-			render_settings.postprocess_preference_fields.remove_at(dof_index)
-			gamma_controller.depth_of_field_inputs = stock_depth_of_field_frame
-		refresh_stock_hdr_bloom_availability()
-		refresh_stock_ambient_occlusion_availability()
-		render_settings.tone_mapping_changed.connect(apply_tone_mapping)
-		apply_tone_mapping()
-		render_settings.postprocess_preferences_changed.connect(apply_stock_postprocess)
-		apply_stock_postprocess()
 	var installed_sources: Dictionary=ticket.get("preworkSources",{})
 	var install:=str(installed_sources.get("install",""))
 	var locale:=RenderSettings.GameLanguage.startup(render_settings.language_override,OS.get_environment("BDX_LANG"),install)
@@ -1933,42 +1887,16 @@ func run() -> void:
 	render_settings.camera_wheel_sensitivity_changed.connect(set_camera_wheel_sensitivity)
 	for field in render_settings.camera_limits: set_camera_limit(field,render_settings.camera_limits[field])
 	render_settings.camera_limit_changed.connect(set_camera_limit)
-	if not render_settings.alloy_interact: render_settings.camera_profiles_changed.connect(apply_camera_profiles)
-	if not render_settings.alloy_interact: render_settings.nearby_interaction_changed.connect(apply_nearby_interaction_preferences)
-	if not render_settings.alloy_interact: render_settings.target_selection_changed.connect(apply_target_selection_preferences)
 	set_dialog_zoom(render_settings.dialog_zoom)
 	render_settings.dialog_zoom_changed.connect(set_dialog_zoom)
 	invert_shift_walk=render_settings.invert_shift_walk
 	render_settings.invert_shift_walk_changed.connect(func(inverted: bool): invert_shift_walk=inverted)
 	render_settings.hardware_mouse_pointer_changed.connect(set_hardware_mouse_pointer)
 	render_settings.mouse_scale_changed.connect(set_mouse_scale_override)
-	var chat_options
-	if not render_settings.native_config:
-		chat_options = preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(), render_settings.settings_path)
-		chat_options.bind_stock_preferences(render_settings)
 	window_settings=WindowSettings.new(); host.add_child(window_settings); window_settings.configure(root,render_settings.preference_path,stock_frame_limit_context,sound_profile)
 	window_settings.changed.connect(publish_ui_scale)
-	if not is_instance_valid(_alloy_renderer): window_settings.msaa_changed.connect(stock_water_msaa_changed)
 	render_settings.window_settings=window_settings
 	_configure_scene_render_scale()
-	# CX owns its combined FPS and server ping window. Godot's statistics
-	# sampler advances even while hidden, so omit the owner entirely.
-	var godot_statistics := not is_instance_valid(_alloy_renderer)
-	if godot_statistics and not _alloy_functional_check:
-		graphics_statistics=GraphicsStatistics.new()
-		host.add_child(graphics_statistics)
-		graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
-		graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
-		render_settings.graphics_statistics_changed.connect(graphics_statistics.set_enabled)
-	# CX samples its renderer's actual texture, geometry and chart queues.
-	if godot_statistics:
-		session_telemetry = SessionTelemetry.new()
-		session_telemetry.configure(func(): return world, send)
-		host.add_child(session_telemetry)
-		session_telemetry.set_preferences(render_settings.show_server_ping, render_settings.show_asset_streaming)
-		render_settings.performance_indicators_changed.connect(session_telemetry.set_preferences)
-		loading_screen.area_loading_started.connect(func(generation: int):
-			session_telemetry.set_scope(session_connection, generation))
 	render_settings.creature_wind_available = ParticleKernel.available() and ClassDB.class_exists("NwnWindManager")
 	render_settings.flexible_mesh_wind_available = (render_settings.creature_wind_available
 		and RenderingServer.get_rendering_device() != null and RenderingServer.get_current_rendering_method() == "forward_plus"
@@ -1986,36 +1914,20 @@ func run() -> void:
 		and native_clock_runtime != null and native_clock_runtime.ready)
 	render_settings.creature_wind_changed.connect(func(mode: int):
 		if is_instance_valid(world): world.set_creature_wind_mode(mode))
-	if is_instance_valid(_alloy_renderer):
-		stock_options = load("res://tools/alloy/cx_config.gd").new()
-		root.add_child(stock_options)
-	else:
-		stock_options=StockOptions.new()
-		render_settings_layer.add_child(stock_options)
+	stock_options = load("res://tools/alloy/cx_config.gd").new()
+	root.add_child(stock_options)
 	stock_options.setup(render_settings, str(args.get("menu-layout","user://native-menu-layout.cfg")))
-	bind_stock_hdr_bloom_option_events()
-	bind_stock_ambient_occlusion_option_events()
 	var debug_layout := str(args.get("menu-layout", "user://native-menu-layout.cfg"))
 	var debug_available := func(): return not closing and is_instance_valid(render_menu)
 	var debug_catalog := func():
 		if catalog != null: return catalog
 		return render_menu.pregame.catalog if is_instance_valid(render_menu) and is_instance_valid(render_menu.pregame) else null
 	var debug_audio := func(): return server_audio_streams
-	if is_instance_valid(_alloy_renderer):
-		stock_debug_selector = load("res://tools/alloy/cx_debug_selector.gd").new()
-		stock_debug_selector.configure(debug_layout, debug_available, render_settings.toggle_debug_selector_shortcut,
-			debug_catalog, debug_audio, stock_debug_dm_scope, send)
-		root.add_child(stock_debug_selector)
-		_alloy_renderer.debug_selector = stock_debug_selector
-	else:
-		stock_debug_selector = preload("res://systems/stock_debug_selector_runtime.gd").new()
-		host.add_child(stock_debug_selector)
-		stock_debug_selector.configure(debug_layout, debug_available, render_settings.toggle_debug_selector_shortcut,
-			debug_catalog, debug_audio, func():
-				var dm := preload("res://systems/stock_debug_dm.gd").new()
-				dm.configure(stock_debug_dm_scope)
-				dm.request.connect(send)
-				return dm)
+	stock_debug_selector = load("res://tools/alloy/cx_debug_selector.gd").new()
+	stock_debug_selector.configure(debug_layout, debug_available, render_settings.toggle_debug_selector_shortcut,
+		debug_catalog, debug_audio, stock_debug_dm_scope, send)
+	root.add_child(stock_debug_selector)
+	if is_instance_valid(_alloy_renderer): _alloy_renderer.debug_selector = stock_debug_selector
 	render_settings.debug_selector_visibility_changed.connect(stock_debug_selector.set_preference)
 	stock_debug_selector.set_preference(render_settings.debug_selector_visible)
 	if args.get("offline-replay", "") != "true": stock_options.identity_request = send
@@ -2113,32 +2025,19 @@ func run() -> void:
 	particle_visibility.set_shadows_enabled(render_settings.particle_shadows_enabled)
 	particle_visibility.set_collision_enabled(render_settings.particle_collision_enabled)
 	render_settings.profiling_changed.connect(set_profiling)
-	if is_instance_valid(_alloy_renderer):
-		entity_inspector=preload("res://tools/alloy/cx_entity_inspector.gd").new()
-		root.add_child(entity_inspector)
-		entity_inspector.visibility_changed.connect(func():
-			if not entity_inspector.visible and not is_instance_valid(world) and is_instance_valid(render_menu):
-				render_menu.child_closed()
-			apply_playing_options_input())
-	else:
-		entity_inspector=preload("res://systems/native_entity_inspector.gd").new()
-		render_settings_layer.add_child(entity_inspector)
+	entity_inspector=preload("res://tools/alloy/cx_entity_inspector.gd").new()
+	root.add_child(entity_inspector)
+	entity_inspector.visibility_changed.connect(func():
+		if not entity_inspector.visible and not is_instance_valid(world) and is_instance_valid(render_menu):
+			render_menu.child_closed()
+		apply_playing_options_input())
 	entity_inspector.setup(func():return {"world":world,"generation":epoch,"connection":session_connection,"registry":registry,"camera":camera,"known_objects":gameplay_ui.text.objects if is_instance_valid(gameplay_ui) and gameplay_ui.text!=null else {}},object_name,str(args.report).trim_suffix(".json"),str(args.get("menu-layout","user://native-menu-layout.cfg")))
 	render_settings.entity_inspector_requested.connect(open_entity_inspector)
 	set_profiling(render_settings.profiling_enabled)
-	if not is_instance_valid(_alloy_renderer):
-		material_prewarm=MaterialPrewarm.new(); host.add_child(material_prewarm)
-		material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
-		material_prewarm.start(str(args.get("material-prewarm","true"))=="true" and DisplayServer.get_name()!="headless")
-		report.material_prewarm=material_prewarm.stats
-	render_menu=MainMenu.new(); host.add_child(render_menu); render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
+	render_menu=MainMenu.new()
 	render_menu.alloy_renderer=_alloy_renderer
-	render_menu.client_theme_changed.connect(func(value):
-		if is_instance_valid(server_browser) and is_instance_valid(server_browser.panel): server_browser.panel.theme=value
-		if is_instance_valid(render_menu.pregame) and is_instance_valid(render_menu.pregame.client_tools_button):
-			render_menu.pregame.client_tools_button.theme = value
-		stock_options.stage_native_theme(value, render_menu.get_instance_id())
-		if render_settings.window_appearance.enabled: apply_window_appearance())
+	render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
+	host.add_child(render_menu)
 	render_menu.window_settings=window_settings
 	if ticket.get("preworkSources") is Dictionary:
 		render_settings.movie_playback_available = preload("res://systems/native_movie_player.gd").supports_sources(installed_sources)
@@ -2148,22 +2047,18 @@ func run() -> void:
 		render_menu.pregame.stock_general_work=stock_general_work
 		render_menu.pregame.client_tools_requested.connect(open_client_tools)
 		render_menu.pregame.source_ready.connect(configure_pregame_pointer)
-		render_menu.pregame.source_ready.connect(func(_painter, text, source, _cache):
+		render_menu.pregame.source_ready.connect(func(text, source, _cache):
 			stock_options.localize_stock_captions(text)
-			configure_stock_legacy_lighting_profile(source,true)
-			if not is_instance_valid(_alloy_renderer): configure_stock_water_pregame_profile(source))
-		render_menu.pregame.source_ready.connect(func(_painter, _text, source, _cache):
+			configure_stock_legacy_lighting_profile(source,true))
+		render_menu.pregame.source_ready.connect(func(_text, source, _cache):
 			if not initialized and not catalog_loading:
 				configure_spell_targeting_profile(source)
 				configure_keyhole_profile(source)
 				configure_depth_of_field_profile(source)
 				configure_stock_ambient_occlusion_profile(source))
-		if is_instance_valid(graphics_statistics):
-			render_menu.pregame.source_ready.connect(func(painter, _text, _catalog, _cache): graphics_statistics.bind_fonts(painter.fonts))
 	render_menu.playing_query=func(): return is_instance_valid(world)
 	render_menu.options_key_query=playing_options_key_allowed
 	render_menu.playing_options_changed.connect(playing_options_changed)
-	render_menu.connection_query=func(): return character_lobby.state.get("connected",false) or character_lobby.state.get("canCancelJoin",false)
 	render_menu.escape_override=func():
 		if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop.quick_chat) and gameplay_ui.desktop.quick_chat.visible and gameplay_ui.desktop.quick_chat.lease.admits():
 			gameplay_ui.desktop.quick_chat.cancel(); return true
@@ -2171,13 +2066,13 @@ func run() -> void:
 		if is_instance_valid(entity_inspector) and entity_inspector.visible: entity_inspector.hide(); return true
 		if stock_options.visible: return stock_options.escape()
 		if is_instance_valid(character_lobby) and is_instance_valid(character_lobby.connect_status) and character_lobby.connect_status.escape(): return true
-		if is_instance_valid(character_lobby) and character_lobby.alloy and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.escape(): return true
+		if is_instance_valid(character_lobby) and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.escape(): return true
 		if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_party and gameplay_ui.creator.phase!="closed":
 			var front=gameplay_ui.creator.source_frontend
 			var dialog=front.alloy_dialog() if is_instance_valid(front) else null
 			if is_instance_valid(dialog) and dialog.escape(): return true
 		if is_instance_valid(server_browser) and server_browser.wanted: return server_browser.escape()
-		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and (loading_screen.alloy or loading_screen.world_ready())
+		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input()
 		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced or holding_loading_screen): cancel_loading(); return true
 		return false
 	render_menu.options_requested.connect(open_render_settings)
@@ -2191,18 +2086,13 @@ func run() -> void:
 	render_menu.exit_requested.connect(shutdown)
 	render_menu.disconnect_requested.connect(func(save_character: bool): return_to_main_menu=true; request_disconnect(save_character))
 	render_menu.export_requested.connect(func(): lobby_request({"kind":"lobby-export"}))
-	server_browser=Browser.new(is_instance_valid(_alloy_renderer)); host.add_child(server_browser)
+	server_browser=Browser.new(); host.add_child(server_browser)
 	server_browser.login_profiles_requested.connect(open_login_profiles)
 	render_settings.login_profiles_requested.connect(open_login_profiles)
-	if not render_settings.native_config:
-		render_settings.chat_settings_requested.connect(open_chat_settings)
-		render_settings.window_appearance_requested.connect(open_window_appearance)
 	render_settings.development_assets_changed.connect(request_development_watch)
 	render_settings.window_appearance_changed.connect(apply_window_appearance)
 	if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(server_browser.configure_native.bind(render_menu.play_menu_click, _alloy_renderer))
 	character_lobby=Lobby.new()
-	character_lobby.alloy=is_instance_valid(_alloy_renderer)
-	character_lobby.render_cloaks_query=native_render_cloaks_enabled
 	host.add_child(character_lobby)
 	if is_instance_valid(_alloy_renderer):
 		if not is_instance_valid(render_menu.pregame):
@@ -2211,30 +2101,21 @@ func run() -> void:
 		character_lobby.connect_status=load("res://tools/alloy/cx_connect_status.gd").new()
 		character_lobby.add_child(character_lobby.connect_status)
 		character_lobby.connect_status.setup(self, render_menu.pregame, _alloy_renderer)
-	character_lobby.dialog_font_options = render_settings if character_lobby.alloy else chat_options
+	character_lobby.dialog_font_options = render_settings
 	character_lobby.local_catalog.configure(ticket.get("localCharacterRoots",[]))
 	# Keep isolated profiles independent unless they supply an isolated previous chooser file.
 	var previous_lobby_preferences:=str(args.get("lobby-preferences","" if args.has("render-preferences") else "user://native-character-lobby.cfg"))
 	character_lobby.preferences.open_file(render_settings.preference_path,previous_lobby_preferences)
 	render_settings.character_preferences=character_lobby.preferences
-	# Normal launches use the original source-defined character chooser.
-	# The former redesign is retained only for explicit diagnostic comparisons.
-	if character_lobby.alloy:
-		character_lobby.native_chooser = load("res://tools/alloy/cx_character_chooser.gd").new()
-		character_lobby.add_child(character_lobby.native_chooser)
-		character_lobby.native_chooser.setup(self, render_menu.pregame, _alloy_renderer)
-	elif args.get("modern-picker","")=="true":
-		character_lobby.enable_picker()
-		if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(character_lobby.picker.configure_base)
-	elif is_instance_valid(render_menu.pregame) and args.get("local-ui-check","")!="true":
-		character_lobby.native_frontend=true
-		render_menu.pregame.source_ready.connect(character_lobby.prepare_native_frontend)
+	character_lobby.native_chooser = load("res://tools/alloy/cx_character_chooser.gd").new()
+	character_lobby.add_child(character_lobby.native_chooser)
+	character_lobby.native_chooser.setup(self, render_menu.pregame, _alloy_renderer)
 	character_lobby.configure_preview(str(args.get("preview-directory","")))
 	server_browser.request.connect(browser_request)
 	character_lobby.request.connect(lobby_request)
 	render_menu.multiplayer_requested.connect(func():
 		if character_lobby.state.get("connected",false) or character_lobby.state.get("busy",false): character_lobby.resume_lobby()
-		else: server_browser.open(true,true))
+		else: server_browser.open(true))
 	character_lobby.creation_requested.connect(request_creation)
 	server_browser.closed.connect(server_browser_closed)
 	if OS.get_cmdline_user_args().has("--alloy-live-check"):
@@ -2269,7 +2150,6 @@ func run() -> void:
 			fail("DensePerf client check could not start")
 			return
 		root.add_child(check.new())
-	_diagnostic_status("Native renderer · choose a server")
 func creation_entry_current(connection: int) -> bool:
 	if closing or connection!=session_connection or connection==cancelled_connection or not is_instance_valid(character_lobby) or character_lobby.connection!=connection:return false
 	var state: Dictionary=character_lobby.state
@@ -2279,7 +2159,6 @@ func request_creation() -> void:
 	if is_instance_valid(gameplay_ui) and gameplay_ui.creator.phase!="closed":return
 	if creation_request_serial>=9007199254740991:return
 	creation_request_serial+=1;pending_creator={"connection":session_connection,"request":creation_request_serial}
-	if not character_lobby.alloy: character_lobby.message.text="Preparing character resources…"
 	open_pending_creation()
 func open_pending_creation() -> void:
 	if pending_creator.is_empty():return
@@ -2287,15 +2166,13 @@ func open_pending_creation() -> void:
 	if not creation_entry_current(int(request.connection)):
 		pending_creator.clear();return
 	if not is_instance_valid(gameplay_ui):return
-	if character_lobby.alloy and not is_instance_valid(gameplay_ui.creator.source_frontend):
+	if not is_instance_valid(gameplay_ui.creator.source_frontend):
 		var pregame=render_menu.pregame if is_instance_valid(render_menu) else null
-		if not is_instance_valid(pregame) or not is_instance_valid(pregame.painter) or pregame.catalog==null:return
-		gameplay_ui.creator.configure_source(pregame.painter,pregame.text,pregame.catalog,pregame.cache_path)
+		if not is_instance_valid(pregame) or pregame.catalog==null:return
+		gameplay_ui.creator.configure_source(null,pregame.text,pregame.catalog,pregame.cache_path)
 	pending_creator.clear()
 	if gameplay_ui.creator.phase=="closed":gameplay_ui.creator.open(int(request.connection))
 func apply_window_appearance() -> void:
-	if is_instance_valid(render_menu) and is_instance_valid(render_menu.client_style):
-		render_menu.client_style.set_window_appearance(render_settings.window_appearance)
 	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.conversation_skin):
 		gameplay_ui.conversation_skin.set_dialogue_enhancements(render_settings.window_appearance)
 
@@ -2368,7 +2245,7 @@ func open_client_tools() -> void:
 		pregame.return_client_tools()
 		return
 	if not is_instance_valid(client_tools):
-		client_tools = preload("res://tools/alloy/cx_client_tools.gd").new() if is_instance_valid(_alloy_renderer) else ClientTools.new()
+		client_tools = preload("res://tools/alloy/cx_client_tools.gd").new()
 		client_tools.hide()
 		pregame.attach_client_tools(client_tools)
 		client_tools.setup(render_settings.preference_path,
@@ -2389,48 +2266,21 @@ func remember_hud_transfer_character() -> void:
 		if store.remember_character(identity, label_text): last_remembered_hud_character = identity
 		return
 
-func open_window_appearance() -> void:
-	if not is_instance_valid(appearance_editor):
-		appearance_editor = preload("res://systems/native_appearance_editor.gd").new()
-		render_settings_layer.add_child(appearance_editor)
-		appearance_editor.setup(str(args.get("menu-layout", "user://native-menu-layout.cfg")))
-		appearance_editor.applied.connect(render_settings.set_window_appearance)
-		stock_options.visibility_changed.connect(func():
-			if not stock_options.is_visible_in_tree(): appearance_editor.hide())
-	appearance_editor.open_with(render_settings.window_appearance)
-	appearance_editor.move_to_front()
-
-func open_chat_settings() -> void:
-	var window=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),str(args.get("menu-layout","user://native-menu-layout.cfg")),render_settings.alloy_nameplates)
-	window.open_settings()
-# The original control stays open with its unsaved settings, but its
-# CanvasItem must not obscure the modal on the CX presentation surface.
-var _profile_cover: Dictionary = {}
-
 func _profile_visibility_changed() -> void:
-	if login_profiles.visible:
-		for surface in [stock_options,render_settings]:
-			if surface is CanvasItem and is_instance_valid(surface) and surface.is_visible_in_tree() and not _profile_cover.has(surface):
-				_profile_cover[surface]=surface.modulate
-				surface.modulate=Color.TRANSPARENT
+	if login_profiles.visible and is_instance_valid(_alloy_renderer):
 		_alloy_renderer.pre_main_press_lost()
-	else:
-		for surface in _profile_cover:
-			if is_instance_valid(surface): surface.modulate=_profile_cover[surface]
-		_profile_cover.clear()
 	if is_instance_valid(world): apply_playing_options_input()
 
 func open_login_profiles() -> void:
-	if is_instance_valid(_alloy_renderer):
-		if login_profiles.visible: return
-		# First input recipient while the modal is open, including in-game.
-		root.move_child(login_profiles,-1)
+	if login_profiles.visible: return
+	# First input recipient while the modal is open, including in-game.
+	root.move_child(login_profiles,-1)
 	var player: String=server_browser.player_name() if is_instance_valid(server_browser) else ""
 	login_profiles.open(player,session_connection)
 func server_browser_closed() -> void:
 	# A retired connection has no character-selection surface to return to.
 	if server_browser.return_to_main or not character_lobby.state.get("connected",false) and not character_lobby.state.get("canCancelJoin",false):
-		character_lobby.hide_panel(); _diagnostic_status(""); render_menu.open(false)
+		render_menu.open(false)
 	else: character_lobby.resume_lobby()
 func browser_request(message: Dictionary) -> void:
 	if message.get("kind")=="browser-input" and message.get("operation")=="join": character_lobby.show_sync_wait()
@@ -2438,7 +2288,7 @@ func browser_request(message: Dictionary) -> void:
 func open_startup_menu() -> void:
 	if is_instance_valid(world): return
 	if server_browser.wanted: server_browser.close()
-	character_lobby.hide_panel(); render_menu.open(false); _diagnostic_status("")
+	render_menu.open(false)
 	var ui=render_menu.pregame
 	if is_instance_valid(ui) and ui.sources.get("movieCheck",false):
 		var probe = preload("res://tools/alloy/startup_movie_check.gd").new()
@@ -2507,46 +2357,28 @@ func stock_options_blocks_pointer(point: Vector2) -> bool:
 
 func configure_camera_preferences() -> void:
 	super.configure_camera_preferences()
-	if not is_instance_valid(_alloy_renderer):
-		controller.set_camera_profile_suspended(camera_cutscene)
-		apply_camera_profiles()
-		camera_fov_binding.set_profile_controller(controller)
 	controller.pointer_input_block = stock_options_blocks_pointer
 	controller.set_gameplay_input_blocked(camera_input_blocked())
 
-func set_camera_cutscene(enabled: bool) -> void:
-	super.set_camera_cutscene(enabled)
-	if not is_instance_valid(_alloy_renderer) and is_instance_valid(controller):
-		controller.set_camera_profile_suspended(enabled)
-
-func apply_camera_profiles() -> void:
-	if not is_instance_valid(_alloy_renderer) and is_instance_valid(controller):
-		controller.set_camera_profiles(render_settings.camera_profiles_enabled, render_settings.camera_profiles)
 var _opening_inspector := false
 
 func open_entity_inspector() -> void:
-	if is_instance_valid(_alloy_renderer):
-		if closing or _opening_inspector or entity_inspector.visible: return
-		# Keep the pregame Options parent alive until the local window closes.
-		# A pending display rollback can finish on a later tick.
-		if stock_options.visible:
-			_opening_inspector = true
-			var source: int = stock_options.view
-			var generation: int = _alloy_renderer._generation
-			var menu: int = _alloy_renderer._main_view
-			stock_options.request_cancel()
-			while not closing and stock_options.visible and stock_options.view == source and stock_options.cancelling():
-				await process_frame
-			_opening_inspector = false
-			if closing or stock_options.visible or generation != _alloy_renderer._generation or menu != _alloy_renderer._main_view: return
-		if is_instance_valid(world): render_menu.dismiss()
-		entity_inspector.open()
-		return
+	if not is_instance_valid(_alloy_renderer): return
+	if closing or _opening_inspector or entity_inspector.visible: return
+	# Keep the pregame Options parent alive until the local window closes.
+	# A pending display rollback can finish on a later tick.
 	if stock_options.visible:
+		_opening_inspector = true
+		var source: int = stock_options.view
+		var generation: int = _alloy_renderer._generation
+		var menu: int = _alloy_renderer._main_view
 		stock_options.request_cancel()
-		if stock_options.visible: return
-	render_menu.dismiss()
-	entity_inspector.theme=stock_options.theme; entity_inspector.open()
+		while not closing and stock_options.visible and stock_options.view == source and stock_options.cancelling():
+			await process_frame
+		_opening_inspector = false
+		if closing or stock_options.visible or generation != _alloy_renderer._generation or menu != _alloy_renderer._main_view: return
+	if is_instance_valid(world): render_menu.dismiss()
+	entity_inspector.open()
 func set_profiling(value: bool) -> void:
 	if _alloy_functional_check: return
 	if value and not is_instance_valid(frame_profile):
@@ -2556,60 +2388,24 @@ func set_profiling(value: bool) -> void:
 func _profile_tick() -> void:
 	super._profile_tick()
 	var session_began := FrameProfile.begin()
-	# Connection/chooser/loading owners already present their own statuses.
-	# Keep the diagnostic overlay opt-in and out of pregame screens.
-	if is_instance_valid(label): label.visible=is_instance_valid(world) and FrameProfile.enabled
-	if is_instance_valid(character_lobby) and character_lobby.alloy:
+	if is_instance_valid(character_lobby):
 		if initialized and not closing and is_instance_valid(gameplay_ui) and catalog != null and character_lobby.selecting_character() and character_lobby.native_catalog != catalog:
 			character_lobby.bind_chooser(gameplay_ui.text, catalog, ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
-	elif initialized and is_instance_valid(gameplay_ui) and not closing and is_instance_valid(character_lobby):
-		if not character_lobby.native_frontend: character_lobby.configure_confirmation(gameplay_ui.inventory.frame_skin,gameplay_ui.text,catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
-		if is_instance_valid(character_lobby.picker): character_lobby.picker.configure_source(gameplay_ui.text,catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
-		if not is_instance_valid(character_lobby.picker) or character_lobby.picker.details_page>=0:
-			character_lobby.configure_native(gameplay_ui.inventory.frame_skin,gameplay_ui.text,catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
-	elif not closing and not initialized and is_instance_valid(character_lobby) and character_lobby.native_frontend and is_instance_valid(render_menu.pregame) and render_menu.pregame.catalog!=null and is_instance_valid(render_menu.pregame.painter):
-		character_lobby.prepare_native_frontend(render_menu.pregame.painter,render_menu.pregame.text,render_menu.pregame.catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))))
 	if not closing and args.get("local-ui-check","")=="true" and is_instance_valid(character_lobby) and is_instance_valid(character_lobby.native_chooser):
 		var chooser=character_lobby.native_chooser
-		if chooser.layout_ready and chooser.is_visible_in_tree() and character_lobby.can_select() and character_lobby.needs_local_metadata() and chooser.row_keys.is_empty() and not (chooser.pregen_disabled if character_lobby.alloy else chooser.pregen.disabled) and not chooser.show_pregenerated and fixture_filter_connection!=character_lobby.connection:
+		if chooser.layout_ready and chooser.is_visible_in_tree() and character_lobby.can_select() and character_lobby.needs_local_metadata() and chooser.row_keys.is_empty() and not (chooser.pregen_disabled) and not chooser.show_pregenerated and fixture_filter_connection!=character_lobby.connection:
 			fixture_filter_connection=character_lobby.connection; expose_local_fixture(chooser,fixture_filter_connection)
 		if chooser.layout_ready and chooser.is_visible_in_tree() and character_lobby.connection!=chooser_ready_connection and character_lobby.can_select() and chooser.automatic_selection.is_empty() and character_lobby.native_selection.is_empty() and not chooser.row_keys.is_empty() and character_lobby.state.get("selected")==chooser.row_keys[0]:
 			chooser_ready_connection=character_lobby.connection
 			report.native_chooser_ready={"connection":chooser_ready_connection,"key":character_lobby.state.selected,"firstKey":chooser.row_keys[0],"unadmitted":not is_instance_valid(world)}
 			send({"kind":"native-chooser-ready"}.merged(report.native_chooser_ready))
-	if not closing and not is_instance_valid(_alloy_renderer) and args.get("actions-check","")=="true" and (args.get("lobby-pages-check","")!="true" or report.get("lobby_pages",{}).get("success",false)) and is_instance_valid(character_lobby) and is_instance_valid(gameplay_ui) and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.layout_ready and character_lobby.native_chooser.record.is_visible_in_tree() and character_lobby.state.get("canSelect",false) and character_lobby.state.get("selected")==args.get("preview-check-key",""):
-		var preview: Dictionary=character_lobby.record_preview() if character_lobby.record_preview() is Dictionary else {}
-		var source: Dictionary=character_lobby.state.get("preview",{}) if character_lobby.state.get("preview") is Dictionary else {}
-		var receipt:=str([session_connection,character_lobby.state.get("selected"),source.get("sha256",""),character_lobby.native_chooser.get_instance_id()])
-		if preview.get("native_only",false) and not source.get("sha256","").is_empty() and receipt!=character_preview_receipt:
-			var identity: Array=[session_connection,character_lobby.state.get("selected"),str(source.sha256)]
-			if is_instance_valid(character_preview_probe) and not character_preview_probe.running and (character_preview_probe.identity!=identity or character_preview_probe.owner_id!=character_lobby.native_chooser.get_instance_id()): character_preview_probe=null
-			if not is_instance_valid(character_preview_probe):
-				character_preview_probe=preload("res://systems/lobby_record_probe.gd").new(); character_preview_probe.run(self)
-				FrameProfile.finish("root_session_post_tick_ms", session_began)
-				return
-			if character_preview_probe.running:
-				FrameProfile.finish("root_session_post_tick_ms", session_began)
-				return
-			character_preview_receipt=receipt
-			var title: String=gameplay_ui.text.name({"firstName":preview.get("firstName",{}),"lastName":preview.get("lastName",{})},-1)
-			var record_caption: String=gameplay_ui.text.raw({"strRef":0xf182})+", "+title
-			send({"kind":"native-character-preview-proof","key":character_lobby.state.get("selected"),"sha256":source.sha256,"native_only":true,"title_matches":not title.is_empty() and character_lobby.native_chooser.record_labels.title.text==record_caption,"abilities":preview.get("abilities",{}),"classes":preview.get("classes",[]),"skill_count":preview.get("skills",[]).size(),"feat_count":preview.get("feats",[]).size(),"spell_count":preview.get("spells",[]).size(),"record_input":character_preview_probe.result})
-	if not closing and not is_instance_valid(_alloy_renderer) and args.get("lobby-pages-check","")=="true" and args.get("actions-check","")=="true" and not lobby_pages_probe_started and is_instance_valid(character_lobby) and is_instance_valid(character_lobby.native_chooser) and character_lobby.native_chooser.layout_ready and character_lobby.state.get("canSelect",false):
-		lobby_pages_probe_started=true; lobby_pages_probe=preload("res://systems/lobby_pages_probe.gd").new(); lobby_pages_probe.run(self)
-	if not closing and not is_instance_valid(_alloy_renderer) and args.get("local-delete-check","")=="true" and not local_delete_probe_started and chooser_ready_connection==session_connection and is_instance_valid(character_lobby.native_chooser):
-		local_delete_probe_started=true; local_delete_probe=preload("res://systems/local_character_delete_probe.gd").new(); local_delete_probe.run(self)
 	if args.get("offline-replay","")=="true":
 		for input_owner in [keyboard,world_input]:
 			if is_instance_valid(input_owner): input_owner.process_mode=Node.PROCESS_MODE_DISABLED
 	if not pending_creator.is_empty():open_pending_creation()
-	# Pregame source readiness may arrive after the first creation request.
-	if not closing and is_instance_valid(gameplay_ui) and not gameplay_ui.alloy_party and gameplay_ui.creator.phase!="closed" and not is_instance_valid(gameplay_ui.creator.source_frontend) and is_instance_valid(render_menu):
-		var pregame=render_menu.pregame
-		if is_instance_valid(pregame) and is_instance_valid(pregame.painter) and pregame.catalog!=null: gameplay_ui.creator.configure_source(pregame.painter,pregame.text,pregame.catalog,pregame.cache_path)
 	if not closing and is_instance_valid(gameplay_ui) and gameplay_ui.desktop.level_owner!=null and not gameplay_ui.desktop.level_owner.source_configured and is_instance_valid(render_menu):
 		var level_pregame=render_menu.pregame
-		if is_instance_valid(level_pregame) and is_instance_valid(level_pregame.painter) and level_pregame.catalog!=null:gameplay_ui.desktop.level_owner.configure_source(level_pregame.painter,level_pregame.text,level_pregame.catalog,level_pregame.cache_path)
+		if is_instance_valid(level_pregame) and level_pregame.catalog!=null:gameplay_ui.desktop.level_owner.configure_source(null,level_pregame.text,level_pregame.catalog,level_pregame.cache_path)
 	if is_instance_valid(stock_options) and stock_options.visible and is_instance_valid(render_settings.content) and render_settings.content.is_visible_in_tree() and Time.get_ticks_msec()-settings_at>=500:
 		settings_at=Time.get_ticks_msec(); var began:=FrameProfile.begin()
 		render_settings.update_performance(frame_profile.snapshot() if is_instance_valid(frame_profile) else {})
@@ -2627,12 +2423,12 @@ func expose_local_fixture(chooser,connection: int) -> void:
 		await process_frame
 		if DisplayServer.get_name()!="headless": await RenderingServer.frame_post_draw
 		var before: int=chooser.interaction_epoch
-		var point: Vector2=chooser.bounds("savegamebox").get_center() if character_lobby.alloy else chooser.pregen.get_global_rect().get_center()
+		var point: Vector2=chooser.bounds("savegamebox").get_center()
 		var motion:=InputEventMouseMotion.new(); motion.position=point; motion.global_position=point; root.push_input(motion,true); await process_frame
 		for pressed in [true,false]:
 			if closing or not is_instance_valid(character_lobby) or character_lobby.connection!=connection or character_lobby.native_chooser!=chooser or not is_instance_valid(chooser) or not chooser.is_visible_in_tree(): return
 			var event:=InputEventMouseButton.new(); event.position=point; event.global_position=point; event.button_index=MOUSE_BUTTON_LEFT; event.pressed=pressed; event.button_mask=MOUSE_BUTTON_MASK_LEFT if pressed else 0; root.push_input(event,true); await process_frame
-		attempts.append({"epoch_before":before,"epoch_after":chooser.interaction_epoch,"checked":chooser.show_pregenerated,"disabled":chooser.pregen_disabled if character_lobby.alloy else chooser.pregen.disabled})
+		attempts.append({"epoch_before":before,"epoch_after":chooser.interaction_epoch,"checked":chooser.show_pregenerated,"disabled":chooser.pregen_disabled})
 	report.local_fixture_filter={"connection":connection,"checked":chooser.show_pregenerated,"native_input":true,"attempts":attempts,"unadmitted":not is_instance_valid(world),"catalog":character_lobby.local_catalog.snapshot(),"keys":chooser.row_keys.duplicate()}
 	if not chooser.show_pregenerated: fail("Owned local checkbox did not accept its input after three presentation attempts")
 func gameplay_presentation_allowed() -> bool:
@@ -2811,8 +2607,6 @@ func receive_profiled(message: Dictionary) -> void:
 		if native_visibility_runtime!=null:native_visibility_runtime.receive(message)
 		return
 	match str(message.get("kind","")):
-		"session-ping-sample":
-			if not is_instance_valid(_alloy_renderer) and is_instance_valid(session_telemetry): session_telemetry.receive_ping(message)
 		"setup":
 			await super.receive(message)
 			if initialized and not closing and int(message.connection)==session_connection:
@@ -2967,7 +2761,7 @@ func receive_profiled(message: Dictionary) -> void:
 				if metadata.is_empty():pending_prepared_snapshot=snapshot;return
 			commit_raw_snapshot(snapshot,metadata)
 		"browser-open":
-			character_lobby.hide_panel(); server_browser.open()
+			server_browser.open()
 		"main-menu-open":
 			if not development_assets_started:
 				development_assets_started = true
@@ -2995,7 +2789,6 @@ func receive_profiled(message: Dictionary) -> void:
 			elif not server_browser.join_handoff_pending:
 				if is_instance_valid(character_lobby.connect_status) and phase not in ["connecting","resources","resources-unavailable"]:
 					character_lobby.connect_status.dismiss()
-				if message.kind=="browser-view": character_lobby.hide_panel()
 			if message.kind=="browser-view":
 				send({"kind":"browser-observed","viewId":int(message.viewId),"native_rendering":true})
 		"lobby":
@@ -3022,13 +2815,10 @@ func receive_profiled(message: Dictionary) -> void:
 			if phase in ["menu","closed"] and return_to_main_menu and not message.state.get("busy",false):
 				return_to_main_menu=false; return_to_browser=false
 				if server_browser.wanted: server_browser.close()
-				character_lobby.hide_panel(); _diagnostic_status(""); render_menu.open(false)
+				render_menu.open(false)
 			elif phase in ["menu","closed"] and return_to_browser and not message.state.get("busy",false):
-				return_to_browser=false; character_lobby.hide_panel(); _diagnostic_status("")
+				return_to_browser=false
 				server_browser.open_list()
-			elif server_browser.wanted and not server_browser.join_handoff_pending: character_lobby.hide_panel()
-			elif not character_lobby.alloy and phase in ["connecting","resources","resources-unavailable"]:
-				character_lobby.show_sync_wait()
 			if str(message.state.get("phase",""))=="area-loading" and not loading_announced:
 				loading_announced=true; loading_screen.begin(-2,"area")
 			elif str(message.state.get("phase",""))=="playing": loading_announced=false
@@ -3039,9 +2829,7 @@ func receive_profiled(message: Dictionary) -> void:
 		"character-export-pending": character_export_notice(0x289d)
 		"character-export-failed": character_export_notice(0x289a)
 		"notice":
-			if not is_instance_valid(_alloy_renderer):
-				_diagnostic_status(str(message.text))
-			elif session_connection != cancelled_connection and is_instance_valid(gameplay_ui) \
+			if session_connection != cancelled_connection and is_instance_valid(gameplay_ui) \
 					and is_instance_valid(world) and not world.retiring and not world.closed \
 					and message.get("generation") == world.generation and gameplay_presentation_allowed() \
 					and gameplay_ui.alloy_party and gameplay_ui.chat.active():
@@ -3050,27 +2838,20 @@ func receive_profiled(message: Dictionary) -> void:
 			reset_session()
 			publish_ui_scale()
 		"probe-session-disconnect":
-			if not is_instance_valid(world) or not world.ready_for_control() or not character_lobby.state.get("connected",false) or (not character_lobby.alloy and character_lobby.disconnect_button.disabled): fail("Native local disconnect probe is unavailable"); return
+			if not is_instance_valid(world) or not world.ready_for_control() or not character_lobby.state.get("connected",false): fail("Native local disconnect probe is unavailable"); return
 			if not report.has("session_disconnect_probes"): report.session_disconnect_probes=[]
 			var unfinished:=0
 			for task in world.worker_tasks():
 				if not WorkerThreadPool.is_task_completed(int(task)): unfinished+=1
 			report.session_disconnect_probes.append({"connection":session_connection,"generation":epoch,"area_id":world.area_id,"entities":world.instances.size(),"desired":world.desired.size(),"pending_batches":world.batches.size(),"unfinished_workers":unfinished,"cache":render_pool.snapshot()})
-			if character_lobby.alloy:
-				render_menu.choose("disconnect", false)
-			else:
-				character_lobby.save_on_disconnect.button_pressed=false
-				character_lobby.disconnect_button.pressed.emit()
+			render_menu.choose("disconnect", false)
 		"probe-session-cancel":
 			if args.get("settings-check","")!="true" or not character_lobby.state.get("canCancelJoin",false): fail("Pending connection cancellation probe unavailable"); return
 			report.session_cancel_probes=int(report.get("session_cancel_probes",0))+1
-			if is_instance_valid(_alloy_renderer):
-				var status = character_lobby.connect_status
-				if not is_instance_valid(status) or not await await_browser_dialog(status) \
-						or not load("res://tools/alloy/live_check.gd").cancel_connect(self, false):
-					fail("CX connection cancellation probe unavailable")
-			else:
-				character_lobby.cancel_button.pressed.emit()
+			var status = character_lobby.connect_status
+			if not is_instance_valid(status) or not await await_browser_dialog(status) \
+					or not load("res://tools/alloy/live_check.gd").cancel_connect(self, false):
+				fail("CX connection cancellation probe unavailable")
 		"probe-stale-world-input":
 			var retired_connection:=int(message.oldConnection)
 			if retired_connection>=session_connection or not is_instance_valid(world) or not world.ready_for_control(): fail("Stale input probe has no retired connection"); return
@@ -3083,18 +2864,11 @@ func receive_profiled(message: Dictionary) -> void:
 		"probe-original-menu-exit":
 			if args.get("menu-exit-check","")!="true": return
 			var page=render_menu.pregame if is_instance_valid(render_menu) else null
-			if is_instance_valid(_alloy_renderer):
-				report.menu_exit_check={"success":false,"resource":"pre_main","control":"exitbutton","world_present":is_instance_valid(world),"initialized":initialized,"scope":"Actual CX pre_main hit and viewport press/release through the isolated menu owner."}
-				if initialized or is_instance_valid(world) or not probe_pre_main_click(page,"exitbutton"):
-					fail("CX Main Menu Exit control is unavailable")
-					return
-				report.menu_exit_check.success=true
+			report.menu_exit_check={"success":false,"resource":"pre_main","control":"exitbutton","world_present":is_instance_valid(world),"initialized":initialized,"scope":"Actual CX pre_main hit and viewport press/release through the isolated menu owner."}
+			if initialized or is_instance_valid(world) or not probe_pre_main_click(page,"exitbutton"):
+				fail("CX Main Menu Exit control is unavailable")
 				return
-			var button=page.main.buttons.get("exitbutton") if is_instance_valid(page) and is_instance_valid(page.main) else null
-			var ready: bool=not initialized and not is_instance_valid(world) and is_instance_valid(button) and button.is_visible_in_tree() and not button.disabled
-			report.menu_exit_check={"success":ready,"resource":"pre_main","control":"exitbutton","world_present":is_instance_valid(world),"initialized":initialized,"scope":"Actual source-defined Exit button pressed signal through original frame, pregame owner and normal application shutdown; no server join or gameplay acceptance."}
-			if not ready: fail("Original Main Menu Exit control is unavailable"); return
-			button.pressed.emit()
+			report.menu_exit_check.success=true
 		"finish-menu-check":
 			var pregame_ready:=await probe_pregame_entry()
 			report.merge({"success":true,"native_rendering":true,"network_connections":0,"browser_ready":server_browser.view_id>=0,"full_migration":false,"scope":"Browser startup only; not world/rendering acceptance"},true)
@@ -3190,83 +2964,77 @@ func await_pregame_page(ui, frame, page: String) -> bool:
 func probe_pregame_entry() -> bool:
 	if initialized or not is_instance_valid(render_menu.pregame): report.pregame_entry={"success":false,"reason":"Pregame owner requires an unconnected entry"}; return false
 	if server_browser.wanted: server_browser.close()
-	character_lobby.hide_panel(); render_menu.open(false)
+	render_menu.open(false)
 	var ui=render_menu.pregame; var deadline:=Time.get_ticks_msec()+10000; var require_art:=DisplayServer.get_name()!="headless"
-	var cx:=is_instance_valid(_alloy_renderer)
+	if not is_instance_valid(_alloy_renderer): return false
 	# Alloy admits only the requested page, so unopened Options has no art yet.
-	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or not is_instance_valid(ui.options) or not cx and not ui.options.layout_ready or require_art and (not ui.main.art_ready() or not cx and not ui.options.art_ready())): await process_frame
+	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and not ui.closed and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or not is_instance_valid(ui.options) or require_art and not ui.main.art_ready()): await process_frame
 	if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(render_menu) or render_menu.pregame!=ui: return false
-	var checks: Dictionary={"ready":ui.failure.is_empty() and is_instance_valid(ui.main) and ui.main.layout_ready and is_instance_valid(ui.options) and (cx or ui.options.layout_ready) and (not require_art or ui.main.art_ready() and (cx or ui.options.art_ready()))}
+	var checks: Dictionary={"ready":ui.failure.is_empty() and is_instance_valid(ui.main) and ui.main.layout_ready and is_instance_valid(ui.options) and (not require_art or ui.main.art_ready())}
 	if checks.ready:
 		var initial_view: int=-1
-		checks.main=ui.main.is_visible_in_tree() and not render_menu.panel.visible
-		if cx:
-			if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK")=="1":
-				var probe=load("res://tools/alloy/pre_main_check.gd")
-				if probe==null: return false
-				report.pre_main_check=await probe.run(self)
-				if not report.pre_main_check.get("success",false): return false
-				if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.main): return false
-				deadline=Time.get_ticks_msec()+10000
-			initial_view=ui.main.view
-			if not probe_pre_main_click(ui,"optionsbutton") or not await await_pregame_page(ui,ui.options,"options"): return false
-		else: ui.main.buttons.optionsbutton.pressed.emit()
-		checks.options=ui.options.is_visible_in_tree() and ui.page=="options"
-		if cx:
-			await RenderingServer.frame_post_draw
-			await RenderingServer.frame_post_draw
-			if closing or not is_instance_valid(ui) or ui.closed: return false
-			var hidden: Dictionary=_alloy_renderer.stats()
-			checks.menu_under_options=hidden.mainGate and not hidden.inModule and hidden.preMain is Dictionary \
-				and hidden.preMainRetired==initial_view and hidden.preMain.view==ui.options.view and hidden.preMain.options \
-				and hidden.preMain.issued>0 and hidden.preMainGear.visible and not ui.main.is_visible_in_tree()
-			if report.has("pre_main_check"):
-				var conflict: String=await load("res://tools/alloy/pre_main_check.gd").check_capture(self)
-				if not conflict.is_empty():
-					report.pre_main_check.failure=conflict
-					report.pre_main_check.success=false
-					return false
-				report.pre_main_check.controlsReleased=true
-				var resolution=load("res://tools/alloy/video_options_check.gd").new()
-				var issue: String=await resolution.pregame(self)
-				if not issue.is_empty():
-					report.pre_main_check.failure=issue
-					report.pre_main_check.success=false
-					return false
-			var departing_options: int=ui.options.view
-			if not probe_pre_main_click(ui,"closebutton") or not await await_pregame_page(ui,ui.main,"main"): return false
-			checks.new_view=ui.main.view>departing_options and departing_options>initial_view and _alloy_renderer.stats().preMainRetired==departing_options
-			if report.has("pre_main_check"):
-				if not probe_pre_main_click(ui,"optionsbutton") or not await await_pregame_page(ui,ui.options,"options"): return false
-				if not probe_pre_main_click(ui,"xbutton") or not await await_pregame_page(ui,ui.main,"main"): return false
-				report.pre_main_check.options.xClosed=true
+		checks.main=ui.main.is_visible_in_tree() and not render_menu._menu_visible()
+		if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK")=="1":
+			var probe=load("res://tools/alloy/pre_main_check.gd")
+			if probe==null: return false
+			report.pre_main_check=await probe.run(self)
+			if not report.pre_main_check.get("success",false): return false
+			if closing or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.main): return false
 			deadline=Time.get_ticks_msec()+10000
-		else: ui.options.buttons.closebutton.pressed.emit()
+		initial_view=ui.main.view
+		if not probe_pre_main_click(ui,"optionsbutton") or not await await_pregame_page(ui,ui.options,"options"): return false
+		checks.options=ui.options.is_visible_in_tree() and ui.page=="options"
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		if closing or not is_instance_valid(ui) or ui.closed: return false
+		var hidden: Dictionary=_alloy_renderer.stats()
+		checks.menu_under_options=hidden.mainGate and not hidden.inModule and hidden.preMain is Dictionary \
+			and hidden.preMainRetired==initial_view and hidden.preMain.view==ui.options.view and hidden.preMain.options \
+			and hidden.preMain.issued>0 and hidden.preMainGear.visible and not ui.main.is_visible_in_tree()
+		if report.has("pre_main_check"):
+			var conflict: String=await load("res://tools/alloy/pre_main_check.gd").check_capture(self)
+			if not conflict.is_empty():
+				report.pre_main_check.failure=conflict
+				report.pre_main_check.success=false
+				return false
+			report.pre_main_check.controlsReleased=true
+			var resolution=load("res://tools/alloy/video_options_check.gd").new()
+			var issue: String=await resolution.pregame(self)
+			if not issue.is_empty():
+				report.pre_main_check.failure=issue
+				report.pre_main_check.success=false
+				return false
+		var departing_options: int=ui.options.view
+		if not probe_pre_main_click(ui,"closebutton") or not await await_pregame_page(ui,ui.main,"main"): return false
+		checks.new_view=ui.main.view>departing_options and departing_options>initial_view and _alloy_renderer.stats().preMainRetired==departing_options
+		if report.has("pre_main_check"):
+			if not probe_pre_main_click(ui,"optionsbutton") or not await await_pregame_page(ui,ui.options,"options"): return false
+			if not probe_pre_main_click(ui,"xbutton") or not await await_pregame_page(ui,ui.main,"main"): return false
+			report.pre_main_check.options.xClosed=true
+		deadline=Time.get_ticks_msec()+10000
 		checks.return_main=ui.main.is_visible_in_tree() and ui.page=="main"
 		var previous: int=server_browser.view_id
-		var hides: int=_alloy_renderer.stats().surfaceHides if cx else -1
-		if cx:
-			var departing: int=ui.main.view
-			# A saved profile can admit a fresh catalog on the very same frame.
-			# Observe the main-menu release before that second admission.
-			var boundary: Dictionary={}
-			_alloy_renderer.pregame_retired.connect(func(view: int):
-				if view==departing:
-					boundary.merge(_alloy_renderer.stats())
-					boundary.transparent_bg=root.transparent_bg, CONNECT_ONE_SHOT)
-			if not probe_pre_main_click(ui,"multibutton"): return false
-			await RenderingServer.frame_post_draw
-			await RenderingServer.frame_post_draw
-			if closing or not is_instance_valid(ui) or ui.closed: return false
-			if boundary.is_empty(): return false
-			var retired: Dictionary=boundary
-			var stale: Variant=ClassDB.class_call_static(&"NwnAlloy", &"pre_main_pick", departing, 0, 0)
-			checks.menu_retired=not retired.mainGate and not retired.inModule and retired.preMain==null \
-				and retired.preMainRetired==departing and retired.catalog==null and retired.surfaceVisible and retired.surfaceAligned \
-				and retired.surfaceHides==hides and retired.transparent_bg \
-				and not retired.waterNoise.asked and not retired.waterNoise.resident and retired.waterNoise.id==0 \
-				and stale is String and "Stale pregame menu owner" in stale
-		else: ui.main.buttons.multibutton.pressed.emit()
+		var hides: int=_alloy_renderer.stats().surfaceHides
+		var departing: int=ui.main.view
+		# A saved profile can admit a fresh catalog on the very same frame.
+		# Observe the main-menu release before that second admission.
+		var boundary: Dictionary={}
+		_alloy_renderer.pregame_retired.connect(func(view: int):
+			if view==departing:
+				boundary.merge(_alloy_renderer.stats())
+				boundary.transparent_bg=root.transparent_bg, CONNECT_ONE_SHOT)
+		if not probe_pre_main_click(ui,"multibutton"): return false
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		if closing or not is_instance_valid(ui) or ui.closed: return false
+		if boundary.is_empty(): return false
+		var retired: Dictionary=boundary
+		var stale: Variant=ClassDB.class_call_static(&"NwnAlloy", &"pre_main_pick", departing, 0, 0)
+		checks.menu_retired=not retired.mainGate and not retired.inModule and retired.preMain==null \
+			and retired.preMainRetired==departing and retired.catalog==null and retired.surfaceVisible and retired.surfaceAligned \
+			and retired.surfaceHides==hides and retired.transparent_bg \
+			and not retired.waterNoise.asked and not retired.waterNoise.resident and retired.waterNoise.id==0 \
+			and stale is String and "Stale pregame menu owner" in stale
 		while server_browser.view_id<=previous and Time.get_ticks_msec()<deadline: await process_frame
 		while not closing and Time.get_ticks_msec()<deadline and (not is_instance_valid(server_browser.profile_dialog) \
 				or not server_browser.profile_dialog.layout_ready or require_art and not server_browser.profile_dialog.art_ready() \
@@ -3279,78 +3047,68 @@ func probe_pregame_entry() -> bool:
 		if server_browser.state.get("hasSessionProfile",false):
 			checks.saved_profile_route=not server_browser.profile_first and not server_browser.profile_dialog.visible
 			server_browser.open_profile()
-		checks.profile=is_instance_valid(server_browser.profile_dialog) and server_browser.profile_dialog.visible and (server_browser.profile_first or server_browser.state.get("hasSessionProfile",false)) and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible)
+		checks.profile=is_instance_valid(server_browser.profile_dialog) and server_browser.profile_dialog.visible and (server_browser.profile_first or server_browser.state.get("hasSessionProfile",false)) and not "panel" in server_browser
 		if checks.profile:
-			if cx:
-				var dialog=server_browser.profile_dialog
-				if not await await_browser_dialog(dialog): return false
-				if report.has("pre_main_check"):
-					var result: Dictionary=await load("res://tools/alloy/pre_main_check.gd").profile(self,server_browser)
-					if not result.get("ok",false):
-						report.pre_main_check.success=false
-						return false
-				if not probe_profile_name("GodotMenuProbe") or not probe_browser_click(dialog,"okbutton",0) or not dialog.pending: return false
-				deadline=Time.get_ticks_msec()+10000
-			else:
-				server_browser.profile_dialog.edits.pnameeditbox.text="GodotMenuProbe"; server_browser.profile_dialog.invoke("okbutton")
+			var dialog=server_browser.profile_dialog
+			if not await await_browser_dialog(dialog): return false
+			if report.has("pre_main_check"):
+				var result: Dictionary=await load("res://tools/alloy/pre_main_check.gd").profile(self,server_browser)
+				if not result.get("ok",false):
+					report.pre_main_check.success=false
+					return false
+			if not probe_profile_name("GodotMenuProbe") or not probe_browser_click(dialog,"okbutton",0) or not dialog.pending: return false
+			deadline=Time.get_ticks_msec()+10000
 			while Time.get_ticks_msec()<deadline and (server_browser.profile_dialog.pending or server_browser.state.get("busy",false) or not is_instance_valid(server_browser.entry_menu) or not server_browser.entry_menu.layout_ready): await process_frame
 			checks.profile_commit=server_browser.player_name()=="GodotMenuProbe" and not server_browser.profile_first and not server_browser.profile_dialog.visible
 		var entry=server_browser.entry_menu
-		if cx:
-			while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(entry) and not entry.button_admitted("dirconnectbutton"): await process_frame
-		checks.multiplayer=is_instance_valid(entry) and entry.is_visible_in_tree() and (entry.tags.size() if cx else entry.buttons.size())==6
+		while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(entry) and not entry.button_admitted("dirconnectbutton"): await process_frame
+		checks.multiplayer=is_instance_valid(entry) and entry.is_visible_in_tree() and entry.tags.size()==6
 		if checks.multiplayer:
-			var old_view: int=entry.view if cx else -1
-			if cx:
-				if report.has("pre_main_check"):
-					var problem: String=await load("res://tools/alloy/pre_main_check.gd").check_multiplayer(self)
-					if not problem.is_empty():
-						report.pre_main_check.failure=problem
-						report.pre_main_check.success=false
-						return false
-				if not probe_pre_main_click(server_browser,"dirconnectbutton") or not await await_direct_dialog(): return false
-			else: entry.buttons.dirconnectbutton.pressed.emit()
-			checks.direct_modal=server_browser.direct_dialog.visible and entry.visible and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible)
-			if cx:
-				await RenderingServer.frame_post_draw
-				await RenderingServer.frame_post_draw
-				var rect: Rect2=entry.bounds("intjoinbutton")
-				var pixel: Vector2i=_alloy_renderer._pointer_pixel(rect.get_center(),root.get_final_transform(),root.size)
-				var denied: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_main_pick",old_view,pixel.x,pixel.y)
-				checks.entry_covered=rect.has_area() and not entry.button_admitted("intjoinbutton") and denied is int and denied==-1
-				if report.has("pre_main_check"):
-					var issue: String=await load("res://tools/alloy/pre_main_check.gd").check_direct(self,false)
-					if not issue.is_empty():
-						report.pre_main_check.failure=issue
-						report.pre_main_check.success=false
-						return false
-				if not probe_direct_click("cancelbutton"): return false
-			else: server_browser.direct_dialog.buttons.cancelbutton.pressed.emit()
-			checks.direct_return=entry.visible and not server_browser.direct_dialog.visible and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible)
-			if cx:
-				await RenderingServer.frame_post_draw
-				await RenderingServer.frame_post_draw
-				var restored: Dictionary=_alloy_renderer.stats()
-				checks.direct_released=restored.preBrowser==null and restored.preNotice==null and restored.preMain is Dictionary and restored.preMain.view==old_view
-				if not probe_pre_main_click(server_browser,"intjoinbutton"): return false
-				var page=server_browser.native_browser
-				deadline=Time.get_ticks_msec()+10000
-				while not closing and Time.get_ticks_msec()<deadline and page.failure.is_empty() and not page.is_visible_in_tree(): await process_frame
-				var after: Dictionary=_alloy_renderer.stats()
-				var late: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_main_pick",old_view,0,0)
-				checks.entry_retired=after.preMain==null and after.preMainRetired==old_view and after.catalog!=null \
-					and after.surfaceHides==hides and restored.surfaceHides==hides and after.surfaceAligned and after.surfaceVisible \
-					and not after.mainGate and root.transparent_bg and late is String and "Stale pregame" in late \
-					and page.is_visible_in_tree() and after.preBrowser is Dictionary and after.preBrowser.role==8 and after.preBrowser.view==page.view
-				deadline=Time.get_ticks_msec()+10000
-			else: entry.buttons.intjoinbutton.pressed.emit()
+			var old_view: int=entry.view
+			if report.has("pre_main_check"):
+				var problem: String=await load("res://tools/alloy/pre_main_check.gd").check_multiplayer(self)
+				if not problem.is_empty():
+					report.pre_main_check.failure=problem
+					report.pre_main_check.success=false
+					return false
+			if not probe_pre_main_click(server_browser,"dirconnectbutton") or not await await_direct_dialog(): return false
+			checks.direct_modal=server_browser.direct_dialog.visible and entry.visible and not "panel" in server_browser
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			var rect: Rect2=entry.bounds("intjoinbutton")
+			var pixel: Vector2i=_alloy_renderer._pointer_pixel(rect.get_center(),root.get_final_transform(),root.size)
+			var denied: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_main_pick",old_view,pixel.x,pixel.y)
+			checks.entry_covered=rect.has_area() and not entry.button_admitted("intjoinbutton") and denied is int and denied==-1
+			if report.has("pre_main_check"):
+				var issue: String=await load("res://tools/alloy/pre_main_check.gd").check_direct(self,false)
+				if not issue.is_empty():
+					report.pre_main_check.failure=issue
+					report.pre_main_check.success=false
+					return false
+			if not probe_direct_click("cancelbutton"): return false
+			checks.direct_return=entry.visible and not server_browser.direct_dialog.visible and not "panel" in server_browser
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			var restored: Dictionary=_alloy_renderer.stats()
+			checks.direct_released=restored.preBrowser==null and restored.preNotice==null and restored.preMain is Dictionary and restored.preMain.view==old_view
+			if not probe_pre_main_click(server_browser,"intjoinbutton"): return false
+			var page=server_browser.native_browser
+			deadline=Time.get_ticks_msec()+10000
+			while not closing and Time.get_ticks_msec()<deadline and page.failure.is_empty() and not page.is_visible_in_tree(): await process_frame
+			var after: Dictionary=_alloy_renderer.stats()
+			var late: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_main_pick",old_view,0,0)
+			checks.entry_retired=after.preMain==null and after.preMainRetired==old_view and after.catalog!=null \
+				and after.surfaceHides==hides and restored.surfaceHides==hides and after.surfaceAligned and after.surfaceVisible \
+				and not after.mainGate and root.transparent_bg and late is String and "Stale pregame" in late \
+				and page.is_visible_in_tree() and after.preBrowser is Dictionary and after.preBrowser.role==8 and after.preBrowser.view==page.view
+			deadline=Time.get_ticks_msec()+10000
 			while Time.get_ticks_msec()<deadline and (server_browser.state.get("busy",false) or server_browser.state.get("tab","")!="Internet"): await process_frame
 		while Time.get_ticks_msec()<deadline and server_browser.native_browser.failure.is_empty() and (not server_browser.native_browser.layout_ready or not server_browser.native_browser.visible): await process_frame
-		checks.browser=server_browser.wanted and server_browser.native_browser.visible and server_browser.native_browser.layout_ready and server_browser.native_browser.failure.is_empty() and server_browser.view_id>previous and not ui.visible and not ui.wanted
+		checks.browser=server_browser.wanted and server_browser.native_browser.visible and server_browser.native_browser.layout_ready and server_browser.native_browser.failure.is_empty() and server_browser.view_id>previous and not ui.wanted
 		if not checks.browser:
 			report.menu_browser_wait={"entry":server_browser.entry_stage,"wanted":server_browser.wanted,"cohort":server_browser.native_browser.cohort_snapshot(),"busy":server_browser.state.get("busy",false),"tab":server_browser.state.get("tab","")}
 		if checks.browser:
-			if cx and report.has("pre_main_check"):
+			if report.has("pre_main_check"):
 				var problem: String=await load("res://tools/alloy/pre_main_check.gd").check_list_direct(self)
 				if not problem.is_empty():
 					report.pre_main_check.failure=problem
@@ -3359,24 +3117,20 @@ func probe_pregame_entry() -> bool:
 				checks.list_direct=true
 				deadline=Time.get_ticks_msec()+10000
 			while Time.get_ticks_msec()<deadline and server_browser.filter_dialog.failure.is_empty() and (not server_browser.filter_dialog.layout_ready or require_art and not server_browser.filter_dialog.art_ready()): await process_frame
-			if cx:
-				if not probe_browser_click(server_browser.native_browser,"filtersbutton",14): return false
-			else: server_browser.open_filters()
-			checks.filters=server_browser.filter_dialog.visible and not (is_instance_valid(server_browser.panel) and server_browser.panel.visible) and server_browser.modal_shield.visible
+			if not probe_browser_click(server_browser.native_browser,"filtersbutton",14): return false
+			checks.filters=server_browser.filter_dialog.visible and not "panel" in server_browser and server_browser.modal_active
 			if checks.filters:
-				if cx:
-					if report.has("pre_main_check"):
-						var issue: String=await load("res://tools/alloy/pre_main_check.gd").check_filters(self)
-						if not issue.is_empty():
-							report.pre_main_check.failure=issue
-							report.pre_main_check.success=false
-							return false
-					else:
-						if not await await_browser_dialog(server_browser.filter_dialog) or not probe_browser_click(server_browser.filter_dialog,"cancelbutton",1): return false
-						if not await await_browser_dialog(server_browser.native_browser): return false
-				else: server_browser.filter_dialog.buttons.cancelbutton.pressed.emit()
-				checks.filters_return=server_browser.browser_visible() and not server_browser.filter_dialog.visible and not server_browser.modal_shield.visible
-	if cx and report.has("pre_main_check"):
+				if report.has("pre_main_check"):
+					var issue: String=await load("res://tools/alloy/pre_main_check.gd").check_filters(self)
+					if not issue.is_empty():
+						report.pre_main_check.failure=issue
+						report.pre_main_check.success=false
+						return false
+				else:
+					if not await await_browser_dialog(server_browser.filter_dialog) or not probe_browser_click(server_browser.filter_dialog,"cancelbutton",1): return false
+					if not await await_browser_dialog(server_browser.native_browser): return false
+				checks.filters_return=server_browser.browser_visible() and not server_browser.filter_dialog.visible and not server_browser.modal_active
+	if report.has("pre_main_check"):
 		var problem: String=await load("res://tools/alloy/pre_main_check.gd").check_open_failure(self,ui)
 		if not problem.is_empty():
 			report.pre_main_check.failure=problem
@@ -3387,35 +3141,29 @@ func probe_pregame_entry() -> bool:
 	return report.pregame_entry.success
 func probe_native_admission() -> void:
 	var deadline:=Time.get_ticks_msec()+15000; var ui=server_browser
-	var cx:=is_instance_valid(_alloy_renderer)
-	while Time.get_ticks_msec()<deadline and (not is_instance_valid(ui.profile_dialog) or not ui.profile_dialog.layout_ready or not ui.direct_dialog.layout_ready or not cx and not ui.entry_menu.layout_ready): await process_frame
-	var checks: Dictionary={"prepared":is_instance_valid(ui.profile_dialog) and ui.profile_dialog.layout_ready and ui.profile_dialog.failure.is_empty() and ui.direct_dialog.layout_ready and ui.direct_dialog.failure.is_empty() and (cx or ui.entry_menu.layout_ready and ui.entry_menu.failure.is_empty())}
+	if not is_instance_valid(_alloy_renderer): return
+	while Time.get_ticks_msec()<deadline and (not is_instance_valid(ui.profile_dialog) or not ui.profile_dialog.layout_ready or not ui.direct_dialog.layout_ready): await process_frame
+	var checks: Dictionary={"prepared":is_instance_valid(ui.profile_dialog) and ui.profile_dialog.layout_ready and ui.profile_dialog.failure.is_empty() and ui.direct_dialog.layout_ready and ui.direct_dialog.failure.is_empty()}
 	if checks.prepared:
 		ui.entry_context=true; ui.entry_stage="entry"
-		ui.open_profile(); checks.profile_open=ui.profile_dialog.visible and not (is_instance_valid(ui.panel) and ui.panel.visible)
-		if cx:
-			if not await await_browser_dialog(ui.profile_dialog) or not probe_profile_name("GodotNativeLocalTest") or not probe_browser_click(ui.profile_dialog,"okbutton",0): return
-		else:
-			ui.profile_dialog.edits.pnameeditbox.text="GodotNativeLocalTest"; ui.profile_dialog.buttons.passwordcheck.set_pressed_no_signal(false); ui.profile_dialog.invoke("okbutton")
+		ui.open_profile(); checks.profile_open=ui.profile_dialog.visible and not "panel" in ui
+		if not await await_browser_dialog(ui.profile_dialog) or not probe_profile_name("GodotNativeLocalTest") or not probe_browser_click(ui.profile_dialog,"okbutton",0): return
 		checks.profile_pending=ui.profile_dialog.pending
 		# A committed name can precede the entry menu's asynchronous artwork.
 		# The next click requires the actual visible controls, not just the RPC.
-		while Time.get_ticks_msec()<deadline and (ui.profile_dialog.pending or ui.state.get("busy",false) or ui.profile_dialog.visible or not ui.entry_menu.visible or cx and not ui.entry_menu.button_admitted("dirconnectbutton") or ui.player_name()!="GodotNativeLocalTest"): await process_frame
+		while Time.get_ticks_msec()<deadline and (ui.profile_dialog.pending or ui.state.get("busy",false) or ui.profile_dialog.visible or not ui.entry_menu.visible or not ui.entry_menu.button_admitted("dirconnectbutton") or ui.player_name()!="GodotNativeLocalTest"): await process_frame
 		checks.profile_committed=ui.player_name()=="GodotNativeLocalTest" and not ui.profile_dialog.visible and ui.entry_menu.visible and not ui.state.get("busy",false)
 		if checks.profile_committed:
 			ui.set_direct_endpoint("127.0.0.1",5125)
-			if cx:
-				if not probe_pre_main_click(ui,"dirconnectbutton") or not await await_direct_dialog(): return
-			else: ui.entry_menu.buttons.dirconnectbutton.pressed.emit()
-			checks.direct_open=ui.direct_dialog.visible and ui.entry_menu.visible and not (is_instance_valid(ui.panel) and ui.panel.visible)
-			checks.endpoint=(ui.direct_dialog.address() if cx else ui.direct_dialog.edits.ipeditbox.text)=="127.0.0.1:5125"
-			checks.saved_key=(not is_instance_valid(ui.key_edit) if cx else ui.key_edit.text.is_empty()) and ui.state.get("hasSavedCdKey",false)
+			if not probe_pre_main_click(ui,"dirconnectbutton") or not await await_direct_dialog(): return
+			checks.direct_open=ui.direct_dialog.visible and ui.entry_menu.visible and not "panel" in ui
+			checks.endpoint=ui.direct_dialog.address()=="127.0.0.1:5125"
+			checks.saved_key=not "key_edit" in ui and ui.state.get("hasSavedCdKey",false)
 	var success: bool=checks.values().all(func(value):return value) and checks.size()==7
 	report.native_admission={"success":success,"checks":checks,"server":"127.0.0.1:5125","public_connections":0,"via":"native profile, Multiplayer and Direct Connect controls"}
 	send({"kind":"native-admission-proof","success":success,"checks":checks,"diagnostic":{"elapsed_deadline_ms":Time.get_ticks_msec()-deadline,"view_id":ui.view_id,"capture":ui.profile_capture.duplicate(),"dialog_scope":ui.profile_dialog.scope.duplicate(),"pending":ui.profile_dialog.pending,"wanted":ui.wanted,"status":ui.status_text(),"notice":ui.profile_dialog.notice_ref}})
 	if success:
-		if cx: probe_direct_click("okbutton")
-		else: ui.direct_dialog.invoke("okbutton")
+		probe_direct_click("okbutton")
 func probe_native_desktop() -> void:
 	var deadline:=Time.get_ticks_msec()+15000
 	while is_instance_valid(gameplay_ui) and not gameplay_ui.tables_ready and Time.get_ticks_msec()<deadline: await process_frame
@@ -3477,7 +3225,7 @@ func play_server_audio(command: Dictionary) -> void:
 		host.add_child(server_audio_streams)
 		server_audio_streams.configure(catalog)
 	server_audio_streams.receive(command)
-func configure_pregame_pointer(_painter,_text,source,cache_path: String) -> void:
+func configure_pregame_pointer(_text,source,cache_path: String) -> void:
 	if is_instance_valid(pregame_pointer):
 		pregame_pointer.close()
 		pregame_pointer.queue_free()
@@ -3512,7 +3260,6 @@ func reset_session() -> void:
 	arelith_door_skill_attempts = 0
 	arelith_door_skill_recheck_pending = false
 	if is_instance_valid(area_audio_handoff): area_audio_handoff.clear()
-	if is_instance_valid(session_telemetry): session_telemetry.set_scope(0, -1)
 	_actor_reentries.clear()
 	_actor_reentry_positions.clear()
 	_actor_reentry_scope = []
@@ -3539,7 +3286,7 @@ func reset_session() -> void:
 	if is_instance_valid(login_profiles): login_profiles.reset()
 	save_last_seen_appearance()
 	if is_instance_valid(character_lobby):
-		if character_lobby.alloy: _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
+		if is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
 		character_lobby.close_native()
 	preload("res://systems/native_data/prework_store.gd").forget(catalog)
 	pending_combat.clear(); pending_visual.clear(); pending_voice.clear(); pending_script_sounds.clear()
@@ -3580,11 +3327,9 @@ func reset_session() -> void:
 	accepted_raw_serial=-1
 	accepted_raw_area={}
 	accepted_facelift={}
-	_diagnostic_status("Native renderer · choose a server or character")
 func application_exit_policy() -> bool: return true
 func shutdown() -> void:
 	if is_instance_valid(area_audio_handoff): area_audio_handoff.clear()
-	if is_instance_valid(session_telemetry): session_telemetry.set_scope(0, -1)
 	stock_general_work_bridge.close()
 	cancel_snapshot_preparation()
 	snapshot_preparation.close()
@@ -3610,7 +3355,7 @@ func shutdown() -> void:
 	if is_instance_valid(local_delete_probe): local_delete_probe.stop()
 	if is_instance_valid(character_preview_probe): character_preview_probe.stop()
 	if is_instance_valid(character_lobby):
-		if character_lobby.alloy and is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
+		if is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
 		character_lobby.close_native(); report.lobby_preferences=character_lobby.preferences.snapshot(); character_lobby.local_catalog.close(); report.local_character_catalog=character_lobby.local_catalog.snapshot()
 	if is_instance_valid(server_browser): server_browser.close_native()
 	if is_instance_valid(render_menu): render_menu.dismiss()
@@ -3682,7 +3427,7 @@ func detached_camera_changed(active: bool) -> void:
 func set_detached_hud_hidden(hidden: bool) -> void:
 	if is_instance_valid(gameplay_ui): gameplay_ui.set_screenshot_gui_hidden(hidden)
 	if hidden:
-		for canvas in [hud, graphics_statistics, session_telemetry, label]:
+		for canvas in [hud]:
 			if is_instance_valid(canvas) and not screenshot_canvas_visibility.has(canvas):
 				screenshot_canvas_visibility[canvas] = canvas.visible
 				canvas.hide()
@@ -3793,13 +3538,12 @@ func native_pointer_blocked(point: Vector2) -> bool:
 	if closing or snapshot_transition_waiting() or not is_instance_valid(world) or alloy_entry_blocks_input(): return true
 	if is_instance_valid(stock_debug_selector) and stock_debug_selector.blocks_pointer(point): return true
 	if playing_options_blocks_gameplay() or stock_options_blocks_pointer(point): return true
-	return (is_instance_valid(login_profiles) and login_profiles.visible and (is_instance_valid(_alloy_renderer) or login_profiles.get_global_rect().has_point(point))) or (is_instance_valid(server_browser) and server_browser.blocks_pointer(point)) or (is_instance_valid(character_lobby) and character_lobby.blocks_pointer(point)) or (is_instance_valid(gameplay_ui) and gameplay_ui.blocks_pointer(point)) or (is_instance_valid(render_menu) and render_menu.blocks_pointer(point)) or (is_instance_valid(entity_inspector) and entity_inspector.blocks_pointer(point))
+	return (is_instance_valid(login_profiles) and login_profiles.visible) or (is_instance_valid(server_browser) and server_browser.blocks_pointer(point)) or (is_instance_valid(character_lobby) and character_lobby.blocks_pointer(point)) or (is_instance_valid(gameplay_ui) and gameplay_ui.blocks_pointer(point)) or (is_instance_valid(render_menu) and render_menu.blocks_pointer(point)) or (is_instance_valid(entity_inspector) and entity_inspector.blocks_pointer(point))
 func cancel_loading() -> void:
 	request_disconnect(false)
 func character_export_notice(reference: int) -> void:
 	if not is_instance_valid(gameplay_ui): return
 	var notice: String=gameplay_ui.text.raw({"strRef":reference})
-	_diagnostic_status(notice)
 	gameplay_ui.chat.append_message({"system":true,"text":notice})
 func lobby_request(message: Dictionary) -> void:
 	if str(message.get("kind","")) in ["lobby-disconnect","lobby-cancel-join"]:
@@ -3811,7 +3555,6 @@ func request_disconnect(save_character: bool) -> void:
 	if not cancel and not character_lobby.state.get("connected",false): return
 	cancelled_connection=session_connection; return_to_browser=true
 	reset_session()
-	character_lobby.hide_panel(); _diagnostic_status("Disconnecting…")
 	send({"kind":"lobby-cancel-join" if cancel else "lobby-disconnect","saveCharacter":save_character})
 
 func commit_raw_snapshot(snapshot: Dictionary,metadata: Dictionary={}) -> void:
@@ -3935,7 +3678,7 @@ func entry_snapshot_commit_unit(state: Dictionary,deadline_usec: int) -> void:
 			var base: Dictionary=state.base_state
 			if is_instance_valid(base.get("new_world")) and not world.closed and not world.retiring:
 				world.set_meta("native_entry_commit_pending",false);world.process_mode=int(base.previous_mode)
-			var receipt:={"generation":snapshot.generation,"area_id":world.area_id,"serial":snapshot.serial,"started_us":state.started_us,"ack_latency_ms":(Time.get_ticks_usec()-int(state.started_us))/1000.0,"budget_us":entry_snapshot_budget_us,"maximum_step_us":state.maximum_step_us,"ack_maximum_step_us":int(state.get("ack_maximum_step_us",0)),"steps":state.steps,"overruns":state.overruns.duplicate(),"phase_us":state.phase_us.duplicate(),"tail_units_us":state.tail.units.duplicate(),"tail_max_units_us":state.tail.maximum_units.duplicate(),"tail_style_publication":state.tail.get("style_publication",{}),"core_phase_us":base.phase_us.duplicate(),"core_maximum_unit_us":base.maximum_unit_us,"core_overruns":base.overruns.duplicate(),"renderer":base.get("renderer_receipt",{}),"scope":"Wire full new-area entry only; ready-world full/delta remain synchronous; new entry clocks start after complete publication; tail_units_us accumulates repeated phases, tail_max_units_us records largest individual tail calls, and ack_maximum_step_us includes receipt/fence work after the final tail call"}
+			var receipt:={"generation":snapshot.generation,"area_id":world.area_id,"serial":snapshot.serial,"started_us":state.started_us,"ack_latency_ms":(Time.get_ticks_usec()-int(state.started_us))/1000.0,"budget_us":entry_snapshot_budget_us,"maximum_step_us":state.maximum_step_us,"ack_maximum_step_us":int(state.get("ack_maximum_step_us",0)),"steps":state.steps,"overruns":state.overruns.duplicate(),"phase_us":state.phase_us.duplicate(),"tail_units_us":state.tail.units.duplicate(),"tail_max_units_us":state.tail.maximum_units.duplicate(),"core_phase_us":base.phase_us.duplicate(),"core_maximum_unit_us":base.maximum_unit_us,"core_overruns":base.overruns.duplicate(),"renderer":base.get("renderer_receipt",{}),"scope":"Wire full new-area entry only; ready-world full/delta remain synchronous; new entry clocks start after complete publication; tail_units_us accumulates repeated phases, tail_max_units_us records largest individual tail calls, and ack_maximum_step_us includes receipt/fence work after the final tail call"}
 			receipt.api_calls=int(state.get("api_calls",0));receipt.api_steps=int(state.get("api_steps",0))
 			state.receipt=receipt
 			report.entry_commit_entries=report.get("entry_commit_entries",[]);report.entry_commit_entries.append(receipt)
@@ -3962,7 +3705,6 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			accept_raw_snapshot_base(snapshot,state.message.data)
 			entry_snapshot_tail_next(state,tail,"offline_lobby")
 		"offline_lobby":
-			if args.get("offline-replay","")=="true" and is_instance_valid(character_lobby):character_lobby.hide_panel()
 			entry_snapshot_tail_next(state,tail,"options")
 		"options":
 			tail.needs_options=is_instance_valid(gameplay_ui) and not gameplay_ui.options_requested.is_connected(open_game_options)
@@ -3978,17 +3720,8 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			if tail.menu!=render_menu:entry_snapshot_tail_next(state,tail,"menu_bindings");return {"done":false}
 			creation_trace("raw-world:menu-configure-before")
 			var value: Array=[session_connection,gameplay_ui.generation,gameplay_ui.area_id,gameplay_ui.controlled_id]
-			var cache_path:=ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2")))
-			if render_menu.has_method("begin_native_configuration") and render_menu.has_method("native_configuration_step") and render_menu.has_method("native_configuration_phase") and render_menu.has_method("cancel_native_configuration"):
-				tail.menu_configuration=render_menu.begin_native_configuration(gameplay_ui.inventory.frame_skin,gameplay_ui.text,catalog,cache_path,value)
-				entry_snapshot_tail_next(state,tail,"menu_step")
-			else:
-				# Nonstandard test/extension owners retain their complete legacy
-				# behavior; this fallback is explicit, never a production budget claim.
-				report.entry_tail_menu_legacy_fallbacks=int(report.get("entry_tail_menu_legacy_fallbacks",0))+1
-				render_menu.configure_native(gameplay_ui.inventory.frame_skin,gameplay_ui.text,catalog,cache_path,value)
-				if entry_snapshot_commit_current(state) and raw_snapshot_current(snapshot,state.context):creation_trace("raw-world:menu-configure-after")
-				entry_snapshot_tail_next(state,tail,"options_connect")
+			tail.menu_configuration=render_menu.begin_native_configuration(gameplay_ui.text,value)
+			entry_snapshot_tail_next(state,tail,"menu_step")
 		"menu_step":
 			if tail.menu!=render_menu:
 				if is_instance_valid(tail.menu):tail.menu.cancel_native_configuration(tail.menu_configuration)
@@ -4002,7 +3735,6 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			if result.get("blocked",false):return {"done":false,"blocked":true}
 			if result.get("done",false):
 				if not result.get("accepted",false):cancel_snapshot_preparation();return {"done":false}
-				if render_menu.has_method("entry_style_publication_receipt"):tail.style_publication=render_menu.entry_style_publication_receipt()
 				creation_trace("raw-world:menu-configure-after");entry_snapshot_tail_next(state,tail,"options_connect")
 		"options_connect":
 			if not gameplay_ui.options_requested.is_connected(open_game_options):gameplay_ui.options_requested.connect(open_game_options)
@@ -4137,14 +3869,13 @@ func accept_raw_snapshot_base(snapshot: Dictionary,presentation: Dictionary) -> 
 func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentation: Dictionary) -> void:
 	var entry_began:=FrameProfile.begin()
 	accept_raw_snapshot_base(snapshot,presentation)
-	if args.get("offline-replay","")=="true" and is_instance_valid(character_lobby): character_lobby.hide_panel()
 	if is_instance_valid(gameplay_ui) and not gameplay_ui.options_requested.is_connected(open_game_options):
 		entry_began=FrameProfile.begin()
 		render_menu.key_bindings=gameplay_ui.key_bindings;render_menu.alloy_renderer=_alloy_renderer
 		render_menu.set_modal_order(gameplay_ui.modal_order,gameplay_ui.modal_surfaces)
 		if not raw_snapshot_current(snapshot,context):return
 		creation_trace("raw-world:menu-configure-before")
-		render_menu.configure_native(gameplay_ui.inventory.frame_skin,gameplay_ui.text,catalog,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),[session_connection,gameplay_ui.generation,gameplay_ui.area_id,gameplay_ui.controlled_id])
+		render_menu.configure_native(gameplay_ui.text,[session_connection,gameplay_ui.generation,gameplay_ui.area_id,gameplay_ui.controlled_id])
 		if not raw_snapshot_current(snapshot,context):return
 		creation_trace("raw-world:menu-configure-after")
 		gameplay_ui.options_requested.connect(open_game_options)

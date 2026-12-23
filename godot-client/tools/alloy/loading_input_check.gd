@@ -98,7 +98,6 @@ func _check_window() -> void:
 
 func _check_lobby() -> void:
 	var lobby := preload("res://systems/character_lobby.gd").new()
-	lobby.alloy = true
 	lobby.connection = 7
 	var session := {"session_connection":7, "cancelled_connection":-1}
 	for phase in ["connecting", "resources", "resources-unavailable", "character-selection", "character-rejected", "character"]:
@@ -132,13 +131,6 @@ func _run() -> void:
 	_loading_events()
 	_renderer.free()
 	_alloy_renderer = null
-	loading_screen = preload("res://systems/native_loading_screen.gd").new()
-	root.add_child(loading_screen)
-	loading_screen.begin(epoch, "Independent")
-	_check_input("independent loading", true)
-	loading_screen.reset()
-	_check_input("independent resumed", false)
-	loading_screen.free()
 	for message in _errors: printerr(message)
 	if _errors.is_empty(): print("Alloy loading input verified")
 	quit(0 if _errors.is_empty() else 1)
@@ -147,7 +139,6 @@ func _run() -> void:
 # receipt here. loading_check.gd checks actual CX and HWND lifetimes live.
 func _loading_events() -> void:
 	var panel := preload("res://systems/native_loading_screen.gd").new()
-	panel.alloy = true
 	root.add_child(panel)
 	loading_screen = panel
 	panel.require_world_present(true)

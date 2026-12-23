@@ -182,7 +182,7 @@ func _vitals(value: Dictionary, model: Dictionary) -> String:
 	if int(model.get("nextMaximumRef", -1)) >= 0: next = _word(model.nextMaximumRef)
 	return send_field("nextlevel", "" if next.is_empty() else _word(315) + ": " + next)
 
-func _statistics(value: Dictionary, model: Dictionary) -> String:
+func _chooser_statistics(value: Dictionary, model: Dictionary) -> String:
 	var error := send_field("racealignclass", _heading(value, model))
 	if not error.is_empty(): return error
 	error = _abilities(value, model)
@@ -242,7 +242,7 @@ func sync(view: int) -> String:
 	var portrait: String = _chooser.rules.portrait({"replicated":value}, 4) if page == 0 else ""
 	var error: String = ClassDB.class_call_static(BACKEND, &"pre_record_begin", view, page, _available(), title, portrait)
 	if not error.is_empty(): return error
-	if page == 0: error = _statistics(value, work.result.get("record", {}))
+	if page == 0: error = _chooser_statistics(value, work.result.get("record", {}))
 	else: error = publish_entries(_entries())
 	if not error.is_empty(): return error
 	return _chooser.prepare_scroll(1)

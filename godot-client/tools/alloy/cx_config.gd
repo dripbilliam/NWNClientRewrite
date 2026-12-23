@@ -10,7 +10,6 @@ const Appearance = preload("res://tools/alloy/config_appearance.gd")
 const Notices = preload("res://systems/native_data/installed_notices.gd")
 
 var preferences
-var theme: Theme
 var identity_request: Callable
 var identity_saving: bool:
 	get: return _draft.identity_saving
@@ -31,9 +30,6 @@ func setup(owner, _layout: String) -> void:
 	_client.configure(owner, _draft)
 	_draft.changed.connect(_changed)
 	_draft.finished.connect(hide)
-
-func stage_native_theme(value: Theme, _source: int) -> void:
-	theme = value
 
 func localize_stock_captions(text) -> void:
 	_talk = text

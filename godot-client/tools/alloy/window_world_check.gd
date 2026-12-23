@@ -132,23 +132,20 @@ func _advance_cover(shown: bool) -> bool:
 		"player":_world.instances.get(WIZARD_ID) == _actor, "camera":root.get_camera_3d() == _camera,
 		"entities":_world.batches.is_empty(), "presented":presented})
 	if not shown:
-		return _check(_cover.world_ready() and _cover.blocks_input() and _cover.has_opaque_loading_cover(generation),
+		return _check(_cover.world_ready() and _cover.blocks_input() and not _cover.has_opaque_loading_cover(generation),
 			"world revealed before first present")
-	return _check(not _cover.active and not _cover.blocks_input() and not _cover.veil.is_visible_in_tree(),
+	return _check(not _cover.active and not _cover.blocks_input() and not _cover.has_opaque_loading_cover(generation),
 		"loading cover retained after first present")
 
 func _hold(stage: String, mode: Window.Mode, screen: int) -> bool:
 	_hud.text = "Orbit camera   •   " + stage
 	if _cover.active:
-		# Exercise the actual canvas and pointer routing before a single CX draw.
-		if _cover.visible_started < 0: await RenderingServer.frame_post_draw
+		# This fixture has no loading panel draw. Only the world can release input.
 		await process_frame
 		if not _advance_cover(false): return false
 		_cover.dismiss_early()
 		if not _advance_cover(false): return false
-		var clicks := _clicks
-		_click_hud()
-		if not _check(_clicks == clicks, "HUD received input behind the loading cover"): return false
+		if not _check(_cover.blocks_input(), "early dismissal before presentation"): return false
 	var hidden := mode == Window.MODE_MINIMIZED
 	var deadline := Time.get_ticks_msec() + 12500
 	print("ALLOY window entering ", stage, " mode=", root.mode, " size=", root.size)

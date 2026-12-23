@@ -5,7 +5,7 @@ const profiles=Object.freeze({
  gameplay:Object.freeze({lighting:'enhanced',history:'1',surface:'true',presentation:'cx',particleLighting:'pooled'}),
  legacy:Object.freeze({lighting:'godot',history:'0',surface:'false',presentation:'individual',particleLighting:'scene'})
 });
-function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=false}={}){
+function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=false,headless=false}={}){
  const explicit=arg('render-profile');
  if(explicit!==undefined&&!Object.hasOwn(profiles,explicit))throw Error('Invalid native render profile');
  // Preserve explicit historical research commands. An individual lighting flag
@@ -86,7 +86,7 @@ function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=fal
  return {
   arguments:args,
   environment:{NWN_PARTICLE_PRESENTATION:presentation,NWN_PARTICLE_LIGHTING:particleLighting},
-  summary:{profile:effective,base_profile:profile,selection:explicit!==undefined?'explicit':lightingOverrides?'lighting overrides':isolated?'isolated check':'normal gameplay',engine:'godot-forward-plus',lighting,light_history:history==='1',...(maximumLights!==undefined?{maximum_lights:maximumLights}:{}),point_shadow_lights:shadowLights,shadow_selection:'player-focus original ranking/support within a scene-wide Godot map budget; original per-pass/stencil/fades pending',surface_output:surface==='true',particle_presentation:presentation,particle_lighting:particleLighting,particle_soft_depth:surface==='true'&&presentation!=='individual'&&softParticleDepth!=='off',postprocess,...(gammaValue!==undefined?{gamma:gammaValue}:{})}
+  summary:{profile:effective,base_profile:profile,selection:explicit!==undefined?'explicit':lightingOverrides?'lighting overrides':isolated?'isolated check':'normal gameplay',engine:headless?'none':'alloy',lighting,light_history:history==='1',...(maximumLights!==undefined?{maximum_lights:maximumLights}:{}),point_shadow_lights:shadowLights,shadow_selection:headless?'none':'CX Alloy',surface_output:surface==='true',particle_presentation:presentation,particle_lighting:particleLighting,particle_soft_depth:surface==='true'&&presentation!=='individual'&&softParticleDepth!=='off',postprocess,...(gammaValue!==undefined?{gamma:gammaValue}:{})}
  };
 }
 module.exports={resolveNativeRenderConfiguration};

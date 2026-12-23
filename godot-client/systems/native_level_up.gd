@@ -67,7 +67,7 @@ func send_level_request(message: Dictionary) -> bool:
 	if outgoing.operation=="begin":present_requesting(issued.value)
 	desktop.command(outgoing);return true
 func configure_source(painter,base_text,base_catalog,cache_path: String) -> void:
-	if source_configured or painter==null or base_text==null or base_catalog==null or desktop.owner_ui.catalog==null:return
+	if source_configured or (not alloy and painter==null) or base_text==null or base_catalog==null or desktop.owner_ui.catalog==null:return
 	source_runtime=preload("res://systems/native_level_up_runtime.gd").new();ui.add_child(source_runtime)
 	source_runtime.configure(painter,base_text,base_catalog,desktop.owner_ui.catalog,cache_path,desktop.owner_ui.modal_order,desktop.owner_ui.modal_surfaces,source_identity,source_catalog,source_module,source_actor,self if alloy else null)
 	source_runtime.watch_tables(desktop.owner_ui.get("assets"))

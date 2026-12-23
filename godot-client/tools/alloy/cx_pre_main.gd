@@ -83,7 +83,7 @@ func _current() -> bool:
 		return _owner.entry_menu == self and _owner.entry_current(_connection, revision)
 	return not _owner.closed and _owner.wanted \
 			and ((_owner.page == "options" and _owner.options == self) if _options else (_owner.page == "main" and _owner.main == self)) \
-			and _owner.revision == revision and _owner.is_visible_in_tree()
+			and _owner.revision == revision and _owner.is_inside_tree()
 
 func is_visible_in_tree() -> bool:
 	return presented and layout_ready and _current()

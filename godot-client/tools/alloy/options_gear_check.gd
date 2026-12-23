@@ -27,7 +27,7 @@ static func _legacy_idle(ctx: Dictionary) -> bool:
 	for property in keys.get_property_list():
 		if property.name in ["assets", "row_buttons", "row_labels", "row_art_keys", "models", "scroller"]: return false
 	var node = ctx.frame
-	if node is CanvasItem or ctx.menu.panel.visible or ctx.menu.fallback.visible: return false
+	if node is CanvasItem or "panel" in ctx.menu or "fallback" in ctx.menu: return false
 	if not node.find_children("*", "CanvasItem", true, false).is_empty(): return false
 	for property in node.get_property_list():
 		if property.name in ["stage", "buttons", "confirmation", "assets"]: return false
@@ -91,7 +91,7 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 			"controls":menu.native_frame.button_admitted("controlsbutton"),
 			"resume":menu.native_frame.button_admitted("resumegamebutton"),
 			"art":menu.key_owner.art_ready(), "bindings":ctx.ui.key_bindings.bindings_ready,
-			"placeholder":menu.fallback.visible, "frame":owner.visible,
+			"placeholder":"fallback" in menu, "frame":owner.visible,
 			"settings":{"open":settings.open, "keyboard":settings.keyboard,
 				"suppress":settings.suppress, "vertices":settings.vertices}}
 		if menu.playing_options_active != active or ctx.ui.playing_options_active != active \

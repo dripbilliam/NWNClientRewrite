@@ -21,7 +21,8 @@ func _expect(ok: bool, reason: String) -> bool:
 	return ok
 
 func _check_indicator(menu, text: String, completed := 0, total := 0) -> void:
-	_expect(menu.status == null and menu.icon_loading_bar == null and not menu.is_processing(),
+	_expect(not "status" in menu and not "icon_loading_bar" in menu
+			and not "client_tools_button" in menu and not menu.is_processing(),
 		"legacy status control or polling still active")
 	_expect(menu.startup_indicator() == {"text":text, "completed":completed, "total":total},
 		"unexpected producer state for " + text)
@@ -168,6 +169,102 @@ func _installed(install: String) -> void:
 	_window_events(menu)
 	_retire(menu)
 
+# Use the production catalog callbacks without connecting to a server.
+# Exercise decoded browser messages without a network connection or a fake
+# presentation. Until CX draws, even an open entry must reject button hits.
+func _browser_handoff(browser, menu) -> void:
+	_expect(browser.catalog == menu.catalog and browser.text == menu.text and browser.entry_menu is PreMain
+			and browser.find_children("*", "Control", true, false).is_empty(), "browser catalog ownership")
+	var commands: Array = []
+	browser.request.connect(func(command): commands.append(command))
+	browser.reset(17)
+	browser.open(true)
+	_expect(commands.size() == 1 and commands[0].operation == "open" and commands[0].connection == 17,
+			"browser open request")
+	var view := {"kind":"browser-view", "connection":17, "viewId":2, "tab":"Direct", "hasSessionProfile":true,
+			"busy":false, "canJoin":true, "direct":{"name":"MenuCheck", "host":"127.0.0.1", "port":5125}}
+	browser.receive(view)
+	_expect(browser.entry_current(17,2) and browser.entry_menu.visible and browser.entry_input_allowed()
+			and not browser.entry_menu.button_admitted("dirconnectbutton"), "premature browser button admission")
+	browser.open_direct()
+	_expect(browser.direct_dialog.visible and browser.modal_active and browser.blocks_pointer(Vector2.ZERO)
+			and not browser.entry_input_allowed(), "direct modal capture")
+	browser.receive(view.merged({"connection":16, "viewId":3},true))
+	_expect(browser.modal_active and browser.view_id == 2, "unrelated browser connection stole capture")
+	_expect(browser.escape() and not browser.modal_active and browser.entry_input_allowed(), "direct cancel")
+	browser.open_direct()
+	browser.receive(view.merged({"viewId":3},true))
+	_expect(not browser.modal_active and not browser.direct_dialog.visible and browser.entry_current(17,3),
+			"stale dialog survived a newer browser view")
+	browser.open_profile()
+	_expect(browser.modal_active and browser.profile_dialog.visible, "saved profile reopen")
+	browser.reset(18)
+	_expect(not browser.modal_active and not browser.wanted and not browser.profile_dialog.visible
+			and commands.size() == 1 and not browser.entry_current(17,3), "browser reset retained input or sent a join")
+
+func _menu_owner(install: String) -> void:
+	const Menu = preload("res://systems/native_main_menu.gd")
+	var owner := Menu.new()
+	owner.alloy_renderer = _renderer
+	owner.layout_path = ""
+	root.add_child(owner)
+	_expect(not owner.is_class("CanvasLayer") and not "panel" in owner and not "fallback" in owner and not "client_style" in owner
+			and owner.get_child_count() == 0, "Godot menu controls were constructed in Alloy")
+	owner.open(true)
+	_expect(not owner.playing_options_active and not owner._menu_visible(), "missing CX parent opened the placeholder")
+	owner.dismiss()
+	owner.configure_pregame({"install":install, "language":"en", "modsDirectory":"", "disabledMods":[]},
+			_scratch, "", false)
+	var menu = owner.pregame
+	var browser := preload("res://systems/server_browser.gd").new()
+	root.add_child(browser)
+	menu.source_ready.connect(browser.configure_native.bind(owner.play_menu_click, _renderer))
+	owner.open(false)
+	var deadline := Time.get_ticks_msec() + 90000
+	while menu.failure.is_empty() and Time.get_ticks_msec() < deadline:
+		if is_instance_valid(menu.bindings) and menu.bindings.bindings_ready and owner.menu_click_job < 0: break
+		await process_frame
+	if _expect(menu.failure.is_empty() and menu.main is PreMain and menu.main.visible and menu.bindings.bindings_ready,
+			"installed pregame not admitted through the main menu"):
+		_expect(not menu is CanvasItem and not "painter" in menu and menu.find_children("*", "Button", true, false).is_empty(),
+				"Godot artwork or buttons reached CX pregame")
+		_expect(owner.menu_click_stream != null and menu.button_audio_ready and menu.button_audio_failure.is_empty(),
+				"installed menu sound lost")
+		_browser_handoff(browser, menu)
+		owner.key_bindings = menu.bindings
+		owner.configure_native(menu.text, [3,4,5,6])
+		_expect(owner._cx_options(), "immediate Options owner")
+		owner.open(true)
+		_expect(owner._menu_visible() and owner.playing_options_active, "CX Options did not open")
+		owner.dismiss()
+		owner.detach_native()
+		owner.place()
+		_expect(not owner._menu_visible() and not owner.blocks_pointer(Vector2.ZERO), "detached menu retained input")
+		var canceled := owner.begin_native_configuration(menu.text, [3,5,6,7])
+		owner.native_configuration_step(canceled)
+		owner.native_configuration_step(canceled)
+		owner.open(true)
+		_expect(not owner._menu_visible(), "partially configured Options accepted input")
+		owner.cancel_native_configuration(canceled)
+		var entry := owner.begin_native_configuration(menu.text, [3,6,7,8])
+		_expect(not owner._cx_options() and not owner.native_configuration_step(canceled).accepted
+				and owner.native_configuration_current(entry), "stale Options entry survived cancellation")
+		var outcome := {}
+		for iteration in 64:
+			outcome = owner.native_configuration_step(entry)
+			if outcome.done: break
+		_expect(outcome.get("accepted",false) and owner._cx_options() and owner.native_scope == [3,6,7,8],
+				"staged Options owner")
+		owner.open(true)
+		_expect(owner._menu_visible(), "staged Options did not open")
+		owner.dismiss()
+		owner.detach_native()
+		owner.open(false)
+		_expect(menu.main.visible and not owner._menu_visible(), "menu return")
+	browser.free()
+	owner.close_pregame()
+	owner.free()
+	await process_frame
 func _rejected() -> void:
 	# The actual loader rejects an absent install before opening any archive.
 	var menu = _begin("")
@@ -195,6 +292,7 @@ func _run() -> void:
 	_retire(_begin("")) # Close synchronously before the worker can publish.
 	await _rejected()
 	await _installed(install)
+	await _menu_owner(install)
 	_renderer.free()
 	_expect(DirAccess.remove_absolute(_scratch) == OK, "private scratch cleanup")
 	if not _failed: print("Alloy startup indicator data verified")
