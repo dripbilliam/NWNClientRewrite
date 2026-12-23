@@ -45,8 +45,7 @@ var physical_part_count:=0
 var small_native_packed:=false
 static func scene_surface_bounds(source,node) -> Dictionary:
 	var result:={"valid":false,"bounds":AABB()};var data=null
-	if node is MeshInstance3D:data=node.mesh.get_meta("native_scene_geometry",null)
-	elif node.has_meta("native_pick_geometry"):data=node.get_meta("native_pick_geometry").get_meta("native_scene_geometry",null)
+	if node.has_meta("native_pick_geometry"):data=node.get_meta("native_pick_geometry").get_meta("native_scene_geometry",null)
 	if data==null or data.indices.is_empty():return result
 	var box: AABB=data.bounds;var local:=AABB(Vector3(box.position.x,box.position.z,-box.end.y),Vector3(box.size.x,box.size.z,box.size.y));var pose:=Transform3D.IDENTITY;var parent: Node=node;var has_pose:=false
 	while parent!=source and parent!=null:
@@ -58,7 +57,7 @@ static func scene_surface_bounds(source,node) -> Dictionary:
 		parent=parent.get_parent()
 	result.bounds=pose*local;result.valid=true;return result
 static func scene_bounds(source) -> Dictionary:
-	var result:={"valid":false,"bounds":AABB()};var surfaces: Array=source.meshes.duplicate();surfaces.append_array(source.pick_surfaces)
+	var result:={"valid":false,"bounds":AABB()};var surfaces: Array=source.pick_surfaces
 	for node in surfaces:
 		var current:=scene_surface_bounds(source,node)
 		if not current.valid:continue
@@ -71,44 +70,6 @@ class Placement:
 	var pick_surfaces: Array=[]
 	var limitations: Array=[]
 	var renderer_alpha
-	var _highlight_clip_certificate: Dictionary={}
-	func renderer_highlight_clip_certificate(rows: Array) -> Dictionary:
-		if retired or reference_graph!=null or rows.is_empty():return {}
-		if not _highlight_clip_certificate.is_empty():return _highlight_clip_certificate
-		# Plain placements publish authored Part transforms once. Animated
-		# placeables and doors install through a rig owner, and referenced
-		# placements can reparent Parts through their graph.
-		var envelope:=AABB()
-		var have_box:=false
-		var dependencies: Dictionary={}
-		for row in rows:
-			var part: Variant=row.anchor.get_ref()
-			if not part is Node3D or part.is_queued_for_deletion() or not parts.has(part):return {}
-			var pose:=Transform3D.IDENTITY
-			var ancestor: Node3D=part
-			while ancestor!=null and ancestor!=self:
-				if ancestor.top_level or not ancestor.transform.is_finite():return {}
-				pose=ancestor.transform*pose
-				dependencies[ancestor.get_instance_id()]=true
-				ancestor=ancestor.get_parent() as Node3D
-			if ancestor!=self:return {}
-			var lo: Array=row.bounds.min
-			var hi: Array=row.bounds.max
-			var minimum:=Vector3(lo[0],lo[2],-hi[1])
-			var maximum:=Vector3(hi[0],hi[2],-lo[1])
-			var center:=(minimum+maximum)*0.5
-			var half:=(maximum-minimum)*1.5
-			if not pose.is_finite() or not center.is_finite() or not half.is_finite():return {}
-			var box:=pose*AABB(center-half,half*2.0)
-			var margin:=0.003+(box.position.abs().length()+box.size.length())*0.0001
-			if not box.is_finite() or not is_finite(margin):return {}
-			box=box.grow(margin)
-			envelope=envelope.merge(box) if have_box else box
-			have_box=true
-		_highlight_clip_certificate={"bounds":envelope,"dependencies":dependencies.keys()}
-		return _highlight_clip_certificate
-	func invalidate_renderer_highlight_clip_certificate() -> void:
-		_highlight_clip_certificate.clear()
 	var _draw_listener: Callable
 	func watch_draw_admission(listener: Callable) -> void:
 		_draw_listener = listener
@@ -148,42 +109,17 @@ class Placement:
 			random_part_model=preload("res://systems/native_data/model_random_part.gd").graph(rows)
 		return random_part_model
 	func reattach_references(target: Node3D) -> bool:
-		invalidate_renderer_highlight_clip_certificate()
 		return not retired and (reference_graph==null or reference_graph.reattach(target))
 	func retire() -> void:
 		if retired: return
 		retired=true
-		invalidate_renderer_highlight_clip_certificate()
 		if renderer_alpha!=null:renderer_alpha.close();renderer_alpha=null
 		for child in get_children(): child.free()
 		parts.clear(); meshes.clear(); pick_surfaces.clear(); reference_graph=null; random_part_model.clear(); queue_free()
 static func identity(bundle: Dictionary, pool) -> String:
-	# A textureless ordinary model may have the same MDL and no bitmaps.
-	# Its drawable template can never satisfy a CPU-only request or vice versa.
-	if bundle.get("alloy_static_geometry", false):
-		return Cache.digest(var_to_bytes(["alloy-static-geometry", bundle.sha256,
-			bundle.get("resource_name", bundle.value.name), Recipe.REVISION if cooperative(pool) else "packed"]))
-	var textures: Array=[]; var names: Array=bundle.get("textures",{}).keys(); names.sort()
-	for name in names:
-		var raster: Dictionary = bundle.textures[name]
-		textures.append([name,raster.get("sha256","recorded-missing"),raster.get("stock_anisotropy_excluded",false),raster.get("stock_environment_marked",false)])
-		if raster.has("stock_texture_controller_identity") and (raster.stock_texture_controller.controller.kind=="cycle" or raster.get("stock_texture_arturo_publication",0)==1):
-			textures.back().append(raster.stock_texture_controller_identity)
-	for dependency in bundle.get("dependencies",[]):
-		if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
-			textures.append(["environment:"+str(dependency.name),false])
-	var reference_origin:=str(bundle.get("resource_name",bundle.value.name)) if bundle.value.nodes.any(func(row):return row.has("reference")) else ""
-	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter]
-	if bundle.has("enhanced_material_identity"):
-		policy.append(["authored-material-detail", bundle.enhanced_material_identity])
-	if bundle.value.has("dangly_metadata_revision"):
-		policy.append(["flexible-mesh-source", bundle.value.dangly_metadata_revision])
-	if pool.compact_static_parts: policy.append("compact-leaf-parts-v1")
-	if pool.native_lighting: policy.append("native-enhanced-lighting-v1")
-	if pool.native_standard: policy.append("native-standard-retail-v1")
-	if pool.native_surface_output: policy.append("native-surface-gamma-v1")
-	if cooperative(pool):policy.append(Recipe.REVISION)
-	return Cache.digest(var_to_bytes(policy))
+	if not Instance.Assets.tile_reference_geometry(bundle): return ""
+	return Cache.digest(var_to_bytes(["alloy-static-geometry", bundle.sha256,
+		bundle.get("resource_name", bundle.value.name), Recipe.REVISION if cooperative(pool) else "packed"]))
 func build(bundle: Dictionary, pool) -> bool:
 	if OS.get_thread_caller_id()!=OS.get_main_thread_id(): failure="Native scene publication requires main thread"; return false
 	if scene!=null or recipe!=null or is_instance_valid(_first_root) or not _build_progress.is_empty(): failure="Native template already prepared"; return false
@@ -257,8 +193,7 @@ func _placement_from_root(root_node: Node) -> Placement:
 	if root_node.has_meta("native_scene_bounds"): placement.set_meta("native_scene_bounds",root_node.get_meta("native_scene_bounds"))
 	placement.parts=root_node.find_children("part_*","Node3D",true,false)
 	placement.parts.sort_custom(func(a,b):return int(a.get_meta("native_part_index"))<int(b.get_meta("native_part_index")))
-	placement.meshes=root_node.find_children("*","MeshInstance3D",true,false)
-	placement.pick_surfaces=placement.parts.filter(func(part):return not part is MeshInstance3D and part.has_meta("native_pick_geometry"))
+	placement.pick_surfaces=placement.parts.filter(func(part):return part.has_meta("native_pick_geometry"))
 	placement.limitations=limitations.duplicate()
 	if not reference_rows.is_empty():
 		placement.reference_graph=ReferenceGraph.new()
@@ -322,7 +257,7 @@ func staged_build_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 					break
 				source_model_name=str(source.get_meta("native_model_name",""));limitations=source.limitations.duplicate()
 				if Timing.enabled:preparation_timings.install=source.install_timings.duplicate()
-				state.surfaces=source.meshes.duplicate();state.surfaces.append_array(source.pick_surfaces);state.phase="bounds";state.index=0
+				state.surfaces=source.pick_surfaces.duplicate();state.phase="bounds";state.index=0
 			"bounds":
 				if index>=state.surfaces.size():
 					state.phase="references";state.index=0

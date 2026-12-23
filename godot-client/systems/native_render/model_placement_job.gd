@@ -20,7 +20,7 @@ func configure(root: Node3D,target,model_name: String,limitations: Array,referen
 	else:
 		# The recipe creator already visited these same nodes in depth-first
 		# order. Continue with the original sorted-part and reference phases.
-		placement.meshes=clone_index.meshes;part_slots=clone_index.part_slots
+		part_slots=clone_index.part_slots
 		failure=str(clone_index.failure);phase="parts"
 func step(maximum_nodes: int=8,budget_us: int=1500)->Dictionary:
 	if status!="pending":return {"status":status,"reason":failure,"units":0}
@@ -36,7 +36,6 @@ func step(maximum_nodes: int=8,budget_us: int=1500)->Dictionary:
 				if part<0 or part>=65536:failure="Native placement physical part index is unavailable";cancel();status="failed";break
 				if part_slots.size()<=part:part_slots.resize(part+1)
 				part_slots[part]=node
-			if node is MeshInstance3D:placement.meshes.append(node)
 			var children:=node.get_children()
 			for child in range(children.size()-1,-1,-1):pending.append(children[child])
 			units+=1
@@ -45,7 +44,7 @@ func step(maximum_nodes: int=8,budget_us: int=1500)->Dictionary:
 			var part=part_slots[index];index+=1
 			if part!=null:
 				placement.parts.append(part)
-				if not part is MeshInstance3D and part.has_meta("native_pick_geometry"):placement.pick_surfaces.append(part)
+				if part.has_meta("native_pick_geometry"):placement.pick_surfaces.append(part)
 			units+=1
 		elif phase=="references":
 			if reference_rows.is_empty():status="ready";break

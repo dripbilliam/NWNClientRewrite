@@ -44,7 +44,6 @@ var _creature_wind_client_mode: Callable
 var _atmosphere_dust_observer: Callable
 var catalog
 var terrain
-var borders
 var borders_started:=false
 var tile_borders_enabled:=true
 var render_cloaks_query: Callable
@@ -237,7 +236,7 @@ func set_priority_origin(value: Vector3) -> void:
 	if not value.is_finite(): return
 	priority_origin=value; has_priority_origin=true
 	if continuous_base_stream:base_stream_schedule.set_origin(value)
-	for owner in [terrain,surface,references,borders]:
+	for owner in [terrain,surface,references]:
 		if is_instance_valid(owner): owner.set_priority_origin(value)
 	for batch in batches:
 		if is_instance_valid(batch.owner): batch.owner.set_priority_origin(value)
@@ -325,7 +324,6 @@ func retirement_step(budget_ms: float=2.0) -> bool:
 		if is_instance_valid(effects): detached.effects=effects.detach_prepared_data()
 		if is_instance_valid(surface): detached.surface=surface.detach_prepared_data()
 		if is_instance_valid(drive_collision): detached.drive=drive_collision.detach_prepared_data()
-		if is_instance_valid(borders):detached.borders=borders.detach_prepared_data()
 		# One bounded CPU-data disposal job per world instead of one job per
 		# owner. Frame-budgeted scene/GPU destruction below remains on the main thread.
 		retired_data=detached
@@ -337,10 +335,6 @@ func retirement_step(budget_ms: float=2.0) -> bool:
 		var release_began:=FrameProfile.begin(); remove_instance(int(id)); released+=1
 		FrameProfile.finish("retirement_entity_release",release_began)
 		if released>=4 or (Time.get_ticks_usec()-began)/1000.0>=budget_ms: return false
-	if is_instance_valid(borders):
-		var remaining_ms:=budget_ms-(Time.get_ticks_usec()-began)/1000.0
-		if remaining_ms<=0 or not borders.retirement_step(remaining_ms):return false
-		if (Time.get_ticks_usec()-began)/1000.0>=budget_ms:return false
 	if is_instance_valid(terrain):
 		for id in terrain.instances.keys():
 			var release_began:=FrameProfile.begin()
@@ -422,19 +416,6 @@ static func border_disabled_from_network(area: Dictionary) -> Variant:
 	if value is bool:return value
 	if (value is int or value is float) and is_finite(float(value)) and (float(value)==0.0 or float(value)==1.0):return int(value)!=0
 	return null
-func start_area_border() -> void:
-	if borders_started or closed or retiring or not ready_for_control():return
-	borders_started=true
-	if get_meta(&"alloy_world_output", false):return
-	# Match the original caller's short-circuit gates. Off/area-disabled needs
-	# no decorative service or catalog work; an absent flag stays unavailable.
-	if not tile_borders_enabled or not border_disabled is bool or border_disabled:return
-	# The original LoadBorder supplies optional scenery, not more walkable
-	# tiles/entities. Our asynchronous adaptation starts AFTER player+base-area
-	# admission so optional work cannot extend the playable-world loading gate.
-	borders=preload("res://systems/native_render/area_border_stream.gd").new();add_child(borders)
-	if has_priority_origin:borders.set_priority_origin(priority_origin)
-	borders.open_network(catalog,terrain.definition,{"enabled":tile_borders_enabled,"disabled":border_disabled},pool,[get_instance_id(),generation,area_id],cache_path)
 func preview_drive(id: int,flags: int,heading: int) -> Dictionary:
 	if id!=controlled_id or not ready_for_control() or not motion.objects.has(id): return {}
 	var began:=FrameProfile.begin()
@@ -2160,7 +2141,8 @@ func _profile_process(delta: float) -> void:
 		stats.playable_pending_entities=desired.size()-installed.size()
 		stats.playable_pending_batches=batches.size()
 	if _entry_prop_collecting and not _entry_prop_entering():_entry_prop_collecting = false
-	if not borders_started and ready_for_control():start_area_border()
+	# Release decorative CX inputs only after admission, outside the gameplay loading gate.
+	if not borders_started and not closed and not retiring and ready_for_control():borders_started=true
 	FrameProfile.finish("world_readiness_and_borders_ms",readiness_began)
 	# New actors need not wait for an unrelated older batch. Bound independent
 	# owners and skip exact in-flight appearance keys to avoid duplicate work.
@@ -2773,7 +2755,7 @@ func _play_area_stinger(resource: String) -> void:
 		effects.world_audio.one_shot(resource,null,0,1)
 func asset_owners() -> Array:
 	var owners: Array=[]
-	for owner in [terrain,surface,references,drive_collision,effects,placeable_lights,borders,area_audio]:
+	for owner in [terrain,surface,references,drive_collision,effects,placeable_lights,area_audio]:
 		if is_instance_valid(owner) and owner.get("assets") is Assets: owners.append(owner.assets)
 	if is_instance_valid(effects) and effects.creature_voices!=null and is_instance_valid(effects.creature_voices.assets): owners.append(effects.creature_voices.assets)
 	for batch in batches:
@@ -2784,14 +2766,10 @@ func worker_tasks() -> Array:
 	var tasks: Array=[]
 	for owner in asset_owners(): tasks.append_array(owner.running.values())
 	if is_instance_valid(terrain) and terrain.definition_task>=0: tasks.append(int(terrain.definition_task))
-	if is_instance_valid(borders):
-		for task in borders.worker_tasks():
-			if not tasks.has(task):tasks.append(task)
 	return tasks
 func begin_retirement() -> void:
 	cancel_received_snapshot()
 	preload("res://systems/native_render/native_surface_state.gd").retire(self)
-	if is_instance_valid(borders):borders.begin_retirement()
 	if closed or retiring: return
 	var began:=FrameProfile.begin()
 	retiring=true
@@ -2893,7 +2871,7 @@ func snapshot(details: bool=true) -> Dictionary:
 	FrameProfile.finish("snapshot_preparation_cache",snapshot_began)
 	if is_instance_valid(surface): state.errors.append_array(surface.stats.errors)
 	state.merge({"area_id":area_id,"generation":generation,"controlled_id":controlled_id,"entities":instances.size(),"hidden":hidden.size(),"desired":desired.size(),"pending_batches":batches.size(),"admission_ready":ready_for_admission(),"ready":ready_for_control(),"terrain":terrain.snapshot() if is_instance_valid(terrain) else {},"pool":pool.snapshot(),"owns_pool":owns_pool,"native_rendering":true,"full_migration":false})
-	state.area_border=borders.snapshot() if is_instance_valid(borders) else {"started":false,"enabled":tile_borders_enabled,"area_disabled":border_disabled}
+	state.area_border={"started":borders_started,"enabled":tile_borders_enabled,"area_disabled":border_disabled}
 	return state
 func close() -> void:
 	look_targets.reset()
@@ -2922,8 +2900,6 @@ func close() -> void:
 	owner_began=close_began
 	if is_instance_valid(terrain): terrain.close()
 	FrameProfile.finish("retirement_terrain_owner_close_ms",owner_began); owner_began=FrameProfile.begin()
-	if is_instance_valid(borders):borders.close()
-	FrameProfile.finish("retirement_borders_close_ms",owner_began); owner_began=FrameProfile.begin()
 	if is_instance_valid(surface): surface.close()
 	FrameProfile.finish("retirement_surface_close_ms",owner_began); owner_began=FrameProfile.begin()
 	if is_instance_valid(drive_collision): drive_collision.close()

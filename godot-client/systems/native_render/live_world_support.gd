@@ -19,14 +19,11 @@ var _received_perception_controlled:=-1
 const FootstepStock := "--stock-footstep-scene-bsp"
 const FOOTSTEP_TILE := 0
 const FOOTSTEP_STATIC := 1
-const FOOTSTEP_EDGE := 2
 var _footstep_scene_requested := OS.get_cmdline_user_args().has(FootstepStock)
 var _footstep_scene_enabled: bool:
 	get: return _footstep_scene_requested and not get_meta(&"alloy_world_output", false)
 var _footstep_static_order: Dictionary
 var _footstep_static_order_available := false
-var _footstep_edge_count := -1
-
 
 func received_snapshot_scope_begin(objects: Array,controlled: int) -> void:
 	_support_writer_depth+=1;client_support_revision+=1
@@ -99,17 +96,6 @@ func publish_stock_support_reference(reference: Node3D, model: Node3D, bundle: D
 	if _support_membership_current() and reference.is_inside_tree() and not reference.is_queued_for_deletion() \
 			and reference.get("model68")==model and is_ancestor_of(reference):
 		if _footstep_scene_enabled:
-			# The reference can finish while the border owner is still publishing
-			# other placements. Register its already admitted parent by plan order.
-			var ancestor := reference.get_parent()
-			while is_instance_valid(borders) and ancestor != null and ancestor != borders:
-				var scope: Variant = ancestor.get_meta(&"native_area_border_scope", [])
-				if scope == [get_instance_id(), generation, area_id]:
-					var ordinal := int(ancestor.get_meta(&"native_area_border_index", -1))
-					if ordinal >= 0 and borders.instances.get(ordinal) == ancestor:
-						client_support_scene.admit_footstep_placement(Vector2i(FOOTSTEP_EDGE, ordinal), ancestor)
-					break
-				ancestor = ancestor.get_parent()
 			client_support_scene.publish_footstep_reference(reference, model, bundle, pool)
 		if client_support_scene.admit_stock_reference(reference,model,bundle,pool):
 			client_support_revision+=1
@@ -142,7 +128,6 @@ func _remove_support_static(id: int) -> void:
 func _read_footstep_static_order(rows: Variant) -> void:
 	_footstep_static_order.clear()
 	_footstep_static_order_available = false
-	_footstep_edge_count = -1
 	if not rows is Array:
 		return
 	for ordinal in rows.size():
@@ -164,50 +149,20 @@ func _admit_footstep_static(id: int, instance: Node3D) -> void:
 	else:
 		client_support_scene.withdraw_footstep_placement(key)
 
-func start_area_border() -> void:
-	var already_started := borders_started
-	super.start_area_border()
-	if not _footstep_scene_enabled or already_started or not borders_started:
-		return
-	if not tile_borders_enabled or border_disabled is bool and border_disabled:
-		_footstep_edge_count = 0
-		return
-	if not is_instance_valid(borders):
-		return
-	var scope := [get_instance_id(), generation, area_id]
-	borders.finished.connect(_finish_footstep_border.bind(weakref(borders), scope), CONNECT_ONE_SHOT)
-	if borders.done:
-		_finish_footstep_border(borders.snapshot(), weakref(borders), scope)
-
-func _finish_footstep_border(state: Dictionary, owner_ref: WeakRef, scope: Array) -> void:
-	var owner: Variant = owner_ref.get_ref()
-	if not _support_membership_current() or not is_instance_valid(owner) or owner != borders or owner.scope != scope:
-		return
-	if not owner.failure.is_empty() or int(owner.stats.failed) != 0 or owner.instances.size() != owner.plans.size():
-		return
-	if state.get("known_missing", false) and not owner.plans.is_empty():
-		return
-	for ordinal in owner.plans.size():
-		var instance: Node3D = owner.instances.get(ordinal)
-		if not is_instance_valid(instance) or instance.is_queued_for_deletion():
-			return
-		if instance.get_meta(&"native_area_border_scope", []) != scope:
-			return
-		client_support_scene.admit_footstep_placement(Vector2i(FOOTSTEP_EDGE, ordinal), instance)
-	_footstep_edge_count = owner.plans.size()
-	client_support_revision += 1
-
 func query_footstep_static_bsp(start: Vector3, finish: Vector3) -> Dictionary:
 	if not _footstep_scene_enabled:
 		return {"available": false, "reason": "Stock footstep static BSP pilot is off"}
 	var witness := _support_witness()
-	if not witness.available or not _footstep_static_order_available or _footstep_edge_count < 0:
-		return {"available": false, "reason": "Stock footstep terrain, base static or edge membership is incomplete"}
+	if not witness.available or not _footstep_static_order_available or not borders_started:
+		return {"available": false, "reason": "Stock footstep terrain or base static membership is incomplete"}
+	# Decorative edges belong to CX. A CPU-only query cannot certify their membership.
+	if tile_borders_enabled and not (border_disabled is bool and border_disabled):
+		return {"available": false, "reason": "Stock footstep edge membership is unavailable"}
 	var tiles: Variant = terrain.definition.get("tiles")
 	if not tiles is Array or terrain.instances.size() != tiles.size():
 		return {"available": false, "reason": "Stock footstep terrain population is incomplete"}
 	var result: Dictionary = client_support_scene.trace_footstep_static_bsp(start, finish, tiles.size(),
-		_footstep_static_order.size(), _footstep_edge_count)
+		_footstep_static_order.size(), 0)
 	if not _support_membership_current() or client_support_revision != int(witness.revision):
 		return {"available": false, "reason": "Stock footstep static world changed during the query"}
 	return result

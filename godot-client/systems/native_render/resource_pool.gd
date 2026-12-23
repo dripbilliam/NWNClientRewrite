@@ -7,8 +7,6 @@ const SceneGeometry=preload("res://systems/native_render/scene_geometry.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const MeshPreparation=preload("res://systems/native_data/mesh_preparation.gd")
 const RasterUpload=preload("res://systems/native_data/raster_upload_preparation.gd")
-const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
-const NativeDrawCodec=preload("res://systems/native_render/native_mesh_resource_cache.gd")
 const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
 const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
 const CycleFrames=preload("res://systems/native_data/native_texture_cycle_frames.gd")
@@ -39,7 +37,6 @@ var _environment_refresh: Array[String] = []
 var _environment_registered := 0
 var _initial_environment_images: Dictionary = {}
 var _initial_environment_bytes := 0
-var native_draw_captures: Array=[]
 var use_prepared_geometry:=MeshPreparation.configured_enabled()
 var use_raster_upload_preparation:=RasterUpload.configured_enabled()
 var use_worker_texture_creation:=RasterUpload.configured_worker_texture_creation() and RenderingServer.get_rendering_device()!=null
@@ -271,21 +268,6 @@ func _take_evicted_raster(key: String) -> ImageTexture:
 func main_thread() -> bool:
 	if OS.get_thread_caller_id() != OS.get_main_thread_id(): failure = "Native render resources must be published on the main thread"; return false
 	return true
-func begin_native_model(bundle: Dictionary) -> Dictionary:
-	var context:=NativeDrawCache.begin_model(bundle)
-	if not context.is_empty():native_draw_captures.append(context)
-	return context
-func end_native_model(context: Dictionary) -> void:
-	if context.is_empty():return
-	native_draw_captures.erase(context);NativeDrawCache.end_model(context)
-func suspend_native_model(context: Dictionary) -> void:
-	# A cooperative builder retains its ticket, never an active capture scope.
-	# Unrelated model publication between steps cannot enter that ticket.
-	native_draw_captures.erase(context)
-func resume_native_model(context: Dictionary) -> void:
-	if not context.is_empty() and not native_draw_captures.has(context):native_draw_captures.append(context)
-func capture_native_geometry(source_sha: String,index: int,rigid_skin: bool,mesh: ArrayMesh) -> void:
-	for context in native_draw_captures:NativeDrawCache.capture(context,source_sha,index,rigid_skin,mesh)
 func model_template(bundle: Dictionary):
 	var began:=Time.get_ticks_usec() if completion_diagnose else Timing.begin()
 	var prior_hits:=int(stats.template_hits) if completion_diagnose else 0
@@ -305,6 +287,7 @@ func prepare_model_template(bundle: Dictionary):
 	if not main_thread(): return null
 	failure=""
 	var key:=Template.identity(bundle,self)
+	if key.is_empty(): failure = "Expected gameplay-only Alloy static geometry"; return null
 	if templates.has(key):
 		stats.template_hits+=1; template_order.erase(key); template_order.append(key)
 		return templates[key]
@@ -346,6 +329,10 @@ func model_template_step(bundle: Dictionary,pending: Dictionary,maximum_units: i
 		var synchronous=model_template(bundle)
 		return {"status":"ready" if synchronous!=null else "failed","template":synchronous,"reason":failure}
 	var key:=Template.identity(bundle,self)
+	if key.is_empty():
+		cancel_template_step(pending)
+		failure = "Expected gameplay-only Alloy static geometry"
+		return {"status":"failed","reason":failure}
 	# Each stream pins the request's source row until completion. A caller asking
 	# for another key must not receive this job's success or failure as its own.
 	if not pending.is_empty():
@@ -733,101 +720,6 @@ func _stock_texture_cycle(rid: RID) -> TextureFrameView:
 	var view: TextureFrameView=reference.get_ref()
 	if view==null:_stock_texture_cycles.erase(rid)
 	return view
-func geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false) -> ArrayMesh:
-	var began:=Timing.begin(); var result:=prepare_geometry(source_sha,index,data,rigid_skin)
-	Timing.finish("publication_mesh_cpu_ms",began); return result
-func garment_reflection(record: Dictionary) -> Texture:
-	if not record.get("cube",false): return texture(record)
-	var data: Dictionary=record.value
-	var size:=int(record.get("cube_face_size",data.width))
-	var key:="garment-cube:"+str(record.sha256)+":"+str(size)
-	if textures.has(key):
-		stats.texture_hits+=1; touch("texture",key)
-		return textures[key]
-	var face_height:=floori(float(data.height)/6.0)
-	var strip:=Image.create_from_data(int(data.width),int(data.height),false,Image.FORMAT_RGBA8,data.mips[0].data)
-	if strip==null or strip.is_empty(): return null
-	var faces: Array[Image]=[]
-	# Stock GLRender emits +X, -X, +Y, -Y, +Z, -Z in this source order.
-	for face_index in 6:
-		var source_index: int=[1,0,2,3,4,5][face_index]
-		var face:=strip.get_region(Rect2i(0,source_index*face_height,size,size))
-		match face_index:
-			0: face.rotate_90(CLOCKWISE)
-			1: face.rotate_90(COUNTERCLOCKWISE)
-			3,4: face.rotate_180()
-		if data.get("generate_mips",false) and face.generate_mipmaps()!=OK: return null
-		faces.append(face)
-	var result:=Cubemap.new()
-	if result.create_from_images(faces)!=OK: return null
-	retain("texture",textures,key,result,maximum_textures); stats.textures_created+=1
-	return result
-func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false) -> ArrayMesh:
-	if not main_thread(): return null
-	var key := Cache.key(source_sha,"mesh:"+str(index)+("-rigid-skin" if rigid_skin else ""))
-	if meshes.has(key):
-		stats.mesh_hits+=1;touch("mesh",key)
-		capture_native_geometry(source_sha,index,rigid_skin,meshes[key])
-		return meshes[key]
-	var phase_began:=Timing.begin()
-	var vertices: PackedFloat32Array = data.vertices; var source_indices: PackedInt32Array = data.indices
-	if vertices.size() % 3 != 0 or source_indices.size() % 3 != 0: failure = "Invalid native mesh stream lengths"; return null
-	if vertices.is_empty() or source_indices.is_empty(): return null
-	var count := vertices.size()/3; var positions := PackedVector3Array(); var normals := PackedVector3Array(); var uv := PackedVector2Array(); var indices:=PackedInt32Array()
-	var prepared: Dictionary=data.get("native_upload",{}) if use_prepared_geometry else {}
-	if not prepared.is_empty():
-		if not valid_prepared(prepared,count,source_indices.size()): failure="Invalid prepared native geometry"; return null
-		positions=prepared.positions; normals=prepared.normals; uv=prepared.uv; indices=prepared.indices; stats.prepared_mesh_uses+=1
-	else:
-		stats.main_mesh_preparations+=1
-		positions.resize(count); normals.resize(count); uv.resize(count)
-		var authored_normals: PackedFloat32Array = data.normals
-		var authored_uv: PackedFloat32Array = data.uv[0] if not data.uv.is_empty() else PackedFloat32Array()
-		if not authored_normals.is_empty() and authored_normals.size() != vertices.size(): failure = "Native normal count does not match geometry"; return null
-		if not authored_uv.is_empty() and authored_uv.size() != count*2: failure = "Native UV count does not match geometry"; return null
-		for vertex in count:
-			positions[vertex] = point(vertices,vertex)
-			if not authored_normals.is_empty(): normals[vertex] = point(authored_normals,vertex)
-			if not authored_uv.is_empty(): uv[vertex] = Vector2(authored_uv[vertex*2],authored_uv[vertex*2+1])
-		indices=source_indices.duplicate()
-		for face in range(0,indices.size(),3):
-			var a := int(source_indices[face]); var b := int(source_indices[face+1]); var c := int(source_indices[face+2])
-			if mini(a,mini(b,c)) < 0 or maxi(a,maxi(b,c)) >= count: failure = "Native triangle exceeds vertices"; return null
-			# Godot's front-face convention is clockwise; source MDL is CCW.
-			indices[face+1] = c; indices[face+2] = b
-			if authored_normals.is_empty():
-				var normal := (positions[b]-positions[a]).cross(positions[c]-positions[a])
-				normals[a] += normal; normals[b] += normal; normals[c] += normal
-		if authored_normals.is_empty():
-			for vertex in count: normals[vertex] = normals[vertex].normalized()
-	var arrays: Array = []; arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = positions; arrays[Mesh.ARRAY_NORMAL] = normals; arrays[Mesh.ARRAY_TEX_UV] = uv; arrays[Mesh.ARRAY_INDEX] = indices
-	var original_colors: PackedByteArray=data.get("vertex_colors",PackedByteArray())
-	if not original_colors.is_empty():
-		if original_colors.size()!=count*4: failure="Native vertex color count does not match geometry"; return null
-		arrays[Mesh.ARRAY_COLOR]=prepared.colors if not prepared.is_empty() else MeshPreparation.colors(original_colors,count)
-	if rigid_skin:
-		var bones:=PackedInt32Array(); var weights:=PackedFloat32Array(); bones.resize(count*4); weights.resize(count*4); bones.fill(0); weights.fill(0)
-		for vertex in count: weights[vertex*4]=1.0
-		arrays[Mesh.ARRAY_BONES]=bones; arrays[Mesh.ARRAY_WEIGHTS]=weights
-	Timing.finish("publication_mesh_arrays_ms",phase_began); phase_began=Timing.begin()
-	var mesh: ArrayMesh=null
-	var native_buffers: Dictionary=data.get("native_draw_buffers",{}) if not rigid_skin else {}
-	if not native_buffers.is_empty() and NativeDrawCodec.valid_buffers(native_buffers) and native_buffers.surfaces.size()==1 and int(native_buffers.surfaces[0].vertex_count)==count and int(native_buffers.surfaces[0].get("index_count",-1))==indices.size():
-		mesh=NativeDrawCodec.new().restore_draw_buffers(native_buffers)
-		if mesh!=null:stats.native_draw_buffer_hits=int(stats.get("native_draw_buffer_hits",0))+1
-	if mesh==null:
-		mesh=ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	Timing.finish("publication_mesh_submit_ms",phase_began); phase_began=Timing.begin()
-	var hit:=PickGeometry.new(); hit.vertices=positions; hit.indices=indices; hit.bounds=mesh.get_aabb(); mesh.set_meta("native_pick_geometry",hit)
-	var scene_faces:=SceneGeometry.new(); scene_faces.configure(data,prepared); mesh.set_meta("native_scene_geometry",scene_faces)
-	Timing.finish("publication_mesh_collision_ms",phase_began); phase_began=Timing.begin()
-	retain("mesh",meshes,key,mesh,maximum_meshes)
-	stats.meshes_created += 1
-	capture_native_geometry(source_sha,index,rigid_skin,mesh)
-	Timing.finish("publication_mesh_cache_ms",phase_began)
-	return mesh
 static func valid_prepared(value: Dictionary,count: int,indices: int) -> bool:
 	return value.get("revision")==MeshPreparation.REVISION and value.get("positions") is PackedVector3Array and value.positions.size()==count and value.get("normals") is PackedVector3Array and value.normals.size()==count and value.get("uv") is PackedVector2Array and value.uv.size()==count and value.get("indices") is PackedInt32Array and value.indices.size()==indices and value.get("pick_bounds") is AABB and value.get("source_bounds") is AABB and value.get("planes") is PackedFloat32Array
 func hidden_geometry(source_sha: String,index: int,data: Dictionary) -> Resource:
@@ -854,97 +746,14 @@ func hidden_geometry(source_sha: String,index: int,data: Dictionary) -> Resource
 		while hidden_hit_geometry.size()>=maximum_meshes and not hidden_hit_order.is_empty(): hidden_hit_geometry.erase(hidden_hit_order.pop_front())
 		hidden_hit_geometry[key]=hit; hidden_hit_order.append(key)
 	return hit
-func material(part: Dictionary, raster: Dictionary = {}) -> Material:
-	var began:=Timing.begin();var result:=prepare_material(part,raster)
-	Timing.finish("publication_material_cpu_ms",began);return result
-func prepare_material(part: Dictionary, raster: Dictionary = {}) -> Material:
-	if not main_thread(): return null
-	var sampler := Anisotropy.filter_for_raster(texture_filter,raster)
-	var opacity := clampf(float(part.get("alpha",1)),0,1); var data: Dictionary = part.mesh
-	var diffuse: Array = data.get("diffuse",[1.0,1.0,1.0]); var emission: Array = part.get("selfillum",[0.0,0.0,0.0]); var hint: bool = data.get("transparency_hint",false)
-	var ambient: Array=data.get("ambient",diffuse)
-	var reflection_alpha: bool = raster.get("reflection_alpha",false)
-	var reflection: Dictionary=raster.get("reflection_map",{})
-	var garment: Dictionary=part.get("garment_material",{})
-	if not reflection_alpha and garment.has("reflection_map"):
-		reflection_alpha=true
-		reflection=garment.reflection_map
-	var reflection_anisotropy := Anisotropy.eligible(texture_filter,reflection)
-	var garment_blend: String=garment.get("blend","")
-	var godot_garment_shading:="unshaded" if unshaded else ("lit" if not native_lighting else "")
-	var authored_transparency: bool=garment_blend=="normal" and (garment.get("transparent",false) or (not reflection_alpha and raster.get("garment_has_alpha",false)))
-	var godot_reflection:=reflection_alpha and not native_lighting and not unshaded
-	var uses_godot_surface:=godot_reflection or (not garment_blend.is_empty() and not godot_garment_shading.is_empty())
-	var alpha_mode:=BaseMaterial3D.TRANSPARENCY_DISABLED
-	if garment_blend=="normal":
-		if opacity<1 or authored_transparency: alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA
-	elif garment_blend=="punchthrough": alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	elif garment_blend=="additive" or opacity<1 or garment.get("transparent",false) or (hint and not reflection_alpha): alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA
-	elif not reflection_alpha and not raster.is_empty() and raster.value.format!="dxt1_rgb": alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	var key := JSON.stringify([raster.get("sha256",""),diffuse,emission,opacity,alpha_mode,unshaded,sampler,native_lighting,ambient if native_lighting else [],native_standard,native_surface_output,reflection_alpha,reflection.get("sha256",""),reflection.get("cube",false),reflection.get("cube_face_size",0),garment_blend,authored_transparency,reflection_anisotropy])
-	var controlled_texture:=texture_controller_identity(raster)
-	var controlled_reflection:=texture_controller_identity(reflection)
-	if not controlled_texture.is_empty() or not controlled_reflection.is_empty():
-		key+="|controller:"+controlled_texture+":"+controlled_reflection
-	if materials.has(key):
-		if raster.get("stock_environment_marked",false):
-			var existing:=_environment_image(str(raster.sha256))
-			if existing!=null:_register_environment_image(str(raster.sha256),raster,existing)
-		stats.material_hits += 1; touch("material",key); return materials[key]
-	if not garment_blend.is_empty() or ((godot_reflection or (native_lighting and not unshaded)) and texture_filter>=0 and texture_filter<BaseMaterial3D.TEXTURE_FILTER_MAX):
-		# Publish only the final ShaderMaterial. Avoid the unused StandardMaterial
-		# CPU property bag; backend material resources are allocated lazily.
-		# A native texture getter returns OBJECT-null. NIL would clear the shader
-		# override instead; preserve the original Variant representation as well.
-		var original_texture: Texture2D=type_convert(null,TYPE_OBJECT)
-		if not raster.is_empty():
-			original_texture=texture(raster)
-			if original_texture==null:return null
-		var configure_began:=Timing.begin()
-		var corrected:=preload("res://systems/native_render/native_model_material.gd").new()
-		var reflection_texture: Texture=null
-		var garment_shader: Dictionary={} if garment_blend.is_empty() else {"blend":garment_blend,"godot_shading":godot_garment_shading,"authored_transparency":authored_transparency}
-		if (native_standard or uses_godot_surface) and not reflection.is_empty():
-			reflection_texture=garment_reflection(reflection)
-		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,2,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy)
-		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
-		Timing.finish("publication_material_native_configure_ms",configure_began)
-		retain("material",materials,key,corrected,maximum_materials);stats.materials_created+=1
-		stats["direct_native_materials"]=int(stats.get("direct_native_materials",0))+1
-		return corrected
-	var result := StandardMaterial3D.new()
-	result.albedo_color = Color(diffuse[0],diffuse[1],diffuse[2],opacity)
-	result.roughness = 1; result.metallic = 0; result.cull_mode = BaseMaterial3D.CULL_BACK
-	result.texture_repeat = true; result.texture_filter = sampler
-	if unshaded: result.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	result.transparency=alpha_mode
-	if alpha_mode==BaseMaterial3D.TRANSPARENCY_ALPHA: result.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED
-	if alpha_mode==BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR: result.alpha_scissor_threshold=0.035
-	if emission.any(func(value): return float(value)>0): result.emission_enabled = true; result.emission = Color(emission[0],emission[1],emission[2])
-	if not raster.is_empty():
-		result.albedo_texture = texture(raster)
-		if result.albedo_texture == null: return null
-	var published: Material=result
-	if native_lighting and not unshaded:
-		var configure_began:=Timing.begin()
-		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,2,native_surface_output,reflection_alpha); published=corrected
-		if native_standard and not reflection.is_empty():
-			corrected.named_reflection_anisotropy=reflection_anisotropy
-			corrected.reflection_texture=garment_reflection(reflection)
-		corrected.native_world_fog=native_surface_output
-		Timing.finish("publication_material_native_configure_ms",configure_began)
-	retain("material",materials,key,published,maximum_materials); stats.materials_created += 1
-	return published
 func snapshot() -> Dictionary:
 	var state:=stats.duplicate()
-	state.static_part_layout="compact" if compact_static_parts else "separate"
-	state.lighting_policy="native-enhanced-candidate" if native_lighting else "godot"
-	state.native_standard_materials=native_standard
-	state.native_surface_output=native_surface_output
+	state.static_part_layout="separate"
+	state.lighting_policy="alloy"
 	state.retained={"templates":templates.size(),"meshes":meshes.size(),"textures":textures.size(),"materials":materials.size(),"hidden_hit_geometry":hidden_hit_geometry.size()}
 	state.limits={"templates":maximum_templates,"meshes":maximum_meshes,"textures":maximum_textures,"materials":maximum_materials}
 	state.evicted_raster_bindings = {"tracked": _evicted_rasters.size(), "limit": MAX_EVICTED_RASTERS}
-	state.mesh_preparation={"enabled":use_prepared_geometry,"revision":MeshPreparation.REVISION,"policy":"Immutable worker upload data; main-thread ArrayMesh/scene publication with legacy fallback"}
+	state.mesh_preparation={"enabled":false,"policy":"CPU triangles for gameplay. CX owns draw meshes."}
 	var publication_owner: Node=publication_world.get_ref() if publication_world!=null else null
 	state.publication_budget={"frame":publication_frame,"used_us":publication_us,"units":publications,"completion_units":completion_units,"completion_us":completion_us,"budget_us":publication_budget_us,"effective_budget_us":publication_budget_limit_us(),"entry_budget_configured_us":entry_publication_budget_us,"scenery_budget_configured_us":scenery_publication_budget_us,"scenery_loading_active":is_instance_valid(publication_owner) and publication_owner.get_meta("native_publication_loading",false),"maximum_units":maximum_publications_per_frame,"cooperative_templates":cooperative_templates,"scope":"Shared completion callback and scene/GPU submission CPU budget with nested accounting; asynchronous GPU work and indivisible API calls remain separate"}
 	state.publication_budget.effective_maximum_units=_taper_publication_capacity(ORDINARY_PUBLICATIONS_PER_FRAME,maximum_publications_per_frame)
@@ -958,7 +767,6 @@ func snapshot() -> Dictionary:
 	if Template.configured_staged_diagnostics():state.template_diagnostic_peaks=template_diagnostic_peaks.duplicate(true) if template_diagnostic_peaks!=null else []
 	if completion_diagnose:state.completion_template_peaks=completion_template_peaks.duplicate(true)
 	state.template_construction=Template.construction_totals()
-	if NativeDrawCache.enabled():state.native_draw_cache=NativeDrawCache.snapshot()
 	return state
 func clear() -> void:
 	bind_creature_environment_mapping_service(null)
@@ -985,8 +793,6 @@ func clear() -> void:
 		print("NWN62_TEMPLATE_SUMMARY ",JSON.stringify({"top":completion_template_peaks}))
 		completion_template_peaks.clear();completion_template_max_us=0;completion_template_logged=0
 	ready_worker_textures.clear();ready_raster_uploads.clear();ready_raster_order.clear();ready_raster_bytes=0
-	for context in native_draw_captures:NativeDrawCache.end_model(context)
-	native_draw_captures.clear()
 	templates.clear(); template_order.clear(); meshes.clear(); textures.clear(); materials.clear()
 	hidden_hit_geometry.clear(); hidden_hit_order.clear()
 	for order in resource_order.values(): order.clear()

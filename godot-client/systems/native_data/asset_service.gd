@@ -997,7 +997,7 @@ static func _tile_geometry_only(bundle: Dictionary) -> bool:
 			or bundle.has("animation_view_identity") or bundle.has("shared_animation_preparation"):
 		return false
 	for part in model.nodes:
-		if not part is Dictionary or not part.get("mesh") is Dictionary or part.mesh.has("native_upload") \
+		if not part is Dictionary or not part.get("mesh") is Dictionary or part.mesh.has("native_upload") or part.mesh.has("native_draw_buffers") \
 				or (part.get("skin") is Dictionary and part.skin.has("native_upload")):
 			return false
 	return true

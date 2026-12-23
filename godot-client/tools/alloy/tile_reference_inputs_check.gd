@@ -183,6 +183,63 @@ func _drain(hub: Hub) -> void:
 		await process_frame
 	_check(hub.ready() and hub.requests.is_empty(), "undrained listeners " + str(hub.snapshot()))
 
+# Keep the worker's original model identity even when corrupting a copy. A
+# matching cache key must never substitute for checking the actual payload.
+func _reject_static(pool: Pool, source: Dictionary, field: String) -> void:
+	var bundle := source.duplicate(true)
+	match field:
+		"unstamped": bundle.erase(Assets.ALLOY_STATIC_GEOMETRY)
+		"native_upload", "native_draw_buffers": bundle.value.nodes[1].mesh[field] = {}
+		"skin_upload": bundle.value.nodes[1].skin = {"native_upload":{}}
+		_: bundle[field] = {}
+	var keys := pool.templates.keys()
+	var hits := int(pool.stats.template_hits)
+	var label := field + (" cold" if keys.is_empty() else " cached")
+	for staged in [false, true]:
+		var model := Model.new()
+		var accepted := model.begin_install(bundle, pool) if staged else model.install(bundle, pool)
+		_check(not accepted and not model.failure.is_empty() and not model.installed
+			and model.get_child_count() == 0 and model.parts.is_empty() and model.pick_surfaces.is_empty(),
+			("begin_install " if staged else "install ") + label)
+		if staged: model.cancel_install()
+		model.free()
+	_check(pool.model_template(bundle) == null and not pool.failure.is_empty(), "template " + label)
+	var pending := {}
+	var step := pool.model_template_step(bundle, pending, 1, 0)
+	_check(step.get("status") == "failed" and not str(step.get("reason", "")).is_empty()
+		and step.get("template") == null and pending.is_empty(), "template step " + label)
+	pool.cancel_template_step(pending)
+	_check(pool.templates.keys() == keys and pool.stats.template_hits == hits, "cache admitted " + label)
+
+func _static_templates(bundle: Dictionary) -> void:
+	if not _check(Assets.tile_reference_geometry(bundle) and bundle.value.nodes.size() == 3
+			and bundle.value.nodes[1].name == "deck" and not bundle.value.nodes[1].mesh.indices.is_empty(),
+			"expected stamped leaf with authored triangles"): return
+	var pool := Pool.new()
+	pool.cooperative_templates = true
+	for method in ["geometry", "material", "begin_native_model"]:
+		_check(not pool.has_method(method), "retired static draw method " + method)
+	var fields := ["unstamped", "textures", "native_draw_cache", "_raster_upload_sidecar",
+		"native_draw_buffers", "native_upload", "skin_upload"]
+	for field in fields: _reject_static(pool, bundle, field)
+	var template = pool.model_template(bundle)
+	if _check(template != null and template.gameplay_geometry and pool.templates.size() == 1,
+			"static leaf template " + pool.failure):
+		for field in fields: _reject_static(pool, bundle, field)
+		var pending := {}
+		var cached := pool.model_template_step(bundle, pending, 1, 0)
+		_check(cached.get("status") == "ready" and cached.get("template") == template
+			and cached.get("created") == false and pending.is_empty(), "original template was replaced")
+		pool.cancel_template_step(pending)
+		for copy in 2:
+			var model = template.create()
+			_check(model != null and model.parts.size() == 3 and model.pick_surfaces.size() == 2
+				and model.meshes.is_empty() and model.find_children("*", "VisualInstance3D", true, false).is_empty(),
+				"static template placement " + str(copy))
+			if is_instance_valid(model): model.free()
+	pool.clear()
+	_check(pool.templates.is_empty() and pool.hidden_hit_geometry.is_empty(), "static leaf cache retirement")
+
 func _worker(world: World, catalog: Catalog) -> void:
 	var service := Disconnected.new()
 	world.add_child(service)
@@ -200,6 +257,7 @@ func _worker(world: World, catalog: Catalog) -> void:
 		_check(not result.get("timings", {}).has("mesh_preparation") and \
 			not result.get("value", {}).get("nodes", []).any(func(row): return row.mesh.has("native_upload")),
 			"Godot upload preparation on nested tile geometry")
+		if warm and result.get("error") == "": _static_templates(result)
 	service.contaminate = true
 	var bad := await _request(service, "auditleaf", OPTIONS)
 	_check(str(bad.get("error")).contains("ownership mismatch") and not bad.has("value") and
@@ -213,7 +271,11 @@ func _stage(world: World):
 	var template = world.pool.model_template(bundle)
 	if not _check(template != null, "template " + world.pool.failure): return null
 	var tile = template.create()
-	if not _check(tile != null and tile.reference_graph != null and world.stage(tile), "support placement"): return null
+	if not _check(tile != null and tile.reference_graph != null and tile.meshes.is_empty()
+			and tile.find_children("*", "VisualInstance3D", true, false).is_empty()
+			and world.stage(tile), "support placement"):
+		if is_instance_valid(tile) and tile.get_parent() == null: tile.free()
+		return null
 	return tile
 
 func _refuse_unscoped(world: World, resource: String) -> void:
@@ -330,6 +392,8 @@ func _installed(install: String) -> void:
 	service.completed.connect(hub.completed)
 	var tile = await _stage(world)
 	if tile == null:
+		hub.close()
+		world.pool.clear()
 		world.free()
 		return
 	var lightning = tile.parts[1].get_node("native_reference")

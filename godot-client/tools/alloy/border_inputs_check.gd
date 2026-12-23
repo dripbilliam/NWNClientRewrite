@@ -43,7 +43,9 @@ func _publish_borders(room: LiveWorld, stream: AreaStream, seeds: int, width: in
 	if width == 3 and not _refuse(generation, -5, 0, 1, "duplicate trimmed input"): return false
 	error = stream.publish_alloy_borders(generation, room.tile_borders_enabled, room.border_disabled)
 	if not _check(error.is_empty(), "repeat area border request " + error): return false
-	if not _check(not is_instance_valid(room.borders) and stream.assets.serial == 0
+	if not _check("borders" not in room and not room.has_method("start_area_border")
+			and not FileAccess.file_exists("res://systems/native_render/area_border_stream.gd")
+			and stream.assets.serial == 0
 			and stream.instances.is_empty() and stream.requests.is_empty() and TerrainChecks.unbatched(stream),
 			"Godot decorative model work during CX border publication"): return false
 	return _observe(generation, seeds, width)

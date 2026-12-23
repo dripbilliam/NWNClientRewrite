@@ -1,15 +1,10 @@
 extends RefCounted
-# A construction-boundary recipe, not a general Node serializer. Read only
-# the properties ModelInstance owns: GeometryInstance property enumeration can
-# synchronously drain unrelated render-server work. Resources stay pool-owned;
-# every created tree and its mutable script/metadata containers are private.
-const Light=preload("res://systems/native_render/model_point_light.gd")
+# Clone CPU placement nodes and unresolved authored references only.
 const Reference=preload("res://systems/native_render/model_reference.gd")
-const REVISION:="known-model-node-recipe-v4-native-containers"
+const REVISION := "alloy-physical-parts-v1"
 const MAX_NODES:=65536
 const MAX_DATA_DEPTH:=64
 const NODE_FIELDS:=["name","transform","visible","top_level","visibility_parent","process_mode","process_priority","process_physics_priority","process_thread_group","process_thread_group_order","process_thread_messages","physics_interpolation_mode","unique_name_in_owner"]
-const MESH_FIELDS:=["mesh","skeleton","material_override","material_overlay","cast_shadow","layers","extra_cull_margin","custom_aabb","lod_bias","transparency","gi_mode","visibility_range_begin","visibility_range_end","visibility_range_begin_margin","visibility_range_end_margin","visibility_range_fade_mode","ignore_occlusion_culling","sorting_offset","sorting_use_aabb_center"]
 const REFERENCE_FIELDS:=["original_header","origin_resource"]
 var failure:=""
 var _rows: Array=[]
@@ -25,11 +20,9 @@ func _reject(reason: String) -> bool:
 	failure=reason;return false
 func _kind(node: Node) -> String:
 	var script: Script=node.get_script()
-	if script==Light:return "light"
 	if script==Reference:return "reference"
 	if script!=null:return ""
 	if node.get_class()=="Node3D":return "node"
-	if node.get_class()=="MeshInstance3D":return "mesh"
 	return ""
 func _copy_data(value: Variant,freeze: bool=false,ancestors: Array=[],depth: int=0) -> Variant:
 	if not failure.is_empty():return null
@@ -65,30 +58,24 @@ func _clone_validated_data(value: Variant) -> Variant:
 	# Resources stay shared; packed arrays retain their normal COW ownership.
 	return value.duplicate(true) if value is Dictionary or value is Array else value
 func _constructor_defaults(kind: String) -> Dictionary:
-	# Built-in Node3D/MeshInstance3D defaults are process-constant. Hundreds
-	# of templates can share these read-only comparisons instead of creating
-	# and freeing two probe nodes per template. Script-owned kinds keep their
-	# per-recipe constructor probes and initializer semantics.
-	var builtin:=kind=="node" or kind=="mesh"
+	var builtin := kind == "node"
 	if builtin and _builtin_defaults_cache.has(kind):return _builtin_defaults_cache[kind]
 	if _defaults_cache.has(kind):return _defaults_cache[kind]
 	# Compare with the exact constructor used by _create_one, including script
 	# initializers. Default values need no render-server setter on every clone.
-	var node:=_new_node(kind);var fields: Dictionary={};var mesh: Dictionary={}
+	var node:=_new_node(kind);var fields: Dictionary={}
 	for field in NODE_FIELDS:fields[field]=node.get(field)
-	if kind=="mesh":
-		for field in MESH_FIELDS:mesh[field]=node.get(field)
-	node.free();var result:={"node":fields,"mesh":mesh}
+	node.free();var result:={"node":fields}
 	if builtin:
-		fields.make_read_only();mesh.make_read_only();result.make_read_only()
+		fields.make_read_only();result.make_read_only()
 		_builtin_defaults_cache[kind]=result
 	else:_defaults_cache[kind]=result
 	return result
-func _fields(node: Node,names: Array,defaults: Dictionary={},retain_visible: bool=false) -> Dictionary:
+func _fields(node: Node,names: Array,defaults: Dictionary={}) -> Dictionary:
 	var result: Dictionary={}
 	for field in names:
 		var value: Variant=node.get(field)
-		if field=="visible" and retain_visible or not defaults.has(field) or value!=defaults[field]:result[field]=_copy_data(value,true)
+		if not defaults.has(field) or value!=defaults[field]:result[field]=_copy_data(value,true)
 	return result
 func _capture_one(node: Node,parent: int,rows: Array) -> bool:
 	if rows.size()>=MAX_NODES:return _reject("recipe-node-limit")
@@ -97,27 +84,16 @@ func _capture_one(node: Node,parent: int,rows: Array) -> bool:
 	if node.is_inside_tree() or node.is_node_ready() or node.is_queued_for_deletion():return _reject("recipe-already-admitted-node")
 	if not node.get_groups().is_empty():return _reject("recipe-configured-groups")
 	var defaults:=_constructor_defaults(kind)
-	var row: Dictionary={"kind":kind,"parent":parent,"node":_fields(node,NODE_FIELDS,defaults.node,kind=="light"),"metadata":{}}
+	var row: Dictionary={"kind":kind,"parent":parent,"node":_fields(node,NODE_FIELDS,defaults.node),"metadata":{}}
 	if not node.transform.is_finite():return _reject("recipe-nonfinite-transform")
 	for name in node.get_meta_list():row.metadata[name]=_copy_data(node.get_meta(name),true)
-	match kind:
-		"mesh":
-			if node.skin!=null or node.skeleton not in [NodePath(),NodePath("..")]:return _reject("recipe-managed-skeleton")
-			if node.mesh!=null and not node.mesh is ArrayMesh:return _reject("recipe-unsupported-mesh")
-			if node.mesh!=null and node.mesh.get_blend_shape_count()>0:return _reject("recipe-blend-shape-state")
-			row.fields=_fields(node,MESH_FIELDS,defaults.mesh);row.surfaces=[]
-			for surface in node.get_surface_override_material_count():row.surfaces.append(_copy_data(node.get_surface_override_material(surface),true))
-		"light":
-			if node.focus_owner!=null or node.animation_cached:return _reject("recipe-active-light-binding")
-			if not node.has_meta("native_model_light_properties"):return _reject("recipe-unconfigured-model-light")
-		"reference":
-			if node.retired or node.model68!=null or node.hub!=null or node.external_anchor!=null or node.generation!=-1 or node.revision!=0 or not node.failure.is_empty():return _reject("recipe-active-reference-binding")
-			row.fields=_fields(node,REFERENCE_FIELDS)
+	if kind == "reference":
+		if node.retired or node.model68!=null or node.hub!=null or node.external_anchor!=null or node.generation!=-1 or node.revision!=0 or not node.failure.is_empty():return _reject("recipe-active-reference-binding")
+		row.fields=_fields(node,REFERENCE_FIELDS)
 	if not failure.is_empty():return false
 	rows.append(row)
 	row.node.make_read_only();row.metadata.make_read_only()
 	if row.has("fields"):row.fields.make_read_only()
-	if row.has("surfaces"):row.surfaces.make_read_only()
 	row.make_read_only();return true
 func _capture_node(node: Node,parent: int,rows: Array) -> bool:
 	var index:=rows.size()
@@ -170,8 +146,6 @@ func cancel_capture() -> void:
 func _new_node(kind: String) -> Node3D:
 	match kind:
 		"node":return Node3D.new()
-		"mesh":return MeshInstance3D.new()
-		"light":return Light.new()
 		"reference":return Reference.new()
 	return null
 func _create_one(row: Dictionary,nodes: Array[Node3D]) -> Node3D:
@@ -182,16 +156,9 @@ func _create_one(row: Dictionary,nodes: Array[Node3D]) -> Node3D:
 		# already unnamed; assigning an empty name invokes Godot's error guard.
 		if field!="name" or not str(row.node[field]).is_empty():node.set(field,row.node[field])
 	for name in row.metadata:node.set_meta(name,_clone_validated_data(row.metadata[name]))
-	if row.kind=="light":node.configure(node.get_meta("native_model_light_properties"))
 	if row.has("fields"):
 		for field in row.fields:
 			node.set(field,_clone_validated_data(row.fields[field]))
-	if row.kind=="mesh":
-		for surface in row.surfaces.size():node.set_surface_override_material(surface,row.surfaces[surface])
-	# Light configure computes visibility; restore the authored construction
-	# value after its private native-property initialization. Other nodes have
-	# already received any nondefault visibility in the normal field order.
-	if row.kind=="light":node.visible=row.node.visible
 	nodes.append(node)
 	if int(row.parent)>=0:nodes[row.parent].add_child(node);node.owner=nodes[0]
 	return node
@@ -207,7 +174,6 @@ class Creation:
 	# Rows are captured in the same depth-first order that placement scans.
 	# Collect the clone's private lookup as nodes are created so the later
 	# publication step need not traverse this entire tree a second time.
-	var placement_meshes: Array=[]
 	var placement_part_slots: Array=[]
 	var placement_part_failure:=""
 	func step(maximum_nodes: int=8,budget_us: int=1500) -> Dictionary:
@@ -221,7 +187,6 @@ class Creation:
 				failure=owner.failure;cancel();status="failed";return {"status":status,"reason":failure,"units":units}
 			# The root itself was not visited by the original placement walk.
 			if capture_placement_index and cursor>0:
-				if created is MeshInstance3D:placement_meshes.append(created)
 				if str(created.name).match("part_*"):
 					var part:=int(created.get_meta("native_part_index"))
 					if part<0 or part>=65536:placement_part_failure="Native placement physical part index is unavailable"
@@ -236,8 +201,8 @@ class Creation:
 		if status!="ready" or not capture_placement_index:return {}
 		# Transfer the private arrays before this short-lived Creation is freed.
 		# Its predelete cleanup otherwise clears Array references held by the job.
-		var index:={"meshes":placement_meshes,"part_slots":placement_part_slots,"failure":placement_part_failure}
-		placement_meshes=[];placement_part_slots=[]
+		var index:={"part_slots":placement_part_slots,"failure":placement_part_failure}
+		placement_part_slots=[]
 		return index
 	func take() -> Node3D:
 		if OS.get_thread_caller_id()!=OS.get_main_thread_id():return null
@@ -245,14 +210,14 @@ class Creation:
 		var root: Node3D=nodes[0];nodes.clear();owner._created+=1;owner._create_us+=cpu_us;owner=null;status="taken";return root
 	func cancel() -> void:
 		if not nodes.is_empty() and is_instance_valid(nodes[0]):nodes[0].free()
-		nodes.clear();placement_meshes.clear();placement_part_slots.clear();owner=null;status="cancelled"
+		nodes.clear();placement_part_slots.clear();owner=null;status="cancelled"
 	func _notification(what: int) -> void:
 		if what!=NOTIFICATION_PREDELETE:return
 		# RefCounted script teardown cannot dispatch another method on self.
 		# Clear the owned root before releasing the recipe reference; a taken
 		# graph was already removed from nodes and is never freed here.
 		var root: Node3D=nodes[0] if not nodes.is_empty() else null
-		nodes.clear();placement_meshes.clear();placement_part_slots.clear()
+		nodes.clear();placement_part_slots.clear()
 		if is_instance_valid(root):root.free()
 		owner=null;status="cancelled"
 func begin_create(with_placement_index: bool=false) -> Creation:

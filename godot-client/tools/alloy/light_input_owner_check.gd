@@ -1,7 +1,6 @@
 extends SceneTree
 
 const Focus := preload("res://systems/native_render/focus_lighting.gd")
-const Lamp := preload("res://systems/native_render/model_point_light.gd")
 const Report := preload("res://systems/native_render/native_feature_report.gd")
 
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
@@ -64,28 +63,23 @@ func _run() -> void:
 		and not report.resolved.has("light-input-registry") and not report.capabilities.has("light_input_registry") \
 		and "_input_registry" not in focus and not focus.has_method("enable_history") \
 		and not focus.has_method("input_registry_snapshot") and not focus.has_method("set_stock_full_light_sink")
-	var lamp := Lamp.new()
-	lamp.configure({"color":[0.75,0.5,0.25],"radius":4.0,"shadow":1})
-	world.add_child(lamp)
-	lamp.publish_native_light(Color.RED, 6.0, 0.0, 0.0, 1.0)
-	var rows: Array = focus.particle_lighting().lights
-	accepted = accepted and rows.size() == 1 and rows[0].color == [1.0, 0.0, 0.0] and rows[0].radius == 6.0 \
-		and focus.members.has(lamp.get_instance_id()) and not lamp.is_class("Light3D") \
-		and not lamp.has_method("get_rid") and world.find_children("*", "Light3D", true, false).is_empty()
+	accepted = accepted and not focus.has_method("particle_lighting") and not focus.has_method("native_point") \
+		and not focus.has_method("register") and not focus.has_method("unregister") \
+		and "member_order_serial" not in focus and not focus.snapshot().has("registered") \
+		and world.find_children("*", "Light3D", true, false).is_empty()
 	var actor := Node3D.new()
 	world.add_child(actor)
 	var replacement := Node3D.new()
 	world.add_child(replacement)
 	accepted = accepted and not focus.view_gate(actor) and not focus.accept_focus(replacement, Vector3.ZERO, 0)
 	accepted = accepted and focus.accept_focus(actor, Vector3.ZERO, 7) and focus.view_gate(actor)
-	# Hysteresis holds in the transition band, even with a bright helper lamp.
+	# The same controlled actor retains its gate inside the transition band.
 	accepted = accepted and focus.accept_focus(actor, Vector3.ONE * 0.42, 7) and focus.view_gate(actor)
 	accepted = accepted and not focus.view_gate(replacement) and not focus.accept_focus(actor, Vector3.ONE, 7)
 	accepted = accepted and focus.accept_focus(replacement, Vector3.ONE, 0) and not focus.view_gate(replacement)
 	accepted = accepted and not focus.has_method("refresh") and not focus.has_method("own_light")
-	lamp.free()
-	accepted = accepted and focus.members.is_empty() and focus.particle_lighting().lights.is_empty()
 	focus.close()
+	accepted = accepted and not world.has_meta(&"native_focus_light_owner") and not focus.sample_valid
 	accepted = accepted and not focus.accept_focus(replacement, Vector3.ZERO, 0) and not focus.view_gate(replacement)
 	world.free()
 	if not accepted:
